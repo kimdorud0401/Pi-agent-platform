@@ -209,3 +209,20 @@ test("stderr 끝부분을 읽을 수 있음", async () => {
   await exited(p);
   assert.ok(p.stderr.endsWith("TAIL"));
 });
+
+test("강제 종료 뒤에만 afterKill을 부르고 stop은 그 뒤에 끝남", async () => {
+  const log: string[] = [];
+  const mk = (script: string, hook: () => Promise<void>) =>
+    new JsonlProcess(process.execPath, ["-e", script], { cwd: process.cwd(), env: {}, afterKill: hook });
+  const p = mk("setInterval(()=>{},1000)", async () => {
+    await new Promise((r) => setTimeout(r, 100));
+    log.push("hook");
+  });
+  await Promise.all([p.stop(200), p.stop(200)]);
+  assert.deepEqual(log, ["hook"]);
+  const q = mk("function on(){}" + READER, async () => {
+    log.push("bad");
+  });
+  await q.stop();
+  assert.deepEqual(log, ["hook"]);
+});

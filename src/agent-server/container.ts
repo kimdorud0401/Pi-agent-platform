@@ -1,0 +1,94 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import type { StartSpec } from "./adapter.ts";
+
+export type Mount = { path: string; readOnly: boolean };
+export type ContainerConfig = {
+  runtime: string[]; // command + leading args
+  image: string; network: string; user: string; memory: string; pids: number; extraArgs: string[];
+  serverTag: string; // hash8(server id)
+};
+export type ContainerSetup = ContainerConfig | { missing: string[] };
+
+export const hash8 = (s: string): string => createHash("sha256").update(s).digest("hex").slice(0, 8);
+
+const strArray = (name: string, raw: string, nonEmpty: boolean): string[] => {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    throw new Error(`${name} is not valid JSON`);
+  }
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || (nonEmpty && !x)) || (nonEmpty && v.length === 0))
+    throw new Error(`${name} must be a JSON array of ${nonEmpty ? "non-empty " : ""}strings${nonEmpty ? " (at least one)" : ""}`);
+  return v as string[];
+};
+
+export function parseContainerEnv(env: NodeJS.ProcessEnv, serverId: string): ContainerSetup {
+  const missing = ["CONTAINER_RUNTIME", "CONTAINER_IMAGE", "CONTAINER_NETWORK"].filter((k) => !env[k]);
+  const rt = env.CONTAINER_RUNTIME;
+  const runtime = !rt ? [] : rt.startsWith("[") ? strArray("CONTAINER_RUNTIME", rt, true) : [rt];
+  const user = env.CONTAINER_USER || (process.getuid ? `${process.getuid()}:${process.getgid!()}` : "");
+  if (!user) missing.push("CONTAINER_USER");
+  else if (!/^\d+:\d+$/.test(user)) throw new Error("CONTAINER_USER must be <uid>:<gid>");
+  const memory = env.CONTAINER_MEMORY || "1g";
+  if (!/^\d+[bkmg]?$/i.test(memory)) throw new Error("CONTAINER_MEMORY must look like 512m or 1g");
+  const pidsRaw = env.CONTAINER_PIDS || "256";
+  if (!/^\d+$/.test(pidsRaw) || Number(pidsRaw) < 1) throw new Error("CONTAINER_PIDS must be an integer >= 1");
+  const extraArgs = env.CONTAINER_EXTRA_ARGS ? strArray("CONTAINER_EXTRA_ARGS", env.CONTAINER_EXTRA_ARGS, false) : [];
+  if (missing.length) return { missing };
+  return {
+    runtime, image: env.CONTAINER_IMAGE!, network: env.CONTAINER_NETWORK!, user, memory, pids: Number(pidsRaw), extraArgs,
+    serverTag: hash8(serverId),
+  };
+}
+
+export const containerName = (cfg: ContainerConfig, profile: string, sessionId: string): string =>
+  `agent-${cfg.serverTag}-${profile}-${hash8(sessionId)}`;
+
+export function containerArgs(spec: StartSpec, cfg: ContainerConfig, env: Record<string, string>, command: string[]): string[] {
+  return [
+    "run", "-i", "--rm", "--name", containerName(cfg, spec.profile.name, spec.sessionId), "--label", `agent-server=${cfg.serverTag}`,
+    "--init", "--user", cfg.user, "--network", cfg.network, "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL",
+    "--security-opt", "no-new-privileges", "--memory", cfg.memory, "--pids-limit", String(cfg.pids),
+    ...(spec.container?.mounts ?? []).flatMap((m) => ["-v", `${m.path}:${m.path}${m.readOnly ? ":ro" : ""}`]),
+    ...cfg.extraArgs,
+    "-w", spec.cwd, "-e", "HOME=/tmp",
+    ...Object.entries(env).filter(([k]) => k !== "PATH").flatMap(([k, v]) => ["-e", `${k}=${v}`]),
+    cfg.image, ...command,
+  ];
+}
+
+/** Runs the runtime client with the server's environment; stdout is collected, never rejects on its own. */
+const runtimeCall = (cfg: ContainerConfig, args: string[], timeoutMs?: number) =>
+  new Promise<{ code: number | null; stdout: string; stderr: string; error?: Error }>((resolve) => {
+    let stdout = "", stderr = "", done = false;
+    const child = spawn(cfg.runtime[0], [...cfg.runtime.slice(1), ...args], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    const finish = (r: { code: number | null; error?: Error }) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ ...r, stdout, stderr });
+    };
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({ code: null });
+    }, timeoutMs);
+    child.stdout!.setEncoding("utf8").on("data", (d) => (stdout += d));
+    child.stderr!.setEncoding("utf8").on("data", (d) => (stderr = (stderr + d).slice(-2000)));
+    child.on("error", (error) => finish({ code: null, error }));
+    child.on("close", (code) => finish({ code }));
+  });
+
+export async function removeContainer(cfg: ContainerConfig, name: string, timeoutMs = 20_000): Promise<void> {
+  await runtimeCall(cfg, ["rm", "-f", name], timeoutMs);
+}
+
+export async function cleanupContainers(cfg: ContainerConfig): Promise<number> {
+  const ps = await runtimeCall(cfg, ["ps", "-aq", "--filter", `label=agent-server=${cfg.serverTag}`]);
+  if (ps.error || ps.code !== 0)
+    throw new Error(`container runtime check failed: ${ps.error?.message ?? (ps.stderr.trim() || `exit code ${ps.code}`)}`);
+  const names = ps.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (names.length) await runtimeCall(cfg, ["rm", "-f", ...names]);
+  return names.length;
+}

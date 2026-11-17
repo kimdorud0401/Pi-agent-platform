@@ -27,8 +27,11 @@ export class JsonlProcess {
   private buf = "";
   private stderrTail = "";
   private closeTimer: NodeJS.Timeout | undefined;
+  private afterKill: (() => Promise<void>) | undefined;
+  private hook: Promise<void> | undefined; // set once SIGKILL is sent; every stop() waits for it
 
-  constructor(command: string, args: string[], opts: { cwd: string; env: Record<string, string> }) {
+  constructor(command: string, args: string[], opts: { cwd: string; env: Record<string, string>; afterKill?: () => Promise<void> }) {
+    this.afterKill = opts.afterKill;
     this.exitedPromise = new Promise((r) => (this.markExited = r));
     this.child = spawn(command, args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"] });
     this.pid = this.child.pid ?? -1;
@@ -88,11 +91,15 @@ export class JsonlProcess {
   }
 
   async stop(graceMs = 5000): Promise<void> {
-    if (this.exit) return;
+    if (this.exit) return this.hook;
     this.child.stdin!.end();
-    const timer = setTimeout(() => this.child.kill("SIGKILL"), graceMs);
+    const timer = setTimeout(() => {
+      this.hook ??= this.exitedPromise.then(() => this.afterKill?.()).catch(() => {});
+      this.child.kill("SIGKILL");
+    }, graceMs);
     await this.exitedPromise;
     clearTimeout(timer);
+    await this.hook;
   }
 
   private onStdout(chunk: string) {

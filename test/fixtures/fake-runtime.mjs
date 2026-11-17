@@ -1,0 +1,46 @@
+// Fake docker/podman: node fake-runtime.mjs <stateDir> <runtime args...>
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const [stateDir, ...args] = process.argv.slice(2);
+mkdirSync(stateDir, { recursive: true });
+appendFileSync(path.join(stateDir, "calls.jsonl"), JSON.stringify(args) + "\n");
+const stateFile = (name) => path.join(stateDir, `${name}.json`);
+
+if (args[0] === "run") {
+  const i = args.indexOf("test-image");
+  let name = "", label = "", cwd = process.cwd();
+  const env = {};
+  for (let k = 1; k < i; k++) {
+    if (args[k] === "--name") name = args[++k];
+    else if (args[k] === "--label") label = args[++k];
+    else if (args[k] === "-w") cwd = args[++k];
+    else if (args[k] === "-e") {
+      const kv = args[++k];
+      const eq = kv.indexOf("=");
+      env[kv.slice(0, eq)] = kv.slice(eq + 1);
+    }
+  }
+  const inner = args.slice(i + 1);
+  const child = spawn(inner[0] === "node" ? process.execPath : inner[0], inner.slice(1), { cwd, env, stdio: "inherit" });
+  writeFileSync(stateFile(name), JSON.stringify({ pid: child.pid, label }));
+  child.on("exit", (code) => {
+    rmSync(stateFile(name), { force: true });
+    process.exit(code ?? 1);
+  });
+} else if (args[0] === "rm") {
+  for (const name of args.slice(2)) {
+    if (!existsSync(stateFile(name))) continue;
+    try {
+      process.kill(JSON.parse(readFileSync(stateFile(name), "utf8")).pid);
+    } catch {}
+    rmSync(stateFile(name), { force: true });
+  }
+} else if (args[0] === "ps") {
+  const want = args[args.indexOf("--filter") + 1].replace(/^label=/, "");
+  for (const f of readdirSync(stateDir)) {
+    if (f === "calls.jsonl" || !f.endsWith(".json")) continue;
+    if (JSON.parse(readFileSync(path.join(stateDir, f), "utf8")).label === want) console.log(f.slice(0, -5));
+  }
+}

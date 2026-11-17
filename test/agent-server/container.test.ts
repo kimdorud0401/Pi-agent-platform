@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { StartSpec } from "../../src/agent-server/adapter.ts";
+import {
+  cleanupContainers, containerArgs, containerName, hash8, parseContainerEnv, removeContainer, type ContainerConfig, type Mount,
+} from "../../src/agent-server/container.ts";
+import { piEnv } from "../../src/agent-server/pi-adapter.ts";
+import type { Profile } from "../../src/shared/profile.ts";
+
+const FAKE_RUNTIME = path.resolve("test/fixtures/fake-runtime.mjs");
+const cfg: ContainerConfig = {
+  runtime: ["docker"], image: "img", network: "agent-net", user: "1000:1000", memory: "1g", pids: 256, extraArgs: [], serverTag: hash8("srv"),
+};
+const profile: Profile = {
+  name: "p", agent: "pi", runtimeVersion: "1", model: "internal/m", tools: ["read"], isolation: "container",
+  allowShellWithoutContainer: false, attachLotSummary: true, idleTimeoutSec: 600, agentDir: "/a",
+};
+const mkSpec = (mounts: Mount[], config = cfg): StartSpec => ({
+  profile, cliPath: "/rt/cli.js", agentDir: "/a", sessionDir: "/s", sessionId: "s1", cwd: "/s/pi",
+  allowedRoots: ["/s/pi"], guardPath: "/g.ts", container: { config, mounts },
+});
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("containerArgs: 전체 형태", () => {
+  const c = { ...cfg, extraArgs: ["--userns=keep-id"] };
+  const spec = mkSpec([{ path: "/rt", readOnly: true }, { path: "/s/pi", readOnly: false }], c);
+  const args = containerArgs(spec, c, { A: "1", PATH: "/bin", B: "x y" }, ["node", "/rt/cli.js", "--mode", "rpc"]);
+  assert.deepEqual(args, [
+    "run", "-i", "--rm", "--name", "N", "--label", `agent-server=${c.serverTag}`, "--init", "--user", "1000:1000", "--network", "agent-net",
+    "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "1g", "--pids-limit", "256",
+    "-v", "/rt:/rt:ro", "-v", "/s/pi:/s/pi", "--userns=keep-id", "-w", "/s/pi", "-e", "HOME=/tmp", "-e", "A=1", "-e", "B=x y",
+    "img", "node", "/rt/cli.js", "--mode", "rpc",
+  ].map((x) => (x === "N" ? containerName(c, "p", "s1") : x)));
+  assert.ok(!args.some((a) => a.startsWith("PATH=")));
+});
+
+test("containerArgs: 서버 환경변수는 들어가지 않음", () => {
+  process.env.SECRET_X = "leak-me";
+  try {
+    const spec = mkSpec([]);
+    assert.ok(!containerArgs(spec, cfg, piEnv(spec), ["node", "x"]).join(" ").includes("leak-me"));
+  } finally {
+    delete process.env.SECRET_X;
+  }
+});
+
+test("이름과 이름표", () => {
+  assert.match(hash8("srv"), /^[0-9a-f]{8}$/);
+  assert.equal(containerName(cfg, "p1", "abc"), `agent-${hash8("srv")}-p1-${hash8("abc")}`);
+  const other = { ...cfg, serverTag: hash8("srv2") };
+  assert.notEqual(containerName(other, "p1", "abc"), containerName(cfg, "p1", "abc"));
+  assert.notEqual(other.serverTag, cfg.serverTag);
+});
+
+test("parseContainerEnv", () => {
+  const base = { CONTAINER_RUNTIME: "podman", CONTAINER_IMAGE: "i", CONTAINER_NETWORK: "n", CONTAINER_USER: "5:6" };
+  const miss = parseContainerEnv({}, "srv");
+  assert.ok("missing" in miss);
+  for (const k of ["CONTAINER_RUNTIME", "CONTAINER_IMAGE", "CONTAINER_NETWORK"]) assert.ok((miss as any).missing.includes(k));
+  assert.deepEqual(parseContainerEnv(base, "srv"), {
+    runtime: ["podman"], image: "i", network: "n", user: "5:6", memory: "1g", pids: 256, extraArgs: [], serverTag: hash8("srv"),
+  });
+  assert.deepEqual((parseContainerEnv({ ...base, CONTAINER_RUNTIME: '["node","/a b/f.mjs"]' }, "srv") as ContainerConfig).runtime, ["node", "/a b/f.mjs"]);
+  const bad: Record<string, string>[] = [
+    { CONTAINER_RUNTIME: "[1]" }, { CONTAINER_RUNTIME: "[]" }, { CONTAINER_RUNTIME: "[oops" },
+    { CONTAINER_EXTRA_ARGS: "--x" }, { CONTAINER_EXTRA_ARGS: "[1]" },
+    { CONTAINER_PIDS: "many" }, { CONTAINER_PIDS: "0" }, { CONTAINER_USER: "root" }, { CONTAINER_MEMORY: "lots" },
+  ];
+  for (const b of bad) assert.throws(() => parseContainerEnv({ ...base, ...b }, "srv"), new RegExp(Object.keys(b)[0]));
+  // format errors are reported even when other settings are missing
+  assert.throws(() => parseContainerEnv({ CONTAINER_PIDS: "many" }, "srv"), /CONTAINER_PIDS/);
+});
+
+test("가짜 런타임으로 정리", async () => {
+  const state = mkdtempSync(path.join(tmpdir(), "fake-rt-"));
+  const c: ContainerConfig = { ...cfg, runtime: [process.execPath, FAKE_RUNTIME, state], image: "test-image" };
+  const run = (name: string, tag: string) =>
+    spawn(process.execPath, [FAKE_RUNTIME, state, "run", "--name", name, "--label", `agent-server=${tag}`, "test-image", "node", "-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+  const procs = [run("a", c.serverTag), run("b", "other")];
+  const pidOf = async (n: string) => {
+    for (let i = 0; i < 100; i++) {
+      const f = path.join(state, `${n}.json`);
+      if (existsSync(f)) {
+        try {
+          return JSON.parse(readFileSync(f, "utf8")).pid as number;
+        } catch {}
+      }
+      await sleep(50);
+    }
+    throw new Error("no state file");
+  };
+  const [pa, pb] = [await pidOf("a"), await pidOf("b")];
+  try {
+    assert.equal(await cleanupContainers(c), 1);
+    await sleep(300);
+    assert.ok(!alive(pa));
+    assert.ok(alive(pb));
+    const calls = readFileSync(path.join(state, "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(calls.filter((x) => x[0] !== "run"), [["ps", "-aq", "--filter", `label=agent-server=${c.serverTag}`], ["rm", "-f", "a"]]);
+    await removeContainer(c, "없는이름");
+  } finally {
+    for (const p of procs) p.kill();
+    try {
+      process.kill(pb);
+    } catch {}
+  }
+});
+
+test("런타임이 실행되지 않으면 cleanupContainers는 reject, removeContainer는 한도 안에 끝남", async () => {
+  await assert.rejects(cleanupContainers({ ...cfg, runtime: ["no-such-runtime-xyz"] }), /container runtime check failed/);
+  const t0 = Date.now();
+  await removeContainer({ ...cfg, runtime: [process.execPath, "-e", "setInterval(()=>{},1000)"] }, "x", 300);
+  assert.ok(Date.now() - t0 < 2000);
+});

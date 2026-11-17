@@ -53,6 +53,60 @@ test("ADMIN_SUBJECTS는 기록 없이도, disabled여도 관리자", async (t) =
   assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: ["p1"], admin: true, canWriteBaseSession: true });
 });
 
+test("ADMIN_SUBJECTS는 기록의 profiles가 잘못돼도, 기록이 null이어도 관리자", async (t) => {
+  const f = await fresh(t);
+  const s = new UserStore(f, ["boss"]);
+  await writeFile(f, JSON.stringify({ users: { boss: { profiles: "p1", admin: false, canWriteBaseSession: false, disabled: true, createdAt: "x" } } }));
+  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true });
+  await writeFile(f, JSON.stringify({ users: { boss: null } }));
+  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true });
+});
+
+test("기록이 null인 일반 사용자는 던지지 않고 null", async (t) => {
+  const f = await fresh(t);
+  const s = new UserStore(f, []);
+  await writeFile(f, JSON.stringify({ users: { u8: null } }));
+  assert.equal(await s.resolve("u8"), null);
+});
+
+test("seed와 patch에 권한 네 필드 외 키(subject 등)는 저장되지 않음", async (t) => {
+  const f = await fresh(t);
+  const s = new UserStore(f, []);
+  // A whole Caller-shaped object passed where a UserPatch is expected (not a literal, so no excess-property check).
+  const callerLike = { subject: "evil", profiles: ["p1"], admin: false, canWriteBaseSession: false, extra: 1 };
+  await s.recordLogin("u6", callerLike);
+  await s.put("u6", { subject: "evil2", extra: 2 } as unknown as Parameters<UserStore["put"]>[1]);
+  const data = JSON.parse(await readFile(f, "utf8"));
+  assert.equal("subject" in data.users.u6, false);
+  assert.equal("extra" in data.users.u6, false);
+  assert.deepEqual((await s.list())[0].subject, "u6");
+  assert.deepEqual((await s.resolve("u6"))?.profiles, ["p1"]);
+});
+
+test("put의 undefined 값은 기존 권한을 지우지 않음", async (t) => {
+  const s = new UserStore(await fresh(t), []);
+  await s.put("u3", { profiles: ["p1"] });
+  await s.put("u3", { profiles: undefined, admin: true });
+  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: true, canWriteBaseSession: false });
+});
+
+test("기존 사용자를 다시 로그인시키면 lastLoginAt만 바뀌고 권한과 createdAt은 그대로", async (t) => {
+  const f = await fresh(t);
+  const s = new UserStore(f, []);
+  await s.recordLogin("u7", { profiles: ["p1"] });
+  const first = JSON.parse(await readFile(f, "utf8")).users.u7;
+  // Pin lastLoginAt to an old instant so the second login's new value must differ.
+  const data = JSON.parse(await readFile(f, "utf8"));
+  data.users.u7.lastLoginAt = "2000-01-01T00:00:00.000Z";
+  await writeFile(f, JSON.stringify(data));
+  await s.recordLogin("u7", { profiles: ["p9"], admin: true });
+  const second = JSON.parse(await readFile(f, "utf8")).users.u7;
+  assert.notEqual(second.lastLoginAt, "2000-01-01T00:00:00.000Z");
+  assert.equal(second.createdAt, first.createdAt);
+  assert.deepEqual(second.profiles, ["p1"]);
+  assert.equal(second.admin, false);
+});
+
 test("put은 없는 사용자를 미리 등록하고 patch만 바꿈", async (t) => {
   const f = await fresh(t);
   const s = new UserStore(f, []);

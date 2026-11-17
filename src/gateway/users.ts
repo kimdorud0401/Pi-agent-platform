@@ -15,8 +15,11 @@ const isUserFile = (v: unknown): v is UserFile => {
 };
 // Own keys only, so a subject such as "constructor" cannot match Object.prototype.
 const own = (users: UserMap, subject: string): UserRecord | undefined => (Object.hasOwn(users, subject) ? users[subject] : undefined);
+// Only the four permission fields are stored, so a caller passing a whole Caller cannot write subject or other keys.
+const PATCH_KEYS = ["admin", "profiles", "canWriteBaseSession", "disabled"] as const;
+const pick = (p: UserPatch): UserPatch => Object.fromEntries(PATCH_KEYS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]])) as UserPatch;
 const newRecord = (seed: UserPatch, now: string): UserRecord => ({
-  admin: false, profiles: [], canWriteBaseSession: false, disabled: false, createdAt: now, ...seed,
+  admin: false, profiles: [], canWriteBaseSession: false, disabled: false, ...pick(seed), createdAt: now,
 });
 
 export class UserStore {
@@ -29,14 +32,14 @@ export class UserStore {
     this.adminSubjects = new Set(adminSubjects);
   }
 
-  // ADMIN_SUBJECTS are admin even without a record or when disabled; a record with bad profiles fails closed.
+  // ADMIN_SUBJECTS are admin whatever their record holds (missing, null, disabled, bad profiles), so no one can lock out admins.
   async resolve(subject: string): Promise<Caller | null> {
     const rec = own(await this.load(), subject);
-    if (rec !== undefined && !isStringArray(rec.profiles)) return null;
     if (this.adminSubjects.has(subject)) {
-      return { subject, profiles: [...(rec?.profiles ?? [])], admin: true, canWriteBaseSession: true };
+      const profiles = rec && isStringArray(rec.profiles) ? [...rec.profiles] : [];
+      return { subject, profiles, admin: true, canWriteBaseSession: true };
     }
-    if (!rec || rec.disabled !== false) return null;
+    if (!rec || !isStringArray(rec.profiles) || rec.disabled !== false) return null;
     return { subject, profiles: [...rec.profiles], admin: rec.admin === true, canWriteBaseSession: rec.canWriteBaseSession === true };
   }
 
@@ -56,7 +59,7 @@ export class UserStore {
   // Registers a missing user with no permissions, then applies patch.
   async put(subject: string, patch: UserPatch): Promise<UserRecord> {
     return this.mutate((users) => {
-      const rec = { ...(own(users, subject) ?? newRecord({}, new Date().toISOString())), ...patch };
+      const rec = { ...(own(users, subject) ?? newRecord({}, new Date().toISOString())), ...pick(patch) };
       if (!isStringArray(rec.profiles)) throw Object.assign(new Error("invalid profiles"), { statusCode: 400 });
       users[subject] = rec;
       return rec;
@@ -71,8 +74,9 @@ export class UserStore {
     });
   }
 
-  // shortcut: read-modify-write without a lock, so two admins editing at the same moment can lose one update.
-  // Move to a database or a lock when admin edits become concurrent.
+  // shortcut: read-modify-write without a lock. Two writes at the same moment can lose one update: two admin
+  // edits, or a login (recordLogin rewrites the whole file) racing an admin put({disabled:true}), so the late
+  // write can undo a just-set disabled. Move to a database or a lock before either path goes concurrent.
   private async mutate<R>(change: (users: UserMap) => R): Promise<R> {
     const users = structuredClone(await this.load(true)); // fresh read, never the cache, so writes see the file as it is
     const result = change(users);

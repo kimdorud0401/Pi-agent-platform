@@ -13,14 +13,19 @@
 ```sh
 # 첫 줄의 중괄호 확장은 bash 문법이다(sh/dash에서는 폴더 이름이 그대로 만들어진다)
 mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,lots}
-chown -R ops:agentsvc <NFS>/agent/runtime <NFS>/agent/profiles   # agentsvc: gw와 agent 계정만 든 그룹
+chown -R ops:agentsvc <NFS>/agent/runtime                         # agentsvc: gw와 agent 계정만 든 그룹
 chmod -R u+rwX,g+rX,o-rwx  <NFS>/agent/runtime                    # runtime: gw·agent는 읽기만, 그 밖의 계정은 접근 불가
-chmod -R u+rwX,g+rwX,o-rwx <NFS>/agent/profiles                   # profiles: 관리자 화면(관문)이 프로파일을 만들고 고친다
-find <NFS>/agent/profiles -type d -exec chmod g+s {} +           # setgid: 새 파일·폴더가 그룹 agentsvc를 물려받는다
+chown -R ops <NFS>/agent/profiles
+setfacl -R -m u:gw:rwX,u:agent:rX,m::rwX <NFS>/agent/profiles        # 기존 파일: gw 읽기·쓰기, agent 읽기
+setfacl -R -d -m u:gw:rwX,u:agent:rX,m::rwX <NFS>/agent/profiles     # 새 파일·폴더도 같은 권한(기본 ACL)
+chmod -R o-rwx <NFS>/agent/profiles                                  # 그 밖의 계정은 접근 불가
 chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers <NFS>/agent/lots
 chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 ```
-관문 프로세스는 **umask 002**로 실행한다(systemd면 `UMask=0002`). 그래야 관문이 만든 파일이 그룹 `agentsvc`에서 읽히고, 에이전트 서버가 그 프로파일을 읽을 수 있다. umask를 바꿀 수 없으면 기본 ACL을 쓴다: `setfacl -R -m g:agentsvc:rwX,d:g:agentsvc:rwX <NFS>/agent/profiles`.
+권한은 ACL이 정한다. 관문의 umask는 바꾸지 않는다. 마스크 `m::rwX`를 넓게 두는 이유: 기본 마스크가 좁으면 새로 만든 파일에서 gw의 쓰기나 agent의 읽기가 마스크에 막혀 사라지기 때문이다.
+확인(`<프로파일>`은 실제 이름): `getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json` 결과(유효 권한)에 `user:gw:rw-`, `user:agent:r--`가 보여야 한다.
+
+NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신 이렇게 한다: `profiles/`를 `gw` 소유, 그룹 `agentsvc`(그룹에는 `agent`만)로 두고, 폴더는 2750, 파일은 0640으로 맞추고, 관문은 **umask 027**로 실행한다. `agent`는 그룹으로 읽기만 하고 쓸 수 없다.
 
 | 폴더 | 쓰는 쪽 | 읽는 쪽 |
 |---|---|---|
@@ -31,11 +36,11 @@ chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 | `lots/` | 에이전트 서버(작업 폴더), 다른 시스템(`summary.md`, `index.jsonl`) | 에이전트 서버 |
 | `auth/` (`keys.json`, `users.json`) | 관문 | 관문만 |
 
-- **`profiles/<이름>/agent/models.json`에는 모델 서버 접속 키(자격 증명)가 들어 있다.** 모든 사용자에게 읽기를 열지 않는다(`a+rX` 금지). 위처럼 `gw`와 `agent` 계정만 든 그룹, 또는 ACL(`setfacl -R -m u:gw:rwX,u:agent:rX,d:u:gw:rwX,d:u:agent:rX ...`)로만 준다.
+- **`profiles/<이름>/agent/models.json`에는 모델 서버 접속 키(자격 증명)가 들어 있다.** 모든 사용자에게 읽기를 열지 않는다(`a+rX` 금지). 위 ACL 명령으로 `gw`와 `agent` 계정에만 준다(ACL을 쓸 수 없으면 위 폴백 그룹).
 - **관문 계정 `gw`는 `sessions/`, `servers/`에 읽기 권한, `profiles/`에 읽기·쓰기 권한이 있어야 한다.** 쓰기가 없으면 관리자 화면의 프로파일 생성·저장이 500(`internal error`)으로 실패한다.
-- **관리자 화면에서 프로파일을 다른 프로파일로부터 만들면 `agent/models.json`(접속 키)도 함께 복사된다.** 복사본은 원본의 권한(`o-rwx`)을 유지하고 setgid로 그룹 `agentsvc`를 받는다. 그래서 `agentsvc` 그룹에는 `gw`와 `agent` 두 서비스 계정만 넣는다. 이 그룹은 `profiles/`에 쓰기도 할 수 있으므로 `agent` 계정도 프로파일을 고칠 수 있다는 점을 알고 쓴다.
+- **관리자 화면에서 프로파일을 다른 프로파일로부터 만들면 `agent/models.json`(접속 키)도 함께 복사된다.** 복사본도 같은 기본 ACL을 받으므로 `agent`는 읽기만 하고 프로파일을 바꿀 수 없다. 그래서 세션(셸 도구 포함)이 프로파일을 바꾸는 일은 없다.
 - `gw`가 만든 파일은 `gw` 소유다. `ops`가 그 파일을 고치려면 root(sudo)로 고치거나, ACL `d:u:ops:rwX`를 함께 준다.
-- `profiles/`에 쓰기가 있으므로 관리자 화면에서 `profile.json`의 `allowShellWithoutContainer`를 켤 수 있다(3장). 관리자 권한은 이것까지 할 수 있는 사람에게만 준다.
+- 프로파일 쓰기는 `gw`와 ops만 가진다. 그래서 관리자 화면에서 `profile.json`의 `allowShellWithoutContainer`를 켤 수 있다(3장). 관리자 권한은 이것까지 할 수 있는 사람에게만 준다.
 - `lots/`에 `summary.md`, `index.jsonl`을 쓰는 다른 시스템의 계정에는 쓰기 권한이 필요하다. 공유 그룹(예: `lotwriters`)을 만들어 `lots/`를 그 그룹 소유로 하고 setgid(`chmod 2775 <NFS>/agent/lots`)를 건다. `agent` 계정도 그 그룹에 넣는다. 또는 `setfacl -m u:<계정>:rwx,d:u:<계정>:rwx <NFS>/agent/lots`(ACL) 로 준다.
 - **에이전트 서버 호스트는 `auth/`를 마운트하지 않는다.** NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 분리하거나 `agent` 계정이 접근할 수 없게 700으로 막는다. 에이전트 서버 코드는 이 경로를 읽지 않는다.
 - 원본 로그 폴더(`LOG_ROOT`, 예: `/data/lot-logs`)는 에이전트 서버에 읽기 전용으로 마운트한다. 다른 시스템이 `<LOG_ROOT>/<lot>/`로 복사해 넣는다.

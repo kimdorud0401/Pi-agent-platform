@@ -309,7 +309,7 @@ test("main.ts는 스스로 끝나지 않고, 종료 신호에 임대를 반환",
   let code: number | null | undefined;
   child.on("exit", (c) => void (code = c));
   try {
-    await until(async () => (await e.index("L1")).length > 0);
+    await until(async () => (await e.index("L1")).length > 0, 5000); // 노드 기동 포함
     await e.append("L1", "a.log", "later line\n"); // 다음 확인이 이어서 처리해야 한다
     const n = (await e.index("L1")).length;
     await until(async () => (await e.index("L1")).length > n, 5000);
@@ -330,15 +330,18 @@ test("임대 유효 시간이 지나 쓰기를 멈춘 일꾼은 버리고 다음
   const e = await env();
   await e.write("L1", "a.log", e.text(3));
   const real = createModel({ baseUrl: e.fm.url, model: "m", timeoutMs: 5000, maxConcurrent: 4 });
-  let delay = 500;
-  const slow = { ...real, index: async (a: any, sig?: AbortSignal) => { const r = await real.index(a, sig); await new Promise((x) => setTimeout(x, delay)); return r; } };
+  let hold = true;
+  let t0 = 0;
+  // 요청 시간과 상관없이 시작 후 700ms에 돌려준다: 임대 뒤 400ms(mayWrite false)와 첫 fence(시작 후 1초) 사이
+  const slow = { ...real, index: async (a: any, sig?: AbortSignal) => { const r = await real.index(a, sig); if (hold) await new Promise((x) => setTimeout(x, Math.max(0, t0 + 700 - Date.now()))); return r; } };
   // 갱신이 없고 fence(1초)가 늦어, mayWrite만 먼저(400ms) false가 된다
   const s = e.mk("A", { model: slow, renewMs: 3_600_000 });
+  t0 = Date.now();
   await s.start();
   await until(async () => !s.held.includes("L1") && (await readLease(join(e.out("L1"), "lease.json"))) === null, 3000);
   assert.ok(!e.logs.some((l) => l.msg === "lease lost"));
   assert.equal(await readLease(join(e.out("L1"), "lease.json")), null);
-  delay = 0;
+  hold = false;
   await s.tick();
   await s.idle();
   assert.ok(existsSync(join(e.out("L1"), "lease.json.2")));
@@ -352,6 +355,7 @@ test("모델 동시 요청 상한은 주입된 한 클라이언트를 lot들이 
   e.fm.reply(() => "hang");
   const s = e.mk("A", { model: createModel({ baseUrl: e.fm.url, model: "m", timeoutMs: 5000, maxConcurrent: 1 }) });
   await s.start();
-  await new Promise((r) => setTimeout(r, 300));
+  await until(() => e.fm.requests.length >= 1);
+  await new Promise((r) => setTimeout(r, 200)); // 두 번째 요청이 나갈 틈
   assert.equal(e.fm.requests.length, 1);
 });

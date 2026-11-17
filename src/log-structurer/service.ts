@@ -129,12 +129,13 @@ export class Structurer {
             h.worker = await openLot(this.cfg, { model: this.cfg.model, systemOf: (n) => this.systemOf(n), mayWrite: () => this.mayWrite(h), signal: h.abort.signal }, lot);
           } catch (e) {
             await this.drop(h);
+            this.deferUntil.set(lot, this.cfg.now() + this.cfg.idleScanMs); // 계속 실패하는 lot이 매 확인마다 임대 세대를 만들지 않게
             throw e;
           }
           if (h.dead) continue;
           this.startRun(h);
         } catch (e) {
-          this.deferUntil.set(lot, this.cfg.now() + this.cfg.idleScanMs); // 계속 실패하는 lot이 매 확인마다 임대 세대를 만들지 않게
+          // 임대 전의 일시적 오류(readLease, peekLot, mkdir)는 미루지 않고 다음 확인에 다시 한다
           this.cfg.log({ lot, msg: "lot failed", error: errMsg(e) });
         }
       }

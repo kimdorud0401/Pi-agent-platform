@@ -189,6 +189,29 @@ test("한 lot의 오류가 다른 lot을 막지 않음", async () => {
   assert.ok(e.logs.some((l) => l.lot === "L1" && l.error));
 });
 
+test("일시적 오류는 다음 확인에 다시 하고, openLot 실패만 미룸", async () => {
+  const e = await env();
+  await e.write("L1", "a.log", e.text(5));
+  await e.write("L2", "a.log", e.text(5));
+  await mkdir(e.out("L1"), { recursive: true });
+  await writeFile(join(e.out("L1"), "state.json"), "{"); // peekLot에서 실패(임대 전)
+  await mkdir(join(e.out("L2"), "index.jsonl"), { recursive: true }); // openLot에서 실패(repairIndex)
+  const s = await e.svc("A");
+  await s.idle();
+  const gens = async () => (await readdir(e.out("L2"))).filter((n) => /^lease\.json\.\d+$/.test(n)).length;
+  assert.equal(await gens(), 1);
+  assert.equal(e.logs.filter((l) => l.msg === "lot failed").length, 2);
+  await rm(join(e.out("L1"), "state.json"));
+  await s.tick(); // 시계를 움직이지 않은 다음 확인
+  await s.idle();
+  assert.ok((await e.index("L1")).length > 0);
+  assert.equal(await gens(), 1);
+  e.clock.t += 1000; // idleScanMs
+  await s.tick();
+  await s.idle();
+  assert.equal(await gens(), 2);
+});
+
 test("잘못된 lot 이름은 건너뜀", async () => {
   const e = await env();
   await e.write("L1", "a.log", e.text(2));

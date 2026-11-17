@@ -140,6 +140,8 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PORT=8080 node
 | `MAX_ACTIVE` | 아니오 | 50 | 동시 활성 Pi 프로세스 상한. 정수가 아니면 기동 실패 |
 | `LOCAL_RUN_DIR` | 아니오 | OS 임시 폴더/agent-run | 서버 로컬 디스크. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생긴다. **이 서비스 전용 폴더**여야 하고 절대 경로여야 한다: 기동할 때마다 `.agent-run-dir` 표식이 있는 폴더의 내용만 지우고 권한 700으로 쓴다(없거나 빈 폴더는 첫 기동에 표식을 만든다). 표식 없는 비어 있지 않은 폴더는 지우지 않고 기동을 거부한다 |
 
+컨테이너 설정(`CONTAINER_*`)은 13장.
+
 ```sh
 NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> \
 ADVERTISE_ADDR=agent1.example:8081 PORT=8081 MAX_ACTIVE=50 LOCAL_RUN_DIR=/var/lib/agent/run \
@@ -286,3 +288,97 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 - **여러 대**: MCP 세션이 없으므로 로드밸런서에 고정(sticky) 설정이 필요 없다. 어느 관문이든 어떤 요청이든 처리한다. 앞단 프록시는 `/mcp` 응답(SSE)을 버퍼링하지 않아야 하고, 유휴 시간 제한을 15초(keep-alive 간격)보다 길게 둔다.
 - **감사 로그**: 도구 호출마다 한 줄이 남는다. `route: "mcp"`, `tool`, 그리고 `profile`·`id`·`lot`(있을 때)이다. 메시지 본문과 인증키는 남지 않는다.
 - **설치**: 사내 npm 미러에 `@modelcontextprotocol/sdk@1.32.2`와 그 하위 의존성(express, hono 등)이 있어야 `npm ci`가 된다. 미러에 준비할 서로 다른 패키지는 SDK를 포함해 79개다. lock 항목으로는 82개인데, `content-type@2.1.0`이 네 곳에 중첩되어 있기 때문이다. `ajv`·`zod` 등 몇 개는 이전부터 lock에 있었으므로 이 수에 들지 않는다.
+
+## 13. 컨테이너 격리 (4단계)
+
+### 언제 쓰나
+셸·쓰기·수정 도구를 켜는 프로파일은 `profile.json`에 `"isolation": "container"`를 적는다. 이 경우 `allowShellWithoutContainer`는 필요 없다(`account`에서 셸 도구를 쓸 때만 필요). 프로파일에는 이미지·네트워크를 적지 않는다. 그 설정은 에이전트 서버 환경변수에만 있다.
+
+### 환경변수 (에이전트 서버, 7개)
+
+| 변수 | 필수 | 기본 | 설명 |
+|---|---|---|---|
+| `CONTAINER_RUNTIME` | 예 | | `docker`, `podman` 또는 실행 파일 경로. 인자가 필요하면 JSON 문자열 배열: `["sudo","-n","podman"]` (`[`로 시작하면 JSON 배열로 읽는다) |
+| `CONTAINER_IMAGE` | 예 | | Node 22.19 이상이 든 이미지 |
+| `CONTAINER_NETWORK` | 예 | | `--network` 값 |
+| `CONTAINER_USER` | 아니오 | 서버 계정의 `uid:gid` | 컨테이너 안 실행 계정 |
+| `CONTAINER_MEMORY` | 아니오 | `1g` | `--memory` |
+| `CONTAINER_PIDS` | 아니오 | `256` | `--pids-limit` (1 이상 정수) |
+| `CONTAINER_EXTRA_ARGS` | 아니오 | `[]` | `run`에 더 붙일 인자, JSON 문자열 배열 |
+
+- 형식이 틀린 값(JSON 오류, 숫자가 아닌 `CONTAINER_PIDS` 등)은 서버 기동 실패다. 기동할 때 `<runtime> ps`로 런타임도 확인하며, 실행되지 않으면 기동 실패다.
+- 필수 셋 중 하나라도 없으면 서버는 뜨지만 컨테이너 프로파일 세션은 422 `container runtime not configured`이고, 서버 로그에 빠진 변수 이름이 남는다.
+- **모든 에이전트 서버에 같은 컨테이너 설정을 한다.** 422는 관문이 다른 서버로 재시도하지 않으므로, 서버마다 설정이 다르면 같은 요청이 서버에 따라 성공·실패한다.
+
+### 이미지 요건
+Node 22.19 이상의 `node`가 PATH에 있어야 하고, 셸 도구용 `bash`와 에이전트가 쓸 명령이 있어야 한다. Pi는 이미지에 넣지 않는다. NFS의 Pi 런타임 폴더(`runtime/<agent>/<version>`)를 읽기 전용으로 연결해 쓰므로 8장의 Pi 업데이트 절차가 그대로다. (확인한 이미지: `node:22-slim`, node 22.23.5, bash 포함.)
+
+### 연결되는 폴더
+모든 연결은 호스트와 같은 절대 경로다. 컨테이너는 `--read-only`(루트 파일 시스템 읽기 전용), `--tmpfs /tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--init`, `--rm`으로 뜬다. `HOME=/tmp`.
+
+| 연결 | 권한 |
+|---|---|
+| Pi 런타임 폴더(`runtime/<agent>/<version>`) | 읽기 전용 |
+| 경로 차단 extension 파일(`path-guard.ts`) | 읽기 전용 |
+| `LOCAL_RUN_DIR/<프로파일>/<세션>/agent` (프로파일 복사본) | 읽기·쓰기 |
+| `<세션 폴더>/pi` (Pi 세션 파일, 작업 폴더) | 읽기·쓰기 |
+| lot 세션: lot 산출물 폴더 | 읽기 전용 |
+| lot 세션: lot 원본 로그 폴더 (있을 때만) | 읽기 전용 |
+| 복사: 원본 세션의 Pi 파일 폴더(옛 구조면 그 `.jsonl` 하나) | 읽기 전용 |
+
+연결되지 않는 것: 세션 폴더 자체(`meta.json`, `lease.json.N`), 다른 세션, `auth/`, `servers/`. 컨테이너 안에서 이 파일을 고치려는 시도는 실패하고 호스트 파일은 그대로다.
+
+- NFS 경로와 `LOCAL_RUN_DIR`은 **런타임이 보는 호스트 경로**여야 한다(원격 런타임·VM 안의 podman이면 그 안에서 보이는 경로).
+- **`LOCAL_RUN_DIR`과 NFS 마운트 경로를 `/tmp` 아래에 두지 않는다.** `--tmpfs /tmp`와 `/tmp` 아래의 `-v`는 함께 동작하지만(쓰기도 호스트에 반영됨), 연결 지점의 상위 폴더가 tmpfs 안에 만들어져 그 폴더(예: 세션 폴더)에 컨테이너 안에서 임시 파일을 만들 수 있다. 호스트에는 영향이 없으나 "세션 폴더에 쓰기 실패"라는 검증이 흐려진다.
+
+### 네트워크
+서버는 `--network <CONTAINER_NETWORK>`만 붙인다. 나가는 길 제한은 운영자가 만든다. 예시 둘:
+
+1. 내부 전용 네트워크 + 프록시. `docker network create --internal agent-net`으로 외부 경로가 없는 네트워크를 만들고, 그 네트워크와 바깥 네트워크 양쪽에 붙은 프록시 컨테이너를 둔다. 프록시는 모델 서버와 MCP 주소만 통과시킨다. 에이전트 컨테이너(`CONTAINER_NETWORK=agent-net`)는 프록시로만 나갈 수 있다. 이때 `models.json`의 `baseUrl`은 프록시 주소다.
+2. 호스트 방화벽. 네트워크 대역을 알고 있을 때 `DOCKER-USER` 체인에 규칙을 둔다(대역 `172.30.0.0/16`, 모델 서버 `10.0.0.5:8000` 예시):
+   ```sh
+   docker network create --subnet 172.30.0.0/16 agent-net
+   iptables -I DOCKER-USER -s 172.30.0.0/16 -j DROP
+   iptables -I DOCKER-USER -s 172.30.0.0/16 -d 10.0.0.5 -p tcp --dport 8000 -j ACCEPT   # 위에 끼워 넣으므로 ACCEPT가 DROP보다 먼저 평가된다
+   iptables -I DOCKER-USER -s 172.30.0.0/16 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+   ```
+   MCP 주소도 같은 방식으로 ACCEPT를 더한다. DNS를 쓴다면 DNS 서버도 허용한다.
+
+`models.json`의 `baseUrl`은 컨테이너 **안에서** 닿는 주소여야 한다(`127.0.0.1`은 컨테이너 자신이다. `--network host`일 때만 호스트와 같다). `CONTAINER_NETWORK=none`이면 모델에 닿지 못해 메시지가 오류로 끝난다(매달리지 않음, 시험으로 확인).
+
+### rootless podman
+`CONTAINER_EXTRA_ARGS='["--userns=keep-id"]'`를 쓰고 `CONTAINER_USER`는 서버 계정의 `uid:gid`로 한다. NFS에 쓰인 세션 파일의 소유자가 서버 계정과 같아야 서버가 다시 읽고 복사할 수 있다. `--userns=keep-id` 없이는 컨테이너 안 uid 1000이 호스트의 하위 uid(예: 100999)로 매핑되어 `LOCAL_RUN_DIR/.../agent`를 쓰지 못하고, Pi가 기동 단계에서 `Credential store read failed ... auth.json EACCES`로 실패한다(관측).
+
+### SELinux
+NFS에는 `:z` 재표시가 되지 않는 경우가 많다. `CONTAINER_EXTRA_ARGS='["--security-opt","label=disable"]'` 또는 사내 정책에 맞는 표시를 쓴다. (시험 환경은 SELinux가 꺼져 있어 확인하지 못했다.)
+
+### 정지와 정리
+- 임대 상실·중단 무시 때 서버가 클라이언트를 죽이고 `rm -f <이름>`으로 컨테이너를 지운다(20초 한도). 관측: 임대를 잃은 뒤 몇 초 안에 컨테이너가 사라졌다.
+- 서버가 뜰 때 자기 이름표(`agent-server=<서버ID 해시8>`)가 붙은 컨테이너를 모두 지운다. 서버가 죽으며 남긴 것을 정리한다.
+- 컨테이너 이름은 `agent-<서버ID 해시8>-<프로파일>-<세션ID 해시8>`이다.
+- 수동 확인: `<runtime> ps -a --filter label=agent-server`
+
+### 기존 세션
+4단계 이전에 만든 세션(`meta.json`에 `filesDir`가 없음)을 컨테이너 프로파일로 열면 422 `session predates container isolation; copy it first`이다. 복사해서 쓴다(복사본은 새 구조로 생긴다).
+
+### 접속 키 노출
+컨테이너 안 에이전트는 자기 프로파일의 `models.json` 키를 셸로 읽을 수 있다(모델 서버 접속에 필요하기 때문). 프로파일마다 다른 키를 써서 피해 범위를 그 프로파일로 줄인다.
+
+### 자원과 측정
+`CONTAINER_MEMORY`·`CONTAINER_PIDS`로 세션당 상한을 둔다. 9장 측정 항목에 **컨테이너 생성 시간**과 **세션당 추가 메모리**를 더한다(운영 환경 값은 아직 없다).
+
+### 실제 런타임 시험
+`CONTAINER_TEST_RUNTIME`, `CONTAINER_TEST_IMAGE`, `PI_CLI`가 있고 Windows가 아닐 때 `test/contract/container-pi.test.ts`가 돈다(없으면 건너뜀). 선택 변수: `CONTAINER_TEST_NETWORK`(기본 `host`, 가짜 모델이 호스트 127.0.0.1에 있으므로), `CONTAINER_TEST_EXTRA_ARGS`, `CONTAINER_TEST_TMP`(임시 폴더 위치, `/tmp` 밖 권장). 임시 폴더는 시험을 실행하는 계정(서버 계정 역할)의 것이어야 한다.
+```sh
+CONTAINER_TEST_RUNTIME=podman CONTAINER_TEST_IMAGE=<Node 22 이미지> CONTAINER_TEST_TMP=<tmp 밖 폴더> \
+PI_CLI=<cli.js> node --test test/contract/container-pi.test.ts
+```
+
+### 확인한 것과 아직 확인 못 한 것
+확인(Ubuntu 24.04 WSL, podman 4.9.3, `node:22-slim`): 없는 이름의 `rm -f`는 종료 코드 0. `run --rm`은 컨테이너가 지워진 뒤에 돌아온다(`ps -a`에 남지 않음). 컨테이너 생성(`true` 실행) 약 0.9~1.0초(rootful, 이미지 로컬). rootful에서 `pi/` 폴더 소유자와 `--user`가 다르면 쓰기가 거부된다(`Permission denied`). rootless는 `--userns=keep-id`로 통과한다.
+
+아직 확인 못 한 것(설계 10장):
+- 운영 서버의 런타임 종류(docker/podman)와 rootless 여부. docker는 실행해 보지 않았다.
+- 사내 레지스트리의 Node 22 이미지.
+- NFS에서의 SELinux `:z`/`label=disable` 필요 여부.
+- 운영 환경의 컨테이너 생성 시간과 세션당 추가 메모리(위 값은 개발 환경 한 대의 값).

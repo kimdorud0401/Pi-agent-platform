@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { KeyStore } from "../../src/gateway/keys.ts";
 import { pickServer } from "../../src/gateway/route.ts";
+import { acquireLease } from "../../src/shared/lease.ts";
 import { paths } from "../../src/shared/paths.ts";
 import { OWNER_SECRET, SCHEMA, addProfile, announce, dirs, fakeAgent, freePort, mkEnv, mkSession, sleep, sseEvents } from "./env.ts";
 
@@ -173,6 +174,21 @@ test("pickServer: 오래된 서버 파일과 제외 목록은 건너뜀", async 
   assert.equal(await pickServer(e.p, "p1", null, ["h:3", "h:2"]), null);
 });
 
+test("pickServer: 임대 주소가 servers/에 없거나 오래됐으면 따르지 않음", async () => {
+  const e = await mkEnv({ maxActive: [] });
+  mkdirSync(e.p.serversDir, { recursive: true });
+  const w = (n: string, addr: string, active: number, age: number) =>
+    writeFileSync(path.join(e.p.serversDir, `${n}.json`), JSON.stringify({ addr, active, updatedAt: new Date(Date.now() - age).toISOString() }));
+  w("a", "h:2", 3, 0); w("b", "h:9", 0, 60_000); w("c", "h:3", 1, 0);
+  // One session folder per lease: a second acquire by the same owner would only renew the first address.
+  for (const [i, [addr, want]] of ([["evil:1", "h:3"], ["h:9", "h:3"], ["h:2", "h:2"]] as const).entries()) {
+    const dir = e.p.sessionDir("p1", `s${i}`);
+    mkdirSync(dir, { recursive: true });
+    assert.ok(await acquireLease(path.join(dir, "lease.json"), "x", addr, 60_000));
+    assert.equal(await pickServer(e.p, "p1", `s${i}`), want, addr);
+  }
+});
+
 test("경로에 ..이 있으면 400", async () => {
   const e = await mkEnv({ maxActive: [5, 5] });
   const c = await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p1" });
@@ -308,6 +324,17 @@ test("공개 응답에는 내부 주소 ownerAddr가 없음", async () => {
   assert.equal(made.status, 503); // the owner answers 409 again after the one redirect
   assert.deepEqual(made.json, { error: "session owner unavailable, retry later" });
   assert.ok(!made.text.includes("ownerAddr") && !made.text.includes("127.0.0.1"), made.text);
+});
+
+test("임대와 409가 가리키는 주소가 등록된 서버가 아니면 그 주소로 보내지 않음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mkSession(e, "p1");
+  const B = await fakeAgent("409"); // never announced to servers/
+  assert.ok(await acquireLease(path.join(e.p.sessionDir("p1", id), "lease.json"), "evil", B.addr, 60_000));
+  const r = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "x" });
+  assert.equal(r.status, 503);
+  assert.deepEqual(r.json, { error: "session owner unavailable, retry later" });
+  assert.equal(B.hits.n, 0, "the unregistered address got nothing");
 });
 
 // ---- final C1: exactly one terminal event ----

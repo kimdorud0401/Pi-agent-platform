@@ -8,7 +8,7 @@ import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
 import type { GatewayConfig } from "./http.ts";
-import { pickServer } from "./route.ts";
+import { liveServers, pickServer } from "./route.ts";
 
 export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 export const str = { type: "string", minLength: 1, maxLength: 200 } as const;
@@ -143,7 +143,11 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
         if (redirected) throw fail(503, OWNER_DOWN); // the owner itself says "not mine": the lease is changing hands
         let owner: unknown;
         try { owner = JSON.parse(text).ownerAddr; } catch {}
-        if (typeof owner === "string" && owner) { redirected = true; addr = owner; continue; }
+        if (typeof owner === "string" && owner) {
+          // The owner address comes from the lease file: follow it only if it is a registered live server.
+          if (!(await liveServers(p)).some((s) => s.addr === owner)) throw fail(503, OWNER_DOWN);
+          redirected = true; addr = owner; continue;
+        }
         return { status: 409, type, body: Readable.from([text]) };
       }
       return { status: res.statusCode ?? 502, type, body: res };

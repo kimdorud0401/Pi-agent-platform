@@ -1,43 +1,66 @@
-import { link, rename, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, link, readdir, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import { readJson, writeJson } from "./json-file.ts";
 
 export type Lease = { owner: string; addr: string; expiresAt: number };
 
-const isErr = (e: unknown, code: string) => (e as { code?: string }).code === code;
+// The lease lives in generation files `<file>.<gen>` (gen = 1, 2, ...). The highest one is current.
+// A generation file is never renamed or deleted here, so a number is used exactly once and the
+// exclusive link in createGeneration is what elects a single winner per number.
+// shortcut: generation files accumulate (one small file per acquisition after release/expiry) and go
+// away only with the session folder, upgrade when one session reaches thousands of generations.
+// shortcut: a highest generation corrupt for an external reason (disk/NFS fault) blocks acquisition
+// until an operator removes it.
 
-// A lease is expired once `now()` reaches `expiresAt`.
-const expired = (lease: Lease, t: number) => lease.expiresAt <= t;
+const gen = (file: string, n: number) => `${file}.${n}`;
+const expired = (l: Lease, t: number) => t >= l.expiresAt;
+const valid = (l: any): l is Lease =>
+  !!l && typeof l.owner === "string" && typeof l.addr === "string" && typeof l.expiresAt === "number";
 
-// Exclusive create: at most one caller succeeds on a free path.
-async function createExclusive(file: string, lease: Lease): Promise<boolean> {
+// Atomic exclusive create: full content in a tmp file, then link (EEXIST if the number is taken).
+export async function createGeneration(file: string, n: number, l: Lease): Promise<boolean> {
+  const tmp = `${file}.tmp.${randomUUID()}`;
   try {
-    await writeFile(file, JSON.stringify(lease, null, 2), { flag: "wx" });
+    await writeFile(tmp, JSON.stringify(l, null, 2));
+    await link(tmp, gen(file, n));
     return true;
   } catch (e) {
-    if (isErr(e, "EEXIST")) return false;
+    if ((e as { code?: string }).code === "EEXIST") return false;
     throw e;
+  } finally {
+    await unlink(tmp).catch(() => {});
   }
 }
 
-// Take over an expired lease. The rename is the only step that can succeed for one caller;
-// the stale copy is checked afterwards because another server may have re-created the lease
-// between our read and our rename. A wrongly moved lease is put back without overwriting.
-async function takeOver(file: string, expected: Lease, owner: string, next: Lease): Promise<boolean> {
-  const stale = `${file}.stale.${owner}`;
+async function highestGen(file: string): Promise<number> {
+  const re = new RegExp(`^${basename(file).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.(\\d+)$`);
+  let names: string[];
   try {
-    await rename(file, stale);
+    names = await readdir(dirname(file));
   } catch (e) {
-    if (isErr(e, "ENOENT")) return false;
+    if ((e as { code?: string }).code === "ENOENT") return 0;
     throw e;
   }
-  const moved = await readJson<Lease>(stale).catch(() => null);
-  if (!moved || moved.owner !== expected.owner || moved.expiresAt !== expected.expiresAt) {
-    await link(stale, file).catch(() => {});
-    await unlink(stale).catch(() => {});
-    return false;
+  return Math.max(0, ...names.map((x) => Number(re.exec(x)?.[1] ?? 0)));
+}
+
+type Current = { gen: number; lease: Lease | null | "corrupt" }; // null = no generation file
+
+async function current(file: string): Promise<Current> {
+  const n = await highestGen(file);
+  if (n === 0) return { gen: 0, lease: null };
+  try {
+    const l = await readJson<unknown>(gen(file, n));
+    return { gen: n, lease: valid(l) ? l : "corrupt" };
+  } catch {
+    return { gen: n, lease: "corrupt" };
   }
-  await unlink(stale).catch(() => {});
-  return createExclusive(file, next);
+}
+
+// After a successful create, a higher generation means we lost the race: report failure.
+async function created(file: string, n: number, l: Lease): Promise<boolean> {
+  return (await createGeneration(file, n, l)) && (await highestGen(file)) === n;
 }
 
 export async function acquireLease(
@@ -47,25 +70,15 @@ export async function acquireLease(
   ttlMs = 30_000,
   now: () => number = Date.now,
 ): Promise<boolean> {
-  const next = (): Lease => ({ owner, addr, expiresAt: now() + ttlMs });
-  if (await createExclusive(file, next())) return true;
-
-  // A corrupt or half-written file means another server is writing it: treat as held.
-  let cur: Lease | null;
-  try {
-    cur = await readJson<Lease>(file);
-  } catch {
-    return false;
-  }
-  if (!cur) return createExclusive(file, next()); // released in the meantime
-
+  // Take the time before reading: a stale read can then only look expired if the clock really passed it.
   const t = now();
-  if (!expired(cur, t)) {
-    if (cur.owner !== owner) return false;
-    await writeJson(file, next());
-    return true;
-  }
-  return takeOver(file, cur, owner, next());
+  const next: Lease = { owner, addr, expiresAt: t + ttlMs };
+  const cur = await current(file);
+  if (cur.lease === null) return created(file, 1, next);
+  if (cur.lease === "corrupt") return false;
+  if (expired(cur.lease, t)) return created(file, cur.gen + 1, next);
+  if (cur.lease.owner !== owner) return false;
+  return renewLease(file, owner, ttlMs, now);
 }
 
 export async function renewLease(
@@ -74,37 +87,27 @@ export async function renewLease(
   ttlMs = 30_000,
   now: () => number = Date.now,
 ): Promise<boolean> {
-  let cur: Lease | null;
-  try {
-    cur = await readJson<Lease>(file);
-  } catch {
+  const cur = await current(file);
+  const t = now();
+  if (!cur.lease || cur.lease === "corrupt" || cur.lease.owner !== owner || expired(cur.lease, t)) return false;
+  const own = gen(file, cur.gen);
+  await writeJson(own, { ...cur.lease, expiresAt: t + ttlMs });
+  const successor = await access(gen(file, cur.gen + 1)).then(() => true, () => false);
+  // If we stalled past the old expiry while writing, someone may have taken over: give the lease up.
+  if (successor || now() >= cur.lease.expiresAt) {
+    if (!successor) await writeJson(own, { ...cur.lease, expiresAt: 0 });
     return false;
   }
-  const t = now();
-  if (!cur || cur.owner !== owner || expired(cur, t)) return false;
-  await writeJson(file, { ...cur, expiresAt: t + ttlMs });
   return true;
 }
 
 export async function releaseLease(file: string, owner: string): Promise<void> {
-  let cur: Lease | null;
-  try {
-    cur = await readJson<Lease>(file);
-  } catch {
-    return;
-  }
-  if (cur?.owner !== owner) return;
-  await unlink(file).catch((e) => {
-    if (!isErr(e, "ENOENT")) throw e;
-  });
+  const cur = await current(file);
+  if (!cur.lease || cur.lease === "corrupt" || cur.lease.owner !== owner) return;
+  await writeJson(gen(file, cur.gen), { ...cur.lease, expiresAt: 0 });
 }
 
 export async function readLease(file: string, now: () => number = Date.now): Promise<Lease | null> {
-  let cur: Lease | null;
-  try {
-    cur = await readJson<Lease>(file);
-  } catch {
-    return null;
-  }
-  return cur && !expired(cur, now()) ? cur : null;
+  const cur = await current(file);
+  return cur.lease && cur.lease !== "corrupt" && !expired(cur.lease, now()) ? cur.lease : null;
 }

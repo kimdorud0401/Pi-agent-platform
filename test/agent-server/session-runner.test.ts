@@ -1,0 +1,304 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { AgentAdapter, AgentHandle, StartSpec } from "../../src/agent-server/adapter.ts";
+import { ModelError } from "../../src/agent-server/pi-adapter.ts";
+import { AgentCrashedError, ResponseFormatError, SessionRunner, TimeoutError } from "../../src/agent-server/session-runner.ts";
+import type { Profile } from "../../src/shared/profile.ts";
+import type { AgentEvent } from "../../src/shared/types.ts";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+class FakeHandle implements AgentHandle {
+  agent: FakeAgent;
+  exitCbs: Array<() => void> = [];
+  stopped = false;
+  aborts = 0;
+  abortFails = false;
+  private hangReject?: (e: Error) => void;
+  constructor(agent: FakeAgent) { this.agent = agent; }
+  async send(message: string, onEvent: (e: AgentEvent) => void): Promise<string> {
+    const a = this.agent;
+    a.messages.push(message);
+    a.running++;
+    a.maxRunning = Math.max(a.maxRunning, a.running);
+    try {
+      onEvent({ type: "text", delta: "x" });
+      return await a.script(message, this);
+    } finally {
+      a.running--;
+    }
+  }
+  hang(): Promise<string> { return new Promise((_, rej) => (this.hangReject = rej)); }
+  async abort() {
+    this.aborts++;
+    if (this.abortFails) throw new Error("abort failed");
+    this.hangReject?.(new ModelError("run aborted"));
+  }
+  async history() { return [{ role: "user" }]; }
+  async stop() { this.stopped = true; this.crash(); } // killing the process fires onExit and fails the in-flight send
+  onExit(cb: () => void) { this.exitCbs.push(cb); }
+  crash() {
+    this.exitCbs.forEach((cb) => cb());
+    this.hangReject?.(new Error("agent process exited (code 1)"));
+  }
+}
+class FakeAgent implements AgentAdapter {
+  starts = 0;
+  messages: string[] = [];
+  running = 0;
+  maxRunning = 0;
+  handles: FakeHandle[] = [];
+  script: (message: string, h: FakeHandle) => Promise<string> | string = () => "ok";
+  async start(_spec: StartSpec) {
+    this.starts++;
+    const h = new FakeHandle(this);
+    this.handles.push(h);
+    return h;
+  }
+  async fork() {}
+}
+
+const mkProfile = (over: Partial<Profile> = {}): Profile => ({
+  name: "p", agent: "pi", runtimeVersion: "1", model: "m", tools: ["read"], isolation: "account",
+  allowShellWithoutContainer: false, attachLotSummary: true, idleTimeoutSec: 600, agentDir: "a", ...over,
+});
+const spec = (profile: Profile): StartSpec => ({
+  profile, cliPath: "c", agentDir: "a", sessionDir: "s", sessionId: "s1", cwd: ".", allowedRoots: [], guardPath: "g",
+});
+function setup(over: Partial<Profile> = {}) {
+  const agent = new FakeAgent();
+  const calls = { idle: 0, active: 0 };
+  const profile = mkProfile(over);
+  const runner = new SessionRunner(agent, async () => spec(profile), { onIdle: () => calls.idle++, onActive: () => calls.active++ });
+  return { agent, runner, calls };
+}
+const schema = { type: "object", properties: { n: { type: "number" } }, required: ["n"] };
+
+test("동시에 보낸 세 요청이 순서대로 하나씩 처리됨", async () => {
+  const { agent, runner } = setup();
+  agent.script = async (m) => { await sleep(10); return "re:" + m; };
+  const rs = await Promise.all(["a", "b", "c"].map((m) => runner.send(m)));
+  assert.deepEqual(rs.map((r) => r.text), ["re:a", "re:b", "re:c"]);
+  assert.deepEqual(agent.messages, ["a", "b", "c"]);
+  assert.equal(agent.maxRunning, 1);
+  assert.equal(agent.starts, 1);
+  await runner.stop();
+});
+
+test("쉬면 프로세스를 내리고 onIdle 호출", async () => {
+  const { agent, runner, calls } = setup({ idleTimeoutSec: 0.05 });
+  await runner.send("hi");
+  assert.equal(runner.active, true);
+  assert.equal(calls.active, 1);
+  await sleep(150);
+  assert.equal(runner.active, false);
+  assert.equal(agent.handles[0].stopped, true);
+  assert.equal(calls.idle, 1);
+});
+
+test("내려간 뒤 다음 요청에 다시 뜸", async () => {
+  const { agent, runner } = setup({ idleTimeoutSec: 0.05 });
+  await runner.send("1");
+  await sleep(150);
+  await runner.send("2");
+  assert.equal(agent.starts, 2);
+  await runner.stop();
+});
+
+test("새 요청이 오면 쉬는 타이머가 취소됨", async () => {
+  const { runner, calls } = setup({ idleTimeoutSec: 0.1 });
+  await runner.send("1");
+  await sleep(60);
+  await runner.send("2");
+  await sleep(60);
+  assert.equal(calls.idle, 0);
+  assert.equal(runner.active, true);
+  await runner.stop();
+});
+
+test("요약 파일이 있으면 앞에 붙임", async () => {
+  const { agent, runner } = setup();
+  const f = path.join(mkdtempSync(path.join(tmpdir(), "sr-")), "summary.md");
+  writeFileSync(f, "S");
+  await runner.send("hi", { summaryFile: f });
+  assert.equal(agent.messages[0], "[lot 현황 요약]\nS\n\n[요청]\nhi");
+  await runner.stop();
+});
+
+test("요약 파일이 없으면 메시지만", async () => {
+  const { agent, runner } = setup();
+  await runner.send("hi", { summaryFile: path.join(tmpdir(), "no-such-dir-xyz", "summary.md") });
+  assert.equal(agent.messages[0], "hi");
+  await runner.stop();
+});
+
+test("요약 파일 읽기 오류가 ENOENT가 아니면 전파됨", async () => {
+  const { agent, runner } = setup();
+  // a directory path gives EISDIR, not ENOENT
+  await assert.rejects(runner.send("hi", { summaryFile: tmpdir() }), (e: any) => e.code === "EISDIR");
+  assert.equal(agent.messages.length, 0);
+  await runner.stop();
+});
+
+test("형식이 맞으면 structured 반환", async () => {
+  const { agent, runner } = setup({ responseSchema: schema });
+  agent.script = () => '{"n": 3}';
+  assert.deepEqual(await runner.send("q"), { text: '{"n": 3}', structured: { n: 3 } });
+  agent.script = () => 'here:\n```json\n{"n": 4}\n```\n';
+  assert.deepEqual((await runner.send("q")).structured, { n: 4 });
+  await runner.stop();
+});
+
+test("형식이 틀리면 한 번 다시 시키고, 맞으면 성공", async () => {
+  const { agent, runner } = setup({ responseSchema: schema });
+  let n = 0;
+  agent.script = () => (n++ === 0 ? "not json" : '{"n": 1}');
+  const r = await runner.send("q");
+  assert.deepEqual(r.structured, { n: 1 });
+  assert.equal(agent.messages.length, 2);
+  assert.equal(agent.messages[1], "응답이 정해진 형식에 맞지 않습니다. 다음 JSON Schema에 맞는 JSON만 다시 답하세요: " + JSON.stringify(schema));
+  await runner.stop();
+});
+
+test("두 번 틀리면 502와 raw", async () => {
+  const { agent, runner } = setup({ responseSchema: schema });
+  let n = 0;
+  agent.script = () => (n++ === 0 ? '{"n": "x"}' : '{"m": 1}');
+  await assert.rejects(runner.send("q"), (e: any) => e instanceof ResponseFormatError && e.statusCode === 502 && e.raw === '{"m": 1}');
+  assert.equal(agent.messages.length, 2);
+  await runner.stop();
+});
+
+test("시간 초과면 abort 후 504, 다음 요청은 처리됨", async () => {
+  const { agent, runner } = setup();
+  agent.script = (m, h) => (m === "slow" ? h.hang() : "ok:" + m);
+  const slow = runner.send("slow", { timeoutSec: 0.05 });
+  const next = runner.send("next");
+  // adapter rejects with ModelError after abort; the caller must still see TimeoutError
+  await assert.rejects(slow, (e: any) => e instanceof TimeoutError && e.statusCode === 504);
+  assert.equal(agent.handles[0].aborts, 1);
+  assert.equal((await next).text, "ok:next");
+  assert.equal(agent.starts, 1);
+  await runner.stop();
+});
+
+test("시간은 대기열 대기 시간을 포함하지 않음", async () => {
+  const { agent, runner } = setup();
+  agent.script = async (m) => { await sleep(80); return m; };
+  const first = runner.send("a");
+  const second = runner.send("b", { timeoutSec: 0.12 });
+  assert.equal((await first).text, "a");
+  assert.equal((await second).text, "b");
+  await runner.stop();
+});
+
+test("abort가 실패하면 프로세스를 내리고 다음 요청은 새로 뜸", async () => {
+  const { agent, runner } = setup();
+  agent.script = (m, h) => {
+    if (m === "slow") { h.abortFails = true; return h.hang(); }
+    return "ok";
+  };
+  await assert.rejects(runner.send("slow", { timeoutSec: 0.05 }), TimeoutError);
+  assert.equal(agent.handles[0].stopped, true);
+  assert.equal(runner.active, false);
+  assert.equal((await runner.send("next")).text, "ok");
+  assert.equal(agent.starts, 2);
+  await runner.stop();
+});
+
+test("프로세스가 죽으면 502, 다음 요청은 다시 떠서 성공", async () => {
+  const { agent, runner } = setup();
+  agent.script = (m, h) => {
+    if (m === "die") { setTimeout(() => h.crash(), 10); return h.hang(); }
+    return "ok";
+  };
+  await assert.rejects(runner.send("die"), (e: any) => e instanceof AgentCrashedError && e.statusCode === 502);
+  assert.equal(runner.active, false);
+  assert.equal((await runner.send("again")).text, "ok");
+  assert.equal(agent.starts, 2);
+  await runner.stop();
+});
+
+test("onEvent가 던져도 요청이 끝까지 처리됨", async () => {
+  const { runner } = setup();
+  let seen = 0;
+  const r = await runner.send("hi", { onEvent: () => { seen++; throw new Error("client gone"); } });
+  assert.equal(r.text, "ok");
+  assert.ok(seen > 0);
+  assert.equal((await runner.send("next")).text, "ok");
+  await runner.stop();
+});
+
+test("runBetweenTurns는 진행 중 요청이 끝난 뒤 실행됨", async () => {
+  const { agent, runner } = setup();
+  const order: string[] = [];
+  agent.script = async () => { await sleep(30); order.push("send-done"); return "ok"; };
+  const s = runner.send("a");
+  const b = runner.runBetweenTurns(async () => { order.push("between"); assert.equal(agent.running, 0); return 42; });
+  const s2 = runner.send("c");
+  assert.equal(await b, 42);
+  await Promise.all([s, s2]);
+  assert.deepEqual(order, ["send-done", "between", "send-done"]);
+  await runner.stop();
+});
+
+test("runBetweenTurns 오류는 호출자에게 전달되고 대기열은 계속됨", async () => {
+  const { agent, runner } = setup();
+  await assert.rejects(runner.runBetweenTurns(async () => { throw new Error("copy failed"); }), /copy failed/);
+  assert.equal(agent.starts, 0);
+  assert.equal(runner.active, false);
+  assert.equal((await runner.send("hi")).text, "ok");
+  await runner.stop();
+});
+
+test("history는 프로세스를 띄워 읽음", async () => {
+  const { agent, runner } = setup();
+  assert.deepEqual(await runner.history(), [{ role: "user" }]);
+  assert.equal(agent.starts, 1);
+  await runner.stop();
+});
+
+test("abort는 진행 중 요청을 중단하고, 없으면 바로 끝남", async () => {
+  const { agent, runner } = setup();
+  await runner.abort();
+  agent.script = (_m, h) => h.hang();
+  const p = runner.send("slow");
+  await sleep(20);
+  await runner.abort();
+  await assert.rejects(p, ModelError);
+  await runner.stop();
+});
+
+test("stop하면 대기 중 요청은 503, 프로세스는 내려감", async () => {
+  const { agent, runner } = setup();
+  agent.script = (_m, h) => h.hang();
+  const first = runner.send("a");
+  first.catch(() => {});
+  const queued = runner.send("b");
+  const queued2 = runner.runBetweenTurns(async () => 1);
+  await sleep(20);
+  await runner.stop();
+  await assert.rejects(queued, (e: any) => e.statusCode === 503 && e.message === "session stopped");
+  await assert.rejects(queued2, (e: any) => e.statusCode === 503);
+  await assert.rejects(first);
+  assert.equal(agent.handles[0].stopped, true);
+  assert.equal(runner.active, false);
+  assert.deepEqual(agent.messages, ["a"]);
+});
+
+test("시간 초과 뒤 어댑터가 ModelError를 내도 TimeoutError로 전달됨", async () => {
+  const { agent, runner } = setup();
+  agent.script = (_m, h) => h.hang();
+  await assert.rejects(runner.send("x", { timeoutSec: 0.03 }), (e: any) => e instanceof TimeoutError && !(e instanceof ModelError));
+  await runner.stop();
+});
+
+test("ModelError는 그대로 전달됨", async () => {
+  const { agent, runner } = setup();
+  agent.script = () => { throw new ModelError("model returned no answer"); };
+  await assert.rejects(runner.send("x"), ModelError);
+  await runner.stop();
+});

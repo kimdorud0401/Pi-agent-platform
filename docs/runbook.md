@@ -19,7 +19,8 @@ chown -R ops <NFS>/agent/profiles
 setfacl -R -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/profiles        # 기존 파일: gw 읽기·쓰기, agent 읽기, 그 밖은 없음
 setfacl -R -d -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/profiles     # 새 파일·폴더도 같은 권한(기본 ACL), 그 밖은 없음
 chmod -R o-rwx <NFS>/agent/profiles                                  # 그 밖의 계정은 접근 불가
-chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers <NFS>/agent/lots
+chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers
+chown ops:ops <NFS>/agent/lots && chmod 1755 <NFS>/agent/lots      # agent 소유로 두지 않는다. ACL은 14장 "계정과 권한"
 chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 ```
 권한은 ACL이 정한다. 관문의 umask는 바꾸지 않는다. 마스크 `m::rwX`를 넓게 두는 이유: 기본 마스크가 좁으면 새로 만든 파일에서 gw의 쓰기나 agent의 읽기가 마스크에 막혀 사라지기 때문이다.
@@ -42,7 +43,7 @@ NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신
 - **관리자 화면에서 프로파일을 다른 프로파일로부터 만들면 `agent/models.json`(접속 키)도 함께 복사된다.** 복사본도 같은 기본 ACL을 받으므로 `agent`는 읽기만 하고 프로파일을 바꿀 수 없다. 그래서 세션(셸 도구 포함)이 프로파일을 바꾸는 일은 없다.
 - `gw`가 만든 파일은 `gw` 소유다. `ops`가 그 파일을 고치려면 root(sudo)로 고치거나, ACL `d:u:ops:rwX`를 함께 준다.
 - 프로파일 쓰기는 `gw`와 ops만 가진다. 그래서 관리자 화면에서 `profile.json`의 `allowShellWithoutContainer`를 켤 수 있다(3장). 관리자 권한은 이것까지 할 수 있는 사람에게만 준다.
-- `lots/`에 `summary.md`, `index.jsonl`, `state.json`, `lease.json.<n>`을 쓰는 구조화 서비스 계정(`structurer`)에는 쓰기 권한이 필요하다. 권한 설정은 14장에서 다룬다.
+- `lots/`에 `summary.md`, `index.jsonl`, `state.json`, `lease.json.<n>`을 쓰는 구조화 서비스 계정(`structurer`)에는 쓰기 권한이 필요하고, `agent`는 읽기만 한다. 권한 설정은 14장 "계정과 권한"에서 다룬다. 구조화 서비스를 아직 쓰지 않아도 그 절의 `lots/` 명령은 실행한다. 에이전트 서버가 lot 세션을 시작할 때 `lots/<lot>`를 만들기 때문이다.
 - **에이전트 서버 호스트는 `auth/`를 마운트하지 않는다.** NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 분리하거나 `agent` 계정이 접근할 수 없게 700으로 막는다. 에이전트 서버 코드는 이 경로를 읽지 않는다.
 - 원본 로그 폴더(`LOG_ROOT`, 예: `/data/lot-logs`)는 에이전트 서버에 읽기 전용으로 마운트한다. 다른 시스템이 `<LOG_ROOT>/<lot>/`로 복사해 넣는다.
 - 에이전트 서버는 반드시 전용 저권한 계정으로 실행한다. 경로 차단(`path-guard`)은 같은 계정의 다른 세션을 읽지 못하게 하는 장치이고, 계정 권한이 최종 방어선이다.
@@ -435,21 +436,41 @@ lot 폴더에는 산출물 네 파일이 생긴다.
 - `<NFS>/agent/systems.json`: 읽기.
 - `auth/`, `profiles/`, `sessions/`: 마운트하지 않거나 접근할 수 없게 둔다.
 
-에이전트 서버 계정(`agent`)은 `lots/`를 읽기만 하면 된다. 다만 세션 작업 폴더가 `lots/<lot>/`이므로, 폴더가 없을 때 만들 수 있는 권한은 남겨 둔다.
+에이전트 서버 계정(`agent`)은 lot 산출물(`state.json`, `index.jsonl`, `summary.md`, `lease.json.<n>`)을 **읽기만** 한다. 세션이 이 파일을 고치면 구조화 서비스가 그 값을 믿고 진행하기 때문이다. lot 폴더의 내용은 외부 로그에서 오므로, 그 안의 문장에 조종된 세션이 쓰기를 시도할 수 있다. 다만 에이전트 서버는 lot 세션을 시작할 때 `lots/<lot>/`가 없으면 만든다(`mkdir -p`). 그래서 `agent`는 `lots/` 폴더 자체에만 쓰기 권한을 가지고, 그 아래에서는 읽기만 한다.
 
-`lots/<lot>/` 폴더는 두 서비스 중 먼저 닿는 쪽이 만든다. 에이전트 서버도 세션을 시작할 때 `mkdir`을 하기 때문이다. 어느 쪽이 만들어도 `structurer`가 쓰고 `agent`가 읽을 수 있도록 `lots/`에 기본 ACL을 준다.
-
-```sh
-setfacl -d -m u:structurer:rwX,u:agent:rwX <NFS>/agent/lots
-```
-
-기본 ACL은 그 뒤에 만들어지는 폴더에만 적용된다. 이미 있는 lot 폴더에는 같은 항목을 재귀로 준다.
+새로 설치할 때 아래 명령을 모두 실행한다. 1장에서 `lots/`를 `ops` 소유, sticky(`1755`)로 만든 뒤다.
 
 ```sh
-setfacl -R -m u:structurer:rwX,u:agent:rwX <NFS>/agent/lots
+# 1) lots/ 자체: 두 계정 모두 lot 폴더를 만들 수 있다.
+#    sticky 비트 때문에 자기가 만든 폴더만 지우거나 이름을 바꿀 수 있다.
+setfacl -m u:structurer:rwx,u:agent:rwx,m::rwx <NFS>/agent/lots
+# 2) lots/ 아래에 새로 생기는 모든 것(누가 만들든): structurer는 읽기·쓰기, agent는 읽기만
+setfacl -d -m u:structurer:rwX,u:agent:rX,m::rwX <NFS>/agent/lots
 ```
 
-ACL을 쓸 수 없으면 `lots/`를 `lotwriters` 그룹 소유로 하고 setgid(`chmod 2775 <NFS>/agent/lots`)를 건 뒤, 두 서비스 계정을 그 그룹에 넣고 두 서비스를 umask 002로 실행한다. setgid만으로는 그룹 쓰기 권한이 생기지 않는다.
+`lots/`를 `agent` 소유로 두면 안 된다(예전 1장의 방식). 소유자는 sticky 비트와 상관없이 그 아래 폴더의 이름을 바꿀 수 있다. 그러면 `agent`가 구조화 서비스의 lot 폴더를 치우고 같은 이름으로 자기 폴더를 만들 수 있다.
+
+이미 운영 중인 설치에서는 1장의 `chown`·`chmod` 줄과 위 두 줄을 실행한 뒤, 이미 있는 lot 폴더에도 같은 권한을 준다. `-R`을 `lots/` 자체에 쓰지 않는다. 그러면 1)의 `agent` 쓰기 권한이 읽기로 바뀐다.
+
+```sh
+chown -R structurer:structurer <NFS>/agent/lots/*      # 에이전트가 만든 폴더도 구조화 서비스 소유로 바꾼다
+find <NFS>/agent/lots -mindepth 1 -exec setfacl -m u:structurer:rwX,u:agent:rX,m::rwX {} +
+find <NFS>/agent/lots -mindepth 1 -type d -exec setfacl -d -m u:structurer:rwX,u:agent:rX,m::rwX {} +
+```
+
+확인(`<lot>`은 구조화 서비스가 한 번 처리한 lot):
+- `getfacl <NFS>/agent/lots`: `# flags: --t`, `user:agent:rwx`, `user:structurer:rwx`, `default:user:agent:r-x`, `default:user:structurer:rwx`가 보여야 한다.
+- `getfacl <NFS>/agent/lots/<lot>/summary.md`: `user:agent:r-x	#effective:r--`, `user:structurer:rwx	#effective:rw-`처럼 유효 권한이 agent는 `r--`, structurer는 `rw-`여야 한다. `state.json`, `index.jsonl`도 같다.
+- `summary.md`를 `agent`가 읽을 수 없으면 그 lot의 모든 요청이 실패한다(에이전트 서버는 파일이 없을 때만 넘어간다). 그러므로 이 확인을 건너뛰지 않는다.
+
+남는 한계: `agent`가 먼저 만든 lot 폴더는 `agent` 소유다. 그 안의 파일 자체는 쓸 수 없지만, 폴더 소유자이므로 `agent`는 파일을 지우고 새로 만들 수 있다(가짜 `state.json` 포함). 폴더의 `chmod`와 ACL 변경도 할 수 있다. 완전한 읽기 전용은 구조화 서비스가 폴더를 만든 lot에만 보장된다. 줄이는 방법은 세 가지다.
+- 구조화 서비스를 에이전트 세션보다 먼저 띄운다. 그러면 확인 주기마다 새 lot 폴더를 구조화 서비스가 만든다.
+- `agent` 소유의 lot 폴더가 보이면(`ls -l <NFS>/agent/lots`) 위의 `chown -R structurer:structurer`로 바꾼다.
+- 쓰기 도구를 켠 lot 세션은 컨테이너로만 돌린다(13장). 컨테이너에서는 lot 폴더를 읽기 전용으로 마운트한다.
+
+ACL이 필요하다. 그룹과 umask만으로 하는 방식(1장의 폴백)으로는 "두 계정 모두 폴더를 만들고, 그 아래에서는 `agent`가 읽기만 한다"를 확인하지 않았으므로 안내하지 않는다. NFSv4 마운트에서는 1장의 안내대로 `nfs4_setfacl`로 같은 항목을 준다. 아래로 물려주는 상속 플래그(`f`, `d`)를 붙여야 한다. 이 경로는 확인하지 않았다.
+
+위 명령과 결과는 ext4(WSL)에서 각 계정으로 실제로 쓰기를 시도해 확인했다. 실제 NFS에서는 운영 투입 전에 위 확인 줄로 다시 본다.
 
 ### 경로 일치
 

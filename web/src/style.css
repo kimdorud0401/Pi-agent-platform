@@ -16,3 +16,9 @@ li.sel { background: #e8f0fe; }
 .tool { color: #555; font-size: .9em; margin-left: 1rem; }
 .chat form { display: flex; gap: .4rem; padding-top: .4rem; }
 .chat form input { flex: 1; }
+table { border-collapse: collapse; }
+th, td { border-bottom: 1px solid #ddd; padding: .2rem .5rem; text-align: left; }
+.row { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; margin: .5rem 0; }
+.edit { display: block; width: 100%; font-family: monospace; box-sizing: border-box; }
+.admin { padding: .6rem; overflow: auto; }
+.issued { background: #fff8e1; padding: .5rem; margin-bottom: .5rem; }

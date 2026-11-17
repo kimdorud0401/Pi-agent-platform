@@ -1,0 +1,73 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, errText } from "../api.ts";
+
+type P = { name: string; valid: boolean; error?: string };
+type Detail = { profileJson: unknown; systemPrompt: string; error?: string };
+
+function Editor({ name }: { name: string }) {
+  const [json, setJson] = useState<string | null>(null);
+  const [sys, setSys] = useState("");
+  const [warn, setWarn] = useState("");
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    api<Detail>(`/v1/admin/profiles/${encodeURIComponent(name)}`).then(
+      (d) => { setJson(JSON.stringify(d.profileJson, null, 2)); setSys(d.systemPrompt); setWarn(d.error ?? ""); },
+      (e) => setErr(errText(e)));
+  }, [name]);
+  const save = async (body: { profileJson?: object; systemPrompt?: string }) => {
+    setMsg(""); setErr("");
+    try { await api(`/v1/admin/profiles/${encodeURIComponent(name)}`, { method: "PUT", body }); setMsg("저장했습니다"); } catch (e) { setErr(errText(e)); }
+  };
+  const saveJson = () => {
+    let v: unknown;
+    try { v = JSON.parse(json ?? ""); } catch (e) { setMsg(""); setErr(`JSON 오류: ${(e as Error).message}`); return; }
+    if (typeof v !== "object" || v === null || Array.isArray(v)) { setErr("JSON 오류: 객체여야 합니다"); return; }
+    return save({ profileJson: v });
+  };
+  if (json === null) return err ? <p role="alert" className="err">{err}</p> : <p className="muted">불러오는 중…</p>;
+  return (
+    <div>
+      <h4>{name}</h4>
+      {warn && <p className="err">{warn}</p>}
+      {err && <p role="alert" className="err">{err}</p>}
+      {msg && <p role="status">{msg}</p>}
+      <label>profile.json<textarea className="edit" rows={14} value={json} onChange={(e) => setJson(e.target.value)} /></label>
+      <button onClick={saveJson}>profile.json 저장</button>
+      <label>SYSTEM.md<textarea className="edit" rows={10} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
+      <button onClick={() => save({ systemPrompt: sys })}>SYSTEM.md 저장</button>
+    </div>
+  );
+}
+
+export function Profiles() {
+  const [list, setList] = useState<P[]>([]);
+  const [err, setErr] = useState("");
+  const [sel, setSel] = useState("");
+  const [nf, setNf] = useState({ name: "", from: "" });
+  const reload = useCallback(() => { api<P[]>("/v1/admin/profiles").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, []);
+  useEffect(reload, [reload]);
+  const create = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try { await api("/v1/admin/profiles", { method: "POST", body: nf }); setSel(nf.name); setNf({ name: "", from: "" }); reload(); } catch (x) { setErr(errText(x)); }
+  };
+  return (
+    <div>
+      <h3>프로파일</h3>
+      {err && <p role="alert" className="err">{err}</p>}
+      <ul>{list.map((p) => (
+        <li key={p.name} className={sel === p.name ? "sel" : ""}>
+          <button className="link" onClick={() => setSel(p.name)}>{p.name}</button>
+          {!p.valid && <span className="err"> 오류: {p.error}</span>}
+        </li>))}</ul>
+      <form className="row" onSubmit={create}>
+        <input required placeholder="새 이름" value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} />
+        <select required aria-label="복사할 원본" value={nf.from} onChange={(e) => setNf({ ...nf, from: e.target.value })}>
+          <option value="">원본 선택</option>{list.map((p) => <option key={p.name}>{p.name}</option>)}
+        </select>
+        <button>복사로 만들기</button>
+      </form>
+      {sel && <Editor key={sel} name={sel} />}
+    </div>
+  );
+}

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter } from "../../src/agent-server/adapter.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
-import { BusyError, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
+import { assertLogRootSeparate, BusyError, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { readLease, renewLease } from "../../src/shared/lease.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -622,4 +622,27 @@ test("느린 servers 파일 쓰기가 갱신 주기보다 길어도 동시에 �
   assert.equal(inFlight, 0);
   assert.equal(finished, started);
   assert.equal(existsSync(path.join(p.serversDir, "s1.json")), false);
+});
+
+test("LOG_ROOT는 절대 경로이고 NFS agent 폴더·LOCAL_RUN_DIR와 겹치면 기동을 거부", async () => {
+  const base = mkdtempSync(path.join(tmpdir(), "lr-test-"));
+  dirs.push(base);
+  const nfs = path.join(base, "data", "nfs"), run = path.join(base, "run");
+  const bad = (logRoot: string, nfsRoot = nfs, localRunDir = run) => assert.throws(() => assertLogRootSeparate(logRoot, nfsRoot, localRunDir), /LOG_ROOT/);
+  bad("relative/logs");
+  bad(path.join(base, "data"));                    // contains NFS_ROOT/agent
+  bad(path.join(nfs, "agent"));                    // equal
+  bad(path.join(nfs, "agent", "lots"));            // inside
+  bad(path.join(base, "run", "logs"));             // inside LOCAL_RUN_DIR
+  bad(base);                                       // contains both
+  assert.doesNotThrow(() => assertLogRootSeparate(path.join(base, "logs"), nfs, run));
+  assert.doesNotThrow(() => assertLogRootSeparate(path.join(nfs, "logs"), nfs, run)); // sibling of agent/
+  if (process.platform !== "win32") {
+    symlinkSync(path.join(nfs, "agent"), path.join(base, "link"), "dir");
+    mkdirSync(path.join(nfs, "agent"), { recursive: true });
+    bad(path.join(base, "link"));
+  }
+  const st = setup();
+  const m = st.mk("s1", { logRoot: path.dirname(st.nfsRoot) }); // contains NFS_ROOT/agent
+  await assert.rejects(m.start(), /LOG_ROOT/);
 });

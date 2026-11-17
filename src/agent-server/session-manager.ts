@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
@@ -54,6 +55,23 @@ const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
 // Where Pi keeps its session files: "pi" sessions use <session>/pi, older ones the session folder itself.
 const piFilesDir = (sessionDir: string, meta: Pick<SessionMeta, "filesDir">) => (meta.filesDir === "pi" ? path.join(sessionDir, "pi") : sessionDir);
 
+// Every session reads all of LOG_ROOT: it must not be, hold or sit inside the NFS agent folder (auth/, other sessions) or LOCAL_RUN_DIR (profile copies with keys).
+const realish = (p: string): string => { // realpath of the deepest existing ancestor plus the missing tail
+  const tail: string[] = [];
+  for (let cur = path.resolve(p); ; cur = path.dirname(cur)) {
+    try { return path.join(realpathSync(cur), ...tail.reverse()); } catch { if (path.dirname(cur) === cur) return path.resolve(p); tail.push(path.basename(cur)); }
+  }
+};
+export function assertLogRootSeparate(logRoot: string, nfsRoot: string, localRunDir: string): void {
+  if (!path.isAbsolute(logRoot)) throw new Error("LOG_ROOT must be an absolute path");
+  const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
+  const log = fold(realish(logRoot));
+  const within = (a: string, b: string) => { const r = path.relative(a, b); return !r.startsWith("..") && !path.isAbsolute(r); }; // equal counts as within
+  const overlaps = (a: string, b: string) => within(a, b) || within(b, a);
+  for (const [name, dir] of [["NFS_ROOT/agent", path.join(nfsRoot, "agent")], ["LOCAL_RUN_DIR", localRunDir]] as const)
+    if (overlaps(log, fold(realish(dir)))) throw new Error(`LOG_ROOT must not be, contain or lie inside ${name}: every session can read LOG_ROOT`);
+}
+
 export class SessionManager {
   private cfg: ManagerConfig;
   private p: ReturnType<typeof paths>;
@@ -101,6 +119,7 @@ export class SessionManager {
   }
 
   async start(): Promise<void> {
+    assertLogRootSeparate(this.cfg.logRoot, this.cfg.nfsRoot, this.cfg.localRunDir);
     // Leftovers of a crashed run hold copies of models.json / auth.json: start from an empty, private folder.
     // A wrong LOCAL_RUN_DIR (`/`, a home folder) must never be emptied: only a folder we marked ourselves is cleared.
     const dir = this.cfg.localRunDir;

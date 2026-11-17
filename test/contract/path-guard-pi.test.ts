@@ -1,6 +1,6 @@
 // Real-Pi contract tests for the path guard (needs env PI_CLI).
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -86,12 +86,13 @@ test("실제 Pi: 허용 안의 없는 파일 read는 가드 사유로 차단", T
 });
 
 // Real Pi started through SessionManager (account isolation): every session reads all lots' output and raw logs, nothing else.
-async function viaManager(lot: string | undefined, target: (d: { p: ReturnType<typeof paths>; other: string }) => string): Promise<string> {
+type Call = { tool: string; args: object };
+async function viaManager(lot: string | undefined, target: (d: { p: ReturnType<typeof paths>; other: string; otherDir: string }) => string | Call): Promise<string> {
   const model = await startFakeModel();
   const root = mkdtempSync(path.join(tmpdir(), "pg-sm-"));
   const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
   mkdirSync(path.join(p.profileDir("p"), "agent"), { recursive: true });
-  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read"] }));
+  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read", "grep", "find"] }));
   writeFileSync(path.join(p.profileDir("p"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   mkdirSync(p.lotOut("L1"), { recursive: true });
   mkdirSync(p.lotLogs("L1"), { recursive: true });
@@ -106,7 +107,9 @@ async function viaManager(lot: string | undefined, target: (d: { p: ReturnType<t
     const other = await m.create({ profile: "p", kind: "plain", owner: "u0" });
     writeFileSync(path.join(p.sessionDir("p", other.id), "pi", "o.txt"), MARKER);
     const s = await m.create({ profile: "p", kind: "plain", owner: "u1", ...(lot ? { lot } : {}) });
-    model.queueToolCall("read", { path: target({ p, other: path.join(p.sessionDir("p", other.id), "pi", "o.txt") }) });
+    const otherDir = path.join(p.sessionDir("p", other.id), "pi");
+    const t = target({ p, other: path.join(otherDir, "o.txt"), otherDir });
+    if (typeof t === "string") model.queueToolCall("read", { path: t }); else model.queueToolCall(t.tool, t.args);
     await m.send("p", s.id, "go");
     return JSON.stringify((model.lastBody().messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => x.content));
   } finally { await m.stop(); await model.close(); rmSync(root, { recursive: true, force: true }); }
@@ -124,4 +127,15 @@ for (const lot of [undefined, "L2"]) {
   });
   test(`실제 Pi(account): ${who}은 다른 세션 폴더를 못 읽음`, T, async () => blocked(await viaManager(lot, ({ other }) => other)));
   test(`실제 Pi(account): ${who}은 auth/를 못 읽음`, T, async () => blocked(await viaManager(lot, ({ p }) => path.join(p.authDir, "keys.json"))));
+}
+
+// A symlink planted in LOG_ROOT/<lot> (copied in by another system) that points at another session folder.
+for (const [tool, args] of [["grep", (d: string) => ({ path: d, pattern: MARKER })], ["find", (d: string) => ({ path: d, pattern: "*" })], ["ls", (d: string) => ({ path: d })]] as const) {
+  test(`실제 Pi: LOG_ROOT 안의 심볼릭 링크를 따라 다른 세션 폴더를 ${tool}로 볼 수 없음`, { ...T, skip: skip || process.platform === "win32" }, async () => {
+    const out = await viaManager(undefined, ({ p, otherDir }) => {
+      symlinkSync(path.dirname(otherDir), path.join(p.lotLogs("L1"), "link"), "dir");
+      return { tool, args: args(p.lotLogs("L1")) };
+    });
+    assert.ok(!out.includes(MARKER), `${tool} leaked through a symlink: ${out}`);
+  });
 }

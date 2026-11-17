@@ -280,9 +280,9 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 | `get_history` | `profile`, `id` | 메시지 기록 `messages` |
 | `abort` | `profile`, `id` | 진행 중인 실행을 멈춘다. `{ ok: true }` |
 
-- **오류**: 도구 오류(`isError`)로 오고, 글이 `error <상태>: <이유>`로 시작한다. 503·504는 잠시 후 다시 시도한다. `send_message`에서 502·504가 나오면 실행이 끝났을 수 있으니 `get_history`로 확인한 뒤에 다시 보낸다.
-- **긴 응답**: `send_message`는 답변이 끝날 때까지 기다린다. 공식 SDK 클라이언트의 요청 시간 제한 기본값은 60초이므로, 클라이언트는 `timeoutSec`보다 길게 잡아야 한다. 진행 알림을 켜고 `resetTimeoutOnProgress`를 쓰거나 `timeout`을 늘린다. 진행 알림은 클라이언트가 `progressToken`을 보낼 때만 오며, 250 ms마다 묶어서 한 번에 최대 2,000자씩 보낸다.
+- **오류**: 도구 오류(`isError`)로 오고, 글이 `error <상태>: <이유>`로 시작한다. 503·504는 잠시 후 다시 시도한다. `send_message`에서 5xx(500·502·503·504)가 나오면 실행이 이미 일부 또는 전부 되었을 수 있으니 `get_history`로 확인한 뒤에 다시 보낸다.
+- **긴 응답**: `send_message`는 답변이 끝날 때까지 기다린다. 공식 SDK 클라이언트의 요청 시간 제한 기본값은 60초다. 클라이언트는 요청 `timeout`(또는 `maxTotalTimeout`)을 그 실행의 `timeoutSec`(생략하면 서버 쪽 제한 600초) 이상으로 잡아야 한다. `resetTimeoutOnProgress`만으로는 부족하다. 진행 알림은 글 조각과 도구 시작 때만 나가므로, 도구 하나가 60초 넘게 조용히 돌면 클라이언트가 먼저 시간 초과된다. 진행 알림은 클라이언트가 `progressToken`을 보낼 때만 오며, 250 ms마다 묶어 보낸다. 알림 글은 미리보기라서 쌓인 글의 마지막 2,000자만 담고 그 앞의 글은 알림에서 빠진다. 답 전체는 결과에 그대로 온다.
 - **연결이 끊겨도 작업은 계속된다.** 다시 보내기 전에 `get_history`로 확인한다. 클라이언트 쪽 취소는 서버 작업을 멈추지 않는다. 멈추려면 `abort` 도구를 쓴다.
 - **여러 대**: MCP 세션이 없으므로 로드밸런서에 고정(sticky) 설정이 필요 없다. 어느 관문이든 어떤 요청이든 처리한다. 앞단 프록시는 `/mcp` 응답(SSE)을 버퍼링하지 않아야 하고, 유휴 시간 제한을 15초(keep-alive 간격)보다 길게 둔다.
 - **감사 로그**: 도구 호출마다 한 줄이 남는다. `route: "mcp"`, `tool`, 그리고 `profile`·`id`·`lot`(있을 때)이다. 메시지 본문과 인증키는 남지 않는다.
-- **설치**: 사내 npm 미러에 `@modelcontextprotocol/sdk@1.32.2`와 그 하위 의존성(express, hono, zod 등 약 90개)이 있어야 `npm ci`가 된다.
+- **설치**: 사내 npm 미러에 `@modelcontextprotocol/sdk@1.32.2`와 그 하위 의존성(express, hono 등)이 있어야 `npm ci`가 된다. 미러에 준비할 서로 다른 패키지는 SDK를 포함해 79개다. lock 항목으로는 82개인데, `content-type@2.1.0`이 네 곳에 중첩되어 있기 때문이다. `ajv`·`zod` 등 몇 개는 이전부터 lock에 있었으므로 이 수에 들지 않는다.

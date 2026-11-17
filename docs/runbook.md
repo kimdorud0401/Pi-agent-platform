@@ -106,11 +106,11 @@ profiles/lot-status/
 | `LOG_ROOT` | 예 | | 원본 로그 경로 |
 | `INTERNAL_TOKEN` | 예 | | 관문과 에이전트 서버가 공유하는 비밀값 |
 | `PORT` | 아니오 | 8080 | |
-| `PUBLIC_URL` | `COOKIE_SECRET`을 쓰면 예 | | 사용자가 브라우저로 여는 주소(`https://...`). `http://`나 `https://`로 시작해야 한다 |
+| `PUBLIC_URL` | `COOKIE_SECRET`을 쓰면 예 | | 사용자가 브라우저로 여는 주소. 브라우저 주소창의 origin(스킴·호스트·포트)과 **정확히 같아야** 한다(다르면 모든 POST가 403 `cross-site request`). 운영에서는 `https://`(TLS는 앞단 프록시에서 끝내도 된다). `http://`이면 `COOKIE_SECURE=false`가 없을 때 기동 실패 |
 | `COOKIE_SECRET` | 아니오 | | 로그인 쿠키 서명 비밀값. 32바이트 이상. 없으면 쿠키 로그인과 `/auth`가 꺼진다. 관문이 여러 대면 모두 같은 값 |
 | `ADMIN_SUBJECTS` | 아니오 | | 관리자로 둘 사번 목록(쉼표로 구분) |
 | `SESSION_HOURS` | 아니오 | 8 | 로그인 유지 시간(시간). 0 이하면 기동 실패 |
-| `COOKIE_SECURE` | 아니오 | true | `false`는 로컬 개발(http)에서만 쓴다 |
+| `COOKIE_SECURE` | 아니오 | true | `false`는 로컬 개발(http)에서만 쓴다. 브라우저는 localhost가 아닌 http 페이지에서 `Secure` 쿠키를 저장하지 않으므로 http `PUBLIC_URL`과 함께 쓰면 기동을 거부한다 |
 | `KEY_LOGIN` | 아니오 | true | 화면에서 API 키로 로그인 허용. SAML을 붙인 뒤 `false` |
 | `WEB_DIR` | 아니오 | `<저장소>/web/dist`(있을 때) | 화면 파일 폴더. 지정했는데 `index.html`이 없으면 기동 실패 |
 

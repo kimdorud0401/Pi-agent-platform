@@ -516,3 +516,13 @@ test("I5: stream 호출자에게 가는 error 이벤트에서 ownerAddr가 빠�
   assert.ok(r.text.startsWith(": ping\n\n"));
   assert.deepEqual(sseEvents(r.text), [{ type: "error", message: "x", status: 409 }]);
 });
+
+test("PUBLIC_URL이 http://인데 COOKIE_SECURE가 false가 아니면 기동 거부", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gw-boot-"));
+  dirs.push(root);
+  const main = path.resolve(import.meta.dirname, "../../src/gateway/main.ts");
+  const env = { PATH: process.env.PATH, NFS_ROOT: root, LOG_ROOT: root, INTERNAL_TOKEN: "t", PORT: "65535", COOKIE_SECRET: "x".repeat(40), PUBLIC_URL: "http://agent.corp:8080" };
+  const r = spawnSync(process.execPath, [main], { env, encoding: "utf8", timeout: 20_000 });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /https.*COOKIE_SECURE=false/);
+});

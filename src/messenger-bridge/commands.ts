@@ -45,7 +45,8 @@ export function createHandler(d: HandlerDeps): (msg: IncomingMessage) => Promise
       r = await copy();
     }
     if (!ok(r)) return fail(r);
-    const session = String(r.body?.id);
+    if (typeof r.body?.id !== "string") return fail({ status: 502, body: undefined }); // keep the old binding
+    const session: string = r.body.id;
     await d.state.setBinding({ conversation, profile, session, lot: lotName });
     return { text: `연결됨: lot ${lotName}, 프로파일 ${profile}, 세션 ${session}`, profile, session };
   }
@@ -57,7 +58,8 @@ export function createHandler(d: HandlerDeps): (msg: IncomingMessage) => Promise
     } else return { text: "오류: 프로파일을 지정해 주세요. 예: /new <프로파일>" };
     const r = await d.gw("POST", "/v1/sessions", { profile });
     if (!ok(r)) return fail(r);
-    const session = String(r.body?.id);
+    if (typeof r.body?.id !== "string") return fail({ status: 502, body: undefined }); // keep the old binding
+    const session: string = r.body.id;
     await d.state.setBinding({ conversation, profile, session });
     return { text: `새 세션 연결됨: 프로파일 ${profile}, 세션 ${session}`, profile, session };
   }

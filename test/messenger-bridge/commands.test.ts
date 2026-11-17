@@ -200,3 +200,17 @@ test("관문 오류 본문의 문자열만 글에 실리고, 그 밖의 본문�
   const d = await say(mkH({ status: 0, body: { error: "connect ECONNREFUSED 10.1.2.3:80" } }), "/new");
   assert.ok(!d.text.includes("10.1.2.3"));
 });
+
+test("관문 2xx 응답에 문자열 id가 없으면 연결을 바꾸지 않고 오류 글", async () => {
+  const state = createState(mkdtempSync(join(tmpdir(), "bridge-cmd-")));
+  await state.setBinding({ conversation: "c1", profile: "p1", session: "good" });
+  const before = await state.getBinding("c1");
+  for (const body of [{}, { id: 7 }, undefined]) {
+    const h = createHandler({ gw: async () => ({ status: 201, body }), state, defaultProfile: "p1", replyTimeoutSec: 5 });
+    for (const t of ["/new", "/lot L1"]) {
+      const r = await say(h, t);
+      assert.equal(r.text, "오류: 요청을 처리하지 못했습니다 (상태 502).");
+      assert.deepEqual(await state.getBinding("c1"), before);
+    }
+  }
+});

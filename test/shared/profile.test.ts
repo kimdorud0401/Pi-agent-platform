@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { paths } from "../../src/shared/paths.ts";
+import { listProfiles, loadProfile, ProfileError } from "../../src/shared/profile.ts";
+
+const root = await mkdtemp(join(tmpdir(), "profile-test-"));
+const P = paths(root, join(root, "logs"));
+after(() => rm(root, { recursive: true, force: true }));
+
+async function put(name: string, body: unknown) {
+  const dir = P.profileDir(name);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "profile.json"), typeof body === "string" ? body : JSON.stringify(body));
+}
+
+const ok = { agent: "pi", runtimeVersion: "1.5.2", model: "internal/m" };
+
+async function assert422(name: string, body: unknown, reason: string) {
+  await put(name, body);
+  await assert.rejects(loadProfile(P, name), (e: any) =>
+    e instanceof ProfileError && e.statusCode === 422 && e.message.includes(reason));
+}
+
+test("기본값 채움", async () => {
+  await put("p1", ok);
+  const p = await loadProfile(P, "p1");
+  assert.deepEqual(p.tools, ["read", "grep", "find", "ls"]);
+  assert.equal(p.idleTimeoutSec, 600);
+  assert.equal(p.attachLotSummary, true);
+  assert.equal(p.isolation, "account");
+  assert.equal(p.allowShellWithoutContainer, false);
+  assert.equal(p.name, "p1");
+  assert.equal(p.agent, "pi");
+  assert.equal(p.runtimeVersion, "1.5.2");
+  assert.equal(p.model, "internal/m");
+  assert.equal(p.agentDir, join(P.profileDir("p1"), "agent"));
+  assert.equal("responseSchema" in p, false);
+});
+
+test("지정한 값은 기본값을 덮는다", async () => {
+  await put("p-full", {
+    ...ok, tools: ["read"], idleTimeoutSec: 30, attachLotSummary: false,
+    responseSchema: { type: "object" },
+  });
+  const p = await loadProfile(P, "p-full");
+  assert.deepEqual(p.tools, ["read"]);
+  assert.equal(p.idleTimeoutSec, 30);
+  assert.equal(p.attachLotSummary, false);
+  assert.deepEqual(p.responseSchema, { type: "object" });
+});
+
+test("model 없으면 422", async () => assert422("p-nomodel", { agent: "pi", runtimeVersion: "1.5.2" }, "model"));
+test("model이 빈 문자열이면 422", async () => assert422("p-emptymodel", { ...ok, model: "" }, "model"));
+test("runtimeVersion 없으면 422", async () => assert422("p-nover", { agent: "pi", model: "m" }, "runtimeVersion"));
+test("agent가 pi가 아니면 422", async () => assert422("p-agent", { ...ok, agent: "other" }, "agent"));
+
+test("bash가 있는데 격리 없으면 422", async () => {
+  await assert422("p2", { ...ok, tools: ["read", "bash"] }, "allowShellWithoutContainer");
+});
+test("write, edit도 같은 규칙", async () => {
+  await assert422("p2w", { ...ok, tools: ["write"] }, "allowShellWithoutContainer");
+  await assert422("p2e", { ...ok, tools: ["edit"] }, "allowShellWithoutContainer");
+});
+test("allowShellWithoutContainer면 허용", async () => {
+  await put("p3", { ...ok, tools: ["bash"], allowShellWithoutContainer: true });
+  const p = await loadProfile(P, "p3");
+  assert.deepEqual(p.tools, ["bash"]);
+  assert.equal(p.allowShellWithoutContainer, true);
+});
+
+test("isolation container는 1단계에서 422 '아직 지원하지 않음'", async () => {
+  await put("p4", { ...ok, isolation: "container", tools: ["bash"] });
+  await assert.rejects(loadProfile(P, "p4"), (e: any) =>
+    e instanceof ProfileError && e.statusCode === 422 && e.message === 'isolation "container" is not supported yet');
+  await put("p4b", { ...ok, isolation: "container", tools: ["read"], allowShellWithoutContainer: true });
+  await assert.rejects(loadProfile(P, "p4b"), (e: any) =>
+    e.statusCode === 422 && e.message === 'isolation "container" is not supported yet');
+});
+
+test("isolation 값이 잘못되면 422", async () => assert422("p-iso", { ...ok, isolation: "vm" }, "isolation"));
+test("tools가 배열이 아니면 422", async () => assert422("p-tools", { ...ok, tools: "read" }, "tools"));
+test("tools에 빈 문자열이 있으면 422", async () => assert422("p-tools2", { ...ok, tools: ["read", ""] }, "tools"));
+test("idleTimeoutSec이 양수가 아니면 422", async () => {
+  await assert422("p-idle0", { ...ok, idleTimeoutSec: 0 }, "idleTimeoutSec");
+  await assert422("p-idlestr", { ...ok, idleTimeoutSec: "10" }, "idleTimeoutSec");
+});
+test("responseSchema가 객체가 아니면 422", async () => assert422("p-schema", { ...ok, responseSchema: "x" }, "responseSchema"));
+test("깨진 profile.json은 422", async () => {
+  await put("p-bad", "{");
+  await assert.rejects(loadProfile(P, "p-bad"), (e: any) => e instanceof ProfileError && e.statusCode === 422);
+});
+
+test("없는 프로파일은 404", async () => {
+  await assert.rejects(loadProfile(P, "no-such"), (e: any) => e instanceof ProfileError && e.statusCode === 404);
+});
+test("이름에 ..이면 400", async () => {
+  await assert.rejects(loadProfile(P, "../x"), (e: any) => e.statusCode === 400);
+});
+
+test("listProfiles는 profile.json이 있는 폴더만 정렬해서 돌려준다", async () => {
+  const r = await mkdtemp(join(tmpdir(), "profile-list-"));
+  const q = paths(r, join(r, "logs"));
+  try {
+    assert.deepEqual(await listProfiles(q), []);
+    for (const n of ["zeta", "alpha"]) {
+      await mkdir(q.profileDir(n), { recursive: true });
+      await writeFile(join(q.profileDir(n), "profile.json"), "not checked here");
+    }
+    await mkdir(q.profileDir("nofile"), { recursive: true });
+    assert.deepEqual(await listProfiles(q), ["alpha", "zeta"]);
+  } finally {
+    await rm(r, { recursive: true, force: true });
+  }
+});

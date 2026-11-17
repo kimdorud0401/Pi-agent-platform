@@ -96,9 +96,10 @@ export async function removeContainer(cfg: ContainerConfig, names: string[], tim
   if (!why) return undefined;
   // docker: `run --rm` auto-removal races our `rm -f` (rc=1 "already in progress" / "No such container"): the goal is reached.
   if (!rm.error && rm.stderr.trim().split(/\r?\n/).every((l) => /already in progress|No such container/i.test(l))) return undefined;
-  // Any other failure only matters if a container is still there; an unanswered check keeps the warning.
-  const left = await runtimeCall(cfg, ["ps", "-aq", ...names.flatMap((n) => ["--filter", `name=^${n}$`])], timeoutMs);
-  if (!left.error && left.code === 0 && !left.stdout.trim()) return undefined;
+  // Any other failure only matters if a container is still there (inspect takes names and ids, `ps -aq` gives ids);
+  // an unanswered check keeps the warning. Worst case is 2 x timeoutMs.
+  const left = await runtimeCall(cfg, ["inspect", "--format", "{{.Id}}", ...names], timeoutMs);
+  if (!left.error && !left.stdout.trim() && left.stderr.trim().split(/\r?\n/).every((l) => /no such/i.test(l))) return undefined;
   return `container rm ${names.join(" ")} failed: ${why}`;
 }
 

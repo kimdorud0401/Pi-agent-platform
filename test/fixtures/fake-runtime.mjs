@@ -24,7 +24,7 @@ if (args[0] === "run") {
   }
   const inner = args.slice(i + 1);
   const child = spawn(inner[0] === "node" ? process.execPath : inner[0], inner.slice(1), { cwd, env, stdio: "inherit" });
-  writeFileSync(stateFile(name), JSON.stringify({ pid: child.pid, label }));
+  writeFileSync(stateFile(name), JSON.stringify({ pid: child.pid, label, id: `id-${name}` }));
   child.on("exit", (code) => {
     rmSync(stateFile(name), { force: true });
     process.exit(code ?? 1);
@@ -55,6 +55,14 @@ if (args[0] === "run") {
     } catch {}
     rmSync(stateFile(name), { force: true });
   }
+} else if (args[0] === "inspect") { // like docker: names and ids; prints the id of what exists, "No such object" for the rest
+  let bad = false;
+  for (const n of args.slice(3)) {
+    const f = readdirSync(stateDir).find((x) => x.endsWith(".json") && x !== "calls.jsonl" && (x === `${n}.json` || JSON.parse(readFileSync(path.join(stateDir, x), "utf8")).id === n));
+    if (f) console.log(JSON.parse(readFileSync(path.join(stateDir, f), "utf8")).id);
+    else { console.error(`Error: No such object: ${n}`); bad = true; }
+  }
+  if (bad) process.exitCode = 1;
 } else if (args[0] === "ps") {
   const want = args[args.indexOf("--filter") + 1].replace(/^label=/, "");
   const byName = want.startsWith("name=") ? want.slice(5).replace(/^\^|\$$/g, "") : undefined;

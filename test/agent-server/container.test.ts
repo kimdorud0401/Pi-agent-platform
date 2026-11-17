@@ -147,3 +147,18 @@ for (const mode of ["inprogress", "nosuch", "failkeep"]) {
     }
   });
 }
+
+test("removeContainer: ID로 호출해도(cleanupContainers처럼) 남은 컨테이너의 경고를 지키고, 사라졌으면 조용함", async () => {
+  const state = mkdtempSync(path.join(tmpdir(), "fake-rt-"));
+  const c: ContainerConfig = { ...cfg, runtime: [process.execPath, FAKE_RUNTIME, state], image: "test-image" };
+  const child = spawn(process.execPath, [FAKE_RUNTIME, state, "run", "--name", "a", "--label", "agent-server=x", "test-image", "node", "-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+  try {
+    for (let i = 0; i < 100 && !existsSync(path.join(state, "a.json")); i++) await sleep(50);
+    writeFileSync(path.join(state, "rm-mode"), "failkeep");
+    assert.match((await removeContainer(c, ["id-a"]))!, /^container rm id-a failed: exit code 1: .*device busy/);
+    assert.equal(await removeContainer(c, ["id-gone"]), undefined); // not there at all
+  } finally {
+    child.kill();
+    try { process.kill(JSON.parse(readFileSync(path.join(state, "a.json"), "utf8")).pid); } catch {}
+  }
+});

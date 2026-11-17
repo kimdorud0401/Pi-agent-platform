@@ -5,22 +5,35 @@ import { piAdapter } from "./pi-adapter.ts";
 import { SessionManager } from "./session-manager.ts";
 
 const env = process.env;
+const fail = (msg: string): never => { console.error(msg); process.exit(1); };
 const missing = ["NFS_ROOT", "LOG_ROOT", "INTERNAL_TOKEN", "ADVERTISE_ADDR"].filter((k) => !env[k]);
-if (missing.length) {
-  console.error(`missing required environment variables: ${missing.join(", ")}`);
-  process.exit(1);
-}
-const maxActive = Number(env.MAX_ACTIVE ?? 50);
+if (missing.length) fail(`missing required environment variables: ${missing.join(", ")}`);
+// A NaN cap would silently disable the limit, so bad numbers stop the server at startup.
+const intEnv = (name: string, def: number, max = Number.MAX_SAFE_INTEGER): number => {
+  const raw = env[name];
+  if (raw === undefined || raw === "") return def;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > max) fail(`${name} must be an integer between 1 and ${max}, got "${raw}"`);
+  return n;
+};
+const maxActive = intEnv("MAX_ACTIVE", 50);
+const port = intEnv("PORT", 8081, 65535);
 const manager = new SessionManager({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
   localRunDir: env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), "agent-run"), adapters: { pi: piAdapter },
 });
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });
 await manager.start();
-await app.listen({ port: Number(env.PORT ?? 8081), host: "0.0.0.0" });
+await app.listen({ port, host: "0.0.0.0" });
+
+let closing = false;
 const shutdown = async () => {
-  await app.close();
+  if (closing) process.exit(1); // second signal: give up waiting
+  closing = true;
+  // close() refuses new requests but waits for running ones; stopping the manager ends those runs so close can finish.
+  const closed = app.close();
   await manager.stop();
+  await closed;
   process.exit(0);
 };
 process.on("SIGTERM", shutdown);

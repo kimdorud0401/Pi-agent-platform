@@ -90,7 +90,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
       let started = false, closed = false;
       // A client disconnect never aborts the run; we only stop writing.
       raw.on("close", () => { closed = true; clearInterval(ping); });
-      raw.on("error", () => {});
+      raw.on("error", () => {}); // a socket error after disconnect must not crash the process; the run itself is unaffected
       const begin = () => {
         if (started) return;
         started = true;

@@ -29,6 +29,9 @@ export class KeyStore {
     if (input.expiresAt !== undefined && Number.isNaN(Date.parse(input.expiresAt))) {
       throw Object.assign(new Error("invalid expiresAt"), { statusCode: 400 });
     }
+    if (input.expiresAt !== undefined && Date.parse(input.expiresAt) <= Date.now()) {
+      throw Object.assign(new Error("expiresAt is in the past"), { statusCode: 400 });
+    }
     const id = randomBytes(4).toString("hex");
     const key = `ak_${id}_${randomBytes(32).toString("base64url")}`;
     // shortcut: read-modify-write without a lock, so two gateways issuing at the same

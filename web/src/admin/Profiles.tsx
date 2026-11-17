@@ -4,7 +4,7 @@ import { api, errText } from "../api.ts";
 type P = { name: string; valid: boolean; error?: string };
 type Detail = { profileJson: unknown; systemPrompt: string; error?: string };
 
-function Editor({ name }: { name: string }) {
+function Editor({ name, onSaved }: { name: string; onSaved: () => void }) {
   const [json, setJson] = useState<string | null>(null);
   const [sys, setSys] = useState("");
   const [warn, setWarn] = useState("");
@@ -17,12 +17,12 @@ function Editor({ name }: { name: string }) {
   }, [name]);
   const save = async (body: { profileJson?: object; systemPrompt?: string }) => {
     setMsg(""); setErr("");
-    try { await api(`/v1/admin/profiles/${encodeURIComponent(name)}`, { method: "PUT", body }); setMsg("저장했습니다"); } catch (e) { setErr(errText(e)); }
+    try { await api(`/v1/admin/profiles/${encodeURIComponent(name)}`, { method: "PUT", body }); setMsg("저장했습니다"); if (body.profileJson) setWarn(""); onSaved(); } catch (e) { setErr(errText(e)); }
   };
   const saveJson = () => {
     let v: unknown;
     try { v = JSON.parse(json ?? ""); } catch (e) { setMsg(""); setErr(`JSON 오류: ${(e as Error).message}`); return; }
-    if (typeof v !== "object" || v === null || Array.isArray(v)) { setErr("JSON 오류: 객체여야 합니다"); return; }
+    if (typeof v !== "object" || v === null || Array.isArray(v)) { setMsg(""); setErr("JSON 오류: 객체여야 합니다"); return; }
     return save({ profileJson: v });
   };
   if (json === null) return err ? <p role="alert" className="err">{err}</p> : <p className="muted">불러오는 중…</p>;
@@ -67,7 +67,7 @@ export function Profiles() {
         </select>
         <button>복사로 만들기</button>
       </form>
-      {sel && <Editor key={sel} name={sel} />}
+      {sel && <Editor key={sel} name={sel} onSaved={reload} />}
     </div>
   );
 }

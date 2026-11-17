@@ -56,10 +56,10 @@ test("형식이 다른 문자열은 null", async (t) => {
 
 test("만료된 키는 null", async (t) => {
   const s = new KeyStore(await fresh(t));
-  const { key } = await s.issue({ subject: "sysA", profiles: ["p1"], expiresAt: "2026-06-01T00:00:00.000Z" });
-  assert.ok(await s.verify(key, new Date("2026-05-31T23:59:59.000Z")));
-  assert.equal(await s.verify(key, new Date("2026-06-01T00:00:00.000Z")), null); // expiry instant itself is expired
-  assert.equal(await s.verify(key, new Date("2026-07-01T00:00:00.000Z")), null);
+  const { key } = await s.issue({ subject: "sysA", profiles: ["p1"], expiresAt: "2099-06-01T00:00:00.000Z" });
+  assert.ok(await s.verify(key, new Date("2099-05-31T23:59:59.000Z")));
+  assert.equal(await s.verify(key, new Date("2099-06-01T00:00:00.000Z")), null); // expiry instant itself is expired
+  assert.equal(await s.verify(key, new Date("2099-07-01T00:00:00.000Z")), null);
 });
 
 test("폐기한 키는 null", async (t) => {
@@ -203,4 +203,12 @@ test("바뀌지 않은 파일은 다시 읽지 않음 (캐시 사용)", async (t
   }
   assert.equal((await a.verify(key))?.subject, "sysB"); // proves the file really changed
   assert.equal((await b.verify(key))?.subject, "sysA"); // B still uses its cache
+});
+
+test("issue는 과거 expiresAt을 400으로 거부", async (t) => {
+  const s = new KeyStore(await fresh(t));
+  await assert.rejects(
+    s.issue({ subject: "sysA", profiles: ["p1"], expiresAt: "2020-01-01T00:00:00.000Z" }),
+    { statusCode: 400, message: "expiresAt is in the past" },
+  );
 });

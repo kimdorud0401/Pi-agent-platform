@@ -1,0 +1,105 @@
+// Fake `pi --mode rpc`: just enough of the protocol for adapter tests.
+// Magic prompts: __crash__ exits 1, __hang__ never settles (abort settles it unless the id has "ignoreabort"),
+// __reject__ makes prompt fail, __handled__ returns disposition handled, __late__ emits a stray late response,
+// __modelerror__ ends with stopReason "error" and no text.
+// Behavior flags ride in --session-id (the adapter passes no other env): "failstate" makes get_state fail,
+// "ignoreabort" makes abort a no-op.
+import fs from "node:fs";
+import path from "node:path";
+
+const argv = process.argv.slice(2);
+const arg = (n) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
+const sessionDir = arg("--session-dir");
+let sessionId = arg("--session-id") ?? "fake-id";
+const forkFile = arg("--fork");
+const failState = sessionId.includes("failstate"), ignoreAbort = sessionId.includes("ignoreabort");
+const messages = [];
+let file;
+let hanging = false;
+let lastText;
+
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+const readLines = (f) => fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+
+if (sessionDir && !failState) {
+  fs.mkdirSync(sessionDir, { recursive: true });
+  const existing = fs.readdirSync(sessionDir).find((f) => f.endsWith(`_${sessionId}.jsonl`));
+  if (existing) {
+    file = path.join(sessionDir, existing);
+    messages.push(...readLines(file));
+  } else if (forkFile) {
+    file = path.join(sessionDir, `${Date.now()}_${sessionId}.jsonl`);
+    fs.copyFileSync(forkFile, file);
+    messages.push(...readLines(file));
+  }
+}
+const append = (m) => {
+  messages.push(m);
+  if (!sessionDir) return;
+  file ??= path.join(sessionDir, `${Date.now()}_${sessionId}.jsonl`);
+  fs.appendFileSync(file, JSON.stringify(m) + "\n");
+};
+const settle = () => {
+  out({ type: "agent_end", messages: [] }); // arrives BEFORE agent_settled
+  setTimeout(() => out({ type: "agent_settled" }), 20);
+};
+
+let buf = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => {
+  buf += d;
+  let i;
+  while ((i = buf.indexOf("\n")) >= 0) {
+    const line = buf.slice(0, i);
+    buf = buf.slice(i + 1);
+    if (line.trim()) handle(JSON.parse(line));
+  }
+});
+process.stdin.on("end", () => process.exit(0));
+
+function handle(c) {
+  const ok = (command, data) => out({ id: c.id, type: "response", command, success: true, ...(data === undefined ? {} : { data }) });
+  switch (c.type) {
+    case "get_state":
+      if (failState) return out({ id: c.id, type: "response", command: "get_state", success: false, error: "bad model" });
+      return ok("get_state", { sessionId, sessionFile: file, messageCount: messages.length });
+    case "get_messages":
+      return ok("get_messages", { messages });
+    case "get_last_assistant_text":
+      return ok("get_last_assistant_text", lastText ? { text: lastText } : {});
+    case "abort":
+      ok("abort");
+      if (hanging && !ignoreAbort) {
+        hanging = false;
+        settle();
+      }
+      return;
+    case "prompt": {
+      const m = c.message;
+      if (m === "__crash__") process.exit(1);
+      if (m === "__reject__") return out({ id: c.id, type: "response", command: "prompt", success: false, error: "prompt rejected" });
+      if (m === "__handled__") return ok("prompt", { disposition: "handled" });
+      ok("prompt");
+      append({ role: "user", content: m });
+      if (m === "__hang__") return void (hanging = true);
+      if (m === "__late__") out({ type: "response", id: "stale", command: "prompt", success: false, error: "late failure" });
+      if (m === "__modelerror__") {
+        lastText = undefined;
+        out({ type: "message_end", message: { role: "assistant", stopReason: "error" } });
+        return settle();
+      }
+      const text = `echo: ${m}`;
+      for (const delta of ["echo: ", m]) out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta } });
+      if (m === "__tool__") {
+        out({ type: "tool_execution_start", toolCallId: "t1", toolName: "read", args: {} });
+        out({ type: "tool_execution_end", toolCallId: "t1", toolName: "read", result: {}, isError: false });
+      }
+      append({ role: "assistant", content: text });
+      lastText = text;
+      out({ type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+      return settle();
+    }
+    default:
+      return out({ id: c.id, type: "response", command: c.type, success: false, error: `unknown command ${c.type}` });
+  }
+}

@@ -1,0 +1,137 @@
+import path from "node:path";
+import type { AgentAdapter, AgentHandle, StartSpec } from "./adapter.ts";
+import { JsonlProcess } from "./jsonl-process.ts";
+import type { AgentEvent } from "../shared/types.ts";
+
+export class ModelError extends Error {
+  statusCode = 502;
+}
+
+export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
+  return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
+    "--tools", spec.profile.tools.join(","), "--model", spec.profile.model, "--no-approve", "-e", spec.guardPath, ...extra];
+}
+
+export function piEnv(spec: StartSpec): Record<string, string> {
+  const env: Record<string, string> = {
+    PI_CODING_AGENT_DIR: spec.agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
+    AGENT_ALLOWED_ROOTS: spec.allowedRoots.join(path.delimiter),
+  };
+  const keys = ["PATH", ...(process.platform === "win32" ? ["SystemRoot", "USERPROFILE", "TEMP", "TMP"] : [])];
+  for (const k of keys) if (process.env[k] !== undefined) env[k] = process.env[k]!;
+  return env;
+}
+
+const ABORT_WAIT_MS = 10_000;
+const safe = (fn: () => void) => { try { fn(); } catch {} };
+
+const spawnPi = (spec: StartSpec, extra?: string[]) =>
+  new JsonlProcess(process.execPath, [spec.cliPath, ...piArgs(spec, extra)], { cwd: spec.cwd, env: piEnv(spec) });
+
+async function getState(proc: JsonlProcess) {
+  try {
+    const r = await proc.request({ type: "get_state" });
+    if (!r.success) throw new Error(`get_state failed: ${r.error ?? "unknown error"}`);
+  } catch (e) {
+    await proc.stop();
+    throw e;
+  }
+}
+
+class PiHandle implements AgentHandle {
+  readonly pid: number;
+  private proc: JsonlProcess;
+  private running = 0;
+  private exited = false;
+
+  constructor(proc: JsonlProcess) {
+    this.proc = proc;
+    this.pid = proc.pid;
+    proc.onExit(() => (this.exited = true));
+  }
+
+  async send(message: string, onEvent: (e: AgentEvent) => void): Promise<string> {
+    const emit = (e: AgentEvent) => safe(() => onEvent(e));
+    let lastStop: string | undefined;
+    let settle!: () => void, fail!: (e: Error) => void;
+    const settled = new Promise<void>((res, rej) => { settle = res; fail = rej; });
+    settled.catch(() => {}); // may reject while we are still awaiting the prompt response
+    this.proc.onExit((code) => fail(new Error(`agent process exited (code ${code})`)));
+    // Subscribe before sending the prompt so no event of this run is missed.
+    const off = this.proc.onEvent((ev) => {
+      if (ev.type === "response") return; // late answer to an earlier timed-out request
+      if (ev.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") emit({ type: "text", delta: String(ev.assistantMessageEvent.delta ?? "") });
+      else if (ev.type === "tool_execution_start") emit({ type: "tool_start", name: ev.toolName });
+      else if (ev.type === "tool_execution_end") emit({ type: "tool_end", name: ev.toolName, ok: !ev.isError });
+      else if (ev.type === "message_end" && ev.message?.role === "assistant") lastStop = ev.message.stopReason ?? "";
+      else if (ev.type === "agent_settled") settle();
+    });
+    this.running++;
+    try {
+      const r = await this.proc.request({ type: "prompt", message });
+      if (!r.success) throw new Error(r.error ?? "prompt rejected");
+      if (r.data?.disposition === "handled") {
+        emit({ type: "done", text: "" });
+        return "";
+      }
+      await settled;
+      const t = await this.proc.request({ type: "get_last_assistant_text" });
+      const text: string = t.success && typeof t.data?.text === "string" ? t.data.text : "";
+      // lastStop undefined means no assistant message ended in this run, so `text` would be an older answer.
+      if (lastStop === undefined || lastStop === "error" || lastStop === "aborted" || !text) {
+        throw new ModelError(lastStop === "aborted" ? "run aborted" : "model returned no answer");
+      }
+      emit({ type: "done", text });
+      return text;
+    } catch (e) {
+      emit({ type: "error", message: e instanceof Error ? e.message : String(e) });
+      throw e;
+    } finally {
+      this.running--;
+      off();
+    }
+  }
+
+  async abort(): Promise<void> {
+    if (this.exited) return;
+    let settle!: () => void;
+    const settled = new Promise<void>((r) => (settle = r));
+    const off = this.proc.onEvent((ev) => ev.type === "agent_settled" && settle());
+    try {
+      await this.proc.request({ type: "abort" }).catch(() => {});
+      if (this.running === 0) return; // nothing to settle
+      const timer = new Promise<boolean>((r) => setTimeout(() => r(false), ABORT_WAIT_MS).unref());
+      const exit = new Promise<boolean>((r) => this.proc.onExit(() => r(true)));
+      const done = await Promise.race([settled.then(() => true), exit, timer]);
+      if (!done) {
+        process.kill(this.pid); // Pi ignored abort: force kill
+        await new Promise<void>((r) => this.proc.onExit(() => r()));
+      }
+    } finally {
+      off();
+    }
+  }
+
+  async history(): Promise<unknown[]> {
+    const r = await this.proc.request({ type: "get_messages" });
+    if (!r.success) throw new Error(r.error ?? "get_messages failed");
+    // Real Pi 1.5.2 prepends a role:"system" entry to get_messages; it is not conversation history.
+    return ((r.data?.messages ?? []) as any[]).filter((m) => m?.role !== "system");
+  }
+
+  stop() { return this.proc.stop(); }
+  onExit(cb: () => void) { this.proc.onExit(() => cb()); }
+}
+
+export const piAdapter: AgentAdapter = {
+  async start(spec) {
+    const proc = spawnPi(spec);
+    await getState(proc); // a bad model or broken install fails here, not on the first message
+    return new PiHandle(proc) as AgentHandle;
+  },
+  async fork(spec) {
+    const proc = spawnPi(spec, ["--fork", spec.sourceFile]);
+    await getState(proc);
+    await proc.stop();
+  },
+};

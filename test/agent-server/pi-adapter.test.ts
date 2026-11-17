@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { StartSpec } from "../../src/agent-server/adapter.ts";
+import { ModelError, piAdapter, piArgs, piEnv } from "../../src/agent-server/pi-adapter.ts";
+import type { Profile } from "../../src/shared/profile.ts";
+import type { AgentEvent } from "../../src/shared/types.ts";
+import { startFakeModel } from "../fixtures/fake-model.mjs";
+
+const FAKE_PI = path.resolve("test/fixtures/fake-pi.mjs");
+const GUARD = path.resolve("src/agent-server/path-guard.ts");
+const tmp = () => mkdtempSync(path.join(tmpdir(), "pi-adapter-"));
+
+const profile = (agentDir: string, model = "internal/m"): Profile => ({
+  name: "p", agent: "pi", runtimeVersion: "1", model, tools: ["read", "grep", "find", "ls"], isolation: "account",
+  allowShellWithoutContainer: false, attachLotSummary: true, idleTimeoutSec: 600, agentDir,
+});
+const mkSpec = (cliPath: string, over: Partial<StartSpec> = {}): StartSpec => {
+  const root = tmp();
+  const agentDir = path.join(root, "agent");
+  const sessionDir = path.join(root, "sessions");
+  mkdirSync(agentDir, { recursive: true });
+  mkdirSync(sessionDir, { recursive: true });
+  return { profile: profile(agentDir), cliPath, agentDir, sessionDir, sessionId: "s1", cwd: root, allowedRoots: [root, sessionDir], guardPath: GUARD, ...over };
+};
+const fakeSpec = (over: Partial<StartSpec> = {}) => mkSpec(FAKE_PI, over);
+const jsonl = (dir: string) => readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("piArgs", () => {
+  const spec = fakeSpec();
+  assert.deepEqual(piArgs(spec), ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", "s1",
+    "--tools", "read,grep,find,ls", "--model", "internal/m", "--no-approve", "-e", spec.guardPath]);
+  assert.deepEqual(piArgs(spec, ["--fork", "f"]).slice(-2), ["--fork", "f"]);
+});
+
+test("piEnv는 서버 환경변수를 물려주지 않음", () => {
+  process.env.SECRET_X = "1";
+  const spec = fakeSpec();
+  const env = piEnv(spec);
+  assert.equal("SECRET_X" in env, false);
+  assert.equal(env.PI_OFFLINE, "1");
+  assert.equal(env.PI_CODING_AGENT_DIR, spec.agentDir);
+  assert.equal(env.PI_TELEMETRY, "0");
+  assert.equal(env.PI_SKIP_VERSION_CHECK, "1");
+  assert.equal(env.AGENT_ALLOWED_ROOTS, spec.allowedRoots.join(path.delimiter));
+  const allowed = new Set(["PI_CODING_AGENT_DIR", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "PATH", "AGENT_ALLOWED_ROOTS", "SystemRoot", "USERPROFILE", "TEMP", "TMP"]);
+  assert.deepEqual(Object.keys(env).filter((k) => !allowed.has(k)), []);
+});
+
+test("send는 글 조각을 흘리고 최종 답을 돌려줌", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    const ev: AgentEvent[] = [];
+    const text = await h.send("hi", (e) => ev.push(e));
+    assert.equal(ev.filter((e) => e.type === "text").length, 2);
+    assert.equal(ev.at(-1)?.type, "done");
+    assert.equal(text, "echo: hi");
+    assert.deepEqual(ev.at(-1), { type: "done", text });
+  } finally { await h.stop(); }
+});
+
+test("tool 이벤트가 변환되고 onEvent 예외는 실행을 멈추지 않음", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    const ev: AgentEvent[] = [];
+    const text = await h.send("__tool__", (e) => { ev.push(e); throw new Error("listener boom"); });
+    assert.ok(text.length > 0);
+    assert.deepEqual(ev.filter((e) => e.type.startsWith("tool_")), [{ type: "tool_start", name: "read" }, { type: "tool_end", name: "read", ok: true }]);
+  } finally { await h.stop(); }
+});
+
+test("연속 send 두 번이 모두 처리됨", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    assert.equal(await h.send("a", () => {}), "echo: a");
+    assert.equal(await h.send("b", () => {}), "echo: b");
+    assert.equal((await h.history()).length, 4);
+  } finally { await h.stop(); }
+});
+
+test("prompt 거부는 예외", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    const ev: AgentEvent[] = [];
+    await assert.rejects(h.send("__reject__", (e) => ev.push(e)), /prompt rejected/);
+    assert.equal(ev.at(-1)?.type, "error");
+    assert.equal(await h.send("ok", () => {}), "echo: ok"); // still usable
+  } finally { await h.stop(); }
+});
+
+test("handled prompt는 settled를 기다리지 않고 빈 답", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try { assert.equal(await h.send("__handled__", () => {}), ""); } finally { await h.stop(); }
+});
+
+test("type response 이벤트는 무시", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try { assert.equal(await h.send("__late__", () => {}), "echo: __late__"); } finally { await h.stop(); }
+});
+
+test("마지막 assistant가 stopReason error면 ModelError(502), 이전 답을 돌려주지 않음", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    await h.send("first", () => {});
+    const ev: AgentEvent[] = [];
+    await assert.rejects(h.send("__modelerror__", (e) => ev.push(e)), (e: any) => e instanceof ModelError && e.statusCode === 502);
+    assert.equal(ev.at(-1)?.type, "error");
+    assert.equal(ev.some((e) => e.type === "done"), false);
+  } finally { await h.stop(); }
+});
+
+test("start는 get_state 실패 시 거부", async () => {
+  await assert.rejects(piAdapter.start(fakeSpec({ sessionId: "failstate" })), /bad model/);
+});
+
+test("프로세스가 요청 중 죽으면 send 거부, onExit 호출", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  const exited = new Promise<void>((r) => h.onExit(r));
+  await assert.rejects(h.send("__crash__", () => {}));
+  await exited;
+});
+
+test("abort는 settled를 받으면 프로세스를 살려 둠", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    const p = h.send("__hang__", () => {}).catch((e) => e);
+    await sleep(200);
+    await h.abort();
+    assert.ok((await p) instanceof ModelError); // aborted run has no answer
+    assert.equal(await h.send("after", () => {}), "echo: after");
+  } finally { await h.stop(); }
+});
+
+test("abort 후 settled가 안 오면 프로세스를 종료", { timeout: 20000 }, async () => {
+  const h = await piAdapter.start(fakeSpec({ sessionId: "ignoreabort" }));
+  const exited = new Promise<void>((r) => h.onExit(r));
+  const p = h.send("__hang__", () => {}).catch((e) => e);
+  await sleep(200);
+  const t0 = Date.now();
+  await h.abort(); // default 10 s wait, then kill
+  await exited;
+  assert.ok(Date.now() - t0 < 15000);
+  assert.ok((await p) instanceof Error);
+});
+
+test("fork는 복사본 폴더에 새 파일을 만들고 원본을 바꾸지 않음", async () => {
+  const base = fakeSpec();
+  const h = await piAdapter.start(base);
+  await h.send("one", () => {});
+  await h.stop();
+  const baseFile = path.join(base.sessionDir, jsonl(base.sessionDir)[0]);
+  const before = sha(baseFile);
+  const copyDir = path.join(base.cwd, "copy");
+  await piAdapter.fork({ ...base, sessionDir: copyDir, sessionId: "c1", sourceFile: baseFile });
+  assert.equal(sha(baseFile), before);
+  assert.equal(jsonl(base.sessionDir).length, 1);
+  assert.equal(jsonl(copyDir).length, 1);
+  assert.ok(jsonl(copyDir)[0].endsWith("_c1.jsonl"));
+});
+
+test("fork는 get_state 실패 시 거부", async () => {
+  await assert.rejects(piAdapter.fork({ ...fakeSpec({ sessionId: "failstate" }), sourceFile: "nope" }), /bad model/);
+});
+
+// ---- real Pi (needs PI_CLI) ----
+const skip = !process.env.PI_CLI;
+async function realSpec(model: Awaited<ReturnType<typeof startFakeModel>>, over: Partial<StartSpec> = {}) {
+  const spec = mkSpec(process.env.PI_CLI ?? "", over);
+  writeFileSync(path.join(spec.agentDir, "models.json"), JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
+  spec.profile = profile(spec.agentDir, "internal/fake");
+  return spec;
+}
+
+test("실제 Pi: 대화 두 번 후 이력 4건, 모델에 전달된 도구가 profile.tools와 같음", { skip, timeout: 30000 }, async () => {
+  const m = await startFakeModel();
+  const spec = await realSpec(m);
+  const h = await piAdapter.start(spec);
+  try {
+    assert.ok((await h.send("hello", () => {})).length > 0);
+    assert.ok((await h.send("again", () => {})).length > 0);
+    assert.equal((await h.history()).length, 4);
+    const names = (m.lastBody().tools ?? []).map((t: any) => t.function?.name).sort();
+    assert.deepEqual(names, [...spec.profile.tools].sort());
+  } finally { await h.stop(); await m.close(); }
+});
+
+test("실제 Pi: 멈췄다 같은 인자로 다시 띄우면 이력이 그대로이고 파일은 1개", { skip, timeout: 30000 }, async () => {
+  const m = await startFakeModel();
+  const spec = await realSpec(m);
+  try {
+    const a = await piAdapter.start(spec);
+    await a.send("hello", () => {});
+    await a.stop();
+    const b = await piAdapter.start(spec);
+    try {
+      assert.equal((await b.history()).length, 2);
+      await b.send("more", () => {});
+      assert.equal((await b.history()).length, 4);
+    } finally { await b.stop(); }
+    assert.equal(jsonl(spec.sessionDir).length, 1);
+  } finally { await m.close(); }
+});
+
+test("실제 Pi: 실행 중 강제 종료 후 다시 띄워 대화 가능", { skip, timeout: 30000 }, async () => {
+  const m = await startFakeModel();
+  const spec = await realSpec(m);
+  try {
+    m.setMode("hang");
+    const a = await piAdapter.start(spec);
+    const exited = new Promise<void>((r) => a.onExit(r));
+    const p = a.send("stuck", () => {}).catch((e) => e);
+    await sleep(1500);
+    process.kill((a as any).pid);
+    await exited;
+    assert.ok((await p) instanceof Error);
+    m.setMode("ok");
+    const b = await piAdapter.start(spec);
+    try { assert.ok((await b.send("back", () => {})).length > 0); } finally { await b.stop(); }
+  } finally { await m.close(); }
+});
+
+test("실제 Pi: fork한 복사본을 같은 ID로 다시 열면 원본 이력이 들어 있음", { skip, timeout: 30000 }, async () => {
+  const m = await startFakeModel();
+  const spec = await realSpec(m);
+  try {
+    const a = await piAdapter.start(spec);
+    await a.send("hello", () => {});
+    await a.stop();
+    const baseFile = path.join(spec.sessionDir, jsonl(spec.sessionDir)[0]);
+    const copy = { ...spec, sessionDir: path.join(spec.cwd, "copy"), sessionId: "copy-1" };
+    await piAdapter.fork({ ...copy, sourceFile: baseFile });
+    assert.equal(jsonl(copy.sessionDir).length, 1);
+    const c = await piAdapter.start(copy);
+    try { assert.equal((await c.history()).length, 2); } finally { await c.stop(); }
+  } finally { await m.close(); }
+});
+
+test("실제 Pi: 모델 서버가 500이면 send가 ModelError, 이전 답을 돌려주지 않음", { skip, timeout: 30000 }, async () => {
+  const m = await startFakeModel();
+  const spec = await realSpec(m);
+  const h = await piAdapter.start(spec);
+  try {
+    await h.send("fine", () => {});
+    m.setMode("fail");
+    await assert.rejects(h.send("boom", () => {}), (e: any) => e instanceof ModelError && e.statusCode === 502);
+  } finally { await h.stop(); await m.close(); }
+});
+
+test("실제 Pi: 세션 파일이 <세션 폴더>/<시각>_<id>.jsonl 로 생김", { skip, timeout: 30000 }, async () => {
+  const m = await startFakeModel();
+  const spec = await realSpec(m);
+  const h = await piAdapter.start(spec);
+  try {
+    await h.send("hello", () => {});
+    const files = jsonl(spec.sessionDir);
+    assert.equal(files.length, 1);
+    assert.match(files[0], /^.+_s1\.jsonl$/);
+  } finally { await h.stop(); await m.close(); }
+});

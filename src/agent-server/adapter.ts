@@ -1,0 +1,18 @@
+import type { Profile } from "../shared/profile.ts";
+import type { AgentEvent } from "../shared/types.ts";
+
+export type StartSpec = {
+  profile: Profile; cliPath: string; agentDir: string; sessionDir: string; sessionId: string;
+  cwd: string; allowedRoots: string[]; guardPath: string;
+};
+export interface AgentHandle {
+  send(message: string, onEvent: (e: AgentEvent) => void): Promise<string>; // final answer text; throws on failure
+  abort(): Promise<void>;
+  history(): Promise<unknown[]>;
+  stop(): Promise<void>;
+  onExit(cb: () => void): void;
+}
+export interface AgentAdapter {
+  start(spec: StartSpec): Promise<AgentHandle>;
+  fork(spec: StartSpec & { sourceFile: string }): Promise<void>; // creates the copy's session file in sessionDir
+}

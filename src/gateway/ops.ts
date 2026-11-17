@@ -221,11 +221,16 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
       // A JSON answer instead of SSE means the agent server failed before streaming started.
       if (up.status !== 200 || !up.type.startsWith("text/event-stream")) return toResult(up);
       const events: { type: string; [k: string]: any }[] = [];
+      let own: unknown; // an error from our own block handling (bad event, throwing onEvent) is not a lost connection
       const block = (b: string) => {
         if (!b.startsWith("data: ")) return;
-        const e = JSON.parse(b.slice(6));
-        events.push(e);
-        onEvent?.(e);
+        try {
+          let e: any;
+          try { e = JSON.parse(b.slice(6)); } catch { throw fail(502, "agent server sent an invalid response"); }
+          if (e && typeof e === "object") delete e.ownerAddr;
+          events.push(e);
+          onEvent?.(e);
+        } catch (x) { own = x; throw x; }
       };
       const dec = new StringDecoder("utf8");
       let buf = "";
@@ -237,7 +242,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
         }
         buf += dec.end();
       } catch (e: any) {
-        if (e instanceof SyntaxError) throw e; // a bad event is not a lost connection
+        if (own) throw own;
         throw fail(502, "agent server connection lost");
       }
       block(buf);

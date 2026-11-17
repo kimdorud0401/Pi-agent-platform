@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createOps } from "../../src/gateway/ops.ts";
 import type { Caller } from "../../src/shared/types.ts";
-import { TOKEN, mkEnv } from "./env.ts";
+import { TOKEN, announce, fakeAgent, mkEnv } from "./env.ts";
 
 async function setup() {
   const e = await mkEnv({ maxActive: [5] });
@@ -58,4 +58,25 @@ test("abort는 204이고 body 없음", async () => {
 test("없는 세션은 404 session not found", async () => {
   const { ops, ctx } = await setup();
   await assert.rejects(ops.history(ctx("alice").c, { profile: "p1", id: "nope" }), (err: any) => err.statusCode === 404 && err.message === "session not found");
+});
+
+test("깨진 SSE data 줄은 non-stream에서 502 invalid response (REST)", async () => {
+  const { e } = await setup();
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  announce(e, (await fakeAgent("bad-sse")).addr);
+  const r = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "x" });
+  assert.equal(r.status, 502);
+  assert.deepEqual(r.json, { error: "agent server sent an invalid response" });
+});
+
+test("onEvent에는 ownerAddr가 없고, onEvent가 던지면 502로 바뀌지 않음", async () => {
+  const { e, ops, ctx } = await setup();
+  const { c } = ctx("alice");
+  const id = ((await ops.createSession(c, { profile: "p1" })).body as any).id;
+  announce(e, (await fakeAgent("sse-owner")).addr);
+  const seen: any[] = [];
+  const r = await ops.sendMessage(c, { profile: "p1", id, message: "x" }, (ev) => seen.push(ev));
+  assert.equal(r.status, 409);
+  assert.ok(seen.length > 0 && seen.every((ev) => !("ownerAddr" in ev)));
+  await assert.rejects(ops.sendMessage(c, { profile: "p1", id, message: "x" }, () => { throw new Error("boom"); }), (err: any) => err.message === "boom" && err.statusCode === undefined);
 });

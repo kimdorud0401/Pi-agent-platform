@@ -1,14 +1,9 @@
-import http from "node:http";
-import { join } from "node:path";
-import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import fastifyStatic from "@fastify/static";
 import Fastify, { LogController } from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { readJson } from "../shared/json-file.ts";
 import { validSubject } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
-import { listProfiles, loadProfile } from "../shared/profile.ts";
 import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
 import type { KeyStore } from "./keys.ts";

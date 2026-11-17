@@ -33,6 +33,13 @@ export function isAllowed(target: string, cwd: string, roots: string[]): boolean
   });
 }
 
+// Pi rewrites these before use (~, @, file:, unicode spaces, MSYS drive paths); reject instead of mirroring.
+export function isReinterpreted(p: string, platform: string = process.platform): boolean {
+  if (/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/.test(p)) return true;
+  if (p.startsWith("@") || p.startsWith("~") || /^file:/i.test(p)) return true;
+  return platform === "win32" && /^([/\\][a-z]([/\\]|$)|\/(cygdrive|mnt)\/)/i.test(p);
+}
+
 const escapesRoot = (glob: string) =>
   path.isAbsolute(glob) || glob.split(/[\\/]/).includes("..");
 
@@ -48,9 +55,11 @@ export default function (pi: any): void {
     else if (input.path === undefined && PATH_TOOLS.has(event.toolName)) target = cwd;
     else if (input.path !== undefined) return DENY; // non-string path: fail closed
 
+    if (typeof input.path === "string" && isReinterpreted(input.path)) return DENY;
     if (target !== undefined && !isAllowed(target, cwd, roots)) return DENY;
-    if (event.toolName === "grep" && typeof input.glob === "string" && escapesRoot(input.glob)) return DENY;
-    if (event.toolName === "find" && typeof input.pattern === "string" && escapesRoot(input.pattern)) return DENY;
+    const bad = (v: unknown) => v !== undefined && (typeof v !== "string" || escapesRoot(v));
+    if (event.toolName === "grep" && bad(input.glob)) return DENY;
+    if (event.toolName === "find" && bad(input.pattern)) return DENY;
     return undefined;
   });
 }

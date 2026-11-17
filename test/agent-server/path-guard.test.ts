@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import guard, { isAllowed } from "../../src/agent-server/path-guard.ts";
+import guard, { isAllowed, isReinterpreted } from "../../src/agent-server/path-guard.ts";
 
 const BLOCK = { block: true, reason: "path outside allowed roots" };
 
@@ -162,5 +162,46 @@ test("tool_call: ls에 path가 없으면 process.cwd()로 검사", async () => {
     await withCwd(root, async () => {
       assert.equal(await handler({ toolName: "ls", input: {} }, {}), undefined);
     });
+  });
+});
+
+test("isReinterpreted: Pi가 다시 해석하는 문자열은 true", () => {
+  for (const p of ["~", "~/.ssh/id_rsa", "~\\x","@/etc/passwd", "@a.txt", "file:///etc/passwd", "FILE:///x", "a\u00A0b.log", "a\u202Fb"]) {
+    assert.equal(isReinterpreted(p, "linux"), true, p);
+  }
+  for (const p of ["a.log", "sub/a~b.log", "a@b.log", "/abs/x"]) {
+    assert.equal(isReinterpreted(p, "linux"), false, p);
+  }
+});
+
+test("isReinterpreted: win32에서만 MSYS/WSL 드라이브 경로를 막음", () => {
+  for (const p of ["/c/Users/x", "/C", "\\c\\x","/cygdrive/c/x", "/mnt/c/x"]) {
+    assert.equal(isReinterpreted(p, "win32"), true, p);
+  }
+  for (const p of ["/c/Users/x", "/mnt/data/x"]) {
+    assert.equal(isReinterpreted(p, "linux"), false, p);
+  }
+});
+
+test("tool_call: ~ 와 @ 로 시작하는 path는 block", async () => {
+  const { root } = makeFixture();
+  fs.writeFileSync(path.join(root, "a.txt"), "x");
+  await withEnv(root, async () => {
+    const handler = loadHandler();
+    await withCwd(root, async () => {
+      assert.deepEqual(await handler({ toolName: "read", input: { path: "~/.ssh/id_rsa" } }, {}), BLOCK);
+      assert.deepEqual(await handler({ toolName: "read", input: { path: "@" + path.join(root, "a.txt") } }, {}), BLOCK);
+    });
+  });
+});
+
+test("tool_call: 문자열이 아닌 glob/pattern과 배열 path는 block", async () => {
+  const { root } = makeFixture();
+  await withEnv(root, async () => {
+    const handler = loadHandler();
+    assert.deepEqual(await handler({ toolName: "grep", input: { pattern: "x", path: root, glob: ["../*"] } }, {}), BLOCK);
+    assert.deepEqual(await handler({ toolName: "find", input: { path: root, pattern: { a: 1 } } }, {}), BLOCK);
+    assert.deepEqual(await handler({ toolName: "read", input: { path: [root] } }, {}), BLOCK);
+    assert.equal(await handler({ toolName: "grep", input: { pattern: "x", path: root } }, {}), undefined);
   });
 });

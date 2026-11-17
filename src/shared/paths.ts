@@ -12,6 +12,7 @@ export function paths(nfsRoot: string, logRoot: string) {
     sessionsRoot,
     serversDir: join(root, "servers"),
     authDir: join(root, "auth"),
+    systemsFile: join(root, "systems.json"),
     lotOut: (lot: string) => join(root, "lots", lot),
     lotLogs: (lot: string) => join(logRoot, lot),
   };

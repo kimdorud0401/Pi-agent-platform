@@ -42,21 +42,36 @@ class PiHandle implements AgentHandle {
   readonly pid: number;
   private proc: JsonlProcess;
   private running = 0;
+  private runSettled = false;
   private exited = false;
+  private userExitCbs: (() => void)[] = [];
+  // Waiters of in-flight send/abort calls; each removes itself, so nothing accumulates on the process.
+  private exitWaiters = new Set<() => void>();
 
   constructor(proc: JsonlProcess) {
     this.proc = proc;
     this.pid = proc.pid;
-    proc.onExit(() => (this.exited = true));
+    // The only onExit registration on the process (JsonlProcess cannot unsubscribe).
+    proc.onExit(() => {
+      this.exited = true;
+      for (const w of [...this.exitWaiters]) safe(w);
+      for (const cb of this.userExitCbs.splice(0)) safe(cb);
+    });
   }
 
+  // test-only: callbacks registered on the underlying process
+  get _exitListenerCount(): number { return (this.proc as any).exitCbs.length; }
+
+  // Must not be called concurrently on one handle (the session runner serializes).
   async send(message: string, onEvent: (e: AgentEvent) => void): Promise<string> {
     const emit = (e: AgentEvent) => safe(() => onEvent(e));
     let lastStop: string | undefined;
     let settle!: () => void, fail!: (e: Error) => void;
     const settled = new Promise<void>((res, rej) => { settle = res; fail = rej; });
     settled.catch(() => {}); // may reject while we are still awaiting the prompt response
-    this.proc.onExit((code) => fail(new Error(`agent process exited (code ${code})`)));
+    const onProcExit = () => fail(new Error("agent process exited"));
+    this.exitWaiters.add(onProcExit);
+    this.runSettled = false;
     // Subscribe before sending the prompt so no event of this run is missed.
     const off = this.proc.onEvent((ev) => {
       if (ev.type === "response") return; // late answer to an earlier timed-out request
@@ -64,7 +79,7 @@ class PiHandle implements AgentHandle {
       else if (ev.type === "tool_execution_start") emit({ type: "tool_start", name: ev.toolName });
       else if (ev.type === "tool_execution_end") emit({ type: "tool_end", name: ev.toolName, ok: !ev.isError });
       else if (ev.type === "message_end" && ev.message?.role === "assistant") lastStop = ev.message.stopReason ?? "";
-      else if (ev.type === "agent_settled") settle();
+      else if (ev.type === "agent_settled") { this.runSettled = true; settle(); }
     });
     this.running++;
     try {
@@ -88,30 +103,31 @@ class PiHandle implements AgentHandle {
       throw e;
     } finally {
       this.running--;
+      this.exitWaiters.delete(onProcExit);
       off();
     }
   }
 
   async abort(): Promise<void> {
     if (this.exited) return;
-    let settle!: () => void;
-    const settled = new Promise<void>((r) => (settle = r));
-    const off = this.proc.onEvent((ev) => ev.type === "agent_settled" && settle());
+    let wake!: () => void;
+    const woken = new Promise<boolean>((r) => (wake = () => r(true)));
+    const off = this.proc.onEvent((ev) => ev.type === "agent_settled" && wake());
+    this.exitWaiters.add(wake);
+    let timer: NodeJS.Timeout | undefined;
     try {
       await this.proc.request({ type: "abort" }).catch(() => {});
-      if (this.running === 0) return; // nothing to settle
-      const timer = new Promise<boolean>((r) => setTimeout(() => r(false), ABORT_WAIT_MS).unref());
-      const exit = new Promise<boolean>((r) => this.proc.onExit(() => r(true)));
-      const done = await Promise.race([settled.then(() => true), exit, timer]);
-      if (!done) {
-        process.kill(this.pid); // Pi ignored abort: force kill
-        await new Promise<void>((r) => this.proc.onExit(() => r()));
-      }
+      if (this.running === 0 || this.runSettled) return; // nothing left to settle
+      const timedOut = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), ABORT_WAIT_MS)));
+      if (!(await Promise.race([woken, timedOut]))) await this.proc.stop(0); // Pi ignored abort: force kill
     } finally {
+      clearTimeout(timer);
+      this.exitWaiters.delete(wake);
       off();
     }
   }
 
+  // Pi also returns non-chat entries (e.g. tool results), so callers must not assume two entries per turn.
   async history(): Promise<unknown[]> {
     const r = await this.proc.request({ type: "get_messages" });
     if (!r.success) throw new Error(r.error ?? "get_messages failed");
@@ -120,7 +136,7 @@ class PiHandle implements AgentHandle {
   }
 
   stop() { return this.proc.stop(); }
-  onExit(cb: () => void) { this.proc.onExit(() => cb()); }
+  onExit(cb: () => void) { if (this.exited) safe(cb); else this.userExitCbs.push(cb); }
 }
 
 export const piAdapter: AgentAdapter = {

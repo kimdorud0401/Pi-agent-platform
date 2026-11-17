@@ -17,6 +17,7 @@ const messages = [];
 let file;
 let hanging = false;
 let lastText;
+let slowText = false;
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const readLines = (f) => fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
@@ -66,7 +67,10 @@ function handle(c) {
     case "get_messages":
       return ok("get_messages", { messages });
     case "get_last_assistant_text":
-      return ok("get_last_assistant_text", lastText ? { text: lastText } : {});
+      {
+      const reply = () => ok("get_last_assistant_text", lastText ? { text: lastText } : {});
+      return slowText ? void setTimeout(reply, 1500) : reply();
+    }
     case "abort":
       ok("abort");
       if (hanging && !ignoreAbort) {
@@ -82,7 +86,8 @@ function handle(c) {
       ok("prompt");
       append({ role: "user", content: m });
       if (m === "__hang__") return void (hanging = true);
-      if (m === "__late__") out({ type: "response", id: "stale", command: "prompt", success: false, error: "late failure" });
+      if (m === "__late__") out({ type: "response", id: "stale", command: "x", success: true, error: "late failure", assistantMessageEvent: { type: "text_delta", delta: "LEAK" }, message: { role: "assistant", stopReason: "error" } });
+      slowText = m === "__slowtext__";
       if (m === "__modelerror__") {
         lastText = undefined;
         out({ type: "message_end", message: { role: "assistant", stopReason: "error" } });

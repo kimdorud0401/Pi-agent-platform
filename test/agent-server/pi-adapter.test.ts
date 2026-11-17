@@ -100,7 +100,37 @@ test("handled prompt는 settled를 기다리지 않고 빈 답", async () => {
 
 test("type response 이벤트는 무시", async () => {
   const h = await piAdapter.start(fakeSpec());
-  try { assert.equal(await h.send("__late__", () => {}), "echo: __late__"); } finally { await h.stop(); }
+  try {
+    const ev: AgentEvent[] = [];
+    // fake-pi sends a stray response carrying text_delta/error fields mid-run; none of it may surface.
+    assert.equal(await h.send("__late__", (e) => ev.push(e)), "echo: __late__");
+    assert.equal(ev.filter((e) => e.type === "text").length, 2);
+    assert.equal(ev.some((e) => e.type === "error"), false);
+  } finally { await h.stop(); }
+});
+
+test("send 50번 후에도 요청별 exit 리스너가 남지 않음", async () => {
+  const h: any = await piAdapter.start(fakeSpec());
+  try {
+    const before = h._exitListenerCount;
+    assert.equal(typeof before, "number");
+    for (let i = 0; i < 50; i++) await h.send(`m${i}`, () => {});
+    await h.abort();
+    assert.equal(h._exitListenerCount, before);
+  } finally { await h.stop(); }
+});
+
+test("settled 직후 abort는 기다리거나 죽이지 않음", { timeout: 8000 }, async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    const p = h.send("__slowtext__", () => {});
+    await sleep(500); // settled has arrived; get_last_assistant_text is still pending
+    const t0 = Date.now();
+    await h.abort();
+    assert.ok(Date.now() - t0 < 3000);
+    assert.equal(await p, "echo: __slowtext__");
+    assert.equal(await h.send("alive", () => {}), "echo: alive");
+  } finally { await h.stop(); }
 });
 
 test("마지막 assistant가 stopReason error면 ModelError(502), 이전 답을 돌려주지 않음", async () => {

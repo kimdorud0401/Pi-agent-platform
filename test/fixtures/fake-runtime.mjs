@@ -26,7 +26,9 @@ if (args[0] === "run") {
   const child = spawn(inner[0] === "node" ? process.execPath : inner[0], inner.slice(1), { cwd, env, stdio: "inherit" });
   writeFileSync(stateFile(name), JSON.stringify({ pid: child.pid, label, id: `id-${name}` }));
   child.on("exit", (code) => {
-    rmSync(stateFile(name), { force: true });
+    // rm-mode "fail"/"hang" simulate a runtime that cannot remove: the container stays listed even after its client died
+    const keep = existsSync(path.join(stateDir, "rm-mode")) && ["fail", "hang"].includes(readFileSync(path.join(stateDir, "rm-mode"), "utf8").trim());
+    if (!keep) rmSync(stateFile(name), { force: true });
     process.exit(code ?? 1);
   });
 } else if (args[0] === "rm") {

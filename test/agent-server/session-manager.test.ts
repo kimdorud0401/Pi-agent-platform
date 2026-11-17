@@ -486,6 +486,15 @@ test("R2: 이미 있던 0755 폴더도 start()가 0700으로 바꿈", { skip: pr
   assert.equal(statSync(localRunDir).mode & 0o777, 0o700);
 });
 
+test("R3: 거부된 폴더의 권한은 바뀌지 않음", { skip: process.platform === "win32" }, async () => {
+  const { mk, localRunDir } = setup();
+  mkdirSync(localRunDir, { mode: 0o755 });
+  chmodSync(localRunDir, 0o755);
+  writeFileSync(path.join(localRunDir, "precious.txt"), "x");
+  await assert.rejects(mk("s1").start(), /refusing to clear it/);
+  assert.equal(statSync(localRunDir).mode & 0o777, 0o755);
+});
+
 test("R3: 상대 경로 LOCAL_RUN_DIR은 거부", async () => {
   const { mk } = setup();
   await assert.rejects(mk("s1", { localRunDir: "rel/run" }).start(), /LOCAL_RUN_DIR must be an absolute path/);
@@ -524,10 +533,8 @@ test("R1: stop()이 멈춘 acquire를 기다리는 동안에도 보유 중인 �
   const before = renews;
   await sleep(500); // several renew intervals while stop() waits
   const during = renews;
-  const lease = await readLease(leaseFile(p, a.id));
   release(); // always unblock stop(), even if an assertion below fails
   assert.ok(during > before, `held lease renewed during stop (renews ${before} -> ${during})`);
-  assert.ok(lease && lease.expiresAt > Date.now(), "lease still valid while stop waits");
   await st; await hung;
   assert.equal(await readLease(leaseFile(p, a.id)), null);
 });

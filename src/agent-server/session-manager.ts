@@ -97,11 +97,11 @@ export class SessionManager {
     const dir = this.cfg.localRunDir;
     if (!path.isAbsolute(dir)) throw new Error("LOCAL_RUN_DIR must be an absolute path");
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    await chmod(dir, 0o700); // mkdir leaves the mode of an existing folder alone
     const names = await readdir(dir);
     if (names.length && !names.includes(RUN_DIR_MARKER)) throw new Error(`LOCAL_RUN_DIR ${dir} is not empty and has no ${RUN_DIR_MARKER} marker; refusing to clear it`);
     await Promise.all(names.filter((n) => n !== RUN_DIR_MARKER).map((n) => rm(path.join(dir, n), { recursive: true, force: true })));
     await writeFile(path.join(dir, RUN_DIR_MARKER), "");
+    await chmod(dir, 0o700); // only now that the folder is ours; mkdir leaves the mode of an existing folder alone
     await this.writeServer();
     const tick = setInterval(() => {
       this.writing = this.writeServer().catch(() => {});

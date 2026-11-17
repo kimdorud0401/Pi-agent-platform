@@ -11,9 +11,13 @@ import { listProfiles, loadProfile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
 import type { KeyStore } from "./keys.ts";
 import { pickServer } from "./route.ts";
+import { COOKIE_NAME, readCookie, signSession, verifySession } from "./session-cookie.ts";
+import type { UserPatch, UserStore } from "./users.ts";
 
 export type GatewayConfig = {
-  nfsRoot: string; logRoot: string; internalToken: string; keys: KeyStore; logger?: boolean;
+  nfsRoot: string; logRoot: string; internalToken: string; keys: KeyStore; users: UserStore; logger?: boolean;
+  // without login, cookies and /auth/* are off and only Bearer keys work
+  login?: { secret: string; publicUrl: string; ttlMs: number; secure: boolean; keyLogin: boolean };
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
   _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
 };
@@ -84,6 +88,16 @@ function rawRequest(addr: string, token: string, subject: string, method: string
     r.on("error", (e) => reject(Object.assign(e, { retryable: !sent || NOT_DELIVERED.has((e as any).code) })));
     r.end(body);
   });
+}
+
+const cookieHeader = (value: string, maxAgeSec: number, secure: boolean) =>
+  `${COOKIE_NAME}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${secure ? "; Secure" : ""}`;
+
+// Records the login and sets the session cookie. Key login and (later) SAML both end here.
+export async function establishLogin(cfg: GatewayConfig, reply: FastifyReply, subject: string, seed?: UserPatch): Promise<void> {
+  const l = cfg.login!;
+  await cfg.users.recordLogin(subject, seed);
+  reply.header("set-cookie", cookieHeader(signSession(l.secret, subject, Date.now(), l.ttlMs), Math.floor(l.ttlMs / 1000), l.secure));
 }
 
 export function buildGateway(cfg: GatewayConfig): FastifyInstance {
@@ -185,17 +199,64 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const sUrl = (profile: string, id?: string, tail = "") => `/internal/sessions/${profile}${id ? `/${id}` : ""}${tail}`;
   type Params = { Params: { profile: string; id: string } };
 
+  const originOk = (req: FastifyRequest) => req.headers.origin === new URL(cfg.login!.publicUrl).origin;
+  // Authorization header wins and never falls back to the cookie. Sends the error reply itself and returns null.
+  async function authenticate(req: FastifyRequest, reply: FastifyReply): Promise<Caller | null> {
+    const h = req.headers.authorization;
+    let store = "key store";
+    try {
+      let caller: Caller | null = null;
+      if (h !== undefined) {
+        const m = /^Bearer\s+(\S+)$/i.exec(h);
+        caller = m ? await cfg.keys.verify(m[1]) : null;
+      } else if (cfg.login) {
+        store = "user store";
+        const raw = readCookie(req.headers.cookie, COOKIE_NAME);
+        const sess = raw ? verifySession(cfg.login.secret, raw, Date.now()) : null;
+        caller = sess ? await cfg.users.resolve(sess.subject) : null;
+        if (caller && req.method !== "GET" && req.method !== "HEAD" && !originOk(req)) { reply.code(403).send({ error: "cross-site request" }); return null; }
+      }
+      if (!caller) { reply.code(401).send({ error: "unauthorized" }); return null; }
+      return caller;
+    } catch {
+      reply.code(503).send({ error: `${store} unavailable` }); // never let a request through on a verify error
+      return null;
+    }
+  }
+
+  if (cfg.login) {
+    const l = cfg.login;
+    app.register(async (auth) => {
+      const crossSite = (req: FastifyRequest, reply: FastifyReply) => !originOk(req) && (reply.code(403).send({ error: "cross-site request" }), true);
+      if (l.keyLogin) {
+        auth.post<{ Body: { key: string } }>("/key-login", { schema: { body: { type: "object", additionalProperties: false, required: ["key"], properties: { key: { type: "string", minLength: 1, maxLength: 500 } } } } }, async (req, reply) => {
+          if (crossSite(req, reply)) return reply;
+          let caller: Caller | null;
+          try { caller = await cfg.keys.verify(req.body.key); } catch { return reply.code(503).send({ error: "key store unavailable" }); }
+          if (!caller) return reply.code(401).send({ error: "unauthorized" });
+          try {
+            const { subject, ...seed } = caller;
+            await establishLogin(cfg, reply, subject, seed);
+          } catch { return reply.code(503).send({ error: "user store unavailable" }); }
+          return reply.code(204).send();
+        });
+      }
+      auth.post("/logout", async (req, reply) => {
+        if (crossSite(req, reply)) return reply;
+        return reply.header("set-cookie", cookieHeader("", 0, l.secure)).code(204).send();
+      });
+      auth.get("/me", async (req, reply) => {
+        const c = await authenticate(req, reply);
+        return c ? { subject: c.subject, admin: c.admin, profiles: c.profiles, canWriteBaseSession: c.canWriteBaseSession } : reply;
+      });
+    }, { prefix: "/auth" });
+  }
+
   app.register(async (v1) => {
     v1.addHook("onRequest", async (req, reply) => {
-      const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "");
-      let caller: Caller | null = null;
-      try {
-        caller = m ? await cfg.keys.verify(m[1]) : null;
-      } catch {
-        return reply.code(503).send({ error: "key store unavailable" }); // never let a request through on a verify error
-      }
-      if (!caller) return reply.code(401).send({ error: "unauthorized" });
-      req.caller = caller;
+      const caller = await authenticate(req, reply);
+      if (caller) req.caller = caller;
+      else return reply; // authenticate already answered
     });
 
     v1.get("/profiles", async (req) => {

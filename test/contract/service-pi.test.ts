@@ -12,6 +12,7 @@ import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
 import { buildGateway } from "../../src/gateway/http.ts";
 import { KeyStore } from "../../src/gateway/keys.ts";
+import { UserStore } from "../../src/gateway/users.ts";
 import { paths } from "../../src/shared/paths.ts";
 import { startFakeModel } from "../fixtures/fake-model.mjs";
 
@@ -51,7 +52,7 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
       await app.listen({ port, host: "127.0.0.1" });
       closers.push(async () => { await app.close(); await mgr.stop(); });
     }
-    const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys });
+    const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, users: new UserStore(path.join(p.authDir, "users.json"), []) });
     await gw.listen({ port: 0, host: "127.0.0.1" });
     closers.push(() => gw.close());
     const gwPort = (gw.server.address() as net.AddressInfo).port;

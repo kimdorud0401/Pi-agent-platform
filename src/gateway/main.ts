@@ -2,7 +2,9 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { paths } from "../shared/paths.ts";
 import { buildGateway, validSubject } from "./http.ts";
+import type { GatewayConfig } from "./http.ts";
 import { KeyStore } from "./keys.ts";
+import { UserStore } from "./users.ts";
 
 const env = process.env;
 const die = (msg: string): never => {
@@ -31,7 +33,18 @@ if (process.argv[2] === "issue-key") {
 need(["NFS_ROOT", "LOG_ROOT", "INTERNAL_TOKEN"]);
 const port = Number(env.PORT ?? 8080);
 if (!Number.isInteger(port) || port < 1 || port > 65535) die(`invalid PORT: ${env.PORT}`);
-const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), logger: true });
+const sessionHours = Number(env.SESSION_HOURS ?? 8);
+if (!(sessionHours > 0)) die(`invalid SESSION_HOURS: ${env.SESSION_HOURS}`);
+let login: GatewayConfig["login"];
+if (env.COOKIE_SECRET) {
+  if (Buffer.byteLength(env.COOKIE_SECRET) < 32) die("COOKIE_SECRET must be at least 32 bytes");
+  const publicUrl = env.PUBLIC_URL ?? die("PUBLIC_URL is required when COOKIE_SECRET is set");
+  try { new URL(publicUrl); } catch { die(`invalid PUBLIC_URL: ${publicUrl}`); }
+  login = { secret: env.COOKIE_SECRET, publicUrl, ttlMs: sessionHours * 3_600_000, secure: env.COOKIE_SECURE !== "false", keyLogin: env.KEY_LOGIN !== "false" };
+}
+const adminSubjects = (env.ADMIN_SUBJECTS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+const users = new UserStore(path.join(paths(env.NFS_ROOT!, env.LOG_ROOT!).authDir, "users.json"), adminSubjects);
+const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, ...(login ? { login } : {}), logger: true });
 await app.listen({ port, host: "0.0.0.0" });
 let closing = false;
 const shutdown = async () => {

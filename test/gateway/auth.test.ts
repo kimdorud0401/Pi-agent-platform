@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { buildGateway } from "../../src/gateway/http.ts";
+import type { GatewayConfig } from "../../src/gateway/http.ts";
+import { KeyStore } from "../../src/gateway/keys.ts";
+import { signSession } from "../../src/gateway/session-cookie.ts";
+import { UserStore } from "../../src/gateway/users.ts";
+import { paths } from "../../src/shared/paths.ts";
+
+const SECRET = "x".repeat(40), ORIGIN = "https://chat.example.com";
+const dirs: string[] = [], closers: (() => Promise<unknown>)[] = [];
+after(async () => { for (const c of closers) await c().catch(() => {}); for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+
+type Res = { status: number; headers: http.IncomingHttpHeaders; json: any };
+function base() {
+  const root = mkdtempSync(path.join(tmpdir(), "auth-test-"));
+  dirs.push(root);
+  const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
+  const p = paths(nfsRoot, logRoot);
+  mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
+  writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake" }));
+  return { nfsRoot, logRoot, keys: new KeyStore(path.join(p.authDir, "keys.json")), users: new UserStore(path.join(p.authDir, "users.json"), []) };
+}
+// shared: reuse another env's stores to model a second gateway instance
+async function mk(login: Partial<NonNullable<GatewayConfig["login"]>> | null = {}, shared?: ReturnType<typeof base>) {
+  const b = shared ?? base();
+  const lines: any[] = [];
+  const gw = buildGateway({ nfsRoot: b.nfsRoot, logRoot: b.logRoot, internalToken: "t", keys: b.keys, users: b.users, ...(login ? { login: { secret: SECRET, publicUrl: ORIGIN, ttlMs: 3_600_000, secure: true, keyLogin: true, ...login } } : {}) });
+  (gw.log as any).info = (o: any) => lines.push(o);
+  await gw.listen({ port: 0, host: "127.0.0.1" });
+  closers.push(() => gw.close());
+  const port = (gw.server.address() as net.AddressInfo).port;
+  const call = (method: string, url: string, headers: Record<string, string> = {}, body?: unknown) => new Promise<Res>((res, rej) => {
+    const data = body === undefined ? undefined : JSON.stringify(body);
+    const r = http.request({ host: "127.0.0.1", port, method, path: url, headers: { ...headers, ...(data ? { "content-type": "application/json", "content-length": String(Buffer.byteLength(data)) } : {}) } }, (m) => {
+      let text = "";
+      m.setEncoding("utf8").on("data", (c) => (text += c)).on("end", () => { let json: any; try { json = JSON.parse(text); } catch {} res({ status: m.statusCode!, headers: m.headers, json }); });
+    });
+    r.on("error", rej); r.end(data);
+  });
+  return { ...b, call, lines, gw };
+}
+const O = { origin: ORIGIN };
+const cookieOf = (r: Res) => String(r.headers["set-cookie"]).split(";")[0];
+async function login(e: Awaited<ReturnType<typeof mk>>, subject = "alice") {
+  const key = (await e.keys.issue({ subject, profiles: ["p1"] })).key;
+  const r = await e.call("POST", "/auth/key-login", O, { key });
+  return { r, key, cookie: cookieOf(r) };
+}
+
+test("키 로그인 → 쿠키로 /v1/profiles", async () => {
+  const e = await mk();
+  const { r, cookie } = await login(e);
+  assert.equal(r.status, 204);
+  const sc = String(r.headers["set-cookie"]);
+  for (const a of ["HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=3600", "Secure"]) assert.ok(sc.includes(a), sc);
+  const g = await e.call("GET", "/v1/profiles", { cookie });
+  assert.equal(g.status, 200); assert.equal(g.json[0].name, "p1");
+});
+
+test("secure=false면 Secure 없음", async () => {
+  const e = await mk({ secure: false });
+  assert.ok(!String((await login(e)).r.headers["set-cookie"]).includes("Secure"));
+});
+
+test("키 로그인은 users.json에 키 권한으로 등록, 이후 권한은 users.json이 정함", async () => {
+  const e = await mk();
+  const { cookie } = await login(e);
+  assert.notEqual((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
+  await e.users.put("alice", { profiles: [] });
+  assert.equal((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
+});
+
+test("disabled·삭제된 사용자, 변조·만료 쿠키 401", async () => {
+  const e = await mk();
+  const a = await login(e, "alice"), b = await login(e, "bob");
+  await e.users.put("alice", { disabled: true });
+  await e.users.remove("bob");
+  assert.equal((await e.call("GET", "/v1/profiles", { cookie: a.cookie })).status, 401);
+  assert.equal((await e.call("GET", "/v1/profiles", { cookie: b.cookie })).status, 401);
+  const c = await login(e, "carol");
+  assert.equal((await e.call("GET", "/v1/profiles", { cookie: c.cookie.slice(0, -2) + "AA" })).status, 401);
+  const expired = `agent_session=${signSession(SECRET, "carol", Date.now() - 10_000, 1000)}`;
+  assert.equal((await e.call("GET", "/v1/profiles", { cookie: expired })).status, 401);
+});
+
+test("Bearer가 있으면 쿠키 무시", async () => {
+  const e = await mk();
+  const { cookie } = await login(e);
+  assert.equal((await e.call("GET", "/v1/profiles", { cookie, authorization: "Bearer wrong" })).status, 401);
+});
+
+test("쿠키 POST의 Origin이 다르거나 없으면 403", async () => {
+  const e = await mk();
+  const { cookie, key } = await login(e);
+  const reqs: [string, string, unknown][] = [["POST", "/v1/sessions", { profile: "p1" }], ["POST", "/v1/sessions/p1/abc/messages", { message: "x" }], ["DELETE", "/v1/sessions/p1/abc", undefined]];
+  for (const [m, u, b] of reqs) {
+    assert.equal((await e.call(m, u, { cookie }, b)).status, 403, `${m} ${u} no origin`);
+    assert.equal((await e.call(m, u, { cookie, origin: "https://evil.example" }, b)).status, 403, `${m} ${u} bad origin`);
+    const ok = await e.call(m, u, { cookie, ...O }, b);
+    assert.ok(![401, 403].includes(ok.status), `${m} ${u} same origin -> ${ok.status}`);
+    const bearer = await e.call(m, u, { authorization: `Bearer ${key}` }, b);
+    assert.ok(![401, 403].includes(bearer.status), `${m} ${u} bearer -> ${bearer.status}`);
+  }
+});
+
+test("다른 관문 인스턴스(같은 비밀값)에서도 쿠키 유효", async () => {
+  const e = await mk();
+  const { cookie } = await login(e);
+  const e2 = await mk({}, e);
+  assert.equal((await e2.call("GET", "/v1/profiles", { cookie })).status, 200);
+});
+
+test("KEY_LOGIN=false면 /auth/key-login 404", async () => {
+  const e = await mk({ keyLogin: false });
+  assert.equal((await e.call("POST", "/auth/key-login", O, { key: "k" })).status, 404);
+});
+
+test("login 설정이 없으면 /auth/* 404, Bearer는 동작", async () => {
+  const e = await mk(null);
+  const key = (await e.keys.issue({ subject: "alice", profiles: ["p1"] })).key;
+  assert.equal((await e.call("POST", "/auth/key-login", O, { key })).status, 404);
+  assert.equal((await e.call("GET", "/auth/me")).status, 404);
+  assert.equal((await e.call("GET", "/v1/profiles", { authorization: `Bearer ${key}` })).status, 200);
+  assert.equal((await e.call("GET", "/v1/profiles", { cookie: "agent_session=x" })).status, 401);
+});
+
+test("key-login: 잘못된 키 401, Origin 불일치 403, 이상한 본문 400", async () => {
+  const e = await mk();
+  assert.equal((await e.call("POST", "/auth/key-login", O, { key: "ak_bad" })).status, 401);
+  const key = (await e.keys.issue({ subject: "alice", profiles: ["p1"] })).key;
+  assert.equal((await e.call("POST", "/auth/key-login", {}, { key })).status, 403);
+  assert.equal((await e.call("POST", "/auth/key-login", O, { key, extra: 1 })).status, 400);
+});
+
+test("/auth/me, logout", async () => {
+  const e = await mk();
+  const { cookie, key } = await login(e);
+  const me = await e.call("GET", "/auth/me", { cookie });
+  assert.equal(me.status, 200);
+  assert.deepEqual(me.json, { subject: "alice", admin: false, profiles: ["p1"], canWriteBaseSession: false });
+  assert.equal((await e.call("GET", "/auth/me", { authorization: `Bearer ${key}` })).status, 200);
+  assert.equal((await e.call("GET", "/auth/me")).status, 401);
+  assert.equal((await e.call("POST", "/auth/logout", {})).status, 403);
+  const out = await e.call("POST", "/auth/logout", O);
+  assert.equal(out.status, 204);
+  assert.ok(String(out.headers["set-cookie"]).includes("Max-Age=0"));
+});
+
+test("감사 로그에 쿠키 값·키 원문이 없음", async () => {
+  const e = await mk();
+  const { cookie, key } = await login(e);
+  await e.call("GET", "/v1/profiles", { cookie });
+  await e.call("GET", "/auth/me", { authorization: `Bearer ${key}` });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(e.lines.length >= 3);
+  const all = JSON.stringify(e.lines);
+  assert.ok(!all.includes(cookie.split("=")[1]) && !all.includes(key));
+});

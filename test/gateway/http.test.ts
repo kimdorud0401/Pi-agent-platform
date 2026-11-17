@@ -10,6 +10,7 @@ import { buildAgentServer } from "../../src/agent-server/http.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
 import { KeyStore } from "../../src/gateway/keys.ts";
+import { UserStore } from "../../src/gateway/users.ts";
 import { buildGateway } from "../../src/gateway/http.ts";
 import { pickServer } from "../../src/gateway/route.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -64,7 +65,7 @@ async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?: (agen
     closers.push(async () => { await app.close(); await mgr.stop(); });
     agents.push({ addr, mgr, hits });
   }
-  const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, ...(opts.pick ? { _pick: opts.pick(agents) } : {}) } as any);
+  const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, users: new UserStore(path.join(p.authDir, "users.json"), []), ...(opts.pick ? { _pick: opts.pick(agents) } : {}) } as any);
   await gw.listen({ port: 0, host: "127.0.0.1" });
   closers.push(() => gw.close());
   const port = (gw.server.address() as net.AddressInfo).port;

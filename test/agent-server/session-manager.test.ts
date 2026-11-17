@@ -43,8 +43,12 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
     agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: opts.idleTimeoutSec ?? 600,
   }));
   const pids: number[] = [];
+  const ctl = { stopDelayMs: 0, stopping: false }; // test hook: slow down process stop
   const adapter: AgentAdapter = {
-    start: async (s) => { const h = await piAdapter.start(s); pids.push((h as any).pid); return h; },
+    start: async (s) => { const h = await piAdapter.start(s); pids.push((h as any).pid);
+      const stop = h.stop.bind(h);
+      h.stop = async () => { ctl.stopping = true; await sleep(ctl.stopDelayMs); return stop(); };
+      return h; },
     fork: (s) => piAdapter.fork(s),
   };
   const mk = (serverId: string, over: Partial<ManagerConfig> = {}) => {
@@ -55,7 +59,7 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
     managers.push(m);
     return m;
   };
-  return { p, mk, pids, nfsRoot, localRunDir, prof };
+  return { p, mk, pids, ctl, nfsRoot, localRunDir, prof };
 }
 const plain = (owner = "u1") => ({ profile: "p1", kind: "plain" as const, owner });
 const leaseFile = (p: ReturnType<typeof paths>, id: string) => path.join(p.sessionDir("p1", id), "lease.json");
@@ -199,7 +203,7 @@ test("갱신이 멈춰 돌아오지 않으면 만료 전에 프로세스를 내�
   const t = Date.now();
   hang = true;
   await until(() => m.activeCount === 0);
-  assert.ok(Date.now() - t < 4000, "stopped before the lease would expire");
+  assert.ok(Date.now() - t < 4000, "fence fired within 4s (ttl 2s plus up to one 1s check interval of slack); this proves the hang is detected, not a strict pre-expiry bound");
   await until(() => !alive(pids[0]));
 });
 
@@ -320,7 +324,7 @@ test("stop은 임대와 servers 파일을 지움", async () => {
 });
 
 test("임대를 잃은 직후 시작하는 send가 임대 없는 프로세스를 남기지 않음", async () => {
-  const { mk, pids, p } = setup();
+  const { mk, pids } = setup();
   const m = mk("s1", { renewMs: 5, _renew: async () => { throw new Error("EIO"); } });
   await m.start();
   const ids = await Promise.all(Array.from({ length: 8 }, () => m.create(plain())));
@@ -328,7 +332,6 @@ test("임대를 잃은 직후 시작하는 send가 임대 없는 프로세스를
   await sleep(300);
   assert.equal(m.activeCount, 0);
   for (const pid of pids) await until(() => !alive(pid));
-  void p;
 });
 
 test("send와 remove가 동시에 와도 프로세스가 남지 않고 폴더가 지워짐", async () => {
@@ -383,4 +386,33 @@ test("stop 중 servers 파일 갱신이 겹쳐도 파일이 남지 않음", asyn
     await m.stop();
     assert.equal(existsSync(path.join(p.serversDir, "s1.json")), false);
   }
+});
+
+test("러너가 아직 없는 세션의 복사가 같은 세션의 send와 겹쳐도 복사본 파일이 온전함", async () => {
+  const { mk, p } = setup();
+  const m1 = mk("s1");
+  await m1.start();
+  const s = await m1.create(plain());
+  await m1.send("p1", s.id, "base");
+  await m1.stop(); // lease released, no runner anywhere
+  const m2 = mk("s2");
+  await m2.start();
+  const [, c] = await Promise.all([m2.send("p1", s.id, "second"), m2.copy("p1", s.id, "u")]);
+  const file = readdirSync(p.sessionDir("p1", c.id)).find((f) => f.endsWith(".jsonl"))!;
+  const lines = readFileSync(path.join(p.sessionDir("p1", c.id), file), "utf8").split("\n").filter(Boolean);
+  assert.ok(lines.length === 2 || lines.length === 4);
+  for (const l of lines) JSON.parse(l);
+});
+
+test("프로세스가 내려가는 중인 세션에 보내도 가득 찬 서버에서 BusyError가 아님", async () => {
+  const { mk, ctl } = setup({ idleTimeoutSec: 1 });
+  const m = mk("s1", { maxActive: 1 });
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "x");
+  ctl.stopDelayMs = 1500;
+  await until(() => ctl.stopping, 5000); // idle timer fired, stop in progress, onIdle not yet called
+  assert.equal(m.activeCount, 1);
+  ctl.stopDelayMs = 0;
+  assert.equal((await m.send("p1", s.id, "again")).text, "echo: again");
 });

@@ -243,13 +243,15 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         if (up.status !== 200 || !up.type.startsWith("text/event-stream")) return relay(reply, up);
 
         if (!stream) {
-          const events = (await readText(up.body)).split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
-          const err = events.find((e) => e.type === "error");
+          let text: string;
+          try { text = await readText(up.body); } catch { throw fail(502, "agent server connection lost"); }
+          const events = text.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
+          const err = events.find((e) => e.type === "error" && e.status !== undefined);
           if (err) {
             const { type: _t, message: m, status, ownerAddr: _o, ...extra } = err;
             return reply.code(Number.isInteger(status) ? status : 502).send({ error: m, ...extra });
           }
-          const done = events.find((e) => e.type === "done");
+          const done = events.findLast((e) => e.type === "done");
           if (!done) throw fail(502, "agent server closed the stream without a result");
           return { text: done.text, ...(done.structured !== undefined ? { structured: done.structured } : {}) };
         }

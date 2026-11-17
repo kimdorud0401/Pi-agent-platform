@@ -31,7 +31,7 @@ const freePort = () => new Promise<number>((res) => {
 
 type Agent = { addr: string; mgr: SessionManager; hits: { n: number } };
 type Pick = (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
-async function mkEnv(opts: { maxActive?: number[]; pick?: (agents: Agent[]) => Pick } = {}) {
+async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?: (agents: Agent[]) => Pick } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "gw-test-"));
   dirs.push(root);
   const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
@@ -56,7 +56,7 @@ async function mkEnv(opts: { maxActive?: number[]; pick?: (agents: Agent[]) => P
       nfsRoot, logRoot, serverId: `srv${i}`, addr, maxActive, localRunDir: path.join(root, `local${i}`),
       adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
     });
-    const app = buildAgentServer(mgr, TOKEN, { maxActive });
+    const app = buildAgentServer(mgr, TOKEN, { maxActive, ...(opts.pingMs ? { pingMs: opts.pingMs } : {}) });
     const hits = { n: 0 };
     app.addHook("onRequest", async () => { hits.n++; });
     await mgr.start();
@@ -332,13 +332,14 @@ test("issue-key 명령은 키를 한 번 출력하고 0으로 끝남", async () 
 });
 
 // A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
-async function fakeAgent(mode: "reset" | "409") {
+async function fakeAgent(mode: "reset" | "409" | "cut") {
   const hits = { n: 0 };
   const srv = http.createServer((req, res) => {
     hits.n++;
     req.resume();
     req.on("end", () => {
       if (mode === "reset") return req.socket.destroy();
+      if (mode === "cut") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write('data: {"type":"text","delta":"x"}\n\n'); return void setTimeout(() => req.socket.destroy(), 50); }
       res.writeHead(409, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "owned elsewhere", ownerAddr: `127.0.0.1:${(srv.address() as net.AddressInfo).port}` }));
     });
@@ -401,4 +402,69 @@ test("공개 응답에는 내부 주소 ownerAddr가 없음", async () => {
   const made = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
   assert.equal(made.status, 409);
   assert.ok(!made.text.includes("ownerAddr") && !made.text.includes("127.0.0.1"), made.text);
+});
+
+// ---- final C1: exactly one terminal event ----
+const SCHEMA = { type: "object", required: ["ok"], properties: { ok: { type: "boolean" } } };
+function addProfile(e: Awaited<ReturnType<typeof mkEnv>>, name: string, extra: object) {
+  mkdirSync(path.join(e.p.profileDir(name), "agent"), { recursive: true });
+  writeFileSync(path.join(e.p.profileDir(name), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake", ...extra }));
+}
+const mkSession = async (e: Awaited<ReturnType<typeof mkEnv>>, profile: string) => (await e.call("POST", "/v1/sessions", e.k.admin, { profile })).json.id as string;
+
+test("C1: responseSchema 프로파일은 structured를 돌려줌", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  addProfile(e, "sch", { responseSchema: SCHEMA });
+  const id = await mkSession(e, "sch");
+  const r = await e.call("POST", `/v1/sessions/sch/${id}/messages`, e.k.admin, { message: "```json\n{\"ok\":true}\n```" });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.json.structured, { ok: true });
+});
+
+test("C1: 형식 재시도가 성공하면 두 번째(올바른) 답을 돌려줌", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  addProfile(e, "sch", { responseSchema: SCHEMA });
+  const id = await mkSession(e, "sch");
+  const r = await e.call("POST", `/v1/sessions/sch/${id}/messages`, e.k.admin, { message: "hi" });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.json, { text: '{"ok":true}', structured: { ok: true } });
+});
+
+test("C1: 시간 초과는 504", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mkSession(e, "p1");
+  const r = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "__hang__", timeoutSec: 1 });
+  assert.equal(r.status, 504, r.text);
+  assert.match(r.json.error, /timed out/);
+});
+
+test("C1: 실행 중 세션이 삭제되면 503 session stopped", async () => {
+  const e = await mkEnv({ maxActive: [5], pingMs: 100 });
+  const id = await mkSession(e, "p1");
+  const run = e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "__hang__", timeoutSec: 60 });
+  for (let i = 0; i < 100 && e.agents[0].mgr.activeCount === 0; i++) await sleep(50);
+  assert.equal((await e.call("DELETE", `/v1/sessions/p1/${id}`, e.k.admin)).status, 204);
+  const r = await run;
+  assert.equal(r.status, 503, r.text);
+  assert.equal(r.json.error, "session stopped");
+});
+
+test("C1: stream 호출자는 종료 이벤트를 정확히 하나만 받음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mkSession(e, "p1");
+  const ok = sseEvents((await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "hi", stream: true })).text);
+  assert.equal(ok.filter((x) => x.type === "done" || x.type === "error").length, 1);
+  const bad = sseEvents((await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "__modelerror__", stream: true })).text);
+  assert.equal(bad.filter((x) => x.type === "done" || x.type === "error").length, 1);
+  assert.equal(bad.at(-1).type, "error");
+  assert.equal(bad.at(-1).status, 502);
+});
+
+test("M4: 스트림 도중 업스트림 연결이 끊기면 non-stream은 502 agent server connection lost", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  announce(e, (await fakeAgent("cut")).addr);
+  const r = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "x" });
+  assert.equal(r.status, 502);
+  assert.deepEqual(r.json, { error: "agent server connection lost" });
 });

@@ -93,7 +93,7 @@ function handle(c) {
         out({ type: "message_end", message: { role: "assistant", stopReason: "error" } });
         return settle();
       }
-      const text = `echo: ${m}`;
+      const text = m.startsWith("응답이 정해진 형식에") ? '{"ok":true}' : `echo: ${m}`; // format-retry prompt gets a valid JSON answer
       for (const delta of ["echo: ", m]) out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta } });
       if (m === "__tool__") {
         out({ type: "tool_execution_start", toolCallId: "t1", toolName: "read", args: {} });

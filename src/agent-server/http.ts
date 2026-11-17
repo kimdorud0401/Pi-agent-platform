@@ -106,7 +106,8 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
       const ping = setInterval(() => { begin(); if (!closed) raw.write(": ping\n\n"); }, opts.pingMs ?? 15_000);
       try {
         const r = await manager.send(req.params.profile, req.params.id, req.body.message, {
-          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), onEvent: (e: AgentEvent) => emit(e),
+          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), // The adapter's own done/error only open the stream (prompt reached the agent); the one terminal event is written below.
+          onEvent: (e: AgentEvent) => (e.type === "done" || e.type === "error" ? begin() : emit(e)),
         });
         emit({ type: "done", text: r.text, ...(r.structured !== undefined ? { structured: r.structured } : {}) });
       } catch (err: any) {

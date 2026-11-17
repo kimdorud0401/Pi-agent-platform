@@ -28,13 +28,12 @@ chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 NFSv4 마운트에서는 POSIX `setfacl`이 적용되지 않는다(`Operation not supported`). 이때는 `nfs4_setfacl`(패키지 `nfs4-acl-tools`)로 같은 항목(gw 읽기·쓰기, agent 읽기, 그 밖은 없음)을 주거나, 아래 폴백 그룹 방식을 쓴다. 계정 이름은 `이름@도메인`(idmap)이다. idmapd가 꺼져 있으면 이름 대신 숫자 uid로 보인다.
 
 ```sh
-# 상속 플래그 fd: 파일(f)과 폴더(d)에 물려준다. 앞의 줄은 profiles/ 자체, 뒤의 줄은 그 아래 새로 생기는 것
-nfs4_setfacl -R -a A::gw@<도메인>:rwatcy      <NFS>/agent/profiles     # gw 읽기·쓰기
-nfs4_setfacl -R -a A::agent@<도메인>:rtcy     <NFS>/agent/profiles     # agent 읽기
-nfs4_setfacl -a A:fd:gw@<도메인>:rwaDdxtTnNcCoy <NFS>/agent/profiles
-nfs4_setfacl -a A:fd:agent@<도메인>:rxtcy       <NFS>/agent/profiles
+# 폴더에는 통과(x)가 필요하다. 그래서 폴더와 파일을 나눠 준다. 이미 있는 것은 위 두 줄, 앞으로 생길 것은 셋째 줄(상속 fd)이 맡는다
+find <NFS>/agent/profiles -type d -exec nfs4_setfacl -a A::gw@<도메인>:rwaDxtTnNcy,A::agent@<도메인>:rxtcy {} +
+find <NFS>/agent/profiles -type f -exec nfs4_setfacl -a A::gw@<도메인>:rwatTnNcy,A::agent@<도메인>:rtcy {} +
+find <NFS>/agent/profiles -type d -exec nfs4_setfacl -a A:fd:gw@<도메인>:rwaDdxtTnNcy,A:fd:agent@<도메인>:rxtcy {} +
 ```
-위 profiles/ 명령은 14장 lots/에서 시험으로 확인한 항목을 옮긴 것이다. profiles/에는 실제로 적용해 보지 않았다. 적용 후 `nfs4_getfacl`로 항목을 확인한다.
+위 명령은 NFSv4.2 마운트에서 gw·agent 계정으로 확인했다(기존 프로파일: agent는 읽기만 되고 쓰기는 거부, gw는 읽기·쓰기·tmp+rename 교체·새 프로파일 폴더 생성 가능, 새 프로파일 파일은 agent 읽기 전용으로 상속). 이 시험의 서버는 리눅스 knfsd이다. 네이티브 NFSv4 서버(NetApp, ZFS 등)에서는 적용 후 `nfs4_getfacl`과 실제 읽기·쓰기로 다시 확인한다.
 
 NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신 이렇게 한다: `profiles/`를 `gw` 소유, 그룹 `agentsvc`(그룹에는 `gw`와 `agent`)로 두고, 폴더는 2750, 파일은 0640으로 맞추고, 관문은 **umask 027**로 실행한다. `gw`와 `agent`를 그룹에 넣는 명령은 `usermod -aG agentsvc gw`, `usermod -aG agentsvc agent`이다. 그룹은 새로 로그인해야 적용되므로 두 서비스를 재시작한다. 이 방식에서는 `profiles/`가 `gw` 소유(2750)이므로, 운영자는 프로파일을 만들거나 고칠 때 `sudo -u gw ...` 또는 root로 한다. `agent`는 그룹으로 읽기만 하고 쓸 수 없다. `gw`를 그룹에 넣는 이유: 그러지 않으면 관문이 저장하거나 복사한 프로파일 파일이 gw 자신의 그룹으로 만들어져 에이전트 서버가 읽지 못하는데, 저장할 때는 오류가 나지 않는다.
 
@@ -359,7 +358,7 @@ Node 22.19 이상의 `node`가 PATH에 있어야 하고, 셸 도구용 `bash`와
 `models.json`의 `baseUrl`은 컨테이너 **안에서** 닿는 주소여야 한다(`127.0.0.1`은 컨테이너 자신이다. `--network host`일 때만 호스트와 같다). `CONTAINER_NETWORK=none`이면 모델에 닿지 못해 메시지가 오류로 끝난다(매달리지 않음, 시험으로 확인).
 
 ### rootless podman
-NFS를 podman을 처음 쓴 **뒤에** 마운트했다면(또는 다시 마운트했다면) `podman system migrate`를 한 번 실행한다. rootless podman의 pause 프로세스가 별도 mount namespace에 있어 새 NFS 마운트를 보지 못하고, 컨테이너 기동이 `exit code 125`(`statfs ... no such file or directory`)로 실패한다(관측). 마이그레이트 후에는 NFSv3·NFSv4.2 모두 시험을 통과했다.
+NFS를 podman을 처음 쓴 **뒤에** 마운트했다면(또는 다시 마운트했다면) `podman system migrate`를 한 번 실행한다. **그 사용자의 실행 중인 컨테이너가 모두 멈추므로 에이전트 서버를 먼저 멈춘 뒤 실행한다.** rootless podman의 pause 프로세스가 별도 mount namespace에 있어 새 NFS 마운트를 보지 못하고, 컨테이너 기동이 `exit code 125`(`statfs ... no such file or directory`)로 실패한다(관측). 마이그레이트 후에는 NFSv3·NFSv4.2 모두 시험을 통과했다.
 
 `CONTAINER_EXTRA_ARGS='["--userns=keep-id"]'`를 쓰고 `CONTAINER_USER`는 서버 계정의 `uid:gid`로 한다. NFS에 쓰인 세션 파일의 소유자가 서버 계정과 같아야 서버가 다시 읽고 복사할 수 있다. `--userns=keep-id` 없이는 컨테이너 안 uid 1000이 호스트의 하위 uid(예: 100999)로 매핑되어 `LOCAL_RUN_DIR/.../agent`를 쓰지 못하고, Pi가 기동 단계에서 `Credential store read failed ... auth.json EACCES`로 실패한다(관측).
 
@@ -486,10 +485,17 @@ ACL이 필요하다. 그룹과 umask만으로 하는 방식(1장의 폴백)으�
 nfs4_setfacl -a A::structurer@<도메인>:rwaDxtcy <NFS>/agent/lots
 nfs4_setfacl -a A::agent@<도메인>:rwaDxtcy      <NFS>/agent/lots
 # 2) lots/ 아래에 새로 생기는 모든 것: structurer는 읽기·쓰기, agent는 읽기만(상속 플래그 fd)
-nfs4_setfacl -a A:fd:structurer@<도메인>:rwaDdxtTnNcCoy <NFS>/agent/lots
+nfs4_setfacl -a A:fd:structurer@<도메인>:rwaDdxtTnNcy <NFS>/agent/lots
 nfs4_setfacl -a A:fd:agent@<도메인>:rxtcy                <NFS>/agent/lots
 ```
 결과(idmapd가 꺼져 있어 숫자 uid로 보임, 1002=agent, 1004=structurer): `lots/`는 `A::1002:rwaDxtcy`, `A::1004:rwaDxtcy`, `A:fdi:1002:rxtcy`, `A:fdi:1004:rwaDxtcy`가 보이고(서버가 요청한 권한 중 지원하는 비트만 남긴다), structurer가 만든 `lots/<lot>/summary.md`는 `A::1002:rtcy`, `A::1004:rwatcy`이다. 서버가 POSIX ACL로 변환하므로 `getfacl`로는 `group::rwx`(마스크)만 보인다. 확인은 `nfs4_getfacl`로 한다.
+
+이미 운영 중인 설치(이미 있는 lot 폴더)에는 `chown -R structurer:structurer <NFS>/agent/lots/*` 뒤에 폴더와 파일을 나눠 준다(NFSv4.2에서 확인: agent는 읽기만, structurer는 읽기·쓰기).
+```sh
+find <NFS>/agent/lots -mindepth 1 -type d -exec nfs4_setfacl -a A::structurer@<도메인>:rwaDxtTnNcy,A::agent@<도메인>:rxtcy {} +
+find <NFS>/agent/lots -mindepth 1 -type f -exec nfs4_setfacl -a A::structurer@<도메인>:rwatTnNcy,A::agent@<도메인>:rtcy {} +
+find <NFS>/agent/lots -mindepth 1 -type d -exec nfs4_setfacl -a A:fd:structurer@<도메인>:rwaDdxtTnNcy,A:fd:agent@<도메인>:rxtcy {} +
+```
 
 위 명령과 결과는 ext4(WSL)에서 각 계정으로 실제로 쓰기를 시도해 확인했다. 실제 NFS에서는 운영 투입 전에 위 확인 줄로 다시 본다.
 

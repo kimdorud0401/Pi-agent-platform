@@ -1,0 +1,140 @@
+import { Ajv } from "ajv";
+import type { ValidateFunction } from "ajv";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { Caller } from "../shared/types.ts";
+import { fail, schemas, str } from "./ops.ts";
+import type { OpCtx, OpResult, Ops } from "./ops.ts";
+
+export type McpDeps = {
+  ops: Ops;
+  authenticate: (req: FastifyRequest, reply: FastifyReply, bearerOnly?: boolean) => Promise<Caller | null>;
+  logLine: (req: FastifyRequest, status: number) => void;
+  logTool: (subject: string, tool: string, audit: Record<string, string>, status: number, ms: number) => void;
+};
+
+const obj = (properties: object, required: string[] = []) => ({ type: "object", additionalProperties: false, required, properties });
+const ref = { profile: str, id: str };
+const { message, timeoutSec } = schemas.message.properties;
+const out = (required: string[], properties: object = {}) => ({ type: "object", required, properties });
+const sessionOut = out(["id", "profile", "kind", "owner"]);
+
+export const TOOLS: ReadonlyArray<{ name: string; description: string; inputSchema: object; outputSchema: object }> = [
+  { name: "list_profiles", description: "List the agent profiles you may use.", inputSchema: obj({}), outputSchema: out(["profiles"], { profiles: { type: "array" } }) },
+  { name: "list_sessions", description: "List the sessions of a profile you can see (your own and base sessions), optionally filtered by lot.", inputSchema: schemas.listQuery, outputSchema: out(["sessions"], { sessions: { type: "array" } }) },
+  { name: "create_session", description: "Create a session in a profile. base: true makes a shared base session and needs a lot and the base-session write permission.", inputSchema: schemas.create, outputSchema: sessionOut },
+  { name: "copy_session", description: "Copy a session (typically a base session) into your own copy, keeping its history.", inputSchema: obj({ ...ref, name: str }, ["profile", "id"]), outputSchema: sessionOut },
+  { name: "send_message", description: "Send a message and wait until the answer is complete. If the connection drops the run keeps going: check get_history before sending again. Use abort to stop a run.", inputSchema: obj({ ...ref, message, timeoutSec }, ["profile", "id", "message"]), outputSchema: out(["text"], { text: { type: "string" }, structured: {} }) },
+  { name: "get_history", description: "Get the message history of a session.", inputSchema: obj(ref, ["profile", "id"]), outputSchema: out(["messages"], { messages: { type: "array" } }) },
+  { name: "abort", description: "Stop the run in progress in a session.", inputSchema: obj(ref, ["profile", "id"]), outputSchema: out(["ok"]) },
+];
+
+const ajv = new Ajv({ allErrors: true, strict: false, addUsedSchema: false });
+const check = new Map<string, ValidateFunction>(TOOLS.map((t) => [t.name, ajv.compile(t.inputSchema)]));
+
+// Known HTTP-style errors keep their message; anything else must not leak its detail.
+export function failure(e: unknown): { status: number; reason: string } {
+  const s = (e as any)?.statusCode;
+  return Number.isInteger(s) && s >= 400 && s <= 599 ? { status: s, reason: String((e as Error).message) } : { status: 500, reason: "internal error" };
+}
+
+export function errorText(tool: string, status: number, reason: string): string {
+  let t = `error ${status}: ${reason}`;
+  if (status === 503 || status === 504) t += " Retry later.";
+  if (tool === "send_message" && (status === 502 || status === 504)) t += " The run may have completed: check get_history before sending the same message again.";
+  return t;
+}
+
+type Args = Record<string, any>;
+const run = (ops: Ops, ctx: OpCtx, name: string, a: Args): Promise<OpResult> => {
+  switch (name) {
+    case "list_profiles": return ops.listProfiles(ctx);
+    case "list_sessions": return ops.listSessions(ctx, a as any);
+    case "create_session": return ops.createSession(ctx, a as any);
+    case "copy_session": return ops.copySession(ctx, a as any);
+    case "send_message": return ops.sendMessage(ctx, a as any);
+    case "get_history": return ops.history(ctx, a as any);
+    default: return ops.abort(ctx, a as any);
+  }
+};
+const wrap: Record<string, (b: any) => Record<string, unknown>> = {
+  list_profiles: (b) => ({ profiles: b }),
+  list_sessions: (b) => ({ sessions: b }),
+  abort: () => ({ ok: true }),
+};
+
+export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
+  const { ops, authenticate, logLine, logTool } = deps;
+  app.register(async (mcp) => {
+    mcp.addHook("onRequest", async (req, reply) => {
+      req.audit = { route: "mcp" };
+      const caller = await authenticate(req, reply, true);
+      if (caller) req.caller = caller;
+      else return reply; // authenticate already answered
+    });
+
+    mcp.route({
+      method: ["GET", "POST", "DELETE"], url: "/mcp",
+      handler: async (req, reply) => {
+        if (req.method !== "POST") {
+          return reply.code(405).header("allow", "POST").send({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null });
+        }
+        const caller = req.caller!;
+        let started = false;
+        const server = new Server({ name: "agent-gateway", version: "0.1.0" }, { capabilities: { tools: {} } });
+        server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS as any }));
+        server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
+          const name = request.params.name;
+          const validate = check.get(name);
+          if (!validate) throw new McpError(ErrorCode.InvalidParams, "unknown tool");
+          started = true;
+          const t0 = Date.now();
+          let audit: Record<string, string> = {};
+          let status = 500;
+          try {
+            const a = request.params.arguments ?? {};
+            let r: OpResult;
+            try {
+              if (!validate(a)) throw fail(400, `invalid arguments: ${ajv.errorsText(validate.errors)}`);
+              r = await run(ops, { caller, audit: (x) => { audit = x as Record<string, string>; } }, name, a);
+            } catch (e) {
+              const f = failure(e);
+              if (f.reason === "internal error") app.log.error({ err: (e as any)?.message, tool: name }, "unhandled error");
+              r = { status: f.status, body: { error: f.reason } };
+            }
+            status = r.status;
+            const b: any = r.body;
+            if (status < 200 || status > 299) {
+              const reason = typeof b?.error === "string" ? b.error : "internal error";
+              return { isError: true, content: [{ type: "text", text: errorText(name, status, reason) }] };
+            }
+            const sc = wrap[name]?.(b) ?? b;
+            return { structuredContent: sc, content: [{ type: "text", text: name === "send_message" ? b.text : JSON.stringify(sc) }] };
+          } finally {
+            logTool(caller.subject, name, audit, status, Date.now() - t0);
+          }
+        });
+
+        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+        req.selfLog = true; // one line per tool call (logTool), or one HTTP line below when none ran
+        reply.hijack();
+        const raw = reply.raw;
+        raw.on("close", () => { void transport.close(); void server.close(); });
+        try {
+          await server.connect(transport);
+          await transport.handleRequest(req.raw, raw, req.body);
+        } catch (e) {
+          app.log.error({ err: (e as any)?.message }, "mcp request failed");
+          if (!raw.headersSent) {
+            raw.writeHead(500, { "content-type": "application/json" });
+            raw.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32603, message: "internal error" }, id: null }));
+          } else raw.destroy();
+        }
+        if (!started) logLine(req, raw.statusCode);
+      },
+    });
+  });
+}

@@ -6,6 +6,7 @@ import { validSubject } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
+import { registerMcp } from "./mcp.ts";
 import type { KeyStore } from "./keys.ts";
 import { createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
 import type { OpCtx } from "./ops.ts";
@@ -22,7 +23,7 @@ export type GatewayConfig = {
 };
 
 declare module "fastify" {
-  interface FastifyRequest { caller: Caller | null; t0: number; audit: Record<string, string> | null }
+  interface FastifyRequest { caller: Caller | null; t0: number; audit: Record<string, string> | null; selfLog: boolean }
 }
 
 const WEB_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -51,16 +52,20 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   app.decorateRequest("caller", null);
   app.decorateRequest("t0", 0);
   app.decorateRequest("audit", null);
+  app.decorateRequest("selfLog", false);
 
   // One line per request: never the body, the key or the Authorization header.
   const logged = new WeakSet<object>();
   const logLine = (req: FastifyRequest, status: number) => {
     if (logged.has(req)) return;
     logged.add(req);
-    app.log.info({ subject: req.caller?.subject ?? "-", ...req.audit, method: req.method, route: req.routeOptions?.url ?? "unmatched", status, ms: Date.now() - req.t0 }, "request");
+    app.log.info({ subject: req.caller?.subject ?? "-", method: req.method, route: req.routeOptions?.url ?? "unmatched", ...req.audit, status, ms: Date.now() - req.t0 }, "request");
   };
+  const logTool = (subject: string, tool: string, audit: Record<string, string>, status: number, ms: number) =>
+    app.log.info({ subject, ...audit, tool, method: "POST", route: "mcp", status, ms }, "request");
   app.addHook("onRequest", async (req) => { req.t0 = Date.now(); });
-  app.addHook("onResponse", async (req, reply) => logLine(req, reply.statusCode));
+  // onResponse also fires for hijacked replies; a handler that writes its own lines sets selfLog.
+  app.addHook("onResponse", async (req, reply) => { if (!req.selfLog) logLine(req, reply.statusCode); });
 
   app.setErrorHandler((err: any, req, reply) => {
     const known = Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode <= 599;
@@ -72,8 +77,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   type Params = { Params: { profile: string; id: string } };
 
   const originOk = (req: FastifyRequest) => req.headers.origin === new URL(cfg.login!.publicUrl).origin;
-  // Authorization header wins and never falls back to the cookie. Sends the error reply itself and returns null.
-  async function authenticate(req: FastifyRequest, reply: FastifyReply): Promise<Caller | null> {
+  // Authorization header wins and never falls back to the cookie; bearerOnly never reads the cookie at all.
+  // Sends the error reply itself and returns null.
+  async function authenticate(req: FastifyRequest, reply: FastifyReply, bearerOnly = false): Promise<Caller | null> {
     const h = req.headers.authorization;
     let store = "key store";
     try {
@@ -83,7 +89,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         caller = m ? await cfg.keys.verify(m[1]) : null;
         store = "user store";
         if (caller && (await cfg.users.isDisabled(caller.subject))) caller = null; // disabling blocks keys too
-      } else if (cfg.login) {
+      } else if (cfg.login && !bearerOnly) {
         store = "user store";
         const raw = readCookie(req.headers.cookie, COOKIE_NAME);
         const sess = raw ? verifySession(cfg.login.secret, raw, Date.now()) : null;
@@ -230,6 +236,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(204).send();
     });
   }, { prefix: "/v1" });
+  registerMcp(app, { ops, authenticate, logLine, logTool });
 
   if (cfg.webDir) {
     // CSP: no remote images/scripts, so a markdown image cannot leak data; the Vite build needs nothing beyond this.

@@ -233,3 +233,11 @@ test("감사 로그: key-login·logout에 subject, 관리자 변경에 대상", 
   assert.deepEqual(line("DELETE", "/v1/admin/keys/:id").map((l) => [l.target, l.status]), [[k.json.id, 204], [undefined, 404]]);
   assert.ok(!JSON.stringify(e.lines).includes("ak_secret_raw_value"));
 });
+
+test("쿠키만 있는 /mcp 요청은 401, Bearer면 통과", async () => {
+  const e = await mk();
+  const { key, cookie } = await login(e);
+  const INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } };
+  assert.equal((await e.call("POST", "/mcp", { cookie, ...O, accept: "application/json, text/event-stream" }, INIT)).status, 401);
+  assert.equal((await e.call("POST", "/mcp", { authorization: "Bearer " + key, accept: "application/json, text/event-stream" }, INIT)).status, 200);
+});

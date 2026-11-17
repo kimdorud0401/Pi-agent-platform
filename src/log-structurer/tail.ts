@@ -26,7 +26,8 @@ export async function readChunk(file: string, offset: number, linesBefore: numbe
         win = b.subarray(0, bytesRead);
         winAt = p;
       }
-      return win.subarray(p - winAt);
+      const w = win.subarray(p - winAt);
+      return w.length > size - p ? w.subarray(0, size - p) : w; // 처음 본 크기 밖 바이트는 모델에 주지 않는다(end와 어긋남 방지)
     };
 
     // 줄 끝 \n까지 건너뛰며 앞 cap바이트만 모은다. \n이 없으면 terminated false

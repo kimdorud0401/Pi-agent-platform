@@ -44,7 +44,7 @@
 
 ```
 <runtime> run -i --rm --name agent-<서버ID 해시8>-<프로파일>-<세션ID 해시8> \
-  --label agent-server=<서버ID 해시8> --init \
+  --label agent-server=<서버ID 해시8> --init --stop-timeout 0 \
   --user <CONTAINER_USER> --network <CONTAINER_NETWORK> \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
   --memory <CONTAINER_MEMORY> --pids-limit <CONTAINER_PIDS> \

@@ -1,0 +1,320 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import type { AgentAdapter } from "../../src/agent-server/adapter.ts";
+import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { BusyError, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
+import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
+import { readLease } from "../../src/shared/lease.ts";
+import { paths } from "../../src/shared/paths.ts";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const FAKE_PI = path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs");
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function until(cond: () => boolean, ms = 5000) {
+  const t = Date.now();
+  while (!cond()) {
+    if (Date.now() - t > ms) throw new Error("timeout waiting for condition");
+    await sleep(25);
+  }
+}
+const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
+const tree = (d: string): string[] => readdirSync(d, { recursive: true, withFileTypes: true }).map((e) => path.join(e.parentPath, e.name)).sort();
+
+const managers: SessionManager[] = [];
+const dirs: string[] = [];
+after(async () => {
+  await Promise.all(managers.map((m) => m.stop().catch(() => {})));
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+function setup(opts: { idleTimeoutSec?: number } = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), "sm-test-"));
+  dirs.push(root);
+  const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs"), localRunDir = path.join(root, "local");
+  const p = paths(nfsRoot, logRoot);
+  const prof = p.profileDir("p1");
+  mkdirSync(path.join(prof, "agent", "skills"), { recursive: true });
+  writeFileSync(path.join(prof, "agent", "marker.txt"), "marker");
+  writeFileSync(path.join(prof, "profile.json"), JSON.stringify({
+    agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: opts.idleTimeoutSec ?? 600,
+  }));
+  const pids: number[] = [];
+  const adapter: AgentAdapter = {
+    start: async (s) => { const h = await piAdapter.start(s); pids.push((h as any).pid); return h; },
+    fork: (s) => piAdapter.fork(s),
+  };
+  const mk = (serverId: string, over: Partial<ManagerConfig> = {}) => {
+    const m = new SessionManager({
+      nfsRoot, logRoot, serverId, addr: `${serverId}:1`, maxActive: 50, localRunDir,
+      adapters: { pi: adapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300, ...over,
+    });
+    managers.push(m);
+    return m;
+  };
+  return { p, mk, pids, nfsRoot, localRunDir, prof };
+}
+const plain = (owner = "u1") => ({ profile: "p1", kind: "plain" as const, owner });
+const leaseFile = (p: ReturnType<typeof paths>, id: string) => path.join(p.sessionDir("p1", id), "lease.json");
+
+test("세션 생성 후 목록에 보임", async () => {
+  const { mk } = setup();
+  const m = mk("s1");
+  await m.start();
+  const a = await m.create({ ...plain(), name: "A" });
+  await sleep(5);
+  const b = await m.create(plain());
+  assert.equal(a.kind, "plain");
+  assert.equal(a.name, "A");
+  const list = await m.list("p1");
+  assert.deepEqual(list.map((s) => s.id), [a.id, b.id]);
+  assert.deepEqual(await m.get("p1", a.id), a);
+  assert.deepEqual(await m.list("none"), []);
+});
+
+test("기준 세션 ID는 lot-<lot>이고 두 번 만들면 같은 것", async () => {
+  const { mk } = setup();
+  const m = mk("s1");
+  const a = await m.create({ profile: "p1", kind: "base", owner: "u1", lot: "L1" });
+  const b = await m.create({ profile: "p1", kind: "base", owner: "u2", lot: "L1" });
+  assert.equal(a.id, "lot-L1");
+  assert.deepEqual(b, a);
+  assert.equal((await m.list("p1")).length, 1);
+});
+
+test("send가 답을 돌려주고 lastUsedAt이 갱신됨", async () => {
+  const { mk } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await sleep(20);
+  const r = await m.send("p1", s.id, "hello");
+  assert.equal(r.text, "echo: hello");
+  const after = await m.get("p1", s.id);
+  assert.ok(after.lastUsedAt > s.lastUsedAt);
+  assert.equal(after.createdAt, s.createdAt);
+  assert.equal(m.activeCount, 1);
+});
+
+test("프로파일 agent 폴더를 로컬로 복사해 쓰고 NFS 원본에는 쓰지 않음", async () => {
+  const { mk, prof, localRunDir } = setup();
+  const m = mk("s1");
+  await m.start();
+  const before = tree(path.join(prof, "agent"));
+  const s = await m.create({ profile: "p1", kind: "base", owner: "u", lot: "L9" });
+  await m.send("p1", s.id, "x");
+  const local = path.join(localRunDir, "p1", s.id, "agent");
+  assert.equal(readFileSync(path.join(local, "marker.txt"), "utf8"), "marker");
+  assert.ok(existsSync(path.join(local, "skills")));
+  assert.deepEqual(tree(path.join(prof, "agent")), before);
+  await m.stop();
+  assert.equal(existsSync(path.join(localRunDir, "p1", s.id)), false);
+});
+
+test("남이 임대를 잡은 세션은 NotOwnerError와 그 주소, 상대가 내려가면 인수", async () => {
+  const { mk } = setup();
+  const m1 = mk("s1"), m2 = mk("s2");
+  await m1.start(); await m2.start();
+  const s = await m1.create(plain());
+  await m1.send("p1", s.id, "a");
+  const err = await m2.send("p1", s.id, "b").catch((e) => e);
+  assert.ok(err instanceof NotOwnerError);
+  assert.equal(err.statusCode, 409);
+  assert.equal(err.ownerAddr, "s1:1");
+  await assert.rejects(m2.history("p1", s.id), NotOwnerError);
+  assert.equal((await m2.get("p1", s.id)).id, s.id);
+  await m1.stop();
+  assert.equal((await m2.send("p1", s.id, "c")).text, "echo: c");
+});
+
+test("두 관리자가 같은 세션에 동시에 send하면 하나만 프로세스를 띄움", async () => {
+  const { mk, pids } = setup();
+  const m1 = mk("s1"), m2 = mk("s2");
+  const s = await m1.create(plain());
+  const res = await Promise.allSettled([m1.send("p1", s.id, "x"), m2.send("p1", s.id, "y")]);
+  const ok = res.filter((r) => r.status === "fulfilled");
+  const bad = res.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  assert.equal(ok.length, 1);
+  assert.equal(bad.length, 1);
+  assert.ok(bad[0].reason instanceof NotOwnerError);
+  assert.equal(pids.length, 1);
+});
+
+test("상한을 넘으면 BusyError이고 임대를 남기지 않음, 쉬면 슬롯이 비어 새 세션이 시작됨", async () => {
+  const { mk, p } = setup({ idleTimeoutSec: 1 });
+  const m = mk("s1", { maxActive: 1 });
+  await m.start();
+  const a = await m.create(plain()), b = await m.create(plain());
+  await m.send("p1", a.id, "x");
+  const err = await m.send("p1", b.id, "y").catch((e) => e);
+  assert.ok(err instanceof BusyError);
+  assert.equal(err.statusCode, 503);
+  assert.equal(await readLease(leaseFile(p, b.id)), null);
+  assert.equal(m.activeCount, 1);
+  await until(() => m.activeCount === 0, 6000);
+  assert.equal((await m.send("p1", b.id, "z")).text, "echo: z");
+  assert.equal(await readLease(leaseFile(p, a.id)), null);
+});
+
+async function takeOver(p: ReturnType<typeof paths>, id: string) {
+  const dir = p.sessionDir("p1", id);
+  const top = Math.max(...readdirSync(dir).map((f) => Number(/^lease\.json\.(\d+)$/.exec(f)?.[1] ?? 0)));
+  writeFileSync(path.join(dir, `lease.json.${top}`), JSON.stringify({ owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
+}
+
+test("임대 갱신에 실패하면 프로세스를 내림", async () => {
+  const { mk, p, pids } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "x");
+  assert.equal(m.activeCount, 1);
+  await takeOver(p, s.id);
+  await until(() => m.activeCount === 0);
+  await until(() => !alive(pids[0]));
+});
+
+test("renewLease가 예외를 던져도 프로세스를 내림", async () => {
+  let boom = false;
+  const { mk, pids } = setup();
+  const m = mk("s1", { _renew: async () => { if (boom) throw new Error("EIO"); return true; } });
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "x");
+  boom = true;
+  await until(() => m.activeCount === 0);
+  await until(() => !alive(pids[0]));
+});
+
+test("갱신이 멈춰 돌아오지 않으면 만료 전에 프로세스를 내림", async () => {
+  let hang = false;
+  const { mk, pids } = setup();
+  const m = mk("s1", { leaseTtlMs: 2000, _renew: () => (hang ? new Promise<boolean>(() => {}) : Promise.resolve(true)) });
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "x");
+  const t = Date.now();
+  hang = true;
+  await until(() => m.activeCount === 0);
+  assert.ok(Date.now() - t < 2000, "stopped before the lease would expire");
+  await until(() => !alive(pids[0]));
+});
+
+test("copy는 kind copy, source, owner가 맞고 원본 파일 해시가 그대로", async () => {
+  const { mk, p } = setup();
+  const m = mk("s1");
+  await m.start();
+  const src = await m.create({ profile: "p1", kind: "base", owner: "u1", lot: "L2" });
+  await m.send("p1", src.id, "first");
+  const file = readdirSync(p.sessionDir("p1", src.id)).find((f) => f.endsWith(".jsonl"))!;
+  const full = path.join(p.sessionDir("p1", src.id), file);
+  const h = sha(full);
+  const c = await m.copy("p1", src.id, "u2", "mine");
+  assert.equal(c.kind, "copy");
+  assert.equal(c.source, src.id);
+  assert.equal(c.owner, "u2");
+  assert.equal(c.lot, "L2");
+  assert.equal(c.name, "mine");
+  assert.notEqual(c.id, src.id);
+  assert.equal(sha(full), h);
+  assert.equal((await m.get("p1", c.id)).id, c.id);
+  assert.ok(readdirSync(p.sessionDir("p1", c.id)).some((f) => f.endsWith(".jsonl")));
+});
+
+test("복사본에서 대화해도 원본 history 길이가 그대로", async () => {
+  const { mk } = setup();
+  const m = mk("s1");
+  await m.start();
+  const src = await m.create(plain());
+  await m.send("p1", src.id, "first");
+  const n = (await m.history("p1", src.id)).length;
+  const c = await m.copy("p1", src.id, "u");
+  await m.send("p1", c.id, "second");
+  assert.ok((await m.history("p1", c.id)).length > n);
+  assert.equal((await m.history("p1", src.id)).length, n);
+});
+
+test("메시지가 없는 세션을 복사하면 빈 복사본이 생김", async () => {
+  const { mk, p, pids } = setup();
+  const m = mk("s1");
+  await m.start();
+  const src = await m.create(plain());
+  const c = await m.copy("p1", src.id, "u");
+  assert.equal(c.source, src.id);
+  assert.equal(readdirSync(p.sessionDir("p1", c.id)).some((f) => f.endsWith(".jsonl")), false);
+  assert.equal(pids.length, 0);
+  assert.equal(m.activeCount, 0);
+  assert.equal(await readLease(leaseFile(p, src.id)), null); // lease taken only for the copy is given back
+  assert.equal((await m.send("p1", c.id, "hi")).text, "echo: hi");
+});
+
+test("복사본이 쉬어서 내려간 뒤 다시 보내도 원본 이력이 들어 있음", async () => {
+  const { mk } = setup({ idleTimeoutSec: 1 });
+  const m = mk("s1");
+  await m.start();
+  const src = await m.create(plain());
+  await m.send("p1", src.id, "original-msg");
+  const c = await m.copy("p1", src.id, "u");
+  await m.send("p1", c.id, "copy-msg");
+  await until(() => m.activeCount === 0, 6000);
+  await m.send("p1", c.id, "again");
+  const h = JSON.stringify(await m.history("p1", c.id));
+  assert.ok(h.includes("original-msg") && h.includes("copy-msg") && h.includes("again"));
+});
+
+test("remove 후 get은 404, 활성 프로세스도 남지 않음", async () => {
+  const { mk, p, pids } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "x");
+  assert.ok(alive(pids[0]));
+  await m.remove("p1", s.id);
+  await until(() => !alive(pids[0]));
+  assert.equal(m.activeCount, 0);
+  assert.equal(existsSync(p.sessionDir("p1", s.id)), false);
+  const err = await m.get("p1", s.id).catch((e) => e);
+  assert.ok(err instanceof NotFoundError);
+  assert.equal(err.statusCode, 404);
+  await assert.rejects(m.send("p1", s.id, "x"), NotFoundError);
+  await assert.rejects(m.remove("p1", s.id), NotFoundError);
+  await sleep(700); // renew ticks must not resurrect the folder
+  assert.equal(existsSync(p.sessionDir("p1", s.id)), false);
+});
+
+test("이름에 ..이 있으면 400", async () => {
+  const { mk } = setup();
+  const m = mk("s1");
+  const s = await m.create(plain());
+  for (const call of [
+    () => m.get("p1", ".."), () => m.get("../p1", s.id), () => m.send("p1", "a..b", "x"),
+    () => m.list("../x"), () => m.remove("p1", "../.."), () => m.copy("..", s.id, "u"),
+    () => m.create({ profile: "p1", kind: "base", owner: "u", lot: "../x" }),
+  ]) {
+    const e = await call().catch((x: any) => x);
+    assert.equal(e.statusCode, 400);
+  }
+});
+
+test("stop은 임대와 servers 파일을 지움", async () => {
+  const { mk, p, pids } = setup();
+  const m = mk("s1");
+  await m.start();
+  const file = path.join(p.serversDir, "s1.json");
+  const info = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(info.addr, "s1:1");
+  assert.equal(info.active, 0);
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "x");
+  assert.notEqual(await readLease(leaseFile(p, s.id)), null);
+  await sleep(400);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).active, 1);
+  await m.stop();
+  assert.equal(existsSync(file), false);
+  assert.equal(await readLease(leaseFile(p, s.id)), null);
+  assert.equal(alive(pids[0]), false);
+  assert.equal(m.activeCount, 0);
+});

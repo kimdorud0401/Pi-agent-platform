@@ -1,0 +1,337 @@
+import { randomUUID } from "node:crypto";
+import { cp, mkdir, readdir, rm } from "node:fs/promises";
+import path from "node:path";
+import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
+import { readJson, writeJson } from "../shared/json-file.ts";
+import { assertName } from "../shared/names.ts";
+import { paths } from "../shared/paths.ts";
+import { loadProfile } from "../shared/profile.ts";
+import type { Profile } from "../shared/profile.ts";
+import type { SessionKind, SessionMeta } from "../shared/types.ts";
+import type { AgentAdapter, StartSpec } from "./adapter.ts";
+import { SessionRunner } from "./session-runner.ts";
+import type { SendOptions, SendResult } from "./session-runner.ts";
+
+export type ManagerConfig = {
+  nfsRoot: string; logRoot: string; serverId: string; addr: string; maxActive: number; localRunDir: string;
+  adapters: Record<string, AgentAdapter>; cliPathFor?: (profile: Profile) => string; leaseTtlMs?: number; renewMs?: number;
+  _renew?: typeof renewLease; // test seam: replaces renewLease
+};
+
+export class NotFoundError extends Error {
+  statusCode = 404;
+}
+export class NotOwnerError extends Error {
+  statusCode = 409;
+  ownerAddr: string;
+  constructor(ownerAddr: string) {
+    super(`session is owned by ${ownerAddr || "another server"}`);
+    this.ownerAddr = ownerAddr;
+  }
+}
+export class BusyError extends Error {
+  statusCode = 503;
+  constructor() {
+    super("server is at its active process limit");
+  }
+}
+
+// A lease this server holds, with everything that must stop before it is released.
+type Held = {
+  key: string; profile: string; id: string; file: string;
+  lastOk: number; renewing?: Promise<void>; runner?: SessionRunner;
+  ops: number; lost: boolean; noRelease: boolean; dead: boolean; dropP?: Promise<void>;
+};
+
+const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
+
+export class SessionManager {
+  private cfg: ManagerConfig;
+  private p: ReturnType<typeof paths>;
+  private ttl: number;
+  private renewMs: number;
+  private held = new Map<string, Held>();
+  private acquiring = new Map<string, Promise<Held>>();
+  private releasing = new Map<string, Promise<void>>();
+  private timers: NodeJS.Timeout[] = [];
+  private active = 0;
+  private adapter: AgentAdapter;
+
+  constructor(cfg: ManagerConfig) {
+    this.cfg = cfg;
+    this.p = paths(cfg.nfsRoot, cfg.logRoot);
+    this.ttl = cfg.leaseTtlMs ?? 30_000;
+    this.renewMs = cfg.renewMs ?? 10_000;
+    const pick = (s: StartSpec) => {
+      const a = cfg.adapters[s.profile.agent];
+      if (!a) throw new Error(`no adapter for agent "${s.profile.agent}"`);
+      return a;
+    };
+    this.adapter = { start: (s) => pick(s).start(s), fork: (s) => pick(s).fork(s) };
+  }
+
+  get activeCount(): number {
+    return this.active;
+  }
+
+  private serverFile = () => path.join(this.p.serversDir, `${this.cfg.serverId}.json`);
+  private metaFile = (profile: string, id: string) => path.join(this.p.sessionDir(profile, id), "meta.json");
+
+  private async writeServer() {
+    await mkdir(this.p.serversDir, { recursive: true });
+    await writeJson(this.serverFile(), { addr: this.cfg.addr, active: this.active, updatedAt: new Date().toISOString() });
+  }
+
+  async start(): Promise<void> {
+    await this.writeServer();
+    const tick = setInterval(() => {
+      this.writeServer().catch(() => {});
+      for (const h of this.held.values()) this.renew(h);
+    }, this.renewMs);
+    // Hang fence: a renew call stuck on NFS must not keep a process alive past the lease.
+    const margin = Math.min(5000, this.ttl / 3);
+    const fence = setInterval(() => {
+      for (const h of this.held.values()) if (!h.lost && Date.now() - h.lastOk >= this.ttl - margin) this.lost(h);
+    }, Math.min(1000, this.renewMs));
+    tick.unref(); fence.unref();
+    this.timers.push(tick, fence);
+  }
+
+  async stop(): Promise<void> {
+    for (const t of this.timers.splice(0)) clearInterval(t);
+    await Promise.all([...this.held.values()].map((h) => this.drop(h)));
+    await Promise.all([...this.releasing.values()]);
+    await rm(this.serverFile(), { force: true });
+  }
+
+  private renew(h: Held) {
+    if (h.renewing || h.dead || h.lost) return;
+    const p = (async () => {
+      try {
+        if (await (this.cfg._renew ?? renewLease)(h.file, this.cfg.serverId, this.ttl)) {
+          if (!h.lost) h.lastOk = Date.now();
+        } else this.lost(h);
+      } catch {
+        this.lost(h); // a throw is never success
+      }
+    })();
+    h.renewing = p;
+    void p.finally(() => { if (h.renewing === p) h.renewing = undefined; });
+  }
+
+  private lost(h: Held) {
+    if (h.lost) return;
+    h.lost = true;
+    void this.drop(h);
+  }
+
+  // Stops the process and renewing, then gives the lease back (unless lost or the folder is being deleted).
+  private drop(h: Held): Promise<void> {
+    if (h.dropP) return h.dropP;
+    h.dead = true;
+    if (this.held.get(h.key) === h) this.held.delete(h.key);
+    const p = (async () => {
+      try { await h.runner?.stop(); } catch {}
+      if (!h.lost) {
+        await h.renewing; // never overlap renew and release (renewing never rejects)
+        if (!h.noRelease) await releaseLease(h.file, this.cfg.serverId).catch(() => {});
+      }
+      await rm(path.join(this.cfg.localRunDir, h.profile, h.id), { recursive: true, force: true }).catch(() => {});
+    })();
+    h.dropP = p;
+    this.releasing.set(h.key, p);
+    void p.finally(() => { if (this.releasing.get(h.key) === p) this.releasing.delete(h.key); });
+    return p;
+  }
+
+  private runnerOf(h: Held): SessionRunner {
+    h.runner ??= new SessionRunner(this.adapter, () => this.makeSpec(h.profile, h.id), {
+      onActive: () => { this.active++; },
+      onIdle: () => { this.active--; if (h.ops === 0) void this.drop(h); },
+    });
+    return h.runner;
+  }
+
+  private acquire(profile: string, id: string): Promise<Held> {
+    const key = `${profile}/${id}`;
+    const have = this.held.get(key);
+    if (have) return Promise.resolve(have);
+    let p = this.acquiring.get(key);
+    if (!p) {
+      p = this.doAcquire(key, profile, id).finally(() => this.acquiring.delete(key));
+      this.acquiring.set(key, p);
+    }
+    return p;
+  }
+
+  private async doAcquire(key: string, profile: string, id: string): Promise<Held> {
+    await this.releasing.get(key);
+    const have = this.held.get(key);
+    if (have) return have;
+    if (!(await readJson<SessionMeta>(this.metaFile(profile, id)))) throw new NotFoundError(`session "${id}" not found`);
+    const file = path.join(this.p.sessionDir(profile, id), "lease.json");
+    const t = Date.now();
+    const ok = await acquireLease(file, this.cfg.serverId, this.cfg.addr, this.ttl).catch(() => false);
+    if (!ok) throw new NotOwnerError((await readLease(file).catch(() => null))?.addr ?? "");
+    const h: Held = { key, profile, id, file, lastOk: t, ops: 0, lost: false, noRelease: false, dead: false };
+    this.held.set(key, h);
+    return h;
+  }
+
+  // shortcut: the cap is checked against processes already active, so concurrent first requests for different
+  // sessions can overshoot maxActive by the number of simultaneous starts, upgrade if the cap must be exact.
+  private async use<T>(profile: string, id: string, needProcess: boolean, fn: (h: Held) => Promise<T>): Promise<T> {
+    assertName("profile", profile);
+    assertName("session", id);
+    for (;;) {
+      const h = await this.acquire(profile, id);
+      if (h.dead) continue;
+      h.ops++;
+      try {
+        if (needProcess && !h.runner?.active && this.active >= this.cfg.maxActive) throw new BusyError();
+        return await fn(h);
+      } finally {
+        h.ops--;
+        if (h.ops === 0 && !h.runner?.active) await this.drop(h); // awaited: the lease is back before the caller sees the result
+      }
+    }
+  }
+
+  // Runs at every process start: fresh copy of the profile's agent folder, current profile.json.
+  private async makeSpec(profileName: string, id: string): Promise<StartSpec> {
+    const [profile, meta] = await Promise.all([loadProfile(this.p, profileName), readJson<SessionMeta>(this.metaFile(profileName, id))]);
+    if (!meta) throw new NotFoundError(`session "${id}" not found`);
+    return this.specFor(profile, meta);
+  }
+
+  private async specFor(profile: Profile, meta: SessionMeta): Promise<StartSpec> {
+    const sessionDir = this.p.sessionDir(profile.name, meta.id);
+    const agentDir = path.join(this.cfg.localRunDir, profile.name, meta.id, "agent");
+    await rm(agentDir, { recursive: true, force: true });
+    await cp(profile.agentDir, agentDir, { recursive: true, force: true });
+    let cwd = sessionDir;
+    const allowedRoots = [sessionDir, path.join(agentDir, "skills")];
+    if (meta.lot) {
+      cwd = this.p.lotOut(meta.lot);
+      await mkdir(cwd, { recursive: true });
+      allowedRoots.push(this.p.lotLogs(meta.lot));
+    }
+    allowedRoots.unshift(cwd);
+    const cliPath = this.cfg.cliPathFor?.(profile) ??
+      path.join(this.p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+    return { profile, cliPath, agentDir, sessionDir, sessionId: meta.id, cwd, allowedRoots, guardPath: GUARD_PATH };
+  }
+
+  async create(input: { profile: string; id?: string; kind: SessionKind; owner: string; lot?: string; name?: string }): Promise<SessionMeta> {
+    assertName("profile", input.profile);
+    if (input.lot !== undefined) assertName("lot", input.lot);
+    let id = input.id ?? randomUUID();
+    if (input.kind === "base") {
+      if (!input.lot) throw Object.assign(new Error("base session needs a lot"), { statusCode: 400 });
+      id = `lot-${input.lot}`;
+    }
+    assertName("session", id);
+    await loadProfile(this.p, input.profile); // 404 / 422 for an unknown or unusable profile
+    const existing = await readJson<SessionMeta>(this.metaFile(input.profile, id));
+    if (existing) {
+      if (input.kind === "base") return existing;
+      throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
+    }
+    const now = new Date().toISOString();
+    const meta: SessionMeta = {
+      id, profile: input.profile, kind: input.kind, owner: input.owner,
+      ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}),
+      createdAt: now, lastUsedAt: now,
+    };
+    await mkdir(this.p.sessionDir(input.profile, id), { recursive: true });
+    await writeJson(this.metaFile(input.profile, id), meta);
+    return meta;
+  }
+
+  async list(profile: string): Promise<SessionMeta[]> {
+    assertName("profile", profile);
+    let names: string[];
+    try {
+      names = await readdir(this.p.sessionsRoot(profile));
+    } catch (e: any) {
+      if (e.code === "ENOENT") return [];
+      throw e;
+    }
+    const metas = await Promise.all(names.map((n) => readJson<SessionMeta>(path.join(this.p.sessionsRoot(profile), n, "meta.json")).catch(() => null)));
+    return metas.filter((m): m is SessionMeta => !!m).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async get(profile: string, id: string): Promise<SessionMeta> {
+    assertName("profile", profile);
+    assertName("session", id);
+    const meta = await readJson<SessionMeta>(this.metaFile(profile, id));
+    if (!meta) throw new NotFoundError(`session "${id}" not found`);
+    return meta;
+  }
+
+  send(profile: string, id: string, message: string, opts: SendOptions = {}): Promise<SendResult> {
+    return this.use(profile, id, true, async (h) => {
+      const [meta, prof] = await Promise.all([this.get(profile, id), loadProfile(this.p, profile)]);
+      const summaryFile = meta.lot && prof.attachLotSummary ? path.join(this.p.lotOut(meta.lot), "summary.md") : opts.summaryFile;
+      const r = await this.runnerOf(h).send(message, { ...opts, summaryFile });
+      try {
+        const cur = await readJson<SessionMeta>(this.metaFile(profile, id));
+        if (cur) await writeJson(this.metaFile(profile, id), { ...cur, lastUsedAt: new Date().toISOString() });
+      } catch {} // the answer exists; a failed bookkeeping write must not hide it
+      return r;
+    });
+  }
+
+  history(profile: string, id: string): Promise<unknown[]> {
+    return this.use(profile, id, true, (h) => this.runnerOf(h).history());
+  }
+
+  abort(profile: string, id: string): Promise<void> {
+    return this.use(profile, id, false, async (h) => { await h.runner?.abort(); });
+  }
+
+  copy(profile: string, id: string, owner: string, name?: string): Promise<SessionMeta> {
+    return this.use(profile, id, false, async (h) => {
+      const run = () => this.doCopy(profile, id, owner, name);
+      return h.runner ? h.runner.runBetweenTurns(run) : run(); // no turn can be in flight without a runner
+    });
+  }
+
+  private async doCopy(profile: string, id: string, owner: string, name?: string): Promise<SessionMeta> {
+    const [src, prof] = await Promise.all([this.get(profile, id), loadProfile(this.p, profile)]);
+    const now = new Date().toISOString();
+    const meta: SessionMeta = {
+      id: randomUUID(), profile, kind: "copy", owner, source: id,
+      ...(src.lot ? { lot: src.lot } : {}), ...(name ? { name } : {}), createdAt: now, lastUsedAt: now,
+    };
+    const srcDir = this.p.sessionDir(profile, id);
+    const dir = this.p.sessionDir(profile, meta.id);
+    const file = (await readdir(srcDir)).find((f) => f.endsWith(".jsonl"));
+    await mkdir(dir, { recursive: true });
+    try {
+      if (file) {
+        const spec = await this.specFor(prof, meta);
+        try {
+          await this.adapter.fork({ ...spec, sourceFile: path.join(srcDir, file) });
+        } finally {
+          await rm(path.join(this.cfg.localRunDir, profile, meta.id), { recursive: true, force: true }).catch(() => {});
+        }
+      }
+      await writeJson(this.metaFile(profile, meta.id), meta);
+    } catch (e) {
+      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      throw e;
+    }
+    return meta;
+  }
+
+  async remove(profile: string, id: string): Promise<void> {
+    assertName("profile", profile);
+    assertName("session", id);
+    let h: Held;
+    do h = await this.acquire(profile, id); while (h.dead);
+    h.noRelease = true; // the lease files go away with the folder
+    await this.drop(h); // runner stopped, renewing stopped
+    await rm(this.p.sessionDir(profile, id), { recursive: true, force: true });
+  }
+}

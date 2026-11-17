@@ -1,2 +1,4 @@
 node_modules
 .superpowers
+web/dist
+web/node_modules

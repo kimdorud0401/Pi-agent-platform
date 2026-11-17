@@ -1,7 +1,9 @@
+import { createReadStream } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
+import fastifyStatic from "@fastify/static";
 import Fastify, { LogController } from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { readJson } from "../shared/json-file.ts";
@@ -19,6 +21,7 @@ export type GatewayConfig = {
   nfsRoot: string; logRoot: string; internalToken: string; keys: KeyStore; users: UserStore; logger?: boolean;
   // without login, cookies and /auth/* are off and only Bearer keys work
   login?: { secret: string; publicUrl: string; ttlMs: number; secure: boolean; keyLogin: boolean };
+  webDir?: string; // built browser app, served at /
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
   _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
 };
@@ -375,6 +378,16 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(204).send();
     });
   }, { prefix: "/v1" });
+
+  if (cfg.webDir) {
+    const indexPath = join(cfg.webDir, "index.html");
+    app.register(fastifyStatic, { root: cfg.webDir, index: "index.html" });
+    app.setNotFoundHandler((req, reply) => {
+      const api = /^\/(v1|auth)(\/|\?|$)/.test(req.url);
+      if (req.method === "GET" && !api && (req.headers.accept ?? "").includes("text/html")) return reply.type("text/html").send(createReadStream(indexPath));
+      return reply.code(404).send({ error: "not found" });
+    });
+  }
 
   return app;
 }

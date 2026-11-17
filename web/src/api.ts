@@ -1,0 +1,38 @@
+import { parseSse } from "./sse.ts";
+
+let onUnauthorized: () => void = () => {};
+export const setOnUnauthorized = (f: () => void) => { onUnauthorized = f; };
+
+export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(path, {
+    method: init.method ?? "GET",
+    credentials: "same-origin",
+    ...(init.body !== undefined ? { headers: { "content-type": "application/json" }, body: JSON.stringify(init.body) } : {}),
+  });
+  if (res.status === 401) onUnauthorized();
+  if (!res.ok) {
+    const j = await res.json().catch(() => null) as { error?: string } | null;
+    throw new Error(j?.error ?? `HTTP ${res.status}`);
+  }
+  return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+// POST with stream:true and feed each SSE event to onEvent.
+export async function sendStream(path: string, body: Record<string, unknown>, onEvent: (e: unknown) => void, signal?: AbortSignal): Promise<void> {
+  const res = await fetch(path, {
+    method: "POST", credentials: "same-origin", signal,
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, stream: true }),
+  });
+  if (res.status === 401) onUnauthorized();
+  if (!res.ok || !res.body) {
+    const j = await res.json().catch(() => null) as { error?: string } | null;
+    throw new Error(j?.error ?? `HTTP ${res.status}`);
+  }
+  const sse = parseSse(onEvent), dec = new TextDecoder(), reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    sse.push(dec.decode(value, { stream: true }));
+  }
+  sse.end();
+}

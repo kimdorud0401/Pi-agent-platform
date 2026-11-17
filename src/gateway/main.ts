@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { paths } from "../shared/paths.ts";
 import { buildGateway, validSubject } from "./http.ts";
@@ -44,7 +46,9 @@ if (env.COOKIE_SECRET) {
 }
 const adminSubjects = (env.ADMIN_SUBJECTS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const users = new UserStore(path.join(paths(env.NFS_ROOT!, env.LOG_ROOT!).authDir, "users.json"), adminSubjects);
-const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, ...(login ? { login } : {}), logger: true });
+const defaultWeb = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
+const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
+const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), logger: true });
 await app.listen({ port, host: "0.0.0.0" });
 let closing = false;
 const shutdown = async () => {

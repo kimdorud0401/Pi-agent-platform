@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import type { AgentAdapter, AgentHandle, StartSpec } from "../../src/agent-server/adapter.ts";
 import { ModelError } from "../../src/agent-server/pi-adapter.ts";
 import { AgentCrashedError, ResponseFormatError, SessionRunner, TimeoutError, _internals } from "../../src/agent-server/session-runner.ts";
@@ -10,6 +10,11 @@ import type { Profile } from "../../src/shared/profile.ts";
 import type { AgentEvent } from "../../src/shared/types.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// session-runner unrefs its timers and hang() never settles, so on Linux the event loop would empty mid-test; a real server keeps it alive.
+let keepAlive: NodeJS.Timeout;
+before(() => { keepAlive = setInterval(() => {}, 1000); });
+after(() => clearInterval(keepAlive));
 
 class FakeHandle implements AgentHandle {
   agent: FakeAgent;

@@ -216,7 +216,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
           out(`data: ${JSON.stringify({ type: "error", message: "agent stream interrupted", status: 502 })}\n\n`);
         }
         if (!closed) raw.end();
-        logLine(req, 200); // hijacked replies skip onResponse
+        logLine(req, 200); // onResponse also fires for hijacked replies; the `logged` WeakSet keeps this to one line
       },
     );
 

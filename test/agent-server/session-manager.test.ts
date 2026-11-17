@@ -43,13 +43,15 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
     agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: opts.idleTimeoutSec ?? 600,
   }));
   const pids: number[] = [];
-  const ctl = { stopDelayMs: 0, stopping: false }; // test hook: slow down process stop
+  const ctl = { stopDelayMs: 0, stopping: false, events: [] as string[], forkGate: undefined as Promise<void> | undefined }; // test hook: slow down process stop
   const adapter: AgentAdapter = {
     start: async (s) => { const h = await piAdapter.start(s); pids.push((h as any).pid);
       const stop = h.stop.bind(h);
+      const send = h.send.bind(h);
+      h.send = async (m, cb) => { ctl.events.push("send-started"); try { return await send(m, cb); } finally { ctl.events.push("send-finished"); } };
       h.stop = async () => { ctl.stopping = true; await sleep(ctl.stopDelayMs); return stop(); };
       return h; },
-    fork: (s) => piAdapter.fork(s),
+    fork: async (s) => { ctl.events.push("fork-called"); await ctl.forkGate; return piAdapter.fork(s); },
   };
   const mk = (serverId: string, over: Partial<ManagerConfig> = {}) => {
     const m = new SessionManager({
@@ -388,8 +390,8 @@ test("stop 중 servers 파일 갱신이 겹쳐도 파일이 남지 않음", asyn
   }
 });
 
-test("러너가 아직 없는 세션의 복사가 같은 세션의 send와 겹쳐도 복사본 파일이 온전함", async () => {
-  const { mk, p } = setup();
+test("러너가 아직 없는 세션의 복사는 turn 사이에서만 실행됨(fork 중에는 send가 시작되지 않음)", async () => {
+  const { mk, p, ctl } = setup();
   const m1 = mk("s1");
   await m1.start();
   const s = await m1.create(plain());
@@ -397,10 +399,20 @@ test("러너가 아직 없는 세션의 복사가 같은 세션의 send와 겹�
   await m1.stop(); // lease released, no runner anywhere
   const m2 = mk("s2");
   await m2.start();
-  const [, c] = await Promise.all([m2.send("p1", s.id, "second"), m2.copy("p1", s.id, "u")]);
+  ctl.events.length = 0;
+  let release!: () => void;
+  ctl.forkGate = new Promise<void>((r) => (release = r));
+  const copying = m2.copy("p1", s.id, "u");
+  const sending = m2.send("p1", s.id, "second");
+  await until(() => ctl.events.includes("fork-called"));
+  await sleep(600); // long enough for an unqueued send to spawn its process and start
+  assert.deepEqual(ctl.events, ["fork-called"], "no turn may start while the copy reads the session file");
+  release();
+  const [c] = await Promise.all([copying, sending]);
+  assert.deepEqual(ctl.events, ["fork-called", "send-started", "send-finished"]);
   const file = readdirSync(p.sessionDir("p1", c.id)).find((f) => f.endsWith(".jsonl"))!;
   const lines = readFileSync(path.join(p.sessionDir("p1", c.id), file), "utf8").split("\n").filter(Boolean);
-  assert.ok(lines.length === 2 || lines.length === 4);
+  assert.equal(lines.length, 2);
   for (const l of lines) JSON.parse(l);
 });
 

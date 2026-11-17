@@ -213,6 +213,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       if (h !== undefined) {
         const m = /^Bearer\s+(\S+)$/i.exec(h);
         caller = m ? await cfg.keys.verify(m[1]) : null;
+        store = "user store";
+        if (caller && (await cfg.users.isDisabled(caller.subject))) caller = null; // disabling blocks keys too
       } else if (cfg.login) {
         store = "user store";
         const raw = readCookie(req.headers.cookie, COOKIE_NAME);
@@ -238,19 +240,22 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
           let caller: Caller | null;
           try { caller = await cfg.keys.verify(req.body.key); } catch { return reply.code(503).send({ error: "key store unavailable" }); }
           if (!caller) return reply.code(401).send({ error: "unauthorized" });
-          try {
-            const { subject, ...seed } = caller;
-            await establishLogin(cfg, reply, subject, seed);
-          } catch (e: any) { return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
+          req.audit = { subject: caller.subject };
+          // No seed: a first login registers the user with no permissions; an admin grants them.
+          try { await establishLogin(cfg, reply, caller.subject); } catch (e: any) { return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
           return reply.code(204).send();
         });
       }
       auth.post("/logout", async (req, reply) => {
         if (crossSite(req, reply)) return reply;
+        const raw = readCookie(req.headers.cookie, COOKIE_NAME);
+        const sess = raw ? verifySession(l.secret, raw, Date.now()) : null; // signature only: logout never needs the user store
+        if (sess) req.audit = { subject: sess.subject };
         return reply.header("set-cookie", cookieHeader("", 0, l.secure)).code(204).send();
       });
       auth.get("/me", async (req, reply) => {
         const c = await authenticate(req, reply);
+        if (c) req.caller = c;
         return c ? { subject: c.subject, admin: c.admin, profiles: c.profiles, canWriteBaseSession: c.canWriteBaseSession } : reply;
       });
     }, { prefix: "/auth" });
@@ -371,10 +376,14 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     };
     registerAdmin(v1, cfg, p);
     v1.post<{ Body: { subject: string; profiles: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string } }>(
-      "/admin/keys", { schema: { body: schemas.issue }, preValidation: adminOnly }, async (req, reply) => reply.code(201).send(await cfg.keys.issue(req.body)));
+      "/admin/keys", { schema: { body: schemas.issue }, preValidation: adminOnly }, async (req, reply) => {
+        req.audit = { target: req.body.subject }; // schema-checked: no control characters
+        return reply.code(201).send(await cfg.keys.issue(req.body));
+      });
     v1.get("/admin/keys", { preValidation: adminOnly }, async () => cfg.keys.list());
     v1.delete<{ Params: { id: string } }>("/admin/keys/:id", { preValidation: adminOnly }, async (req, reply) => {
       if (!(await cfg.keys.revoke(req.params.id))) throw fail(404, "key not found");
+      req.audit = { target: req.params.id }; // only an id that matched: a pasted raw key never reaches the log
       return reply.code(204).send();
     });
   }, { prefix: "/v1" });

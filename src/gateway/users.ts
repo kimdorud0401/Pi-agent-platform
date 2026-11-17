@@ -43,6 +43,11 @@ export class UserStore {
     return { subject, profiles: [...rec.profiles], admin: rec.admin === true, canWriteBaseSession: rec.canWriteBaseSession === true };
   }
 
+  // For Bearer callers: only a record with disabled:true blocks (no record = phase-1 key user); ADMIN_SUBJECTS never.
+  async isDisabled(subject: string): Promise<boolean> {
+    return !this.adminSubjects.has(subject) && own(await this.load(), subject)?.disabled === true;
+  }
+
   // seed applies only when the user is new; an existing user keeps their permissions.
   async recordLogin(subject: string, seed: UserPatch = {}): Promise<void> {
     await this.mutate((users) => {

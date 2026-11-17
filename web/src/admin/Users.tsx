@@ -33,7 +33,7 @@ export function Users() {
             <td><input type="checkbox" aria-label={`${u.subject} 정지`} checked={u.disabled} disabled={u.fixedAdmin} onChange={(e) => patch(u, { disabled: e.target.checked })} /></td>
             <td>{u.lastLoginAt ?? "-"}</td>
             <td>{confirm === u.subject
-              ? <>삭제할까요? <button onClick={() => run(async () => { await api(url(u.subject), { method: "DELETE" }); setConfirm(""); })}>예</button><button onClick={() => setConfirm("")}>아니오</button></>
+              ? <>삭제할까요? <span className="muted">삭제는 차단이 아닙니다(남은 키로 계속 쓰고 다시 로그인함). 막으려면 정지하고 키를 폐기하세요.</span> <button onClick={() => run(async () => { await api(url(u.subject), { method: "DELETE" }); setConfirm(""); })}>예</button><button onClick={() => setConfirm("")}>아니오</button></>
               : <button onClick={() => setConfirm(u.subject)}>삭제</button>}</td>
           </tr>))}</tbody>
       </table>

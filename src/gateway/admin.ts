@@ -19,9 +19,15 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     if (!req.caller!.admin) throw fail(403, "admin only");
   };
   const opts = (schema?: object) => ({ preValidation: adminOnly, ...(schema ? { schema } : {}) });
-  const subjectOf = (s: string) => {
+  // Sets the audit target only after the value passed validation.
+  const subjectOf = (req: FastifyRequest, s: string) => {
     if (!validSubject(s)) throw fail(400, "invalid subject");
+    req.audit = { target: s };
     return s;
+  };
+  const target = (req: FastifyRequest, name: string) => {
+    assertName("profile", name);
+    req.audit = { target: name };
   };
   const dirOf = async (name: string) => {
     assertName("profile", name);
@@ -43,13 +49,13 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   v1.put<{ Params: { subject: string }; Body: UserPatch }>("/admin/users/:subject", opts({
     body: { type: "object", additionalProperties: false, properties: { admin: { type: "boolean" }, profiles: { type: "array", items: str, maxItems: 200 }, canWriteBaseSession: { type: "boolean" }, disabled: { type: "boolean" } } },
   }), async (req) => {
-    const subject = subjectOf(req.params.subject);
+    const subject = subjectOf(req, req.params.subject);
     if (subject === req.caller!.subject && (req.body.admin === false || req.body.disabled === true)) throw fail(400, "cannot remove your own admin access");
     return cfg.users.put(subject, req.body);
   });
 
   v1.delete<{ Params: { subject: string } }>("/admin/users/:subject", opts(), async (req, reply) => {
-    const subject = subjectOf(req.params.subject);
+    const subject = subjectOf(req, req.params.subject);
     if (subject === req.caller!.subject) throw fail(400, "cannot remove your own admin access");
     if (!(await cfg.users.remove(subject))) throw fail(404, "user not found");
     return reply.code(204).send();
@@ -65,7 +71,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     body: { type: "object", additionalProperties: false, required: ["name", "from"], properties: { name: str, from: str } },
   }), async (req, reply) => {
     const { name, from } = req.body;
-    assertName("profile", name);
+    target(req, name);
     const src = await dirOf(from);
     const dst = p.profileDir(name);
     try { await mkdir(dst); } catch (e: any) { throw e.code === "EEXIST" ? fail(409, `profile "${name}" already exists`) : e; }
@@ -79,6 +85,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   });
 
   v1.get<{ Params: { name: string } }>("/admin/profiles/:name", opts(), async (req) => {
+    target(req, req.params.name);
     const dir = await dirOf(req.params.name);
     let error: string | undefined;
     await loadProfile(p, req.params.name).catch((e) => {
@@ -98,6 +105,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const { profileJson, systemPrompt } = req.body;
     if (profileJson === undefined && systemPrompt === undefined) throw fail(400, "profileJson or systemPrompt required");
     if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
+    target(req, req.params.name);
     const dir = await dirOf(req.params.name);
     if (profileJson !== undefined) validateProfile(req.params.name, profileJson, dir); // 422 before anything is written
     const sysFile = systemPrompt !== undefined ? await systemFile(dir) : ""; // refuse a symlink before writing anything

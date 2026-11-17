@@ -17,14 +17,14 @@ const dirs: string[] = [], closers: (() => Promise<unknown>)[] = [];
 after(async () => { for (const c of closers) await c().catch(() => {}); for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 type Res = { status: number; headers: http.IncomingHttpHeaders; json: any };
-function base() {
+function base(adminSubjects: string[] = []) {
   const root = mkdtempSync(path.join(tmpdir(), "auth-test-"));
   dirs.push(root);
   const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
   const p = paths(nfsRoot, logRoot);
   mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
   writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake" }));
-  return { nfsRoot, logRoot, keys: new KeyStore(path.join(p.authDir, "keys.json")), users: new UserStore(path.join(p.authDir, "users.json"), []) };
+  return { nfsRoot, logRoot, keys: new KeyStore(path.join(p.authDir, "keys.json")), users: new UserStore(path.join(p.authDir, "users.json"), adminSubjects) };
 }
 // shared: reuse another env's stores to model a second gateway instance
 async function mk(login: Partial<NonNullable<GatewayConfig["login"]>> | null = {}, shared?: ReturnType<typeof base>) {
@@ -49,6 +49,7 @@ const O = { origin: ORIGIN };
 const cookieOf = (r: Res) => String(r.headers["set-cookie"]).split(";")[0];
 async function login(e: Awaited<ReturnType<typeof mk>>, subject = "alice") {
   const key = (await e.keys.issue({ subject, profiles: ["p1"] })).key;
+  await e.users.put(subject, { profiles: ["p1"] }); // key login grants nothing; an admin grants web permissions
   const r = await e.call("POST", "/auth/key-login", O, { key });
   return { r, key, cookie: cookieOf(r) };
 }
@@ -68,12 +69,47 @@ test("secure=false면 Secure 없음", async () => {
   assert.ok(!String((await login(e)).r.headers["set-cookie"]).includes("Secure"));
 });
 
-test("키 로그인은 users.json에 키 권한으로 등록, 이후 권한은 users.json이 정함", async () => {
+test("키 로그인은 키 권한을 쓰지 않음: 처음 로그인하면 권한 없이 등록, 이후 권한은 users.json이 정함", async () => {
   const e = await mk();
-  const { cookie } = await login(e);
-  assert.notEqual((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
-  await e.users.put("alice", { profiles: [] });
+  const key = (await e.keys.issue({ subject: "dave", profiles: ["p1"], admin: true, canWriteBaseSession: true })).key;
+  const r = await e.call("POST", "/auth/key-login", O, { key });
+  assert.equal(r.status, 204);
+  const cookie = cookieOf(r);
+  assert.deepEqual((await e.call("GET", "/auth/me", { cookie })).json, { subject: "dave", admin: false, profiles: [], canWriteBaseSession: false });
   assert.equal((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
+  await e.users.put("dave", { profiles: ["p1"] });
+  assert.notEqual((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
+});
+
+test("관리자가 삭제한 사용자는 관리자 키로 다시 로그인해도 권한 없이 등록", async () => {
+  const e = await mk();
+  const key = (await e.keys.issue({ subject: "bob", profiles: ["p1"], admin: true })).key;
+  await e.users.put("bob", { admin: true, profiles: ["p1"] });
+  await e.users.remove("bob");
+  const r = await e.call("POST", "/auth/key-login", O, { key });
+  assert.equal(r.status, 204);
+  const me = await e.call("GET", "/auth/me", { cookie: cookieOf(r) });
+  assert.deepEqual([me.json.admin, me.json.profiles], [false, []]);
+});
+
+test("disabled 사용자의 Bearer는 401, 기록 없는 Bearer는 키 권한 그대로", async () => {
+  const e = await mk();
+  const key = (await e.keys.issue({ subject: "erin", profiles: ["p1"] })).key;
+  assert.equal((await e.call("GET", "/v1/profiles", { authorization: `Bearer ${key}` })).status, 200);
+  await e.users.put("erin", { disabled: true });
+  assert.equal((await e.call("GET", "/v1/profiles", { authorization: `Bearer ${key}` })).status, 401);
+  assert.equal((await e.call("GET", "/auth/me", { authorization: `Bearer ${key}` })).status, 401);
+  await e.users.put("erin", { disabled: false });
+  const ok = await e.call("GET", "/v1/profiles", { authorization: `Bearer ${key}` });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json[0].name, "p1"); // the key's own profiles, not the record's (empty)
+});
+
+test("ADMIN_SUBJECTS는 disabled 기록이 있어도 Bearer가 동작", async () => {
+  const e = await mk({}, base(["root"]));
+  const key = (await e.keys.issue({ subject: "root", profiles: ["p1"] })).key;
+  await e.users.put("root", { disabled: true });
+  assert.equal((await e.call("GET", "/v1/profiles", { authorization: `Bearer ${key}` })).status, 200);
 });
 
 test("disabled·삭제된 사용자, 변조·만료 쿠키 401", async () => {
@@ -171,4 +207,29 @@ test("감사 로그에 쿠키 값·키 원문이 없음", async () => {
   assert.ok(e.lines.length >= 3);
   const all = JSON.stringify(e.lines);
   assert.ok(!all.includes(cookie.split("=")[1]) && !all.includes(key));
+});
+
+test("감사 로그: key-login·logout에 subject, 관리자 변경에 대상", async () => {
+  const e = await mk({}, base(["root"]));
+  const { cookie } = await login(e, "alice");
+  await e.call("POST", "/auth/logout", { ...O, cookie });
+  await e.call("POST", "/auth/key-login", O, { key: "ak_bad" });
+  const admin = (await e.keys.issue({ subject: "root", profiles: [], admin: true })).key;
+  const H = { authorization: `Bearer ${admin}` };
+  await e.call("PUT", "/v1/admin/users/bob", H, { profiles: ["p1"] });
+  await e.call("DELETE", "/v1/admin/users/bob", H);
+  await e.call("GET", "/v1/admin/profiles/p1", H);
+  const k = await e.call("POST", "/v1/admin/keys", H, { subject: "carol", profiles: [] });
+  await e.call("DELETE", `/v1/admin/keys/${k.json.id}`, H);
+  await e.call("DELETE", "/v1/admin/keys/ak_secret_raw_value", H);
+  await new Promise((r) => setTimeout(r, 50));
+  const line = (method: string, route: string) => e.lines.filter((l) => l.method === method && l.route === route);
+  assert.deepEqual(line("POST", "/auth/key-login").map((l) => [l.subject, l.status]), [["alice", 204], ["-", 401]]);
+  assert.equal(line("POST", "/auth/logout")[0].subject, "alice");
+  assert.deepEqual(line("PUT", "/v1/admin/users/:subject").map((l) => [l.subject, l.target]), [["root", "bob"]]);
+  assert.equal(line("DELETE", "/v1/admin/users/:subject")[0].target, "bob");
+  assert.equal(line("GET", "/v1/admin/profiles/:name")[0].target, "p1");
+  assert.equal(line("POST", "/v1/admin/keys")[0].target, "carol");
+  assert.deepEqual(line("DELETE", "/v1/admin/keys/:id").map((l) => [l.target, l.status]), [[k.json.id, 204], [undefined, 404]]);
+  assert.ok(!JSON.stringify(e.lines).includes("ak_secret_raw_value"));
 });

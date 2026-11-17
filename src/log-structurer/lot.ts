@@ -74,15 +74,18 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
         let replace = false;
         if (f.offset > 0) {
           if (st.size < f.offset) {
-            // 결정 8: 같은 크기가 두 번 연속 보일 때까지 기다린다
-            if (f.shrunkSize === st.size) replace = st.size < f.headLen || (await headHash(join(logs, name), f.headLen)) !== f.headHash;
-            else {
+            // 결정 8: 같은 크기가 확인 주기 이상 유지될 때까지 기다린다(바로 이어진 차례 두 번은 몇 ms 차이일 수 있다)
+            if (f.shrunkSize === st.size && f.shrunkAt !== undefined) {
+              if (start - f.shrunkAt >= cfg.passBudgetMs) replace = st.size < f.headLen || (await headHash(join(logs, name), f.headLen)) !== f.headHash;
+            } else {
               f.shrunkSize = st.size;
+              f.shrunkAt = start;
               dirty = true;
             }
           } else {
             if (f.shrunkSize !== undefined) {
               delete f.shrunkSize;
+              delete f.shrunkAt;
               dirty = true;
             }
             if (changed) replace = (await headHash(join(logs, name), f.headLen)) !== f.headHash;

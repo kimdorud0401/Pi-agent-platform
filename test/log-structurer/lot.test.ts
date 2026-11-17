@@ -252,6 +252,9 @@ test("복사 중 잠시 작아진 파일", async () => {
   await w2.pass();
   await u.write("a.log", "different\n".repeat(50), u.clock.t + 1000);
   await w2.pass();
+  await w2.pass(); // 몇 ms 뒤의 차례: 같은 크기라도 확인 주기가 지나지 않았으면 판정하지 않는다
+  assert.ok(!u.logs.some((l) => l.msg === "file replaced"));
+  u.clock.t += u.cfg.passBudgetMs;
   await w2.pass();
   assert.ok(u.logs.some((l) => l.msg === "file replaced"));
   const e2 = await u.index();

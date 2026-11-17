@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import type { Kind } from "./model.ts";
 
-export type FileState = { offset: number; lines: number; size: number; mtimeMs: number; headLen: number; headHash: string; through: string | null; shrunkSize?: number };
+export type FileState = { offset: number; lines: number; size: number; mtimeMs: number; headLen: number; headHash: string; through: string | null; shrunkSize?: number; shrunkAt?: number };
 export type LotState = { version: 1; nextSeq: number; summarySeq: number; lastChangeAt: number; files: Record<string, FileState> }; // 키는 파일 이름
 export type Entry = { seq: number; time: string | null; system: string; systemGuessed?: true; kind: Kind; text: string; file: string; lines: [number, number]; chunk: [number, number] };
 

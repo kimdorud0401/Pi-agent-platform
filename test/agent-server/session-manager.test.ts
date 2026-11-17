@@ -251,7 +251,7 @@ test("메시지가 없는 세션을 복사하면 빈 복사본이 생김", async
   const src = await m.create(plain());
   const c = await m.copy("p1", src.id, "u");
   assert.equal(c.source, src.id);
-  assert.equal(readdirSync(p.sessionDir("p1", c.id)).some((f) => f.endsWith(".jsonl")), false);
+  assert.equal(readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).some((f) => f.endsWith(".jsonl")), false);
   assert.equal(pids.length, 0);
   assert.equal(m.activeCount, 0);
   assert.equal(await readLease(leaseFile(p, src.id)), null); // lease taken only for the copy is given back

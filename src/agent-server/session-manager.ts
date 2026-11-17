@@ -290,7 +290,7 @@ export class SessionManager {
       ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}),
       filesDir: "pi", createdAt: now, lastUsedAt: now,
     };
-    await mkdir(path.join(this.p.sessionDir(input.profile, id), "pi"), { recursive: true });
+    await mkdir(piFilesDir(this.p.sessionDir(input.profile, id), meta), { recursive: true });
     await writeJson(this.metaFile(input.profile, id), meta);
     return meta;
   }

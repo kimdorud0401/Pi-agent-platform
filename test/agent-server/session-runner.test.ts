@@ -409,3 +409,25 @@ test("abort 뒤에도 send가 안 끝나면 프로세스를 놓고 다음 요청
     _internals.settleWaitMs = 2000;
   }
 });
+
+test("시작이 느려 시간 초과돼도 늦게 뜬 프로세스는 쉬면 내려감", async () => {
+  const { agent, runner, calls } = setup({ idleTimeoutSec: 0.05 });
+  agent.startDelay = 80;
+  await assert.rejects(runner.send("x", { timeoutSec: 0.02 }), TimeoutError);
+  await sleep(400);
+  assert.equal(calls.idle, 1);
+  assert.equal(runner.active, false);
+  assert.equal(agent.handles[0].stopped, true);
+});
+
+test("onIdle/onActive가 던져도 다음 요청이 막히지 않음", async () => {
+  const agent = new FakeAgent();
+  const runner = new SessionRunner(agent, async () => spec(mkProfile()), {
+    onIdle: () => { throw new Error("idle hook"); },
+    onActive: () => { throw new Error("active hook"); },
+  });
+  assert.equal((await runner.send("a")).text, "ok");
+  agent.handles[0].crash();
+  assert.equal((await runner.send("b")).text, "ok");
+  await runner.stop();
+});

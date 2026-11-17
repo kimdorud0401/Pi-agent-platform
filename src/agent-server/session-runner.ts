@@ -119,7 +119,7 @@ export class SessionRunner {
   private notifyGone() {
     if (!this.activeNotified) return;
     this.activeNotified = false;
-    this.hooks.onIdle();
+    try { this.hooks.onIdle(); } catch {} // a throwing hook must not break the queue
   }
 
   // Marks the process gone and stops it; later requests wait for the stop before starting a new one.
@@ -191,8 +191,9 @@ export class SessionRunner {
         });
         if (!this.activeNotified) {
           this.activeNotified = true;
-          this.hooks.onActive?.();
+          try { this.hooks.onActive?.(); } catch {}
         }
+        if (this.pending === 0) this.armIdle(); // started for a request that already timed out
         return h;
       } finally {
         this.starting = undefined;

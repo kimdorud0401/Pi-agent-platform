@@ -20,6 +20,7 @@ export type ManagerConfig = {
   container?: ContainerSetup; // from the environment; absent or incomplete: container profiles answer 422
   log?: (warning: string) => void; // operator-facing warnings
   _renew?: typeof renewLease; // test seam: replaces renewLease
+  _beforeServerWrite?: () => Promise<void>; // test seam: runs at the start of every servers/<id>.json write
 };
 
 export class NotFoundError extends Error {
@@ -65,6 +66,7 @@ export class SessionManager {
   private active = 0;
   private starting = 0; // processes being started on behalf of sessions not yet counted
   private writing: Promise<void> = Promise.resolve();
+  private writeBusy = false;
   private adapter: AgentAdapter;
   private stopped = false;
 
@@ -89,6 +91,7 @@ export class SessionManager {
   private metaFile = (profile: string, id: string) => path.join(this.p.sessionDir(profile, id), "meta.json");
 
   private async writeServer() {
+    await this.cfg._beforeServerWrite?.();
     await mkdir(this.p.serversDir, { recursive: true });
     await writeJson(this.serverFile(), { addr: this.cfg.addr, active: this.active, updatedAt: new Date().toISOString() });
   }
@@ -112,7 +115,10 @@ export class SessionManager {
     await chmod(dir, 0o700); // only now that the folder is ours; mkdir leaves the mode of an existing folder alone
     await this.writeServer();
     const tick = setInterval(() => {
-      this.writing = this.writeServer().catch(() => {});
+      if (!this.writeBusy) { // a write slower than the interval (NFS) must not pile up open files
+        this.writeBusy = true;
+        this.writing = this.writeServer().catch(() => {}).finally(() => { this.writeBusy = false; });
+      }
       for (const h of this.held.values()) this.renew(h);
     }, this.renewMs);
     // Hang fence: a renew call stuck on NFS must not keep a process alive past the lease.

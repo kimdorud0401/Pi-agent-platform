@@ -603,3 +603,23 @@ test("filesDir 없는 기존 세션은 그대로 동작하고, 복사본은 새 
   assert.ok(JSON.stringify(await m.history("p1", c.id)).includes("old"));
   assert.equal(readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).filter((f) => f.endsWith(".jsonl")).length, 1);
 });
+
+test("느린 servers 파일 쓰기가 갱신 주기보다 길어도 동시에 하나만 진행됨, stop은 진행 중 쓰기를 기다림", async () => {
+  const { mk, p } = setup();
+  let inFlight = 0, maxInFlight = 0, started = 0, finished = 0;
+  const m = mk("s1", {
+    renewMs: 5,
+    _beforeServerWrite: async () => {
+      inFlight++; started++; maxInFlight = Math.max(maxInFlight, inFlight);
+      await sleep(60);
+      inFlight--; finished++;
+    },
+  });
+  await m.start();
+  await sleep(250);
+  assert.equal(maxInFlight, 1);
+  await m.stop();
+  assert.equal(inFlight, 0);
+  assert.equal(finished, started);
+  assert.equal(existsSync(path.join(p.serversDir, "s1.json")), false);
+});

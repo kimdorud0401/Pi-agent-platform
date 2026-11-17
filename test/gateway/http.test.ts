@@ -1,0 +1,332 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import http from "node:http";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { buildAgentServer } from "../../src/agent-server/http.ts";
+import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import { KeyStore } from "../../src/gateway/keys.ts";
+import { buildGateway } from "../../src/gateway/http.ts";
+import { pickServer } from "../../src/gateway/route.ts";
+import { paths } from "../../src/shared/paths.ts";
+
+const TOKEN = "internal-secret";
+const FAKE_PI = path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const closers: (() => Promise<unknown>)[] = [];
+const dirs: string[] = [];
+after(async () => {
+  for (const c of closers) await c().catch(() => {});
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+const freePort = () => new Promise<number>((res) => {
+  const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); });
+});
+
+type Agent = { addr: string; mgr: SessionManager; hits: { n: number } };
+type Pick = (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
+async function mkEnv(opts: { maxActive?: number[]; pick?: (agents: Agent[]) => Pick } = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), "gw-test-"));
+  dirs.push(root);
+  const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
+  const p = paths(nfsRoot, logRoot);
+  for (const name of ["p1", "p2"]) {
+    mkdirSync(path.join(p.profileDir(name), "agent"), { recursive: true });
+    writeFileSync(path.join(p.profileDir(name), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake" }));
+  }
+  const keys = new KeyStore(path.join(p.authDir, "keys.json"));
+  const issue = async (subject: string, extra: object = {}) => (await keys.issue({ subject, profiles: ["p1"], ...extra })).key;
+  const k = {
+    admin: await issue("root", { profiles: ["p1", "p2"], admin: true, canWriteBaseSession: true }),
+    writer: await issue("wendy", { canWriteBaseSession: true }),
+    alice: await issue("alice"),
+    bob: await issue("bob"),
+  };
+  const agents: Agent[] = [];
+  const ports = (await Promise.all((opts.maxActive ?? []).map(() => freePort()))).map(String).sort(); // string order == pickServer tie order
+  for (const [i, maxActive] of (opts.maxActive ?? []).entries()) {
+    const addr = `127.0.0.1:${ports[i]}`;
+    const mgr = new SessionManager({
+      nfsRoot, logRoot, serverId: `srv${i}`, addr, maxActive, localRunDir: path.join(root, `local${i}`),
+      adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
+    });
+    const app = buildAgentServer(mgr, TOKEN, { maxActive });
+    const hits = { n: 0 };
+    app.addHook("onRequest", async () => { hits.n++; });
+    await mgr.start();
+    await app.listen({ port: Number(ports[i]), host: "127.0.0.1" });
+    closers.push(async () => { await app.close(); await mgr.stop(); });
+    agents.push({ addr, mgr, hits });
+  }
+  const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, ...(opts.pick ? { _pick: opts.pick(agents) } : {}) } as any);
+  await gw.listen({ port: 0, host: "127.0.0.1" });
+  closers.push(() => gw.close());
+  const port = (gw.server.address() as net.AddressInfo).port;
+  const call = (method: string, url: string, key?: string, body?: unknown) => new Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string; json: any }>((res, rej) => {
+    const data = body === undefined ? undefined : JSON.stringify(body);
+    const r = http.request({ host: "127.0.0.1", port, method, path: url, headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(data ? { "content-type": "application/json", "content-length": Buffer.byteLength(data) } : {}) } }, (m) => {
+      let text = "";
+      m.setEncoding("utf8").on("data", (c) => (text += c)).on("end", () => {
+        let json: any; try { json = JSON.parse(text); } catch {}
+        res({ status: m.statusCode!, headers: m.headers, text, json });
+      });
+    });
+    r.on("error", rej);
+    r.end(data);
+  });
+  const hitCount = () => agents.reduce((n, a) => n + a.hits.n, 0);
+  return { p, keys, k, agents, call, port, hitCount, root };
+}
+const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
+
+test("키 없으면 401, 틀린 키도 401", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const a = await e.call("GET", "/v1/profiles");
+  const b = await e.call("GET", "/v1/profiles", "ak_00000000_" + "A".repeat(43));
+  const c = await e.call("GET", "/v1/profiles", "garbage");
+  for (const r of [a, b, c]) { assert.equal(r.status, 401); assert.deepEqual(r.json, { error: "unauthorized" }); }
+  assert.equal((await e.call("GET", "/v1/profiles", e.k.alice)).status, 200);
+});
+
+test("keys.json이 깨지면 503", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  assert.equal((await e.call("GET", "/v1/profiles", e.k.alice)).status, 200);
+  writeFileSync(path.join(e.p.authDir, "keys.json"), "{not json at all");
+  const r = await e.call("GET", "/v1/profiles", e.k.alice);
+  assert.equal(r.status, 503);
+  assert.deepEqual(r.json, { error: "key store unavailable" });
+  assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).status, 503);
+});
+
+test("권한 없는 프로파일의 세션 생성은 403", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const r = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p2" });
+  assert.equal(r.status, 403);
+  assert.equal((await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p2" })).status, 200);
+});
+
+test("프로파일 목록은 권한 있는 것만", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const a = await e.call("GET", "/v1/profiles", e.k.alice);
+  assert.deepEqual(a.json, [{ name: "p1", agent: "pi", model: "internal/fake" }]);
+  assert.deepEqual((await e.call("GET", "/v1/profiles", e.k.admin)).json.map((x: any) => x.name), ["p1", "p2"]);
+});
+
+test("세션 생성 → 메시지 → 이력", async () => {
+  const e = await mkEnv({ maxActive: [5, 5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", name: "mine" });
+  assert.equal(c.status, 200);
+  assert.equal(c.json.owner, "alice"); assert.equal(c.json.kind, "plain");
+  const m = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "hello", stream: false });
+  assert.equal(m.status, 200);
+  assert.deepEqual(m.json, { text: "echo: hello" });
+  const h = await e.call("GET", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice);
+  assert.equal(h.status, 200);
+  assert.ok(JSON.stringify(h.json).includes("echo: hello"));
+  const l = await e.call("GET", "/v1/sessions?profile=p1", e.k.alice);
+  assert.deepEqual(l.json.map((s: any) => s.id), [c.json.id]);
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${c.json.id}/abort`, e.k.alice)).status, 204);
+  assert.equal((await e.call("DELETE", `/v1/sessions/p1/${c.json.id}`, e.k.alice)).status, 204);
+  assert.equal((await e.call("GET", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice)).status, 404);
+});
+
+test("stream 요청은 SSE로 text와 done을 받음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  const m = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "hi", stream: true });
+  assert.equal(m.status, 200);
+  assert.match(String(m.headers["content-type"]), /^text\/event-stream/);
+  const ev = sseEvents(m.text);
+  assert.ok(ev.some((x) => x.type === "text"));
+  assert.deepEqual(ev.at(-1), { type: "done", text: "echo: hi" });
+});
+
+test("stream이 아니면 JSON으로 text를 받고, 에이전트 오류는 502로 받음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  const ok = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "x" });
+  assert.deepEqual(ok.json, { text: "echo: x" });
+  const bad = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "__crash__" });
+  assert.equal(bad.status, 502);
+  assert.equal(typeof bad.json.error, "string");
+  // the next request starts a fresh process from the session file
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "again" })).status, 200);
+});
+
+test("base 생성은 canWriteBaseSession 없으면 403", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", base: true, lot: "L1" })).status, 403);
+  assert.equal((await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true })).status, 400);
+  const r = await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true, lot: "L1" });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.kind, "base");
+});
+
+async function baseWithHistory(e: Awaited<ReturnType<typeof mkEnv>>) {
+  const b = await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true, lot: "L1" });
+  const m = await e.call("POST", `/v1/sessions/p1/${b.json.id}/messages`, e.k.writer, { message: "base-q" });
+  assert.equal(m.status, 200);
+  return b.json.id as string;
+}
+
+test("base에 메시지 전송은 canWriteBaseSession 없으면 403, 복사와 이력 조회는 됨", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await baseWithHistory(e);
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.alice, { message: "no" })).status, 403);
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${id}/abort`, e.k.alice)).status, 403);
+  assert.equal((await e.call("DELETE", `/v1/sessions/p1/${id}`, e.k.writer)).status, 403);
+  assert.equal((await e.call("GET", `/v1/sessions/p1/${id}/messages`, e.k.alice)).status, 200);
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${id}/copy`, e.k.alice, {})).status, 200);
+  assert.ok((await e.call("GET", "/v1/sessions?profile=p1", e.k.alice)).json.some((s: any) => s.id === id));
+});
+
+test("남의 복사본은 목록에 없고 조회는 403", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  assert.deepEqual((await e.call("GET", "/v1/sessions?profile=p1", e.k.bob)).json, []);
+  assert.equal((await e.call("GET", `/v1/sessions/p1/${c.json.id}/messages`, e.k.bob)).status, 403);
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.bob, { message: "x" })).status, 403);
+  assert.equal((await e.call("DELETE", `/v1/sessions/p1/${c.json.id}`, e.k.bob)).status, 403);
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${c.json.id}/copy`, e.k.bob, {})).status, 403);
+  assert.equal((await e.call("GET", `/v1/sessions/p1/${c.json.id}/messages`, e.k.admin)).status, 200);
+  assert.equal((await e.call("GET", "/v1/sessions/p1/nope/messages", e.k.alice)).status, 404);
+});
+
+test("복사본은 만든 사람 소유이고 원본 이력을 담고 있음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await baseWithHistory(e);
+  const cp = await e.call("POST", `/v1/sessions/p1/${id}/copy`, e.k.alice, { name: "mine" });
+  assert.equal(cp.status, 200);
+  assert.equal(cp.json.owner, "alice"); assert.equal(cp.json.kind, "copy"); assert.equal(cp.json.source, id);
+  const h = await e.call("GET", `/v1/sessions/p1/${cp.json.id}/messages`, e.k.alice);
+  assert.ok(JSON.stringify(h.json).includes("base-q"));
+});
+
+test("세션을 잡은 서버가 아닌 쪽으로 가도 409를 따라가 성공", async () => {
+  // Test seam: the first pick for a session goes to A even though B holds the lease.
+  const e = await mkEnv({ maxActive: [5, 5], pick: (agents) => async (_p, id, ex) => (id && !ex.length ? agents[0].addr : undefined) });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  await e.agents[1].mgr.send("p1", c.json.id, "held-by-B"); // B now holds the lease with a live process
+  const before = e.agents[0].hits.n;
+  const r = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "via-A" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { text: "echo: via-A" });
+  assert.ok(e.agents[0].hits.n > before, "request reached A first");
+});
+
+test("상한이 찬 서버를 건너뛰고 다른 서버로 감", async () => {
+  const e = await mkEnv({ maxActive: [0, 5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  const before = e.agents[0].hits.n;
+  const r = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "x" });
+  assert.equal(r.status, 200);
+  assert.ok(e.agents[0].hits.n > before, "full server was tried first");
+});
+
+test("살아 있는 서버가 없으면 503", async () => {
+  const e = await mkEnv({ maxActive: [] });
+  const r = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  assert.equal(r.status, 503);
+  assert.deepEqual(r.json, { error: "no agent server available" });
+});
+
+test("pickServer: 오래된 서버 파일과 제외 목록은 건너뜀", async () => {
+  const e = await mkEnv({ maxActive: [] });
+  mkdirSync(e.p.serversDir, { recursive: true });
+  const w = (n: string, addr: string, active: number, age: number) =>
+    writeFileSync(path.join(e.p.serversDir, `${n}.json`), JSON.stringify({ addr, active, updatedAt: new Date(Date.now() - age).toISOString() }));
+  w("a", "h:1", 0, 60_000); w("b", "h:2", 3, 0); w("c", "h:3", 1, 0);
+  assert.equal(await pickServer(e.p, "p1", null), "h:3");
+  assert.equal(await pickServer(e.p, "p1", null, ["h:3"]), "h:2");
+  assert.equal(await pickServer(e.p, "p1", null, ["h:3", "h:2"]), null);
+});
+
+test("경로에 ..이 있으면 400", async () => {
+  const e = await mkEnv({ maxActive: [5, 5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p1" });
+  assert.equal(e.hitCount() > 0, true, "hit counter works");
+  const base = e.hitCount();
+  const urls: [string, string, unknown?][] = [
+    ["GET", "/v1/sessions/p1/../messages"], ["GET", "/v1/sessions/p1/%2e%2e/messages"], ["GET", "/v1/sessions/%2e%2e/x/messages"],
+    ["DELETE", "/v1/sessions/p1/..%2f..%2fp2"], ["GET", "/v1/sessions/..%2fp2/x/messages"], ["POST", "/v1/sessions/p1/%2e%2e/abort"],
+    ["POST", "/v1/sessions/p1/a..b/copy", {}], ["POST", "/v1/sessions/p1/%2e%2e/messages", { message: "x" }],
+    ["GET", "/v1/sessions?profile=.."], ["GET", "/v1/sessions?profile=p1&lot=.."],
+  ];
+  for (const [m, u, b] of urls) {
+    const r = await e.call(m, u, e.k.admin, b);
+    assert.ok(r.status === 400 || r.status === 404, `${m} ${u} -> ${r.status}`); // 404 only if the router itself rejects the shape
+  }
+  for (const u of ["/v1/sessions/p1/%2e%2e/messages", `/v1/sessions/%2e%2e/${c.json.id}/messages`, "/v1/sessions?profile=.."]) {
+    assert.equal((await e.call("GET", u, e.k.admin)).status, 400, u);
+  }
+  for (const body of [{ profile: ".." }, { profile: "p1", lot: "..", base: true }, { profile: "p1", lot: "a..b" }]) {
+    assert.equal((await e.call("POST", "/v1/sessions", e.k.admin, body)).status, 400, JSON.stringify(body));
+  }
+  assert.equal(e.hitCount(), base, "no request reached an agent server");
+});
+
+test("SSE 도중 호출자가 끊어도 이력에 답이 남고 다음 요청이 처리됨", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  const body = JSON.stringify({ message: "survive", stream: true });
+  await new Promise<void>((res, rej) => {
+    const r = http.request({ host: "127.0.0.1", port: e.port, method: "POST", path: `/v1/sessions/p1/${c.json.id}/messages`,
+      headers: { authorization: `Bearer ${e.k.alice}`, "content-type": "application/json", "content-length": Buffer.byteLength(body) } }, (m) => {
+      m.once("data", () => { r.destroy(); res(); });
+    });
+    r.on("error", () => {});
+    r.end(body);
+    setTimeout(() => rej(new Error("no data before timeout")), 10_000).unref();
+  });
+  let hist = "";
+  for (let i = 0; i < 100 && !hist.includes("echo: survive"); i++) {
+    await sleep(50);
+    hist = (await e.call("GET", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice)).text;
+  }
+  assert.ok(hist.includes("echo: survive"), hist);
+  const next = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "next" });
+  assert.equal(next.status, 200);
+  assert.deepEqual(next.json, { text: "echo: next" });
+});
+
+test("관리자가 아닌 키로 /admin/keys는 403", async () => {
+  const e = await mkEnv({ maxActive: [] });
+  assert.equal((await e.call("GET", "/v1/admin/keys", e.k.alice)).status, 403);
+  assert.equal((await e.call("POST", "/v1/admin/keys", e.k.alice, { subject: "x", profiles: [] })).status, 403);
+  assert.equal((await e.call("DELETE", "/v1/admin/keys/abcd", e.k.alice)).status, 403);
+  assert.equal((await e.call("GET", "/v1/admin/keys")).status, 401);
+});
+
+test("관리자가 발급한 키로 바로 호출 가능, 폐기 후 401", async () => {
+  const e = await mkEnv({ maxActive: [] });
+  const r = await e.call("POST", "/v1/admin/keys", e.k.admin, { subject: "carol", profiles: ["p1"] });
+  assert.equal(r.status, 201);
+  assert.match(r.json.key, /^ak_/);
+  assert.equal((await e.call("GET", "/v1/profiles", r.json.key)).status, 200);
+  const list = await e.call("GET", "/v1/admin/keys", e.k.admin);
+  assert.ok(list.json.some((x: any) => x.id === r.json.id && x.subject === "carol"));
+  assert.ok(!list.text.includes(r.json.key) && !list.text.includes("hash"));
+  assert.equal((await e.call("POST", "/v1/admin/keys", e.k.admin, { subject: "x", profiles: [], bogus: 1 })).status, 400);
+  assert.equal((await e.call("DELETE", `/v1/admin/keys/${r.json.id}`, e.k.admin)).status, 204);
+  assert.equal((await e.call("GET", "/v1/profiles", r.json.key)).status, 401);
+  assert.equal((await e.call("DELETE", `/v1/admin/keys/${r.json.id}`, e.k.admin)).status, 404);
+});
+
+test("issue-key 명령은 키를 한 번 출력하고 0으로 끝남", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gw-cli-"));
+  dirs.push(root);
+  const main = path.resolve(import.meta.dirname, "../../src/gateway/main.ts");
+  const r = spawnSync(process.execPath, [main, "issue-key", "--subject", "boot", "--profiles", "a,b", "--admin", "--base"], { env: { ...process.env, NFS_ROOT: root, LOG_ROOT: root }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const key = /ak_[0-9a-f]{8}_[A-Za-z0-9_-]{43}/.exec(r.stdout)![0];
+  const caller = await new KeyStore(path.join(paths(root, root).authDir, "keys.json")).verify(key);
+  assert.deepEqual(caller, { subject: "boot", profiles: ["a", "b"], admin: true, canWriteBaseSession: true });
+  const bad = spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH }, encoding: "utf8" });
+  assert.notEqual(bad.status, 0);
+});

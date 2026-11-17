@@ -1,0 +1,268 @@
+import http from "node:http";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import Fastify from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { readJson } from "../shared/json-file.ts";
+import { assertName } from "../shared/names.ts";
+import { paths } from "../shared/paths.ts";
+import { listProfiles, loadProfile } from "../shared/profile.ts";
+import type { Caller, SessionMeta } from "../shared/types.ts";
+import type { KeyStore } from "./keys.ts";
+import { pickServer } from "./route.ts";
+
+export type GatewayConfig = {
+  nfsRoot: string; logRoot: string; internalToken: string; keys: KeyStore; logger?: boolean;
+  // test seam: returns an addr to override the real pickServer, or undefined to fall through
+  _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
+};
+
+declare module "fastify" {
+  interface FastifyRequest { caller: Caller | null; t0: number }
+}
+
+const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
+const str = { type: "string", minLength: 1, maxLength: 200 } as const;
+const schemas = {
+  create: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str, base: { type: "boolean" }, name: str } },
+  copy: { type: "object", additionalProperties: false, properties: { name: str } },
+  message: {
+    type: "object", additionalProperties: false, required: ["message"],
+    properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, stream: { type: "boolean" }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
+  },
+  listQuery: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str } },
+  issue: {
+    type: "object", additionalProperties: false, required: ["subject", "profiles"],
+    properties: { subject: str, profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: str },
+  },
+} as const;
+
+type Up = { status: number; type: string; body: AsyncIterable<Buffer | string> };
+const readText = async (b: AsyncIterable<Buffer | string>) => {
+  let s = "";
+  for await (const c of b) s += c.toString();
+  return s;
+};
+
+function rawRequest(addr: string, token: string, subject: string, method: string, urlPath: string, body?: string): Promise<http.IncomingMessage> {
+  const i = addr.lastIndexOf(":");
+  return new Promise((resolve, reject) => {
+    // node:http, not fetch: no header/body timeouts on long runs and no URL normalization of the path.
+    const r = http.request({
+      host: addr.slice(0, i), port: Number(addr.slice(i + 1)), method, path: urlPath,
+      headers: {
+        "x-internal-token": token, "x-caller-subject": subject,
+        ...(body !== undefined ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}),
+      },
+    }, resolve);
+    r.on("error", reject);
+    r.end(body);
+  });
+}
+
+export function buildGateway(cfg: GatewayConfig): FastifyInstance {
+  const p = paths(cfg.nfsRoot, cfg.logRoot);
+  const app = Fastify({ bodyLimit: 1_100_000, logger: cfg.logger ?? false, disableRequestLogging: true, ajv: { customOptions: { removeAdditional: false } } });
+  app.decorateRequest("caller", null);
+  app.decorateRequest("t0", 0);
+
+  // One line per request: never the body, the key or the Authorization header.
+  const logged = new WeakSet<object>();
+  const logLine = (req: FastifyRequest, status: number) => {
+    if (logged.has(req)) return;
+    logged.add(req);
+    app.log.info({ subject: req.caller?.subject ?? "-", method: req.method, route: req.routeOptions?.url ?? "unmatched", status, ms: Date.now() - req.t0 }, "request");
+  };
+  app.addHook("onRequest", async (req) => { req.t0 = Date.now(); });
+  app.addHook("onResponse", async (req, reply) => logLine(req, reply.statusCode));
+
+  app.setErrorHandler((err: any, req, reply) => {
+    const known = Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode <= 599;
+    if (!known) req.log.error({ err: err?.message }, "unhandled error");
+    return reply.code(known ? err.statusCode : 500).send({ error: known ? err.message : "internal error" });
+  });
+
+  const pick = async (profile: string, id: string | null, exclude: string[]) =>
+    (await cfg._pick?.(profile, id, exclude)) ?? pickServer(p, profile, id, exclude);
+
+  // Sends to the owning server. A 409 is followed once to ownerAddr; a connection failure or 503
+  // excludes that server and tries another, 3 attempts in all.
+  async function dispatch(profile: string, id: string | null, subject: string, method: string, urlPath: string, body?: unknown): Promise<Up> {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const exclude: string[] = [];
+    let failures = 0, redirected = false;
+    let addr = await pick(profile, id, exclude);
+    for (;;) {
+      if (!addr) throw fail(503, "no agent server available");
+      let res: http.IncomingMessage | null = null;
+      try {
+        res = await rawRequest(addr, cfg.internalToken, subject, method, urlPath, payload);
+      } catch {}
+      if (res && res.statusCode === 503) { res.resume(); res = null; }
+      if (!res) {
+        exclude.push(addr);
+        if (++failures > 2) throw fail(503, "no agent server available");
+        addr = await pick(profile, id, exclude);
+        continue;
+      }
+      const type = String(res.headers["content-type"] ?? "");
+      if (res.statusCode === 409 && !redirected) {
+        const text = await readText(res);
+        let owner: unknown;
+        try { owner = JSON.parse(text).ownerAddr; } catch {}
+        if (typeof owner === "string" && owner) { redirected = true; addr = owner; continue; }
+        return { status: 409, type, body: Readable.from([text]) };
+      }
+      return { status: res.statusCode ?? 502, type, body: res };
+    }
+  }
+
+  const relay = async (reply: FastifyReply, up: Up) => {
+    const text = await readText(up.body);
+    reply.code(up.status);
+    return text ? reply.header("content-type", "application/json; charset=utf-8").send(text) : reply.send();
+  };
+
+  const profileOk = (c: Caller, profile: string) => {
+    if (!c.admin && !c.profiles.includes(profile)) throw fail(403, "profile not allowed");
+  };
+  const canSee = (c: Caller, m: SessionMeta) => m.kind === "base" || m.owner === c.subject || c.admin;
+  const canWrite = (c: Caller, m: SessionMeta) => (m.kind === "base" ? c.canWriteBaseSession : m.owner === c.subject || c.admin);
+  // Names are checked before any file path or internal URL is built.
+  const checkNames = (profile: string, id?: string, lot?: string) => {
+    assertName("profile", profile);
+    if (id !== undefined) assertName("session", id);
+    if (lot !== undefined) assertName("lot", lot);
+  };
+  async function loadSession(req: FastifyRequest, profile: string, id: string, allow: (c: Caller, m: SessionMeta) => boolean) {
+    checkNames(profile, id);
+    const c = req.caller!;
+    profileOk(c, profile);
+    const meta = await readJson<SessionMeta>(join(p.sessionDir(profile, id), "meta.json"));
+    if (!meta) throw fail(404, "session not found");
+    if (!allow(c, meta)) throw fail(403, "forbidden");
+    return c;
+  }
+  const sUrl = (profile: string, id?: string, tail = "") => `/internal/sessions/${profile}${id ? `/${id}` : ""}${tail}`;
+  type Params = { Params: { profile: string; id: string } };
+
+  app.register(async (v1) => {
+    v1.addHook("onRequest", async (req, reply) => {
+      const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "");
+      let caller: Caller | null = null;
+      try {
+        caller = m ? await cfg.keys.verify(m[1]) : null;
+      } catch {
+        return reply.code(503).send({ error: "key store unavailable" }); // never let a request through on a verify error
+      }
+      if (!caller) return reply.code(401).send({ error: "unauthorized" });
+      req.caller = caller;
+    });
+
+    v1.get("/profiles", async (req) => {
+      const c = req.caller!;
+      const names = (await listProfiles(p)).filter((n) => c.admin || c.profiles.includes(n));
+      const out = await Promise.all(names.map((n) => loadProfile(p, n).then((pr) => ({ name: pr.name, agent: pr.agent, model: pr.model }), () => null)));
+      return out.filter((x) => x !== null);
+    });
+
+    v1.get<{ Querystring: { profile: string; lot?: string } }>("/sessions", { schema: { querystring: schemas.listQuery } }, async (req, reply) => {
+      const { profile, lot } = req.query;
+      checkNames(profile, undefined, lot);
+      const c = req.caller!;
+      profileOk(c, profile);
+      const up = await dispatch(profile, null, c.subject, "GET", sUrl(profile));
+      if (up.status !== 200) return relay(reply, up);
+      const all = JSON.parse(await readText(up.body)) as SessionMeta[];
+      return all.filter((m) => (lot === undefined || m.lot === lot) && (c.admin || m.kind === "base" || m.owner === c.subject));
+    });
+
+    v1.post<{ Body: { profile: string; lot?: string; base?: boolean; name?: string } }>("/sessions", { schema: { body: schemas.create } }, async (req, reply) => {
+      const { profile, lot, base, name } = req.body;
+      checkNames(profile, undefined, lot);
+      const c = req.caller!;
+      profileOk(c, profile);
+      if (base) {
+        if (!c.canWriteBaseSession) throw fail(403, "base session needs canWriteBaseSession");
+        if (!lot) throw fail(400, "base session needs a lot");
+      }
+      return relay(reply, await dispatch(profile, null, c.subject, "POST", sUrl(profile), { kind: base ? "base" : "plain", ...(lot ? { lot } : {}), ...(name ? { name } : {}) }));
+    });
+
+    v1.post<Params & { Body: { name?: string } }>("/sessions/:profile/:id/copy", { schema: { body: schemas.copy } }, async (req, reply) => {
+      const { profile, id } = req.params;
+      const c = await loadSession(req, profile, id, canSee);
+      return relay(reply, await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/copy"), req.body?.name ? { name: req.body.name } : {}));
+    });
+
+    v1.get<Params>("/sessions/:profile/:id/messages", async (req, reply) => {
+      const { profile, id } = req.params;
+      const c = await loadSession(req, profile, id, canSee);
+      return relay(reply, await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, "/messages")));
+    });
+
+    v1.post<Params>("/sessions/:profile/:id/abort", async (req, reply) => {
+      const { profile, id } = req.params;
+      const c = await loadSession(req, profile, id, canWrite);
+      return relay(reply, await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/abort")));
+    });
+
+    v1.delete<Params>("/sessions/:profile/:id", async (req, reply) => {
+      const { profile, id } = req.params;
+      const c = await loadSession(req, profile, id, (cc, m) => cc.admin || (m.kind !== "base" && m.owner === cc.subject));
+      return relay(reply, await dispatch(profile, id, c.subject, "DELETE", sUrl(profile, id)));
+    });
+
+    v1.post<Params & { Body: { message: string; stream?: boolean; timeoutSec?: number } }>(
+      "/sessions/:profile/:id/messages", { schema: { body: schemas.message } }, async (req, reply) => {
+        const { profile, id } = req.params;
+        const { message, stream, timeoutSec } = req.body;
+        const c = await loadSession(req, profile, id, canWrite);
+        const up = await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) });
+        // A JSON answer instead of SSE means the agent server failed before streaming started.
+        if (up.status !== 200 || !up.type.startsWith("text/event-stream")) return relay(reply, up);
+
+        if (!stream) {
+          const events = (await readText(up.body)).split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
+          const err = events.find((e) => e.type === "error");
+          if (err) {
+            const { type: _t, message: m, status, ...extra } = err;
+            return reply.code(Number.isInteger(status) ? status : 502).send({ error: m, ...extra });
+          }
+          const done = events.find((e) => e.type === "done");
+          if (!done) throw fail(502, "agent server closed the stream without a result");
+          return { text: done.text, ...(done.structured !== undefined ? { structured: done.structured } : {}) };
+        }
+
+        reply.hijack();
+        const raw = reply.raw;
+        let closed = false;
+        raw.on("close", () => { closed = true; });
+        raw.on("error", () => {});
+        raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+        // The caller leaving never cancels the upstream request: keep reading so the run is recorded.
+        // shortcut: no backpressure toward a slow caller, upgrade if one stream can outrun its reader by megabytes.
+        try {
+          for await (const chunk of up.body) if (!closed) raw.write(chunk);
+        } catch {
+          if (!closed) raw.write(`data: ${JSON.stringify({ type: "error", message: "agent stream interrupted", status: 502 })}\n\n`);
+        }
+        if (!closed) raw.end();
+        logLine(req, 200); // hijacked replies skip onResponse
+      },
+    );
+
+    const adminOnly = async (req: FastifyRequest) => {
+      if (!req.caller!.admin) throw fail(403, "admin only");
+    };
+    v1.post<{ Body: { subject: string; profiles: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string } }>(
+      "/admin/keys", { schema: { body: schemas.issue }, preValidation: adminOnly }, async (req, reply) => reply.code(201).send(await cfg.keys.issue(req.body)));
+    v1.get("/admin/keys", { preValidation: adminOnly }, async () => cfg.keys.list());
+    v1.delete<{ Params: { id: string } }>("/admin/keys/:id", { preValidation: adminOnly }, async (req, reply) => {
+      if (!(await cfg.keys.revoke(req.params.id))) throw fail(404, "key not found");
+      return reply.code(204).send();
+    });
+  }, { prefix: "/v1" });
+
+  return app;
+}

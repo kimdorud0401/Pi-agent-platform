@@ -15,6 +15,9 @@ const webDir = path.join(root, "web");
 mkdirSync(path.join(webDir, "assets"), { recursive: true });
 writeFileSync(path.join(webDir, "index.html"), "<html>INDEX</html>");
 writeFileSync(path.join(webDir, "assets", "a.js"), "console.log(1)");
+writeFileSync(path.join(webDir, ".env"), "DOTSECRET");
+mkdirSync(path.join(webDir, ".git"));
+writeFileSync(path.join(webDir, ".git", "config"), "DOTSECRET");
 writeFileSync(path.join(root, "secret.txt"), "SECRET");
 const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
 const mk = async (withWeb: boolean) => {
@@ -46,7 +49,10 @@ test("api paths and non-html requests keep JSON 404/401", async () => {
     const r = await get(url, h);
     assert.ok(!r.text.includes("INDEX"), url);
     assert.ok([401, 404].includes(r.status), `${url} ${r.status}`);
+    assert.match(r.type, /^application[/]json/, url);
   }
+  const a = await get("/auth/nope", HTML), b = await (await mk(false))("/auth/nope", HTML);
+  assert.equal(a.text, b.text); // same body as without webDir
   assert.equal((await get("/sessions/x", HTML, "POST")).text.includes("INDEX"), false);
 });
 test("path traversal exposes nothing", async () => {
@@ -60,4 +66,11 @@ test("path traversal exposes nothing", async () => {
 test("without webDir nothing is served", async () => {
   const get = await mk(false);
   const r = await get("/", HTML); assert.equal(r.status, 404); assert.ok(!r.text.includes("INDEX"));
+});
+test("dotfiles are not served", async () => {
+  const get = await mk(true);
+  for (const url of ["/.env", "/.git/config"]) {
+    const r = await get(url);
+    assert.ok(!r.text.includes("DOTSECRET"), url);
+  }
 });

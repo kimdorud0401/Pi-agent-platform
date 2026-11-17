@@ -34,5 +34,6 @@ export async function sendStream(path: string, body: Record<string, unknown>, on
     if (done) break;
     sse.push(dec.decode(value, { stream: true }));
   }
+  sse.push(dec.decode());
   sse.end();
 }

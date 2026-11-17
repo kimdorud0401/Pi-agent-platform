@@ -1,4 +1,3 @@
-import { createReadStream } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -380,12 +379,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   }, { prefix: "/v1" });
 
   if (cfg.webDir) {
-    const indexPath = join(cfg.webDir, "index.html");
-    app.register(fastifyStatic, { root: cfg.webDir, index: "index.html" });
+    app.register(fastifyStatic, { root: cfg.webDir, index: "index.html", dotfiles: "deny" });
     app.setNotFoundHandler((req, reply) => {
       const api = /^\/(v1|auth)(\/|\?|$)/.test(req.url);
-      if (req.method === "GET" && !api && (req.headers.accept ?? "").includes("text/html")) return reply.type("text/html").send(createReadStream(indexPath));
-      return reply.code(404).send({ error: "not found" });
+      if (req.method === "GET" && !api && (req.headers.accept ?? "").includes("text/html")) return reply.sendFile("index.html");
+      return reply.code(404).send({ message: `Route ${req.method}:${req.url} not found`, error: "Not Found", statusCode: 404 }); // same body as Fastify's default
     });
   }
 

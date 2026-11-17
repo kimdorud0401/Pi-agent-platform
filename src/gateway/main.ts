@@ -47,6 +47,7 @@ if (env.COOKIE_SECRET) {
 const adminSubjects = (env.ADMIN_SUBJECTS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const users = new UserStore(path.join(paths(env.NFS_ROOT!, env.LOG_ROOT!).authDir, "users.json"), adminSubjects);
 const defaultWeb = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
+if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
 const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), logger: true });
 await app.listen({ port, host: "0.0.0.0" });

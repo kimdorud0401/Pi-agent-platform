@@ -5,7 +5,7 @@ import type { AgentEvent } from "../shared/types.ts";
 export type StartSpec = {
   profile: Profile; cliPath: string; agentDir: string; sessionDir: string; sessionId: string;
   cwd: string; allowedRoots: string[]; guardPath: string;
-  container?: { config: ContainerConfig; mounts: Mount[] };
+  container?: { config: ContainerConfig; mounts: Mount[]; log?: (warning: string) => void }; // log: failed runtime calls
 };
 export interface AgentHandle {
   send(message: string, onEvent: (e: AgentEvent) => void): Promise<string>; // final answer text; throws on failure

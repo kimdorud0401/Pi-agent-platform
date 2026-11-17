@@ -49,7 +49,7 @@ export const containerName = (cfg: ContainerConfig, profile: string, sessionId: 
 export function containerArgs(spec: StartSpec, cfg: ContainerConfig, env: Record<string, string>, command: string[]): string[] {
   return [
     "run", "-i", "--rm", "--name", containerName(cfg, spec.profile.name, spec.sessionId), "--label", `agent-server=${cfg.serverTag}`,
-    "--init", "--user", cfg.user, "--network", cfg.network, "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL",
+    "--init", "--stop-timeout", "0", "--user", cfg.user, "--network", cfg.network, "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL",
     "--security-opt", "no-new-privileges", "--memory", cfg.memory, "--pids-limit", String(cfg.pids),
     ...(spec.container?.mounts ?? []).flatMap((m) => ["-v", `${m.path}:${m.path}${m.readOnly ? ":ro" : ""}`]),
     ...cfg.extraArgs,
@@ -77,7 +77,7 @@ const runtimeCall = (cfg: ContainerConfig, args: string[], timeoutMs?: number) =
     };
     const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
       child.kill("SIGKILL");
-      finish({ code: null });
+      finish({ code: null, error: new Error(`timed out after ${timeoutMs} ms`) });
     }, timeoutMs);
     child.stdout!.setEncoding("utf8").on("data", (d) => (stdout += d));
     child.stderr!.setEncoding("utf8").on("data", (d) => (stderr = (stderr + d).slice(-2000)));
@@ -85,15 +85,22 @@ const runtimeCall = (cfg: ContainerConfig, args: string[], timeoutMs?: number) =
     child.on("close", (code) => finish({ code }));
   });
 
-export async function removeContainer(cfg: ContainerConfig, name: string, timeoutMs = 20_000): Promise<void> {
-  await runtimeCall(cfg, ["rm", "-f", name], timeoutMs);
+// Failure text for operator logs: the error or exit code and the runtime's stderr tail, never the call's arguments.
+const failure = (r: Awaited<ReturnType<typeof runtimeCall>>): string | undefined =>
+  r.error ? r.error.message : r.code !== 0 ? `exit code ${r.code}${r.stderr.trim() ? `: ${r.stderr.trim().slice(-300)}` : ""}` : undefined;
+
+/** `rm -f`: SIGKILL on docker, and on podman too thanks to `run --stop-timeout 0`. Returns a warning on failure, never rejects. */
+export async function removeContainer(cfg: ContainerConfig, names: string[], timeoutMs = 20_000): Promise<string | undefined> {
+  const why = failure(await runtimeCall(cfg, ["rm", "-f", ...names], timeoutMs));
+  return why && `container rm ${names.join(" ")} failed: ${why}`;
 }
 
-export async function cleanupContainers(cfg: ContainerConfig): Promise<number> {
+export async function cleanupContainers(cfg: ContainerConfig, log?: (warning: string) => void): Promise<number> {
   const ps = await runtimeCall(cfg, ["ps", "-aq", "--filter", `label=agent-server=${cfg.serverTag}`], 20_000);
   if (ps.error || ps.code !== 0)
     throw new Error(`container runtime check failed: ${ps.error?.message ?? (ps.stderr.trim() || `exit code ${ps.code}`)}`);
   const names = ps.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-  if (names.length) await runtimeCall(cfg, ["rm", "-f", ...names]);
+  const w = names.length ? await removeContainer(cfg, names) : undefined;
+  if (w) log?.(w);
   return names.length;
 }

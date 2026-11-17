@@ -94,8 +94,11 @@ export class JsonlProcess {
     if (this.exit) return this.hook;
     this.child.stdin!.end();
     const timer = setTimeout(() => {
-      this.hook ??= this.exitedPromise.then(() => this.afterKill?.()).catch(() => {});
+      // Removal runs alongside the kill, not after the exit: a client that never exits must not keep the container alive.
+      this.hook ??= Promise.resolve().then(() => this.afterKill?.()).catch(() => {});
       this.child.kill("SIGKILL");
+      // Once the hook is done the client has nothing left to run; one that still has not exited is given up on.
+      if (this.afterKill) void this.hook.then(() => setTimeout(() => this.finish(null), CLOSE_GRACE_MS).unref());
     }, graceMs);
     await this.exitedPromise;
     clearTimeout(timer);

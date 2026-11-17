@@ -226,3 +226,23 @@ test("강제 종료 뒤에만 afterKill을 부르고 stop은 그 뒤에 끝남",
   await q.stop();
   assert.deepEqual(log, ["hook"]);
 });
+
+test("afterKill은 클라이언트 종료를 기다리지 않고, 끝나지 않는 클라이언트는 한도 뒤 포기", async () => {
+  let hookAt = 0;
+  const p = new JsonlProcess(process.execPath, ["-e", "setInterval(()=>{},1000)"], {
+    cwd: process.cwd(), env: {}, afterKill: async () => { hookAt = Date.now(); },
+  });
+  const child = (p as any).child;
+  child.kill = () => true; // the SIGKILL never arrives (e.g. EPERM on a sudo client)
+  try {
+    const exit = exited(p);
+    const t0 = Date.now();
+    await p.stop(0);
+    assert.ok(hookAt > 0 && hookAt - t0 < 500, "removal started with the kill");
+    assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
+    assert.equal((await exit).code, null);
+    await assert.rejects(p.request({ type: "x" }), /exited/);
+  } finally {
+    process.kill(p.pid);
+  }
+});

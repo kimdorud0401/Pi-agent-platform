@@ -103,7 +103,7 @@ export class SessionManager {
     const dir = this.cfg.localRunDir;
     if (!path.isAbsolute(dir)) throw new Error("LOCAL_RUN_DIR must be an absolute path");
     // Containers left by a crashed run of this server go first; a runtime that cannot run fails the start.
-    if (this.cfg.container && !("missing" in this.cfg.container)) await cleanupContainers(this.cfg.container);
+    if (this.cfg.container && !("missing" in this.cfg.container)) await cleanupContainers(this.cfg.container, this.cfg.log);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const names = await readdir(dir);
     if (names.length && !names.includes(RUN_DIR_MARKER)) throw new Error(`LOCAL_RUN_DIR ${dir} is not empty and has no ${RUN_DIR_MARKER} marker; refusing to clear it`);
@@ -293,7 +293,7 @@ export class SessionManager {
         mounts.push({ path: cwd, readOnly: true });
         if (lotLogs && (await stat(lotLogs).then((s) => s.isDirectory(), () => false))) mounts.push({ path: lotLogs, readOnly: true });
       }
-      spec.container = { config: setup, mounts };
+      spec.container = { config: setup, mounts, log: this.cfg.log };
     }
     return spec;
   }

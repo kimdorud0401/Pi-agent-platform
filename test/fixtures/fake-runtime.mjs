@@ -30,7 +30,14 @@ if (args[0] === "run") {
     process.exit(code ?? 1);
   });
 } else if (args[0] === "rm") {
-  for (const name of args.slice(2)) {
+  // A test writes "fail" or "hang" to <stateDir>/rm-mode to simulate a broken runtime.
+  const mode = existsSync(path.join(stateDir, "rm-mode")) ? readFileSync(path.join(stateDir, "rm-mode"), "utf8").trim() : "";
+  if (mode === "fail") {
+    console.error("daemon not reachable");
+    process.exit(3);
+  }
+  if (mode === "hang") setInterval(() => {}, 1000);
+  else for (const name of args.slice(2)) {
     if (!existsSync(stateFile(name))) continue;
     try {
       process.kill(JSON.parse(readFileSync(stateFile(name), "utf8")).pid);

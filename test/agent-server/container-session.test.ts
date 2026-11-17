@@ -10,7 +10,7 @@ import type { ContainerSetup } from "../../src/agent-server/container.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
-import { readLease } from "../../src/shared/lease.ts";
+import { createGeneration, readLease } from "../../src/shared/lease.ts";
 import { paths } from "../../src/shared/paths.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -156,22 +156,59 @@ test("중단", async () => {
   assert.equal((await m.send("p1", s.id, "next")).text, "echo: next");
 });
 
+// Another server takes the next generation, the way a real takeover after expiry does (no race with our renew).
+async function takeOver(p: ReturnType<typeof paths>, id: string) {
+  const dir = p.sessionDir("p1", id);
+  const top = Math.max(...readdirSync(dir).map((f) => Number(/^lease\.json\.(\d+)$/.exec(f)?.[1] ?? 0)));
+  assert.ok(await createGeneration(path.join(dir, "lease.json"), top + 1, { owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
+}
+
 test("임대를 잃으면 rm -f로 내림", async () => {
-  const { mk, p, cfg, state, calls } = setup();
+  const { mk, p, cfg, state, calls, logs } = setup();
   const m = mk();
   await m.start();
   const s = await mkSession(m);
   await m.send("p1", s.id, "x");
   const name = containerName(cfg, "p1", s.id);
   const pid = pidOfState(state, name);
-  const dir = p.sessionDir("p1", s.id);
-  const top = Math.max(...readdirSync(dir).map((f) => Number(/^lease\.json\.(\d+)$/.exec(f)?.[1] ?? 0)));
-  writeFileSync(path.join(dir, `lease.json.${top}`), JSON.stringify({ owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
+  await takeOver(p, s.id);
   await until(() => m.activeCount === 0);
   await until(() => !alive(pid));
   const all = calls();
   const ri = all.findIndex((x) => x[0] === "run");
   assert.ok(all.slice(ri + 1).some((x) => x[0] === "rm" && x[2] === name));
+  assert.deepEqual(logs, []);
+});
+
+for (const mode of ["fail", "hang"]) {
+  test(`임대를 잃었을 때 rm이 ${mode === "fail" ? "실패" : "멈춤"}하면 한도 안에 끝나고 로그를 남김`, async () => {
+    const { mk, p, state, logs } = setup();
+    const m = mk();
+    await m.start();
+    const s = await mkSession(m);
+    await m.send("p1", s.id, "x");
+    writeFileSync(path.join(state, "rm-mode"), mode);
+    const t0 = Date.now();
+    await takeOver(p, s.id);
+    await until(() => m.activeCount === 0 && logs.length > 0, 8000);
+    assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`); // renew notices within ~300 ms; forced rm is capped at 2 s
+    assert.match(logs.join("\n"), mode === "fail" ? /container rm agent-\S+ failed: exit code 3: daemon not reachable/ : /failed: timed out after 2000 ms/);
+    rmSync(path.join(state, "rm-mode"));
+  });
+}
+
+test("기동 정리의 rm 실패는 로그에 남고 start()는 계속", async () => {
+  const { mk, cfg, state, logs } = setup();
+  const run = spawn(process.execPath, [FAKE_RUNTIME, state, "run", "--name", "a", "--label", `agent-server=${cfg.serverTag}`, "test-image", "node", "-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+  try {
+    await until(() => existsSync(path.join(state, "a.json")));
+    writeFileSync(path.join(state, "rm-mode"), "fail");
+    await mk().start();
+    assert.match(logs.join("\n"), /container rm a failed: exit code 3/);
+  } finally {
+    run.kill();
+    try { process.kill(pidOfState(state, "a")); } catch {}
+  }
 });
 
 test("기동 시 남은 컨테이너 정리", async () => {

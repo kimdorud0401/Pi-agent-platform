@@ -38,7 +38,7 @@ test("containerArgs: 전체 형태", () => {
   const spec = mkSpec([{ path: "/rt", readOnly: true }, { path: "/s/pi", readOnly: false }], c);
   const args = containerArgs(spec, c, { A: "1", PATH: "/bin", B: "x y" }, ["node", "/rt/cli.js", "--mode", "rpc"]);
   assert.deepEqual(args, [
-    "run", "-i", "--rm", "--name", "N", "--label", `agent-server=${c.serverTag}`, "--init", "--user", "1000:1000", "--network", "agent-net",
+    "run", "-i", "--rm", "--name", "N", "--label", `agent-server=${c.serverTag}`, "--init", "--stop-timeout", "0", "--user", "1000:1000", "--network", "agent-net",
     "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "1g", "--pids-limit", "256",
     "-v", "/rt:/rt:ro", "-v", "/s/pi:/s/pi", "--userns=keep-id", "-w", "/s/pi", "-e", "HOME=/tmp", "-e", "A=1", "-e", "B=x y",
     "img", "node", "/rt/cli.js", "--mode", "rpc",
@@ -109,7 +109,7 @@ test("가짜 런타임으로 정리", async () => {
     assert.ok(alive(pb));
     const calls = readFileSync(path.join(state, "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     assert.deepEqual(calls.filter((x) => x[0] !== "run"), [["ps", "-aq", "--filter", `label=agent-server=${c.serverTag}`], ["rm", "-f", "a"]]);
-    await removeContainer(c, "없는이름");
+    assert.equal(await removeContainer(c, ["없는이름"]), undefined);
   } finally {
     for (const p of procs) p.kill();
     try {
@@ -121,6 +121,10 @@ test("가짜 런타임으로 정리", async () => {
 test("런타임이 실행되지 않으면 cleanupContainers는 reject, removeContainer는 한도 안에 끝남", async () => {
   await assert.rejects(cleanupContainers({ ...cfg, runtime: ["no-such-runtime-xyz"] }), /container runtime check failed/);
   const t0 = Date.now();
-  await removeContainer({ ...cfg, runtime: [process.execPath, "-e", "setInterval(()=>{},1000)"] }, "x", 300);
+  const w = await removeContainer({ ...cfg, runtime: [process.execPath, "-e", "setInterval(()=>{},1000)"] }, ["x"], 300);
   assert.ok(Date.now() - t0 < 2000);
+  assert.equal(w, "container rm x failed: timed out after 300 ms");
+  assert.match((await removeContainer({ ...cfg, runtime: ["no-such-runtime-xyz"] }, ["x"]))!, /^container rm x failed: .*ENOENT/);
+  const bad = await removeContainer({ ...cfg, runtime: [process.execPath, "-e", "console.error('boom');process.exit(2)"] }, ["x"]);
+  assert.equal(bad, "container rm x failed: exit code 2: boom");
 });

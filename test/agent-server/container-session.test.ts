@@ -215,7 +215,7 @@ test("설정이 없으면 422", async () => {
 });
 
 test("옛 구조 세션은 422, 복사본은 동작", async () => {
-  const { mk, p } = setup();
+  const { mk, p, runs } = setup();
   const m = mk();
   await m.start();
   const dir = p.sessionDir("p1", "old1");
@@ -228,6 +228,10 @@ test("옛 구조 세션은 422, 복사본은 동작", async () => {
   const c = await m.copy("p1", "old1", "u2");
   assert.ok(JSON.stringify(await m.history("p1", c.id)).includes("old"));
   assert.equal((await m.send("p1", c.id, "more")).text, "echo: more");
+  const forkRun = runs()[0];
+  const srcFile = path.join(dir, "1_old1.jsonl");
+  assert.equal(mount(forkRun, srcFile), `${srcFile}:${srcFile}:ro`);
+  assert.equal(mount(forkRun, dir), undefined);
 });
 
 test("account 프로파일은 런타임을 부르지 않음", async () => {

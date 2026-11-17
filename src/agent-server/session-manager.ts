@@ -279,7 +279,7 @@ export class SessionManager {
       lotLogs = this.p.lotLogs(meta.lot);
       allowedRoots.push(lotLogs);
     }
-    allowedRoots.unshift(cwd);
+    if (!container || cwd !== base) allowedRoots.unshift(cwd); // a container session without a lot already has cwd in the list
     const cliPath = this.cfg.cliPathFor?.(profile) ??
       path.join(this.p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
     const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, guardPath: GUARD_PATH };
@@ -390,7 +390,8 @@ export class SessionManager {
       if (file) {
         const spec = await this.specFor(prof, meta);
         try {
-          if (spec.container) spec.container.mounts.push({ path: srcDir, readOnly: true });
+          // A legacy source folder also holds meta.json and lease files: mount only its .jsonl.
+          if (spec.container) spec.container.mounts.push({ path: src.filesDir === "pi" ? srcDir : path.join(srcDir, file), readOnly: true });
           await this.adapter.fork({ ...spec, sourceFile: path.join(srcDir, file) });
         } finally {
           await rm(path.join(this.cfg.localRunDir, profile, meta.id), { recursive: true, force: true }).catch(() => {});

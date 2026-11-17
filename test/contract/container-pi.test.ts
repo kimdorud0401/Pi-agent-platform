@@ -9,6 +9,7 @@ import { containerName, parseContainerEnv } from "../../src/agent-server/contain
 import type { ContainerConfig } from "../../src/agent-server/container.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import { createGeneration } from "../../src/shared/lease.ts";
 import { paths } from "../../src/shared/paths.ts";
 import { startFakeModel } from "../fixtures/fake-model.mjs";
 
@@ -44,9 +45,10 @@ async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host") {
   writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify(PROFILE));
   writeFileSync(path.join(p.profileDir("p"), "agent", "models.json"),
     JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
+  const logs: string[] = [];
   const m = new SessionManager({
     nfsRoot, logRoot, serverId, addr: "s:1", maxActive: 10, localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
-    cliPathFor: () => process.env.PI_CLI!, container: cfg, leaseTtlMs: 5000, renewMs: 300,
+    cliPathFor: () => process.env.PI_CLI!, container: cfg, leaseTtlMs: 5000, renewMs: 300, log: (w) => logs.push(w),
   });
   managers.push(m);
   await m.start();
@@ -63,7 +65,7 @@ async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host") {
     assert.ok(msgs.length > 0, "model received a tool result");
     return JSON.stringify(msgs.map((x: any) => x.content));
   };
-  return { m, p, cfg, rt, sh, sessionDir, nfsRoot };
+  return { m, p, cfg, rt, sh, sessionDir, nfsRoot, logs };
 }
 
 test("컨테이너: pi/ 쓰기는 성공하고 소유자는 서버 계정", T, async () => {
@@ -83,7 +85,7 @@ test("컨테이너: meta.json과 임대 파일은 바꿀 수 없음", T, async (
   const meta = () => { const { lastUsedAt, ...rest } = JSON.parse(readFileSync(path.join(s.dir, "meta.json"), "utf8")); return rest; };
   const before = meta();
   const out = await sh(s.id, `echo x >> ${s.dir}/meta.json; touch ${s.dir}/lease.json.99; echo rc=$?`);
-  assert.ok(!out.includes("rc=0"), out);
+  assert.match(out, /rc=[1-9]/);
   assert.deepEqual(meta(), before); // also throws if the file got a stray line appended
   assert.ok(!existsSync(path.join(s.dir, "lease.json.99")));
 });
@@ -92,7 +94,7 @@ test("컨테이너: lot 산출물 폴더는 읽기 전용", T, async () => {
   const { sh, sessionDir, p } = await setup();
   const s = await sessionDir("L1");
   const out = await sh(s.id, `touch ${p.lotOut("L1")}/x; echo rc=$?`);
-  assert.ok(!out.includes("rc=0"), out);
+  assert.match(out, /rc=[1-9]/);
   assert.ok(!existsSync(path.join(p.lotOut("L1"), "x")));
 });
 
@@ -122,16 +124,21 @@ test("컨테이너: 서버 환경변수는 들어가지 않음", T, async () => 
 });
 
 test("컨테이너: 임대를 잃으면 컨테이너가 사라짐", T, async () => {
-  const { cfg, rt, sh, sessionDir } = await setup();
+  const { cfg, rt, sh, sessionDir, logs } = await setup();
   const s = await sessionDir();
   await sh(s.id, "echo hi");
   const name = containerName(cfg, "p", s.id);
   assert.notEqual(rt("ps", "-q", "--filter", `name=${name}`), "");
+  // Another server takes the next generation (as after an expiry); renew then fails and the fence path runs.
   const top = Math.max(...readdirSync(s.dir).map((f) => Number(/^lease\.json\.(\d+)$/.exec(f)?.[1] ?? 0)));
-  writeFileSync(path.join(s.dir, `lease.json.${top}`), JSON.stringify({ owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
+  assert.ok(await createGeneration(path.join(s.dir, "lease.json"), top + 1, { owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
   const t = Date.now();
-  while (rt("ps", "-q", "--filter", `name=${name}`) !== "" && Date.now() - t < 10_000) await sleep(200);
+  while (rt("ps", "-q", "--filter", `name=${name}`) !== "" && Date.now() - t < 10_000) await sleep(100);
+  const took = Date.now() - t;
   assert.equal(rt("ps", "-q", "--filter", `name=${name}`), "");
+  console.log(`# container gone ${took} ms after the takeover`);
+  assert.ok(took < 4000, `${took} ms`); // the default fence leaves about 4 s before the lease expires
+  assert.deepEqual(logs, []);
 });
 
 test("컨테이너: 네트워크 none이면 send가 오류로 끝남", T, async () => {

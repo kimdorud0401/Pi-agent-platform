@@ -26,12 +26,12 @@ chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 확인(`<프로파일>`은 실제 이름): `getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json` 결과(유효 권한)에 `user:gw:rw-`, `user:agent:r--`가 보여야 한다.
 NFSv4 마운트에서는 POSIX `setfacl`이 적용되지 않는다. 이때는 `nfs4_setfacl`로 같은 항목(gw 읽기·쓰기, agent 읽기, 그 밖은 없음)을 주거나, 아래 폴백 그룹 방식을 쓴다.
 
-NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신 이렇게 한다: `profiles/`를 `gw` 소유, 그룹 `agentsvc`(그룹에는 `gw`와 `agent`)로 두고, 폴더는 2750, 파일은 0640으로 맞추고, 관문은 **umask 027**로 실행한다. `agent`는 그룹으로 읽기만 하고 쓸 수 없다. `gw`를 그룹에 넣는 이유: 그러지 않으면 관문이 저장하거나 복사한 프로파일 파일이 gw 자신의 그룹으로 만들어져 에이전트 서버가 읽지 못하는데, 저장할 때는 오류가 나지 않는다.
+NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신 이렇게 한다: `profiles/`를 `gw` 소유, 그룹 `agentsvc`(그룹에는 `gw`와 `agent`)로 두고, 폴더는 2750, 파일은 0640으로 맞추고, 관문은 **umask 027**로 실행한다. `gw`와 `agent`를 그룹에 넣는 명령은 `usermod -aG agentsvc gw`, `usermod -aG agentsvc agent`이다. 그룹은 새로 로그인해야 적용되므로 두 서비스를 재시작한다. 이 방식에서는 `profiles/`가 `gw` 소유(2750)이므로, 운영자는 프로파일을 만들거나 고칠 때 `sudo -u gw ...` 또는 root로 한다. `agent`는 그룹으로 읽기만 하고 쓸 수 없다. `gw`를 그룹에 넣는 이유: 그러지 않으면 관문이 저장하거나 복사한 프로파일 파일이 gw 자신의 그룹으로 만들어져 에이전트 서버가 읽지 못하는데, 저장할 때는 오류가 나지 않는다.
 
 | 폴더 | 쓰는 쪽 | 읽는 쪽 |
 |---|---|---|
 | `runtime/` | ops | 관문, 에이전트 서버 |
-| `profiles/` | ops, 관문(관리자 화면의 프로파일 생성·저장) | 관문, 에이전트 서버 |
+| `profiles/` | ops(폴백 그룹 방식에서는 `gw` 소유라 ops는 `sudo -u gw`/root로만), 관문(관리자 화면의 프로파일 생성·저장) | 관문, 에이전트 서버 |
 | `sessions/` | 에이전트 서버 | 관문, 에이전트 서버 |
 | `servers/` | 에이전트 서버 | 관문 |
 | `lots/` | 에이전트 서버(작업 폴더), 다른 시스템(`summary.md`, `index.jsonl`) | 에이전트 서버 |

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { writeFileSync } from "node:fs";
 import { access, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -241,8 +242,6 @@ test("같은 소유자의 해제 뒤 재획득은 새 세대를 만듦", async (
     assert.equal(await acquireLease(f, "A", "a:1"), true);
     assert.equal(await exists(`${f}.2`), true);
     assert.equal((await readLease(f))?.owner, "A");
-    // A stale renew from before the release cannot revive generation 1.
-    assert.equal((await readJson<Lease>(`${f}.1`))?.expiresAt, 0);
   } finally {
     await done();
   }
@@ -308,6 +307,43 @@ test("성공한 createGeneration 뒤 임시 파일이 남지 않음", async () =
     assert.equal(await createGeneration(f, 1, lease("A")), true);
     assert.equal(await createGeneration(f, 1, lease("B")), false);
     assert.deepEqual(await readdir(dir), ["lease.json.1"]);
+  } finally {
+    await done();
+  }
+});
+
+test("acquire는 읽기 전에 now()를 먼저 부름", async () => {
+  const { f, done } = await setup();
+  try {
+    assert.equal(await createGeneration(f, 1, lease("A", 30_000)), true);
+    const now = () => {
+      writeFileSync(`${f}.1`, JSON.stringify(lease("A", 60_000)));
+      return 30_000;
+    };
+    assert.equal(await acquireLease(f, "B", "b:1", 30_000, now), false);
+    assert.equal(await exists(`${f}.2`), false);
+  } finally {
+    await done();
+  }
+});
+
+test("획득에 ttl/3 이상 걸리면 임대를 놓고 실패", async () => {
+  const { f, done } = await setup();
+  try {
+    let calls = 0;
+    assert.equal(await acquireLease(f, "B", "b:1", 30_000, () => (calls++ === 0 ? 0 : 10_000)), false);
+    assert.equal(await readLease(f, () => 10_001), null);
+  } finally {
+    await done();
+  }
+});
+
+test("획득이 ttl/3 미만이면 성공 (대조)", async () => {
+  const { f, done } = await setup();
+  try {
+    let calls = 0;
+    assert.equal(await acquireLease(f, "B", "b:1", 30_000, () => (calls++ === 0 ? 0 : 9_999)), true);
+    assert.equal((await readLease(f, () => 10_001))?.owner, "B");
   } finally {
     await done();
   }

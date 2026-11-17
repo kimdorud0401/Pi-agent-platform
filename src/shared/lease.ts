@@ -12,6 +12,7 @@ export type Lease = { owner: string; addr: string; expiresAt: number };
 // away only with the session folder, upgrade when one session reaches thousands of generations.
 // shortcut: a highest generation corrupt for an external reason (disk/NFS fault) blocks acquisition
 // until an operator removes it.
+// shortcut: tmp files orphaned by a crash stay in the session folder and go away with it.
 
 const gen = (file: string, n: number) => `${file}.${n}`;
 const expired = (l: Lease, t: number) => t >= l.expiresAt;
@@ -59,8 +60,12 @@ async function current(file: string): Promise<Current> {
 }
 
 // After a successful create, a higher generation means we lost the race: report failure.
-async function created(file: string, n: number, l: Lease): Promise<boolean> {
-  return (await createGeneration(file, n, l)) && (await highestGen(file)) === n;
+// Also give up if acquiring took >= ttl/3: with renew every ttl/3 the first renew must land before expiry.
+async function created(file: string, n: number, l: Lease, t: number, ttlMs: number, now: () => number): Promise<boolean> {
+  if (!(await createGeneration(file, n, l)) || (await highestGen(file)) !== n) return false;
+  if (now() - t < ttlMs / 3) return true;
+  await writeJson(gen(file, n), { ...l, expiresAt: 0 });
+  return false;
 }
 
 export async function acquireLease(
@@ -74,9 +79,9 @@ export async function acquireLease(
   const t = now();
   const next: Lease = { owner, addr, expiresAt: t + ttlMs };
   const cur = await current(file);
-  if (cur.lease === null) return created(file, 1, next);
+  if (cur.lease === null) return created(file, 1, next, t, ttlMs, now);
   if (cur.lease === "corrupt") return false;
-  if (expired(cur.lease, t)) return created(file, cur.gen + 1, next);
+  if (expired(cur.lease, t)) return created(file, cur.gen + 1, next, t, ttlMs, now);
   if (cur.lease.owner !== owner) return false;
   return renewLease(file, owner, ttlMs, now);
 }
@@ -92,7 +97,11 @@ export async function renewLease(
   if (!cur.lease || cur.lease === "corrupt" || cur.lease.owner !== owner || expired(cur.lease, t)) return false;
   const own = gen(file, cur.gen);
   await writeJson(own, { ...cur.lease, expiresAt: t + ttlMs });
-  const successor = await access(gen(file, cur.gen + 1)).then(() => true, () => false);
+  // Only ENOENT means "no successor"; any other error must not let renew succeed.
+  const successor = await access(gen(file, cur.gen + 1)).then(() => true, (e) => {
+    if ((e as { code?: string }).code === "ENOENT") return false;
+    throw e;
+  });
   // If we stalled past the old expiry while writing, someone may have taken over: give the lease up.
   if (successor || now() >= cur.lease.expiresAt) {
     if (!successor) await writeJson(own, { ...cur.lease, expiresAt: 0 });
@@ -101,6 +110,7 @@ export async function renewLease(
   return true;
 }
 
+// Contract: callers stop renewing before they release; renew and release for one owner must not overlap.
 export async function releaseLease(file: string, owner: string): Promise<void> {
   const cur = await current(file);
   if (!cur.lease || cur.lease === "corrupt" || cur.lease.owner !== owner) return;

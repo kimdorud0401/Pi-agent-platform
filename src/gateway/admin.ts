@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
-import { assertName } from "../shared/names.ts";
+import { assertName, validSubject } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, ProfileError, validateProfile } from "../shared/profile.ts";
 import type { GatewayConfig } from "./http.ts";
-import { validSubject } from "./http.ts";
 import type { UserPatch } from "./users.ts";
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -27,8 +26,16 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   const dirOf = async (name: string) => {
     assertName("profile", name);
     const dir = p.profileDir(name);
-    try { await stat(dir); } catch (e) { throw missing(e) ? fail(404, `profile "${name}" not found`) : e; }
+    try { if (!(await stat(join(dir, "profile.json"))).isFile()) throw fail(404, `profile "${name}" not found`); } catch (e) { throw missing(e) ? fail(404, `profile "${name}" not found`) : e; }
     return dir;
+  };
+
+  // A symlinked SYSTEM.md may point outside the profile: neither read nor replace it.
+  const systemFile = async (dir: string) => {
+    const file = join(dir, "agent", "SYSTEM.md");
+    const l = await lstat(file).catch((e) => { if (!missing(e)) throw e; return null; });
+    if (l?.isSymbolicLink()) throw fail(422, "SYSTEM.md is a symlink; edit it on NFS");
+    return file;
   };
 
   v1.get("/admin/users", opts(), async () => cfg.users.list());
@@ -61,11 +68,11 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     assertName("profile", name);
     const src = await dirOf(from);
     const dst = p.profileDir(name);
+    try { await mkdir(dst); } catch (e: any) { throw e.code === "EEXIST" ? fail(409, `profile "${name}" already exists`) : e; }
     try {
-      await cp(src, dst, { recursive: true, errorOnExist: true, force: false });
-    } catch (e: any) {
-      if (e.code === "ERR_FS_CP_EEXIST") throw fail(409, `profile "${name}" already exists`);
-      await rm(dst, { recursive: true, force: true }); // dst did not exist before, so this only removes our partial copy
+      await cp(src, dst, { recursive: true, force: false });
+    } catch (e) {
+      await rm(dst, { recursive: true, force: true }); // we created dst just above, so it is ours to remove
       throw e;
     }
     return reply.code(201).send({ name });
@@ -81,7 +88,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     });
     // models.json holds provider keys and is never read here.
     const profileJson = await readJson<unknown>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
-    const systemPrompt = await readFile(join(dir, "agent", "SYSTEM.md"), "utf8").catch((e) => { if (!missing(e)) throw e; return ""; });
+    const systemPrompt = await readFile(await systemFile(dir), "utf8").catch((e) => { if (!missing(e)) throw e; return ""; });
     return { profileJson, systemPrompt, ...(error ? { error } : {}) };
   });
 
@@ -93,9 +100,10 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
     const dir = await dirOf(req.params.name);
     if (profileJson !== undefined) validateProfile(req.params.name, profileJson, dir); // 422 before anything is written
+    const sysFile = systemPrompt !== undefined ? await systemFile(dir) : ""; // refuse a symlink before writing anything
     if (profileJson !== undefined) await writeJson(join(dir, "profile.json"), profileJson);
     if (systemPrompt !== undefined) {
-      const file = join(dir, "agent", "SYSTEM.md"), tmp = `${file}.${randomUUID()}.tmp`;
+      const file = sysFile, tmp = `${file}.${randomUUID()}.tmp`;
       await mkdir(join(dir, "agent"), { recursive: true });
       try { await writeFile(tmp, systemPrompt); await rename(tmp, file); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
     }

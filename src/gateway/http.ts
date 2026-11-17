@@ -5,7 +5,7 @@ import { StringDecoder } from "node:string_decoder";
 import Fastify, { LogController } from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { readJson } from "../shared/json-file.ts";
-import { assertName } from "../shared/names.ts";
+import { assertName, validSubject } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
@@ -28,8 +28,7 @@ declare module "fastify" {
 }
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
-const SUBJECT_RE = /^[^\x00-\x1f\x7f]{1,128}$/; // no control characters
-export const validSubject = (s: string) => SUBJECT_RE.test(s);
+export { validSubject };
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const schemas = {
   create: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str, base: { type: "boolean" }, name: str } },

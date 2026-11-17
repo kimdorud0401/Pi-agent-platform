@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -119,4 +119,29 @@ test("프로파일 PUT: 검증 실패 422 + 파일 불변, 정상은 저장", as
   assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...OK, model: "internal/new" } })).status, 200);
   assert.equal((await loadProfile(e.p, "p1")).model, "internal/new");
   assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/..x", { systemPrompt: "x" })).status, 400);
+});
+
+test("복사: 대상 폴더가 이미 있으면(profile.json 없어도) 409, 기존 파일 그대로. from에 profile.json 없으면 404", async () => {
+  const e = await mk();
+  mkdirSync(e.p.profileDir("old"), { recursive: true });
+  writeFileSync(path.join(e.p.profileDir("old"), "keep.txt"), "mine");
+  assert.equal((await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "old", from: "p1" })).status, 409);
+  assert.equal(readFileSync(path.join(e.p.profileDir("old"), "keep.txt"), "utf8"), "mine");
+  assert.equal((await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "n2", from: "old" })).status, 404);
+});
+
+test("subject __proto__는 400", async () => {
+  const e = await mk();
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/users/__proto__", { admin: true })).status, 400);
+});
+
+test("SYSTEM.md가 심볼릭 링크면 GET/PUT 422", async (t) => {
+  const e = await mk();
+  const target = path.join(path.dirname(e.p.profileDir("p1")), "outside.txt");
+  writeFileSync(target, "outside");
+  try { symlinkSync(target, path.join(e.p.profileDir("p1"), "agent", "SYSTEM.md")); } catch { return t.skip("symlink not permitted"); }
+  const g = await e.call(e.admin, "GET", "/v1/admin/profiles/p1");
+  assert.equal(g.status, 422); assert.match(g.json.error, /symlink/);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { systemPrompt: "x" })).status, 422);
+  assert.equal(readFileSync(target, "utf8"), "outside");
 });

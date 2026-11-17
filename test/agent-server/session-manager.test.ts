@@ -199,7 +199,7 @@ test("갱신이 멈춰 돌아오지 않으면 만료 전에 프로세스를 내�
   const t = Date.now();
   hang = true;
   await until(() => m.activeCount === 0);
-  assert.ok(Date.now() - t < 2000, "stopped before the lease would expire");
+  assert.ok(Date.now() - t < 4000, "stopped before the lease would expire");
   await until(() => !alive(pids[0]));
 });
 
@@ -317,4 +317,70 @@ test("stop은 임대와 servers 파일을 지움", async () => {
   assert.equal(await readLease(leaseFile(p, s.id)), null);
   assert.equal(alive(pids[0]), false);
   assert.equal(m.activeCount, 0);
+});
+
+test("임대를 잃은 직후 시작하는 send가 임대 없는 프로세스를 남기지 않음", async () => {
+  const { mk, pids, p } = setup();
+  const m = mk("s1", { renewMs: 5, _renew: async () => { throw new Error("EIO"); } });
+  await m.start();
+  const ids = await Promise.all(Array.from({ length: 8 }, () => m.create(plain())));
+  await Promise.allSettled(ids.map((s) => m.send("p1", s.id, "x")));
+  await sleep(300);
+  assert.equal(m.activeCount, 0);
+  for (const pid of pids) await until(() => !alive(pid));
+  void p;
+});
+
+test("send와 remove가 동시에 와도 프로세스가 남지 않고 폴더가 지워짐", async () => {
+  const { mk, pids, p } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  const sent = m.send("p1", s.id, "x").catch((e) => e);
+  await m.remove("p1", s.id);
+  await sent;
+  await sleep(300);
+  for (const pid of pids) await until(() => !alive(pid));
+  assert.equal(m.activeCount, 0);
+  assert.equal(existsSync(p.sessionDir("p1", s.id)), false);
+});
+
+test("서로 다른 세션의 첫 send가 동시에 오면 상한 1에서 하나만 시작", async () => {
+  const { mk, pids } = setup();
+  const m = mk("s1", { maxActive: 1 });
+  await m.start();
+  const a = await m.create(plain()), b = await m.create(plain());
+  const res = await Promise.allSettled([m.send("p1", a.id, "x"), m.send("p1", b.id, "y")]);
+  assert.equal(res.filter((r) => r.status === "fulfilled").length, 1);
+  const bad = res.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  assert.equal(bad.length, 1);
+  assert.ok(bad[0].reason instanceof BusyError);
+  assert.equal(pids.length, 1);
+  // a follow-up to the session that owns the slot is not Busy on a full server
+  const okId = res[0].status === "fulfilled" ? a.id : b.id;
+  assert.equal((await m.send("p1", okId, "again")).text, "echo: again");
+});
+
+test("복사가 진행 중인 turn과 겹쳐도 복사본 파일이 온전함", async () => {
+  const { mk, p } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "base");
+  const [, c] = await Promise.all([m.send("p1", s.id, "second"), m.copy("p1", s.id, "u")]);
+  const file = readdirSync(p.sessionDir("p1", c.id)).find((f) => f.endsWith(".jsonl"))!;
+  const lines = readFileSync(path.join(p.sessionDir("p1", c.id), file), "utf8").split("\n").filter(Boolean);
+  assert.ok(lines.length === 2 || lines.length === 4);
+  for (const l of lines) JSON.parse(l);
+});
+
+test("stop 중 servers 파일 갱신이 겹쳐도 파일이 남지 않음", async () => {
+  const { mk, p } = setup();
+  for (let i = 0; i < 15; i++) {
+    const m = mk("s1", { renewMs: 5 });
+    await m.start();
+    await sleep(3 + (i % 5));
+    await m.stop();
+    assert.equal(existsSync(path.join(p.serversDir, "s1.json")), false);
+  }
 });

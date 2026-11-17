@@ -40,7 +40,7 @@ export class BusyError extends Error {
 type Held = {
   key: string; profile: string; id: string; file: string;
   lastOk: number; renewing?: Promise<void>; runner?: SessionRunner;
-  ops: number; lost: boolean; noRelease: boolean; dead: boolean; dropP?: Promise<void>;
+  ops: number; counted: boolean; reserving: boolean; lost: boolean; noRelease: boolean; dead: boolean; dropP?: Promise<void>;
 };
 
 const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
@@ -55,6 +55,8 @@ export class SessionManager {
   private releasing = new Map<string, Promise<void>>();
   private timers: NodeJS.Timeout[] = [];
   private active = 0;
+  private starting = 0; // processes being started on behalf of sessions not yet counted
+  private writing: Promise<void> = Promise.resolve();
   private adapter: AgentAdapter;
 
   constructor(cfg: ManagerConfig) {
@@ -85,7 +87,7 @@ export class SessionManager {
   async start(): Promise<void> {
     await this.writeServer();
     const tick = setInterval(() => {
-      this.writeServer().catch(() => {});
+      this.writing = this.writeServer().catch(() => {});
       for (const h of this.held.values()) this.renew(h);
     }, this.renewMs);
     // Hang fence: a renew call stuck on NFS must not keep a process alive past the lease.
@@ -101,15 +103,17 @@ export class SessionManager {
     for (const t of this.timers.splice(0)) clearInterval(t);
     await Promise.all([...this.held.values()].map((h) => this.drop(h)));
     await Promise.all([...this.releasing.values()]);
+    await this.writing; // an in-flight tick must not recreate the file after we delete it
     await rm(this.serverFile(), { force: true });
   }
 
   private renew(h: Held) {
     if (h.renewing || h.dead || h.lost) return;
     const p = (async () => {
+      const t0 = Date.now(); // the real expiry is measured from before the call
       try {
         if (await (this.cfg._renew ?? renewLease)(h.file, this.cfg.serverId, this.ttl)) {
-          if (!h.lost) h.lastOk = Date.now();
+          if (!h.lost) h.lastOk = t0;
         } else this.lost(h);
       } catch {
         this.lost(h); // a throw is never success
@@ -133,8 +137,11 @@ export class SessionManager {
     const p = (async () => {
       try { await h.runner?.stop(); } catch {}
       if (!h.lost) {
-        await h.renewing; // never overlap renew and release (renewing never rejects)
-        if (!h.noRelease) await releaseLease(h.file, this.cfg.serverId).catch(() => {});
+        // Never overlap renew and release; a renew hung on NFS is waited for at most one ttl, then the lease just expires.
+        let t: NodeJS.Timeout | undefined;
+        const waited = await Promise.race([h.renewing?.then(() => true), new Promise<boolean>((r) => { t = setTimeout(() => r(false), this.ttl); t.unref(); })]);
+        clearTimeout(t);
+        if (waited !== false && !h.noRelease) await releaseLease(h.file, this.cfg.serverId).catch(() => {});
       }
       await rm(path.join(this.cfg.localRunDir, h.profile, h.id), { recursive: true, force: true }).catch(() => {});
     })();
@@ -144,12 +151,10 @@ export class SessionManager {
     return p;
   }
 
+  // A dropped Held never gets a new runner: drop() already stopped the one made at acquire.
   private runnerOf(h: Held): SessionRunner {
-    h.runner ??= new SessionRunner(this.adapter, () => this.makeSpec(h.profile, h.id), {
-      onActive: () => { this.active++; },
-      onIdle: () => { this.active--; if (h.ops === 0) void this.drop(h); },
-    });
-    return h.runner;
+    if (h.dead) throw Object.assign(new Error("session stopped"), { statusCode: 503 });
+    return h.runner!;
   }
 
   private acquire(profile: string, id: string): Promise<Held> {
@@ -173,13 +178,19 @@ export class SessionManager {
     const t = Date.now();
     const ok = await acquireLease(file, this.cfg.serverId, this.cfg.addr, this.ttl).catch(() => false);
     if (!ok) throw new NotOwnerError((await readLease(file).catch(() => null))?.addr ?? "");
-    const h: Held = { key, profile, id, file, lastOk: t, ops: 0, lost: false, noRelease: false, dead: false };
+    const h: Held = { key, profile, id, file, lastOk: t, ops: 0, counted: false, reserving: false, lost: false, noRelease: false, dead: false };
+    h.runner = new SessionRunner(this.adapter, () => this.makeSpec(h.profile, h.id), {
+      onActive: () => { this.active++; h.counted = true; this.unreserve(h); },
+      onIdle: () => { this.active--; h.counted = false; if (h.ops === 0) void this.drop(h); },
+    });
     this.held.set(key, h);
     return h;
   }
 
-  // shortcut: the cap is checked against processes already active, so concurrent first requests for different
-  // sessions can overshoot maxActive by the number of simultaneous starts, upgrade if the cap must be exact.
+  private unreserve(h: Held) {
+    if (h.reserving) { h.reserving = false; this.starting--; }
+  }
+
   private async use<T>(profile: string, id: string, needProcess: boolean, fn: (h: Held) => Promise<T>): Promise<T> {
     assertName("profile", profile);
     assertName("session", id);
@@ -188,10 +199,16 @@ export class SessionManager {
       if (h.dead) continue;
       h.ops++;
       try {
-        if (needProcess && !h.runner?.active && this.active >= this.cfg.maxActive) throw new BusyError();
+        // A session that is still counted (even one whose process is dying) keeps its own slot.
+        if (needProcess && !h.counted && !h.reserving) {
+          if (this.active + this.starting >= this.cfg.maxActive) throw new BusyError();
+          h.reserving = true;
+          this.starting++;
+        }
         return await fn(h);
       } finally {
         h.ops--;
+        if (h.ops === 0) this.unreserve(h);
         if (h.ops === 0 && !h.runner?.active) await this.drop(h); // awaited: the lease is back before the caller sees the result
       }
     }
@@ -292,8 +309,7 @@ export class SessionManager {
 
   copy(profile: string, id: string, owner: string, name?: string): Promise<SessionMeta> {
     return this.use(profile, id, false, async (h) => {
-      const run = () => this.doCopy(profile, id, owner, name);
-      return h.runner ? h.runner.runBetweenTurns(run) : run(); // no turn can be in flight without a runner
+      return this.runnerOf(h).runBetweenTurns(() => this.doCopy(profile, id, owner, name)); // no turn in flight while forking
     });
   }
 

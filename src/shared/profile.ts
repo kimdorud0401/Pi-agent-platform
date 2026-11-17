@@ -27,7 +27,7 @@ export type Profile = {
 };
 
 const DEFAULT_TOOLS = ["read", "grep", "find", "ls"];
-const SHELL_TOOLS = ["bash", "write", "edit"];
+const TOOL_NAME_RE = /^[a-z][a-z0-9_-]*$/;
 
 const fail = (reason: string): never => {
   throw new ProfileError(422, reason);
@@ -64,9 +64,16 @@ export async function loadProfile(p: ReturnType<typeof paths>, name: string): Pr
   }
   if (isolation === "container") return fail('isolation "container" is not supported yet');
 
+  // Pi splits --tools on commas and trims: anything that is not a plain tool name could smuggle in another tool.
+  const bad = tools.find((t) => !TOOL_NAME_RE.test(t));
+  if (bad !== undefined) return fail(`profile "${name}": tool name ${JSON.stringify(bad)} is invalid (lowercase letters, digits, _ and - only)`);
   const allowShell = raw.allowShellWithoutContainer ?? false;
-  if (tools.some((t) => SHELL_TOOLS.includes(t)) && isolation !== "container" && allowShell !== true) {
-    return fail(`profile "${name}": bash, write and edit need allowShellWithoutContainer: true`);
+  // Allow-list: every tool beyond the read-only defaults can change or run things.
+  if (tools.some((t) => !DEFAULT_TOOLS.includes(t)) && allowShell !== true) {
+    return fail(`profile "${name}": tools other than read, grep, find and ls need allowShellWithoutContainer: true`);
+  }
+  if (raw.attachLotSummary !== undefined && typeof raw.attachLotSummary !== "boolean") {
+    return fail(`profile "${name}": attachLotSummary must be a boolean`);
   }
 
   const idleTimeoutSec = raw.idleTimeoutSec ?? 600;

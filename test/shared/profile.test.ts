@@ -121,3 +121,27 @@ test("listProfiles는 profile.json이 있는 폴더만 정렬해서 돌려준다
     await rm(r, { recursive: true, force: true });
   }
 });
+
+test("I2: 도구 이름 형식이 틀리면 422 (쉼표, 공백, 대문자)", async () => {
+  for (const [i, t] of ["read,bash", " bash", "Bash", "bash ", "re ad", "1x"].entries()) {
+    await assert422(`i2f${i}`, { ...ok, tools: [t] }, "tool name");
+    await put(`i2g${i}`, { ...ok, tools: [t], allowShellWithoutContainer: true }); // the shell flag does not excuse a bad name
+    await assert.rejects(loadProfile(P, `i2g${i}`), (e: any) => e.statusCode === 422);
+  }
+});
+
+test("I2: 기본 도구가 아니면(powershell, 모르는 도구 포함) allowShellWithoutContainer가 필요", async () => {
+  for (const [i, t] of ["powershell", "frobnicate", "bash", "write", "edit"].entries()) {
+    await assert422(`i2h${i}`, { ...ok, tools: ["read", t] }, "allowShellWithoutContainer");
+    await put(`i2i${i}`, { ...ok, tools: ["read", t], allowShellWithoutContainer: true });
+    assert.deepEqual((await loadProfile(P, `i2i${i}`)).tools, ["read", t]);
+  }
+  await put("i2j", { ...ok, tools: ["read", "grep", "find", "ls"] });
+  assert.equal((await loadProfile(P, "i2j")).tools.length, 4);
+});
+
+test("I2: attachLotSummary가 불리언이 아니면 422", async () => {
+  for (const [i, v] of ["false", 0, null, {}].entries()) await assert422(`i2k${i}`, { ...ok, attachLotSummary: v }, "attachLotSummary");
+  await put("i2l", { ...ok, attachLotSummary: false });
+  assert.equal((await loadProfile(P, "i2l")).attachLotSummary, false);
+});

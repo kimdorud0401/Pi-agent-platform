@@ -253,6 +253,9 @@ test("복사 중 잠시 작아진 파일", async () => {
   await w2.pass();
   await w2.pass();
   assert.ok(u.logs.some((l) => l.msg === "file replaced"));
+  const e2 = await u.index();
+  assert.ok(e2.length > 0 && e2.every((x) => x.seq > 1)); // 예전 항목은 색인에서 지워짐
+  assert.equal(e2[0].lines[0], 1);
 });
 
 test("밀린 양은 앞에서부터, 예산이 지나면 멈춤", async () => {

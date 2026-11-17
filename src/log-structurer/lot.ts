@@ -96,6 +96,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           cfg.log({ lot, file: name, msg: "file replaced" });
           state.files[name] = { ...newFile(), size: st.size, mtimeMs: st.mtimeMs };
           replaced.push(name);
+          dirty = true; // 크기·mtime이 그대로여도 상태 저장과 repairIndex가 돌아야 한다
         } else {
           f.size = st.size;
           f.mtimeMs = st.mtimeMs;
@@ -117,7 +118,10 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           const f = state.files[name];
           if (f.size <= f.offset) continue;
           const abs = join(logs, name);
-          const chunk = await readChunk(abs, f.offset, f.lines, { chunkChars: cfg.chunkChars, encoding: cfg.encoding, flushTail: cfg.now() - f.mtimeMs >= cfg.tailSettleMs });
+          const chunk = await readChunk(abs, f.offset, f.lines, { chunkChars: cfg.chunkChars, encoding: cfg.encoding, flushTail: cfg.now() - f.mtimeMs >= cfg.tailSettleMs }).catch((e: any) => {
+            if (e.code === "ENOENT") return null; // 확인 뒤 사라진 파일은 다음 차례에
+            throw e;
+          });
           if (!chunk) continue; // 끝나지 않은 줄
           const system = deps.systemOf(name);
           let raws;

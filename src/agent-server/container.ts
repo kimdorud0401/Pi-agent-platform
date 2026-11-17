@@ -91,8 +91,15 @@ const failure = (r: Awaited<ReturnType<typeof runtimeCall>>): string | undefined
 
 /** `rm -f`: SIGKILL on docker, and on podman too thanks to `run --stop-timeout 0`. Returns a warning on failure, never rejects. */
 export async function removeContainer(cfg: ContainerConfig, names: string[], timeoutMs = 20_000): Promise<string | undefined> {
-  const why = failure(await runtimeCall(cfg, ["rm", "-f", ...names], timeoutMs));
-  return why && `container rm ${names.join(" ")} failed: ${why}`;
+  const rm = await runtimeCall(cfg, ["rm", "-f", ...names], timeoutMs);
+  const why = failure(rm);
+  if (!why) return undefined;
+  // docker: `run --rm` auto-removal races our `rm -f` (rc=1 "already in progress" / "No such container"): the goal is reached.
+  if (!rm.error && rm.stderr.trim().split(/\r?\n/).every((l) => /already in progress|No such container/i.test(l))) return undefined;
+  // Any other failure only matters if a container is still there; an unanswered check keeps the warning.
+  const left = await runtimeCall(cfg, ["ps", "-aq", ...names.flatMap((n) => ["--filter", `name=^${n}$`])], timeoutMs);
+  if (!left.error && left.code === 0 && !left.stdout.trim()) return undefined;
+  return `container rm ${names.join(" ")} failed: ${why}`;
 }
 
 export async function cleanupContainers(cfg: ContainerConfig, log?: (warning: string) => void): Promise<number> {

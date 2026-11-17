@@ -36,6 +36,17 @@ if (args[0] === "run") {
     console.error("daemon not reachable");
     process.exit(3);
   }
+  // Real docker: `run --rm` auto-removal racing `rm -f` gives rc=1 "already in progress"; a removed container gives "No such container".
+  // Both modes still remove the container; "failkeep" fails without removing it.
+  const failMsg = { inprogress: "Error response from daemon: removal of container NAME is already in progress", nosuch: "Error response from daemon: No such container: NAME" }[mode];
+  if (failMsg || mode === "failkeep") {
+    for (const name of args.slice(2)) {
+      if (mode !== "failkeep") try { process.kill(JSON.parse(readFileSync(stateFile(name), "utf8")).pid); } catch {}
+      if (mode !== "failkeep") rmSync(stateFile(name), { force: true });
+      console.error(failMsg ? failMsg.replace("NAME", name) : "Error response from daemon: cannot remove container " + name + ": device busy");
+    }
+    process.exit(1);
+  }
   if (mode === "hang") setInterval(() => {}, 1000);
   else for (const name of args.slice(2)) {
     if (!existsSync(stateFile(name))) continue;
@@ -46,7 +57,10 @@ if (args[0] === "run") {
   }
 } else if (args[0] === "ps") {
   const want = args[args.indexOf("--filter") + 1].replace(/^label=/, "");
-  for (const f of readdirSync(stateDir)) {
+  const byName = want.startsWith("name=") ? want.slice(5).replace(/^\^|\$$/g, "") : undefined;
+  if (byName !== undefined) {
+    if (existsSync(stateFile(byName))) console.log(byName);
+  } else for (const f of readdirSync(stateDir)) {
     if (f === "calls.jsonl" || !f.endsWith(".json")) continue;
     if (JSON.parse(readFileSync(path.join(stateDir, f), "utf8")).label === want) console.log(f.slice(0, -5));
   }

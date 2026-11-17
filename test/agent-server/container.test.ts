@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -128,3 +128,22 @@ test("런타임이 실행되지 않으면 cleanupContainers는 reject, removeCon
   const bad = await removeContainer({ ...cfg, runtime: [process.execPath, "-e", "console.error('boom');process.exit(2)"] }, ["x"]);
   assert.equal(bad, "container rm x failed: exit code 2: boom");
 });
+
+for (const mode of ["inprogress", "nosuch", "failkeep"]) {
+  test(`removeContainer: rm -f이 docker처럼 rc=1을 내면(${mode}) ${mode === "failkeep" ? "컨테이너가 남아 있을 때만 경고" : "성공으로 본다"}`, async () => {
+    const state = mkdtempSync(path.join(tmpdir(), "fake-rt-"));
+    const c: ContainerConfig = { ...cfg, runtime: [process.execPath, FAKE_RUNTIME, state], image: "test-image" };
+    const child = spawn(process.execPath, [FAKE_RUNTIME, state, "run", "--name", "a", "--label", "agent-server=x", "test-image", "node", "-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+    try {
+      for (let i = 0; i < 100 && !existsSync(path.join(state, "a.json")); i++) await sleep(50);
+      writeFileSync(path.join(state, "rm-mode"), mode);
+      const w = await removeContainer(c, ["a"]);
+      if (mode === "failkeep") assert.equal(w, "container rm a failed: exit code 1: Error response from daemon: cannot remove container a: device busy");
+      else assert.equal(w, undefined);
+      assert.equal(existsSync(path.join(state, "a.json")), mode === "failkeep");
+    } finally {
+      child.kill();
+      try { process.kill(JSON.parse(readFileSync(path.join(state, "a.json"), "utf8")).pid); } catch {}
+    }
+  });
+}

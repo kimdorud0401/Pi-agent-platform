@@ -141,7 +141,9 @@ node src/agent-server/main.ts
 ```sh
 NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject admin --profiles lot-status --admin --base
 ```
-키(`ak_...`)가 한 번만 출력된다. 이미 지난 `expiresAt`으로는 키를 발급할 수 없다(거부된다). 저장소에는 해시만 남으므로 분실하면 새로 발급한다. `--base`는 기준 세션에 메시지를 보낼 수 있는 권한(`canWriteBaseSession`)이다. 이후 키는 관리자 키로 `POST /v1/admin/keys`(발급), `GET /v1/admin/keys`(목록), `DELETE /v1/admin/keys/<id>`(폐기)를 쓴다.
+키(`ak_...`)가 한 번만 출력된다. 저장소에는 해시만 남으므로 분실하면 새로 발급한다. `--base`는 기준 세션에 메시지를 보낼 수 있는 권한(`canWriteBaseSession`)이다. 이 명령에는 만료 옵션이 없다.
+
+이후 키는 관리자 키로 `POST /v1/admin/keys`(발급), `GET /v1/admin/keys`(목록), `DELETE /v1/admin/keys/<id>`(폐기)를 쓴다. `POST /v1/admin/keys`는 본문에 `expiresAt`(ISO 시각)을 받는다. 이미 지난 `expiresAt`으로는 키를 발급할 수 없다(거부된다).
 
 ## 6. curl 예시
 

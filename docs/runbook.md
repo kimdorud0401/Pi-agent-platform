@@ -16,16 +16,17 @@ mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,lots}
 chown -R ops:agentsvc <NFS>/agent/runtime                         # agentsvc: gw와 agent 계정만 든 그룹
 chmod -R u+rwX,g+rX,o-rwx  <NFS>/agent/runtime                    # runtime: gw·agent는 읽기만, 그 밖의 계정은 접근 불가
 chown -R ops <NFS>/agent/profiles
-setfacl -R -m u:gw:rwX,u:agent:rX,m::rwX <NFS>/agent/profiles        # 기존 파일: gw 읽기·쓰기, agent 읽기
-setfacl -R -d -m u:gw:rwX,u:agent:rX,m::rwX <NFS>/agent/profiles     # 새 파일·폴더도 같은 권한(기본 ACL)
+setfacl -R -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/profiles        # 기존 파일: gw 읽기·쓰기, agent 읽기, 그 밖은 없음
+setfacl -R -d -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/profiles     # 새 파일·폴더도 같은 권한(기본 ACL), 그 밖은 없음
 chmod -R o-rwx <NFS>/agent/profiles                                  # 그 밖의 계정은 접근 불가
 chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers <NFS>/agent/lots
 chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 ```
 권한은 ACL이 정한다. 관문의 umask는 바꾸지 않는다. 마스크 `m::rwX`를 넓게 두는 이유: 기본 마스크가 좁으면 새로 만든 파일에서 gw의 쓰기나 agent의 읽기가 마스크에 막혀 사라지기 때문이다.
 확인(`<프로파일>`은 실제 이름): `getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json` 결과(유효 권한)에 `user:gw:rw-`, `user:agent:r--`가 보여야 한다.
+NFSv4 마운트에서는 POSIX `setfacl`이 적용되지 않는다. 이때는 `nfs4_setfacl`로 같은 항목(gw 읽기·쓰기, agent 읽기, 그 밖은 없음)을 주거나, 아래 폴백 그룹 방식을 쓴다.
 
-NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신 이렇게 한다: `profiles/`를 `gw` 소유, 그룹 `agentsvc`(그룹에는 `agent`만)로 두고, 폴더는 2750, 파일은 0640으로 맞추고, 관문은 **umask 027**로 실행한다. `agent`는 그룹으로 읽기만 하고 쓸 수 없다.
+NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신 이렇게 한다: `profiles/`를 `gw` 소유, 그룹 `agentsvc`(그룹에는 `gw`와 `agent`)로 두고, 폴더는 2750, 파일은 0640으로 맞추고, 관문은 **umask 027**로 실행한다. `agent`는 그룹으로 읽기만 하고 쓸 수 없다. `gw`를 그룹에 넣는 이유: 그러지 않으면 관문이 저장하거나 복사한 프로파일 파일이 gw 자신의 그룹으로 만들어져 에이전트 서버가 읽지 못하는데, 저장할 때는 오류가 나지 않는다.
 
 | 폴더 | 쓰는 쪽 | 읽는 쪽 |
 |---|---|---|

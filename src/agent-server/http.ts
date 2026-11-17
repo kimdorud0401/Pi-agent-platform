@@ -1,0 +1,122 @@
+import { timingSafeEqual } from "node:crypto";
+import Fastify from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { assertName } from "../shared/names.ts";
+import type { AgentEvent } from "../shared/types.ts";
+import type { SessionManager } from "./session-manager.ts";
+
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "copy" | "remove">;
+export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: boolean };
+
+const str = { type: "string", minLength: 1, maxLength: 200 } as const;
+const createBody = {
+  type: "object", additionalProperties: false, required: ["kind"],
+  properties: { id: str, kind: { enum: ["base", "copy", "plain"] }, lot: str, name: str },
+} as const;
+const copyBody = { type: "object", additionalProperties: false, properties: { name: str } } as const;
+const messageBody = {
+  type: "object", additionalProperties: false, required: ["message"],
+  properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
+} as const;
+
+// Errors without a numeric 4xx/5xx statusCode are unknown: 500 and the message stays inside.
+const bodyOf = (e: any) => {
+  const known = Number.isInteger(e?.statusCode) && e.statusCode >= 400 && e.statusCode <= 599;
+  if (!known) return { status: 500, body: { error: "internal error" } as Record<string, unknown> };
+  return {
+    status: e.statusCode as number,
+    body: { error: e.message, ...(e.ownerAddr !== undefined ? { ownerAddr: e.ownerAddr } : {}), ...(e.raw !== undefined ? { raw: e.raw } : {}) } as Record<string, unknown>,
+  };
+};
+type P = { profile: string; id: string };
+
+export function buildAgentServer(manager: Manager, internalToken: string, opts: ServerOptions = {}): FastifyInstance {
+  const app = Fastify({ bodyLimit: 1_100_000, logger: opts.logger ?? false, ajv: { customOptions: { removeAdditional: false } } });
+  const want = Buffer.from(internalToken);
+
+  app.addHook("onRequest", async (req, reply) => {
+    const got = Buffer.from(String(req.headers["x-internal-token"] ?? ""));
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return reply.code(401).send({ error: "unauthorized" });
+  });
+
+  app.setErrorHandler((err: any, req, reply) => {
+    const { status, body } = bodyOf(err);
+    if (status === 500) req.log.error(err);
+    return reply.code(status).send(body);
+  });
+
+  const caller = (h: Record<string, unknown>): string => {
+    const s = h["x-caller-subject"];
+    if (typeof s !== "string" || !s) throw Object.assign(new Error("x-caller-subject header is required"), { statusCode: 400 });
+    return s;
+  };
+  const names = (p: { profile: string; id?: string }) => {
+    assertName("profile", p.profile);
+    if (p.id !== undefined) assertName("session", p.id);
+  };
+
+  app.get("/internal/health", async () => ({ active: manager.activeCount, max: opts.maxActive }));
+  app.get<{ Params: { profile: string } }>("/internal/sessions/:profile", async (req) => { names(req.params); return manager.list(req.params.profile); });
+  app.post<{ Params: { profile: string }; Body: any }>("/internal/sessions/:profile", { schema: { body: createBody } }, async (req) => {
+    names(req.params);
+    const owner = caller(req.headers);
+    return manager.create({ ...(req.body as { kind: "base" | "copy" | "plain" }), profile: req.params.profile, owner });
+  });
+  app.get<{ Params: P }>("/internal/sessions/:profile/:id", async (req) => { names(req.params); return manager.get(req.params.profile, req.params.id); });
+  app.get<{ Params: P }>("/internal/sessions/:profile/:id/messages", async (req) => {
+    names(req.params);
+    return { messages: await manager.history(req.params.profile, req.params.id) };
+  });
+  app.post<{ Params: P }>("/internal/sessions/:profile/:id/abort", async (req, reply) => {
+    names(req.params);
+    await manager.abort(req.params.profile, req.params.id);
+    return reply.code(204).send();
+  });
+  app.post<{ Params: P; Body: any }>("/internal/sessions/:profile/:id/copy", { schema: { body: copyBody } }, async (req) => {
+    names(req.params);
+    const owner = caller(req.headers);
+    return manager.copy(req.params.profile, req.params.id, owner, (req.body as { name?: string } | undefined)?.name);
+  });
+  app.delete<{ Params: P }>("/internal/sessions/:profile/:id", async (req, reply) => {
+    names(req.params);
+    await manager.remove(req.params.profile, req.params.id);
+    return reply.code(204).send();
+  });
+
+  app.post<{ Params: P; Body: { message: string; timeoutSec?: number } }>(
+    "/internal/sessions/:profile/:id/messages", { schema: { body: messageBody } }, async (req, reply: FastifyReply) => {
+      names(req.params);
+      const raw = reply.raw;
+      let started = false, closed = false;
+      // A client disconnect never aborts the run; we only stop writing.
+      raw.on("close", () => { closed = true; clearInterval(ping); });
+      raw.on("error", () => {});
+      const begin = () => {
+        if (started) return;
+        started = true;
+        reply.hijack();
+        raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      };
+      const emit = (e: object) => { begin(); if (!closed) raw.write(`data: ${JSON.stringify(e)}\n\n`); };
+      // A long wait before the first event still needs bytes on the wire, so the first tick opens the stream.
+      const ping = setInterval(() => { begin(); if (!closed) raw.write(": ping\n\n"); }, opts.pingMs ?? 15_000);
+      try {
+        const r = await manager.send(req.params.profile, req.params.id, req.body.message, {
+          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), onEvent: (e: AgentEvent) => emit(e),
+        });
+        emit({ type: "done", text: r.text, ...(r.structured !== undefined ? { structured: r.structured } : {}) });
+      } catch (err: any) {
+        if (!started) throw err; // nothing sent yet: a normal JSON error
+        const { status, body } = bodyOf(err);
+        if (status === 500) req.log.error(err);
+        const { error, ...extra } = body;
+        emit({ type: "error", message: error, status, ...extra });
+      } finally {
+        clearInterval(ping);
+        if (started && !closed) raw.end();
+      }
+    },
+  );
+
+  return app;
+}

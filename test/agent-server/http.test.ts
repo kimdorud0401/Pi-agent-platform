@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { buildAgentServer } from "../../src/agent-server/http.ts";
+import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
+import { ResponseFormatError } from "../../src/agent-server/session-runner.ts";
+import { paths } from "../../src/shared/paths.ts";
+
+const TOKEN = "secret-token";
+const H = { "x-internal-token": TOKEN, "x-caller-subject": "alice" };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const meta = { id: "s1", profile: "p1", kind: "plain", owner: "alice", createdAt: "t", lastUsedAt: "t" };
+
+// Fake manager: records calls; `send` is scripted per test.
+function fake(send?: (...a: any[]) => Promise<any>) {
+  const calls: { m: string; args: any[] }[] = [];
+  const rec = (m: string, r: any) => (...args: any[]) => { calls.push({ m, args }); return r(...args); };
+  const manager: any = {
+    activeCount: 3,
+    list: rec("list", async () => [meta]),
+    create: rec("create", async (i: any) => ({ ...meta, ...i })),
+    get: rec("get", async () => meta),
+    send: rec("send", send ?? (async () => ({ text: "hi" }))),
+    history: rec("history", async () => [{ role: "user" }]),
+    abort: rec("abort", async () => {}),
+    copy: rec("copy", async () => ({ ...meta, id: "s2", kind: "copy" })),
+    remove: rec("remove", async () => {}),
+  };
+  return { manager, calls };
+}
+const build = (f: ReturnType<typeof fake>, opts: any = {}) => buildAgentServer(f.manager, TOKEN, { maxActive: 50, ...opts });
+const sse = (body: string) => body.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
+const post = (app: any, url: string, payload: any, headers: any = H) => app.inject({ method: "POST", url, headers, payload });
+
+test("토큰 없으면 401", async () => {
+  const app = build(fake());
+  for (const h of [{}, { "x-internal-token": "wrong" }, { "x-internal-token": TOKEN + "x" }, { "x-internal-token": "short" }]) {
+    const r = await app.inject({ method: "GET", url: "/internal/health", headers: h });
+    assert.equal(r.statusCode, 401);
+  }
+  assert.equal((await app.inject({ method: "GET", url: "/internal/health", headers: H })).statusCode, 200);
+  // runs before body parsing: a bad body without a token is still 401
+  const r = await app.inject({ method: "POST", url: "/internal/sessions/p1", payload: "{bad", headers: { "content-type": "application/json" } });
+  assert.equal(r.statusCode, 401);
+});
+
+test("세션 생성, 메시지 전송, 이력 조회", async () => {
+  const f = fake();
+  const app = build(f);
+  assert.deepEqual((await app.inject({ method: "GET", url: "/internal/health", headers: H })).json(), { active: 3, max: 50 });
+  assert.equal((await app.inject({ method: "GET", url: "/internal/sessions/p1", headers: H })).json()[0].id, "s1");
+  const c = await post(app, "/internal/sessions/p1", { kind: "base", lot: "L1", name: "n" });
+  assert.equal(c.statusCode, 200);
+  assert.deepEqual(f.calls.find((x) => x.m === "create")!.args[0], { profile: "p1", kind: "base", lot: "L1", name: "n", owner: "alice" });
+  assert.equal((await app.inject({ method: "GET", url: "/internal/sessions/p1/s1", headers: H })).json().id, "s1");
+  const m = await post(app, "/internal/sessions/p1/s1/messages", { message: "hello", timeoutSec: 5 });
+  assert.equal(m.statusCode, 200);
+  const h = await app.inject({ method: "GET", url: "/internal/sessions/p1/s1/messages", headers: H });
+  assert.deepEqual(h.json(), { messages: [{ role: "user" }] });
+  assert.equal((await post(app, "/internal/sessions/p1/s1/abort", undefined)).statusCode, 204);
+  const cp = await post(app, "/internal/sessions/p1/s1/copy", { name: "c" });
+  assert.equal(cp.json().id, "s2");
+  assert.deepEqual(f.calls.find((x) => x.m === "copy")!.args, ["p1", "s1", "alice", "c"]);
+  assert.equal((await app.inject({ method: "DELETE", url: "/internal/sessions/p1/s1", headers: H })).statusCode, 204);
+  assert.deepEqual(f.calls.find((x) => x.m === "remove")!.args, ["p1", "s1"]);
+});
+
+test("메시지 응답은 text 이벤트들 뒤에 done이 오는 SSE", async () => {
+  const f = fake(async (_p, _i, _m, o) => {
+    o.onEvent({ type: "text", delta: "a" });
+    o.onEvent({ type: "text", delta: "b" });
+    return { text: "ab", structured: { x: 1 } };
+  });
+  const r = await post(build(f), "/internal/sessions/p1/s1/messages", { message: "hi" });
+  assert.equal(r.statusCode, 200);
+  assert.match(String(r.headers["content-type"]), /^text\/event-stream/);
+  assert.equal(r.headers["cache-control"], "no-cache");
+  assert.deepEqual(sse(r.body), [
+    { type: "text", delta: "a" }, { type: "text", delta: "b" }, { type: "done", text: "ab", structured: { x: 1 } },
+  ]);
+});
+
+test("오래 걸리는 요청에 ping 줄이 섞여 옴", async () => {
+  const f = fake(async () => { await sleep(70); return { text: "late" }; });
+  const r = await post(build(f, { pingMs: 20 }), "/internal/sessions/p1/s1/messages", { message: "hi" });
+  assert.ok((r.body.match(/^: ping$/gm) ?? []).length >= 2, r.body);
+  assert.deepEqual(sse(r.body), [{ type: "done", text: "late" }]);
+});
+
+test("NotOwnerError는 409와 ownerAddr (SSE 아님)", async () => {
+  const f = fake(async () => { throw new NotOwnerError("other:1"); });
+  const r = await post(build(f), "/internal/sessions/p1/s1/messages", { message: "hi" });
+  assert.equal(r.statusCode, 409);
+  assert.match(String(r.headers["content-type"]), /json/);
+  assert.equal(r.json().ownerAddr, "other:1");
+  assert.ok(r.json().error);
+});
+
+test("없는 세션은 404", async () => {
+  const f = fake();
+  f.manager.get = async () => { throw new NotFoundError('session "zz" not found'); };
+  const r = await build(f).inject({ method: "GET", url: "/internal/sessions/p1/zz", headers: H });
+  assert.equal(r.statusCode, 404);
+  assert.match(r.json().error, /not found/);
+});
+
+test("이름에 %2e%2e 가 있으면 400", async () => {
+  const f = fake();
+  const app = build(f);
+  for (const url of ["/internal/sessions/p1/%2e%2e", "/internal/sessions/a%2fb/s1"]) {
+    const r = await app.inject({ method: "GET", url, headers: H });
+    assert.equal(r.statusCode, 400, url);
+  }
+  
+  // the router may also collapse /p1/%2e%2e/messages to another path; either way nothing reaches the manager
+  assert.ok((await post(app, "/internal/sessions/p1/%2e%2e/messages", { message: "x" })).statusCode >= 400);
+  assert.equal(f.calls.length, 0);
+});
+
+test("1MB 넘는 본문은 413", async () => {
+  const f = fake();
+  const r = await post(build(f), "/internal/sessions/p1/s1/messages", { message: "x".repeat(1_200_000) });
+  assert.equal(r.statusCode, 413);
+  assert.equal(f.calls.length, 0);
+});
+
+test("알 수 없는 예외는 500이고 메시지를 숨김", async () => {
+  const f = fake(async () => { throw new Error("db password is hunter2"); });
+  const app = build(f);
+  const r = await post(app, "/internal/sessions/p1/s1/messages", { message: "hi" });
+  assert.equal(r.statusCode, 500);
+  assert.deepEqual(r.json(), { error: "internal error" });
+  f.manager.get = async () => { throw new Error("secret path /x/y"); };
+  const g = await app.inject({ method: "GET", url: "/internal/sessions/p1/s1", headers: H });
+  assert.equal(g.statusCode, 500);
+  assert.deepEqual(g.json(), { error: "internal error" });
+});
+
+test("메시지 경로는 summaryFile을 넘기지 않고, 추가 속성은 400", async () => {
+  const f = fake();
+  const app = build(f);
+  assert.equal((await post(app, "/internal/sessions/p1/s1/messages", { message: "hi", timeoutSec: 9 })).statusCode, 200);
+  const opts = f.calls.find((x) => x.m === "send")!.args[3];
+  assert.equal(opts.timeoutSec, 9);
+  assert.ok(!("summaryFile" in opts));
+  const before = f.calls.length;
+  for (const body of [{ message: "hi", summaryFile: "/etc/passwd" }, { message: "" }, {}, { message: "hi", timeoutSec: 0 }, { message: "hi", timeoutSec: 3601 }, { message: "hi", timeoutSec: 1.5 }]) {
+    assert.equal((await post(app, "/internal/sessions/p1/s1/messages", body)).statusCode, 400, JSON.stringify(body));
+  }
+  assert.equal(f.calls.length, before);
+});
+
+test("이벤트 시작 뒤의 오류는 status가 있는 SSE error 이벤트", async () => {
+  const f = fake(async (_p, _i, _m, o) => { o.onEvent({ type: "text", delta: "a" }); throw new ResponseFormatError("raw-answer"); });
+  const r = await post(build(f), "/internal/sessions/p1/s1/messages", { message: "hi" });
+  assert.equal(r.statusCode, 200);
+  const ev = sse(r.body);
+  assert.deepEqual(ev[0], { type: "text", delta: "a" });
+  assert.equal(ev[1].type, "error");
+  assert.equal(ev[1].status, 502);
+  assert.equal(ev[1].raw, "raw-answer");
+  const g = fake(async (_p, _i, _m, o) => { o.onEvent({ type: "text", delta: "a" }); throw new Error("boom internals"); });
+  const e = sse((await post(build(g), "/internal/sessions/p1/s1/messages", { message: "hi" })).body)[1];
+  assert.equal(e.status, 500);
+  assert.ok(!JSON.stringify(e).includes("boom"));
+});
+
+test("create/copy에 x-caller-subject가 없으면 400", async () => {
+  const f = fake();
+  const app = build(f);
+  const h = { "x-internal-token": TOKEN };
+  assert.equal((await post(app, "/internal/sessions/p1", { kind: "plain" }, h)).statusCode, 400);
+  assert.equal((await post(app, "/internal/sessions/p1/s1/copy", {}, h)).statusCode, 400);
+  assert.equal(f.calls.length, 0);
+});
+
+test("통합: 실제 SessionManager와 fake-pi로 세션 생성 후 메시지", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "http-test-"));
+  const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
+  const prof = p.profileDir("p1");
+  mkdirSync(path.join(prof, "agent", "skills"), { recursive: true });
+  writeFileSync(path.join(prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: 600 }));
+  const manager = new SessionManager({
+    nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
+    localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
+    cliPathFor: () => path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs"), leaseTtlMs: 3000, renewMs: 300,
+  });
+  const app = buildAgentServer(manager, TOKEN, { maxActive: 5 });
+  try {
+    await manager.start();
+    const c = await post(app, "/internal/sessions/p1", { kind: "plain" });
+    assert.equal(c.statusCode, 200);
+    const id = c.json().id;
+    const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "hello" });
+    assert.equal(r.statusCode, 200);
+    const ev = sse(r.body);
+    assert.deepEqual(ev.at(-1), { type: "done", text: "echo: hello" });
+    assert.ok(ev.some((e) => e.type === "text"));
+  } finally {
+    await app.close();
+    await manager.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

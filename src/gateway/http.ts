@@ -97,6 +97,7 @@ const cookieHeader = (value: string, maxAgeSec: number, secure: boolean) =>
 export async function establishLogin(cfg: GatewayConfig, reply: FastifyReply, subject: string, seed?: UserPatch): Promise<void> {
   const l = cfg.login!;
   await cfg.users.recordLogin(subject, seed);
+  if (!(await cfg.users.resolve(subject))) throw fail(403, "account disabled"); // no cookie for a disabled account
   reply.header("set-cookie", cookieHeader(signSession(l.secret, subject, Date.now(), l.ttlMs), Math.floor(l.ttlMs / 1000), l.secure));
 }
 
@@ -237,7 +238,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
           try {
             const { subject, ...seed } = caller;
             await establishLogin(cfg, reply, subject, seed);
-          } catch { return reply.code(503).send({ error: "user store unavailable" }); }
+          } catch (e: any) { return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
           return reply.code(204).send();
         });
       }

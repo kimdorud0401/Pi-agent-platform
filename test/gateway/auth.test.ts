@@ -89,6 +89,15 @@ test("disabled·삭제된 사용자, 변조·만료 쿠키 401", async () => {
   assert.equal((await e.call("GET", "/v1/profiles", { cookie: expired })).status, 401);
 });
 
+test("disabled 사용자의 키 로그인은 403, 쿠키 없음", async () => {
+  const e = await mk();
+  const { key } = await login(e);
+  await e.users.put("alice", { disabled: true });
+  const r = await e.call("POST", "/auth/key-login", O, { key });
+  assert.equal(r.status, 403);
+  assert.equal(r.headers["set-cookie"], undefined);
+});
+
 test("Bearer가 있으면 쿠키 무시", async () => {
   const e = await mk();
   const { cookie } = await login(e);
@@ -98,14 +107,15 @@ test("Bearer가 있으면 쿠키 무시", async () => {
 test("쿠키 POST의 Origin이 다르거나 없으면 403", async () => {
   const e = await mk();
   const { cookie, key } = await login(e);
-  const reqs: [string, string, unknown][] = [["POST", "/v1/sessions", { profile: "p1" }], ["POST", "/v1/sessions/p1/abc/messages", { message: "x" }], ["DELETE", "/v1/sessions/p1/abc", undefined]];
-  for (const [m, u, b] of reqs) {
+  // no agent servers: create -> 503, unknown session -> 404
+  const reqs: [string, string, unknown, number][] = [["POST", "/v1/sessions", { profile: "p1" }, 503], ["POST", "/v1/sessions/p1/abc/messages", { message: "x" }, 404], ["DELETE", "/v1/sessions/p1/abc", undefined, 404]];
+  for (const [m, u, b, want] of reqs) {
     assert.equal((await e.call(m, u, { cookie }, b)).status, 403, `${m} ${u} no origin`);
     assert.equal((await e.call(m, u, { cookie, origin: "https://evil.example" }, b)).status, 403, `${m} ${u} bad origin`);
     const ok = await e.call(m, u, { cookie, ...O }, b);
-    assert.ok(![401, 403].includes(ok.status), `${m} ${u} same origin -> ${ok.status}`);
+    assert.equal(ok.status, want, `${m} ${u} same origin`);
     const bearer = await e.call(m, u, { authorization: `Bearer ${key}` }, b);
-    assert.ok(![401, 403].includes(bearer.status), `${m} ${u} bearer -> ${bearer.status}`);
+    assert.equal(bearer.status, want, `${m} ${u} bearer`);
   }
 });
 

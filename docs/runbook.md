@@ -259,3 +259,30 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 **SAML**: 아직 연결되어 있지 않다. 지금은 사용자가 화면에서 API 키로 로그인한다(`KEY_LOGIN=true`). SAML을 붙인 뒤에는 `KEY_LOGIN=false`로 바꾼다.
 
 **로컬 개발**: `node tools/bench/local-stack.mjs`가 가짜 에이전트 서버와 화면이 있는 관문을 띄운다. 출력되는 키가 관리자 키다. Vite 개발 서버(`npm --prefix web run dev`)를 쓰면 `PUBLIC_URL`을 Vite 주소로 맞춘다. 로컬 http에서만 `COOKIE_SECURE=false`를 쓴다.
+
+## 12. MCP 접점 (3단계)
+
+- **주소**: `<관문>/mcp` (streamable HTTP, POST만 받는다. GET·DELETE는 405). 추가 환경변수는 없고, 항상 켜져 있다.
+- **인증**: `Authorization: Bearer <인증키>`만 받는다(쿠키 로그인 불가). 권한은 REST Bearer와 같고, 정지된 사번은 401이다.
+- **클라이언트 설정 예시**(JSON):
+  ```json
+  { "url": "https://<관문>/mcp", "headers": { "Authorization": "Bearer ak_…" } }
+  ```
+- **도구 7개**. 세션 삭제와 관리자 기능은 MCP에 없으므로 REST나 화면을 쓴다.
+
+| 도구 | 입력 | 결과 |
+|---|---|---|
+| `list_profiles` | 없음 | 쓸 수 있는 프로파일 목록 `profiles` |
+| `list_sessions` | `profile`, 선택 `lot` | 본인 세션과 기준 세션 목록 `sessions` |
+| `create_session` | `profile`, 선택 `lot`, `base`, `name` | 만든 세션 정보 |
+| `copy_session` | `profile`, `id`, 선택 `name` | 복사된 본인 세션 정보 |
+| `send_message` | `profile`, `id`, `message`, 선택 `timeoutSec`(1~3600) | 답변 `text`(끝날 때까지 기다린다) |
+| `get_history` | `profile`, `id` | 메시지 기록 `messages` |
+| `abort` | `profile`, `id` | 진행 중인 실행을 멈춘다. `{ ok: true }` |
+
+- **오류**: 도구 오류(`isError`)로 오고, 글이 `error <상태>: <이유>`로 시작한다. 503·504는 잠시 후 다시 시도한다. `send_message`에서 502·504가 나오면 실행이 끝났을 수 있으니 `get_history`로 확인한 뒤에 다시 보낸다.
+- **긴 응답**: `send_message`는 답변이 끝날 때까지 기다린다. 공식 SDK 클라이언트의 요청 시간 제한 기본값은 60초이므로, 클라이언트는 `timeoutSec`보다 길게 잡아야 한다. 진행 알림을 켜고 `resetTimeoutOnProgress`를 쓰거나 `timeout`을 늘린다. 진행 알림은 클라이언트가 `progressToken`을 보낼 때만 오며, 250 ms마다 묶어서 한 번에 최대 2,000자씩 보낸다.
+- **연결이 끊겨도 작업은 계속된다.** 다시 보내기 전에 `get_history`로 확인한다. 클라이언트 쪽 취소는 서버 작업을 멈추지 않는다. 멈추려면 `abort` 도구를 쓴다.
+- **여러 대**: MCP 세션이 없으므로 로드밸런서에 고정(sticky) 설정이 필요 없다. 어느 관문이든 어떤 요청이든 처리한다. 앞단 프록시는 `/mcp` 응답(SSE)을 버퍼링하지 않아야 하고, 유휴 시간 제한을 15초(keep-alive 간격)보다 길게 둔다.
+- **감사 로그**: 도구 호출마다 한 줄이 남는다. `route: "mcp"`, `tool`, 그리고 `profile`·`id`·`lot`(있을 때)이다. 메시지 본문과 인증키는 남지 않는다.
+- **설치**: 사내 npm 미러에 `@modelcontextprotocol/sdk@1.32.2`와 그 하위 의존성(express, hono, zod 등 약 90개)이 있어야 `npm ci`가 된다.

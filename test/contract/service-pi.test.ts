@@ -2,6 +2,8 @@
 // Pid tracking: the agent servers get a thin adapter that records every pid the real Pi adapter starts.
 import assert from "node:assert/strict";
 import http from "node:http";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import net from "node:net";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -116,6 +118,21 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
     assert.equal((await call("DELETE", `/v1/sessions/p/${cid}`, alice)).status, 204);
     const list = await call("GET", "/v1/sessions?profile=p", alice);
     assert.ok(!list.json.some((x: any) => x.id === cid), list.text);
+
+    // 5b. MCP: create -> message -> history, same stack and same real Pi
+    const client = new Client({ name: "contract", version: "0.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${gwPort}/mcp`), { requestInit: { headers: { authorization: `Bearer ${alice}` } } }));
+    const created: any = await client.callTool({ name: "create_session", arguments: { profile: "p" } });
+    assert.notEqual(created.isError, true, JSON.stringify(created));
+    assert.equal(created.structuredContent.owner, "alice");
+    const mid = created.structuredContent.id as string;
+    const sent: any = await client.callTool({ name: "send_message", arguments: { profile: "p", id: mid, message: "mcp one" } });
+    assert.notEqual(sent.isError, true, JSON.stringify(sent));
+    assert.match(sent.structuredContent.text, /from the fake model/);
+    const hist: any = await client.callTool({ name: "get_history", arguments: { profile: "p", id: mid } });
+    const histText = JSON.stringify(hist.structuredContent.messages);
+    assert.ok(histText.includes("mcp one") && histText.includes("from the fake model"), histText);
+    await client.close();
 
     // 6. stop everything; no Pi process started by this test survives
     assert.ok(pids.size > 0, "tracked at least one Pi pid");

@@ -63,7 +63,12 @@ export function containerArgs(spec: StartSpec, cfg: ContainerConfig, env: Record
 const runtimeCall = (cfg: ContainerConfig, args: string[], timeoutMs?: number) =>
   new Promise<{ code: number | null; stdout: string; stderr: string; error?: Error }>((resolve) => {
     let stdout = "", stderr = "", done = false;
-    const child = spawn(cfg.runtime[0], [...cfg.runtime.slice(1), ...args], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(cfg.runtime[0], [...cfg.runtime.slice(1), ...args], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) { // e.g. EINVAL for a .cmd on Windows: thrown synchronously
+      return resolve({ code: null, error: error as Error, stdout, stderr });
+    }
     const finish = (r: { code: number | null; error?: Error }) => {
       if (done) return;
       done = true;
@@ -85,7 +90,7 @@ export async function removeContainer(cfg: ContainerConfig, name: string, timeou
 }
 
 export async function cleanupContainers(cfg: ContainerConfig): Promise<number> {
-  const ps = await runtimeCall(cfg, ["ps", "-aq", "--filter", `label=agent-server=${cfg.serverTag}`]);
+  const ps = await runtimeCall(cfg, ["ps", "-aq", "--filter", `label=agent-server=${cfg.serverTag}`], 20_000);
   if (ps.error || ps.code !== 0)
     throw new Error(`container runtime check failed: ${ps.error?.message ?? (ps.stderr.trim() || `exit code ${ps.code}`)}`);
   const names = ps.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);

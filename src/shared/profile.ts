@@ -66,14 +66,13 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   if (isolation !== "account" && isolation !== "container") {
     return fail(`profile "${name}": isolation must be "account" or "container"`);
   }
-  if (isolation === "container") return fail('isolation "container" is not supported yet');
 
   // Pi splits --tools on commas and trims: anything that is not a plain tool name could smuggle in another tool.
   const bad = tools.find((t) => !TOOL_NAME_RE.test(t));
   if (bad !== undefined) return fail(`profile "${name}": tool name ${JSON.stringify(bad)} is invalid (lowercase letters, digits, _ and - only)`);
   const allowShell = raw.allowShellWithoutContainer ?? false;
   // Allow-list: every tool beyond the read-only defaults can change or run things.
-  if (tools.some((t) => !DEFAULT_TOOLS.includes(t)) && allowShell !== true) {
+  if (isolation === "account" && tools.some((t) => !DEFAULT_TOOLS.includes(t)) && allowShell !== true) {
     return fail(`profile "${name}": tools other than read, grep, find and ls need allowShellWithoutContainer: true`);
   }
   if (raw.attachLotSummary !== undefined && typeof raw.attachLotSummary !== "boolean") {
@@ -94,7 +93,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     runtimeVersion: raw.runtimeVersion,
     model: raw.model,
     tools: tools as string[],
-    isolation: "account",
+    isolation,
     allowShellWithoutContainer: allowShell === true,
     attachLotSummary: raw.attachLotSummary ?? true,
     idleTimeoutSec,

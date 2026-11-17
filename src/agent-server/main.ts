@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { parseContainerEnv } from "./container.ts";
 import { buildAgentServer } from "./http.ts";
 import { piAdapter } from "./pi-adapter.ts";
 import { SessionManager } from "./session-manager.ts";
@@ -18,14 +19,17 @@ const intEnv = (name: string, def: number, max = Number.MAX_SAFE_INTEGER): numbe
 };
 const maxActive = intEnv("MAX_ACTIVE", 50);
 const port = intEnv("PORT", 8081, 65535);
+let container;
+try { container = parseContainerEnv(env, env.ADVERTISE_ADDR!); } catch (e) { fail((e as Error).message); }
 const manager = new SessionManager({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
   localRunDir: env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), "agent-run"), adapters: { pi: piAdapter },
-  log: (m) => app.log.warn(m),
+  container, log: (m) => app.log.warn(m),
 });
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });
 await manager.start();
 await app.listen({ port, host: "0.0.0.0" });
+if (container && "missing" in container) app.log.info(`container profiles disabled: missing ${container.missing.join(", ")}`);
 
 let closing = false;
 const shutdown = async () => {

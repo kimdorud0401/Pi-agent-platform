@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
@@ -9,12 +9,15 @@ import { loadProfile } from "../shared/profile.ts";
 import type { Profile } from "../shared/profile.ts";
 import type { SessionKind, SessionMeta } from "../shared/types.ts";
 import type { AgentAdapter, StartSpec } from "./adapter.ts";
+import { cleanupContainers } from "./container.ts";
+import type { ContainerSetup, Mount } from "./container.ts";
 import { SessionRunner } from "./session-runner.ts";
 import type { SendOptions, SendResult } from "./session-runner.ts";
 
 export type ManagerConfig = {
   nfsRoot: string; logRoot: string; serverId: string; addr: string; maxActive: number; localRunDir: string;
   adapters: Record<string, AgentAdapter>; cliPathFor?: (profile: Profile) => string; leaseTtlMs?: number; renewMs?: number;
+  container?: ContainerSetup; // from the environment; absent or incomplete: container profiles answer 422
   log?: (warning: string) => void; // operator-facing warnings
   _renew?: typeof renewLease; // test seam: replaces renewLease
 };
@@ -99,6 +102,8 @@ export class SessionManager {
     // A wrong LOCAL_RUN_DIR (`/`, a home folder) must never be emptied: only a folder we marked ourselves is cleared.
     const dir = this.cfg.localRunDir;
     if (!path.isAbsolute(dir)) throw new Error("LOCAL_RUN_DIR must be an absolute path");
+    // Containers left by a crashed run of this server go first; a runtime that cannot run fails the start.
+    if (this.cfg.container && !("missing" in this.cfg.container)) await cleanupContainers(this.cfg.container);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const names = await readdir(dir);
     if (names.length && !names.includes(RUN_DIR_MARKER)) throw new Error(`LOCAL_RUN_DIR ${dir} is not empty and has no ${RUN_DIR_MARKER} marker; refusing to clear it`);
@@ -243,7 +248,7 @@ export class SessionManager {
   private async makeSpec(profileName: string, id: string): Promise<StartSpec> {
     const [profile, meta] = await Promise.all([loadProfile(this.p, profileName), readJson<SessionMeta>(this.metaFile(profileName, id))]);
     if (!meta) throw new NotFoundError(`session "${id}" not found`);
-    if (profile.allowShellWithoutContainer) this.cfg.log?.(`session ${profileName}/${id} started with shell tools and no container`);
+    if (profile.isolation === "account" && profile.allowShellWithoutContainer) this.cfg.log?.(`session ${profileName}/${id} started with shell tools and no container`);
     return this.specFor(profile, meta);
   }
 
@@ -251,21 +256,46 @@ export class SessionManager {
     const sessionDir = this.p.sessionDir(profile.name, meta.id);
     const runDir = path.join(this.cfg.localRunDir, profile.name, meta.id);
     const agentDir = path.join(runDir, "agent");
+    const container = profile.isolation === "container";
+    const setup = this.cfg.container;
+    if (container) {
+      if (!setup || "missing" in setup) {
+        this.cfg.log?.(`container profile ${profile.name}: missing ${(setup ? setup.missing : ["CONTAINER_RUNTIME", "CONTAINER_IMAGE", "CONTAINER_NETWORK"]).join(", ")}`);
+        throw Object.assign(new Error("container runtime not configured"), { statusCode: 422 });
+      }
+      if (meta.filesDir !== "pi") throw Object.assign(new Error("session predates container isolation; copy it first"), { statusCode: 422 });
+    }
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     await cp(profile.agentDir, agentDir, { recursive: true, force: true });
-    let cwd = sessionDir;
-    const allowedRoots = [sessionDir, path.join(agentDir, "skills")];
+    const piDir = piFilesDir(sessionDir, meta);
+    const base = container ? piDir : sessionDir;
+    let cwd = base;
+    const allowedRoots = [base, path.join(agentDir, "skills")];
+    let lotLogs: string | undefined;
     if (meta.lot) {
       cwd = this.p.lotOut(meta.lot);
       await mkdir(cwd, { recursive: true });
-      allowedRoots.push(this.p.lotLogs(meta.lot));
+      lotLogs = this.p.lotLogs(meta.lot);
+      allowedRoots.push(lotLogs);
     }
     allowedRoots.unshift(cwd);
     const cliPath = this.cfg.cliPathFor?.(profile) ??
       path.join(this.p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
-    const piDir = piFilesDir(sessionDir, meta);
-    return { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, guardPath: GUARD_PATH };
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, guardPath: GUARD_PATH };
+    if (container && setup && !("missing" in setup)) {
+      const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
+      const mounts: Mount[] = [
+        { path: i >= 0 ? cliPath.slice(0, i) : path.dirname(cliPath), readOnly: true }, { path: GUARD_PATH, readOnly: true },
+        { path: agentDir, readOnly: false }, { path: piDir, readOnly: false },
+      ];
+      if (meta.lot) {
+        mounts.push({ path: cwd, readOnly: true });
+        if (lotLogs && (await stat(lotLogs).then((s) => s.isDirectory(), () => false))) mounts.push({ path: lotLogs, readOnly: true });
+      }
+      spec.container = { config: setup, mounts };
+    }
+    return spec;
   }
 
   async create(input: { profile: string; id?: string; kind: SessionKind; owner: string; lot?: string; name?: string }): Promise<SessionMeta> {
@@ -360,6 +390,7 @@ export class SessionManager {
       if (file) {
         const spec = await this.specFor(prof, meta);
         try {
+          if (spec.container) spec.container.mounts.push({ path: srcDir, readOnly: true });
           await this.adapter.fork({ ...spec, sourceFile: path.join(srcDir, file) });
         } finally {
           await rm(path.join(this.cfg.localRunDir, profile, meta.id), { recursive: true, force: true }).catch(() => {});

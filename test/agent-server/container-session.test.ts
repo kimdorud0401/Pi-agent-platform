@@ -1,0 +1,250 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { containerName, hash8 } from "../../src/agent-server/container.ts";
+import type { ContainerSetup } from "../../src/agent-server/container.ts";
+import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
+import { readLease } from "../../src/shared/lease.ts";
+import { paths } from "../../src/shared/paths.ts";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const FAKE_PI = path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs");
+const FAKE_RUNTIME = path.resolve(import.meta.dirname, "../fixtures/fake-runtime.mjs");
+const GUARD = path.resolve(import.meta.dirname, "../../src/agent-server/path-guard.ts");
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function until(cond: () => boolean, ms = 5000) {
+  const t = Date.now();
+  while (!cond()) {
+    if (Date.now() - t > ms) throw new Error("timeout waiting for condition");
+    await sleep(25);
+  }
+}
+const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
+
+const managers: SessionManager[] = [];
+const dirs: string[] = [];
+after(async () => {
+  await Promise.all(managers.map((m) => m.stop().catch(() => {})));
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+const PROFILE = { agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", isolation: "container", tools: ["read", "bash"] };
+
+function setup(profile: object = PROFILE) {
+  const root = mkdtempSync(path.join(tmpdir(), "cs-test-"));
+  dirs.push(root);
+  const state = path.join(root, "rt-state");
+  const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs"), localRunDir = path.join(root, "local");
+  const p = paths(nfsRoot, logRoot);
+  for (const [name, body] of [["p1", profile], ["p2", { agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }]] as const) {
+    mkdirSync(path.join(p.profileDir(name), "agent", "skills"), { recursive: true });
+    writeFileSync(path.join(p.profileDir(name), "profile.json"), JSON.stringify(body));
+  }
+  const cfg = {
+    runtime: [process.execPath, FAKE_RUNTIME, state], image: "test-image", network: "agent-net", user: "1000:1000", memory: "1g", pids: 256,
+    extraArgs: [], serverTag: hash8("s1"),
+  };
+  const logs: string[] = [];
+  const mk = (over: Partial<ManagerConfig> = {}, container: ContainerSetup | null = cfg) => {
+    const m = new SessionManager({
+      nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, localRunDir, adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI,
+      leaseTtlMs: 3000, renewMs: 300, log: (w) => logs.push(w), ...(container ? { container } : {}), ...over,
+    });
+    managers.push(m);
+    return m;
+  };
+  const calls = (): string[][] =>
+    existsSync(path.join(state, "calls.jsonl")) ? readFileSync(path.join(state, "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+  const runs = () => calls().filter((c) => c[0] === "run");
+  return { p, mk, cfg, state, logs, calls, runs, nfsRoot, localRunDir };
+}
+const mount = (c: string[], p: string) => c.flatMap((a, i) => (c[i - 1] === "-v" && (a === `${p}:${p}` || a === `${p}:${p}:ro`) ? [a] : []))[0];
+const mkSession = (m: SessionManager, profile = "p1", lot?: string) => m.create({ profile, kind: "plain", owner: "u1", ...(lot ? { lot } : {}) });
+const jsonls = (d: string) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith(".jsonl")) : []);
+const pidOfState = (state: string, name: string) => JSON.parse(readFileSync(path.join(state, `${name}.json`), "utf8")).pid as number;
+
+test("기동과 메시지", async () => {
+  const { mk, p, cfg, runs, calls } = setup();
+  const m = mk();
+  await m.start();
+  const s = await mkSession(m);
+  const r = await m.send("p1", s.id, "hi");
+  assert.equal(r.text, "echo: hi");
+  assert.equal(runs().length, 1);
+  const c = runs()[0];
+  const dir = p.sessionDir("p1", s.id), files = path.join(dir, "pi");
+  const val = (f: string) => c[c.indexOf(f) + 1];
+  assert.equal(val("--network"), "agent-net");
+  assert.equal(val("--name"), containerName(cfg, "p1", s.id));
+  assert.equal(val("-w"), files);
+  assert.equal(mount(c, files), `${files}:${files}`);
+  assert.equal(mount(c, GUARD), `${GUARD}:${GUARD}:ro`);
+  const rt = path.dirname(FAKE_PI);
+  assert.equal(mount(c, rt), `${rt}:${rt}:ro`);
+  const vs = c.flatMap((a, i) => (c[i - 1] === "-v" ? [a] : []));
+  assert.ok(!vs.some((v) => v.startsWith(`${dir}:`) || v.includes(`${path.sep}auth`) || v.includes(`${path.sep}servers`)), vs.join("\n"));
+  assert.ok(!c.some((a) => a.startsWith("PATH=")));
+  assert.equal(jsonls(files).length, 1);
+  const i = calls().findIndex((x) => x[0] === "run");
+  assert.deepEqual(calls()[i - 1], ["rm", "-f", containerName(cfg, "p1", s.id)]);
+});
+
+test("서버 환경변수가 명령에 없음", async () => {
+  process.env.SECRET_Y = "leak-y";
+  try {
+    const { mk, calls } = setup();
+    const m = mk();
+    await m.start();
+    const s = await mkSession(m);
+    await m.send("p1", s.id, "hi");
+    assert.ok(!JSON.stringify(calls()).includes("leak-y"));
+  } finally {
+    delete process.env.SECRET_Y;
+  }
+});
+
+test("복사", async () => {
+  const { mk, p, runs } = setup();
+  const m = mk();
+  await m.start();
+  const s = await mkSession(m, "p1", "L1");
+  await m.send("p1", s.id, "first");
+  const orig = path.join(p.sessionDir("p1", s.id), "pi");
+  const before = sha(path.join(orig, jsonls(orig)[0]));
+  const c = await m.copy("p1", s.id, "u2");
+  const fork = runs()[1];
+  assert.ok(fork.includes("--fork"));
+  assert.equal(mount(fork, orig), `${orig}:${orig}:ro`);
+  const h = JSON.stringify(await m.history("p1", c.id));
+  assert.ok(h.includes("first"));
+  await m.send("p1", c.id, "second");
+  assert.equal(sha(path.join(orig, jsonls(orig)[0])), before);
+});
+
+test("lot 세션은 산출물 폴더가 읽기 전용 작업 폴더, 로그 폴더는 있을 때만", async () => {
+  const { mk, p, runs } = setup();
+  const m = mk();
+  await m.start();
+  const a = await mkSession(m, "p1", "L1");
+  await m.send("p1", a.id, "x");
+  const c = runs()[0];
+  assert.equal(c[c.indexOf("-w") + 1], p.lotOut("L1"));
+  assert.equal(mount(c, p.lotOut("L1")), `${p.lotOut("L1")}:${p.lotOut("L1")}:ro`);
+  assert.equal(mount(c, p.lotLogs("L1")), undefined);
+  mkdirSync(p.lotLogs("L2"), { recursive: true });
+  const b = await mkSession(m, "p1", "L2");
+  await m.send("p1", b.id, "x");
+  assert.equal(mount(runs()[1], p.lotLogs("L2")), `${p.lotLogs("L2")}:${p.lotLogs("L2")}:ro`);
+});
+
+test("중단", async () => {
+  const { mk } = setup();
+  const m = mk();
+  await m.start();
+  const s = await mkSession(m);
+  const settled = m.send("p1", s.id, "__hang__").then(() => null, (e) => e);
+  await sleep(800);
+  await m.abort("p1", s.id);
+  const e = await settled;
+  assert.equal(e?.statusCode, 502);
+  assert.equal((await m.send("p1", s.id, "next")).text, "echo: next");
+});
+
+test("임대를 잃으면 rm -f로 내림", async () => {
+  const { mk, p, cfg, state, calls } = setup();
+  const m = mk();
+  await m.start();
+  const s = await mkSession(m);
+  await m.send("p1", s.id, "x");
+  const name = containerName(cfg, "p1", s.id);
+  const pid = pidOfState(state, name);
+  const dir = p.sessionDir("p1", s.id);
+  const top = Math.max(...readdirSync(dir).map((f) => Number(/^lease\.json\.(\d+)$/.exec(f)?.[1] ?? 0)));
+  writeFileSync(path.join(dir, `lease.json.${top}`), JSON.stringify({ owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
+  await until(() => m.activeCount === 0);
+  await until(() => !alive(pid));
+  const all = calls();
+  const ri = all.findIndex((x) => x[0] === "run");
+  assert.ok(all.slice(ri + 1).some((x) => x[0] === "rm" && x[2] === name));
+});
+
+test("기동 시 남은 컨테이너 정리", async () => {
+  const { mk, cfg, state, calls } = setup();
+  const run = (name: string, tag: string) =>
+    spawn(process.execPath, [FAKE_RUNTIME, state, "run", "--name", name, "--label", `agent-server=${tag}`, "test-image", "node", "-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+  const procs = [run("a", cfg.serverTag), run("b", "other")];
+  try {
+    await until(() => existsSync(path.join(state, "a.json")) && existsSync(path.join(state, "b.json")));
+    await sleep(100);
+    const [pa, pb] = [pidOfState(state, "a"), pidOfState(state, "b")];
+    await mk().start();
+    await until(() => !alive(pa));
+    assert.ok(alive(pb));
+    assert.ok(calls().some((x) => x[0] === "ps"));
+    try { process.kill(pb); } catch {}
+  } finally {
+    for (const q of procs) q.kill();
+  }
+});
+
+test("런타임이 실행되지 않으면 start()가 실패", async () => {
+  const { mk, cfg } = setup();
+  await assert.rejects(mk({}, { ...cfg, runtime: ["no-such-runtime-xyz"] }).start(), /container runtime check failed/);
+});
+
+test("설정이 없으면 422", async () => {
+  for (const container of [null, { missing: ["CONTAINER_IMAGE"] }] as (ContainerSetup | null)[]) {
+    const { mk, p, logs, runs } = setup();
+    const m = mk({}, container);
+    await m.start();
+    const s = await mkSession(m);
+    await assert.rejects(m.send("p1", s.id, "x"), (e: any) => e.statusCode === 422 && e.message === "container runtime not configured");
+    assert.ok(logs.some((l) => l.includes(container ? "CONTAINER_IMAGE" : "CONTAINER_RUNTIME, CONTAINER_IMAGE, CONTAINER_NETWORK")), logs.join("|"));
+    assert.equal(runs().length, 0);
+    assert.equal(await readLease(path.join(p.sessionDir("p1", s.id), "lease.json")), null);
+    const files = path.join(p.sessionDir("p1", s.id), "pi");
+    writeFileSync(path.join(files, "1_x.jsonl"), '{"role":"user","content":"old"}\n');
+    await assert.rejects(m.copy("p1", s.id, "u2"), (e: any) => e.statusCode === 422 && e.message === "container runtime not configured");
+  }
+});
+
+test("옛 구조 세션은 422, 복사본은 동작", async () => {
+  const { mk, p } = setup();
+  const m = mk();
+  await m.start();
+  const dir = p.sessionDir("p1", "old1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id: "old1", profile: "p1", kind: "plain", owner: "u1", createdAt: "2026-01-01T00:00:00Z", lastUsedAt: "2026-01-01T00:00:00Z" }));
+  writeFileSync(path.join(dir, "1_old1.jsonl"), '{"role":"user","content":"old"}\n');
+  const msg = "session predates container isolation; copy it first";
+  await assert.rejects(m.send("p1", "old1", "x"), (e: any) => e.statusCode === 422 && e.message === msg);
+  await assert.rejects(m.history("p1", "old1"), (e: any) => e.statusCode === 422 && e.message === msg);
+  const c = await m.copy("p1", "old1", "u2");
+  assert.ok(JSON.stringify(await m.history("p1", c.id)).includes("old"));
+  assert.equal((await m.send("p1", c.id, "more")).text, "echo: more");
+});
+
+test("account 프로파일은 런타임을 부르지 않음", async () => {
+  const { mk, p, runs } = setup();
+  const m = mk();
+  await m.start();
+  const s = await mkSession(m, "p2");
+  assert.equal((await m.send("p2", s.id, "hi")).text, "echo: hi");
+  assert.equal(runs().length, 0);
+  assert.equal(jsonls(path.join(p.sessionDir("p2", s.id), "pi")).length, 1);
+});
+
+test("container 프로파일은 allowShell 경고를 내지 않음", async () => {
+  const { mk, logs } = setup({ ...PROFILE, allowShellWithoutContainer: true });
+  const m = mk();
+  await m.start();
+  const s = await mkSession(m);
+  await m.send("p1", s.id, "hi");
+  assert.equal(logs.length, 0);
+});

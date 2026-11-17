@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { AgentAdapter, AgentHandle, StartSpec } from "./adapter.ts";
+import { containerArgs, containerName, removeContainer } from "./container.ts";
 import { JsonlProcess } from "./jsonl-process.ts";
 import type { AgentEvent } from "../shared/types.ts";
 
@@ -25,8 +26,16 @@ export function piEnv(spec: StartSpec): Record<string, string> {
 const ABORT_WAIT_MS = 10_000;
 const safe = (fn: () => void) => { try { fn(); } catch {} };
 
-const spawnPi = (spec: StartSpec, extra?: string[]) =>
-  new JsonlProcess(process.execPath, [spec.cliPath, ...piArgs(spec, extra)], { cwd: spec.cwd, env: piEnv(spec) });
+async function spawnPi(spec: StartSpec, extra?: string[]) {
+  const c = spec.container;
+  if (!c) return new JsonlProcess(process.execPath, [spec.cliPath, ...piArgs(spec, extra)], { cwd: spec.cwd, env: piEnv(spec) });
+  const config = c.config;
+  const name = containerName(config, spec.profile.name, spec.sessionId);
+  await removeContainer(config, name); // a leftover of the same name would make `run` fail
+  const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === "string"));
+  return new JsonlProcess(config.runtime[0], [...config.runtime.slice(1), ...containerArgs(spec, config, piEnv(spec), ["node", spec.cliPath, ...piArgs(spec, extra)])],
+    { cwd: process.cwd(), env, afterKill: () => removeContainer(config, name) });
+}
 
 async function getState(proc: JsonlProcess) {
   try {
@@ -143,12 +152,12 @@ class PiHandle implements AgentHandle {
 
 export const piAdapter: AgentAdapter = {
   async start(spec) {
-    const proc = spawnPi(spec);
+    const proc = await spawnPi(spec);
     await getState(proc); // a bad model or broken install fails here, not on the first message
     return new PiHandle(proc) as AgentHandle;
   },
   async fork(spec) {
-    const proc = spawnPi(spec, ["--fork", spec.sourceFile]);
+    const proc = await spawnPi(spec, ["--fork", spec.sourceFile]);
     await getState(proc);
     await proc.stop();
   },

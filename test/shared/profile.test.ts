@@ -71,13 +71,17 @@ test("allowShellWithoutContainer면 허용", async () => {
   assert.equal(p.allowShellWithoutContainer, true);
 });
 
-test("isolation container는 1단계에서 422 '아직 지원하지 않음'", async () => {
+test("isolation container는 allowShellWithoutContainer 없이 셸 도구 허용", async () => {
   await put("p4", { ...ok, isolation: "container", tools: ["bash"] });
-  await assert.rejects(loadProfile(P, "p4"), (e: any) =>
-    e instanceof ProfileError && e.statusCode === 422 && e.message === 'isolation "container" is not supported yet');
+  const p = await loadProfile(P, "p4");
+  assert.equal(p.isolation, "container");
+  assert.deepEqual(p.tools, ["bash"]);
   await put("p4b", { ...ok, isolation: "container", tools: ["read"], allowShellWithoutContainer: true });
-  await assert.rejects(loadProfile(P, "p4b"), (e: any) =>
-    e.statusCode === 422 && e.message === 'isolation "container" is not supported yet');
+  await loadProfile(P, "p4b");
+  await put("p4c", { ...ok, isolation: "container", tools: ["Bad Tool"] });
+  await assert.rejects(loadProfile(P, "p4c"), (e: any) => e instanceof ProfileError && e.statusCode === 422);
+  await put("p4d", ok);
+  assert.equal((await loadProfile(P, "p4d")).isolation, "account");
 });
 
 test("isolation 값이 잘못되면 422", async () => assert422("p-iso", { ...ok, isolation: "vm" }, "isolation"));

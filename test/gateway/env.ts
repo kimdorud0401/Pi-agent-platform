@@ -86,13 +86,23 @@ export const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWi
 
 export const OWNER_SECRET = "10.9.8.7:4321";
 // A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
-export async function fakeAgent(mode: "reset" | "409" | "cut" | "sse-owner" | "bad-sse" | "sse-tools", ownerAddr?: string) {
-  const hits = { n: 0 };
+export async function fakeAgent(mode: "reset" | "409" | "cut" | "sse-owner" | "bad-sse" | "sse-tools" | "sse-many" | "sse-slow", ownerAddr?: string) {
+  const hits = { n: 0, done: 0 };
   const srv = http.createServer((req, res) => {
     hits.n++;
     req.resume();
     req.on("end", () => {
       if (mode === "reset") return req.socket.destroy();
+      if (mode === "sse-many") { // 400 one-char deltas in one burst
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        for (let i = 0; i < 400; i++) res.write(`data: ${JSON.stringify({ type: "text", delta: "x" })}\n\n`);
+        return void res.end(`data: ${JSON.stringify({ type: "done", text: "x".repeat(400) })}\n\n`);
+      }
+      if (mode === "sse-slow") { // still running 1 s after the first delta
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify({ type: "text", delta: "a" })}\n\n`);
+        return void setTimeout(() => { res.end(`data: ${JSON.stringify({ type: "text", delta: "b" })}\n\ndata: ${JSON.stringify({ type: "done", text: "ab" })}\n\n`); hits.done++; }, 1000);
+      }
       if (mode === "sse-tools") {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const evs = [{ type: "text", delta: "a" }, { type: "tool_start", name: "grep" }, { type: "tool_end", name: "grep", ok: true }, { type: "done", text: "a" }];

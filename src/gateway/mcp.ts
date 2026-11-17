@@ -100,13 +100,15 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             try {
               if (!validate(a)) throw fail(400, `invalid arguments: ${ajv.errorsText(validate.errors)}`);
               const token = request.params._meta?.progressToken;
-              let progress = 0;
-              const notify = (message: string) => void extra.sendNotification({ method: "notifications/progress", params: { progressToken: token!, progress: ++progress, message } }).catch(() => {});
+              let progress = 0, buf = "", last = 0, closed = false;
+              const notify = (message: string) => { if (!closed && !extra.signal.aborted) extra.sendNotification({ method: "notifications/progress", params: { progressToken: token!, progress: ++progress, message } }).catch(() => {}); };
+              // shortcut: no timer, so text buffered in a quiet spell waits for the next event or the end; a message over 2000 chars keeps only its tail (earlier text is dropped from progress, never from the result).
+              const flush = () => { if (buf) notify(buf.slice(-2000)); buf = ""; last = Date.now(); };
               const onEvent = token === undefined ? undefined : (e: { type: string; [k: string]: unknown }) => {
-                if (e.type === "text") notify(String(e.delta));
-                else if (e.type === "tool_start") notify("tool: " + String(e.name));
+                if (e.type === "text" && typeof e.delta === "string") { buf = (buf + e.delta).slice(-2000); if (Date.now() - last >= 250) flush(); }
+                else if (e.type === "tool_start") { flush(); notify("tool: " + String(e.name)); }
               };
-              r = await run(ops, { caller, audit: (x) => { audit = x as Record<string, string>; } }, name, a, onEvent);
+              try { r = await run(ops, { caller, audit: (x) => { audit = x as Record<string, string>; } }, name, a, onEvent); flush(); } finally { closed = true; }
             } catch (e) {
               const f = failure(e);
               if (f.reason === "internal error") app.log.error({ err: (e as any)?.message, tool: name }, "unhandled error");

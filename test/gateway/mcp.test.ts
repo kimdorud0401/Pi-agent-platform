@@ -249,20 +249,37 @@ test("도중에 끊어도 작업은 끝나고 감사 줄이 남음", async () =>
   const req = post(JSON.stringify(callMsg(1, { profile: "p1", id, message: "__hang__", timeoutSec: 2 }, 7)));
   await sleep(300);
   req.destroy();
-  assert.ok(!lines.some((l) => l.tool === "send_message"));
   let line: any;
   for (let i = 0; i < 100 && !(line = lines.find((l) => l.tool === "send_message")); i++) await sleep(50);
   assert.equal(line?.status, 504);
   const c2 = await mcpClient(e.port, e.k.alice);
   const id2 = await mkSess(c2);
   assert.deepEqual(((await c2.callTool({ name: "send_message", arguments: { profile: "p1", id: id2, message: "next" } })) as any).structuredContent, { text: "echo: next" });
+  // The upstream is still running (slow fake) when the client leaves; it must run to the end.
+  const id3 = await mkSess(c2); // never used, so not yet leased to the real agent
+  const slow = await fakeAgent("sse-slow");
+  announce(e, slow.addr);
+  lines.length = 0;
   await new Promise<void>((res, rej) => {
-    const r = post(JSON.stringify(callMsg(2, { profile: "p1", id: id2, message: "survive" }, 8)), () => { r.destroy(); res(); });
+    const r = post(JSON.stringify(callMsg(2, { profile: "p1", id: id3, message: "survive" }, 8)), () => { r.destroy(); res(); });
     setTimeout(() => rej(new Error("no data before timeout")), 10_000).unref();
   });
-  let hist = "";
-  for (let i = 0; i < 100 && !hist.includes("echo: survive"); i++) { await sleep(50); hist = (await e.call("GET", `/v1/sessions/p1/${id2}/messages`, e.k.alice)).text; }
-  assert.ok(hist.includes("echo: survive"), hist);
+  assert.equal(slow.hits.done, 0, "upstream still running at disconnect");
+  for (let i = 0; i < 100 && !lines.some((l) => l.tool === "send_message"); i++) await sleep(50);
+  assert.equal(slow.hits.done, 1);
+  assert.equal(lines.find((l) => l.tool === "send_message")?.status, 200);
+});
+
+test("진행 알림은 모아서 보내고 결과 뒤에는 없음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mkSess(await mcpClient(e.port, e.k.alice));
+  announce(e, (await fakeAgent("sse-many")).addr);
+  const r = await rpc(e.port, e.k.alice, callMsg(1, { profile: "p1", id, message: "x" }, 1));
+  const notes = r.messages.filter((m) => m.method === "notifications/progress");
+  assert.ok(notes.length >= 1 && notes.length <= 20, String(notes.length));
+  assert.equal(notes.map((m) => m.params.message).join(""), "x".repeat(400));
+  assert.deepEqual(notes.map((m) => m.params.progress), notes.map((_, i) => i + 1));
+  assert.ok(r.messages.at(-1).result, "the result is the last message");
 });
 
 test("한 요청에 도구 호출 둘이면 감사 줄 둘", async () => {

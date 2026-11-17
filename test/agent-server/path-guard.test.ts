@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import guard, { isAllowed } from "../../src/agent-server/path-guard.ts";
+
+const BLOCK = { block: true, reason: "path outside allowed roots" };
+
+// Fresh root with a sibling "outside" folder; both live under the OS temp dir.
+const makeFixture = () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "path-guard-"));
+  const root = path.join(base, "root");
+  const outside = path.join(base, "outside");
+  fs.mkdirSync(root);
+  fs.mkdirSync(outside);
+  return { base, root, outside };
+};
+
+// Registers the extension on a fake pi object and returns the tool_call handler.
+const loadHandler = () => {
+  let handler: ((event: any, ctx: unknown) => Promise<any>) | undefined;
+  guard({
+    on: (name: string, fn: any) => {
+      if (name === "tool_call") handler = fn;
+    },
+  });
+  assert.ok(handler, "tool_call handler was not registered");
+  return handler;
+};
+
+const withEnv = async (value: string | undefined, fn: () => Promise<void>) => {
+  const before = process.env.AGENT_ALLOWED_ROOTS;
+  if (value === undefined) delete process.env.AGENT_ALLOWED_ROOTS;
+  else process.env.AGENT_ALLOWED_ROOTS = value;
+  try {
+    await fn();
+  } finally {
+    if (before === undefined) delete process.env.AGENT_ALLOWED_ROOTS;
+    else process.env.AGENT_ALLOWED_ROOTS = before;
+  }
+};
+
+const withCwd = async (dir: string, fn: () => Promise<void>) => {
+  const before = process.cwd();
+  process.chdir(dir);
+  try {
+    await fn();
+  } finally {
+    process.chdir(before);
+  }
+};
+
+test("root 안은 허용", () => {
+  const { root } = makeFixture();
+  assert.equal(isAllowed(path.join(root, "a/b.log"), root, [root]), true);
+});
+
+test("상대 경로는 cwd 기준", () => {
+  const { root } = makeFixture();
+  assert.equal(isAllowed("a.log", root, [root]), true);
+});
+
+test("..로 빠져나가면 차단", () => {
+  const { root } = makeFixture();
+  assert.equal(isAllowed("../outside/x", root, [root]), false);
+});
+
+test("이름이 root로 시작하는 형제 폴더는 차단", () => {
+  const { root } = makeFixture();
+  assert.equal(isAllowed(root + "-evil/x", root, [root]), false);
+});
+
+test("root 밖을 가리키는 심볼릭 링크는 차단", (t) => {
+  const { root, outside } = makeFixture();
+  const link = path.join(root, "link");
+  try {
+    // Junctions need no privilege on Windows; dir links are used elsewhere.
+    fs.symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+  } catch {
+    t.skip("symlink를 만들 수 없는 환경");
+    return;
+  }
+  assert.equal(isAllowed(path.join(link, "x"), root, [root]), false);
+  assert.equal(isAllowed(path.join(root, "inside.log"), root, [root]), true);
+});
+
+test("root 뒤에 구분자가 붙어도 동작", () => {
+  const { root } = makeFixture();
+  assert.equal(isAllowed(path.join(root, "a.log"), root, [root + path.sep]), true);
+  assert.equal(isAllowed(root + "-evil/x", root, [root + path.sep]), false);
+});
+
+test("tool_call: path 없는 도구는 통과", async () => {
+  const { root } = makeFixture();
+  await withEnv(root, async () => {
+    const result = await loadHandler()({ toolName: "other", input: {} }, {});
+    assert.equal(result, undefined);
+  });
+});
+
+test("tool_call: 허용 안 read는 통과", async () => {
+  const { root } = makeFixture();
+  await withEnv(root, async () => {
+    const result = await loadHandler()({ toolName: "read", input: { path: path.join(root, "a.log") } }, {});
+    assert.equal(result, undefined);
+  });
+});
+
+test("tool_call: 허용 밖 read는 block", async () => {
+  const { root, outside } = makeFixture();
+  await withEnv(root, async () => {
+    const result = await loadHandler()({ toolName: "read", input: { path: path.join(outside, "x.log") } }, {});
+    assert.deepEqual(result, BLOCK);
+  });
+});
+
+test("tool_call: grep의 glob에 ..이 있으면 block", async () => {
+  const { root } = makeFixture();
+  await withEnv(root, async () => {
+    const handler = loadHandler();
+    const result = await handler({ toolName: "grep", input: { pattern: "x", path: root, glob: "../*" } }, {});
+    assert.deepEqual(result, BLOCK);
+    const absolute = await handler({ toolName: "grep", input: { pattern: "x", path: root, glob: "/etc/*" } }, {});
+    assert.deepEqual(absolute, BLOCK);
+    const ok = await handler({ toolName: "grep", input: { pattern: "x", path: root, glob: "*.log" } }, {});
+    assert.equal(ok, undefined);
+  });
+});
+
+test("tool_call: find의 pattern에 ..이 있으면 block", async () => {
+  const { root } = makeFixture();
+  await withEnv(root, async () => {
+    const result = await loadHandler()({ toolName: "find", input: { pattern: "../*", path: root } }, {});
+    assert.deepEqual(result, BLOCK);
+  });
+});
+
+test("tool_call: 환경변수가 없으면 read를 block", async () => {
+  const { root } = makeFixture();
+  await withEnv(undefined, async () => {
+    const result = await loadHandler()({ toolName: "read", input: { path: path.join(root, "a.log") } }, {});
+    assert.deepEqual(result, BLOCK);
+  });
+});
+
+test("tool_call: 환경변수가 비어 있으면 read를 block", async () => {
+  const { root } = makeFixture();
+  await withEnv("", async () => {
+    const result = await loadHandler()({ toolName: "read", input: { path: path.join(root, "a.log") } }, {});
+    assert.deepEqual(result, BLOCK);
+  });
+});
+
+test("tool_call: ls에 path가 없으면 process.cwd()로 검사", async () => {
+  const { root, outside } = makeFixture();
+  await withEnv(root, async () => {
+    const handler = loadHandler();
+    await withCwd(outside, async () => {
+      assert.deepEqual(await handler({ toolName: "ls", input: {} }, {}), BLOCK);
+    });
+    await withCwd(root, async () => {
+      assert.equal(await handler({ toolName: "ls", input: {} }, {}), undefined);
+    });
+  });
+});

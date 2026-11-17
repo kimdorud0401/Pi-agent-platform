@@ -1,0 +1,56 @@
+// Pi extension: blocks file-tool calls whose paths fall outside AGENT_ALLOWED_ROOTS.
+// Loaded by Pi itself (pi -e <this file>), so it may import only node: built-ins.
+// Known limit: the bash tool cannot be confined by this guard; Task 3's rule covers it.
+import fs from "node:fs";
+import path from "node:path";
+
+const DENY = { block: true, reason: "path outside allowed roots" } as const;
+const PATH_TOOLS = new Set(["read", "grep", "find", "ls"]);
+
+const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+
+// Resolves symlinks on the deepest existing ancestor and re-appends the missing tail.
+const resolveReal = (target: string): string => {
+  let current = path.resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(current), ...tail.reverse());
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.join(current, ...tail.reverse());
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+};
+
+export function isAllowed(target: string, cwd: string, roots: string[]): boolean {
+  const resolved = fold(resolveReal(path.resolve(cwd, target)));
+  return roots.some((root) => {
+    const rel = path.relative(fold(resolveReal(root)), resolved);
+    return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+  });
+}
+
+const escapesRoot = (glob: string) =>
+  path.isAbsolute(glob) || glob.split(/[\\/]/).includes("..");
+
+export default function (pi: any): void {
+  pi.on("tool_call", async (event: any) => {
+    const roots = (process.env.AGENT_ALLOWED_ROOTS ?? "").split(path.delimiter).filter(Boolean);
+    const input = event.input ?? {};
+    const cwd = process.cwd();
+
+    // Tools without a path argument pass through; known file tools default to cwd.
+    let target: string | undefined;
+    if (typeof input.path === "string") target = input.path;
+    else if (input.path === undefined && PATH_TOOLS.has(event.toolName)) target = cwd;
+    else if (input.path !== undefined) return DENY; // non-string path: fail closed
+
+    if (target !== undefined && !isAllowed(target, cwd, roots)) return DENY;
+    if (event.toolName === "grep" && typeof input.glob === "string" && escapesRoot(input.glob)) return DENY;
+    if (event.toolName === "find" && typeof input.pattern === "string" && escapesRoot(input.pattern)) return DENY;
+    return undefined;
+  });
+}

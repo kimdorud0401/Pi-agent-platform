@@ -48,7 +48,11 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   const caller = (h: Record<string, unknown>): string => {
     const s = h["x-caller-subject"];
     if (typeof s !== "string" || !s) throw Object.assign(new Error("x-caller-subject header is required"), { statusCode: 400 });
-    return s;
+    try {
+      return decodeURIComponent(s); // the gateway percent-encodes it: header values must be latin1
+    } catch {
+      throw Object.assign(new Error("x-caller-subject is not valid percent-encoding"), { statusCode: 400 });
+    }
   };
   const names = (p: { profile: string; id?: string }) => {
     assertName("profile", p.profile);

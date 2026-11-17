@@ -1,7 +1,7 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { paths } from "../shared/paths.ts";
-import { buildGateway } from "./http.ts";
+import { buildGateway, validSubject } from "./http.ts";
 import { KeyStore } from "./keys.ts";
 
 const env = process.env;
@@ -18,6 +18,7 @@ const keyStore = () => new KeyStore(path.join(paths(env.NFS_ROOT!, env.LOG_ROOT 
 if (process.argv[2] === "issue-key") {
   need(["NFS_ROOT"]);
   const { values } = parseArgs({ args: process.argv.slice(3), options: { subject: { type: "string" }, profiles: { type: "string" }, admin: { type: "boolean" }, base: { type: "boolean" } }, strict: true });
+  if (values.subject !== undefined && !validSubject(values.subject)) die("invalid subject: 1..128 characters, no control characters");
   if (!values.subject || values.profiles === undefined) die("usage: issue-key --subject <name> --profiles a,b [--admin] [--base]");
   const { key } = await keyStore().issue({
     subject: values.subject!, profiles: values.profiles!.split(",").map((s) => s.trim()).filter(Boolean),
@@ -34,9 +35,13 @@ const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, inter
 await app.listen({ port, host: "0.0.0.0" });
 let closing = false;
 const shutdown = async () => {
-  if (closing) return;
+  if (closing) process.exit(1); // second signal: stop waiting
   closing = true;
-  await app.close();
+  try {
+    await app.close();
+  } catch (e) {
+    console.error("close failed:", e);
+  }
   process.exit(0);
 };
 process.on("SIGTERM", shutdown);

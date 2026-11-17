@@ -1,7 +1,7 @@
 import http from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import Fastify from "fastify";
+import Fastify, { LogController } from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { readJson } from "../shared/json-file.ts";
 import { assertName } from "../shared/names.ts";
@@ -22,6 +22,8 @@ declare module "fastify" {
 }
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
+const SUBJECT_RE = /^[^\x00-\x1f\x7f]{1,128}$/; // no control characters
+export const validSubject = (s: string) => SUBJECT_RE.test(s);
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const schemas = {
   create: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str, base: { type: "boolean" }, name: str } },
@@ -33,10 +35,12 @@ const schemas = {
   listQuery: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str } },
   issue: {
     type: "object", additionalProperties: false, required: ["subject", "profiles"],
-    properties: { subject: str, profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: str },
+    properties: { subject: { type: "string", minLength: 1, maxLength: 128, pattern: "^[^\\x00-\\x1f\\x7f]+$" }, profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: str },
   },
 } as const;
 
+// Errors that prove the request never reached an agent server; anything else after sending may have run.
+const NOT_DELIVERED = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH"]);
 type Up = { status: number; type: string; body: AsyncIterable<Buffer | string> };
 const readText = async (b: AsyncIterable<Buffer | string>) => {
   let s = "";
@@ -47,22 +51,29 @@ const readText = async (b: AsyncIterable<Buffer | string>) => {
 function rawRequest(addr: string, token: string, subject: string, method: string, urlPath: string, body?: string): Promise<http.IncomingMessage> {
   const i = addr.lastIndexOf(":");
   return new Promise((resolve, reject) => {
-    // node:http, not fetch: no header/body timeouts on long runs and no URL normalization of the path.
-    const r = http.request({
-      host: addr.slice(0, i), port: Number(addr.slice(i + 1)), method, path: urlPath,
-      headers: {
-        "x-internal-token": token, "x-caller-subject": subject,
-        ...(body !== undefined ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}),
-      },
-    }, resolve);
-    r.on("error", reject);
+    let r: http.ClientRequest;
+    try {
+      // node:http, not fetch: no header/body timeouts on long runs and no URL normalization of the path.
+      r = http.request({
+        host: addr.slice(0, i), port: Number(addr.slice(i + 1)), method, path: urlPath,
+        headers: {
+          "x-internal-token": token, "x-caller-subject": encodeURIComponent(subject),
+          ...(body !== undefined ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}),
+        },
+      }, resolve);
+    } catch (e) {
+      return reject(Object.assign(e as Error, { internal: true })); // a bug on our side, not a connection failure
+    }
+    let sent = false;
+    r.on("finish", () => { sent = true; });
+    r.on("error", (e) => reject(Object.assign(e, { retryable: !sent || NOT_DELIVERED.has((e as any).code) })));
     r.end(body);
   });
 }
 
 export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const p = paths(cfg.nfsRoot, cfg.logRoot);
-  const app = Fastify({ bodyLimit: 1_100_000, logger: cfg.logger ?? false, disableRequestLogging: true, ajv: { customOptions: { removeAdditional: false } } });
+  const app = Fastify({ bodyLimit: 1_100_000, logger: cfg.logger ?? false, logController: new LogController({ disableRequestLogging: true }), ajv: { customOptions: { removeAdditional: false } } });
   app.decorateRequest("caller", null);
   app.decorateRequest("t0", 0);
 
@@ -97,7 +108,10 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       let res: http.IncomingMessage | null = null;
       try {
         res = await rawRequest(addr, cfg.internalToken, subject, method, urlPath, payload);
-      } catch {}
+      } catch (e: any) {
+        if (e?.internal) throw e; // our own bug (e.g. bad header value): 500, never a "server down" 503
+        if (!e?.retryable) throw fail(502, "agent server connection lost"); // may have been received and be running
+      }
       if (res && res.statusCode === 503) { res.resume(); res = null; }
       if (!res) {
         exclude.push(addr);
@@ -120,7 +134,13 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const relay = async (reply: FastifyReply, up: Up) => {
     const text = await readText(up.body);
     reply.code(up.status);
-    return text ? reply.header("content-type", "application/json; charset=utf-8").send(text) : reply.send();
+    if (!text) return reply.send();
+    let out = text;
+    try {
+      const j = JSON.parse(text);
+      if (j && typeof j === "object" && "ownerAddr" in j) { delete j.ownerAddr; out = JSON.stringify(j); } // internal address
+    } catch {}
+    return reply.header("content-type", "application/json; charset=utf-8").send(out);
   };
 
   const profileOk = (c: Caller, profile: string) => {
@@ -226,7 +246,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
           const events = (await readText(up.body)).split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
           const err = events.find((e) => e.type === "error");
           if (err) {
-            const { type: _t, message: m, status, ...extra } = err;
+            const { type: _t, message: m, status, ownerAddr: _o, ...extra } = err;
             return reply.code(Number.isInteger(status) ? status : 502).send({ error: m, ...extra });
           }
           const done = events.find((e) => e.type === "done");

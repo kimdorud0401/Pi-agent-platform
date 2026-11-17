@@ -205,3 +205,12 @@ test("통합: 실제 SessionManager와 fake-pi로 세션 생성 후 메시지", 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("x-caller-subject는 퍼센트 인코딩된 값을 풀어서 사용", async () => {
+  const f = fake();
+  const r = await post(build(f), "/internal/sessions/p1", { kind: "plain" }, { "x-internal-token": TOKEN, "x-caller-subject": encodeURIComponent("홍길동") });
+  assert.equal(r.statusCode, 200);
+  assert.equal(f.calls.find((x) => x.m === "create")!.args[0].owner, "홍길동");
+  const bad = await post(build(f), "/internal/sessions/p1", { kind: "plain" }, { "x-internal-token": TOKEN, "x-caller-subject": "%E0%A4%A" });
+  assert.equal(bad.statusCode, 400);
+});

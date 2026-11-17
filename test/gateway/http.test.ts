@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import http from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -329,4 +329,76 @@ test("issue-key 명령은 키를 한 번 출력하고 0으로 끝남", async () 
   assert.deepEqual(caller, { subject: "boot", profiles: ["a", "b"], admin: true, canWriteBaseSession: true });
   const bad = spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH }, encoding: "utf8" });
   assert.notEqual(bad.status, 0);
+});
+
+// A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
+async function fakeAgent(mode: "reset" | "409") {
+  const hits = { n: 0 };
+  const srv = http.createServer((req, res) => {
+    hits.n++;
+    req.resume();
+    req.on("end", () => {
+      if (mode === "reset") return req.socket.destroy();
+      res.writeHead(409, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "owned elsewhere", ownerAddr: `127.0.0.1:${(srv.address() as net.AddressInfo).port}` }));
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  closers.push(() => new Promise((r) => { srv.closeAllConnections(); srv.close(r); }));
+  return { addr: `127.0.0.1:${(srv.address() as net.AddressInfo).port}`, hits };
+}
+const announce = (e: Awaited<ReturnType<typeof mkEnv>>, addr: string) => {
+  mkdirSync(e.p.serversDir, { recursive: true });
+  writeFileSync(path.join(e.p.serversDir, "fake.json"), JSON.stringify({ addr, active: -1, updatedAt: new Date().toISOString() }));
+};
+
+test("한글 subject 키로 세션을 만들면 meta.json의 owner가 그대로임", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const key = (await e.keys.issue({ subject: "홍길동", profiles: ["p1"] })).key;
+  const c = await e.call("POST", "/v1/sessions", key, { profile: "p1" });
+  assert.equal(c.status, 200, c.text);
+  assert.equal(c.json.owner, "홍길동");
+  const meta = JSON.parse(readFileSync(path.join(e.p.sessionDir("p1", c.json.id), "meta.json"), "utf8"));
+  assert.equal(meta.owner, "홍길동");
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, key, { message: "안녕" })).status, 200);
+});
+
+test("subject에 제어 문자가 있거나 길이가 맞지 않으면 발급 거부", async () => {
+  const e = await mkEnv({ maxActive: [] });
+  for (const subject of ["a\r\nb", "a\u0000b", "x".repeat(129), "a\u007fb"]) {
+    assert.equal((await e.call("POST", "/v1/admin/keys", e.k.admin, { subject, profiles: [] })).status, 400, JSON.stringify(subject));
+  }
+  assert.equal((await e.call("POST", "/v1/admin/keys", e.k.admin, { subject: "x".repeat(128), profiles: [] })).status, 201);
+  const main = path.resolve(import.meta.dirname, "../../src/gateway/main.ts");
+  const r = spawnSync(process.execPath, [main, "issue-key", "--subject", "a\nb", "--profiles", "p1"], { env: { ...process.env, NFS_ROOT: e.root, LOG_ROOT: e.root }, encoding: "utf8" });
+  assert.equal(r.status, 1);
+});
+
+test("요청을 보낸 뒤 연결이 끊기면 다른 서버로 다시 보내지 않고 502", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  const f = await fakeAgent("reset");
+  announce(e, f.addr);
+  const before = e.hitCount();
+  const r = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "once" });
+  assert.equal(r.status, 502);
+  assert.deepEqual(r.json, { error: "agent server connection lost" });
+  assert.equal(f.hits.n, 1);
+  assert.equal(e.hitCount(), before, "the other server got nothing");
+});
+
+test("연결 거부면 다른 서버로 넘어감", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  announce(e, `127.0.0.1:${await freePort()}`);
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "ok" })).status, 200);
+});
+
+test("공개 응답에는 내부 주소 ownerAddr가 없음", async () => {
+  const e = await mkEnv({ maxActive: [] });
+  const f = await fakeAgent("409");
+  announce(e, f.addr);
+  const made = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  assert.equal(made.status, 409);
+  assert.ok(!made.text.includes("ownerAddr") && !made.text.includes("127.0.0.1"), made.text);
 });

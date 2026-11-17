@@ -118,11 +118,22 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           const f = state.files[name];
           if (f.size <= f.offset) continue;
           const abs = join(logs, name);
-          const chunk = await readChunk(abs, f.offset, f.lines, { chunkChars: cfg.chunkChars, encoding: cfg.encoding, flushTail: cfg.now() - f.mtimeMs >= cfg.tailSettleMs }).catch((e: any) => {
+          const gone = (e: any) => {
             if (e.code === "ENOENT") return null; // 확인 뒤 사라진 파일은 다음 차례에
             throw e;
-          });
+          };
+          const chunk = await readChunk(abs, f.offset, f.lines, { chunkChars: cfg.chunkChars, encoding: cfg.encoding, flushTail: cfg.now() - f.mtimeMs >= cfg.tailSettleMs }).catch(gone);
           if (!chunk) continue; // 끝나지 않은 줄
+          // 앞부분 해시는 모델 호출 전에 잡는다. 호출 중에 바뀐 파일은 다음 차례의 비교가 교체로 잡는다.
+          // 이미 처리한 앞부분이 벌써 바뀌었으면(이 차례의 앞 묶음 처리 중 교체) 이 파일은 다음 차례에 맡긴다
+          let newHead = {};
+          if (f.headLen < HEAD_BYTES) {
+            if (f.headLen > 0 && (await headHash(abs, f.headLen).catch(gone)) !== f.headHash) continue;
+            const len = Math.min(HEAD_BYTES, chunk.end);
+            const h = await headHash(abs, len).catch(gone);
+            if (h === null) continue;
+            newHead = { headLen: len, headHash: h };
+          }
           const system = deps.systemOf(name);
           let raws;
           try {
@@ -151,7 +162,6 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           const list = raws
             ? raws.map(make)
             : [make({ time: null, kind: "unprocessed", text: "모델 응답 형식 오류", lines: [chunk.firstLine, chunk.firstLine + chunk.lines.length - 1] })];
-          const newHead = f.headLen < HEAD_BYTES ? { headLen: Math.min(HEAD_BYTES, chunk.end), headHash: await headHash(abs, Math.min(HEAD_BYTES, chunk.end)) } : {};
           await appendEntries(out, list); // 색인 먼저, 그 다음 상태
           Object.assign(f, newHead);
           f.offset = chunk.end;

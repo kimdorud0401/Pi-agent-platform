@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModel } from "../../src/log-structurer/model.ts";
@@ -256,6 +257,32 @@ test("복사 중 잠시 작아진 파일", async () => {
   const e2 = await u.index();
   assert.ok(e2.length > 0 && e2.every((x) => x.seq > 1)); // 예전 항목은 색인에서 지워짐
   assert.equal(e2[0].lines[0], 1);
+});
+
+test("첫 묶음의 모델 호출 중 교체된 파일", async () => {
+  for (const chunkChars of [100_000, 200]) {
+    const t = await mk({ chunkChars });
+    const A = Array.from({ length: 50 }, (_, i) => `A line ${i + 1}\n`).join("");
+    const B = Array.from({ length: 80 }, (_, i) => `B line ${i + 1}\n`).join("");
+    await t.write("a.log", A);
+    let swapped = false;
+    t.fm.reply((r) => {
+      if (r.kind === "index" && !swapped) {
+        swapped = true;
+        writeFileSync(join(t.dir(), "a.log"), B);
+      }
+      return dflt(r);
+    });
+    const w = await t.open();
+    await w.pass();
+    t.clock.t += 1000;
+    await w.pass();
+    assert.ok(t.logs.some((l) => l.msg === "file replaced"), `chunkChars ${chunkChars}`);
+    assert.ok(t.reqs("index").some((r) => /^1\| B line 1$/m.test(r.body.messages.at(-1).content)), `chunkChars ${chunkChars}`);
+    const e = await t.index();
+    contiguous(covered(e, "a.log"), Buffer.byteLength(B));
+    assert.equal(Math.min(...e.map((x) => x.lines[0])), 1);
+  }
 });
 
 test("밀린 양은 앞에서부터, 예산이 지나면 멈춤", async () => {

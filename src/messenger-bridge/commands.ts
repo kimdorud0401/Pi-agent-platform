@@ -63,6 +63,7 @@ export function createHandler(d: HandlerDeps): (msg: IncomingMessage) => Promise
   }
 
   return async (msg) => {
+    if (!msg.text.trim()) return { text: HELP }; // blank text is never sent to the agent
     const words = msg.text.trim().split(/\s+/);
     const cmd = COMMANDS.includes(words[0]!) ? words[0] : undefined;
     const args = words.slice(1);

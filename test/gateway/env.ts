@@ -86,7 +86,7 @@ export const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWi
 
 export const OWNER_SECRET = "10.9.8.7:4321";
 // A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
-export async function fakeAgent(mode: "reset" | "409" | "cut" | "sse-owner" | "bad-sse" | "sse-tools" | "sse-many" | "sse-slow", ownerAddr?: string) {
+export async function fakeAgent(mode: "reset" | "409" | "500" | "cut" | "sse-owner" | "bad-sse" | "sse-tools" | "sse-many" | "sse-slow" | "sse-stopped", ownerAddr?: string) {
   const hits = { n: 0, done: 0 };
   const srv = http.createServer((req, res) => {
     hits.n++;
@@ -114,6 +114,11 @@ export async function fakeAgent(mode: "reset" | "409" | "cut" | "sse-owner" | "b
         res.write(": ping\n\n" + blk.slice(0, 30)); // the event is split across two chunks
         return void setTimeout(() => res.end(blk.slice(30)), 50);
       }
+      if (mode === "sse-stopped") { // the runner stopped mid-run (rolling restart, lost lease)
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        return void res.end(`data: ${JSON.stringify({ type: "text", delta: "a" })}\n\ndata: ${JSON.stringify({ type: "error", message: "session stopped", status: 503 })}\n\n`);
+      }
+      if (mode === "500") { res.writeHead(500, { "content-type": "application/json" }); return void res.end(JSON.stringify({ error: "boom" })); }
       if (mode === "bad-sse") { res.writeHead(200, { "content-type": "text/event-stream" }); return void res.end("data: {not json\n\n"); }
       if (mode === "cut") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write('data: {"type":"text","delta":"x"}\n\n'); return void setTimeout(() => req.socket.destroy(), 50); }
       res.writeHead(409, { "content-type": "application/json" });

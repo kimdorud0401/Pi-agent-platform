@@ -44,7 +44,7 @@ export function failure(e: unknown): { status: number; reason: string } {
 export function errorText(tool: string, status: number, reason: string): string {
   let t = `error ${status}: ${reason}`;
   if (status === 503 || status === 504) t += " Retry later.";
-  if (tool === "send_message" && (status === 502 || status === 504)) t += " The run may have completed: check get_history before sending the same message again.";
+  if (tool === "send_message" && status >= 500) t += " The run may have completed: check get_history before sending the same message again.";
   return t;
 }
 

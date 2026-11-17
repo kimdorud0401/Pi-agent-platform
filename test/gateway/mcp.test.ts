@@ -164,6 +164,18 @@ test("503·504 안내와 내부 주소 숨김", async () => {
   assert.ok(t.includes("Retry later.") && t.includes("get_history"), t);
 });
 
+test("send_message의 실행 중 503과 업스트림 500에도 get_history 안내", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await mcpClient(e.port, e.k.alice);
+  const idA = await mkSess(c), idB = await mkSess(c); // not yet leased, so each goes to the fake announced next
+  announce(e, (await fakeAgent("sse-stopped")).addr);
+  const stopped = text(await c.callTool({ name: "send_message", arguments: { profile: "p1", id: idA, message: "x" } }));
+  assert.ok(stopped.startsWith("error 503: session stopped") && stopped.includes("Retry later.") && stopped.includes("get_history"), stopped);
+  announce(e, (await fakeAgent("500")).addr);
+  const boom = text(await c.callTool({ name: "send_message", arguments: { profile: "p1", id: idB, message: "x" } }));
+  assert.ok(boom.startsWith("error 500: boom") && boom.includes("get_history"), boom);
+});
+
 test("responseSchema 프로파일은 structuredContent.structured", async () => {
   const e = await mkEnv({ maxActive: [5] });
   addProfile(e, "sch", { responseSchema: SCHEMA });
@@ -307,10 +319,13 @@ test("관문 두 대를 번갈아 써도 동작", async () => {
   after(() => gw2.close());
   const port2 = (gw2.server.address() as any).port;
   let n = 0;
-  const fetchAlt: typeof fetch = (input, init) => {
+  const served = new Map<string, number>();
+  const fetchAlt: typeof fetch = async (input, init) => {
     const u = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
     u.port = String(n++ % 2 ? port2 : e.port);
-    return fetch(u, init);
+    const r = await fetch(u, init);
+    if (r.ok) served.set(u.port, (served.get(u.port) ?? 0) + 1);
+    return r;
   };
   const c = new Client({ name: "test", version: "0.0.0" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${e.port}/mcp`), { fetch: fetchAlt, requestInit: { headers: { authorization: "Bearer " + e.k.alice } } }));
@@ -319,6 +334,7 @@ test("관문 두 대를 번갈아 써도 동작", async () => {
   const id = await mkSess(c);
   await c.callTool({ name: "send_message", arguments: { profile: "p1", id, message: "hi" } });
   assert.ok(JSON.stringify(((await c.callTool({ name: "get_history", arguments: { profile: "p1", id } })) as any).structuredContent).includes("echo: hi"));
+  assert.ok(served.get(String(e.port))! >= 2 && served.get(String(port2))! >= 2, JSON.stringify([...served]));
 });
 
 test("REST와 MCP의 권한 결과가 같음", async () => {

@@ -122,6 +122,7 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
     // 5b. MCP: create -> message -> history, same stack and same real Pi
     const client = new Client({ name: "contract", version: "0.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${gwPort}/mcp`), { requestInit: { headers: { authorization: `Bearer ${alice}` } } }));
+    assert.equal((await client.listTools()).tools.length, 7); // the SDK client checks structuredContent against outputSchema only after listTools
     const created: any = await client.callTool({ name: "create_session", arguments: { profile: "p" } });
     assert.notEqual(created.isError, true, JSON.stringify(created));
     assert.equal(created.structuredContent.owner, "alice");
@@ -130,6 +131,7 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
     assert.notEqual(sent.isError, true, JSON.stringify(sent));
     assert.match(sent.structuredContent.text, /from the fake model/);
     const hist: any = await client.callTool({ name: "get_history", arguments: { profile: "p", id: mid } });
+    assert.notEqual(hist.isError, true, JSON.stringify(hist));
     const histText = JSON.stringify(hist.structuredContent.messages);
     assert.ok(histText.includes("mcp one") && histText.includes("from the fake model"), histText);
     await client.close();

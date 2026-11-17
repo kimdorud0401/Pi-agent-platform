@@ -2,6 +2,7 @@ import { parseSse } from "./sse.ts";
 
 let onUnauthorized: () => void = () => {};
 export const setOnUnauthorized = (f: () => void) => { onUnauthorized = f; };
+export const unauthorized = () => onUnauthorized();
 
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const res = await fetch(path, {

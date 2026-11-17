@@ -25,3 +25,22 @@ test("unknown items are ignored", () => {
   assert.deepEqual(toChat([null, 3, { role: "system", content: "x" }, { role: "user" }, { role: "assistant", content: [{ type: "image" }] }, { role: "user", content: "ok" }]),
     [{ role: "user", text: "ok" }]);
 });
+test("lot summary prefix is hidden from user lines", () => {
+  const body = "[lot 현황 요약]\n# summary\nline\n\n[요청]\n이슈 요약해줘";
+  assert.deepEqual(toChat([{ role: "user", content: body }, { role: "user", content: [{ type: "text", text: body }] }, { role: "user", content: "[lot 현황 요약]\nno mark" }]),
+    [{ role: "user", text: "이슈 요약해줘" }, { role: "user", text: "이슈 요약해줘" }, { role: "user", text: "[lot 현황 요약]\nno mark" }]);
+});
+test("failed/aborted turns, failed tool results and compaction leave markers", () => {
+  assert.deepEqual(toChat([
+    { role: "assistant", content: [], stopReason: "error", errorMessage: "x" },
+    { role: "assistant", content: [{ type: "text", text: "part" }], stopReason: "aborted" },
+    { role: "toolResult", toolName: "grep", isError: true, content: [] },
+    { role: "toolResult", toolName: "grep", isError: false, content: [] },
+    { role: "compactionSummary", summary: "s" },
+  ]), [
+    { role: "assistant", text: "(응답 실패)" },
+    { role: "assistant", text: "part" }, { role: "assistant", text: "(중단됨)" },
+    { role: "tool", text: "grep 실패" },
+    { role: "assistant", text: "(이전 대화 요약됨)" },
+  ]);
+});

@@ -29,6 +29,7 @@ declare module "fastify" {
   interface FastifyRequest { caller: Caller | null; t0: number; audit: Record<string, string> | null }
 }
 
+const WEB_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 export { validSubject };
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
@@ -379,7 +380,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   }, { prefix: "/v1" });
 
   if (cfg.webDir) {
-    app.register(fastifyStatic, { root: cfg.webDir, index: "index.html", dotfiles: "deny" });
+    // CSP: no remote images/scripts, so a markdown image cannot leak data; the Vite build needs nothing beyond this.
+    app.register(fastifyStatic, { root: cfg.webDir, index: "index.html", dotfiles: "deny", setHeaders: (res) => res.header("Content-Security-Policy", WEB_CSP) });
     app.setNotFoundHandler((req, reply) => {
       const api = /^\/(v1|auth)(\/|\?|$)/.test(req.url);
       if (req.method === "GET" && !api && (req.headers.accept ?? "").includes("text/html")) return reply.sendFile("index.html");

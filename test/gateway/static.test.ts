@@ -25,10 +25,10 @@ const mk = async (withWeb: boolean) => {
   await gw.listen({ port: 0, host: "127.0.0.1" });
   closers.push(() => gw.close());
   const port = (gw.server.address() as net.AddressInfo).port;
-  return (url: string, headers: Record<string, string> = {}, method = "GET") => new Promise<{ status: number; type: string; text: string }>((res, rej) => {
+  return (url: string, headers: Record<string, string> = {}, method = "GET") => new Promise<{ status: number; type: string; text: string; csp: string }>((res, rej) => {
     const r = http.request({ host: "127.0.0.1", port, method, path: url, headers }, (m) => {
       let t = ""; m.setEncoding("utf8"); m.on("data", (c) => (t += c));
-      m.on("end", () => res({ status: m.statusCode!, type: String(m.headers["content-type"] ?? ""), text: t }));
+      m.on("end", () => res({ status: m.statusCode!, type: String(m.headers["content-type"] ?? ""), csp: String(m.headers["content-security-policy"] ?? ""), text: t }));
     });
     r.on("error", rej); r.end();
   });
@@ -42,6 +42,13 @@ test("serves index, assets, SPA fallback", async () => {
   const a = await get("/"); assert.equal(a.status, 200); assert.match(a.text, /INDEX/);
   const b = await get("/assets/a.js"); assert.equal(b.status, 200); assert.match(b.text, /console/);
   const c = await get("/sessions/x", HTML); assert.equal(c.status, 200); assert.match(c.text, /INDEX/);
+});
+test("static files and SPA fallback carry the CSP", async () => {
+  const get = await mk(true);
+  for (const r of [await get("/"), await get("/assets/a.js"), await get("/sessions/x", HTML)]) {
+    assert.match(r.csp, /^default-src 'self'; img-src 'self' data:;/);
+    assert.match(r.csp, /frame-ancestors 'none'/);
+  }
 });
 test("api paths and non-html requests keep JSON 404/401", async () => {
   const get = await mk(true);

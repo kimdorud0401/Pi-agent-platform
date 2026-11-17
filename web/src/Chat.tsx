@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
-import { api, errText, sendStream } from "./api.ts";
+import { api, errText, sendStream, unauthorized } from "./api.ts";
 import { toChat } from "./history.ts";
 import type { Line } from "./history.ts";
 import type { SessionMeta } from "./Sessions.tsx";
@@ -34,7 +34,7 @@ export function Chat({ session, canSend }: { session: SessionMeta; canSend: bool
       return i < 0 ? l : l.map((x, j) => (j === i ? { ...x, text: `${e.name} ${e.ok ? "완료" : "실패"}` } : x));
     });
     else if (e.type === "done") setLines((l) => (l[l.length - 1]?.role === "assistant" || !e.text ? l : [...l, { role: "assistant", text: e.text }]));
-    else if (e.type === "error") setErr(`${e.message}${e.status ? ` (${e.status})` : ""}`);
+    else if (e.type === "error") { if (e.status === 401) unauthorized(); setErr(e.status === 503 || e.status === 403 ? errText({ status: e.status }) : `${e.message}${e.status ? ` (${e.status})` : ""}`); };
   };
   const send = async () => {
     const message = input.trim();
@@ -53,7 +53,7 @@ export function Chat({ session, canSend }: { session: SessionMeta; canSend: bool
       <div className="lines">
         {lines.map((l, i) => l.role === "tool"
           ? <details key={i} className="tool"><summary>도구: {l.text.split(" ")[0]}</summary><pre>{l.text}</pre></details>
-          : <div key={i} className={l.role}><b>{l.role === "user" ? "사용자" : "에이전트"}</b>{l.role === "user" ? <p>{l.text}</p> : <Markdown>{l.text}</Markdown>}</div>)}
+          : <div key={i} className={l.role}><b>{l.role === "user" ? "사용자" : "에이전트"}</b>{l.role === "user" ? <p>{l.text}</p> : <Markdown disallowedElements={["img"]} unwrapDisallowed>{l.text}</Markdown>}</div>)}
         <div ref={bottom} />
       </div>
       {err && <p role="alert" className="err">{err}</p>}

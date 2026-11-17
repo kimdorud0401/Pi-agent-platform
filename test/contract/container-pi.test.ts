@@ -1,0 +1,153 @@
+// Real-runtime contract tests: container isolation with real Pi (needs CONTAINER_TEST_RUNTIME, CONTAINER_TEST_IMAGE, PI_CLI; not on Windows).
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { containerName, parseContainerEnv } from "../../src/agent-server/container.ts";
+import type { ContainerConfig } from "../../src/agent-server/container.ts";
+import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import { paths } from "../../src/shared/paths.ts";
+import { startFakeModel } from "../fixtures/fake-model.mjs";
+
+const skip = !process.env.CONTAINER_TEST_RUNTIME || !process.env.CONTAINER_TEST_IMAGE || !process.env.PI_CLI || process.platform === "win32";
+const T = { skip, timeout: 90_000 };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
+const PROFILE = { agent: "pi", runtimeVersion: "1", model: "internal/fake", isolation: "container", tools: ["read", "bash"] };
+
+const managers: SessionManager[] = [];
+const closers: (() => Promise<unknown>)[] = [];
+const dirs: string[] = [];
+after(async () => {
+  await Promise.all(managers.map((m) => m.stop().catch(() => {})));
+  await Promise.all(closers.map((c) => c().catch(() => {})));
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host") {
+  const serverId = `ct-${Math.random().toString(36).slice(2)}`;
+  const setup = parseContainerEnv({
+    CONTAINER_RUNTIME: process.env.CONTAINER_TEST_RUNTIME, CONTAINER_IMAGE: process.env.CONTAINER_TEST_IMAGE,
+    CONTAINER_NETWORK: network, CONTAINER_EXTRA_ARGS: process.env.CONTAINER_TEST_EXTRA_ARGS,
+  }, serverId);
+  assert.ok(!("missing" in setup), JSON.stringify(setup));
+  const cfg = setup as ContainerConfig;
+  const model = await startFakeModel();
+  closers.push(() => model.close());
+  const root = mkdtempSync(path.join(process.env.CONTAINER_TEST_TMP ?? tmpdir(), "cpi-"));
+  dirs.push(root);
+  const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
+  const p = paths(nfsRoot, logRoot);
+  mkdirSync(path.join(p.profileDir("p"), "agent"), { recursive: true });
+  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify(PROFILE));
+  writeFileSync(path.join(p.profileDir("p"), "agent", "models.json"),
+    JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
+  const m = new SessionManager({
+    nfsRoot, logRoot, serverId, addr: "s:1", maxActive: 10, localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
+    cliPathFor: () => process.env.PI_CLI!, container: cfg, leaseTtlMs: 5000, renewMs: 300,
+  });
+  managers.push(m);
+  await m.start();
+  const rt = (...args: string[]) => spawnSync(cfg.runtime[0], [...cfg.runtime.slice(1), ...args], { encoding: "utf8" }).stdout.trim();
+  const sessionDir = async (lot?: string) => {
+    const s = await m.create({ profile: "p", kind: "plain", owner: "u1", ...(lot ? { lot } : {}) });
+    return { id: s.id, dir: p.sessionDir("p", s.id) };
+  };
+  // Queues one bash call and returns what the model got back as the tool result.
+  const sh = async (id: string, command: string): Promise<string> => {
+    model.queueToolCall("bash", { command });
+    await m.send("p", id, "go");
+    const msgs = (model.lastBody().messages ?? []).filter((x: any) => x.role === "tool");
+    assert.ok(msgs.length > 0, "model received a tool result");
+    return JSON.stringify(msgs.map((x: any) => x.content));
+  };
+  return { m, p, cfg, rt, sh, sessionDir, nfsRoot };
+}
+
+test("컨테이너: pi/ 쓰기는 성공하고 소유자는 서버 계정", T, async () => {
+  const { sh, sessionDir } = await setup();
+  const s = await sessionDir();
+  const f = path.join(s.dir, "pi", "w.txt");
+  const out = await sh(s.id, `echo ok > ${f}; cat ${f}`);
+  assert.ok(out.includes("ok"), out);
+  assert.ok(existsSync(f));
+  assert.equal(statSync(f).uid, process.getuid!());
+});
+
+test("컨테이너: meta.json과 임대 파일은 바꿀 수 없음", T, async () => {
+  const { sh, sessionDir } = await setup();
+  const s = await sessionDir();
+  const before = sha(path.join(s.dir, "meta.json"));
+  const out = await sh(s.id, `echo x >> ${s.dir}/meta.json; touch ${s.dir}/lease.json.99; echo rc=$?`);
+  assert.ok(!out.includes("rc=0"), out);
+  assert.equal(sha(path.join(s.dir, "meta.json")), before);
+  assert.ok(!existsSync(path.join(s.dir, "lease.json.99")));
+});
+
+test("컨테이너: lot 산출물 폴더는 읽기 전용", T, async () => {
+  const { sh, sessionDir, p } = await setup();
+  const s = await sessionDir("L1");
+  const out = await sh(s.id, `touch ${p.lotOut("L1")}/x; echo rc=$?`);
+  assert.ok(!out.includes("rc=0"), out);
+  assert.ok(!existsSync(path.join(p.lotOut("L1"), "x")));
+});
+
+test("컨테이너: 다른 세션과 auth/는 보이지 않음", T, async () => {
+  const { sh, sessionDir, p } = await setup();
+  const other = await sessionDir();
+  writeFileSync(path.join(other.dir, "pi", "marker-other.txt"), "x");
+  mkdirSync(p.authDir, { recursive: true });
+  writeFileSync(path.join(p.authDir, "keys.json"), "{}");
+  const s = await sessionDir();
+  const out = await sh(s.id, `ls -R ${p.sessionsRoot("p")} ${p.authDir} 2>&1; echo done`);
+  assert.ok(out.includes("done"), out);
+  assert.ok(!out.includes("marker-other.txt") && !out.includes("keys.json"), out);
+});
+
+test("컨테이너: 서버 환경변수는 들어가지 않음", T, async () => {
+  process.env.CONTAINER_SECRET_PROBE = "s3cr3t-probe";
+  try {
+    const { sh, sessionDir } = await setup();
+    const s = await sessionDir();
+    const out = await sh(s.id, "env");
+    assert.ok(!out.includes("s3cr3t-probe"), "secret leaked");
+    assert.ok(out.includes("PI_OFFLINE=1"), out);
+  } finally {
+    delete process.env.CONTAINER_SECRET_PROBE;
+  }
+});
+
+test("컨테이너: 임대를 잃으면 컨테이너가 사라짐", T, async () => {
+  const { m, cfg, rt, sh, sessionDir } = await setup();
+  const s = await sessionDir();
+  await sh(s.id, "echo hi");
+  const name = containerName(cfg, "p", s.id);
+  assert.notEqual(rt("ps", "-q", "--filter", `name=${name}`), "");
+  const top = Math.max(...readdirSync(s.dir).map((f) => Number(/^lease\.json\.(\d+)$/.exec(f)?.[1] ?? 0)));
+  writeFileSync(path.join(s.dir, `lease.json.${top}`), JSON.stringify({ owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
+  const t = Date.now();
+  while (rt("ps", "-q", "--filter", `name=${name}`) !== "" && Date.now() - t < 10_000) await sleep(200);
+  assert.equal(rt("ps", "-q", "--filter", `name=${name}`), "");
+  assert.equal(m.activeCount, 0);
+});
+
+test("컨테이너: 네트워크 none이면 send가 오류로 끝남", T, async () => {
+  const { m, sessionDir } = await setup("none");
+  const s = await sessionDir();
+  const t = Date.now();
+  await assert.rejects(m.send("p", s.id, "go"));
+  assert.ok(Date.now() - t < 60_000);
+});
+
+test("컨테이너: stop() 뒤 이 서버의 컨테이너가 남지 않음", T, async () => {
+  const { m, cfg, rt, sh, sessionDir } = await setup();
+  const s = await sessionDir();
+  await sh(s.id, "echo hi");
+  assert.notEqual(rt("ps", "-aq", "--filter", `label=agent-server=${cfg.serverTag}`), "");
+  await m.stop();
+  assert.equal(rt("ps", "-aq", "--filter", `label=agent-server=${cfg.serverTag}`), "");
+});

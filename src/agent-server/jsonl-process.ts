@@ -1,0 +1,120 @@
+import { spawn, type ChildProcess } from "node:child_process";
+
+type Pending = { resolve: (msg: any) => void; reject: (err: Error) => void; timer: NodeJS.Timeout };
+type ExitCb = (code: number | null, stderrTail: string) => void;
+
+const STDERR_TAIL = 4096;
+
+// A listener's exception must not escape into a stream handler (it would become uncaught).
+const safeCall = (fn: () => void) => {
+  try {
+    fn();
+  } catch {}
+};
+
+/** Child process speaking newline-delimited JSON over stdin/stdout, with id-correlated requests. */
+export class JsonlProcess {
+  readonly pid: number;
+  private child: ChildProcess;
+  private pending = new Map<string, Pending>();
+  private listeners = new Set<(msg: any) => void>();
+  private exitCbs: ExitCb[] = [];
+  private exit: { code: number | null } | undefined;
+  private exitedPromise: Promise<void>;
+  private markExited!: () => void;
+  private seq = 0;
+  private buf = "";
+  private stderrTail = "";
+
+  constructor(command: string, args: string[], opts: { cwd: string; env: Record<string, string> }) {
+    this.exitedPromise = new Promise((r) => (this.markExited = r));
+    this.child = spawn(command, args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"] });
+    this.pid = this.child.pid ?? -1;
+    // setEncoding uses a StringDecoder, so a UTF-8 character split across chunks stays intact.
+    this.child.stdout!.setEncoding("utf8");
+    this.child.stdout!.on("data", (chunk: string) => this.onStdout(chunk));
+    this.child.stderr!.setEncoding("utf8");
+    this.child.stderr!.on("data", (chunk: string) => {
+      this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_TAIL);
+    });
+    // EPIPE after the child exits; the exit path already rejects pending requests.
+    this.child.stdin!.on("error", () => {});
+    this.child.on("error", () => {
+      if (this.child.pid === undefined) this.finish(null); // spawn failure: no 'close' to rely on
+    });
+    // 'close' (not 'exit') so every stdout line is delivered before pending requests are rejected.
+    this.child.on("close", (code) => this.finish(code));
+  }
+
+  request(cmd: Record<string, unknown>, timeoutMs = 30000): Promise<any> {
+    if (this.exit) return Promise.reject(new Error("process exited"));
+    const id = `r${++this.seq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`request timed out after ${timeoutMs} ms`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      this.child.stdin!.write(JSON.stringify({ ...cmd, id }) + "\n");
+    });
+  }
+
+  onEvent(cb: (msg: any) => void): () => void {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  onExit(cb: ExitCb): void {
+    if (this.exit) safeCall(() => cb(this.exit!.code, this.stderrTail));
+    else this.exitCbs.push(cb);
+  }
+
+  async stop(graceMs = 5000): Promise<void> {
+    if (this.exit) return;
+    this.child.stdin!.end();
+    const timer = setTimeout(() => this.child.kill("SIGKILL"), graceMs);
+    await this.exitedPromise;
+    clearTimeout(timer);
+  }
+
+  private onStdout(chunk: string) {
+    this.buf += chunk;
+    let i: number;
+    while ((i = this.buf.indexOf("\n")) >= 0) {
+      let line = this.buf.slice(0, i);
+      this.buf = this.buf.slice(i + 1);
+      if (line.endsWith("\r")) line = line.slice(0, -1);
+      this.onLine(line);
+    }
+  }
+
+  private onLine(line: string) {
+    let msg: any;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (msg === null || typeof msg !== "object" || Array.isArray(msg)) return;
+    const p = typeof msg.id === "string" ? this.pending.get(msg.id) : undefined;
+    if (p) {
+      this.pending.delete(msg.id);
+      clearTimeout(p.timer);
+      p.resolve(msg);
+      return;
+    }
+    for (const cb of [...this.listeners]) safeCall(() => cb(msg));
+  }
+
+  private finish(code: number | null) {
+    if (this.exit) return;
+    this.exit = { code };
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error(`process exited (code ${code})`));
+    }
+    this.pending.clear();
+    for (const cb of this.exitCbs.splice(0)) safeCall(() => cb(code, this.stderrTail));
+    this.markExited();
+  }
+}

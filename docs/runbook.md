@@ -54,6 +54,7 @@ NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신
 - `lots/`에 `summary.md`, `index.jsonl`, `state.json`, `lease.json.<n>`을 쓰는 구조화 서비스 계정(`structurer`)에는 쓰기 권한이 필요하고, `agent`는 읽기만 한다. 권한 설정은 14장 "계정과 권한"에서 다룬다. 구조화 서비스를 아직 쓰지 않아도 `structurer` 계정을 만들고 그 절의 `lots/` 명령을 실행한다. 에이전트 서버가 lot 세션을 시작할 때 `lots/<lot>`를 만들기 때문이다.
 - **에이전트 서버 호스트는 `auth/`를 마운트하지 않는다.** NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 분리하거나 `agent` 계정이 접근할 수 없게 700으로 막는다. 에이전트 서버 코드는 이 경로를 읽지 않는다.
 - 원본 로그 폴더(`LOG_ROOT`, 예: `/data/lot-logs`)는 에이전트 서버에 읽기 전용으로 마운트한다. 다른 시스템이 `<LOG_ROOT>/<lot>/`로 복사해 넣는다.
+- `LOG_ROOT`는 절대 경로여야 하고 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`과 겹치면 안 된다. 같거나, 그 안에 있거나, 그것을 품는 경우(심볼릭 링크를 풀어 `realpath`로 비교) 에이전트 서버가 기동을 거부한다. 모든 세션이 `LOG_ROOT` 전체를 읽으므로, 예를 들어 `LOG_ROOT=/data`에 `NFS_ROOT=/data/nfs`이면 `auth/`와 다른 세션 폴더가 읽히기 때문이다.
 - 에이전트 서버는 반드시 전용 저권한 계정으로 실행한다. 경로 차단(`path-guard`)은 같은 계정의 다른 세션을 읽지 못하게 하는 장치이고, 계정 권한이 최종 방어선이다.
 
 ## 2. Pi 설치 (폐쇄망)
@@ -340,7 +341,7 @@ Node 22.19 이상의 `node`가 PATH에 있어야 하고, 셸 도구용 `bash`와
 연결되지 않는 것: 세션 폴더 자체(`meta.json`, `lease.json.N`), 다른 세션, `auth/`, `servers/`. 컨테이너 안에서 이 파일을 고치려는 시도는 실패하고 호스트 파일은 그대로다.
 
 - NFS 경로와 `LOCAL_RUN_DIR`은 **런타임이 보는 호스트 경로**여야 한다(원격 런타임·VM 안의 podman이면 그 안에서 보이는 경로).
-- **`LOCAL_RUN_DIR`과 NFS 마운트 경로를 `/tmp` 아래에 두지 않는다.** `--tmpfs /tmp`와 `/tmp` 아래의 `-v`는 함께 동작하지만(쓰기도 호스트에 반영됨), 연결 지점의 상위 폴더가 tmpfs 안에 만들어져 그 폴더(예: 세션 폴더)에 컨테이너 안에서 임시 파일을 만들 수 있다. 호스트에는 영향이 없으나 "세션 폴더에 쓰기 실패"라는 검증이 흐려진다.
+- **`NFS_ROOT`, `LOCAL_RUN_DIR`, `LOG_ROOT`를 `/tmp`, `/var/tmp`, `/run` 아래에 두지 않는다.** 컨테이너는 `--read-only`로 뜨는데, podman은 이때 컨테이너 안의 `/tmp`, `/var/tmp`, `/run`을 tmpfs로 만든다(docker는 `--tmpfs /tmp`만). 그 아래의 `-v`는 함께 동작하지만(쓰기도 호스트에 반영됨), 연결 지점의 상위 폴더가 tmpfs 안에 만들어져 그 폴더(예: 세션 폴더)에 컨테이너 안에서 임시 파일을 만들 수 있다. 호스트에는 영향이 없으나 "세션 폴더에 쓰기 실패"라는 검증이 흐려진다(`/var/tmp`에서 podman으로 시험하면 "meta.json과 임대 파일은 바꿀 수 없음" 시험이 실패했다). `LOCAL_RUN_DIR`의 기본값은 `<OS 임시 폴더>/agent-run`(보통 `/tmp/agent-run`)이므로, container 프로파일을 쓰는 서버는 `LOCAL_RUN_DIR`을 `/var/lib/agent/run`처럼 임시 폴더 밖으로 **명시**한다.
 
 ### 네트워크
 서버는 `--network <CONTAINER_NETWORK>`만 붙인다. 나가는 길 제한은 운영자가 만든다. 예시 둘:

@@ -35,6 +35,7 @@ export function createState(nfsRoot: string): State {
       await writeJson(join(convDir, fileKey(b.conversation) + ".json"), value);
       return value;
     },
+    // The key is the message id alone: adapters must supply ids unique across the whole messenger.
     async claim(messageId) {
       await mkdir(seenDir, { recursive: true });
       try {

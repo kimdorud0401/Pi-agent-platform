@@ -675,6 +675,10 @@ node -e 'const c=require("crypto");const ts=String(Math.floor(Date.now()/1000));
 3. `BRIDGE_ADAPTER=<이름>`으로 고른다. 받는 주소는 `POST <서비스 주소>/messenger/<이름>`이다.
 4. `test/messenger-bridge/webhook.test.ts`처럼 서명, 본문, 답 보내기 시험을 함께 쓴다.
 
+연결부 인터페이스가 다루는 범위는 다음과 같다. 받는 경로는 `POST /messenger/<이름>` 하나다. 연결부는 헤더와 원본 본문만 받는다. 즉시 응답은 올바른 메시지가 나온 뒤 `ack(msg)`가 정한다. 그래서 주소 확인 요청에 challenge 값 같은 본문을 돌려줘야 하는 메신저, GET으로 주소를 확인하는 메신저, 서명을 query string에 싣는 메신저는 위 4단계만으로는 붙지 않는다. `src/messenger-bridge/server.ts`도 고쳐야 한다.
+
+`id`는 메신저 전체에서 고유해야 한다. 중복 판별 키가 메시지 id 하나뿐이기 때문이다. 메신저의 id가 대화방 안에서만 고유하면, 연결부가 대화방 id를 앞에 붙여 만든다(예: `<conversation>:<id>`). 그러지 않으면 다른 대화방의 글이 아무 말 없이 버려진다.
+
 ### 로컬 확인
 
 `node tools/bench/local-stack.mjs`는 가짜 Pi를 쓰는 관문과 에이전트 서버를 띄운다. 한 줄 JSON(`url`, `key`, `profile`, `agentUrl`, `internalToken`, `maxActive`)을 출력하고 계속 떠 있다. 이 출력으로 다음을 확인한다.

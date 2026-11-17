@@ -48,6 +48,7 @@ type IncomingMessage = { id: string; conversation: string; user: string; text: s
 - `id`는 메신저의 메시지 ID(재전송 판별용), `conversation`은 대화방(+스레드) ID
 - **[내 판단]** 기본 구현 `webhook`: `POST /messenger/webhook`, 본문 `{"id","conversation","user","text"}` JSON, 헤더 `X-Signature: sha256=<HMAC-SHA256(BRIDGE_WEBHOOK_SECRET, 원본 본문)>`, 시각 헤더 `X-Timestamp`(5분 넘으면 거부, 서명에 포함: `<timestamp>.<본문>`). 답은 `BRIDGE_REPLY_URL`에 같은 방식으로 서명해 `POST {"conversation","text"}`. 사내 메신저에 중계 봇을 둘 수 있으면 이것만으로 쓸 수 있고, 시험용 구현도 겸한다
 - 연결부는 `BRIDGE_ADAPTER=webhook`으로 고른다. 사내 메신저 구현은 `src/messenger-bridge/adapters/<이름>.ts`를 더하고 목록에 등록한다
+- 알려진 한계: 연결부는 `POST /messenger/<이름>` 하나에서 헤더와 원본 본문만 받고, 즉시 응답은 `ack(msg)`만 정한다. challenge 같은 확인 응답 본문, GET 확인 주소, query string 서명이 필요한 메신저는 `server.ts`도 고쳐야 한다
 
 ## 5. 대화 흐름
 

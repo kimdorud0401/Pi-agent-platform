@@ -11,6 +11,7 @@
 - `ops`: 관리자(프로파일 편집, Pi 설치)
 
 ```sh
+# 첫 줄의 중괄호 확장은 bash 문법이다(sh/dash에서는 폴더 이름이 그대로 만들어진다)
 mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,lots}
 chown -R ops:ops   <NFS>/agent/runtime <NFS>/agent/profiles
 chmod -R a+rX      <NFS>/agent/runtime <NFS>/agent/profiles     # agent는 읽기만
@@ -23,10 +24,11 @@ chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 | `runtime/`, `profiles/` | ops | 관문(프로파일 목록), 에이전트 서버 |
 | `sessions/` | 에이전트 서버 | 관문, 에이전트 서버 |
 | `servers/` | 에이전트 서버 | 관문 |
-| `lots/` | 에이전트 서버(작업 폴더), 다른 시스템(`summary.md`) | 에이전트 서버 |
+| `lots/` | 에이전트 서버(작업 폴더), 다른 시스템(`summary.md`, `index.jsonl`) | 에이전트 서버 |
 | `auth/` (`keys.json`) | 관문 | 관문만 |
 
-- 관문 계정 `gw`도 `profiles/`, `sessions/`, `servers/`를 읽을 수 있어야 한다. 같은 그룹을 쓰거나 ACL로 읽기를 준다.
+- **관문 계정 `gw`는 `profiles/`, `sessions/`, `servers/`에 읽기 권한이 있어야 한다.** 같은 그룹을 쓰거나 ACL로 읽기를 준다.
+- `lots/`에 `summary.md`, `index.jsonl`을 쓰는 다른 시스템의 계정에는 쓰기 권한이 필요하다. 공유 그룹(예: `lotwriters`)을 만들어 `lots/`를 그 그룹 소유로 하고 setgid(`chmod 2775 <NFS>/agent/lots`)를 건다. `agent` 계정도 그 그룹에 넣는다. 또는 `setfacl -m u:<계정>:rwx,d:u:<계정>:rwx <NFS>/agent/lots`(ACL) 로 준다.
 - **에이전트 서버 호스트는 `auth/`를 마운트하지 않는다.** NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 분리하거나 `agent` 계정이 접근할 수 없게 700으로 막는다. 에이전트 서버 코드는 이 경로를 읽지 않는다.
 - 원본 로그 폴더(`LOG_ROOT`, 예: `/data/lot-logs`)는 에이전트 서버에 읽기 전용으로 마운트한다. 다른 시스템이 `<LOG_ROOT>/<lot>/`로 복사해 넣는다.
 - 에이전트 서버는 반드시 전용 저권한 계정으로 실행한다. 경로 차단(`path-guard`)은 같은 계정의 다른 세션을 읽지 못하게 하는 장치이고, 계정 권한이 최종 방어선이다.

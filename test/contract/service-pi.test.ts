@@ -99,7 +99,7 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
     // 3. permissions
     assert.equal((await call("POST", `/v1/sessions/p/${bid}/messages`, alice, { message: "no" })).status, 403);
     const other = await call("GET", `/v1/sessions/p/${cid}/messages`, bob);
-    assert.ok(other.status === 403 || other.status === 404, `bob -> ${other.status}`);
+    assert.equal(other.status, 403, other.text);
 
     // 4. lot summary is prepended to the next message the model sees
     mkdirSync(p.lotOut("L1"), { recursive: true });

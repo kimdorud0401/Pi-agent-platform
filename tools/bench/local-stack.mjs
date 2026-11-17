@@ -37,11 +37,13 @@ console.log(JSON.stringify({ url: `http://127.0.0.1:${gw.server.address().port}`
 
 let closing = false;
 const stop = async () => {
-	if (closing) return;
+	if (closing) process.exit(1); // second signal: give up waiting
 	closing = true;
-	await gw.close();
-	await agent.close().catch(() => {});
+	await gw.close().catch(() => {});
+	// close() waits for running requests; stopping the manager ends them.
+	const closed = agent.close().catch(() => {});
 	await mgr.stop();
+	await closed;
 	rmSync(root, { recursive: true, force: true });
 	process.exit(0);
 };

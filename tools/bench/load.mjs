@@ -14,6 +14,10 @@ if (!a.url || !a.key || !a.profile) {
 	process.exit(2);
 }
 const sessions = Number(a.sessions), turns = Number(a.turns);
+if (!Number.isInteger(sessions) || sessions < 1 || !Number.isInteger(turns) || turns < 1) {
+	console.error("--sessions and --turns must be integers >= 1");
+	process.exit(2);
+}
 const base = a.url.replace(/\/$/, "");
 const lat = [];
 const errorsByStatus = {};
@@ -41,9 +45,9 @@ async function one(n) {
 	let id;
 	try {
 		const r = await api("POST", "/v1/sessions", { profile: a.profile, name: `load-${n}` });
-		if (!r.ok) { await r.arrayBuffer(); fail(r.status); return; }
+		if (!r.ok) { await r.arrayBuffer(); for (let t = 0; t < turns; t++) fail(r.status); return; }
 		id = (await r.json()).id;
-	} catch { fail("network"); return; }
+	} catch { for (let t = 0; t < turns; t++) fail("network"); return; }
 	for (let t = 0; t < turns; t++) {
 		const t0 = performance.now();
 		try {
@@ -64,4 +68,4 @@ console.log(JSON.stringify({
 	errorsByStatus,
 	...(maxActiveSeen !== undefined ? { maxActiveSeen } : {}),
 }));
-process.exit(failed ? 1 : 0);
+process.exitCode = failed || ok === 0 ? 1 : 0;

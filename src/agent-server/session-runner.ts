@@ -26,11 +26,20 @@ export class ResponseFormatError extends Error {
 }
 const stoppedError = () => Object.assign(new Error("session stopped"), { statusCode: 503 });
 
-const ajv = new Ajv({ allErrors: true, strict: false });
-const validators = new WeakMap<object, ValidateFunction>();
+// Test hooks: compile counter and how long to wait for an aborted send to settle.
+export const _internals = { compiles: 0, settleWaitMs: 2000 };
+
+// Keyed by content: profiles are reloaded on every start, so identity would recompile (and a repeated $id would throw).
+const ajv = new Ajv({ allErrors: true, strict: false, addUsedSchema: false });
+const validators = new Map<string, ValidateFunction>();
 const validatorFor = (schema: object) => {
-  let v = validators.get(schema);
-  if (!v) validators.set(schema, (v = ajv.compile(schema)));
+  const key = JSON.stringify(schema);
+  let v = validators.get(key);
+  if (!v) {
+    v = ajv.compile(schema);
+    _internals.compiles++;
+    validators.set(key, v);
+  }
   return v;
 };
 
@@ -63,6 +72,8 @@ export class SessionRunner {
   private waiting = new Set<Waiter>();
   private idleTimer?: NodeJS.Timeout;
   private inflight?: Flight;
+  private stopped = false;
+  private activeNotified = false;
 
   constructor(adapter: AgentAdapter, makeSpec: () => Promise<StartSpec>, hooks: { onIdle: () => void; onActive?: () => void }) {
     this.adapter = adapter;
@@ -91,13 +102,24 @@ export class SessionRunner {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     this.clearIdle();
     for (const w of this.waiting) {
       w.cancelled = true;
       w.reject(stoppedError());
     }
     this.waiting.clear();
+    try { await this.starting; } catch {} // a start in flight stops its own handle once it sees `stopped`
     await this.release();
+    this.inflight?.crash();
+    this.notifyGone();
+  }
+
+  // onActive / onIdle are paired: onIdle fires once per onActive.
+  private notifyGone() {
+    if (!this.activeNotified) return;
+    this.activeNotified = false;
+    this.hooks.onIdle();
   }
 
   // Marks the process gone and stops it; later requests wait for the stop before starting a new one.
@@ -111,20 +133,23 @@ export class SessionRunner {
   }
 
   private enqueue<T>(job: () => Promise<T>): Promise<T> {
+    if (this.stopped) return Promise.reject(stoppedError());
     this.clearIdle();
     this.pending++;
     return new Promise<T>((resolve, reject) => {
       const w: Waiter = { reject, cancelled: false };
       this.waiting.add(w);
       const prev = this.tail;
+      const finish = () => { if (--this.pending === 0) this.handle ? this.armIdle() : this.notifyGone(); };
       this.tail = (async () => {
         await prev; // tail never rejects
         this.waiting.delete(w);
-        if (w.cancelled) return;
-        try { resolve(await job()); } catch (e) { reject(e); }
-      })().finally(() => {
-        if (--this.pending === 0) this.armIdle();
-      });
+        if (w.cancelled) return finish();
+        let out: { ok: true; v: T } | { ok: false; e: unknown };
+        try { out = { ok: true, v: await job() }; } catch (e) { out = { ok: false, e }; }
+        finish(); // bookkeeping before the caller is released, so it sees a consistent state
+        if (out.ok) resolve(out.v); else reject(out.e);
+      })();
     });
   }
 
@@ -138,7 +163,7 @@ export class SessionRunner {
     this.clearIdle();
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
-      void this.release().then(() => this.hooks.onIdle());
+      void this.release().then(() => this.notifyGone());
     }, this.idleSec * 1000);
     this.idleTimer.unref();
   }
@@ -150,14 +175,24 @@ export class SessionRunner {
       try {
         const spec = await this.makeSpec();
         const h = await this.adapter.start(spec);
+        if (this.stopped) {
+          try { await h.stop(); } catch {}
+          throw stoppedError();
+        }
         this.idleSec = spec.profile.idleTimeoutSec;
         this.schema = spec.profile.responseSchema;
         this.handle = h;
         h.onExit(() => {
-          if (this.handle === h) this.handle = undefined;
+          if (this.handle === h) {
+            this.handle = undefined;
+            if (this.pending === 0) { this.clearIdle(); this.notifyGone(); }
+          }
           if (this.inflight?.h === h) this.inflight.crash();
         });
-        this.hooks.onActive?.();
+        if (!this.activeNotified) {
+          this.activeNotified = true;
+          this.hooks.onActive?.();
+        }
         return h;
       } finally {
         this.starting = undefined;
@@ -170,38 +205,49 @@ export class SessionRunner {
     let timedOut = false, crashed = false;
     let abortDone: Promise<void> = Promise.resolve();
     let timer: NodeJS.Timeout | undefined;
+    let exSettled: Promise<unknown> = Promise.resolve();
     let fail!: (e: unknown) => void;
     const guard = new Promise<never>((_, rej) => {
       fail = rej;
       timer = setTimeout(() => {
         timedOut = true;
-        abortDone = this.abortForTimeout();
+        abortDone = this.abortForTimeout(exSettled);
         void abortDone.then(() => rej(new TimeoutError(`request timed out after ${opts.timeoutSec ?? 600}s`)));
       }, (opts.timeoutSec ?? 600) * 1000);
+      timer.unref();
     });
     guard.catch(() => {});
-    const flight: Flight = { crash: () => { crashed = true; fail(new AgentCrashedError()); } };
+    const flight: Flight = { crash: () => { crashed = true; fail(this.stopped ? stoppedError() : new AgentCrashedError()); } };
     this.inflight = flight;
     const emit = (e: AgentEvent) => { try { opts.onEvent?.(e); } catch {} };
     try {
-      return await Promise.race([this.exchange(message, opts, flight, emit, () => timedOut), guard]);
+      const ex = this.exchange(message, opts, flight, emit, () => timedOut);
+      exSettled = ex.then(() => {}, () => {});
+      return await Promise.race([ex, guard]);
     } catch (e) {
       if (timedOut) {
         await abortDone;
         throw e instanceof TimeoutError ? e : new TimeoutError(`request timed out after ${opts.timeoutSec ?? 600}s`);
       }
-      throw crashed && !(e instanceof AgentCrashedError) ? new AgentCrashedError(e) : e;
+      if (!crashed) throw e;
+      throw this.stopped ? stoppedError() : e instanceof AgentCrashedError ? e : new AgentCrashedError(e);
     } finally {
       clearTimeout(timer);
       if (this.inflight === flight) this.inflight = undefined;
     }
   }
 
-  private async abortForTimeout(): Promise<void> {
+  private async abortForTimeout(settled: Promise<unknown>): Promise<void> {
     const h = this.handle;
     if (!h) return;
     try {
       await h.abort();
+      // Never two sends on one handle: if the old send does not settle, drop the process.
+      let t: NodeJS.Timeout | undefined;
+      const gaveUp = new Promise<boolean>((r) => { t = setTimeout(() => r(true), _internals.settleWaitMs); t.unref(); });
+      const stuck = await Promise.race([settled.then(() => false), gaveUp]);
+      clearTimeout(t);
+      if (stuck) await this.release();
     } catch {
       await this.release(); // abort failed: treat the process as gone
     }

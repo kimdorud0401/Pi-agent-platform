@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { AgentAdapter, AgentHandle, StartSpec } from "../../src/agent-server/adapter.ts";
 import { ModelError } from "../../src/agent-server/pi-adapter.ts";
-import { AgentCrashedError, ResponseFormatError, SessionRunner, TimeoutError } from "../../src/agent-server/session-runner.ts";
+import { AgentCrashedError, ResponseFormatError, SessionRunner, TimeoutError, _internals } from "../../src/agent-server/session-runner.ts";
 import type { Profile } from "../../src/shared/profile.ts";
 import type { AgentEvent } from "../../src/shared/types.ts";
 
@@ -17,6 +17,7 @@ class FakeHandle implements AgentHandle {
   stopped = false;
   aborts = 0;
   abortFails = false;
+  abortKeepsHanging = false;
   private hangReject?: (e: Error) => void;
   constructor(agent: FakeAgent) { this.agent = agent; }
   async send(message: string, onEvent: (e: AgentEvent) => void): Promise<string> {
@@ -35,7 +36,7 @@ class FakeHandle implements AgentHandle {
   async abort() {
     this.aborts++;
     if (this.abortFails) throw new Error("abort failed");
-    this.hangReject?.(new ModelError("run aborted"));
+    if (!this.abortKeepsHanging) this.hangReject?.(new ModelError("run aborted"));
   }
   async history() { return [{ role: "user" }]; }
   async stop() { this.stopped = true; this.crash(); } // killing the process fires onExit and fails the in-flight send
@@ -52,8 +53,12 @@ class FakeAgent implements AgentAdapter {
   maxRunning = 0;
   handles: FakeHandle[] = [];
   script: (message: string, h: FakeHandle) => Promise<string> | string = () => "ok";
+  startDelay = 0;
+  failNextStart = false;
   async start(_spec: StartSpec) {
     this.starts++;
+    if (this.startDelay) await sleep(this.startDelay);
+    if (this.failNextStart) { this.failNextStart = false; throw new Error("spawn failed"); }
     const h = new FakeHandle(this);
     this.handles.push(h);
     return h;
@@ -70,9 +75,12 @@ const spec = (profile: Profile): StartSpec => ({
 });
 function setup(over: Partial<Profile> = {}) {
   const agent = new FakeAgent();
-  const calls = { idle: 0, active: 0 };
-  const profile = mkProfile(over);
-  const runner = new SessionRunner(agent, async () => spec(profile), { onIdle: () => calls.idle++, onActive: () => calls.active++ });
+  const calls = { idle: 0, active: 0, log: [] as string[] };
+  // like the real session manager, reload the profile (fresh schema object) on every start
+  const runner = new SessionRunner(agent, async () => spec(mkProfile({ ...over, ...(over.responseSchema ? { responseSchema: structuredClone(over.responseSchema) } : {}) })), {
+    onIdle: () => { calls.idle++; calls.log.push("idle"); },
+    onActive: () => { calls.active++; calls.log.push("active"); },
+  });
   return { agent, runner, calls };
 }
 const schema = { type: "object", properties: { n: { type: "number" } }, required: ["n"] };
@@ -283,7 +291,7 @@ test("stop하면 대기 중 요청은 503, 프로세스는 내려감", async () 
   await runner.stop();
   await assert.rejects(queued, (e: any) => e.statusCode === 503 && e.message === "session stopped");
   await assert.rejects(queued2, (e: any) => e.statusCode === 503);
-  await assert.rejects(first);
+  await assert.rejects(first, (e: any) => e.statusCode === 503 && e.message === "session stopped");
   assert.equal(agent.handles[0].stopped, true);
   assert.equal(runner.active, false);
   assert.deepEqual(agent.messages, ["a"]);
@@ -301,4 +309,103 @@ test("ModelError는 그대로 전달됨", async () => {
   agent.script = () => { throw new ModelError("model returned no answer"); };
   await assert.rejects(runner.send("x"), ModelError);
   await runner.stop();
+});
+
+test("요청 중 프로세스가 죽으면 onIdle이 한 번 호출됨", async () => {
+  const { agent, runner, calls } = setup();
+  agent.script = (_m, h) => { setTimeout(() => h.crash(), 10); return h.hang(); };
+  await assert.rejects(runner.send("die"), AgentCrashedError);
+  assert.equal(calls.idle, 1);
+  assert.equal(calls.active, 1);
+});
+
+test("쉬는 중 프로세스가 죽으면 쉬는 시간을 기다리지 않고 onIdle", async () => {
+  const { agent, runner, calls } = setup({ idleTimeoutSec: 600 });
+  await runner.send("hi");
+  agent.handles[0].crash();
+  assert.equal(runner.active, false);
+  assert.equal(calls.idle, 1);
+  await runner.send("again"); // restart; the old idle timer must not fire later
+  assert.equal(agent.starts, 2);
+  await runner.stop();
+});
+
+test("onActive와 onIdle이 번갈아 호출됨", async () => {
+  const { agent, runner, calls } = setup({ idleTimeoutSec: 0.05 });
+  await runner.send("1");
+  agent.handles[0].crash();
+  await runner.send("2");
+  await sleep(150);
+  await runner.send("3");
+  await runner.stop();
+  assert.deepEqual(calls.log, ["active", "idle", "active", "idle", "active", "idle"]);
+});
+
+test("abort 실패로 프로세스를 놓아도 onIdle", async () => {
+  const { agent, runner, calls } = setup();
+  agent.script = (_m, h) => { h.abortFails = true; return h.hang(); };
+  await assert.rejects(runner.send("slow", { timeoutSec: 0.03 }), TimeoutError);
+  assert.equal(calls.idle, 1);
+});
+
+test("같은 $id의 같은 스키마는 프로세스를 다시 띄워도 한 번만 컴파일됨", async () => {
+  const s = { $id: "https://example.test/dup-schema", type: "object", properties: { z: { type: "number" } }, required: ["z"] };
+  const { agent, runner } = setup({ responseSchema: s, idleTimeoutSec: 0.03 });
+  agent.script = () => '{"z": 1}';
+  const before = _internals.compiles;
+  assert.deepEqual((await runner.send("a")).structured, { z: 1 });
+  await sleep(100);
+  assert.deepEqual((await runner.send("b")).structured, { z: 1 });
+  assert.equal(agent.starts, 2);
+  assert.equal(_internals.compiles - before, 1);
+  await runner.stop();
+});
+
+test("시작 중 stop하면 늦게 뜬 프로세스도 내리고 요청은 503", async () => {
+  const { agent, runner, calls } = setup();
+  agent.startDelay = 50;
+  const p = runner.send("hi");
+  p.catch(() => {});
+  await sleep(10);
+  await runner.stop();
+  await assert.rejects(p, (e: any) => e.statusCode === 503 && e.message === "session stopped");
+  assert.equal(agent.handles[0].stopped, true);
+  assert.equal(runner.active, false);
+  assert.deepEqual(agent.messages, []);
+  assert.equal(calls.active, 0);
+});
+
+test("stop 뒤의 요청은 모두 503이고 프로세스를 띄우지 않음", async () => {
+  const { agent, runner } = setup();
+  await runner.stop();
+  const is503 = (e: any) => e.statusCode === 503 && e.message === "session stopped";
+  await assert.rejects(runner.send("x"), is503);
+  await assert.rejects(runner.history(), is503);
+  await assert.rejects(runner.runBetweenTurns(async () => 1), is503);
+  assert.equal(agent.starts, 0);
+});
+
+test("start가 실패해도 다음 요청이 다시 시도해 성공", async () => {
+  const { agent, runner } = setup();
+  agent.failNextStart = true;
+  await assert.rejects(runner.send("a"), /spawn failed/);
+  assert.equal(runner.active, false);
+  assert.equal((await runner.send("b")).text, "ok");
+  assert.equal(agent.starts, 2);
+  await runner.stop();
+});
+
+test("abort 뒤에도 send가 안 끝나면 프로세스를 놓고 다음 요청은 새로 뜸", async () => {
+  _internals.settleWaitMs = 40;
+  try {
+    const { agent, runner } = setup();
+    agent.script = (m, h) => { if (m === "slow") { h.abortKeepsHanging = true; return h.hang(); } return "ok"; };
+    await assert.rejects(runner.send("slow", { timeoutSec: 0.03 }), TimeoutError);
+    assert.equal(agent.handles[0].stopped, true);
+    assert.equal((await runner.send("next")).text, "ok");
+    assert.equal(agent.starts, 2);
+    await runner.stop();
+  } finally {
+    _internals.settleWaitMs = 2000;
+  }
 });

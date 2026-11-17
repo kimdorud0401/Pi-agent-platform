@@ -4,6 +4,7 @@ type Pending = { resolve: (msg: any) => void; reject: (err: Error) => void; time
 type ExitCb = (code: number | null, stderrTail: string) => void;
 
 const STDERR_TAIL = 4096;
+const CLOSE_GRACE_MS = 1000;
 
 // A listener's exception must not escape into a stream handler (it would become uncaught).
 const safeCall = (fn: () => void) => {
@@ -25,6 +26,7 @@ export class JsonlProcess {
   private seq = 0;
   private buf = "";
   private stderrTail = "";
+  private closeTimer: NodeJS.Timeout | undefined;
 
   constructor(command: string, args: string[], opts: { cwd: string; env: Record<string, string> }) {
     this.exitedPromise = new Promise((r) => (this.markExited = r));
@@ -44,6 +46,14 @@ export class JsonlProcess {
     });
     // 'close' (not 'exit') so every stdout line is delivered before pending requests are rejected.
     this.child.on("close", (code) => this.finish(code));
+    // A grandchild holding inherited stdio can delay 'close' forever; give up on it after a grace period.
+    this.child.on("exit", (code) => {
+      this.closeTimer = setTimeout(() => {
+        this.child.stdout!.destroy();
+        this.child.stderr!.destroy();
+        this.finish(code);
+      }, CLOSE_GRACE_MS);
+    });
   }
 
   request(cmd: Record<string, unknown>, timeoutMs = 30000): Promise<any> {
@@ -108,6 +118,7 @@ export class JsonlProcess {
 
   private finish(code: number | null) {
     if (this.exit) return;
+    clearTimeout(this.closeTimer);
     this.exit = { code };
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);

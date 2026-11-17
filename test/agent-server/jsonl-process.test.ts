@@ -165,6 +165,28 @@ test("stop은 표준입력을 닫아 정상 종료시킴", async () => {
   await p.stop(); // second call after exit resolves
 });
 
+test("손자 프로세스가 stdout을 쥐고 있어도 종료를 알림", { timeout: 4000 }, async () => {
+  // Grandchild inherits the child's stdout and outlives it, so 'close' never arrives on its own.
+  // detached: on Windows a non-detached grandchild is killed with the child (libuv job object).
+  const p = spawnNode(
+    "const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},5000)'],{stdio:'inherit',detached:true});" +
+      "process.stdout.write(JSON.stringify({gpid:c.pid})+'\\n');function on(){}" + READER,
+  );
+  const gpid = await new Promise<number>((r) => p.onEvent((m) => r(m.gpid)));
+  try {
+    const exit = exited(p);
+    const t0 = Date.now();
+    await p.stop();
+    assert.equal((await exit).code, 0);
+    assert.ok(Date.now() - t0 < 3000);
+    await assert.rejects(p.request({ type: "x" }), /exited/);
+  } finally {
+    try {
+      process.kill(gpid);
+    } catch {}
+  }
+});
+
 test("stop은 유예 시간 뒤 강제 종료", async () => {
   const p = spawnNode("setInterval(()=>{},1000)");
   const exit = exited(p);

@@ -1,0 +1,18 @@
+import { join } from "node:path";
+
+export function paths(nfsRoot: string, logRoot: string) {
+  const root = join(nfsRoot, "agent");
+  const profilesRoot = join(root, "profiles");
+  const sessionsRoot = (profile: string) => join(root, "sessions", profile);
+  return {
+    runtime: (agent: string, version: string) => join(root, "runtime", agent, version),
+    profileDir: (profile: string) => join(profilesRoot, profile),
+    profilesRoot,
+    sessionDir: (profile: string, id: string) => join(sessionsRoot(profile), id),
+    sessionsRoot,
+    serversDir: join(root, "servers"),
+    authDir: join(root, "auth"),
+    lotOut: (lot: string) => join(root, "lots", lot),
+    lotLogs: (lot: string) => join(logRoot, lot),
+  };
+}

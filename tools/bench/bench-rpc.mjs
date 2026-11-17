@@ -1,13 +1,13 @@
-// Throwaway spike: N `pi --mode rpc` processes, measure time-to-first-response and memory.
+// Usage: [PI_CLI=<cli.js>] node bench-rpc.mjs <N>. N `pi --mode rpc` processes, measure time-to-first-response and memory.
 import { spawn, execSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 const N = Number(process.argv[2] ?? 10);
 const root = import.meta.dirname;
-const cli = path.join(root, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
-const agentDir = path.join(root, "agentdir");
-mkdirSync(agentDir, { recursive: true });
+const cli = process.env.PI_CLI ?? path.join(root, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+const agentDir = mkdtempSync(path.join(tmpdir(), "bench-agent-"));
 
 function start(i) {
 	return new Promise((resolve, reject) => {
@@ -43,9 +43,20 @@ const procs = await Promise.all(Array.from({ length: N }, (_, i) => start(i)));
 const wall = performance.now() - t0;
 await new Promise((r) => setTimeout(r, 3000)); // let memory settle
 const ids = procs.map((x) => x.p.pid).join(",");
-const out = execSync(
-	`powershell -NoProfile -Command "Get-Process -Id ${ids} | ForEach-Object { '{0} {1}' -f $_.WorkingSet64, $_.PrivateMemorySize64 }"`,
-).toString().trim().split(/\r?\n/).map((l) => l.split(" ").map(Number));
+// [workingSet/RSS bytes, private bytes/peak RSS bytes] per process
+function memory() {
+	if (process.platform !== "win32") {
+		return procs.map((x) => {
+			const st = readFileSync(`/proc/${x.p.pid}/status`, "utf8");
+			const kb = (k) => Number(new RegExp(`^${k}:\\s+(\\d+) kB`, "m").exec(st)?.[1] ?? 0) * 1024;
+			return [kb("VmRSS"), kb("VmHWM")]; // on Linux "private" column is the peak RSS
+		});
+	}
+	return execSync(
+		`powershell -NoProfile -Command "Get-Process -Id ${procs.map((x) => x.p.pid).join(",")} | ForEach-Object { '{0} {1}' -f $_.WorkingSet64, $_.PrivateMemorySize64 }"`,
+	).toString().trim().split(/\r?\n/).map((l) => l.split(" ").map(Number));
+}
+const out = memory();
 const mb = (b) => (b / 1048576).toFixed(0);
 const avg = (a) => a.reduce((s, x) => s + x, 0) / a.length;
 const ms = procs.map((x) => x.ms).sort((a, b) => a - b);

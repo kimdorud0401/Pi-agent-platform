@@ -1,0 +1,193 @@
+# 운영 안내서 (1단계: 관문 + 에이전트 서버)
+
+대상: 서버를 설치하고 운영하는 사람. 구조 설명은 `docs/superpowers/specs/2026-11-17-agent-server-design.md`를 본다.
+구성: 관문(`src/gateway/main.ts`, 공개 `/v1` API) → 에이전트 서버(`src/agent-server/main.ts`, 내부 API) → 세션마다 Pi 프로세스 하나. 모든 상태는 공유 NFS 폴더에 있다.
+
+## 1. NFS 폴더 만들기
+
+`<NFS>`는 NFS 마운트 지점이다. 계정 이름은 예시다.
+- `gw`: 관문을 실행하는 계정
+- `agent`: 에이전트 서버를 실행하는 전용 저권한 계정. 셸 로그인 없음, 다른 파일 접근 권한 없음
+- `ops`: 관리자(프로파일 편집, Pi 설치)
+
+```sh
+mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,lots}
+chown -R ops:ops   <NFS>/agent/runtime <NFS>/agent/profiles
+chmod -R a+rX      <NFS>/agent/runtime <NFS>/agent/profiles     # agent는 읽기만
+chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers <NFS>/agent/lots
+chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
+```
+
+| 폴더 | 쓰는 쪽 | 읽는 쪽 |
+|---|---|---|
+| `runtime/`, `profiles/` | ops | 관문(프로파일 목록), 에이전트 서버 |
+| `sessions/` | 에이전트 서버 | 관문, 에이전트 서버 |
+| `servers/` | 에이전트 서버 | 관문 |
+| `lots/` | 에이전트 서버(작업 폴더), 다른 시스템(`summary.md`) | 에이전트 서버 |
+| `auth/` (`keys.json`) | 관문 | 관문만 |
+
+- 관문 계정 `gw`도 `profiles/`, `sessions/`, `servers/`를 읽을 수 있어야 한다. 같은 그룹을 쓰거나 ACL로 읽기를 준다.
+- **에이전트 서버 호스트는 `auth/`를 마운트하지 않는다.** NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 분리하거나 `agent` 계정이 접근할 수 없게 700으로 막는다. 에이전트 서버 코드는 이 경로를 읽지 않는다.
+- 원본 로그 폴더(`LOG_ROOT`, 예: `/data/lot-logs`)는 에이전트 서버에 읽기 전용으로 마운트한다. 다른 시스템이 `<LOG_ROOT>/<lot>/`로 복사해 넣는다.
+- 에이전트 서버는 반드시 전용 저권한 계정으로 실행한다. 경로 차단(`path-guard`)은 같은 계정의 다른 세션을 읽지 못하게 하는 장치이고, 계정 권한이 최종 방어선이다.
+
+## 2. Pi 설치 (폐쇄망)
+
+Node 22.19 이상이 필요하다(`node -v`). 사내 npm 미러에 `@earendil-works/pi-coding-agent@1.5.2`와 의존 패키지가 있어야 한다(없으면 미리 올린다).
+
+```sh
+mkdir -p <NFS>/agent/runtime/pi/1.5.2 && cd <NFS>/agent/runtime/pi/1.5.2
+npm init -y
+npm install --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
+ls node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js    # 서버가 쓰는 경로
+```
+
+서버는 프로파일의 `runtimeVersion`으로 `runtime/pi/<버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`를 찾는다. `--ignore-scripts`는 설치 스크립트가 돌지 않게 한다.
+
+서비스 코드는 관문·에이전트 서버 호스트마다 같은 버전을 두고 `npm ci --omit=dev`로 의존성(`fastify`, `ajv`)을 설치한다. 실행은 `node src/.../main.ts`(Node가 타입을 지우고 실행한다).
+
+## 3. 프로파일 폴더 예시
+
+`<NFS>/agent/profiles/<이름>/` (이름 규칙: 영문·숫자·`.`·`_`·`-`, 최대 64자, `..` 불가)
+
+```
+profiles/lot-status/
+  profile.json
+  agent/
+    models.json
+    SYSTEM.md
+    skills/            (선택)
+```
+
+`profile.json`
+```json
+{
+  "agent": "pi",
+  "runtimeVersion": "1.5.2",
+  "model": "internal/<모델 ID>",
+  "tools": ["read", "grep", "find", "ls"],
+  "isolation": "account",
+  "allowShellWithoutContainer": false,
+  "attachLotSummary": true,
+  "idleTimeoutSec": 600
+}
+```
+- `tools`를 생략하면 `read,grep,find,ls`. `bash`, `write`, `edit`를 넣으려면 `"allowShellWithoutContainer": true`가 필요하다(이 경우 경로 차단이 셸을 막지 못한다). `"isolation": "container"`는 아직 지원하지 않아 거부된다.
+- `model`은 `<models.json의 provider 이름>/<모델 ID>`.
+- `idleTimeoutSec`: 요청이 없으면 이 시간(초) 뒤 프로세스를 내린다.
+
+`agent/models.json` (사내 모델 서버, OpenAI 호환)
+```json
+{"providers":{"internal":{"baseUrl":"http://<모델 서버>:<포트>/v1","api":"openai-completions","apiKey":"<키>","models":[{"id":"<모델 ID>","contextWindow":64000,"maxTokens":4096}]}}}
+```
+`contextWindow`는 **실제 모델 값**으로 적는다. Pi가 자동 요약하는 시점이 이 값으로 정해진다. 이 파일에는 접속 정보가 있어 세션 프로세스가 읽지 못하게 막혀 있다(서버가 로컬 복사본을 만들어 쓴다).
+
+`agent/SYSTEM.md`: 시스템 프롬프트(자유 문장). `agent/skills/`: Pi 스킬 폴더(선택). 프로파일 수정은 새로 뜨는 프로세스부터 적용된다.
+
+## 4. 환경변수와 실행
+
+관문 (`gw` 계정)
+
+| 변수 | 필수 | 기본 | 설명 |
+|---|---|---|---|
+| `NFS_ROOT` | 예 | | `<NFS>` (그 아래 `agent/`) |
+| `LOG_ROOT` | 예 | | 원본 로그 경로 |
+| `INTERNAL_TOKEN` | 예 | | 관문과 에이전트 서버가 공유하는 비밀값 |
+| `PORT` | 아니오 | 8080 | |
+
+```sh
+NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PORT=8080 node src/gateway/main.ts
+```
+
+에이전트 서버 (`agent` 계정, 서버마다)
+
+| 변수 | 필수 | 기본 | 설명 |
+|---|---|---|---|
+| `NFS_ROOT`, `LOG_ROOT`, `INTERNAL_TOKEN` | 예 | | 관문과 같은 값 |
+| `ADVERTISE_ADDR` | 예 | | 관문이 접속할 `host:port`. 서버 식별자로도 쓰이므로 서버마다 달라야 한다 |
+| `PORT` | 아니오 | 8081 | `ADVERTISE_ADDR`의 포트와 같게 한다 |
+| `MAX_ACTIVE` | 아니오 | 50 | 동시 활성 Pi 프로세스 상한. 정수가 아니면 기동 실패 |
+| `LOCAL_RUN_DIR` | 아니오 | OS 임시 폴더/agent-run | 서버 로컬 디스크. 프로파일 `agent/`의 복사본이 여기에 생긴다 |
+
+```sh
+NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> \
+ADVERTISE_ADDR=agent1.example:8081 PORT=8081 MAX_ACTIVE=50 LOCAL_RUN_DIR=/var/lib/agent/run \
+node src/agent-server/main.ts
+```
+종료는 SIGTERM 또는 SIGINT. 필수 변수가 빠지면 이유를 출력하고 바로 종료한다. 프로세스 관리(systemd 등)는 환경에 맞게 구성한다.
+
+## 5. 최초 관리자 키 발급
+
+관문 호스트에서(`gw` 계정, `NFS_ROOT`만 필요):
+```sh
+NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject admin --profiles lot-status --admin --base
+```
+키(`ak_...`)가 한 번만 출력된다. 저장소에는 해시만 남으므로 분실하면 새로 발급한다. `--base`는 기준 세션에 메시지를 보낼 수 있는 권한(`canWriteBaseSession`)이다. 이후 키는 관리자 키로 `POST /v1/admin/keys`(발급), `GET /v1/admin/keys`(목록), `DELETE /v1/admin/keys/<id>`(폐기)를 쓴다.
+
+## 6. curl 예시
+
+```sh
+GW=http://gateway:8080; KEY=ak_...
+
+# (1) 세션 생성. 기준 세션은 -d '{"profile":"lot-status","base":true,"lot":"L1"}' (base 권한 필요)
+curl -s -X POST $GW/v1/sessions -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"profile":"lot-status","name":"test"}'            # -> {"id":"<ID>", ...}
+
+# (2) 메시지: 일반(JSON) 응답, 그리고 스트림(SSE) 응답
+curl -s -X POST $GW/v1/sessions/lot-status/<ID>/messages -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"message":"현황 알려줘","stream":false}'           # -> {"text":"..."}
+curl -N -X POST $GW/v1/sessions/lot-status/<ID>/messages -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"message":"현황 알려줘","stream":true}'            # -> data: {...} 줄들, 마지막이 {"type":"done",...}
+
+# (3) 복사 (기준 세션 -> 내 복사본)
+curl -s -X POST $GW/v1/sessions/lot-status/lot-L1/copy -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d '{"name":"mine"}'
+
+# (4) 이력
+curl -s $GW/v1/sessions/lot-status/<ID>/messages -H "Authorization: Bearer $KEY"
+```
+기준 세션 ID는 `lot-<lot ID>`. `<NFS>/agent/lots/<lot>/summary.md`가 있으면 그 lot 세션의 메시지마다 앞에 `[lot 현황 요약]`으로 붙는다.
+
+## 7. 에이전트 서버 추가
+
+새 호스트에 같은 코드와 같은 NFS(`auth/` 제외)를 마운트하고 4장의 명령으로 기동한다. `ADVERTISE_ADDR`만 서버마다 다르게 한다. 기동하면 `servers/<ADVERTISE_ADDR>.json`이 생기고 주기적으로 갱신되며, 관문이 자동으로 대상에 넣는다. 관문 설정 변경은 없다. 확인:
+```sh
+curl -H "x-internal-token: <비밀값>" http://<서버>/internal/health      # -> {"active":0,"max":50}
+```
+갱신이 끊긴 서버는 관문이 건너뛴다. 서버를 내릴 때는 SIGTERM을 쓴다(진행 중 요청은 중단되고 임대는 반환된다).
+
+## 8. Pi 업데이트 절차
+
+1. 새 버전을 새 폴더에 설치한다(기존 버전은 그대로): `runtime/pi/<새 버전>/`에 2장 명령으로.
+2. **경로 규칙 재확인**: 경로 차단(`src/agent-server/path-guard.ts`)은 Pi가 도구 인자의 경로를 해석하는 규칙(`~`, `@` 접두 등)에 맞춰 만들어져 있다. 새 버전의 `node_modules/@earendil-works/pi-coding-agent/dist/utils/paths.js`를 이전 버전과 비교해 바뀐 규칙이 있으면 `path-guard.ts`와 `test/contract/path-guard-pi.test.ts`를 먼저 고친다.
+3. 계약 시험: 코드 저장소에서
+   `PI_CLI=<NFS>/agent/runtime/pi/<새 버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js npm test`
+   실제 Pi를 쓰는 시험(`test/contract/*`, `test/agent-server/pi-adapter.test.ts`)이 모두 통과해야 한다. `PI_CLI`가 없으면 이 시험들은 건너뛰어진다.
+4. 시험용 프로파일 하나의 `profile.json`에서 `runtimeVersion`만 새 버전으로 바꿔 써 본다(새로 뜨는 프로세스부터 적용).
+5. 문제가 없으면 다른 프로파일을 같은 방식으로 올린다. 문제가 생기면 `runtimeVersion`을 되돌린다.
+
+## 9. 운영 투입 전 측정
+
+운영 서버(Linux, 실제 NFS)에서 다음을 재고 기록한다. 개발 PC(Windows) 값은 참고만 한다.
+- **프로세스당 메모리**: `PI_CLI=<cli.js> node tools/bench/bench-rpc.mjs 20`. Linux에서는 `/proc/<pid>/status`의 `VmRSS`/`VmHWM`을 읽는다(출력 `workingSetMB`는 RSS, `privateMB`는 최대 RSS). `MAX_ACTIVE`를 이 값으로 정한다.
+- **응답 지연과 상한 동작**:
+  `node tools/bench/load.mjs --url http://gateway:8080 --key <키> --profile <이름> --sessions 50 --turns 5 --agent-url http://<서버> --internal-token <비밀값>`
+  출력의 `latencyMs`, `errorsByStatus`, `maxActiveSeen`을 본다. 모든 서버가 상한이면 새 세션 요청은 503이다. 실패가 하나라도 있으면 종료 코드 1.
+- **NFS 임대 원자성**: 임대는 `link`의 원자성에 의존한다. 두 호스트에서 같은 대상 이름(`.../lease.json.1`)으로 동시에 `ln <각자의 파일> <대상>`을 수백 번 시도해 한쪽만 성공하고 다른 쪽은 `EEXIST`가 나는지 확인한다.
+- **시계 동기화**: 서버 간 시각 차이가 임대 만료(30초)에 비해 충분히 작아야 한다. 모든 서버에서 NTP 동기화 상태를 확인한다(`chronyc tracking`).
+- **NFS 마운트 옵션**: `lookupcache`, `actimeo`를 확인한다. 한 서버가 만든 새 파일(`lease.json.N`, `meta.json`)을 다른 서버가 늦게 보면 임대 판단이 늦어진다(예: `lookupcache=positive`). 서버 A에서 파일을 만들고 B에서 보일 때까지의 시간을 잰다.
+- **모델 컨텍스트 창**: `models.json`의 `contextWindow`가 실제 사내 모델의 입력 한도와 같은지, 상태 메시지 수십 건과 `summary.md`가 쌓였을 때 자동 요약이 언제 일어나는지 본다.
+
+## 10. 종료 확인(스모크)
+
+```sh
+# 1) 에이전트 서버를 기동하고 세션을 만든 뒤, 오래 걸리는 요청을 보낸다
+curl -N -X POST $GW/v1/sessions/lot-status/<ID>/messages -H "Authorization: Bearer $KEY" \
+  -H 'content-type: application/json' -d '{"message":"긴 작업","stream":true,"timeoutSec":300}' &
+# 2) 에이전트 서버에 SIGTERM
+kill -TERM <에이전트 서버 PID>
+# 3) 몇 초 안에 서버와 Pi 자식 프로세스가 모두 사라졌는지 확인
+sleep 5; ps -p <에이전트 서버 PID>; pgrep -af 'pi-coding-agent'
+# 4) 임대 확인: 번호가 가장 큰 lease.json.<N>의 expiresAt이 0이거나 파일이 없어야 한다
+ls <NFS>/agent/sessions/lot-status/<ID>/; cat <NFS>/agent/sessions/lot-status/<ID>/lease.json.<가장 큰 N>
+```
+서버는 몇 초 안에 종료해야 하고(두 번째 신호를 받으면 즉시 종료), `servers/<ADVERTISE_ADDR>.json`도 지워져야 한다. 임대가 남아 있으면 만료(30초)될 때까지 다른 서버가 그 세션을 인수하지 못한다.

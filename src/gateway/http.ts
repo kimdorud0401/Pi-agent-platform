@@ -1,6 +1,7 @@
 import http from "node:http";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import Fastify, { LogController } from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { readJson } from "../shared/json-file.ts";
@@ -18,7 +19,7 @@ export type GatewayConfig = {
 };
 
 declare module "fastify" {
-  interface FastifyRequest { caller: Caller | null; t0: number }
+  interface FastifyRequest { caller: Caller | null; t0: number; audit: Record<string, string> | null }
 }
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -40,6 +41,7 @@ const schemas = {
 } as const;
 
 // Errors that prove the request never reached an agent server; anything else after sending may have run.
+const OWNER_DOWN = "session owner unavailable, retry later";
 const NOT_DELIVERED = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH"]);
 type Up = { status: number; type: string; body: AsyncIterable<Buffer | string> };
 const readText = async (b: AsyncIterable<Buffer | string>) => {
@@ -47,6 +49,19 @@ const readText = async (b: AsyncIterable<Buffer | string>) => {
   for await (const c of b) s += c.toString();
   return s;
 };
+
+// One SSE block as the caller may see it: an error event never carries the internal ownerAddr.
+function publicBlock(block: string): string {
+  if (!block.startsWith("data: ")) return block;
+  try {
+    const e = JSON.parse(block.slice(6));
+    if (e?.type !== "error" || !("ownerAddr" in e)) return block;
+    delete e.ownerAddr;
+    return `data: ${JSON.stringify(e)}`;
+  } catch {
+    return block;
+  }
+}
 
 function rawRequest(addr: string, token: string, subject: string, method: string, urlPath: string, body?: string): Promise<http.IncomingMessage> {
   const i = addr.lastIndexOf(":");
@@ -76,13 +91,14 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const app = Fastify({ bodyLimit: 1_100_000, logger: cfg.logger ?? false, logController: new LogController({ disableRequestLogging: true }), ajv: { customOptions: { removeAdditional: false } } });
   app.decorateRequest("caller", null);
   app.decorateRequest("t0", 0);
+  app.decorateRequest("audit", null);
 
   // One line per request: never the body, the key or the Authorization header.
   const logged = new WeakSet<object>();
   const logLine = (req: FastifyRequest, status: number) => {
     if (logged.has(req)) return;
     logged.add(req);
-    app.log.info({ subject: req.caller?.subject ?? "-", method: req.method, route: req.routeOptions?.url ?? "unmatched", status, ms: Date.now() - req.t0 }, "request");
+    app.log.info({ subject: req.caller?.subject ?? "-", ...req.audit, method: req.method, route: req.routeOptions?.url ?? "unmatched", status, ms: Date.now() - req.t0 }, "request");
   };
   app.addHook("onRequest", async (req) => { req.t0 = Date.now(); });
   app.addHook("onResponse", async (req, reply) => logLine(req, reply.statusCode));
@@ -114,14 +130,16 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       }
       if (res && res.statusCode === 503) { res.resume(); res = null; }
       if (!res) {
+        if (redirected) throw fail(503, OWNER_DOWN); // never try a non-owner after a redirect: it would only answer 409 again
         exclude.push(addr);
         if (++failures > 2) throw fail(503, "no agent server available");
         addr = await pick(profile, id, exclude);
         continue;
       }
       const type = String(res.headers["content-type"] ?? "");
-      if (res.statusCode === 409 && !redirected) {
+      if (res.statusCode === 409) {
         const text = await readText(res);
+        if (redirected) throw fail(503, OWNER_DOWN); // the owner itself says "not mine": the lease is changing hands
         let owner: unknown;
         try { owner = JSON.parse(text).ownerAddr; } catch {}
         if (typeof owner === "string" && owner) { redirected = true; addr = owner; continue; }
@@ -149,13 +167,14 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const canSee = (c: Caller, m: SessionMeta) => m.kind === "base" || m.owner === c.subject || c.admin;
   const canWrite = (c: Caller, m: SessionMeta) => (m.kind === "base" ? c.canWriteBaseSession : m.owner === c.subject || c.admin);
   // Names are checked before any file path or internal URL is built.
-  const checkNames = (profile: string, id?: string, lot?: string) => {
+  const checkNames = (req: FastifyRequest, profile: string, id?: string, lot?: string) => {
     assertName("profile", profile);
     if (id !== undefined) assertName("session", id);
     if (lot !== undefined) assertName("lot", lot);
+    req.audit = { profile, ...(id !== undefined ? { id } : {}), ...(lot !== undefined ? { lot } : {}) }; // only validated values reach the log
   };
   async function loadSession(req: FastifyRequest, profile: string, id: string, allow: (c: Caller, m: SessionMeta) => boolean) {
-    checkNames(profile, id);
+    checkNames(req, profile, id);
     const c = req.caller!;
     profileOk(c, profile);
     const meta = await readJson<SessionMeta>(join(p.sessionDir(profile, id), "meta.json"));
@@ -188,7 +207,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
 
     v1.get<{ Querystring: { profile: string; lot?: string } }>("/sessions", { schema: { querystring: schemas.listQuery } }, async (req, reply) => {
       const { profile, lot } = req.query;
-      checkNames(profile, undefined, lot);
+      checkNames(req, profile, undefined, lot);
       const c = req.caller!;
       profileOk(c, profile);
       const up = await dispatch(profile, null, c.subject, "GET", sUrl(profile));
@@ -199,7 +218,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
 
     v1.post<{ Body: { profile: string; lot?: string; base?: boolean; name?: string } }>("/sessions", { schema: { body: schemas.create } }, async (req, reply) => {
       const { profile, lot, base, name } = req.body;
-      checkNames(profile, undefined, lot);
+      checkNames(req, profile, undefined, lot);
       const c = req.caller!;
       profileOk(c, profile);
       if (base) {
@@ -264,10 +283,18 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         // The caller leaving never cancels the upstream request: keep reading so the run is recorded.
         // shortcut: no backpressure toward a slow caller, upgrade if one stream can outrun its reader by megabytes.
+        const out = (s: string) => { if (s && !closed) raw.write(s); };
+        const dec = new StringDecoder("utf8");
+        let buf = "";
         try {
-          for await (const chunk of up.body) if (!closed) raw.write(chunk);
+          for await (const chunk of up.body) {
+            buf += typeof chunk === "string" ? chunk : dec.write(chunk);
+            let i: number;
+            while ((i = buf.indexOf("\n\n")) >= 0) { out(publicBlock(buf.slice(0, i)) + "\n\n"); buf = buf.slice(i + 2); }
+          }
+          out(publicBlock(buf + dec.end()));
         } catch {
-          if (!closed) raw.write(`data: ${JSON.stringify({ type: "error", message: "agent stream interrupted", status: 502 })}\n\n`);
+          out(`data: ${JSON.stringify({ type: "error", message: "agent stream interrupted", status: 502 })}\n\n`);
         }
         if (!closed) raw.end();
         logLine(req, 200); // hijacked replies skip onResponse

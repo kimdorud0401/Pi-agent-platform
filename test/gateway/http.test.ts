@@ -81,7 +81,7 @@ async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?: (agen
     r.end(data);
   });
   const hitCount = () => agents.reduce((n, a) => n + a.hits.n, 0);
-  return { p, keys, k, agents, call, port, hitCount, root };
+  return { p, keys, k, agents, call, port, hitCount, root, gw };
 }
 const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
 
@@ -331,17 +331,24 @@ test("issue-key 명령은 키를 한 번 출력하고 0으로 끝남", async () 
   assert.notEqual(bad.status, 0);
 });
 
+const OWNER_SECRET = "10.9.8.7:4321";
 // A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
-async function fakeAgent(mode: "reset" | "409" | "cut") {
+async function fakeAgent(mode: "reset" | "409" | "cut" | "sse-owner", ownerAddr?: string) {
   const hits = { n: 0 };
   const srv = http.createServer((req, res) => {
     hits.n++;
     req.resume();
     req.on("end", () => {
       if (mode === "reset") return req.socket.destroy();
+      if (mode === "sse-owner") {
+        const blk = `data: ${JSON.stringify({ type: "error", message: "x", status: 409, ownerAddr: OWNER_SECRET })}\n\n`;
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(": ping\n\n" + blk.slice(0, 30)); // the event is split across two chunks
+        return void setTimeout(() => res.end(blk.slice(30)), 50);
+      }
       if (mode === "cut") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write('data: {"type":"text","delta":"x"}\n\n'); return void setTimeout(() => req.socket.destroy(), 50); }
       res.writeHead(409, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "owned elsewhere", ownerAddr: `127.0.0.1:${(srv.address() as net.AddressInfo).port}` }));
+      res.end(JSON.stringify({ error: "owned elsewhere", ownerAddr: ownerAddr ?? `127.0.0.1:${(srv.address() as net.AddressInfo).port}` }));
     });
   });
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
@@ -400,7 +407,8 @@ test("공개 응답에는 내부 주소 ownerAddr가 없음", async () => {
   const f = await fakeAgent("409");
   announce(e, f.addr);
   const made = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
-  assert.equal(made.status, 409);
+  assert.equal(made.status, 503); // the owner answers 409 again after the one redirect
+  assert.deepEqual(made.json, { error: "session owner unavailable, retry later" });
   assert.ok(!made.text.includes("ownerAddr") && !made.text.includes("127.0.0.1"), made.text);
 });
 
@@ -467,4 +475,43 @@ test("M4: 스트림 도중 업스트림 연결이 끊기면 non-stream은 502 ag
   const r = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "x" });
   assert.equal(r.status, 502);
   assert.deepEqual(r.json, { error: "agent server connection lost" });
+});
+
+test("I3: 감사 로그 한 줄에 profile과 id가 들어감", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const lines: any[] = [];
+  (e.gw.log as any).info = (o: any) => lines.push(o);
+  const id = (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", lot: "L9" })).json.id;
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.alice, { message: "hi" })).status, 200);
+  await e.call("GET", "/v1/sessions?profile=p1&lot=L9", e.k.alice);
+  await e.call("GET", "/v1/sessions/p1/..%2fx/messages", e.k.alice); // rejected name: must not be logged
+  await sleep(50);
+  const msg = lines.find((l) => l.route === "/v1/sessions/:profile/:id/messages");
+  assert.equal(msg.profile, "p1"); assert.equal(msg.id, id); assert.equal(msg.subject, "alice");
+  const list = lines.find((l) => l.route === "/v1/sessions" && l.method === "GET");
+  assert.equal(list.profile, "p1"); assert.equal(list.lot, "L9");
+  const rejected = lines.find((l) => l.status === 400);
+  assert.ok(rejected && rejected.profile === undefined && rejected.id === undefined, JSON.stringify(rejected));
+});
+
+test("I5: 소유 서버가 연결 불가이면 503, 주소는 어디에도 없음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  const dead = `127.0.0.1:${await freePort()}`;
+  announce(e, (await fakeAgent("409", dead)).addr);
+  const r = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "x" });
+  assert.equal(r.status, 503);
+  assert.deepEqual(r.json, { error: "session owner unavailable, retry later" });
+  assert.ok(!r.text.includes(dead));
+});
+
+test("I5: stream 호출자에게 가는 error 이벤트에서 ownerAddr가 빠지고 나머지는 그대로", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  announce(e, (await fakeAgent("sse-owner")).addr);
+  const r = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "x", stream: true });
+  assert.equal(r.status, 200);
+  assert.ok(!r.text.includes(OWNER_SECRET) && !r.text.includes("ownerAddr"), r.text);
+  assert.ok(r.text.startsWith(": ping\n\n"));
+  assert.deepEqual(sseEvents(r.text), [{ type: "error", message: "x", status: 409 }]);
 });

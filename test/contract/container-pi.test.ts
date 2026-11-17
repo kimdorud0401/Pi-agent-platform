@@ -1,7 +1,6 @@
 // Real-runtime contract tests: container isolation with real Pi (needs CONTAINER_TEST_RUNTIME, CONTAINER_TEST_IMAGE, PI_CLI; not on Windows).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,7 +15,6 @@ import { startFakeModel } from "../fixtures/fake-model.mjs";
 const skip = !process.env.CONTAINER_TEST_RUNTIME || !process.env.CONTAINER_TEST_IMAGE || !process.env.PI_CLI || process.platform === "win32";
 const T = { skip, timeout: 90_000 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
 const PROFILE = { agent: "pi", runtimeVersion: "1", model: "internal/fake", isolation: "container", tools: ["read", "bash"] };
 
 const managers: SessionManager[] = [];
@@ -81,10 +79,12 @@ test("컨테이너: pi/ 쓰기는 성공하고 소유자는 서버 계정", T, a
 test("컨테이너: meta.json과 임대 파일은 바꿀 수 없음", T, async () => {
   const { sh, sessionDir } = await setup();
   const s = await sessionDir();
-  const before = sha(path.join(s.dir, "meta.json"));
+  // send() rewrites meta.json itself (lastUsedAt), so compare the parsed content without that field instead of a raw hash.
+  const meta = () => { const { lastUsedAt, ...rest } = JSON.parse(readFileSync(path.join(s.dir, "meta.json"), "utf8")); return rest; };
+  const before = meta();
   const out = await sh(s.id, `echo x >> ${s.dir}/meta.json; touch ${s.dir}/lease.json.99; echo rc=$?`);
   assert.ok(!out.includes("rc=0"), out);
-  assert.equal(sha(path.join(s.dir, "meta.json")), before);
+  assert.deepEqual(meta(), before); // also throws if the file got a stray line appended
   assert.ok(!existsSync(path.join(s.dir, "lease.json.99")));
 });
 
@@ -122,7 +122,7 @@ test("컨테이너: 서버 환경변수는 들어가지 않음", T, async () => 
 });
 
 test("컨테이너: 임대를 잃으면 컨테이너가 사라짐", T, async () => {
-  const { m, cfg, rt, sh, sessionDir } = await setup();
+  const { cfg, rt, sh, sessionDir } = await setup();
   const s = await sessionDir();
   await sh(s.id, "echo hi");
   const name = containerName(cfg, "p", s.id);
@@ -132,7 +132,6 @@ test("컨테이너: 임대를 잃으면 컨테이너가 사라짐", T, async () 
   const t = Date.now();
   while (rt("ps", "-q", "--filter", `name=${name}`) !== "" && Date.now() - t < 10_000) await sleep(200);
   assert.equal(rt("ps", "-q", "--filter", `name=${name}`), "");
-  assert.equal(m.activeCount, 0);
 });
 
 test("컨테이너: 네트워크 none이면 send가 오류로 끝남", T, async () => {

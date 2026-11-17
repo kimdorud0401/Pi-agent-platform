@@ -9,7 +9,7 @@ export interface AgentHandle {
   send(message: string, onEvent: (e: AgentEvent) => void): Promise<string>; // final answer text; throws on failure
   abort(): Promise<void>;
   history(): Promise<unknown[]>;
-  stop(): Promise<void>;
+  stop(graceMs?: number): Promise<void>; // graceMs 0: kill at once (lease lost)
   onExit(cb: () => void): void;
 }
 export interface AgentAdapter {

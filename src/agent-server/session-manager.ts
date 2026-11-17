@@ -25,7 +25,7 @@ export class NotOwnerError extends Error {
   statusCode = 409;
   ownerAddr: string;
   constructor(ownerAddr: string) {
-    super(`session is owned by ${ownerAddr || "another server"}`);
+    super("session is owned by another server"); // the address travels in ownerAddr only, never in a message
     this.ownerAddr = ownerAddr;
   }
 }
@@ -58,6 +58,7 @@ export class SessionManager {
   private starting = 0; // processes being started on behalf of sessions not yet counted
   private writing: Promise<void> = Promise.resolve();
   private adapter: AgentAdapter;
+  private stopped = false;
 
   constructor(cfg: ManagerConfig) {
     this.cfg = cfg;
@@ -84,7 +85,14 @@ export class SessionManager {
     await writeJson(this.serverFile(), { addr: this.cfg.addr, active: this.active, updatedAt: new Date().toISOString() });
   }
 
+  private notStopped() {
+    if (this.stopped) throw Object.assign(new Error("server is stopping"), { statusCode: 503 });
+  }
+
   async start(): Promise<void> {
+    // Leftovers of a crashed run hold copies of models.json / auth.json: start from an empty, private folder.
+    await mkdir(this.cfg.localRunDir, { recursive: true, mode: 0o700 });
+    await Promise.all((await readdir(this.cfg.localRunDir)).map((n) => rm(path.join(this.cfg.localRunDir, n), { recursive: true, force: true })));
     await this.writeServer();
     const tick = setInterval(() => {
       this.writing = this.writeServer().catch(() => {});
@@ -100,7 +108,9 @@ export class SessionManager {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true; // from here on nothing new may take a lease
     for (const t of this.timers.splice(0)) clearInterval(t);
+    await Promise.allSettled([...this.acquiring.values()]); // an acquire in flight ends up in `held` and is dropped below
     await Promise.all([...this.held.values()].map((h) => this.drop(h)));
     await Promise.all([...this.releasing.values()]);
     await this.writing; // an in-flight tick must not recreate the file after we delete it
@@ -126,16 +136,16 @@ export class SessionManager {
   private lost(h: Held) {
     if (h.lost) return;
     h.lost = true;
-    void this.drop(h);
+    void this.drop(h, 0); // the lease is gone: no grace for the process
   }
 
   // Stops the process and renewing, then gives the lease back (unless lost or the folder is being deleted).
-  private drop(h: Held): Promise<void> {
+  private drop(h: Held, graceMs?: number): Promise<void> {
     if (h.dropP) return h.dropP;
     h.dead = true;
     if (this.held.get(h.key) === h) this.held.delete(h.key);
     const p = (async () => {
-      try { await h.runner?.stop(); } catch {}
+      try { await h.runner?.stop(graceMs === undefined ? {} : { graceMs }); } catch {}
       if (!h.lost) {
         // Never overlap renew and release; a renew hung on NFS is waited for at most one ttl, then the lease just expires.
         let t: NodeJS.Timeout | undefined;
@@ -158,6 +168,7 @@ export class SessionManager {
   }
 
   private acquire(profile: string, id: string): Promise<Held> {
+    this.notStopped();
     const key = `${profile}/${id}`;
     const have = this.held.get(key);
     if (have) return Promise.resolve(have);
@@ -196,6 +207,7 @@ export class SessionManager {
     assertName("session", id);
     for (;;) {
       const h = await this.acquire(profile, id);
+      this.notStopped();
       if (h.dead) continue;
       h.ops++;
       try {
@@ -223,8 +235,10 @@ export class SessionManager {
 
   private async specFor(profile: Profile, meta: SessionMeta): Promise<StartSpec> {
     const sessionDir = this.p.sessionDir(profile.name, meta.id);
-    const agentDir = path.join(this.cfg.localRunDir, profile.name, meta.id, "agent");
+    const runDir = path.join(this.cfg.localRunDir, profile.name, meta.id);
+    const agentDir = path.join(runDir, "agent");
     await rm(agentDir, { recursive: true, force: true });
+    await mkdir(runDir, { recursive: true, mode: 0o700 });
     await cp(profile.agentDir, agentDir, { recursive: true, force: true });
     let cwd = sessionDir;
     const allowedRoots = [sessionDir, path.join(agentDir, "skills")];
@@ -240,6 +254,7 @@ export class SessionManager {
   }
 
   async create(input: { profile: string; id?: string; kind: SessionKind; owner: string; lot?: string; name?: string }): Promise<SessionMeta> {
+    this.notStopped();
     assertName("profile", input.profile);
     if (input.lot !== undefined) assertName("lot", input.lot);
     let id = input.id ?? randomUUID();
@@ -266,6 +281,7 @@ export class SessionManager {
   }
 
   async list(profile: string): Promise<SessionMeta[]> {
+    this.notStopped();
     assertName("profile", profile);
     let names: string[];
     try {
@@ -279,6 +295,7 @@ export class SessionManager {
   }
 
   async get(profile: string, id: string): Promise<SessionMeta> {
+    this.notStopped();
     assertName("profile", profile);
     assertName("session", id);
     const meta = await readJson<SessionMeta>(this.metaFile(profile, id));
@@ -342,10 +359,11 @@ export class SessionManager {
   }
 
   async remove(profile: string, id: string): Promise<void> {
+    this.notStopped();
     assertName("profile", profile);
     assertName("session", id);
     let h: Held;
-    do h = await this.acquire(profile, id); while (h.dead);
+    do { h = await this.acquire(profile, id); this.notStopped(); } while (h.dead);
     h.noRelease = true; // the lease files go away with the folder
     await this.drop(h); // runner stopped, renewing stopped
     await rm(this.p.sessionDir(profile, id), { recursive: true, force: true });

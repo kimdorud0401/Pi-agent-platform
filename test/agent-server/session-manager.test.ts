@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -43,13 +43,13 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
     agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: opts.idleTimeoutSec ?? 600,
   }));
   const pids: number[] = [];
-  const ctl = { stopDelayMs: 0, stopping: false, events: [] as string[], forkGate: undefined as Promise<void> | undefined }; // test hook: slow down process stop
+  const ctl = { stopDelayMs: 0, stopping: false, events: [] as string[], forkGate: undefined as Promise<void> | undefined, graces: [] as (number | undefined)[] }; // test hook: slow down process stop
   const adapter: AgentAdapter = {
     start: async (s) => { const h = await piAdapter.start(s); pids.push((h as any).pid);
       const stop = h.stop.bind(h);
       const send = h.send.bind(h);
       h.send = async (m, cb) => { ctl.events.push("send-started"); try { return await send(m, cb); } finally { ctl.events.push("send-finished"); } };
-      h.stop = async () => { ctl.stopping = true; await sleep(ctl.stopDelayMs); return stop(); };
+      h.stop = async (g?: number) => { ctl.stopping = true; ctl.graces.push(g); await sleep(ctl.stopDelayMs); return stop(g); };
       return h; },
     fork: async (s) => { ctl.events.push("fork-called"); await ctl.forkGate; return piAdapter.fork(s); },
   };
@@ -130,6 +130,7 @@ test("남이 임대를 잡은 세션은 NotOwnerError와 그 주소, 상대가 �
   assert.ok(err instanceof NotOwnerError);
   assert.equal(err.statusCode, 409);
   assert.equal(err.ownerAddr, "s1:1");
+  assert.ok(!err.message.includes("s1:1"), err.message); // the address never rides in the message
   await assert.rejects(m2.history("p1", s.id), NotOwnerError);
   assert.equal((await m2.get("p1", s.id)).id, s.id);
   await m1.stop();
@@ -427,4 +428,63 @@ test("프로세스가 내려가는 중인 세션에 보내도 가득 찬 서버�
   assert.equal(m.activeCount, 1);
   ctl.stopDelayMs = 0;
   assert.equal((await m.send("p1", s.id, "again")).text, "echo: again");
+});
+
+test("I1: stop() 뒤에는 모든 작업이 503 server is stopping", async () => {
+  const { mk } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.stop();
+  const ops: [string, () => Promise<unknown>][] = [
+    ["send", () => m.send("p1", s.id, "x")], ["history", () => m.history("p1", s.id)], ["abort", () => m.abort("p1", s.id)],
+    ["copy", () => m.copy("p1", s.id, "u1")], ["remove", () => m.remove("p1", s.id)], ["create", () => m.create(plain())],
+    ["list", () => m.list("p1")], ["get", () => m.get("p1", s.id)],
+  ];
+  for (const [name, op] of ops) {
+    const err: any = await op().catch((e) => e);
+    assert.equal(err?.statusCode, 503, name);
+    assert.equal(err.message, "server is stopping", name);
+  }
+});
+
+test("I1: acquire가 진행 중일 때 stop()하면 그 작업은 503이고 프로세스·임대가 남지 않음", async () => {
+  const { mk, p, pids } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  const run = m.send("p1", s.id, "x").catch((e) => e); // acquire is in flight when stop() starts
+  const st = m.stop();
+  const err: any = await run;
+  await st;
+  assert.equal(err?.statusCode, 503);
+  assert.equal(err.message, "server is stopping");
+  assert.equal(m.activeCount, 0);
+  const lease = await readLease(leaseFile(p, s.id));
+  assert.ok(lease === null || lease.expiresAt <= Date.now(), "no lease with a future expiry");
+  for (const pid of pids) assert.equal(alive(pid), false);
+});
+
+test("I6: start()는 이전 실행이 남긴 로컬 폴더를 비우고 폴더를 0700으로 만듦", async () => {
+  const { mk, localRunDir } = setup();
+  const stale = path.join(localRunDir, "p1", "old", "agent");
+  mkdirSync(stale, { recursive: true });
+  writeFileSync(path.join(stale, "models.json"), "{\"apiKey\":\"secret\"}");
+  const m = mk("s1");
+  await m.start();
+  assert.equal(existsSync(path.join(stale, "models.json")), false);
+  assert.deepEqual(readdirSync(localRunDir), []);
+  if (process.platform !== "win32") assert.equal(statSync(localRunDir).mode & 0o777, 0o700);
+});
+
+test("M8: 임대를 잃으면 유예 없이(0) 프로세스를 내림", async () => {
+  const { mk, p, ctl, pids } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "x");
+  await takeOver(p, s.id);
+  await until(() => m.activeCount === 0);
+  await until(() => !alive(pids[0]));
+  assert.deepEqual(ctl.graces, [0]);
 });

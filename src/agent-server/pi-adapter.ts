@@ -135,7 +135,7 @@ class PiHandle implements AgentHandle {
     return ((r.data?.messages ?? []) as any[]).filter((m) => m?.role !== "system");
   }
 
-  stop() { return this.proc.stop(); }
+  stop(graceMs?: number) { return this.proc.stop(graceMs); }
   onExit(cb: () => void) { if (this.exited) safe(cb); else this.userExitCbs.push(cb); }
 }
 

@@ -39,7 +39,8 @@ class FakeHandle implements AgentHandle {
     if (!this.abortKeepsHanging) this.hangReject?.(new ModelError("run aborted"));
   }
   async history() { return [{ role: "user" }]; }
-  async stop() { this.stopped = true; this.crash(); } // killing the process fires onExit and fails the in-flight send
+  grace: number | undefined = -1;
+  async stop(graceMs?: number) { this.grace = graceMs; this.stopped = true; this.crash(); } // killing the process fires onExit and fails the in-flight send
   onExit(cb: () => void) { this.exitCbs.push(cb); }
   crash() {
     this.exitCbs.forEach((cb) => cb());
@@ -459,4 +460,15 @@ test("start 전 단계에서 stop하면 makeSpec도 부르지 않고 503", async
   await assert.rejects(p, (e: any) => e.statusCode === 503);
   assert.equal(specs, 0);
   assert.equal(agent.starts, 0);
+});
+
+test("M8: stop({ graceMs: 0 })는 핸들에 유예 0을 넘기고, 그냥 stop()은 넘기지 않음", async () => {
+  const a = setup();
+  await a.runner.send("x");
+  await a.runner.stop({ graceMs: 0 });
+  assert.equal(a.agent.handles[0].grace, 0);
+  const b = setup();
+  await b.runner.send("x");
+  await b.runner.stop();
+  assert.equal(b.agent.handles[0].grace, undefined);
 });

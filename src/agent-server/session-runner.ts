@@ -101,7 +101,7 @@ export class SessionRunner {
     await this.inflight?.h?.abort();
   }
 
-  async stop(): Promise<void> {
+  async stop(opts: { graceMs?: number } = {}): Promise<void> {
     this.stopped = true;
     this.clearIdle();
     for (const w of this.waiting) {
@@ -110,7 +110,7 @@ export class SessionRunner {
     }
     this.waiting.clear();
     try { await this.starting; } catch {} // a start in flight stops its own handle once it sees `stopped`
-    await this.release();
+    await this.release(opts.graceMs);
     this.inflight?.crash();
     this.notifyGone();
   }
@@ -123,11 +123,11 @@ export class SessionRunner {
   }
 
   // Marks the process gone and stops it; later requests wait for the stop before starting a new one.
-  private release(): Promise<void> {
+  private release(graceMs?: number): Promise<void> {
     const h = this.handle;
     this.handle = undefined;
     if (!h) return this.stopping ?? Promise.resolve();
-    const p = (async () => { try { await h.stop(); } catch {} })();
+    const p = (async () => { try { await h.stop(graceMs); } catch {} })();
     this.stopping = p;
     return p;
   }

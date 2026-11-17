@@ -1,0 +1,121 @@
+import http from "node:http";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after } from "node:test";
+import { buildAgentServer } from "../../src/agent-server/http.ts";
+import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import { KeyStore } from "../../src/gateway/keys.ts";
+import { UserStore } from "../../src/gateway/users.ts";
+import { buildGateway } from "../../src/gateway/http.ts";
+import { paths } from "../../src/shared/paths.ts";
+
+export const TOKEN = "internal-secret";
+const FAKE_PI = path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs");
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const closers: (() => Promise<unknown>)[] = [];
+export const dirs: string[] = [];
+after(async () => {
+  for (const c of closers) await c().catch(() => {});
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+export const freePort = () => new Promise<number>((res) => {
+  const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); });
+});
+
+type Agent = { addr: string; mgr: SessionManager; hits: { n: number } };
+type Pick = (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
+export async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?: (agents: Agent[]) => Pick } = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), "gw-test-"));
+  dirs.push(root);
+  const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
+  const p = paths(nfsRoot, logRoot);
+  for (const name of ["p1", "p2"]) {
+    mkdirSync(path.join(p.profileDir(name), "agent"), { recursive: true });
+    writeFileSync(path.join(p.profileDir(name), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake" }));
+  }
+  const keys = new KeyStore(path.join(p.authDir, "keys.json"));
+  const issue = async (subject: string, extra: object = {}) => (await keys.issue({ subject, profiles: ["p1"], ...extra })).key;
+  const k = {
+    admin: await issue("root", { profiles: ["p1", "p2"], admin: true, canWriteBaseSession: true }),
+    writer: await issue("wendy", { canWriteBaseSession: true }),
+    alice: await issue("alice"),
+    bob: await issue("bob"),
+  };
+  const agents: Agent[] = [];
+  const ports = (await Promise.all((opts.maxActive ?? []).map(() => freePort()))).map(String).sort(); // string order == pickServer tie order
+  for (const [i, maxActive] of (opts.maxActive ?? []).entries()) {
+    const addr = `127.0.0.1:${ports[i]}`;
+    const mgr = new SessionManager({
+      nfsRoot, logRoot, serverId: `srv${i}`, addr, maxActive, localRunDir: path.join(root, `local${i}`),
+      adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
+    });
+    const app = buildAgentServer(mgr, TOKEN, { maxActive, ...(opts.pingMs ? { pingMs: opts.pingMs } : {}) });
+    const hits = { n: 0 };
+    app.addHook("onRequest", async () => { hits.n++; });
+    await mgr.start();
+    await app.listen({ port: Number(ports[i]), host: "127.0.0.1" });
+    closers.push(async () => { await app.close(); await mgr.stop(); });
+    agents.push({ addr, mgr, hits });
+  }
+  const users = new UserStore(path.join(p.authDir, "users.json"), []);
+  const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, users, ...(opts.pick ? { _pick: opts.pick(agents) } : {}) } as any);
+  await gw.listen({ port: 0, host: "127.0.0.1" });
+  closers.push(() => gw.close());
+  const port = (gw.server.address() as net.AddressInfo).port;
+  const call = (method: string, url: string, key?: string, body?: unknown) => new Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string; json: any }>((res, rej) => {
+    const data = body === undefined ? undefined : JSON.stringify(body);
+    const r = http.request({ host: "127.0.0.1", port, method, path: url, headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(data ? { "content-type": "application/json", "content-length": Buffer.byteLength(data) } : {}) } }, (m) => {
+      let text = "";
+      m.setEncoding("utf8").on("data", (c) => (text += c)).on("end", () => {
+        let json: any; try { json = JSON.parse(text); } catch {}
+        res({ status: m.statusCode!, headers: m.headers, text, json });
+      });
+    });
+    r.on("error", rej);
+    r.end(data);
+  });
+  const hitCount = () => agents.reduce((n, a) => n + a.hits.n, 0);
+  return { p, keys, k, agents, call, port, hitCount, root, gw, users, nfsRoot, logRoot };
+}
+export const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
+
+export const OWNER_SECRET = "10.9.8.7:4321";
+// A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
+export async function fakeAgent(mode: "reset" | "409" | "cut" | "sse-owner", ownerAddr?: string) {
+  const hits = { n: 0 };
+  const srv = http.createServer((req, res) => {
+    hits.n++;
+    req.resume();
+    req.on("end", () => {
+      if (mode === "reset") return req.socket.destroy();
+      if (mode === "sse-owner") {
+        const blk = `data: ${JSON.stringify({ type: "error", message: "x", status: 409, ownerAddr: OWNER_SECRET })}\n\n`;
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(": ping\n\n" + blk.slice(0, 30)); // the event is split across two chunks
+        return void setTimeout(() => res.end(blk.slice(30)), 50);
+      }
+      if (mode === "cut") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write('data: {"type":"text","delta":"x"}\n\n'); return void setTimeout(() => req.socket.destroy(), 50); }
+      res.writeHead(409, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "owned elsewhere", ownerAddr: ownerAddr ?? `127.0.0.1:${(srv.address() as net.AddressInfo).port}` }));
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  closers.push(() => new Promise((r) => { srv.closeAllConnections(); srv.close(r); }));
+  return { addr: `127.0.0.1:${(srv.address() as net.AddressInfo).port}`, hits };
+}
+export const announce = (e: Awaited<ReturnType<typeof mkEnv>>, addr: string) => {
+  mkdirSync(e.p.serversDir, { recursive: true });
+  writeFileSync(path.join(e.p.serversDir, "fake.json"), JSON.stringify({ addr, active: -1, updatedAt: new Date().toISOString() }));
+};
+
+export const SCHEMA = { type: "object", required: ["ok"], properties: { ok: { type: "boolean" } } };
+export function addProfile(e: Awaited<ReturnType<typeof mkEnv>>, name: string, extra: object) {
+  mkdirSync(path.join(e.p.profileDir(name), "agent"), { recursive: true });
+  writeFileSync(path.join(e.p.profileDir(name), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake", ...extra }));
+}
+export const mkSession = async (e: Awaited<ReturnType<typeof mkEnv>>, profile: string) => (await e.call("POST", "/v1/sessions", e.k.admin, { profile })).json.id as string;

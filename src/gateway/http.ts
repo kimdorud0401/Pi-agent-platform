@@ -6,13 +6,14 @@ import fastifyStatic from "@fastify/static";
 import Fastify, { LogController } from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { readJson } from "../shared/json-file.ts";
-import { assertName, validSubject } from "../shared/names.ts";
+import { validSubject } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile } from "../shared/profile.ts";
-import type { Caller, SessionMeta } from "../shared/types.ts";
+import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
 import type { KeyStore } from "./keys.ts";
-import { pickServer } from "./route.ts";
+import { createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
+import type { OpCtx } from "./ops.ts";
 import { COOKIE_NAME, readCookie, signSession, verifySession } from "./session-cookie.ts";
 import type { UserPatch, UserStore } from "./users.ts";
 
@@ -30,68 +31,13 @@ declare module "fastify" {
 }
 
 const WEB_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 export { validSubject };
-const str = { type: "string", minLength: 1, maxLength: 200 } as const;
-const schemas = {
-  create: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str, base: { type: "boolean" }, name: str } },
-  copy: { type: "object", additionalProperties: false, properties: { name: str } },
-  message: {
-    type: "object", additionalProperties: false, required: ["message"],
-    properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, stream: { type: "boolean" }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
-  },
-  listQuery: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str } },
+const issueSchema = {
   issue: {
     type: "object", additionalProperties: false, required: ["subject", "profiles"],
     properties: { subject: { type: "string", minLength: 1, maxLength: 128, pattern: "^[^\\x00-\\x1f\\x7f]+$" }, profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: str },
   },
 } as const;
-
-// Errors that prove the request never reached an agent server; anything else after sending may have run.
-const OWNER_DOWN = "session owner unavailable, retry later";
-const NOT_DELIVERED = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH"]);
-type Up = { status: number; type: string; body: AsyncIterable<Buffer | string> };
-const readText = async (b: AsyncIterable<Buffer | string>) => {
-  let s = "";
-  for await (const c of b) s += c.toString();
-  return s;
-};
-
-// One SSE block as the caller may see it: an error event never carries the internal ownerAddr.
-function publicBlock(block: string): string {
-  if (!block.startsWith("data: ")) return block;
-  try {
-    const e = JSON.parse(block.slice(6));
-    if (e?.type !== "error" || !("ownerAddr" in e)) return block;
-    delete e.ownerAddr;
-    return `data: ${JSON.stringify(e)}`;
-  } catch {
-    return block;
-  }
-}
-
-function rawRequest(addr: string, token: string, subject: string, method: string, urlPath: string, body?: string): Promise<http.IncomingMessage> {
-  const i = addr.lastIndexOf(":");
-  return new Promise((resolve, reject) => {
-    let r: http.ClientRequest;
-    try {
-      // node:http, not fetch: no header/body timeouts on long runs and no URL normalization of the path.
-      r = http.request({
-        host: addr.slice(0, i), port: Number(addr.slice(i + 1)), method, path: urlPath,
-        headers: {
-          "x-internal-token": token, "x-caller-subject": encodeURIComponent(subject),
-          ...(body !== undefined ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}),
-        },
-      }, resolve);
-    } catch (e) {
-      return reject(Object.assign(e as Error, { internal: true })); // a bug on our side, not a connection failure
-    }
-    let sent = false;
-    r.on("finish", () => { sent = true; });
-    r.on("error", (e) => reject(Object.assign(e, { retryable: !sent || NOT_DELIVERED.has((e as any).code) })));
-    r.end(body);
-  });
-}
 
 const cookieHeader = (value: string, maxAgeSec: number, secure: boolean) =>
   `${COOKIE_NAME}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${secure ? "; Secure" : ""}`;
@@ -127,80 +73,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     return reply.code(known ? err.statusCode : 500).send({ error: known ? err.message : "internal error" });
   });
 
-  const pick = async (profile: string, id: string | null, exclude: string[]) =>
-    (await cfg._pick?.(profile, id, exclude)) ?? pickServer(p, profile, id, exclude);
-
-  // Sends to the owning server. A 409 is followed once to ownerAddr; a connection failure or 503
-  // excludes that server and tries another, 3 attempts in all.
-  async function dispatch(profile: string, id: string | null, subject: string, method: string, urlPath: string, body?: unknown): Promise<Up> {
-    const payload = body === undefined ? undefined : JSON.stringify(body);
-    const exclude: string[] = [];
-    let failures = 0, redirected = false;
-    let addr = await pick(profile, id, exclude);
-    for (;;) {
-      if (!addr) throw fail(503, "no agent server available");
-      let res: http.IncomingMessage | null = null;
-      try {
-        res = await rawRequest(addr, cfg.internalToken, subject, method, urlPath, payload);
-      } catch (e: any) {
-        if (e?.internal) throw e; // our own bug (e.g. bad header value): 500, never a "server down" 503
-        if (!e?.retryable) throw fail(502, "agent server connection lost"); // may have been received and be running
-      }
-      if (res && res.statusCode === 503) { res.resume(); res = null; }
-      if (!res) {
-        if (redirected) throw fail(503, OWNER_DOWN); // never try a non-owner after a redirect: it would only answer 409 again
-        exclude.push(addr);
-        if (++failures > 2) throw fail(503, "no agent server available");
-        addr = await pick(profile, id, exclude);
-        continue;
-      }
-      const type = String(res.headers["content-type"] ?? "");
-      if (res.statusCode === 409) {
-        const text = await readText(res);
-        if (redirected) throw fail(503, OWNER_DOWN); // the owner itself says "not mine": the lease is changing hands
-        let owner: unknown;
-        try { owner = JSON.parse(text).ownerAddr; } catch {}
-        if (typeof owner === "string" && owner) { redirected = true; addr = owner; continue; }
-        return { status: 409, type, body: Readable.from([text]) };
-      }
-      return { status: res.statusCode ?? 502, type, body: res };
-    }
-  }
-
-  const relay = async (reply: FastifyReply, up: Up) => {
-    const text = await readText(up.body);
-    reply.code(up.status);
-    if (!text) return reply.send();
-    let out = text;
-    try {
-      const j = JSON.parse(text);
-      if (j && typeof j === "object" && "ownerAddr" in j) { delete j.ownerAddr; out = JSON.stringify(j); } // internal address
-    } catch {}
-    return reply.header("content-type", "application/json; charset=utf-8").send(out);
-  };
-
-  const profileOk = (c: Caller, profile: string) => {
-    if (!c.admin && !c.profiles.includes(profile)) throw fail(403, "profile not allowed");
-  };
-  const canSee = (c: Caller, m: SessionMeta) => m.kind === "base" || m.owner === c.subject || c.admin;
-  const canWrite = (c: Caller, m: SessionMeta) => (m.kind === "base" ? c.canWriteBaseSession : m.owner === c.subject || c.admin);
-  // Names are checked before any file path or internal URL is built.
-  const checkNames = (req: FastifyRequest, profile: string, id?: string, lot?: string) => {
-    assertName("profile", profile);
-    if (id !== undefined) assertName("session", id);
-    if (lot !== undefined) assertName("lot", lot);
-    req.audit = { profile, ...(id !== undefined ? { id } : {}), ...(lot !== undefined ? { lot } : {}) }; // only validated values reach the log
-  };
-  async function loadSession(req: FastifyRequest, profile: string, id: string, allow: (c: Caller, m: SessionMeta) => boolean) {
-    checkNames(req, profile, id);
-    const c = req.caller!;
-    profileOk(c, profile);
-    const meta = await readJson<SessionMeta>(join(p.sessionDir(profile, id), "meta.json"));
-    if (!meta) throw fail(404, "session not found");
-    if (!allow(c, meta)) throw fail(403, "forbidden");
-    return c;
-  }
-  const sUrl = (profile: string, id?: string, tail = "") => `/internal/sessions/${profile}${id ? `/${id}` : ""}${tail}`;
+  const ops = createOps(cfg, p);
   type Params = { Params: { profile: string; id: string } };
 
   const originOk = (req: FastifyRequest) => req.headers.origin === new URL(cfg.login!.publicUrl).origin;
@@ -268,81 +141,56 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       else return reply; // authenticate already answered
     });
 
-    v1.get("/profiles", async (req) => {
-      const c = req.caller!;
-      const names = (await listProfiles(p)).filter((n) => c.admin || c.profiles.includes(n));
-      const out = await Promise.all(names.map((n) => loadProfile(p, n).then((pr) => ({ name: pr.name, agent: pr.agent, model: pr.model }), () => null)));
-      return out.filter((x) => x !== null);
+    const ctxOf = (req: FastifyRequest): OpCtx => ({ caller: req.caller!, audit: (a) => { req.audit = a; } });
+
+    v1.get("/profiles", async (req, reply) => {
+      const r = await ops.listProfiles(ctxOf(req));
+      return reply.code(r.status).send(r.body);
     });
 
     v1.get<{ Querystring: { profile: string; lot?: string } }>("/sessions", { schema: { querystring: schemas.listQuery } }, async (req, reply) => {
-      const { profile, lot } = req.query;
-      checkNames(req, profile, undefined, lot);
-      const c = req.caller!;
-      profileOk(c, profile);
-      const up = await dispatch(profile, null, c.subject, "GET", sUrl(profile));
-      if (up.status !== 200) return relay(reply, up);
-      const all = JSON.parse(await readText(up.body)) as SessionMeta[];
-      return all.filter((m) => (lot === undefined || m.lot === lot) && (c.admin || m.kind === "base" || m.owner === c.subject));
+      const r = await ops.listSessions(ctxOf(req), req.query);
+      return reply.code(r.status).send(r.body);
     });
 
     v1.post<{ Body: { profile: string; lot?: string; base?: boolean; name?: string } }>("/sessions", { schema: { body: schemas.create } }, async (req, reply) => {
-      const { profile, lot, base, name } = req.body;
-      checkNames(req, profile, undefined, lot);
-      const c = req.caller!;
-      profileOk(c, profile);
-      if (base) {
-        if (!c.canWriteBaseSession) throw fail(403, "base session needs canWriteBaseSession");
-        if (!lot) throw fail(400, "base session needs a lot");
-      }
-      return relay(reply, await dispatch(profile, null, c.subject, "POST", sUrl(profile), { kind: base ? "base" : "plain", ...(lot ? { lot } : {}), ...(name ? { name } : {}) }));
+      const r = await ops.createSession(ctxOf(req), req.body);
+      return reply.code(r.status).send(r.body);
     });
 
     v1.post<Params & { Body: { name?: string } }>("/sessions/:profile/:id/copy", { schema: { body: schemas.copy } }, async (req, reply) => {
-      const { profile, id } = req.params;
-      const c = await loadSession(req, profile, id, canSee);
-      return relay(reply, await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/copy"), req.body?.name ? { name: req.body.name } : {}));
+      const r = await ops.copySession(ctxOf(req), { ...req.params, name: req.body?.name });
+      return reply.code(r.status).send(r.body);
     });
 
     v1.get<Params>("/sessions/:profile/:id/messages", async (req, reply) => {
-      const { profile, id } = req.params;
-      const c = await loadSession(req, profile, id, canSee);
-      return relay(reply, await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, "/messages")));
+      const r = await ops.history(ctxOf(req), req.params);
+      return reply.code(r.status).send(r.body);
     });
 
     v1.post<Params>("/sessions/:profile/:id/abort", async (req, reply) => {
-      const { profile, id } = req.params;
-      const c = await loadSession(req, profile, id, canWrite);
-      return relay(reply, await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/abort")));
+      const r = await ops.abort(ctxOf(req), req.params);
+      return reply.code(r.status).send(r.body);
     });
 
     v1.delete<Params>("/sessions/:profile/:id", async (req, reply) => {
-      const { profile, id } = req.params;
-      const c = await loadSession(req, profile, id, (cc, m) => cc.admin || (m.kind !== "base" && m.owner === cc.subject));
-      return relay(reply, await dispatch(profile, id, c.subject, "DELETE", sUrl(profile, id)));
+      const r = await ops.remove(ctxOf(req), req.params);
+      return reply.code(r.status).send(r.body);
     });
 
     v1.post<Params & { Body: { message: string; stream?: boolean; timeoutSec?: number } }>(
       "/sessions/:profile/:id/messages", { schema: { body: schemas.message } }, async (req, reply) => {
-        const { profile, id } = req.params;
         const { message, stream, timeoutSec } = req.body;
-        const c = await loadSession(req, profile, id, canWrite);
-        const up = await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) });
-        // A JSON answer instead of SSE means the agent server failed before streaming started.
-        if (up.status !== 200 || !up.type.startsWith("text/event-stream")) return relay(reply, up);
-
+        const args = { ...req.params, message, ...(timeoutSec ? { timeoutSec } : {}) };
         if (!stream) {
-          let text: string;
-          try { text = await readText(up.body); } catch { throw fail(502, "agent server connection lost"); }
-          const events = text.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
-          const err = events.find((e) => e.type === "error" && e.status !== undefined);
-          if (err) {
-            const { type: _t, message: m, status, ownerAddr: _o, ...extra } = err;
-            return reply.code(Number.isInteger(status) ? status : 502).send({ error: m, ...extra });
-          }
-          const done = events.findLast((e) => e.type === "done");
-          if (!done) throw fail(502, "agent server closed the stream without a result");
-          return { text: done.text, ...(done.structured !== undefined ? { structured: done.structured } : {}) };
+          const r = await ops.sendMessage(ctxOf(req), args);
+          return reply.code(r.status).send(r.body);
+        }
+        const up = await ops.openMessage(ctxOf(req), args);
+        // A JSON answer instead of SSE means the agent server failed before streaming started.
+        if (up.status !== 200 || !up.type.startsWith("text/event-stream")) {
+          const r = await toResult(up);
+          return reply.code(r.status).send(r.body);
         }
 
         reply.hijack();
@@ -376,7 +224,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     };
     registerAdmin(v1, cfg, p);
     v1.post<{ Body: { subject: string; profiles: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string } }>(
-      "/admin/keys", { schema: { body: schemas.issue }, preValidation: adminOnly }, async (req, reply) => {
+      "/admin/keys", { schema: { body: issueSchema.issue }, preValidation: adminOnly }, async (req, reply) => {
         req.audit = { target: req.body.subject }; // schema-checked: no control characters
         return reply.code(201).send(await cfg.keys.issue(req.body));
       });

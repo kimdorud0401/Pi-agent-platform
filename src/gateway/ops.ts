@@ -1,0 +1,254 @@
+import http from "node:http";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
+import { readJson } from "../shared/json-file.ts";
+import { assertName } from "../shared/names.ts";
+import type { paths } from "../shared/paths.ts";
+import { listProfiles, loadProfile } from "../shared/profile.ts";
+import type { Caller, SessionMeta } from "../shared/types.ts";
+import type { GatewayConfig } from "./http.ts";
+import { pickServer } from "./route.ts";
+
+export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
+export const str = { type: "string", minLength: 1, maxLength: 200 } as const;
+export const schemas = {
+  create: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str, base: { type: "boolean" }, name: str } },
+  copy: { type: "object", additionalProperties: false, properties: { name: str } },
+  message: {
+    type: "object", additionalProperties: false, required: ["message"],
+    properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, stream: { type: "boolean" }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
+  },
+  listQuery: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str } },
+} as const;
+
+export type Up = { status: number; type: string; body: AsyncIterable<Buffer | string> };
+export type OpResult = { status: number; body?: unknown };
+export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string }) => void };
+export type SessionRef = { profile: string; id: string };
+export type MessageArgs = SessionRef & { message: string; timeoutSec?: number };
+export type Ops = {
+  listProfiles(ctx: OpCtx): Promise<OpResult>;
+  listSessions(ctx: OpCtx, a: { profile: string; lot?: string }): Promise<OpResult>;
+  createSession(ctx: OpCtx, a: { profile: string; lot?: string; base?: boolean; name?: string }): Promise<OpResult>;
+  copySession(ctx: OpCtx, a: SessionRef & { name?: string }): Promise<OpResult>;
+  history(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
+  abort(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
+  remove(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
+  openMessage(ctx: OpCtx, a: MessageArgs): Promise<Up>;
+  sendMessage(ctx: OpCtx, a: MessageArgs, onEvent?: (e: { type: string; [k: string]: unknown }) => void): Promise<OpResult>;
+};
+
+// Errors that prove the request never reached an agent server; anything else after sending may have run.
+const OWNER_DOWN = "session owner unavailable, retry later";
+const NOT_DELIVERED = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH"]);
+const readText = async (b: AsyncIterable<Buffer | string>) => {
+  let s = "";
+  for await (const c of b) s += c.toString();
+  return s;
+};
+
+// One SSE block as the caller may see it: an error event never carries the internal ownerAddr.
+export function publicBlock(block: string): string {
+  if (!block.startsWith("data: ")) return block;
+  try {
+    const e = JSON.parse(block.slice(6));
+    if (e?.type !== "error" || !("ownerAddr" in e)) return block;
+    delete e.ownerAddr;
+    return `data: ${JSON.stringify(e)}`;
+  } catch {
+    return block;
+  }
+}
+
+// Upstream status as is; the parsed JSON body loses the internal ownerAddr, an empty body stays undefined.
+export async function toResult(up: Up): Promise<OpResult> {
+  const text = await readText(up.body);
+  if (!text) return { status: up.status };
+  let j: any;
+  try { j = JSON.parse(text); } catch { throw fail(502, "agent server sent an invalid response"); }
+  if (j && typeof j === "object" && "ownerAddr" in j) delete j.ownerAddr;
+  return { status: up.status, body: j };
+}
+
+function rawRequest(addr: string, token: string, subject: string, method: string, urlPath: string, body?: string): Promise<http.IncomingMessage> {
+  const i = addr.lastIndexOf(":");
+  return new Promise((resolve, reject) => {
+    let r: http.ClientRequest;
+    try {
+      // node:http, not fetch: no header/body timeouts on long runs and no URL normalization of the path.
+      r = http.request({
+        host: addr.slice(0, i), port: Number(addr.slice(i + 1)), method, path: urlPath,
+        headers: {
+          "x-internal-token": token, "x-caller-subject": encodeURIComponent(subject),
+          ...(body !== undefined ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}),
+        },
+      }, resolve);
+    } catch (e) {
+      return reject(Object.assign(e as Error, { internal: true })); // a bug on our side, not a connection failure
+    }
+    let sent = false;
+    r.on("finish", () => { sent = true; });
+    r.on("error", (e) => reject(Object.assign(e, { retryable: !sent || NOT_DELIVERED.has((e as any).code) })));
+    r.end(body);
+  });
+}
+
+const profileOk = (c: Caller, profile: string) => {
+  if (!c.admin && !c.profiles.includes(profile)) throw fail(403, "profile not allowed");
+};
+const canSee = (c: Caller, m: SessionMeta) => m.kind === "base" || m.owner === c.subject || c.admin;
+const canWrite = (c: Caller, m: SessionMeta) => (m.kind === "base" ? c.canWriteBaseSession : m.owner === c.subject || c.admin);
+const canRemove = (c: Caller, m: SessionMeta) => c.admin || (m.kind !== "base" && m.owner === c.subject);
+const sUrl = (profile: string, id?: string, tail = "") => `/internal/sessions/${profile}${id ? `/${id}` : ""}${tail}`;
+// Names are checked before any file path or internal URL is built.
+const checkNames = (ctx: OpCtx, profile: string, id?: string, lot?: string) => {
+  assertName("profile", profile);
+  if (id !== undefined) assertName("session", id);
+  if (lot !== undefined) assertName("lot", lot);
+  ctx.audit({ profile, ...(id !== undefined ? { id } : {}), ...(lot !== undefined ? { lot } : {}) }); // only validated values are audited
+};
+
+export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops {
+  const pick = async (profile: string, id: string | null, exclude: string[]) =>
+    (await cfg._pick?.(profile, id, exclude)) ?? pickServer(p, profile, id, exclude);
+
+  // Sends to the owning server. A 409 is followed once to ownerAddr; a connection failure or 503
+  // excludes that server and tries another, 3 attempts in all.
+  async function dispatch(profile: string, id: string | null, subject: string, method: string, urlPath: string, body?: unknown): Promise<Up> {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const exclude: string[] = [];
+    let failures = 0, redirected = false;
+    let addr = await pick(profile, id, exclude);
+    for (;;) {
+      if (!addr) throw fail(503, "no agent server available");
+      let res: http.IncomingMessage | null = null;
+      try {
+        res = await rawRequest(addr, cfg.internalToken, subject, method, urlPath, payload);
+      } catch (e: any) {
+        if (e?.internal) throw e; // our own bug (e.g. bad header value): 500, never a "server down" 503
+        if (!e?.retryable) throw fail(502, "agent server connection lost"); // may have been received and be running
+      }
+      if (res && res.statusCode === 503) { res.resume(); res = null; }
+      if (!res) {
+        if (redirected) throw fail(503, OWNER_DOWN); // never try a non-owner after a redirect: it would only answer 409 again
+        exclude.push(addr);
+        if (++failures > 2) throw fail(503, "no agent server available");
+        addr = await pick(profile, id, exclude);
+        continue;
+      }
+      const type = String(res.headers["content-type"] ?? "");
+      if (res.statusCode === 409) {
+        const text = await readText(res);
+        if (redirected) throw fail(503, OWNER_DOWN); // the owner itself says "not mine": the lease is changing hands
+        let owner: unknown;
+        try { owner = JSON.parse(text).ownerAddr; } catch {}
+        if (typeof owner === "string" && owner) { redirected = true; addr = owner; continue; }
+        return { status: 409, type, body: Readable.from([text]) };
+      }
+      return { status: res.statusCode ?? 502, type, body: res };
+    }
+  }
+
+  async function loadSession(ctx: OpCtx, profile: string, id: string, allow: (c: Caller, m: SessionMeta) => boolean) {
+    checkNames(ctx, profile, id);
+    const c = ctx.caller;
+    profileOk(c, profile);
+    const meta = await readJson<SessionMeta>(join(p.sessionDir(profile, id), "meta.json"));
+    if (!meta) throw fail(404, "session not found");
+    if (!allow(c, meta)) throw fail(403, "forbidden");
+    return c;
+  }
+
+  const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec }) => {
+    const c = await loadSession(ctx, profile, id, canWrite);
+    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) });
+  };
+
+  return {
+    async listProfiles(ctx) {
+      const c = ctx.caller;
+      const names = (await listProfiles(p)).filter((n) => c.admin || c.profiles.includes(n));
+      const out = await Promise.all(names.map((n) => loadProfile(p, n).then((pr) => ({ name: pr.name, agent: pr.agent, model: pr.model }), () => null)));
+      return { status: 200, body: out.filter((x) => x !== null) };
+    },
+
+    async listSessions(ctx, { profile, lot }) {
+      checkNames(ctx, profile, undefined, lot);
+      const c = ctx.caller;
+      profileOk(c, profile);
+      const r = await toResult(await dispatch(profile, null, c.subject, "GET", sUrl(profile)));
+      if (r.status !== 200) return r;
+      const all = r.body as SessionMeta[];
+      return { status: 200, body: all.filter((m) => (lot === undefined || m.lot === lot) && (c.admin || m.kind === "base" || m.owner === c.subject)) };
+    },
+
+    async createSession(ctx, { profile, lot, base, name }) {
+      checkNames(ctx, profile, undefined, lot);
+      const c = ctx.caller;
+      profileOk(c, profile);
+      if (base) {
+        if (!c.canWriteBaseSession) throw fail(403, "base session needs canWriteBaseSession");
+        if (!lot) throw fail(400, "base session needs a lot");
+      }
+      return toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { kind: base ? "base" : "plain", ...(lot ? { lot } : {}), ...(name ? { name } : {}) }));
+    },
+
+    async copySession(ctx, { profile, id, name }) {
+      const c = await loadSession(ctx, profile, id, canSee);
+      return toResult(await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/copy"), name ? { name } : {}));
+    },
+
+    async history(ctx, { profile, id }) {
+      const c = await loadSession(ctx, profile, id, canSee);
+      return toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, "/messages")));
+    },
+
+    async abort(ctx, { profile, id }) {
+      const c = await loadSession(ctx, profile, id, canWrite);
+      return toResult(await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/abort")));
+    },
+
+    async remove(ctx, { profile, id }) {
+      const c = await loadSession(ctx, profile, id, canRemove);
+      return toResult(await dispatch(profile, id, c.subject, "DELETE", sUrl(profile, id)));
+    },
+
+    openMessage,
+
+    async sendMessage(ctx, a, onEvent) {
+      const up = await openMessage(ctx, a);
+      // A JSON answer instead of SSE means the agent server failed before streaming started.
+      if (up.status !== 200 || !up.type.startsWith("text/event-stream")) return toResult(up);
+      const events: { type: string; [k: string]: any }[] = [];
+      const block = (b: string) => {
+        if (!b.startsWith("data: ")) return;
+        const e = JSON.parse(b.slice(6));
+        events.push(e);
+        onEvent?.(e);
+      };
+      const dec = new StringDecoder("utf8");
+      let buf = "";
+      try {
+        for await (const chunk of up.body) {
+          buf += typeof chunk === "string" ? chunk : dec.write(chunk);
+          let i: number;
+          while ((i = buf.indexOf("\n\n")) >= 0) { block(buf.slice(0, i)); buf = buf.slice(i + 2); }
+        }
+        buf += dec.end();
+      } catch (e: any) {
+        if (e instanceof SyntaxError) throw e; // a bad event is not a lost connection
+        throw fail(502, "agent server connection lost");
+      }
+      block(buf);
+      const err = events.find((e) => e.type === "error" && e.status !== undefined);
+      if (err) {
+        const { type: _t, message: m, status, ownerAddr: _o, ...extra } = err;
+        return { status: Number.isInteger(status) ? status : 502, body: { error: m, ...extra } };
+      }
+      const done = events.findLast((e) => e.type === "done");
+      if (!done) throw fail(502, "agent server closed the stream without a result");
+      return { status: 200, body: { text: done.text, ...(done.structured !== undefined ? { structured: done.structured } : {}) } };
+    },
+  };
+}

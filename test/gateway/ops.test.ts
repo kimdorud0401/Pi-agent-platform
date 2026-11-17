@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createOps } from "../../src/gateway/ops.ts";
+import type { Caller } from "../../src/shared/types.ts";
+import { TOKEN, mkEnv } from "./env.ts";
+
+async function setup() {
+  const e = await mkEnv({ maxActive: [5] });
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users } as any, e.p);
+  const ctx = (subject: string, extra: Partial<Caller> = {}) => {
+    const audits: { profile: string; id?: string; lot?: string }[] = [];
+    const caller: Caller = { subject, profiles: ["p1"], admin: false, canWriteBaseSession: false, ...extra };
+    return { c: { caller, audit: (a: { profile: string; id?: string; lot?: string }) => { audits.push(a); } }, audits };
+  };
+  return { e, ops, ctx };
+}
+
+test("sendMessage는 이벤트를 넘기고 마지막 done을 돌려줌", async () => {
+  const { ops, ctx } = await setup();
+  const { c } = ctx("alice");
+  const made = await ops.createSession(c, { profile: "p1" });
+  assert.equal(made.status, 200);
+  const id = (made.body as any).id;
+  const seen: any[] = [];
+  const r = await ops.sendMessage(c, { profile: "p1", id, message: "hi" }, (ev) => seen.push(ev));
+  assert.deepEqual(r, { status: 200, body: { text: "echo: hi" } });
+  assert.ok(seen.some((x) => x.type === "text"));
+  assert.equal(seen.filter((x) => x.type === "text").map((x) => x.delta).join(""), "echo: hi");
+});
+
+test("권한 없는 프로파일은 403을 던지고 서버를 부르지 않음", async () => {
+  const { e, ops, ctx } = await setup();
+  const before = e.hitCount();
+  await assert.rejects(ops.createSession(ctx("alice").c, { profile: "p2" }), (err: any) => err.statusCode === 403 && err.message === "profile not allowed");
+  assert.equal(e.hitCount(), before);
+});
+
+test("거부된 이름은 audit에 가지 않음", async () => {
+  const { ops, ctx } = await setup();
+  const { c, audits } = ctx("alice");
+  await assert.rejects(ops.history(c, { profile: "p1", id: ".." }), (err: any) => err.statusCode === 400);
+  assert.deepEqual(audits, []);
+  const id = ((await ops.createSession(c, { profile: "p1" })).body as any).id;
+  audits.length = 0;
+  assert.equal((await ops.history(c, { profile: "p1", id })).status, 200);
+  assert.deepEqual(audits, [{ profile: "p1", id }]);
+});
+
+test("abort는 204이고 body 없음", async () => {
+  const { ops, ctx } = await setup();
+  const { c } = ctx("alice");
+  const id = ((await ops.createSession(c, { profile: "p1" })).body as any).id;
+  const r = await ops.abort(c, { profile: "p1", id });
+  assert.equal(r.status, 204);
+  assert.equal(r.body, undefined);
+});
+
+test("없는 세션은 404 session not found", async () => {
+  const { ops, ctx } = await setup();
+  await assert.rejects(ops.history(ctx("alice").c, { profile: "p1", id: "nope" }), (err: any) => err.statusCode === 404 && err.message === "session not found");
+});

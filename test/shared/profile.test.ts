@@ -93,6 +93,12 @@ test("깨진 profile.json은 422", async () => {
   await assert.rejects(loadProfile(P, "p-bad"), (e: any) => e instanceof ProfileError && e.statusCode === 422);
 });
 
+test("profile.json을 읽을 수 없으면 422가 아닌 오류를 그대로 던진다", async () => {
+  await mkdir(join(P.profileDir("p-dir"), "profile.json"), { recursive: true });
+  await assert.rejects(loadProfile(P, "p-dir"), (e: any) =>
+    !(e instanceof ProfileError && e.statusCode === 422) && e.code === "EISDIR");
+});
+
 test("없는 프로파일은 404", async () => {
   await assert.rejects(loadProfile(P, "no-such"), (e: any) => e instanceof ProfileError && e.statusCode === 404);
 });

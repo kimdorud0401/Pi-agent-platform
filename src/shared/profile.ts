@@ -41,8 +41,10 @@ export async function loadProfile(p: ReturnType<typeof paths>, name: string): Pr
   let raw: any;
   try {
     raw = await readJson<any>(join(dir, "profile.json"));
-  } catch {
-    return fail(`profile "${name}": profile.json is not valid JSON`);
+  } catch (e) {
+    // Only bad JSON is the profile author's fault; other read errors (EACCES, EIO, ...) are server errors.
+    if (e instanceof SyntaxError) return fail(`profile "${name}": profile.json is not valid JSON`);
+    throw e;
   }
   // readJson returns null for a missing file; a file containing just `null` is treated the same way.
   if (raw === null) throw new ProfileError(404, `profile "${name}" not found`);

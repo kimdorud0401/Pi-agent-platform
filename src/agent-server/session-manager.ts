@@ -15,6 +15,7 @@ import type { SendOptions, SendResult } from "./session-runner.ts";
 export type ManagerConfig = {
   nfsRoot: string; logRoot: string; serverId: string; addr: string; maxActive: number; localRunDir: string;
   adapters: Record<string, AgentAdapter>; cliPathFor?: (profile: Profile) => string; leaseTtlMs?: number; renewMs?: number;
+  log?: (warning: string) => void; // operator-facing warnings
   _renew?: typeof renewLease; // test seam: replaces renewLease
 };
 
@@ -230,6 +231,7 @@ export class SessionManager {
   private async makeSpec(profileName: string, id: string): Promise<StartSpec> {
     const [profile, meta] = await Promise.all([loadProfile(this.p, profileName), readJson<SessionMeta>(this.metaFile(profileName, id))]);
     if (!meta) throw new NotFoundError(`session "${id}" not found`);
+    if (profile.allowShellWithoutContainer) this.cfg.log?.(`session ${profileName}/${id} started with shell tools and no container`);
     return this.specFor(profile, meta);
   }
 

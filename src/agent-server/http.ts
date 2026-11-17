@@ -1,12 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyServerOptions } from "fastify";
 import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 
 type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "copy" | "remove">;
-export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: boolean };
+export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const createBody = {
@@ -28,6 +28,8 @@ const bodyOf = (e: any) => {
     body: { error: e.message, ...(e.ownerAddr !== undefined ? { ownerAddr: e.ownerAddr } : {}), ...(e.raw !== undefined ? { raw: e.raw } : {}) } as Record<string, unknown>,
   };
 };
+// internalDetail (e.g. Pi's stderr tail) is for the log only.
+const logInternal = (log: { error: (o: object) => void }, err: any) => log.error({ err, ...(err?.internalDetail ? { internalDetail: err.internalDetail } : {}) });
 type P = { profile: string; id: string };
 
 export function buildAgentServer(manager: Manager, internalToken: string, opts: ServerOptions = {}): FastifyInstance {
@@ -41,7 +43,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
 
   app.setErrorHandler((err: any, req, reply) => {
     const { status, body } = bodyOf(err);
-    if (status === 500) req.log.error(err);
+    if (status === 500) logInternal(req.log, err);
     return reply.code(status).send(body);
   });
 
@@ -113,7 +115,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
       } catch (err: any) {
         if (!started) throw err; // nothing sent yet: a normal JSON error
         const { status, body } = bodyOf(err);
-        if (status === 500) req.log.error(err);
+        if (status === 500) logInternal(req.log, err);
         const { error, ...extra } = body;
         emit({ type: "error", message: error, status, ...extra });
       } finally {

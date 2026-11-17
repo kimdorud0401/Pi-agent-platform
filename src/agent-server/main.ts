@@ -21,6 +21,7 @@ const port = intEnv("PORT", 8081, 65535);
 const manager = new SessionManager({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
   localRunDir: env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), "agent-run"), adapters: { pi: piAdapter },
+  log: (m) => app.log.warn(m),
 });
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });
 await manager.start();

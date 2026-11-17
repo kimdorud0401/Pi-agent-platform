@@ -39,6 +39,9 @@ export class JsonlProcess {
     this.child.stderr!.on("data", (chunk: string) => {
       this.stderrTail = (this.stderrTail + chunk).slice(-STDERR_TAIL);
     });
+    // A pipe read error must not become an uncaught exception; the exit path still ends the process' requests.
+    this.child.stdout!.on("error", () => {});
+    this.child.stderr!.on("error", () => {});
     // EPIPE after the child exits; the exit path already rejects pending requests.
     this.child.stdin!.on("error", () => {});
     this.child.on("error", () => {
@@ -54,6 +57,11 @@ export class JsonlProcess {
         this.finish(code);
       }, CLOSE_GRACE_MS);
     });
+  }
+
+  /** Last bytes the child wrote to stderr (for operator logs only). */
+  get stderr(): string {
+    return this.stderrTail;
   }
 
   request(cmd: Record<string, unknown>, timeoutMs = 30000): Promise<any> {

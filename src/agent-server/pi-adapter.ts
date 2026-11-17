@@ -33,6 +33,8 @@ async function getState(proc: JsonlProcess) {
     const r = await proc.request({ type: "get_state" });
     if (!r.success) throw new Error(`get_state failed: ${r.error ?? "unknown error"}`);
   } catch (e) {
+    // Operators need Pi's own words (bad model, broken install); they go to the server log, never to a response.
+    if (e instanceof Error && proc.stderr) Object.defineProperty(e, "internalDetail", { value: proc.stderr.slice(-2048), enumerable: false });
     await proc.stop();
     throw e;
   }

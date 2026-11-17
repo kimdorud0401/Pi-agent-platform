@@ -13,6 +13,7 @@ const sessionDir = arg("--session-dir");
 let sessionId = arg("--session-id") ?? "fake-id";
 const forkFile = arg("--fork");
 const failState = sessionId.includes("failstate"), ignoreAbort = sessionId.includes("ignoreabort");
+if (sessionId.includes("failstart")) { process.stderr.write("fatal: bad agent dir\n"); process.exit(1); }
 const messages = [];
 let file;
 let hanging = false;

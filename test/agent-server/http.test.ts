@@ -214,3 +214,44 @@ test("x-caller-subject는 퍼센트 인코딩된 값을 풀어서 사용", async
   const bad = await post(build(f), "/internal/sessions/p1", { kind: "plain" }, { "x-internal-token": TOKEN, "x-caller-subject": "%E0%A4%A" });
   assert.equal(bad.statusCode, 400);
 });
+
+test("C1: 어댑터의 done/error 이벤트는 전달되지 않고 종료 이벤트는 하나", async () => {
+  const f = fake(async (_p, _i, _m, o) => {
+    o.onEvent({ type: "text", delta: "a" });
+    o.onEvent({ type: "done", text: "first-invalid" });
+    return { text: "final", structured: { ok: true } };
+  });
+  const ev = sse((await post(build(f), "/internal/sessions/p1/s1/messages", { message: "hi" })).body);
+  assert.deepEqual(ev, [{ type: "text", delta: "a" }, { type: "done", text: "final", structured: { ok: true } }]);
+  const g = fake(async (_p, _i, _m, o) => { o.onEvent({ type: "error", message: "raw adapter text" }); throw new ResponseFormatError("r"); });
+  const e = sse((await post(build(g), "/internal/sessions/p1/s1/messages", { message: "hi" })).body);
+  assert.equal(e.length, 1); // the adapter's error still opened the stream, only the real one is written
+  assert.equal(e[0].status, 502);
+  assert.ok(!JSON.stringify(e).includes("raw adapter text"));
+});
+
+test("I4: 시작 실패의 stderr 끝부분은 로그에만 남고 응답 본문에는 없음", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "http-i4-"));
+  const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
+  mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
+  writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
+  const manager = new SessionManager({
+    nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
+    localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
+    cliPathFor: () => path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs"), leaseTtlMs: 3000, renewMs: 300,
+  });
+  const lines: string[] = [];
+  const app = buildAgentServer(manager, TOKEN, { logger: { level: "info", stream: { write: (s: string) => void lines.push(s) } } });
+  try {
+    await manager.start();
+    const id = (await post(app, "/internal/sessions/p1", { kind: "plain", id: "x-failstart" })).json().id;
+    const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "hello" });
+    assert.equal(r.statusCode, 500);
+    assert.ok(!r.body.includes("bad agent dir"), r.body);
+    assert.ok(lines.some((l) => l.includes("bad agent dir")), "the stderr tail is in the log");
+  } finally {
+    await app.close();
+    await manager.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

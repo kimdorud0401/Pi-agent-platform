@@ -195,3 +195,17 @@ test("stop은 유예 시간 뒤 강제 종료", async () => {
   assert.ok(Date.now() - t0 < 3000);
   assert.equal((await exit).code, null);
 });
+
+test("stdout/stderr 파이프 오류가 서버를 죽이지 않음", async () => {
+  const p = spawnNode("setInterval(()=>{},1000);" + OUT + "function on(m){out({id:m.id,ok:true})}" + READER);
+  const child = (p as any).child;
+  assert.doesNotThrow(() => { child.stdout.emit("error", new Error("EIO")); child.stderr.emit("error", new Error("EIO")); });
+  assert.equal((await p.request({ type: "x" })).ok, true);
+  await p.stop();
+});
+
+test("stderr 끝부분을 읽을 수 있음", async () => {
+  const p = spawnNode("process.stderr.write('x'.repeat(5000)+'TAIL');process.exit(1)");
+  await exited(p);
+  assert.ok(p.stderr.endsWith("TAIL"));
+});

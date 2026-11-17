@@ -9,7 +9,7 @@ test("허용 이름", () => {
 });
 
 test("금지 이름", () => {
-  for (const v of ["", "..", "a/..", "../x", "a/b", "a\b", ".hidden", "a".repeat(65), "한글", "a..b"])
+  for (const v of ["", "..", "a/..", "../x", "a/b", "a\\b", ".hidden", "a".repeat(65), "한글", "a..b"])
     assert.throws(() => assertName("lot", v), (e: any) => e.statusCode === 400);
   assert.throws(() => assertName("session", "a".repeat(97)), (e: any) => e.statusCode === 400);
 });

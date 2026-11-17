@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -8,7 +8,7 @@ import type { AgentAdapter } from "../../src/agent-server/adapter.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { BusyError, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
-import { readLease } from "../../src/shared/lease.ts";
+import { readLease, renewLease } from "../../src/shared/lease.ts";
 import { paths } from "../../src/shared/paths.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -469,12 +469,67 @@ test("I6: start()는 이전 실행이 남긴 로컬 폴더를 비우고 폴더�
   const { mk, localRunDir } = setup();
   const stale = path.join(localRunDir, "p1", "old", "agent");
   mkdirSync(stale, { recursive: true });
+  writeFileSync(path.join(localRunDir, ".agent-run-dir"), "");
   writeFileSync(path.join(stale, "models.json"), "{\"apiKey\":\"secret\"}");
   const m = mk("s1");
   await m.start();
   assert.equal(existsSync(path.join(stale, "models.json")), false);
-  assert.deepEqual(readdirSync(localRunDir), []);
+  assert.deepEqual(readdirSync(localRunDir), [".agent-run-dir"]);
   if (process.platform !== "win32") assert.equal(statSync(localRunDir).mode & 0o777, 0o700);
+});
+
+test("R2: 이미 있던 0755 폴더도 start()가 0700으로 바꿈", { skip: process.platform === "win32" }, async () => {
+  const { mk, localRunDir } = setup();
+  mkdirSync(localRunDir, { mode: 0o755 });
+  chmodSync(localRunDir, 0o755);
+  await mk("s1").start();
+  assert.equal(statSync(localRunDir).mode & 0o777, 0o700);
+});
+
+test("R3: 상대 경로 LOCAL_RUN_DIR은 거부", async () => {
+  const { mk } = setup();
+  await assert.rejects(mk("s1", { localRunDir: "rel/run" }).start(), /LOCAL_RUN_DIR must be an absolute path/);
+});
+
+test("R3: 비어 있지 않고 표식이 없는 폴더는 지우지 않고 거부, 없거나 빈 폴더는 표식을 만듦", async () => {
+  const { mk, localRunDir } = setup();
+  mkdirSync(localRunDir, { recursive: true });
+  const keep = path.join(localRunDir, "precious.txt");
+  writeFileSync(keep, "x");
+  await assert.rejects(mk("s1").start(), /is not empty and has no \.agent-run-dir marker; refusing to clear it/);
+  assert.equal(existsSync(keep), true);
+  rmSync(keep);
+  await mk("s1").start(); // empty folder: adopted
+  assert.deepEqual(readdirSync(localRunDir), [".agent-run-dir"]);
+  const fresh = setup(); // missing folder: created
+  await fresh.mk("s1").start();
+  assert.deepEqual(readdirSync(fresh.localRunDir), [".agent-run-dir"]);
+});
+
+test("R1: stop()이 멈춘 acquire를 기다리는 동안에도 보유 중인 임대를 갱신함", async () => {
+  let renews = 0;
+  const { mk, p } = setup();
+  const m = mk("s1", { leaseTtlMs: 1000, renewMs: 100, _renew: async (...a) => { renews++; return renewLease(...a); } });
+  await m.start();
+  const a = await m.create(plain()), b = await m.create(plain());
+  await m.send("p1", a.id, "x"); // a is held with a live process
+  let release!: () => void; // b's acquire hangs until released
+  const gate = new Promise<void>((r) => (release = r));
+  const mm = m as any;
+  const orig = mm.doAcquire.bind(mm);
+  mm.doAcquire = async (...args: any[]) => { await gate; return orig(...args); };
+  const hung = m.send("p1", b.id, "y").catch((e) => e);
+  await sleep(20);
+  const st = m.stop();
+  const before = renews;
+  await sleep(500); // several renew intervals while stop() waits
+  const during = renews;
+  const lease = await readLease(leaseFile(p, a.id));
+  release(); // always unblock stop(), even if an assertion below fails
+  assert.ok(during > before, `held lease renewed during stop (renews ${before} -> ${during})`);
+  assert.ok(lease && lease.expiresAt > Date.now(), "lease still valid while stop waits");
+  await st; await hung;
+  assert.equal(await readLease(leaseFile(p, a.id)), null);
 });
 
 test("M8: 임대를 잃으면 유예 없이(0) 프로세스를 내림", async () => {

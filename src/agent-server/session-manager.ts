@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, readdir, rm } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
@@ -44,6 +44,7 @@ type Held = {
   ops: number; counted: boolean; reserving: boolean; lost: boolean; noRelease: boolean; dead: boolean; dropP?: Promise<void>;
 };
 
+const RUN_DIR_MARKER = ".agent-run-dir";
 const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
 
 export class SessionManager {
@@ -92,8 +93,15 @@ export class SessionManager {
 
   async start(): Promise<void> {
     // Leftovers of a crashed run hold copies of models.json / auth.json: start from an empty, private folder.
-    await mkdir(this.cfg.localRunDir, { recursive: true, mode: 0o700 });
-    await Promise.all((await readdir(this.cfg.localRunDir)).map((n) => rm(path.join(this.cfg.localRunDir, n), { recursive: true, force: true })));
+    // A wrong LOCAL_RUN_DIR (`/`, a home folder) must never be emptied: only a folder we marked ourselves is cleared.
+    const dir = this.cfg.localRunDir;
+    if (!path.isAbsolute(dir)) throw new Error("LOCAL_RUN_DIR must be an absolute path");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmod(dir, 0o700); // mkdir leaves the mode of an existing folder alone
+    const names = await readdir(dir);
+    if (names.length && !names.includes(RUN_DIR_MARKER)) throw new Error(`LOCAL_RUN_DIR ${dir} is not empty and has no ${RUN_DIR_MARKER} marker; refusing to clear it`);
+    await Promise.all(names.filter((n) => n !== RUN_DIR_MARKER).map((n) => rm(path.join(dir, n), { recursive: true, force: true })));
+    await writeFile(path.join(dir, RUN_DIR_MARKER), "");
     await this.writeServer();
     const tick = setInterval(() => {
       this.writing = this.writeServer().catch(() => {});
@@ -110,10 +118,11 @@ export class SessionManager {
 
   async stop(): Promise<void> {
     this.stopped = true; // from here on nothing new may take a lease
-    for (const t of this.timers.splice(0)) clearInterval(t);
+    // Timers keep running until everything is settled: a slow acquire or drop must not let held leases expire.
     await Promise.allSettled([...this.acquiring.values()]); // an acquire in flight ends up in `held` and is dropped below
     await Promise.all([...this.held.values()].map((h) => this.drop(h)));
     await Promise.all([...this.releasing.values()]);
+    for (const t of this.timers.splice(0)) clearInterval(t);
     await this.writing; // an in-flight tick must not recreate the file after we delete it
     await rm(this.serverFile(), { force: true });
   }

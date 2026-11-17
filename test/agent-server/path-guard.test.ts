@@ -101,6 +101,7 @@ test("tool_call: path 없는 도구는 통과", async () => {
 
 test("tool_call: 허용 안 read는 통과", async () => {
   const { root } = makeFixture();
+  fs.writeFileSync(path.join(root, "a.log"), "x");
   await withEnv(root, async () => {
     const result = await loadHandler()({ toolName: "read", input: { path: path.join(root, "a.log") } }, {});
     assert.equal(result, undefined);
@@ -203,5 +204,37 @@ test("tool_call: 문자열이 아닌 glob/pattern과 배열 path는 block", asyn
     assert.deepEqual(await handler({ toolName: "find", input: { path: root, pattern: { a: 1 } } }, {}), BLOCK);
     assert.deepEqual(await handler({ toolName: "read", input: { path: [root] } }, {}), BLOCK);
     assert.equal(await handler({ toolName: "grep", input: { pattern: "x", path: root } }, {}), undefined);
+  });
+});
+
+test("tool_call: read는 없는 파일이면 block, ls/grep/find는 통과", async () => {
+  const { root } = makeFixture();
+  fs.writeFileSync(path.join(root, "a.txt"), "x");
+  await withEnv(root, async () => {
+    const handler = loadHandler();
+    const missing = path.join(root, "missing.txt");
+    assert.deepEqual(await handler({ toolName: "read", input: { path: missing } }, {}), BLOCK);
+    assert.equal(await handler({ toolName: "read", input: { path: path.join(root, "a.txt") } }, {}), undefined);
+    assert.equal(await handler({ toolName: "ls", input: { path: missing } }, {}), undefined);
+    assert.equal(await handler({ toolName: "grep", input: { pattern: "x", path: missing } }, {}), undefined);
+    assert.equal(await handler({ toolName: "find", input: { pattern: "*.log", path: missing } }, {}), undefined);
+  });
+});
+
+test("tool_call: ctx.cwd로 상대 경로와 기본 경로를 해석", async () => {
+  const { root, outside } = makeFixture();
+  fs.writeFileSync(path.join(root, "a.txt"), "x");
+  fs.writeFileSync(path.join(outside, "a.txt"), "x");
+  await withEnv(root, async () => {
+    const handler = loadHandler();
+    const read = { toolName: "read", input: { path: "a.txt" } };
+    await withCwd(outside, async () => {
+      assert.equal(await handler(read, { cwd: root }), undefined);
+    });
+    await withCwd(root, async () => {
+      assert.deepEqual(await handler(read, { cwd: outside }), BLOCK);
+      assert.deepEqual(await handler({ toolName: "ls", input: {} }, { cwd: outside }), BLOCK);
+      assert.equal(await handler({ toolName: "ls", input: {} }, { cwd: "" }), undefined);
+    });
   });
 });

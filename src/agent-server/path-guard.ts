@@ -44,10 +44,11 @@ const escapesRoot = (glob: string) =>
   path.isAbsolute(glob) || glob.split(/[\\/]/).includes("..");
 
 export default function (pi: any): void {
-  pi.on("tool_call", async (event: any) => {
+  pi.on("tool_call", async (event: any, ctx?: any) => {
     const roots = (process.env.AGENT_ALLOWED_ROOTS ?? "").split(path.delimiter).filter(Boolean);
     const input = event.input ?? {};
-    const cwd = process.cwd();
+    // Pi resolves tool paths against ctx.cwd when present.
+    const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
 
     // Tools without a path argument pass through; known file tools default to cwd.
     let target: string | undefined;
@@ -57,6 +58,8 @@ export default function (pi: any): void {
 
     if (typeof input.path === "string" && isReinterpreted(input.path)) return DENY;
     if (target !== undefined && !isAllowed(target, cwd, roots)) return DENY;
+    // Pi's read retries renamed variants of a missing path (NFD, U+2019, U+202F); a missing target fails anyway.
+    if (event.toolName === "read" && target !== undefined && !fs.existsSync(path.resolve(cwd, target))) return DENY;
     const bad = (v: unknown) => v !== undefined && (typeof v !== "string" || escapesRoot(v));
     if (event.toolName === "grep" && bad(input.glob)) return DENY;
     if (event.toolName === "find" && bad(input.pattern)) return DENY;

@@ -159,7 +159,7 @@ export type Handled = { text: string; profile?: string; session?: string };   //
 export const HELP: string;   // 명령 다섯 개(/lot, /new, /stop, /where, /help)를 한 줄씩 설명
 export function createHandler(d: HandlerDeps): (msg: IncomingMessage) => Promise<Handled>;
 ```
-- 해석: `msg.text.trim()`을 공백으로 나눈 첫 낱말이 다섯 명령 중 하나와 정확히 같으면 명령. 그 밖은(`/`로 시작해도) 글 전체(다듬지 않은 `msg.text`)를 메시지로 보낸다
+- 해석: `msg.text.trim()`을 공백으로 나눈 첫 낱말이 다섯 명령 중 하나와 정확히 같으면 명령. 그 밖은(`/`로 시작해도) 글 전체(다듬지 않은 `msg.text`)를 메시지로 보낸다. 공백만 있는 글은 연결과 상관없이 도움말(`HELP`)을 보내고 관문에 닿지 않는다(`commands.ts` 첫 줄)
 - 복사 호출(①)의 `timeoutMs`는 메시지와 같은 `(replyTimeoutSec + 30) * 1000`(복사는 기준 세션의 진행 중인 요청이 끝난 뒤에 수행되므로 오래 걸릴 수 있고, 일찍 끊으면 주인 없는 복사본이 남는다)
 - 이름 검사: `/lot`의 `<lot>`은 `assertName("lot", …)`, 프로파일은 `assertName("profile", …)`. 걸리면 `"오류"`로 시작하고 `"이름"`이 든 글, 관문 호출 없음. 프로파일을 뺐고 `defaultProfile`도 없으면 `"프로파일"`이 든 글, 관문 호출 없음
 - 명령별 동작:

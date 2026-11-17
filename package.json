@@ -10,6 +10,7 @@
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "start:log-structurer": "node src/log-structurer/main.ts",
+    "start:messenger-bridge": "node src/messenger-bridge/main.ts",
     "build:web": "npm --prefix web ci && npm --prefix web run build"
   },
   "dependencies": {

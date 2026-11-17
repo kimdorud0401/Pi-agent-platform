@@ -12,7 +12,7 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   if (res.status === 401) onUnauthorized();
   if (!res.ok) {
     const j = await res.json().catch(() => null) as { error?: string } | null;
-    throw new Error(j?.error ?? `HTTP ${res.status}`);
+    throw Object.assign(new Error(j?.error ?? `HTTP ${res.status}`), { status: res.status });
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
@@ -26,7 +26,7 @@ export async function sendStream(path: string, body: Record<string, unknown>, on
   if (res.status === 401) onUnauthorized();
   if (!res.ok || !res.body) {
     const j = await res.json().catch(() => null) as { error?: string } | null;
-    throw new Error(j?.error ?? `HTTP ${res.status}`);
+    throw Object.assign(new Error(j?.error ?? `HTTP ${res.status}`), { status: res.status });
   }
   const sse = parseSse(onEvent), dec = new TextDecoder(), reader = res.body.getReader();
   for (;;) {
@@ -36,4 +36,11 @@ export async function sendStream(path: string, body: Record<string, unknown>, on
   }
   sse.push(dec.decode());
   sse.end();
+}
+
+export function errText(e: unknown): string {
+  const x = e as { status?: number; message?: string };
+  if (x.status === 503) return "잠시 후 다시 시도하세요 (503)";
+  if (x.status === 403) return "권한이 없습니다 (403)";
+  return x.message ?? String(e);
 }

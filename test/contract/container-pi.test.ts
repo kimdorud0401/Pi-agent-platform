@@ -129,7 +129,7 @@ test("컨테이너: 임대를 잃으면 컨테이너가 사라짐", T, async () 
   await sh(s.id, "echo hi");
   const name = containerName(cfg, "p", s.id);
   assert.notEqual(rt("ps", "-q", "--filter", `name=${name}`), "");
-  // Another server takes the next generation (as after an expiry); renew then fails and the fence path runs.
+  // Another server takes the next generation (as after an expiry); our next renew then returns false and the lost path runs.
   const top = Math.max(...readdirSync(s.dir).map((f) => Number(/^lease\.json\.(\d+)$/.exec(f)?.[1] ?? 0)));
   assert.ok(await createGeneration(path.join(s.dir, "lease.json"), top + 1, { owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
   const t = Date.now();

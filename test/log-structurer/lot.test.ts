@@ -237,6 +237,7 @@ test("복사 중 잠시 작아진 파일", async () => {
   const e0 = await t.index();
   await t.write("a.log", rows(1, 10), t.clock.t + 1000);
   await w.pass();
+  t.clock.t += t.cfg.passBudgetMs; // 확인 주기가 지나 해시를 비교하고, 같으니 계속 기다린다
   await w.pass();
   assert.deepEqual(await t.index(), e0);
   assert.ok(!t.logs.some((l) => l.msg === "file replaced"));

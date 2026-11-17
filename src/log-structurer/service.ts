@@ -47,7 +47,7 @@ export class Structurer {
     const fence = setInterval(() => {
       for (const h of this.held_.values()) if (!h.lost && Date.now() - h.lastOk >= this.cfg.leaseTtlMs - margin) this.lose(h);
     }, Math.min(1000, this.cfg.renewMs));
-    for (const t of [scan, renew, fence]) t.unref();
+    // unref하지 않는다: 이 타이머가 프로세스를 살려 둔다. 끝내려면 stop()
     this.timers.push(scan, renew, fence);
     await this.tick();
   }
@@ -64,7 +64,7 @@ export class Structurer {
 
   async stop(): Promise<void> {
     this.stopping = true;
-    for (const t of this.timers.slice(0, 1)) clearInterval(t); // 확인 타이머. 갱신은 반환까지 계속한다
+    for (const t of this.timers.slice(0, 1)) clearInterval(t); // 확인 타이머. 갱신·fence는 마지막에 푼다
     await this.ticking;
     for (const h of this.held_.values()) { h.dead = true; h.abort.abort(); }
     await Promise.allSettled([...this.runs]);
@@ -88,6 +88,7 @@ export class Structurer {
         names = (await readdir(this.cfg.logRoot, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort();
       } catch (e: any) {
         if (e.code !== "ENOENT") throw e;
+        this.cfg.log({ msg: "LOG_ROOT not found" });
       }
       let remaining = 0;
       for (const lot of names) {
@@ -133,6 +134,7 @@ export class Structurer {
           if (h.dead) continue;
           this.startRun(h);
         } catch (e) {
+          this.deferUntil.set(lot, this.cfg.now() + this.cfg.idleScanMs); // 계속 실패하는 lot이 매 확인마다 임대 세대를 만들지 않게
           this.cfg.log({ lot, msg: "lot failed", error: errMsg(e) });
         }
       }

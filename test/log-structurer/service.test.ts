@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { after, test } from "node:test";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModel } from "../../src/log-structurer/model.ts";
@@ -273,4 +274,61 @@ test("main.ts 환경변수", () => {
   assert.equal(r2.status, 1);
   assert.match(r2.stderr, /CHUNK_CHARS/);
   assert.equal(run({ ...req, LOG_ENCODING: "nope" }).status, 1);
+});
+
+test("main.ts는 스스로 끝나지 않고, 종료 신호에 임대를 반환", async () => {
+  const e = await env();
+  await e.write("L1", "a.log", e.text(5));
+  const child = spawn(process.execPath, ["src/log-structurer/main.ts"], {
+    env: { PATH: process.env.PATH!, NFS_ROOT: e.nfsRoot, LOG_ROOT: e.logRoot, MODEL_BASE_URL: e.fm.url, MODEL_ID: "m", SCAN_INTERVAL_SEC: "1" },
+    stdio: "ignore",
+  });
+  let code: number | null | undefined;
+  child.on("exit", (c) => void (code = c));
+  try {
+    await until(async () => (await e.index("L1")).length > 0);
+    await e.append("L1", "a.log", "later line\n"); // 다음 확인이 이어서 처리해야 한다
+    const n = (await e.index("L1")).length;
+    await until(async () => (await e.index("L1")).length > n, 5000);
+    assert.equal(code, undefined);
+    child.kill("SIGTERM");
+    await until(() => code !== undefined, 5000);
+    // Windows의 kill은 신호 처리기를 거치지 않는다
+    if (process.platform !== "win32") {
+      assert.equal(code, 0);
+      assert.equal(await readLease(join(e.out("L1"), "lease.json")), null);
+    }
+  } finally {
+    child.kill("SIGKILL");
+  }
+});
+
+test("임대 유효 시간이 지나 쓰기를 멈춘 일꾼은 버리고 다음에 새로 연다", async () => {
+  const e = await env();
+  await e.write("L1", "a.log", e.text(3));
+  const real = createModel({ baseUrl: e.fm.url, model: "m", timeoutMs: 5000, maxConcurrent: 4 });
+  let delay = 500;
+  const slow = { ...real, index: async (a: any, sig?: AbortSignal) => { const r = await real.index(a, sig); await new Promise((x) => setTimeout(x, delay)); return r; } };
+  // 갱신이 없고 fence(1초)가 늦어, mayWrite만 먼저(400ms) false가 된다
+  const s = e.mk("A", { model: slow, renewMs: 3_600_000 });
+  await s.start();
+  await until(async () => !s.held.includes("L1") && (await readLease(join(e.out("L1"), "lease.json"))) === null, 3000);
+  assert.ok(!e.logs.some((l) => l.msg === "lease lost"));
+  assert.equal(await readLease(join(e.out("L1"), "lease.json")), null);
+  delay = 0;
+  await s.tick();
+  await s.idle();
+  assert.ok(existsSync(join(e.out("L1"), "lease.json.2")));
+  assert.ok((await e.index("L1")).length > 0);
+});
+
+test("모델 동시 요청 상한은 주입된 한 클라이언트를 lot들이 함께 쓴다", async () => {
+  const e = await env();
+  await e.write("L1", "a.log", e.text(3));
+  await e.write("L2", "a.log", e.text(3));
+  e.fm.reply(() => "hang");
+  const s = e.mk("A", { model: createModel({ baseUrl: e.fm.url, model: "m", timeoutMs: 5000, maxConcurrent: 1 }) });
+  await s.start();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(e.fm.requests.length, 1);
 });

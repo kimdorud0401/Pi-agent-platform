@@ -3,10 +3,11 @@ import http from "node:http";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
+import { buildGateway } from "../../src/gateway/http.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { failure } from "../../src/gateway/mcp.ts";
-import { OWNER_SECRET, SCHEMA, addProfile, announce, fakeAgent, mkEnv } from "./env.ts";
+import { OWNER_SECRET, SCHEMA, TOKEN, addProfile, announce, fakeAgent, mkEnv, sleep } from "./env.ts";
 
 const clients: Client[] = [];
 after(async () => { for (const c of clients) await c.close().catch(() => {}); });
@@ -202,4 +203,134 @@ test("감사 로그", async () => {
   assert.equal(lines.filter((l) => l.method === "POST" && l.route === "mcp" && !l.tool).length, 3, JSON.stringify(lines));
   const all = JSON.stringify(lines);
   assert.ok(!all.includes("SECRET-BODY-123") && !all.includes(e.k.alice));
+});
+
+const callMsg = (id: number, args: object, token?: number) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "send_message", arguments: args, ...(token === undefined ? {} : { _meta: { progressToken: token } }) } });
+const mkSess = async (c: Client, profile = "p1") => ((await c.callTool({ name: "create_session", arguments: { profile } })) as any).structuredContent.id as string;
+
+test("진행 토큰이 있으면 글 조각을 진행 알림으로 받음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const c = await mcpClient(e.port, e.k.alice);
+  const id = await mkSess(c);
+  const prog: any[] = [];
+  const r: any = await c.callTool({ name: "send_message", arguments: { profile: "p1", id, message: "hi" } }, undefined, { onprogress: (p) => prog.push(p) });
+  assert.ok(prog.length > 0);
+  assert.equal(prog.map((p) => p.message).join(""), "echo: hi");
+  assert.ok(prog.every((p, i) => i === 0 || p.progress > prog[i - 1].progress));
+  assert.deepEqual(r.structuredContent, { text: "echo: hi" });
+});
+
+test("토큰이 없으면 알림 없음, 토큰 0도 토큰", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mkSess(await mcpClient(e.port, e.k.alice));
+  announce(e, (await fakeAgent("sse-tools")).addr);
+  const args = { profile: "p1", id, message: "x" };
+  const none = await rpc(e.port, e.k.alice, callMsg(1, args));
+  assert.ok(!none.text.includes("notifications/progress"), none.text);
+  assert.deepEqual(none.messages.at(-1).result.structuredContent, { text: "a" });
+  const zero = await rpc(e.port, e.k.alice, callMsg(2, args, 0));
+  const notes = zero.messages.filter((m) => m.method === "notifications/progress");
+  assert.deepEqual(notes.map((m) => m.params.message), ["a", "tool: grep"]);
+  assert.deepEqual(notes.map((m) => m.params.progress), [1, 2]);
+  assert.ok(notes.every((m) => m.params.progressToken === 0));
+});
+
+test("도중에 끊어도 작업은 끝나고 감사 줄이 남음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const lines: any[] = [];
+  (e.gw.log as any).info = (o: any) => lines.push(o);
+  const id = await mkSess(await mcpClient(e.port, e.k.alice));
+  const post = (body: string, onData?: () => void) => {
+    const r = http.request({ host: "127.0.0.1", port: e.port, method: "POST", path: "/mcp", headers: { accept: "application/json, text/event-stream", "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: "Bearer " + e.k.alice } }, (m) => { if (onData) m.once("data", onData); });
+    r.on("error", () => {});
+    r.end(body);
+    return r;
+  };
+  const req = post(JSON.stringify(callMsg(1, { profile: "p1", id, message: "__hang__", timeoutSec: 2 }, 7)));
+  await sleep(300);
+  req.destroy();
+  assert.ok(!lines.some((l) => l.tool === "send_message"));
+  let line: any;
+  for (let i = 0; i < 100 && !(line = lines.find((l) => l.tool === "send_message")); i++) await sleep(50);
+  assert.equal(line?.status, 504);
+  const c2 = await mcpClient(e.port, e.k.alice);
+  const id2 = await mkSess(c2);
+  assert.deepEqual(((await c2.callTool({ name: "send_message", arguments: { profile: "p1", id: id2, message: "next" } })) as any).structuredContent, { text: "echo: next" });
+  await new Promise<void>((res, rej) => {
+    const r = post(JSON.stringify(callMsg(2, { profile: "p1", id: id2, message: "survive" }, 8)), () => { r.destroy(); res(); });
+    setTimeout(() => rej(new Error("no data before timeout")), 10_000).unref();
+  });
+  let hist = "";
+  for (let i = 0; i < 100 && !hist.includes("echo: survive"); i++) { await sleep(50); hist = (await e.call("GET", `/v1/sessions/p1/${id2}/messages`, e.k.alice)).text; }
+  assert.ok(hist.includes("echo: survive"), hist);
+});
+
+test("한 요청에 도구 호출 둘이면 감사 줄 둘", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const lines: any[] = [];
+  (e.gw.log as any).info = (o: any) => lines.push(o);
+  const call = (id: number, name: string, args: object) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+  const r = await rpc(e.port, e.k.alice, [call(1, "list_profiles", {}), call(2, "list_sessions", { profile: "p1" })]);
+  assert.equal(r.messages.length, 2);
+  const tools = lines.filter((l) => l.route === "mcp" && l.tool).map((l) => l.tool).sort();
+  assert.deepEqual(tools, ["list_profiles", "list_sessions"]);
+});
+
+test("DELETE /mcp는 405", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const r = await rpc(e.port, e.k.alice, undefined, "DELETE");
+  assert.equal(r.status, 405);
+  assert.equal(r.headers.allow, "POST");
+});
+
+test("관문 두 대를 번갈아 써도 동작", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const gw2 = buildGateway({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users } as any);
+  await gw2.listen({ port: 0, host: "127.0.0.1" });
+  after(() => gw2.close());
+  const port2 = (gw2.server.address() as any).port;
+  let n = 0;
+  const fetchAlt: typeof fetch = (input, init) => {
+    const u = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+    u.port = String(n++ % 2 ? port2 : e.port);
+    return fetch(u, init);
+  };
+  const c = new Client({ name: "test", version: "0.0.0" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${e.port}/mcp`), { fetch: fetchAlt, requestInit: { headers: { authorization: "Bearer " + e.k.alice } } }));
+  clients.push(c);
+  assert.equal((await c.listTools()).tools.length, 7);
+  const id = await mkSess(c);
+  await c.callTool({ name: "send_message", arguments: { profile: "p1", id, message: "hi" } });
+  assert.ok(JSON.stringify(((await c.callTool({ name: "get_history", arguments: { profile: "p1", id } })) as any).structuredContent).includes("echo: hi"));
+});
+
+test("REST와 MCP의 권한 결과가 같음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const A = (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id;
+  const B = (await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true, lot: "L1" })).json.id;
+  const mc: Record<string, Client> = {};
+  for (const w of ["admin", "writer", "alice", "bob"] as const) mc[w] = await mcpClient(e.port, e.k[w]);
+  const S = (id: string) => `/v1/sessions/p1/${id}`;
+  const msg = { message: "x", stream: false };
+  const rows: [string, string, object, string, string, unknown, number][] = [
+    ["bob", "get_history", { profile: "p1", id: A }, "GET", S(A) + "/messages", undefined, 403],
+    ["bob", "send_message", { profile: "p1", id: A, message: "x" }, "POST", S(A) + "/messages", msg, 403],
+    ["bob", "copy_session", { profile: "p1", id: A }, "POST", S(A) + "/copy", {}, 403],
+    ["admin", "get_history", { profile: "p1", id: A }, "GET", S(A) + "/messages", undefined, 200],
+    ["alice", "send_message", { profile: "p1", id: B, message: "x" }, "POST", S(B) + "/messages", msg, 403],
+    ["alice", "abort", { profile: "p1", id: B }, "POST", S(B) + "/abort", undefined, 403],
+    ["alice", "get_history", { profile: "p1", id: B }, "GET", S(B) + "/messages", undefined, 200],
+    ["alice", "copy_session", { profile: "p1", id: B }, "POST", S(B) + "/copy", {}, 200],
+    ["alice", "create_session", { profile: "p2" }, "POST", "/v1/sessions", { profile: "p2" }, 403],
+    ["alice", "create_session", { profile: "p1", base: true, lot: "L1" }, "POST", "/v1/sessions", { profile: "p1", base: true, lot: "L1" }, 403],
+    ["writer", "create_session", { profile: "p1", base: true }, "POST", "/v1/sessions", { profile: "p1", base: true }, 400],
+    ["alice", "get_history", { profile: "p1", id: "nope" }, "GET", S("nope") + "/messages", undefined, 404],
+    ["alice", "list_sessions", { profile: "p2" }, "GET", "/v1/sessions?profile=p2", undefined, 403],
+  ];
+  for (const [w, tool, args, method, url, body, want] of rows) {
+    const rest = (await e.call(method, url, (e.k as any)[w], body)).status;
+    const mcp = errStatus(await mc[w].callTool({ name: tool, arguments: args as any }));
+    assert.equal(mcp, rest === 204 ? 200 : rest, `${w} ${tool}`);
+    assert.equal(mcp, want, `${w} ${tool}`);
+  }
 });

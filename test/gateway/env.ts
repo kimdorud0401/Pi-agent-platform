@@ -86,13 +86,18 @@ export const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWi
 
 export const OWNER_SECRET = "10.9.8.7:4321";
 // A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
-export async function fakeAgent(mode: "reset" | "409" | "cut" | "sse-owner" | "bad-sse", ownerAddr?: string) {
+export async function fakeAgent(mode: "reset" | "409" | "cut" | "sse-owner" | "bad-sse" | "sse-tools", ownerAddr?: string) {
   const hits = { n: 0 };
   const srv = http.createServer((req, res) => {
     hits.n++;
     req.resume();
     req.on("end", () => {
       if (mode === "reset") return req.socket.destroy();
+      if (mode === "sse-tools") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const evs = [{ type: "text", delta: "a" }, { type: "tool_start", name: "grep" }, { type: "tool_end", name: "grep", ok: true }, { type: "done", text: "a" }];
+        return void res.end(evs.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""));
+      }
       if (mode === "sse-owner") {
         const blk = `data: ${JSON.stringify({ type: "error", message: "x", status: 409, ownerAddr: OWNER_SECRET })}\n\n`;
         res.writeHead(200, { "content-type": "text/event-stream" });

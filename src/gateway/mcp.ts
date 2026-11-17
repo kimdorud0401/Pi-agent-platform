@@ -49,13 +49,13 @@ export function errorText(tool: string, status: number, reason: string): string 
 }
 
 type Args = Record<string, any>;
-const run = (ops: Ops, ctx: OpCtx, name: string, a: Args): Promise<OpResult> => {
+const run = (ops: Ops, ctx: OpCtx, name: string, a: Args, onEvent?: (e: { type: string; [k: string]: unknown }) => void): Promise<OpResult> => {
   switch (name) {
     case "list_profiles": return ops.listProfiles(ctx);
     case "list_sessions": return ops.listSessions(ctx, a as any);
     case "create_session": return ops.createSession(ctx, a as any);
     case "copy_session": return ops.copySession(ctx, a as any);
-    case "send_message": return ops.sendMessage(ctx, a as any);
+    case "send_message": return ops.sendMessage(ctx, a as any, onEvent);
     case "get_history": return ops.history(ctx, a as any);
     default: return ops.abort(ctx, a as any);
   }
@@ -86,7 +86,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         let started = false;
         const server = new Server({ name: "agent-gateway", version: "0.1.0" }, { capabilities: { tools: {} } });
         server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS as any }));
-        server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
+        server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
           const name = request.params.name;
           const validate = check.get(name);
           if (!validate) throw new McpError(ErrorCode.InvalidParams, "unknown tool");
@@ -99,7 +99,14 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
             let r: OpResult;
             try {
               if (!validate(a)) throw fail(400, `invalid arguments: ${ajv.errorsText(validate.errors)}`);
-              r = await run(ops, { caller, audit: (x) => { audit = x as Record<string, string>; } }, name, a);
+              const token = request.params._meta?.progressToken;
+              let progress = 0;
+              const notify = (message: string) => void extra.sendNotification({ method: "notifications/progress", params: { progressToken: token!, progress: ++progress, message } }).catch(() => {});
+              const onEvent = token === undefined ? undefined : (e: { type: string; [k: string]: unknown }) => {
+                if (e.type === "text") notify(String(e.delta));
+                else if (e.type === "tool_start") notify("tool: " + String(e.name));
+              };
+              r = await run(ops, { caller, audit: (x) => { audit = x as Record<string, string>; } }, name, a, onEvent);
             } catch (e) {
               const f = failure(e);
               if (f.reason === "internal error") app.log.error({ err: (e as any)?.message, tool: name }, "unhandled error");
@@ -122,7 +129,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
         req.selfLog = true; // one line per tool call (logTool), or one HTTP line below when none ran
         reply.hijack();
         const raw = reply.raw;
-        raw.on("close", () => { void transport.close(); void server.close(); });
+        raw.on("close", () => { transport.close().catch(() => {}); server.close().catch(() => {}); });
         try {
           await server.connect(transport);
           await transport.handleRequest(req.raw, raw, req.body);

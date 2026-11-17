@@ -5,7 +5,7 @@ export type SessionMeta = { id: string; profile: string; kind: "base" | "copy" |
 
 const label = (s: SessionMeta) => s.name || s.lot || s.id.slice(0, 8);
 
-export function Sessions({ profile, canWriteBase, selected, onSelect }: { profile: string; canWriteBase: boolean; selected: SessionMeta | null; onSelect: (s: SessionMeta | null) => void }) {
+export function Sessions({ profile, canWriteBase, admin, selected, onSelect }: { profile: string; canWriteBase: boolean; admin: boolean; selected: SessionMeta | null; onSelect: (s: SessionMeta | null) => void }) {
   const [lot, setLot] = useState("");
   const [list, setList] = useState<SessionMeta[]>([]);
   const [err, setErr] = useState("");
@@ -40,7 +40,7 @@ export function Sessions({ profile, canWriteBase, selected, onSelect }: { profil
       <input placeholder="lot 검색" value={lot} onChange={(e) => setLot(e.target.value)} />
       {err && <p role="alert" className="err">{err}</p>}
       <h3>기준 세션</h3>
-      <ul>{bases.map((s) => item(s, canWriteBase))}{!bases.length && <li className="muted">없음</li>}</ul>
+      <ul>{bases.map((s) => item(s, admin))}{!bases.length && <li className="muted">없음</li>}</ul>
       <h3>내 세션</h3>
       <ul>{mine.map((s) => item(s, true))}{!mine.length && <li className="muted">없음</li>}</ul>
       <div className="new">

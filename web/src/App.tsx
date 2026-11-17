@@ -34,7 +34,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
       {profiles && !profiles.length && !err && <p>관리자에게 프로파일 권한을 요청하세요.</p>}
       {profile && view === "chat" && (
         <div className="cols">
-          <aside><Sessions profile={profile} canWriteBase={me.canWriteBaseSession} selected={session} onSelect={setSession} /></aside>
+          <aside><Sessions profile={profile} canWriteBase={me.canWriteBaseSession} admin={me.admin} selected={session} onSelect={setSession} /></aside>
           <main>{session ? <Chat key={session.id} session={session} canSend={session.kind !== "base" || me.canWriteBaseSession} /> : <p className="muted">세션을 선택하세요.</p>}</main>
         </div>
       )}

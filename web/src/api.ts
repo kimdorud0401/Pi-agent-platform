@@ -29,14 +29,23 @@ export async function sendStream(path: string, body: Record<string, unknown>, on
     const j = await res.json().catch(() => null) as { error?: string } | null;
     throw Object.assign(new Error(j?.error ?? `HTTP ${res.status}`), { status: res.status });
   }
-  const sse = parseSse(onEvent), dec = new TextDecoder(), reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    sse.push(dec.decode(value, { stream: true }));
+  let ended = false; // saw a terminal done/error event
+  const sse = parseSse((e) => { const t = (e as { type?: string })?.type; if (t === "done" || t === "error") ended = true; onEvent(e); });
+  const dec = new TextDecoder(), reader = res.body.getReader();
+  const cut = () => new Error("응답이 중간에 끊겼습니다");
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sse.push(dec.decode(value, { stream: true }));
+    }
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    if (!ended) throw cut();
   }
   sse.push(dec.decode());
   sse.end();
+  if (!ended) throw cut();
 }
 
 export function errText(e: unknown): string {

@@ -26,7 +26,7 @@ chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 | `sessions/` | 에이전트 서버 | 관문, 에이전트 서버 |
 | `servers/` | 에이전트 서버 | 관문 |
 | `lots/` | 에이전트 서버(작업 폴더), 다른 시스템(`summary.md`, `index.jsonl`) | 에이전트 서버 |
-| `auth/` (`keys.json`) | 관문 | 관문만 |
+| `auth/` (`keys.json`, `users.json`) | 관문 | 관문만 |
 
 - **`profiles/<이름>/agent/models.json`에는 모델 서버 접속 키(자격 증명)가 들어 있다.** 모든 사용자에게 읽기를 열지 않는다(`a+rX` 금지). 위처럼 `gw`와 `agent` 계정만 든 그룹의 읽기, 또는 ACL(`setfacl -R -m u:gw:rX,u:agent:rX ...`)로만 준다.
 - **관문 계정 `gw`는 `profiles/`, `sessions/`, `servers/`에 읽기 권한이 있어야 한다.** 같은 그룹을 쓰거나 ACL로 읽기를 준다.
@@ -106,6 +106,13 @@ profiles/lot-status/
 | `LOG_ROOT` | 예 | | 원본 로그 경로 |
 | `INTERNAL_TOKEN` | 예 | | 관문과 에이전트 서버가 공유하는 비밀값 |
 | `PORT` | 아니오 | 8080 | |
+| `PUBLIC_URL` | `COOKIE_SECRET`을 쓰면 예 | | 사용자가 브라우저로 여는 주소(`https://...`). `http://`나 `https://`로 시작해야 한다 |
+| `COOKIE_SECRET` | 아니오 | | 로그인 쿠키 서명 비밀값. 32바이트 이상. 없으면 쿠키 로그인과 `/auth`가 꺼진다. 관문이 여러 대면 모두 같은 값 |
+| `ADMIN_SUBJECTS` | 아니오 | | 관리자로 둘 사번 목록(쉼표로 구분) |
+| `SESSION_HOURS` | 아니오 | 8 | 로그인 유지 시간(시간). 0 이하면 기동 실패 |
+| `COOKIE_SECURE` | 아니오 | true | `false`는 로컬 개발(http)에서만 쓴다 |
+| `KEY_LOGIN` | 아니오 | true | 화면에서 API 키로 로그인 허용. SAML을 붙인 뒤 `false` |
+| `WEB_DIR` | 아니오 | `<저장소>/web/dist`(있을 때) | 화면 파일 폴더. 지정했는데 `index.html`이 없으면 기동 실패 |
 
 ```sh
 NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PORT=8080 node src/gateway/main.ts
@@ -134,7 +141,7 @@ node src/agent-server/main.ts
 ```sh
 NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject admin --profiles lot-status --admin --base
 ```
-키(`ak_...`)가 한 번만 출력된다. 저장소에는 해시만 남으므로 분실하면 새로 발급한다. `--base`는 기준 세션에 메시지를 보낼 수 있는 권한(`canWriteBaseSession`)이다. 이후 키는 관리자 키로 `POST /v1/admin/keys`(발급), `GET /v1/admin/keys`(목록), `DELETE /v1/admin/keys/<id>`(폐기)를 쓴다.
+키(`ak_...`)가 한 번만 출력된다. 이미 지난 `expiresAt`으로는 키를 발급할 수 없다(거부된다). 저장소에는 해시만 남으므로 분실하면 새로 발급한다. `--base`는 기준 세션에 메시지를 보낼 수 있는 권한(`canWriteBaseSession`)이다. 이후 키는 관리자 키로 `POST /v1/admin/keys`(발급), `GET /v1/admin/keys`(목록), `DELETE /v1/admin/keys/<id>`(폐기)를 쓴다.
 
 ## 6. curl 예시
 
@@ -204,3 +211,29 @@ sleep 5; ps -p <에이전트 서버 PID>; pgrep -af 'pi-coding-agent'
 ls <NFS>/agent/sessions/lot-status/<ID>/; cat <NFS>/agent/sessions/lot-status/<ID>/lease.json.<가장 큰 N>
 ```
 서버는 몇 초 안에 종료해야 하고(두 번째 신호를 받으면 즉시 종료), `servers/<ADVERTISE_ADDR>.json`도 지워져야 한다. 임대가 남아 있으면 만료(30초)될 때까지 다른 서버가 그 세션을 인수하지 못한다.
+
+## 11. 웹 화면 (2단계)
+
+관문이 화면(`web/dist`)도 같이 내보낸다. 응답에 CSP 헤더를 붙이고, 점(`.`)으로 시작하는 파일은 거부한다. 화면은 외부 주소를 쓰지 않는다(시험 `test/web/no-external.test.ts`가 확인한다).
+
+**빌드** (관문 호스트 또는 빌드 PC, 사내 npm 미러 필요):
+```sh
+npm run build:web      # web/ 의존성 설치 후 web/dist 생성
+```
+`web/dist`는 git에 없다. 코드를 갱신할 때마다 다시 빌드한다. 다른 곳에 두려면 `WEB_DIR`로 지정한다.
+
+**로그인 켜기**: `PUBLIC_URL`, `COOKIE_SECRET`(32바이트 이상), 필요하면 `ADMIN_SUBJECTS`를 정해 관문을 기동한다.
+```sh
+NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=https://agent.example COOKIE_SECRET=<32바이트 이상> ADMIN_SUBJECTS=<사번> node src/gateway/main.ts
+```
+- `COOKIE_SECRET`을 바꾸면 모든 사용자의 로그인이 풀린다. 관문이 여러 대면 모두 같은 값을 쓴다.
+- 사용자 정보는 `auth/users.json`에 저장된다. `keys.json`과 같은 폴더이므로 권한도 같다(`gw` 계정만, 700).
+
+**최초 관리자 지정과 첫 로그인**
+1. `ADMIN_SUBJECTS=<사번>`으로 관문을 기동한다.
+2. 그 사번으로 키를 발급한다(5장과 같은 명령): `NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject <사번> --profiles <프로파일,...> --admin`
+3. 화면의 로그인에서 이 키를 입력한다. 관리자로 들어가진다.
+
+**SAML**: 아직 연결되어 있지 않다. 지금은 사용자가 화면에서 API 키로 로그인한다(`KEY_LOGIN=true`). SAML을 붙인 뒤에는 `KEY_LOGIN=false`로 바꾼다.
+
+**로컬 개발**: `node tools/bench/local-stack.mjs`가 가짜 에이전트 서버와 화면이 있는 관문을 띄운다. 출력되는 키가 관리자 키다. Vite 개발 서버(`npm --prefix web run dev`)를 쓰면 `PUBLIC_URL`을 Vite 주소로 맞춘다. 로컬 http에서만 `COOKIE_SECURE=false`를 쓴다.

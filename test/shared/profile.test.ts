@@ -145,3 +145,12 @@ test("I2: attachLotSummary가 불리언이 아니면 422", async () => {
   await put("i2l", { ...ok, attachLotSummary: false });
   assert.equal((await loadProfile(P, "i2l")).attachLotSummary, false);
 });
+
+test("validateProfile은 loadProfile과 같은 메시지로 거부", async () => {
+  const { validateProfile } = await import("../../src/shared/profile.ts");
+  for (const raw of [{ ...ok, agent: "x" }, { ...ok, tools: ["bash"] }]) {
+    await put("v1", raw);
+    const viaLoad = await loadProfile(P, "v1").catch((e) => e.message);
+    assert.throws(() => validateProfile("v1", raw, P.profileDir("v1")), (e: any) => e instanceof ProfileError && e.statusCode === 422 && e.message === viaLoad);
+  }
+});

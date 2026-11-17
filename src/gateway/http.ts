@@ -9,6 +9,7 @@ import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
+import { registerAdmin } from "./admin.ts";
 import type { KeyStore } from "./keys.ts";
 import { pickServer } from "./route.ts";
 import { COOKIE_NAME, readCookie, signSession, verifySession } from "./session-cookie.ts";
@@ -366,6 +367,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     const adminOnly = async (req: FastifyRequest) => {
       if (!req.caller!.admin) throw fail(403, "admin only");
     };
+    registerAdmin(v1, cfg, p);
     v1.post<{ Body: { subject: string; profiles: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string } }>(
       "/admin/keys", { schema: { body: schemas.issue }, preValidation: adminOnly }, async (req, reply) => reply.code(201).send(await cfg.keys.issue(req.body)));
     v1.get("/admin/keys", { preValidation: adminOnly }, async () => cfg.keys.list());

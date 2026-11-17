@@ -48,6 +48,10 @@ export async function loadProfile(p: ReturnType<typeof paths>, name: string): Pr
   }
   // readJson returns null for a missing file; a file containing just `null` is treated the same way.
   if (raw === null) throw new ProfileError(404, `profile "${name}" not found`);
+  return validateProfile(name, raw, dir);
+}
+
+export function validateProfile(name: string, raw: any, dir: string): Profile {
   if (typeof raw !== "object" || Array.isArray(raw)) return fail(`profile "${name}": profile.json must be an object`);
 
   if (raw.agent !== "pi") return fail(`profile "${name}": agent must be "pi"`);

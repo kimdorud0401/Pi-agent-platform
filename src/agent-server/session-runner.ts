@@ -173,7 +173,9 @@ export class SessionRunner {
     if (this.handle) return this.handle;
     this.starting ??= (async () => {
       try {
+        if (this.stopped) throw stoppedError();
         const spec = await this.makeSpec();
+        if (this.stopped) throw stoppedError();
         const h = await this.adapter.start(spec);
         if (this.stopped) {
           try { await h.stop(); } catch {}

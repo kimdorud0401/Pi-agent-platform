@@ -431,3 +431,32 @@ test("onIdle/onActive가 던져도 다음 요청이 막히지 않음", async () 
   assert.equal((await runner.send("b")).text, "ok");
   await runner.stop();
 });
+
+test("makeSpec 대기 중 stop하면 adapter.start를 부르지 않고 503", async () => {
+  const agent = new FakeAgent();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const runner = new SessionRunner(agent, async () => { await gate; return spec(mkProfile()); }, { onIdle() {} });
+  const p = runner.send("hi");
+  p.catch(() => {});
+  await sleep(10);
+  const stopping = runner.stop();
+  release();
+  await stopping;
+  await assert.rejects(p, (e: any) => e.statusCode === 503 && e.message === "session stopped");
+  assert.equal(agent.starts, 0);
+});
+
+test("start 전 단계에서 stop하면 makeSpec도 부르지 않고 503", async () => {
+  const agent = new FakeAgent();
+  let specs = 0;
+  const runner = new SessionRunner(agent, async () => { specs++; return spec(mkProfile()); }, { onIdle() {} });
+  const f = path.join(mkdtempSync(path.join(tmpdir(), "sr-")), "s.md");
+  writeFileSync(f, "S");
+  const p = runner.send("hi", { summaryFile: f }); // job is awaiting the summary read when stop() runs
+  p.catch(() => {});
+  await runner.stop();
+  await assert.rejects(p, (e: any) => e.statusCode === 503);
+  assert.equal(specs, 0);
+  assert.equal(agent.starts, 0);
+});

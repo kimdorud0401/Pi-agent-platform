@@ -25,7 +25,16 @@ chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 ```
 권한은 ACL이 정한다. 관문의 umask는 바꾸지 않는다. 마스크 `m::rwX`를 넓게 두는 이유: 기본 마스크가 좁으면 새로 만든 파일에서 gw의 쓰기나 agent의 읽기가 마스크에 막혀 사라지기 때문이다.
 확인(`<프로파일>`은 실제 이름): `getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json` 결과(유효 권한)에 `user:gw:rw-`, `user:agent:r--`가 보여야 한다.
-NFSv4 마운트에서는 POSIX `setfacl`이 적용되지 않는다. 이때는 `nfs4_setfacl`로 같은 항목(gw 읽기·쓰기, agent 읽기, 그 밖은 없음)을 주거나, 아래 폴백 그룹 방식을 쓴다.
+NFSv4 마운트에서는 POSIX `setfacl`이 적용되지 않는다(`Operation not supported`). 이때는 `nfs4_setfacl`(패키지 `nfs4-acl-tools`)로 같은 항목(gw 읽기·쓰기, agent 읽기, 그 밖은 없음)을 주거나, 아래 폴백 그룹 방식을 쓴다. 계정 이름은 `이름@도메인`(idmap)이다. idmapd가 꺼져 있으면 이름 대신 숫자 uid로 보인다.
+
+```sh
+# 상속 플래그 fd: 파일(f)과 폴더(d)에 물려준다. 앞의 줄은 profiles/ 자체, 뒤의 줄은 그 아래 새로 생기는 것
+nfs4_setfacl -R -a A::gw@<도메인>:rwatcy      <NFS>/agent/profiles     # gw 읽기·쓰기
+nfs4_setfacl -R -a A::agent@<도메인>:rtcy     <NFS>/agent/profiles     # agent 읽기
+nfs4_setfacl -a A:fd:gw@<도메인>:rwaDdxtTnNcCoy <NFS>/agent/profiles
+nfs4_setfacl -a A:fd:agent@<도메인>:rxtcy       <NFS>/agent/profiles
+```
+위 profiles/ 명령은 14장 lots/에서 시험으로 확인한 항목을 옮긴 것이다. profiles/에는 실제로 적용해 보지 않았다. 적용 후 `nfs4_getfacl`로 항목을 확인한다.
 
 NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신 이렇게 한다: `profiles/`를 `gw` 소유, 그룹 `agentsvc`(그룹에는 `gw`와 `agent`)로 두고, 폴더는 2750, 파일은 0640으로 맞추고, 관문은 **umask 027**로 실행한다. `gw`와 `agent`를 그룹에 넣는 명령은 `usermod -aG agentsvc gw`, `usermod -aG agentsvc agent`이다. 그룹은 새로 로그인해야 적용되므로 두 서비스를 재시작한다. 이 방식에서는 `profiles/`가 `gw` 소유(2750)이므로, 운영자는 프로파일을 만들거나 고칠 때 `sudo -u gw ...` 또는 root로 한다. `agent`는 그룹으로 읽기만 하고 쓸 수 없다. `gw`를 그룹에 넣는 이유: 그러지 않으면 관문이 저장하거나 복사한 프로파일 파일이 gw 자신의 그룹으로 만들어져 에이전트 서버가 읽지 못하는데, 저장할 때는 오류가 나지 않는다.
 
@@ -350,6 +359,8 @@ Node 22.19 이상의 `node`가 PATH에 있어야 하고, 셸 도구용 `bash`와
 `models.json`의 `baseUrl`은 컨테이너 **안에서** 닿는 주소여야 한다(`127.0.0.1`은 컨테이너 자신이다. `--network host`일 때만 호스트와 같다). `CONTAINER_NETWORK=none`이면 모델에 닿지 못해 메시지가 오류로 끝난다(매달리지 않음, 시험으로 확인).
 
 ### rootless podman
+NFS를 podman을 처음 쓴 **뒤에** 마운트했다면(또는 다시 마운트했다면) `podman system migrate`를 한 번 실행한다. rootless podman의 pause 프로세스가 별도 mount namespace에 있어 새 NFS 마운트를 보지 못하고, 컨테이너 기동이 `exit code 125`(`statfs ... no such file or directory`)로 실패한다(관측). 마이그레이트 후에는 NFSv3·NFSv4.2 모두 시험을 통과했다.
+
 `CONTAINER_EXTRA_ARGS='["--userns=keep-id"]'`를 쓰고 `CONTAINER_USER`는 서버 계정의 `uid:gid`로 한다. NFS에 쓰인 세션 파일의 소유자가 서버 계정과 같아야 서버가 다시 읽고 복사할 수 있다. `--userns=keep-id` 없이는 컨테이너 안 uid 1000이 호스트의 하위 uid(예: 100999)로 매핑되어 `LOCAL_RUN_DIR/.../agent`를 쓰지 못하고, Pi가 기동 단계에서 `Credential store read failed ... auth.json EACCES`로 실패한다(관측).
 
 ### SELinux
@@ -468,7 +479,17 @@ find <NFS>/agent/lots -mindepth 1 -type d -exec setfacl -d -m u:structurer:rwX,u
 - `agent` 소유의 lot 폴더가 보이면(`ls -l <NFS>/agent/lots`) 위의 `chown -R structurer:structurer`로 바꾼다.
 - 쓰기 도구를 켠 lot 세션은 컨테이너로만 돌린다(13장). 컨테이너에서는 lot 폴더를 읽기 전용으로 마운트한다.
 
-ACL이 필요하다. 그룹과 umask만으로 하는 방식(1장의 폴백)으로는 "두 계정 모두 폴더를 만들고, 그 아래에서는 `agent`가 읽기만 한다"를 확인하지 않았으므로 안내하지 않는다. NFSv4 마운트에서는 1장의 안내대로 `nfs4_setfacl`로 같은 항목을 준다. 아래로 물려주는 상속 플래그(`f`, `d`)를 붙여야 한다. 이 경로는 확인하지 않았다.
+ACL이 필요하다. 그룹과 umask만으로 하는 방식(1장의 폴백)으로는 "두 계정 모두 폴더를 만들고, 그 아래에서는 `agent`가 읽기만 한다"를 확인하지 않았으므로 안내하지 않는다. NFSv4 마운트에서는 1장의 안내대로 `nfs4_setfacl`로 같은 항목을 준다. 아래로 물려주는 상속 플래그(`f`, `d`)를 붙여야 한다. 아래 명령은 NFSv3와 NFSv4.2 마운트에서 시험으로 확인했다(agent·structurer 계정으로 mkdir, 쓰기, 읽기만 되는지 확인). 아래는 `nfs4_setfacl`(패키지 `nfs4-acl-tools`) 예이다.
+
+```sh
+# 1) lots/ 자체: 두 계정 모두 lot 폴더를 만들 수 있다(sticky 유지).
+nfs4_setfacl -a A::structurer@<도메인>:rwaDxtcy <NFS>/agent/lots
+nfs4_setfacl -a A::agent@<도메인>:rwaDxtcy      <NFS>/agent/lots
+# 2) lots/ 아래에 새로 생기는 모든 것: structurer는 읽기·쓰기, agent는 읽기만(상속 플래그 fd)
+nfs4_setfacl -a A:fd:structurer@<도메인>:rwaDdxtTnNcCoy <NFS>/agent/lots
+nfs4_setfacl -a A:fd:agent@<도메인>:rxtcy                <NFS>/agent/lots
+```
+결과(idmapd가 꺼져 있어 숫자 uid로 보임, 1002=agent, 1004=structurer): `lots/`는 `A::1002:rwaDxtcy`, `A::1004:rwaDxtcy`, `A:fdi:1002:rxtcy`, `A:fdi:1004:rwaDxtcy`가 보이고(서버가 요청한 권한 중 지원하는 비트만 남긴다), structurer가 만든 `lots/<lot>/summary.md`는 `A::1002:rtcy`, `A::1004:rwatcy`이다. 서버가 POSIX ACL로 변환하므로 `getfacl`로는 `group::rwx`(마스크)만 보인다. 확인은 `nfs4_getfacl`로 한다.
 
 위 명령과 결과는 ext4(WSL)에서 각 계정으로 실제로 쓰기를 시도해 확인했다. 실제 NFS에서는 운영 투입 전에 위 확인 줄로 다시 본다.
 

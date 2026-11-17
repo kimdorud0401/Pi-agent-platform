@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import type { StartSpec } from "../../src/agent-server/adapter.ts";
 import { containerName, hash8 } from "../../src/agent-server/container.ts";
 import type { ContainerSetup } from "../../src/agent-server/container.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
@@ -127,20 +128,45 @@ test("복사", async () => {
   assert.equal(sha(path.join(orig, jsonls(orig)[0])), before);
 });
 
-test("lot 세션은 산출물 폴더가 읽기 전용 작업 폴더, 로그 폴더는 있을 때만", async () => {
+test("모든 세션은 모든 lot의 산출물과 원본 로그를 읽기 전용으로 봄, 작업 폴더는 자기 lot", async () => {
+  const { mk, p, runs } = setup();
+  const specs: StartSpec[] = [];
+  const m = mk({ adapters: { pi: { ...piAdapter, start: async (s: StartSpec) => { specs.push(s); return piAdapter.start(s); } } } });
+  await m.start();
+  mkdirSync(p.lotLogs("L1"), { recursive: true });
+  mkdirSync(p.lotOut("L1"), { recursive: true });
+  const roots = [p.lotsRoot, p.logRoot];
+  const check = (c: string[], label: string) => {
+    for (const r of roots) assert.equal(mount(c, r), `${r}:${r}:ro`, `${label}: ${r}`);
+    for (const x of [p.lotOut("L2"), p.lotLogs("L2"), p.lotOut("L1"), p.lotLogs("L1")]) assert.equal(mount(c, x), undefined, `${label}: per-lot mount ${x}`);
+    assert.equal(c.filter((a, i) => c[i - 1] === "-v" && !a.endsWith(":ro")).length, 2, `${label}: only agent copy and pi are writable`);
+  };
+  const plain = await mkSession(m);
+  await m.send("p1", plain.id, "x");
+  check(runs()[0], "non-lot");
+  const lot = await mkSession(m, "p1", "L2"); // another lot than the one with files
+  await m.send("p1", lot.id, "x");
+  const c = runs()[1];
+  check(c, "lot L2");
+  assert.equal(c[c.indexOf("-w") + 1], p.lotOut("L2"));
+  for (const s of specs) for (const r of roots) assert.ok(s.allowedRoots.includes(r), `${s.sessionId}: ${r}`);
+  // account isolation (profile p2) gets the same roots
+  const acct = await mkSession(m, "p2", "L2");
+  await m.send("p2", acct.id, "x");
+  const roots2 = specs.at(-1)!.allowedRoots;
+  assert.ok(roots.every((r) => roots2.includes(r)) && roots2.includes(p.lotOut("L2")));
+  assert.ok(!roots2.includes(p.lotLogs("L2")));
+});
+
+test("없는 lots/ 와 LOG_ROOT는 마운트하지 않음", async () => {
   const { mk, p, runs } = setup();
   const m = mk();
   await m.start();
-  const a = await mkSession(m, "p1", "L1");
-  await m.send("p1", a.id, "x");
+  const s = await mkSession(m);
+  await m.send("p1", s.id, "x");
   const c = runs()[0];
-  assert.equal(c[c.indexOf("-w") + 1], p.lotOut("L1"));
-  assert.equal(mount(c, p.lotOut("L1")), `${p.lotOut("L1")}:${p.lotOut("L1")}:ro`);
-  assert.equal(mount(c, p.lotLogs("L1")), undefined);
-  mkdirSync(p.lotLogs("L2"), { recursive: true });
-  const b = await mkSession(m, "p1", "L2");
-  await m.send("p1", b.id, "x");
-  assert.equal(mount(runs()[1], p.lotLogs("L2")), `${p.lotLogs("L2")}:${p.lotLogs("L2")}:ro`);
+  assert.equal(mount(c, p.lotsRoot), undefined);
+  assert.equal(mount(c, p.logRoot), undefined);
 });
 
 test("중단", async () => {

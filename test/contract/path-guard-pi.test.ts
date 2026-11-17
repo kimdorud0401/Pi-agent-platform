@@ -1,11 +1,13 @@
 // Real-Pi contract tests for the path guard (needs env PI_CLI).
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import { paths } from "../../src/shared/paths.ts";
 import type { Profile } from "../../src/shared/profile.ts";
 import { startFakeModel } from "../fixtures/fake-model.mjs";
 
@@ -82,3 +84,44 @@ test("실제 Pi: 허용 안의 없는 파일 read는 가드 사유로 차단", T
   const out = await run("read", ({ root }) => ({ path: path.join(root, "missing.txt") }));
   assert.ok(out.includes(REASON), out);
 });
+
+// Real Pi started through SessionManager (account isolation): every session reads all lots' output and raw logs, nothing else.
+async function viaManager(lot: string | undefined, target: (d: { p: ReturnType<typeof paths>; other: string }) => string): Promise<string> {
+  const model = await startFakeModel();
+  const root = mkdtempSync(path.join(tmpdir(), "pg-sm-"));
+  const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
+  mkdirSync(path.join(p.profileDir("p"), "agent"), { recursive: true });
+  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read"] }));
+  writeFileSync(path.join(p.profileDir("p"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
+  mkdirSync(p.lotOut("L1"), { recursive: true });
+  mkdirSync(p.lotLogs("L1"), { recursive: true });
+  mkdirSync(p.authDir, { recursive: true });
+  writeFileSync(path.join(p.lotOut("L1"), "summary.md"), INSIDE_TEXT);
+  writeFileSync(path.join(p.lotLogs("L1"), "x.log"), INSIDE_TEXT);
+  writeFileSync(path.join(p.authDir, "keys.json"), MARKER);
+  const m = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, localRunDir: path.join(root, "local"),
+    adapters: { pi: piAdapter }, cliPathFor: () => process.env.PI_CLI ?? "", leaseTtlMs: 5000, renewMs: 500 });
+  await m.start();
+  try {
+    const other = await m.create({ profile: "p", kind: "plain", owner: "u0" });
+    writeFileSync(path.join(p.sessionDir("p", other.id), "pi", "o.txt"), MARKER);
+    const s = await m.create({ profile: "p", kind: "plain", owner: "u1", ...(lot ? { lot } : {}) });
+    model.queueToolCall("read", { path: target({ p, other: path.join(p.sessionDir("p", other.id), "pi", "o.txt") }) });
+    await m.send("p", s.id, "go");
+    return JSON.stringify((model.lastBody().messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => x.content));
+  } finally { await m.stop(); await model.close(); rmSync(root, { recursive: true, force: true }); }
+}
+
+for (const lot of [undefined, "L2"]) {
+  const who = lot ? "lot L2 세션" : "lot 없는 세션";
+  test(`실제 Pi(account): ${who}은 다른 lot의 산출물을 읽음`, T, async () => {
+    const out = await viaManager(lot, ({ p }) => path.join(p.lotOut("L1"), "summary.md"));
+    assert.ok(out.includes(INSIDE_TEXT) && !out.includes(REASON), out);
+  });
+  test(`실제 Pi(account): ${who}은 다른 lot의 원본 로그를 읽음`, T, async () => {
+    const out = await viaManager(lot, ({ p }) => path.join(p.lotLogs("L1"), "x.log"));
+    assert.ok(out.includes(INSIDE_TEXT) && !out.includes(REASON), out);
+  });
+  test(`실제 Pi(account): ${who}은 다른 세션 폴더를 못 읽음`, T, async () => blocked(await viaManager(lot, ({ other }) => other)));
+  test(`실제 Pi(account): ${who}은 auth/를 못 읽음`, T, async () => blocked(await viaManager(lot, ({ p }) => path.join(p.authDir, "keys.json"))));
+}

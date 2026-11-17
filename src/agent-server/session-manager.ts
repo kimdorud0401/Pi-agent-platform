@@ -278,13 +278,12 @@ export class SessionManager {
     const base = container ? piDir : sessionDir;
     let cwd = base;
     const allowedRoots = [base, path.join(agentDir, "skills")];
-    let lotLogs: string | undefined;
     if (meta.lot) {
       cwd = this.p.lotOut(meta.lot);
       await mkdir(cwd, { recursive: true });
-      lotLogs = this.p.lotLogs(meta.lot);
-      allowedRoots.push(lotLogs);
     }
+    // Every session reads all lots' output and raw logs (user decision 2026-11-18); a lot session's cwd lies inside lotsRoot.
+    allowedRoots.push(this.p.lotsRoot, this.p.logRoot);
     if (!container || cwd !== base) allowedRoots.unshift(cwd); // a container session without a lot already has cwd in the list
     const cliPath = this.cfg.cliPathFor?.(profile) ??
       path.join(this.p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
@@ -295,9 +294,8 @@ export class SessionManager {
         { path: i >= 0 ? cliPath.slice(0, i) : path.dirname(cliPath), readOnly: true }, { path: GUARD_PATH, readOnly: true },
         { path: agentDir, readOnly: false }, { path: piDir, readOnly: false },
       ];
-      if (meta.lot) {
-        mounts.push({ path: cwd, readOnly: true });
-        if (lotLogs && (await stat(lotLogs).then((s) => s.isDirectory(), () => false))) mounts.push({ path: lotLogs, readOnly: true });
+      for (const dir of [this.p.lotsRoot, this.p.logRoot]) {
+        if (await stat(dir).then((s) => s.isDirectory(), () => false)) mounts.push({ path: dir, readOnly: true });
       }
       spec.container = { config: setup, mounts, log: this.cfg.log };
     }

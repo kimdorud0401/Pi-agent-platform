@@ -90,12 +90,20 @@ test("컨테이너: meta.json과 임대 파일은 바꿀 수 없음", T, async (
   assert.ok(!existsSync(path.join(s.dir, "lease.json.99")));
 });
 
-test("컨테이너: lot 산출물 폴더는 읽기 전용", T, async () => {
+test("컨테이너: 다른 lot의 산출물과 원본 로그는 읽기만 되고 lots/와 LOG_ROOT에는 쓸 수 없음", T, async () => {
   const { sh, sessionDir, p } = await setup();
-  const s = await sessionDir("L1");
-  const out = await sh(s.id, `touch ${p.lotOut("L1")}/x; echo rc=$?`);
-  assert.match(out, /rc=[1-9]/);
-  assert.ok(!existsSync(path.join(p.lotOut("L1"), "x")));
+  mkdirSync(p.lotOut("L1"), { recursive: true });
+  mkdirSync(p.lotLogs("L1"), { recursive: true });
+  writeFileSync(path.join(p.lotOut("L1"), "summary.md"), "sum-L1");
+  writeFileSync(path.join(p.lotLogs("L1"), "x.log"), "log-L1");
+  for (const lot of [undefined, "L2"]) {
+    const s = await sessionDir(lot);
+    const out = await sh(s.id, `cat ${p.lotOut("L1")}/summary.md ${p.lotLogs("L1")}/x.log; ` +
+      `touch ${p.lotOut("L1")}/x; echo rc1=$?; touch ${p.lotsRoot}/y; echo rc2=$?; touch ${p.lotLogs("L1")}/x; echo rc3=$?; touch ${p.logRoot}/y; echo rc4=$?`);
+    assert.ok(out.includes("sum-L1") && out.includes("log-L1"), out);
+    for (const n of [1, 2, 3, 4]) assert.match(out, new RegExp(`rc${n}=[1-9]`), out);
+    for (const f of [path.join(p.lotOut("L1"), "x"), path.join(p.lotsRoot, "y"), path.join(p.lotLogs("L1"), "x"), path.join(p.logRoot, "y")]) assert.ok(!existsSync(f), f);
+  }
 });
 
 test("컨테이너: 다른 세션과 auth/는 보이지 않음", T, async () => {

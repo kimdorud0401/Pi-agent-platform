@@ -47,6 +47,9 @@ type Held = {
 const RUN_DIR_MARKER = ".agent-run-dir";
 const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
 
+// Where Pi keeps its session files: "pi" sessions use <session>/pi, older ones the session folder itself.
+const piFilesDir = (sessionDir: string, meta: Pick<SessionMeta, "filesDir">) => (meta.filesDir === "pi" ? path.join(sessionDir, "pi") : sessionDir);
+
 export class SessionManager {
   private cfg: ManagerConfig;
   private p: ReturnType<typeof paths>;
@@ -261,7 +264,8 @@ export class SessionManager {
     allowedRoots.unshift(cwd);
     const cliPath = this.cfg.cliPathFor?.(profile) ??
       path.join(this.p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
-    return { profile, cliPath, agentDir, sessionDir, sessionId: meta.id, cwd, allowedRoots, guardPath: GUARD_PATH };
+    const piDir = piFilesDir(sessionDir, meta);
+    return { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, guardPath: GUARD_PATH };
   }
 
   async create(input: { profile: string; id?: string; kind: SessionKind; owner: string; lot?: string; name?: string }): Promise<SessionMeta> {
@@ -284,9 +288,9 @@ export class SessionManager {
     const meta: SessionMeta = {
       id, profile: input.profile, kind: input.kind, owner: input.owner,
       ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}),
-      createdAt: now, lastUsedAt: now,
+      filesDir: "pi", createdAt: now, lastUsedAt: now,
     };
-    await mkdir(this.p.sessionDir(input.profile, id), { recursive: true });
+    await mkdir(path.join(this.p.sessionDir(input.profile, id), "pi"), { recursive: true });
     await writeJson(this.metaFile(input.profile, id), meta);
     return meta;
   }
@@ -346,12 +350,12 @@ export class SessionManager {
     const now = new Date().toISOString();
     const meta: SessionMeta = {
       id: randomUUID(), profile, kind: "copy", owner, source: id,
-      ...(src.lot ? { lot: src.lot } : {}), ...(name ? { name } : {}), createdAt: now, lastUsedAt: now,
+      ...(src.lot ? { lot: src.lot } : {}), ...(name ? { name } : {}), filesDir: "pi", createdAt: now, lastUsedAt: now,
     };
-    const srcDir = this.p.sessionDir(profile, id);
+    const srcDir = piFilesDir(this.p.sessionDir(profile, id), src);
     const dir = this.p.sessionDir(profile, meta.id);
     const file = (await readdir(srcDir)).find((f) => f.endsWith(".jsonl"));
-    await mkdir(dir, { recursive: true });
+    await mkdir(piFilesDir(dir, meta), { recursive: true });
     try {
       if (file) {
         const spec = await this.specFor(prof, meta);

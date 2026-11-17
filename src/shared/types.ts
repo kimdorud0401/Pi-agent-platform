@@ -2,6 +2,7 @@ export type SessionKind = "base" | "copy" | "plain";
 export type SessionMeta = {
   id: string; profile: string; kind: SessionKind; owner: string;
   lot?: string; source?: string; name?: string;
+  filesDir?: "pi"; // "pi": Pi files live in <session>/pi; absent: legacy sessions keep them in the session folder
   createdAt: string; lastUsedAt: string;
 };
 export type AgentEvent =

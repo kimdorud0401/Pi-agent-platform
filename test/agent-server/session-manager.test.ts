@@ -216,8 +216,8 @@ test("copy는 kind copy, source, owner가 맞고 원본 파일 해시가 그대�
   await m.start();
   const src = await m.create({ profile: "p1", kind: "base", owner: "u1", lot: "L2" });
   await m.send("p1", src.id, "first");
-  const file = readdirSync(p.sessionDir("p1", src.id)).find((f) => f.endsWith(".jsonl"))!;
-  const full = path.join(p.sessionDir("p1", src.id), file);
+  const file = readdirSync(path.join(p.sessionDir("p1", src.id), "pi")).find((f) => f.endsWith(".jsonl"))!;
+  const full = path.join(p.sessionDir("p1", src.id), "pi", file);
   const h = sha(full);
   const c = await m.copy("p1", src.id, "u2", "mine");
   assert.equal(c.kind, "copy");
@@ -228,7 +228,7 @@ test("copy는 kind copy, source, owner가 맞고 원본 파일 해시가 그대�
   assert.notEqual(c.id, src.id);
   assert.equal(sha(full), h);
   assert.equal((await m.get("p1", c.id)).id, c.id);
-  assert.ok(readdirSync(p.sessionDir("p1", c.id)).some((f) => f.endsWith(".jsonl")));
+  assert.ok(readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).some((f) => f.endsWith(".jsonl")));
 });
 
 test("복사본에서 대화해도 원본 history 길이가 그대로", async () => {
@@ -374,8 +374,8 @@ test("복사가 진행 중인 turn과 겹쳐도 복사본 파일이 온전함", 
   const s = await m.create(plain());
   await m.send("p1", s.id, "base");
   const [, c] = await Promise.all([m.send("p1", s.id, "second"), m.copy("p1", s.id, "u")]);
-  const file = readdirSync(p.sessionDir("p1", c.id)).find((f) => f.endsWith(".jsonl"))!;
-  const lines = readFileSync(path.join(p.sessionDir("p1", c.id), file), "utf8").split("\n").filter(Boolean);
+  const file = readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).find((f) => f.endsWith(".jsonl"))!;
+  const lines = readFileSync(path.join(p.sessionDir("p1", c.id), "pi", file), "utf8").split("\n").filter(Boolean);
   assert.ok(lines.length === 2 || lines.length === 4);
   for (const l of lines) JSON.parse(l);
 });
@@ -411,8 +411,8 @@ test("러너가 아직 없는 세션의 복사는 turn 사이에서만 실행됨
   release();
   const [c] = await Promise.all([copying, sending]);
   assert.deepEqual(ctl.events, ["fork-called", "send-started", "send-finished"]);
-  const file = readdirSync(p.sessionDir("p1", c.id)).find((f) => f.endsWith(".jsonl"))!;
-  const lines = readFileSync(path.join(p.sessionDir("p1", c.id), file), "utf8").split("\n").filter(Boolean);
+  const file = readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).find((f) => f.endsWith(".jsonl"))!;
+  const lines = readFileSync(path.join(p.sessionDir("p1", c.id), "pi", file), "utf8").split("\n").filter(Boolean);
   assert.equal(lines.length, 2);
   for (const l of lines) JSON.parse(l);
 });
@@ -571,4 +571,35 @@ test("I4: shell 도구를 컨테이너 없이 허용한 프로파일은 프로�
   await m2.start();
   await m2.send("p1", (await m2.create(plain())).id, "a");
   assert.deepEqual(logs2, []);
+});
+
+test("새 세션의 Pi 파일은 pi/ 아래에 생기고 meta에 filesDir가 적힘", async () => {
+  const { mk, p } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  assert.equal(s.filesDir, "pi");
+  await m.send("p1", s.id, "hello");
+  const dir = p.sessionDir("p1", s.id);
+  assert.equal(readdirSync(path.join(dir, "pi")).filter((f) => f.endsWith(".jsonl")).length, 1);
+  assert.equal(readdirSync(dir).some((f) => f.endsWith(".jsonl")), false);
+});
+
+test("filesDir 없는 기존 세션은 그대로 동작하고, 복사본은 새 구조", async () => {
+  const { mk, p } = setup();
+  const m = mk("s1");
+  await m.start();
+  const id = "legacy1";
+  const dir = p.sessionDir("p1", id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id, profile: "p1", kind: "plain", owner: "u1", createdAt: "2026-01-01T00:00:00.000Z", lastUsedAt: "2026-01-01T00:00:00.000Z" }));
+  writeFileSync(path.join(dir, `1_${id}.jsonl`), JSON.stringify({ role: "user", content: "old" }) + "\n");
+  assert.ok(JSON.stringify(await m.history("p1", id)).includes("old"));
+  await m.send("p1", id, "new");
+  assert.equal(readdirSync(dir).filter((f) => f.endsWith(".jsonl")).length, 1);
+  assert.equal(existsSync(path.join(dir, "pi")), false);
+  const c = await m.copy("p1", id, "u2");
+  assert.equal(c.filesDir, "pi");
+  assert.ok(JSON.stringify(await m.history("p1", c.id)).includes("old"));
+  assert.equal(readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).filter((f) => f.endsWith(".jsonl")).length, 1);
 });

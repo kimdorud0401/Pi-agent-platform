@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { existsSync, statSync, utimesSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,4 +119,88 @@ test("비밀에 _가 들어간 키도 검증됨", async (t) => {
   }
   assert.ok(issued.key.slice(12).includes("_"), "200번 안에 비밀에 _가 든 키가 나와야 함");
   assert.ok(await s.verify(issued.key));
+});
+
+// Rewrites the first record in keys.json directly, bypassing issue() validation.
+async function patchFirstRecord(f: string, patch: (r: Record<string, unknown>) => void): Promise<void> {
+  const data = JSON.parse(await readFile(f, "utf8"));
+  patch(data.keys[0]);
+  await writeFile(f, JSON.stringify(data, null, 2));
+}
+
+test("expiresAt이 날짜가 아니면 (\"x\") 검증 실패", async (t) => {
+  const f = await fresh(t);
+  const s = new KeyStore(f);
+  const { key } = await s.issue({ subject: "sysA", profiles: ["p1"] });
+  await patchFirstRecord(f, (r) => { r.expiresAt = "x"; });
+  assert.equal(await s.verify(key), null);
+});
+
+test("expiresAt이 빈 문자열이면 검증 실패", async (t) => {
+  const f = await fresh(t);
+  const s = new KeyStore(f);
+  const { key } = await s.issue({ subject: "sysA", profiles: ["p1"] });
+  await patchFirstRecord(f, (r) => { r.expiresAt = ""; });
+  assert.equal(await s.verify(key), null);
+});
+
+test("issue는 잘못된 expiresAt을 400으로 거부하고 파일을 쓰지 않음", async (t) => {
+  const f = await fresh(t);
+  const s = new KeyStore(f);
+  await assert.rejects(
+    s.issue({ subject: "sysA", profiles: ["p1"], expiresAt: "next week" }),
+    { statusCode: 400, message: "invalid expiresAt" },
+  );
+  assert.equal(existsSync(f), false);
+  await s.issue({ subject: "sysA", profiles: ["p1"] });
+  const before = await readFile(f, "utf8");
+  await assert.rejects(
+    s.issue({ subject: "sysB", profiles: ["p2"], expiresAt: "2026-13-01" }),
+    { statusCode: 400 },
+  );
+  assert.equal(await readFile(f, "utf8"), before);
+});
+
+test("list가 돌려준 profiles를 바꿔도 verify 결과는 그대로", async (t) => {
+  const s = new KeyStore(await fresh(t));
+  const { key } = await s.issue({ subject: "sysA", profiles: ["p1"] });
+  const [listed] = await s.list();
+  listed.profiles.push("evil");
+  assert.deepEqual((await s.verify(key))?.profiles, ["p1"]);
+});
+
+test("profiles가 문자열 배열이 아니면 검증 실패", async (t) => {
+  const f = await fresh(t);
+  const s = new KeyStore(f);
+  const { key } = await s.issue({ subject: "sysA", profiles: ["p1"] });
+  await patchFirstRecord(f, (r) => { r.profiles = "p1"; });
+  assert.equal(await s.verify(key), null);
+});
+
+test("다른 KeyStore에서 폐기한 키는 null", async (t) => {
+  const f = await fresh(t);
+  const a = new KeyStore(f);
+  const b = new KeyStore(f);
+  const { id, key } = await a.issue({ subject: "sysA", profiles: ["p1"] });
+  assert.ok(await b.verify(key)); // B caches the file now
+  assert.equal(await a.revoke(id), true);
+  assert.equal(await b.verify(key), null);
+});
+
+test("바뀌지 않은 파일은 다시 읽지 않음 (캐시 사용)", async (t) => {
+  const f = await fresh(t);
+  const a = new KeyStore(f);
+  const b = new KeyStore(f);
+  const { key } = await a.issue({ subject: "sysA", profiles: ["p1"] });
+  assert.equal((await b.verify(key))?.subject, "sysA"); // fills B's cache
+  const before = statSync(f);
+  // Same-size in-place edit ("sysA" -> "sysB"), then restore the mtime so only a re-read could notice.
+  await writeFile(f, (await readFile(f, "utf8")).replace('"sysA"', '"sysB"'));
+  utimesSync(f, before.atime, before.mtime);
+  const after = statSync(f);
+  if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) {
+    return t.skip("이 파일 시스템은 mtime을 정확히 되돌릴 수 없음");
+  }
+  assert.equal((await a.verify(key))?.subject, "sysB"); // proves the file really changed
+  assert.equal((await b.verify(key))?.subject, "sysA"); // B still uses its cache
 });

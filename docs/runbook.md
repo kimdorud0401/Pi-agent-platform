@@ -14,7 +14,8 @@
 # 첫 줄의 중괄호 확장은 bash 문법이다(sh/dash에서는 폴더 이름이 그대로 만들어진다)
 mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,lots}
 chown -R ops:ops   <NFS>/agent/runtime <NFS>/agent/profiles
-chmod -R a+rX      <NFS>/agent/runtime <NFS>/agent/profiles     # agent는 읽기만
+chgrp -R agentsvc  <NFS>/agent/runtime <NFS>/agent/profiles     # agentsvc: gw와 agent 계정만 든 그룹
+chmod -R u+rwX,g+rX,o-rwx <NFS>/agent/runtime <NFS>/agent/profiles   # agent는 읽기만, 그 밖의 계정은 접근 불가
 chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers <NFS>/agent/lots
 chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 ```
@@ -27,6 +28,7 @@ chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 | `lots/` | 에이전트 서버(작업 폴더), 다른 시스템(`summary.md`, `index.jsonl`) | 에이전트 서버 |
 | `auth/` (`keys.json`) | 관문 | 관문만 |
 
+- **`profiles/<이름>/agent/models.json`에는 모델 서버 접속 키(자격 증명)가 들어 있다.** 모든 사용자에게 읽기를 열지 않는다(`a+rX` 금지). 위처럼 `gw`와 `agent` 계정만 든 그룹의 읽기, 또는 ACL(`setfacl -R -m u:gw:rX,u:agent:rX ...`)로만 준다.
 - **관문 계정 `gw`는 `profiles/`, `sessions/`, `servers/`에 읽기 권한이 있어야 한다.** 같은 그룹을 쓰거나 ACL로 읽기를 준다.
 - `lots/`에 `summary.md`, `index.jsonl`을 쓰는 다른 시스템의 계정에는 쓰기 권한이 필요하다. 공유 그룹(예: `lotwriters`)을 만들어 `lots/`를 그 그룹 소유로 하고 setgid(`chmod 2775 <NFS>/agent/lots`)를 건다. `agent` 계정도 그 그룹에 넣는다. 또는 `setfacl -m u:<계정>:rwx,d:u:<계정>:rwx <NFS>/agent/lots`(ACL) 로 준다.
 - **에이전트 서버 호스트는 `auth/`를 마운트하지 않는다.** NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 분리하거나 `agent` 계정이 접근할 수 없게 700으로 막는다. 에이전트 서버 코드는 이 경로를 읽지 않는다.
@@ -46,7 +48,15 @@ ls node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js    # 서버�
 
 서버는 프로파일의 `runtimeVersion`으로 `runtime/pi/<버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`를 찾는다. `--ignore-scripts`는 설치 스크립트가 돌지 않게 한다.
 
+**`grep`/`find` 도구에는 `rg`(ripgrep)와 `fd`(또는 `fdfind`)가 필요하다.** Pi는 이것들을 PATH 또는 `profiles/<프로파일>/agent/bin`에서 찾고, `PI_OFFLINE=1`이므로 없어도 내려받지 않는다. 사내 미러에서 ripgrep과 fd를 에이전트 서버 호스트에 설치하고(에이전트 서버 계정의 PATH에 보여야 한다) 확인한다.
+```sh
+rg --version
+fd --version        # 배포판에 따라 fdfind --version
+```
+
 서비스 코드는 관문·에이전트 서버 호스트마다 같은 버전을 두고 `npm ci --omit=dev`로 의존성(`fastify`, `ajv`)을 설치한다. 실행은 `node src/.../main.ts`(Node가 타입을 지우고 실행한다).
+
+서비스 코드를 갱신할 때: 에이전트 서버는 **한 대씩** 순서대로 재시작한다(롤링). 재시작하는 서버가 받은 SIGTERM은 그 서버에서 진행 중이던 요청을 503으로 끝내므로 호출자는 재시도해야 한다. 관문은 다른 서버로 보내고, 내려간 서버의 임대는 반환되어 다음 요청이 다른 서버에서 세션 파일로 이어서 처리한다. 한 대가 완전히 다시 뜬 것(`/internal/health` 응답)을 확인한 뒤 다음 대로 넘어간다.
 
 ## 3. 프로파일 폴더 예시
 
@@ -74,7 +84,7 @@ profiles/lot-status/
   "idleTimeoutSec": 600
 }
 ```
-- `tools`를 생략하면 `read,grep,find,ls`. `bash`, `write`, `edit`를 넣으려면 `"allowShellWithoutContainer": true`가 필요하다(이 경우 경로 차단이 셸을 막지 못한다). `"isolation": "container"`는 아직 지원하지 않아 거부된다.
+- `tools`를 생략하면 `read,grep,find,ls`. `read`, `grep`, `find`, `ls` 외의 도구(`bash`, `write`, `edit`, `powershell` 등)를 넣으려면 `"allowShellWithoutContainer": true`가 필요하다(도구 이름은 소문자·숫자·`_`·`-`만, `"read,bash"`처럼 쉼표나 공백이 든 값은 거부)(이 경우 경로 차단이 셸을 막지 못한다). `"isolation": "container"`는 아직 지원하지 않아 거부된다.
 - `model`은 `<models.json의 provider 이름>/<모델 ID>`.
 - `idleTimeoutSec`: 요청이 없으면 이 시간(초) 뒤 프로세스를 내린다.
 
@@ -109,7 +119,7 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PORT=8080 node
 | `ADVERTISE_ADDR` | 예 | | 관문이 접속할 `host:port`. 서버 식별자로도 쓰이므로 서버마다 달라야 한다 |
 | `PORT` | 아니오 | 8081 | `ADVERTISE_ADDR`의 포트와 같게 한다 |
 | `MAX_ACTIVE` | 아니오 | 50 | 동시 활성 Pi 프로세스 상한. 정수가 아니면 기동 실패 |
-| `LOCAL_RUN_DIR` | 아니오 | OS 임시 폴더/agent-run | 서버 로컬 디스크. 프로파일 `agent/`의 복사본이 여기에 생긴다 |
+| `LOCAL_RUN_DIR` | 아니오 | OS 임시 폴더/agent-run | 서버 로컬 디스크. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생긴다. **이 서비스 전용 폴더**여야 한다: 기동할 때마다 안의 내용을 모두 지우고 권한 700으로 쓴다 |
 
 ```sh
 NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> \
@@ -177,6 +187,7 @@ curl -H "x-internal-token: <비밀값>" http://<서버>/internal/health      # -
 - **NFS 임대 원자성**: 임대는 `link`의 원자성에 의존한다. 두 호스트에서 같은 대상 이름(`.../lease.json.1`)으로 동시에 `ln <각자의 파일> <대상>`을 수백 번 시도해 한쪽만 성공하고 다른 쪽은 `EEXIST`가 나는지 확인한다.
 - **시계 동기화**: 서버 간 시각 차이가 임대 만료(30초)에 비해 충분히 작아야 한다. 모든 서버에서 NTP 동기화 상태를 확인한다(`chronyc tracking`).
 - **NFS 마운트 옵션**: `lookupcache`, `actimeo`를 확인한다. 한 서버가 만든 새 파일(`lease.json.N`, `meta.json`)을 다른 서버가 늦게 보면 임대 판단이 늦어진다(예: `lookupcache=positive`). 서버 A에서 파일을 만들고 B에서 보일 때까지의 시간을 잰다.
+- **이벤트 루프 지연(M10)**: 에이전트 서버의 이벤트 루프가 약 25초 넘게 멈추면 임대 갱신이 못 돌아 임대 보호(펜스)가 무력해지고, 다른 서버가 세션을 인수해 같은 세션의 Pi가 둘이 될 수 있다. 에이전트 서버 프로세스의 event-loop lag를 감시하고 수 초 이상이면 경보를 건다.
 - **모델 컨텍스트 창**: `models.json`의 `contextWindow`가 실제 사내 모델의 입력 한도와 같은지, 상태 메시지 수십 건과 `summary.md`가 쌓였을 때 자동 요약이 언제 일어나는지 본다.
 
 ## 10. 종료 확인(스모크)

@@ -153,7 +153,7 @@ test("실제 Pi: MCP 도구의 path 인자는 통과하고 read의 허용 밖 �
   mkdirSync(p.authDir, { recursive: true });
   writeFileSync(path.join(p.authDir, "keys.json"), MARKER);
   writeFileSync(path.join(dir, "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
-  const servers = { "my-srv": { url: srv.url, tokenHeader: "Authorization", token: "Bearer t$$1", exposure: "direct" as const, updatedAt: "" } };
+  const servers = { "my-srv": { url: srv.url, tokenHeader: "Authorization", token: "Bearer t$$1", description: "E7 test", hiddenTools: ["slow"], timeoutSec: 30, exposure: "direct" as const, updatedAt: "" } };
   await writeProfileMcp(dir, await planProfileMcp(dir, servers, ["my-srv"], []));
   writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", piContextFiles: false, piExtensions: false, piMcp: true, mcpServers: ["my-srv"], mcpTools: computeMcpTools([{ name: "my-srv", exposure: "direct" }]) }));
   const m = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, localRunDir: path.join(root, "local"),
@@ -165,6 +165,9 @@ test("실제 Pi: MCP 도구의 path 인자는 통과하고 read의 허용 밖 �
     const keys = path.join(p.authDir, "keys.json");
     model.queueToolCall("mcp__my_srv__read_file", { path: keys });
     await m.send("p", s.id, "go");
+    // The full managed entry (headers, description, toolExposure, timeout) is accepted: declared tools without the hidden one.
+    const declared = (model.bodies()[0].tools ?? []).map((t: any) => t.function?.name).filter((n: string) => n.startsWith("mcp__"));
+    assert.deepEqual(declared.sort(), ["mcp__my_srv__echo", "mcp__my_srv__read_file"]);
     assert.ok(toolOut().includes("remote:") && !toolOut().includes(REASON), toolOut());
     assert.deepEqual(srv.calls.map((c: any) => c.name), ["read_file"]);
     assert.equal(srv.log.find((x: any) => x.rpc === "initialize")?.headers.authorization, "Bearer t$1");

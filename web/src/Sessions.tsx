@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "./api.ts";
+import { Icon } from "./icons.tsx";
 
 export type SessionMeta = { id: string; profile: string; kind: "base" | "copy" | "plain"; owner: string; lot?: string; source?: string; name?: string; createdAt: string; lastUsedAt: string };
 
@@ -25,29 +26,45 @@ export function Sessions({ profile, canWriteBase, admin, selected, onSelect }: {
     setConfirmId("");
     if (selected?.id === s.id) onSelect(null);
   });
-  const item = (s: SessionMeta, deletable: boolean) => (
-    <li key={s.id} className={selected?.id === s.id ? "sel" : ""}>
-      <button className="link" onClick={() => onSelect(s)}>{label(s)}</button>
-      {s.kind === "base" && <button title="복사" aria-label="복사" onClick={() => copy(s)}>⧉</button>}
-      {deletable && (confirmId === s.id
-        ? <span> 삭제할까요? <button onClick={() => del(s)}>예</button><button onClick={() => setConfirmId("")}>아니오</button></span>
-        : <button title="삭제" aria-label="삭제" onClick={() => setConfirmId(s.id)}>✕</button>)}
-    </li>
-  );
+  const item = (s: SessionMeta, deletable: boolean) => {
+    const sel = selected?.id === s.id;
+    return (
+      <li key={s.id} className={sel ? "sel" : ""}>
+        <button className="pick" aria-current={sel ? "true" : undefined} onClick={() => onSelect(s)}>
+          <span className="name">{label(s)}</span>
+          {s.lot && s.lot !== label(s) && <span className="badge">{s.lot}</span>}
+          {s.kind === "base" && <span className="badge accent">기준</span>}
+          {s.kind === "copy" && <span className="badge">복사본</span>}
+        </button>
+        {confirmId === s.id
+          ? <span className="confirm">삭제할까요? <button className="danger sm" onClick={() => del(s)}>예</button><button className="sm" onClick={() => setConfirmId("")}>아니오</button></span>
+          : <>
+              {s.kind === "base" && <button className="ghost icon" title="복사" aria-label="복사" onClick={() => copy(s)}><Icon name="copy" /></button>}
+              {deletable && <button className="ghost icon" title="삭제" aria-label="삭제" onClick={() => setConfirmId(s.id)}><Icon name="trash" /></button>}
+            </>}
+      </li>
+    );
+  };
   const bases = list.filter((s) => s.kind === "base"), mine = list.filter((s) => s.kind !== "base");
   return (
-    <div>
-      <input placeholder="lot 검색" value={lot} onChange={(e) => setLot(e.target.value)} />
-      {err && <p role="alert" className="err">{err}</p>}
-      <h3>기준 세션</h3>
-      <ul>{bases.map((s) => item(s, admin))}{!bases.length && <li className="muted">없음</li>}</ul>
-      <h3>내 세션</h3>
-      <ul>{mine.map((s) => item(s, true))}{!mine.length && <li className="muted">없음</li>}</ul>
+    <>
+      <input type="search" aria-label="lot 검색" placeholder="lot 검색" value={lot} onChange={(e) => setLot(e.target.value)} />
+      {err && <p role="alert" className="alert">{err}</p>}
+      <section aria-labelledby="h-base">
+        <h3 id="h-base">기준 세션</h3>
+        <ul className="list">{bases.map((s) => item(s, admin))}{!bases.length && <li className="none">없음</li>}</ul>
+      </section>
+      <section aria-labelledby="h-mine">
+        <h3 id="h-mine">내 세션</h3>
+        <ul className="list">{mine.map((s) => item(s, true))}{!mine.length && <li className="none">없음</li>}</ul>
+      </section>
       <div className="new">
-        <input placeholder="lot (선택)" value={newLot} onChange={(e) => setNewLot(e.target.value)} />
-        {canWriteBase && <label><input type="checkbox" checked={asBase} onChange={(e) => setAsBase(e.target.checked)} /> 기준</label>}
-        <button onClick={create}>+ 새 세션</button>
+        <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" value={newLot} onChange={(e) => setNewLot(e.target.value)} />
+        <div className="new-row">
+          {canWriteBase ? <label className="check"><input type="checkbox" checked={asBase} onChange={(e) => setAsBase(e.target.checked)} /> 기준 세션으로</label> : <span />}
+          <button className="primary" onClick={create}><Icon name="plus" />새 세션</button>
+        </div>
       </div>
-    </div>
+    </>
   );
 }

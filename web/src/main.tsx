@@ -9,7 +9,7 @@ function Root() {
   const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined = checking
   const load = useCallback(() => { api<Me>("/auth/me").then(setMe, () => setMe(null)); }, []);
   useEffect(() => { setOnUnauthorized(() => setMe(null)); load(); }, [load]);
-  if (me === undefined) return <p>...</p>;
+  if (me === undefined) return <p className="boot" role="status">불러오는 중…</p>;
   return me ? <App me={me} onLogout={() => setMe(null)} /> : <Login onDone={load} />;
 }
 

@@ -111,6 +111,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     return fail(`profile "${name}": mcpTools must be an array (max 64) of codemode, tool_search or mcp__<server>__*`);
   }
   // Registry selections (written by their own screens): shape only. 240 covers "<server, 32>/<model id, 200>".
+  if (Array.isArray(raw.skills) && !raw.skills.every((x: unknown) => typeof x === "string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(x) && x.length <= 64)) return fail(`profile "${name}": skills must be library skill names (lowercase letters, digits, hyphens)`);
   for (const k of ["modelRefs", "skills", "mcpServers"]) {
     const v = raw[k];
     if (v !== undefined && (!Array.isArray(v) || v.length > 200 || !v.every((x) => nonEmpty(x) && x.length <= 240))) {

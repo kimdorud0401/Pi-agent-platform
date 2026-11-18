@@ -31,8 +31,11 @@ export function ProfileSkills({ base, pi15, replaceMode, onDirty }: { base: stri
       {err && <p role="alert" className="alert">{err}</p>}
       {msg && <p role="status" className="status">{msg}</p>}
       <fieldset disabled={!pi15} title={pi15 ? undefined : PI15}>
-        {lib.filter((s) => s.valid || sel.includes(s.name)).map((s) => (
-          <label key={s.name} className="check"><input type="checkbox" checked={sel.includes(s.name)} disabled={!s.valid} onChange={() => toggle(s.name)} /> <span className="mono">{s.name}</span> <span className="muted">{s.description}</span></label>))}
+        {[...lib.filter((s) => s.valid || sel.includes(s.name)).map((s) => s.name), ...sel.filter((n) => !lib.some((s) => s.name === n))].map((n) => {
+          const s = lib.find((x) => x.name === n);
+          const on = sel.includes(n);
+          return <label key={n} className="check"><input type="checkbox" checked={on} disabled={!on && !s?.valid} onChange={() => toggle(n)} /> <span className="mono">{n}</span> {!s ? <span className="badge err">보관함에 없음</span> : !s.valid ? <span className="badge err" title={s.error}>오류</span> : <span className="muted">{s.description}</span>}</label>;
+        })}
         {!lib.some((s) => s.valid) && <p className="muted">보관함에 스킬이 없습니다. 스킬 탭에서 먼저 올리세요.</p>}
       </fieldset>
       {local.length > 0 && <p className="muted">프로파일 전용(손으로 둔 폴더): {local.join(", ")}</p>}

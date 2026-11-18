@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { checkSkillFiles, parseSkillMd } from "../../src/gateway/skills.ts";
+import { checkSkillFiles, parseSkillMd, syncProfileSkills } from "../../src/gateway/skills.ts";
 import { addProfile, mkEnv } from "./env.ts";
 
 type Env = Awaited<ReturnType<typeof mkEnv>>;
@@ -138,4 +138,65 @@ test("손으로 둔 잘못된 폴더는 valid:false, 선택 불가; 1.5 미만 4
   assert.equal((await e.call("PUT", "/v1/admin/profiles/old/skills", e.k.admin, { skills: [] })).status, 200);
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.alice, { skills: [] })).status, 403);
   assert.equal((await e.call("PUT", `${U}/x`, e.k.alice, body("x"))).status, 403);
+});
+
+test("I1: 복사 도중 실패하면 새로 만든 폴더를 지워서 다시 저장하면 성공", async () => {
+  const e = await setup();
+  await e.call("PUT", `${U}/a`, e.k.admin, body("a"));
+  await e.call("PUT", `${U}/b`, e.k.admin, body("b"));
+  let n = 0; // 1-2: validation walks, 3: copy of a, 4: copy of b (made to fail)
+  const flaky = { ...e.p, get skillLibrary() { return ++n >= 4 ? path.join(e.root, "gone") : e.p.skillLibrary; } } as typeof e.p;
+  const dir = e.p.profileDir("m");
+  await assert.rejects(syncProfileSkills(dir, flaky, ["a", "b"], []));
+  const sk = path.join(dir, "agent", "skills");
+  assert.deepEqual(existsSync(sk) ? readdirSync(sk) : [], []);
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: ["a", "b"] })).status, 200);
+  assert.deepEqual(readdirSync(sk).sort(), ["a", "b"]);
+});
+
+test("I2: profile.json의 잘못된 스킬 이름은 파일시스템에 닿지 않는다", async () => {
+  const e = await setup();
+  const dir = e.p.profileDir("m");
+  const before = readdirSync(path.join(dir, "agent")).sort();
+  await assert.rejects(syncProfileSkills(dir, e.p, [], [".."]), /invalid skill name/);
+  await assert.rejects(syncProfileSkills(dir, e.p, ["../auth"], []), /invalid skill name/);
+  assert.deepEqual(readdirSync(path.join(dir, "agent")).sort(), before);
+  // raw editor and routes: a bad name in skills is refused or ignored
+  const pj = pjOf(e);
+  const r = await e.call("PUT", "/v1/admin/profiles/m", e.k.admin, { profileJson: { ...pj, skills: [".."] } });
+  assert.ok(r.status === 400 || r.status === 422, String(r.status));
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pj, skills: [".."] }));
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: [] })).status, 200);
+  assert.deepEqual(readdirSync(path.join(dir, "agent")).filter((x) => x !== "skills").sort(), before.filter((x) => x !== "skills"));
+  await e.call("PUT", `${U}/good`, e.k.admin, body("good"));
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pj, skills: ["good", "../auth"] }));
+  const up = await e.call("PUT", `${U}/good`, e.k.admin, body("good"));
+  assert.equal(up.status, 200);
+  assert.equal(existsSync(path.join(dir, "agent", "auth")), false);
+});
+
+test("I3: Pi의 YAML 파서가 거부하는 머리말을 거부 (Pi 1.5.2로 확인한 사례)", () => {
+  const h = (d: string, extra = "") => `---\nname: a\n${extra}description: ${d}\n---\nx`;
+  for (const d of ["Use when: reading PDFs", '"abc', '"x" y', "@foo", "`x`", "*ref", "abc # note", "[x, y]", "{a: b}"]) assert.equal(parseSkillMd(h(d)).ok, false, d);
+  assert.equal(parseSkillMd(h("d", "name: b\n")).ok, false, "duplicate key");
+  assert.equal(parseSkillMd(h("d")).ok, true);
+  assert.equal(parseSkillMd("---\nname: a\ndescription: d\n  more: x\n---\nx").ok, false, "indented after scalar");
+  assert.deepEqual(parseSkillMd(h("'it''s'")), { ok: true, name: "a", description: "it's" });
+  assert.deepEqual(parseSkillMd(h('"Use when: ok"')), { ok: true, name: "a", description: "Use when: ok" });
+  assert.equal(parseSkillMd("---\nname: a\ndescription: d\nmetadata:\n  k: v\n---\nx").ok, true, "nested map under an empty key");
+});
+
+test("M4/M8/M12: 읽을 수 없는 profile.json이 있으면 삭제 409, 보관함 안 심볼릭 링크는 valid:false", async (t) => {
+  const e = await setup();
+  await e.call("PUT", `${U}/one`, e.k.admin, body("one"));
+  addProfile(e, "broken", { runtimeVersion: "1.5.2" });
+  writeFileSync(path.join(e.p.profileDir("broken"), "profile.json"), "{ not json");
+  const d = await e.call("DELETE", `${U}/one`, e.k.admin);
+  assert.deepEqual([d.status, d.json.skipped], [409, ["broken"]]);
+  assert.equal(existsSync(path.join(lib(e), "one")), true);
+  const out = path.join(e.root, "outside"); mkdirSync(out); writeFileSync(path.join(out, "s.txt"), "secret");
+  try { symlinkSync(out, path.join(lib(e), "one", "link"), "junction"); } catch { return t.skip("symlink not permitted"); }
+  const l = (await e.call("GET", U, e.k.admin)).json.find((x: any) => x.name === "one");
+  assert.equal(l.valid, false);
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: ["one"] })).status, 400);
 });

@@ -29,3 +29,8 @@ test("base64 왕복 (1MiB도 스택 오류 없이)", () => {
   assert.deepEqual(new Uint8Array(Buffer.from(b64(bytes), "base64")), bytes);
   assert.equal(b64(new TextEncoder().encode("한글")), Buffer.from("한글").toString("base64"));
 });
+
+test("서버 규칙 사전 검사: 장치 이름, 끝의 점, 대소문자 중복, 파일/폴더 겹침", () => {
+  for (const bad of [[f("s/SKILL.md"), f("s/nul.txt")], [f("s/SKILL.md"), f("s/x.")], [f("s/SKILL.md"), f("s/A"), f("s/a")], [f("s/SKILL.md"), f("s/d"), f("s/d/e")]])
+    assert.ok("error" in toSkillPayload(bad));
+});

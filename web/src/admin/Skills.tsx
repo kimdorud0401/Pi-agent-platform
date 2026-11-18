@@ -41,7 +41,7 @@ export function Skills() {
   const show = async (n: string) => { setErr(""); try { setView(await api<Detail>(`/v1/admin/skills/${encodeURIComponent(n)}`)); } catch (e) { setErr(errText(e)); } };
   const del = async (n: string) => {
     setAsk(""); setErr(""); setMsg("");
-    try { await api(`/v1/admin/skills/${encodeURIComponent(n)}`, { method: "DELETE" }); if (view?.name === n) setView(null); setMsg(`삭제했습니다: ${n}`); await reload(); } catch (e) { setErr(errText(e)); await reload(); }
+    try { await api(`/v1/admin/skills/${encodeURIComponent(n)}`, { method: "DELETE" }); if (view?.name === n) setView(null); setMsg(`삭제했습니다: ${n}`); await reload(); } catch (e) { const u = list?.find((s) => s.name === n)?.usedBy ?? []; setErr(`${errText(e)}${u.length ? ` (사용 프로파일: ${u.join(", ")})` : ""}`); await reload(); }
   };
   const noFolder = picked.length > 0 && !picked.every((f) => f.relPath.includes("/"));
 
@@ -53,8 +53,8 @@ export function Skills() {
       {msg && <p role="status" className="status">{msg}</p>}
       <section className="editor" aria-label="스킬 올리기">
         <h4>스킬 올리기 (폴더 이름 = 스킬 이름, 폴더 안에 SKILL.md)</h4>
-        <label className="field">스킬 폴더 선택<input type="file" {...{ webkitdirectory: "", directory: "" }} multiple onChange={(e) => read(e.target.files)} /></label>
-        <label className="field">또는 파일 선택 (이름을 직접 입력)<input type="file" multiple onChange={(e) => read(e.target.files)} /></label>
+        <label className="field">스킬 폴더 선택<input type="file" {...{ webkitdirectory: "", directory: "" }} multiple onChange={(e) => { const t = e.target; read(t.files).finally(() => { t.value = ""; }); }} /></label>
+        <label className="field">또는 파일 선택 (이름을 직접 입력)<input type="file" multiple onChange={(e) => { const t = e.target; read(t.files).finally(() => { t.value = ""; }); }} /></label>
         {noFolder && <label className="field">스킬 이름 (소문자·숫자·하이픈)<input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} /></label>}
         {picked.length > 0 && <p className="muted">{picked.length}개 파일, {kb(picked.reduce((a, f) => a + f.bytes.length, 0))} — 같은 이름이 있으면 통째로 교체됩니다.</p>}
         <div className="actions"><button type="button" className="primary" disabled={busy || !picked.length} onClick={upload}>{busy ? "올리는 중…" : "올리기"}</button></div>

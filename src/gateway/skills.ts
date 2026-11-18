@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
@@ -18,21 +18,32 @@ const bad = (m: string, statusCode = 400) => Object.assign(new Error(m), { statu
 export type SkillFile = { path: string; content: string };
 export type Parsed = { ok: true; name: string; description: string } | { ok: false; reason: string };
 
-// shortcut: no YAML parser, one-line `key: value` only; upgrade when multi-line descriptions are needed.
+const YAML_HINT = "name·description 값이 YAML로 올바르지 않습니다(값에 ': '나 ' #'가 있거나 @ ` * & ! % { } [ ] , ? | > - 로 시작하면 따옴표로 감싸세요)";
+// shortcut: no YAML parser. Accepts the plain subset Pi's YAML parser (yaml package) also accepts and rejects what it rejects
+// (tests pin the cases checked against Pi 1.5.2); upgrade by vendoring the same yaml version if richer front matter is needed.
 export function parseSkillMd(text: string): Parsed {
-  const t = text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
+  const t = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   if (!t.startsWith("---\n")) return { ok: false, reason: "SKILL.md는 --- 로 시작하는 머리말이 필요합니다" };
   const lines = t.slice(4).split("\n");
   const end = lines.indexOf("---");
   if (end < 0) return { ok: false, reason: "SKILL.md 머리말을 닫는 --- 줄이 없습니다" };
   const kv: Record<string, string> = {};
+  const seen = new Set<string>();
+  let nestable = false; // the previous top-level key had an empty value, so indented lines belong to it
   for (const l of lines.slice(0, end)) {
-    const m = /^([A-Za-z0-9_-]+):[ \t]*(.*)$/.exec(l);
-    if (!m || (m[1] !== "name" && m[1] !== "description")) continue;
-    let v = m[2]!.trim();
+    if (l.trim() === "" || l.trimStart().startsWith("#")) continue;
+    if (/^[ \t]/.test(l)) { if (nestable) continue; return { ok: false, reason: "머리말에 들여쓴 줄이 있습니다(YAML 오류)" }; }
+    const m = /^([A-Za-z0-9_-]+):(?:[ \t]+(.*))?$/.exec(l);
+    if (!m) return { ok: false, reason: "머리말은 `키: 값` 줄이어야 합니다" };
+    if (seen.has(m[1]!)) return { ok: false, reason: `머리말에 ${m[1]} 키가 두 번 있습니다` };
+    seen.add(m[1]!);
+    let v = (m[2] ?? "").trim();
+    nestable = v === "";
+    if (m[1] !== "name" && m[1] !== "description") continue;
     if (v === "" || v[0] === "|" || v[0] === ">") return { ok: false, reason: "name·description은 한 줄로 쓰세요" };
-    const q = /^(["'])(.*)\1$/.exec(v);
-    if (q) v = q[2]!;
+    if (v[0] === '"') { if (!/^"[^"\\]*"$/.test(v)) return { ok: false, reason: YAML_HINT }; v = v.slice(1, -1); }
+    else if (v[0] === "'") { if (!/^'(?:[^']|'')*'$/.test(v)) return { ok: false, reason: YAML_HINT }; v = v.slice(1, -1).split("''").join("'"); }
+    else if (/^[@`*&!%{}[\],?|>#'"]/.test(v) || /^-(\s|$)/.test(v) || v.includes(": ") || v.endsWith(":") || v.includes(" #")) return { ok: false, reason: YAML_HINT };
     kv[m[1]!] = v;
   }
   const { name, description } = kv;
@@ -90,8 +101,14 @@ async function walk(root: string, rel = "", acc: Walk = { files: [] }): Promise<
 
 const exists = (f: string) => lstat(f).then(() => true, (e) => { if (e?.code !== "ENOENT") throw e; return false; });
 
-// Copies library skills into <dir>/agent/skills. shortcut: remove + copy is not atomic, so a Pi process starting in that instant may copy a half-written skill; admin-only, rare.
-export async function syncProfileSkills(dir: string, p: Paths, next: string[], prev: string[]): Promise<void> {
+const okName = (n: unknown): n is string => typeof n === "string" && n.length <= 64 && NAME_RE.test(n);
+export const validNames = (v: unknown): string[] => (Array.isArray(v) ? v.filter(okName) : []); // profile.json is read raw: nothing else may reach rm/cp
+
+// Copies library skills into <dir>/agent/skills; returns the names it newly created (not in prev).
+// Each copy goes to a dot folder (Pi skips those) and is renamed into place; on failure the new names are removed again, so a re-save succeeds.
+// shortcut: remove + rename is not atomic, so a Pi process starting in that instant may miss a skill; an upload of the same skill racing this copy can fail it (retry). Admin-only, rare.
+export async function syncProfileSkills(dir: string, p: Paths, next: string[], prev: string[]): Promise<string[]> {
+  for (const n of [...next, ...prev]) if (!okName(n)) throw bad(`invalid skill name "${String(n).slice(0, 80)}"`, 400);
   const base = join(dir, "agent", "skills");
   const l = await lstat(base).catch((e) => { if (e?.code !== "ENOENT") throw e; return null; });
   if (l && (l.isSymbolicLink() || !l.isDirectory())) throw bad("agent/skills is not a regular folder; fix it on NFS", 422);
@@ -102,11 +119,25 @@ export async function syncProfileSkills(dir: string, p: Paths, next: string[], p
   }
   await mkdir(base, { recursive: true });
   for (const n of prev) if (!next.includes(n)) await rm(join(base, n), { recursive: true, force: true });
-  for (const n of next) {
-    await rm(join(base, n), { recursive: true, force: true });
-    await cp(join(p.skillLibrary, n), join(base, n), { recursive: true });
-  }
+  const created: string[] = [];
+  const tmp = join(base, `.tmp-${randomUUID()}`);
+  try {
+    for (const n of next) {
+      await rm(tmp, { recursive: true, force: true });
+      await cp(join(p.skillLibrary, n), tmp, { recursive: true });
+      await rm(join(base, n), { recursive: true, force: true });
+      if (!prev.includes(n)) created.push(n);
+      await rename(tmp, join(base, n));
+    }
+  } catch (e) {
+    await rm(tmp, { recursive: true, force: true }).catch(() => {});
+    await undoSkills(dir, created);
+    throw e;
+  } finally { await rm(tmp, { recursive: true, force: true }).catch(() => {}); }
+  return created;
 }
+// Removes names this call created (never one that was already in profile.json).
+export const undoSkills = async (dir: string, created: string[]) => { for (const n of created) if (okName(n)) await rm(join(dir, "agent", "skills", n), { recursive: true, force: true }).catch(() => {}); };
 
 // Folders in agent/skills that the library did not put there.
 export async function localSkills(dir: string, skills: string[]): Promise<string[]> {
@@ -122,7 +153,7 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
   // Reads a library folder; valid=false for a hand-placed folder that fails the rules.
   const inspect = async (name: string) => {
     const root = join(lib, name);
-    const w = await walk(root);
+    const w = await walk(root).catch((e): Walk => ({ files: [], error: `읽을 수 없습니다: ${e?.code ?? "error"}` }));
     let description = "", error = w.error;
     if (!error) {
       const sm = await readFile(join(root, "SKILL.md"), "utf8").then(parseSkillMd, () => ({ ok: false as const, reason: "SKILL.md가 없습니다" }));
@@ -132,8 +163,10 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
   };
 
   const clean = async () => {
-    for (const e of await readdir(lib).catch(() => [] as string[]))
-      if (e.startsWith(".incoming-") || e.startsWith(".old-")) { const s = await stat(join(lib, e)).catch(() => null); if (s && Date.now() - s.mtimeMs > 3_600_000) await rm(join(lib, e), { recursive: true, force: true }).catch(() => {}); }
+    for (const e of await readdir(lib).catch(() => [] as string[])) {
+      const m = /^\.(?:incoming|old)-(\d+)-/.exec(e); // age by the name: a renamed folder keeps its old mtime
+      if (m && Date.now() - Number(m[1]) > 3_600_000) await rm(join(lib, e), { recursive: true, force: true }).catch(() => {});
+    }
   };
 
   v1.get("/admin/skills", opts(), async () => {
@@ -160,7 +193,7 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     await clean();
     const final = join(lib, name), had = await exists(final);
     if (!had && (await names()).length >= MAX_SKILLS) throw fail(409, `at most ${MAX_SKILLS} skills in the library`);
-    const id = randomUUID(), inc = join(lib, `.incoming-${id}`), old = join(lib, `.old-${id}`);
+    const id = `${Date.now()}-${randomUUID()}`, inc = join(lib, `.incoming-${id}`), old = join(lib, `.old-${id}`);
     try {
       for (const f of files) { const t = join(inc, f.path); await mkdir(dirname(t), { recursive: true }); await writeFile(t, f.data); }
       if (had) await rename(final, old);
@@ -169,8 +202,7 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     await rm(old, { recursive: true, force: true }).catch(() => {});
     const users = (await profilesUsing(p, "skills")).uses.filter((u) => u.values.includes(name));
     const r = await fanOut(users.map((u) => u.profile), async (profile) => {
-      const cur = users.find((u) => u.profile === profile)!.values;
-      await syncProfileSkills(p.profileDir(profile), p, cur, cur);
+      await syncProfileSkills(p.profileDir(profile), p, [name], [name]); // only the uploaded skill
     });
     return { ok: true, created: !had, ...r };
   });
@@ -178,7 +210,9 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
   v1.delete<{ Params: { name: string } }>("/admin/skills/:name", opts(), async (req, reply) => {
     checkName(req, req.params.name);
     if (!(await names()).includes(req.params.name)) throw fail(404, "skill not found");
-    const usedBy = (await profilesUsing(p, "skills")).uses.filter((u) => u.values.includes(req.params.name)).map((u) => u.profile);
+    const { uses, skipped } = await profilesUsing(p, "skills");
+    if (skipped.length) return reply.code(409).send({ error: "profile.json unreadable in some profiles; fix them first", usedBy: [], skipped });
+    const usedBy = uses.filter((u) => u.values.includes(req.params.name)).map((u) => u.profile);
     if (usedBy.length) return reply.code(409).send({ error: "skill in use", usedBy });
     await rm(join(lib, req.params.name), { recursive: true, force: true });
     return reply.code(204).send();
@@ -197,10 +231,10 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     if (next.length) gate(pj);
     const have = await names();
     for (const n of next) if (!NAME_RE.test(n) || !have.includes(n) || !(await inspect(n)).valid) throw fail(400, `unknown skill "${n}"`);
-    const prev: string[] = Array.isArray(pj.skills) ? pj.skills.filter((s: unknown): s is string => typeof s === "string") : [];
-    await syncProfileSkills(dir, p, next, prev);
+    const prev = validNames(pj.skills);
+    const created = await syncProfileSkills(dir, p, next, prev);
     const { skills: _s, ...rest } = pj;
-    await writeJson(pjFile, next.length ? { ...rest, skills: next } : rest);
+    try { await writeJson(pjFile, next.length ? { ...rest, skills: next } : rest); } catch (e) { await undoSkills(dir, created); throw e; }
     return { ok: true };
   });
 }

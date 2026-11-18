@@ -10,7 +10,9 @@ import { paths } from "../shared/paths.ts";
 import { loadProfile, runtimeAtLeast15 } from "../shared/profile.ts";
 import type { Profile } from "../shared/profile.ts";
 import type { SessionKind, SessionMeta } from "../shared/types.ts";
-import type { AgentAdapter, StartSpec } from "./adapter.ts";
+import type { AgentAdapter, StartSpec, TurnUsage } from "./adapter.ts";
+import { appendUsage } from "./usage.ts";
+import type { UsageLine } from "./usage.ts";
 import { cleanupContainers } from "./container.ts";
 import type { ContainerSetup, Mount } from "./container.ts";
 import { SessionRunner } from "./session-runner.ts";
@@ -89,6 +91,8 @@ export class SessionManager {
   private writeBusy = false;
   private adapter: AgentAdapter;
   private stopped = false;
+  private usageQ: Promise<void> = Promise.resolve(); // never rejects
+  private usageWarnAt = -Infinity;
 
   constructor(cfg: ManagerConfig) {
     this.cfg = cfg;
@@ -159,6 +163,7 @@ export class SessionManager {
     await Promise.all([...this.held.values()].map((h) => this.drop(h)));
     await Promise.all([...this.releasing.values()]);
     for (const t of this.timers.splice(0)) clearInterval(t);
+    await Promise.race([this.usageQ, new Promise((r) => setTimeout(r, 5000).unref())]); // a hung NFS append must not block shutdown
     await this.writing; // an in-flight tick must not recreate the file after we delete it
     await rm(this.serverFile(), { force: true });
   }
@@ -380,11 +385,24 @@ export class SessionManager {
     return this.use(profile, id, true, async (h) => {
       const [meta, prof] = await Promise.all([this.get(profile, id), loadProfile(this.p, profile)]);
       const summaryFile = meta.lot && prof.attachLotSummary ? path.join(this.p.lotOut(meta.lot), "summary.md") : opts.summaryFile;
-      const r = await this.runnerOf(h).send(message, { ...opts, summaryFile });
+      const onUsage = (u: TurnUsage) => this.recordUsage({ at: new Date().toISOString(), profile, sessionId: id, subject: opts.subject ?? "-", ...u });
+      const r = await this.runnerOf(h).send(message, { ...opts, summaryFile, onUsage });
       try {
-        await this.patchMeta(h, { lastUsedAt: new Date().toISOString() });
+        // contextPct null (just compacted) clears the old value: a stale high percentage would keep warning.
+        await this.patchMeta(h, { lastUsedAt: new Date().toISOString(), ...(r.usage ? { contextPct: r.usage.contextPct ?? undefined } : {}) });
       } catch {} // the answer exists; a failed bookkeeping write must not hide it
       return r;
+    });
+  }
+
+  _usageFlush(): Promise<void> { return this.usageQ; } // test-only
+
+  // Queued so stop() can wait for the last lines; a failure is a (rate-limited) warning, never an error of the turn.
+  private recordUsage(line: UsageLine) {
+    this.usageQ = this.usageQ.then(() => appendUsage(this.p.usageDir, this.cfg.serverId, line)).catch((e) => {
+      if (Date.now() - this.usageWarnAt < 60_000) return;
+      this.usageWarnAt = Date.now();
+      this.cfg.log?.(`usage write failed: ${e?.message ?? e}`);
     });
   }
 

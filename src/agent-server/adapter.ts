@@ -8,6 +8,8 @@ export type StartSpec = {
   model?: string; // the session's chosen provider/id; absent: profile.model
   container?: { config: ContainerConfig; mounts: Mount[]; log?: (warning: string) => void }; // log: failed runtime calls
 };
+// One turn's usage: deltas of Pi's session-cumulative totals; inputTokens includes cache read/write. contextPct null: unknown (e.g. right after a compaction).
+export type TurnUsage = { inputTokens: number; outputTokens: number; cost: number; contextPct: number | null };
 export interface AgentHandle {
   send(message: string, onEvent: (e: AgentEvent) => void): Promise<string>; // final answer text; throws on failure
   abort(): Promise<void>;
@@ -15,6 +17,7 @@ export interface AgentHandle {
   stop(graceMs?: number): Promise<void>; // graceMs 0: kill at once (lease lost)
   onExit(cb: () => void): void;
   setModel?(provider: string, modelId: string): Promise<void>; // between turns only
+  usage?(): Promise<TurnUsage | null>; // since the previous successful call (or the process start); null: unknown. Never throws.
 }
 export interface AgentAdapter {
   start(spec: StartSpec): Promise<AgentHandle>;

@@ -4,6 +4,7 @@ export type SessionMeta = {
   lot?: string; source?: string; name?: string;
   filesDir?: "pi"; // "pi": Pi files live in <session>/pi; absent: legacy sessions keep them in the session folder
   model?: string; // provider/id chosen in chat; absent: the profile default
+  contextPct?: number; // context window use after the last turn (Pi's estimate); absent: unknown
   createdAt: string; lastUsedAt: string;
 };
 export type AgentEvent =

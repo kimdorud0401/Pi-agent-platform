@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { Ajv } from "ajv";
 import type { ValidateFunction } from "ajv";
-import type { AgentAdapter, AgentHandle, StartSpec } from "./adapter.ts";
+import type { AgentAdapter, AgentHandle, StartSpec, TurnUsage } from "./adapter.ts";
 import type { AgentEvent } from "../shared/types.ts";
 
-export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string };
-export type SendResult = { text: string; structured?: unknown };
+// subject: who sent the turn (usage lines); onUsage: the turn's usage, also for turns that failed after the model answered.
+export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; subject?: string; onUsage?: (u: TurnUsage) => void };
+export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage };
 
 export class TimeoutError extends Error {
   statusCode = 504;
@@ -245,7 +246,20 @@ export class SessionRunner {
     try {
       const ex = this.exchange(message, opts, flight, emit, () => timedOut);
       exSettled = ex.then(() => {}, () => {});
-      return await Promise.race([ex, guard]);
+      let r: SendResult | undefined, failure: { e: unknown } | undefined;
+      try { r = await Promise.race([ex, guard]); } catch (e) { failure = { e }; }
+      clearTimeout(timer); // the usage read below is not part of the turn's time limit
+      // A turn that ended with an answer or a model/format error spent tokens; after a timeout or crash the process is busy or gone.
+      const h = flight.h;
+      if (!timedOut && !crashed && h && h === this.handle && h.usage) {
+        const u = await h.usage().catch(() => null);
+        if (u) {
+          if (r) r.usage = u;
+          try { opts.onUsage?.(u); } catch {}
+        }
+      }
+      if (failure) throw failure.e;
+      return r!;
     } catch (e) {
       if (timedOut) {
         await abortDone;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -197,8 +197,16 @@ test("통합: 실제 SessionManager와 fake-pi로 세션 생성 후 메시지", 
     const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "hello" });
     assert.equal(r.statusCode, 200);
     const ev = sse(r.body);
-    assert.deepEqual(ev.at(-1), { type: "done", text: "echo: hello" });
+    assert.deepEqual(ev.at(-1), { type: "done", text: "echo: hello", contextPct: 12.3 }); // done carries the context %
     assert.ok(ev.some((e) => e.type === "text"));
+    // x-caller-subject becomes the usage line's subject; without it "-"
+    const anon = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "again" }, { "x-internal-token": TOKEN });
+    assert.equal(anon.statusCode, 200);
+    const bad = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "x" }, { "x-internal-token": TOKEN, "x-caller-subject": "%E0%A4%A" });
+    assert.equal(bad.statusCode, 400);
+    await manager._usageFlush();
+    const lines = readdirSync(p.usageDir).flatMap((f) => readFileSync(path.join(p.usageDir, f), "utf8").trim().split("\n").map((l) => JSON.parse(l)));
+    assert.deepEqual(lines.map((l) => [l.subject, l.sessionId, l.inputTokens]), [["alice", id, 100], ["-", id, 100]]);
   } finally {
     await app.close();
     await manager.stop();
@@ -300,4 +308,14 @@ test("PUT …/model: 200과 meta, 본문 오류 400, 없는 세션 404", async (
   for (const bad of [{}, { model: "" }, { model: "a/b", x: 1 }, { model: "a/" + "x".repeat(300) }]) assert.equal((await put("/internal/sessions/p1/s1/model", bad)).statusCode, 400);
   assert.equal((await put("/internal/sessions/p1/gone/model", { model: "internal/m2" })).statusCode, 404);
   assert.equal((await put("/internal/sessions/p1/..%2Fx/model", { model: "internal/m2" })).statusCode, 400);
+});
+
+test("메시지: x-caller-subject를 send에 넘기고(없으면 '-'), done 이벤트에 contextPct(null도)", async () => {
+  const f = fake(async (_p: string, _i: string, _m: string, o: any) => ({ text: "hi", usage: { inputTokens: 1, outputTokens: 1, cost: 0, contextPct: o.subject === "-" ? null : 42.5 } }));
+  const app = build(f);
+  const a = await post(app, "/internal/sessions/p1/s1/messages", { message: "x" }, { ...H, "x-caller-subject": encodeURIComponent("홍길동") });
+  assert.deepEqual(sse(a.body).at(-1), { type: "done", text: "hi", contextPct: 42.5 });
+  const b = await post(app, "/internal/sessions/p1/s1/messages", { message: "x" }, { "x-internal-token": TOKEN });
+  assert.deepEqual(sse(b.body).at(-1), { type: "done", text: "hi", contextPct: null });
+  assert.deepEqual(f.calls.filter((c) => c.m === "send").map((c) => c.args[3].subject), ["홍길동", "-"]);
 });

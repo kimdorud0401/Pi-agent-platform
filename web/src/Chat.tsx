@@ -7,7 +7,7 @@ import type { Line } from "./history.ts";
 import { Icon } from "./icons.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 
-type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string } | { type: "error"; message: string; status?: number };
+type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string; contextPct?: number | null } | { type: "error"; message: string; status?: number };
 
 // Marker lines written by history.ts; shown as small notes instead of assistant prose (true = failure).
 const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false };
@@ -25,6 +25,7 @@ export function Chat({ session, canSend, models, onMeta }: { session: SessionMet
     try { onMeta(await api<SessionMeta>(`${base}/model`, { method: "PUT", body: { model: m } })); } catch (e) { setModel(prev); setErr(errText(e)); }
     setSwitching(false);
   };
+  const [ctx, setCtx] = useState<number | null | undefined>(session.contextPct); // context window use after the last turn; null/undefined: hidden
   const [lines, setLines] = useState<Line[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,7 +54,10 @@ export function Chat({ session, canSend, models, onMeta }: { session: SessionMet
       const i = l.map((x) => x.text).lastIndexOf(`${e.name} ...`);
       return i < 0 ? l : l.map((x, j) => (j === i ? { ...x, text: `${e.name} ${e.ok ? "완료" : "실패"}` } : x));
     });
-    else if (e.type === "done") setLines((l) => (l[l.length - 1]?.role === "assistant" || !e.text ? l : [...l, { role: "assistant", text: e.text }]));
+    else if (e.type === "done") {
+      if (e.contextPct !== undefined) setCtx(e.contextPct);
+      setLines((l) => (l[l.length - 1]?.role === "assistant" || !e.text ? l : [...l, { role: "assistant", text: e.text }]));
+    }
     else if (e.type === "error") { if (e.status === 401) unauthorized(); setErr(e.status === 503 || e.status === 403 ? errText({ status: e.status }) : `${e.message}${e.status ? ` (${e.status})` : ""}`); };
   };
   const send = async () => {
@@ -88,6 +92,7 @@ export function Chat({ session, canSend, models, onMeta }: { session: SessionMet
         {session.kind === "base" && <span className="badge accent">기준</span>}
         {session.kind === "copy" && <span className="badge">복사본</span>}
         {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
+        {typeof ctx === "number" && <span className={ctx >= 80 ? "badge err" : "badge"} title={ctx >= 80 ? "곧 이전 대화가 요약됩니다" : "모델 컨텍스트 창 사용량(Pi 추정)"}>컨텍스트 {ctx}%</span>}
         {canSend && models.length > 1 && (
           <select className="model" aria-label="모델" title={shown} value={shown} disabled={busy || switching} onChange={(e) => void switchModel(e.target.value)}>
             {models.map((m) => <option key={m} value={m} title={m}>{m.slice(m.indexOf("/") + 1)}</option>)}

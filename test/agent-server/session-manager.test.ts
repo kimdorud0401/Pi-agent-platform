@@ -805,3 +805,37 @@ test("실제 Pi: set_model 뒤 프로세스를 멈췄다 다시 띄워도 고른
     await m3.stop();
   } finally { await fm.close(); }
 });
+
+test("턴이 끝나면 usage/<월>-<서버>.jsonl에 한 줄(프로파일·세션·사용자·토큰·비용·%), meta.json에 contextPct", async () => {
+  const { mk, p } = setup();
+  const m = mk("host:8081");
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "hello", { subject: "홍길동" });
+  await assert.rejects(m.send("p1", s.id, "__modelerror__"), (e: any) => e.statusCode === 502); // tokens were spent: recorded too
+  await m.send("p1", s.id, "again"); // no subject: "-"
+  await m._usageFlush();
+  const files = readdirSync(p.usageDir);
+  assert.deepEqual(files, [`${new Date().toISOString().slice(0, 7)}-host_8081.jsonl`]);
+  const lines = readFileSync(path.join(p.usageDir, files[0]), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.length, 3);
+  const { at, ...rest } = lines[0];
+  assert.ok(Math.abs(Date.parse(at) - Date.now()) < 60_000);
+  assert.deepEqual(rest, { profile: "p1", sessionId: s.id, subject: "홍길동", inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3 });
+  assert.deepEqual(lines.map((l) => l.subject), ["홍길동", "-", "-"]);
+  assert.equal((await m.get("p1", s.id)).contextPct, 12.3);
+});
+
+test("usage 폴더에 쓸 수 없어도 응답은 성공하고 경고만", async () => {
+  const { mk, p } = setup();
+  const warnings: string[] = [];
+  const m = mk("s1", { log: (w) => warnings.push(w) });
+  await m.start();
+  writeFileSync(p.usageDir, "not a folder"); // mkdir/append fail on every platform
+  const s = await m.create(plain());
+  assert.equal((await m.send("p1", s.id, "hello")).text, "echo: hello");
+  assert.equal((await m.send("p1", s.id, "again")).text, "echo: again");
+  await m._usageFlush();
+  assert.equal(warnings.filter((w) => w.startsWith("usage write failed")).length, 1); // at most one warning a minute
+  assert.equal((await m.get("p1", s.id)).contextPct, 12.3);
+});

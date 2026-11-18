@@ -371,3 +371,50 @@ test("setModel은 set_model을 보내고 실패하면 502", async () => {
     assert.equal(await h.send("__model__", () => {}), "model: internal/m2");
   } finally { await h.stop(); }
 });
+
+test("usage는 직전 호출 이후의 증가분, 시작 시 누적값은 빼고 계산", async () => {
+  const spec = fakeSpec();
+  let h = await piAdapter.start(spec);
+  try {
+    await h.send("one", () => {});
+    assert.deepEqual(await h.usage!(), { inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3 });
+    assert.deepEqual(await h.usage!(), { inputTokens: 0, outputTokens: 0, cost: 0, contextPct: 12.3 }); // nothing since the last call
+    await h.send("two", () => {});
+    await h.send("three", () => {});
+    assert.equal((await h.usage!())!.inputTokens, 200);
+  } finally { await h.stop(); }
+  h = await piAdapter.start(spec); // respawn: the 3 inherited turns are in the start baseline
+  try {
+    await h.send("four", () => {});
+    assert.deepEqual(await h.usage!(), { inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3 });
+  } finally { await h.stop(); }
+});
+
+test("get_session_stats가 실패하면 usage는 null이고 send는 정상", async () => {
+  const h = await piAdapter.start(fakeSpec({ sessionId: "s-nostats" }));
+  try {
+    assert.equal(await h.send("hi", () => {}), "echo: hi");
+    assert.equal(await h.usage!(), null);
+  } finally { await h.stop(); }
+});
+
+test("실제 Pi: usage는 턴별 증가분(모델 서버가 준 토큰·cost 단가), 다시 띄워도 이전 턴을 다시 세지 않음", { skip, timeout: 40000 }, async () => {
+  const m = await startFakeModel();
+  const spec = await realSpec(m);
+  writeFileSync(path.join(spec.agentDir, "models.json"), JSON.stringify({ providers: { internal: { baseUrl: m.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake", cost: { input: 2, output: 10, cacheRead: 0, cacheWrite: 0 } }] } } }));
+  const want = { inputTokens: 10, outputTokens: 10, cost: 0.00012 }; // fake-model reports 10/10 per answer
+  let h = await piAdapter.start(spec);
+  try {
+    for (const msg of ["hello", "again"]) {
+      await h.send(msg, () => {});
+      const u = await h.usage!();
+      assert.deepEqual({ ...u, contextPct: undefined }, { ...want, contextPct: undefined });
+      assert.equal(typeof u!.contextPct, "number");
+    }
+  } finally { await h.stop(); }
+  h = await piAdapter.start(spec);
+  try {
+    await h.send("third", () => {});
+    assert.deepEqual({ ...(await h.usage!()), contextPct: undefined }, { ...want, contextPct: undefined });
+  } finally { await h.stop(); await m.close(); }
+});

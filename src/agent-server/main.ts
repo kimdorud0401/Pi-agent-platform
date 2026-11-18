@@ -4,6 +4,8 @@ import { parseContainerEnv } from "./container.ts";
 import { buildAgentServer } from "./http.ts";
 import { piAdapter } from "./pi-adapter.ts";
 import { SessionManager } from "./session-manager.ts";
+import { pruneUsage } from "./usage.ts";
+import { paths } from "../shared/paths.ts";
 
 const env = process.env;
 const fail = (msg: string): never => { console.error(msg); process.exit(1); };
@@ -29,6 +31,10 @@ const manager = new SessionManager({
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });
 await manager.start();
 await app.listen({ port, host: "0.0.0.0" });
+// Usage files are kept 400 days; only the agent account can delete them, so the agent server prunes (start + daily).
+const prune = () => pruneUsage(paths(env.NFS_ROOT!, env.LOG_ROOT!).usageDir, Date.now()).catch((e) => app.log.warn(`usage prune failed: ${e?.message ?? e}`));
+void prune();
+setInterval(prune, 24 * 3_600_000).unref();
 if (container && "missing" in container) app.log.info(`container profiles disabled: missing ${container.missing.join(", ")}`);
 
 let closing = false;

@@ -3,7 +3,9 @@
 // __reject__ makes prompt fail, __handled__ returns disposition handled, __late__ emits a stray late response,
 // __modelerror__ ends with stopReason "error" and no text, __model__ answers "model: <provider>/<id>" (the current model).
 // Behavior flags ride in --session-id (the adapter passes no other env): "failstate" makes get_state fail,
-// "ignoreabort" makes abort a no-op.
+// "ignoreabort" makes abort a no-op, "nostats" makes get_session_stats fail.
+// get_session_stats: cumulative totals (input +100 of which cacheRead +20, output +10, cost +0.001 per answered prompt, contextUsage 12.34 %), counted from
+// the assistant messages in the session file, so a respawn or fork starts with the inherited totals as real Pi does.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -19,6 +21,7 @@ let file;
 let hanging = false;
 let lastText;
 let slowText = false;
+let spent = 0; // model calls that left no assistant message (__modelerror__)
 // set_model state; get_state reports it and the magic prompt __model__ answers with it.
 const model = (() => { const m = arg("--model") ?? ""; const i = m.indexOf("/"); return { provider: m.slice(0, i), id: m.slice(i + 1) }; })();
 
@@ -71,6 +74,11 @@ function handle(c) {
       if (c.modelId === "__bad__") return out({ id: c.id, type: "response", command: "set_model", success: false, error: `Model not found: ${c.provider}/${c.modelId}` });
       model.provider = c.provider; model.id = c.modelId;
       return ok("set_model", { id: c.modelId, provider: c.provider });
+    case "get_session_stats": {
+      if (sessionId.includes("nostats")) return out({ id: c.id, type: "response", command: c.type, success: false, error: "stats unavailable" });
+      const n = messages.filter((m) => m.role === "assistant").length + spent;
+      return ok("get_session_stats", { tokens: { input: 80 * n, output: 10 * n, cacheRead: 20 * n, cacheWrite: 0, total: 110 * n }, cost: Math.round(n * 1000) / 1e6, contextUsage: { tokens: 1234, contextWindow: 10000, percent: 12.34 } });
+    }
     case "get_messages":
       return ok("get_messages", { messages });
     case "get_last_assistant_text":
@@ -97,6 +105,7 @@ function handle(c) {
       slowText = m === "__slowtext__";
       if (m === "__modelerror__") {
         lastText = undefined;
+        spent++; // the failed call still used tokens
         out({ type: "message_end", message: { role: "assistant", stopReason: "error" } });
         return settle();
       }

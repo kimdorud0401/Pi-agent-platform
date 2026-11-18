@@ -13,6 +13,7 @@ export function paths(nfsRoot: string, logRoot: string) {
     serversDir: join(root, "servers"),
     authDir: join(root, "auth"),
     auditDir: join(root, "audit"),
+    usageDir: join(root, "usage"),
     skillLibrary: join(root, "skill-library"),
     systemsFile: join(root, "systems.json"),
     lotsRoot: join(root, "lots"),

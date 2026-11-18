@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { AgentAdapter, AgentHandle, StartSpec } from "./adapter.ts";
+import type { AgentAdapter, AgentHandle, StartSpec, TurnUsage } from "./adapter.ts";
 import { containerArgs, containerName, removeContainer } from "./container.ts";
 import { JsonlProcess } from "./jsonl-process.ts";
 import { runtimeAtLeast15 } from "../shared/profile.ts";
@@ -183,14 +183,47 @@ class PiHandle implements AgentHandle {
     if (!r.success) throw Object.assign(new Error("model switch failed"), { statusCode: 502, internalDetail: String(r.error ?? "unknown error") });
   }
 
+  // Pi reports session-cumulative totals (a respawn or fork starts with the inherited ones): usage() returns deltas against `base`.
+  private base: Totals | null = null;
+
+  private async stats(): Promise<{ t: Totals; pct: number | null } | null> {
+    try {
+      const r = await this.proc.request({ type: "get_session_stats" }, STATS_MS);
+      if (!r.success) return null;
+      const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+      const tk = r.data?.tokens ?? {}, pct = r.data?.contextUsage?.percent;
+      return {
+        t: { input: num(tk.input) + num(tk.cacheRead) + num(tk.cacheWrite), output: num(tk.output), cost: num(r.data?.cost) },
+        pct: typeof pct === "number" && Number.isFinite(pct) ? Math.round(pct * 10) / 10 : null,
+      };
+    } catch { return null; }
+  }
+
+  // At start: a failure leaves usage off for this process, never a start failure.
+  async initUsage(): Promise<void> { this.base = (await this.stats())?.t ?? null; }
+
+  async usage(): Promise<TurnUsage | null> {
+    if (!this.base || this.exited) return null;
+    const s = await this.stats();
+    if (!s) return null; // base unchanged: this turn rolls into the next delta
+    const b = this.base;
+    this.base = s.t;
+    const d = (k: keyof Totals) => Math.max(0, s.t[k] - b[k]);
+    return { inputTokens: d("input"), outputTokens: d("output"), cost: Math.round(d("cost") * 1e9) / 1e9, contextPct: s.pct };
+  }
+
   stop(graceMs?: number) { return this.proc.stop(graceMs); }
   onExit(cb: () => void) { if (this.exited) safe(cb); else this.userExitCbs.push(cb); }
 }
 
+type Totals = { input: number; output: number; cost: number };
+const STATS_MS = 5000;
+
 export const piAdapter: AgentAdapter = {
   async start(spec) {
-    const proc = await launch(spec);
-    return new PiHandle(proc) as AgentHandle;
+    const h = new PiHandle(await launch(spec));
+    await h.initUsage();
+    return h as AgentHandle;
   },
   async fork(spec) {
     await (await launch(spec, ["--fork", spec.sourceFile])).stop();

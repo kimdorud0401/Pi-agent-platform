@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import type { AgentAdapter, AgentHandle, StartSpec } from "../../src/agent-server/adapter.ts";
+import type { AgentAdapter, AgentHandle, StartSpec, TurnUsage } from "../../src/agent-server/adapter.ts";
 import { ModelError } from "../../src/agent-server/pi-adapter.ts";
 import { AgentCrashedError, ResponseFormatError, SessionRunner, TimeoutError, _internals } from "../../src/agent-server/session-runner.ts";
 import type { Profile } from "../../src/shared/profile.ts";
@@ -61,11 +61,13 @@ class FakeAgent implements AgentAdapter {
   script: (message: string, h: FakeHandle) => Promise<string> | string = () => "ok";
   startDelay = 0;
   failNextStart = false;
+  usage?: () => Promise<TurnUsage | null>; // when set, handles get a usage() method
   async start(_spec: StartSpec) {
     this.starts++;
     if (this.startDelay) await sleep(this.startDelay);
     if (this.failNextStart) { this.failNextStart = false; throw new Error("spawn failed"); }
     const h = new FakeHandle(this);
+    if (this.usage) (h as AgentHandle).usage = this.usage;
     this.handles.push(h);
     return h;
   }
@@ -510,5 +512,42 @@ test("setModel: RPC 실패는 canRestart가 참이면 프로세스를 내리고 
   await assert.rejects(runner.setModel("x", "y", async () => { throw new Error("disk"); }, async () => false), /disk/);
   assert.equal(h2.stopped, true);
   assert.equal(agent.starts, 2);
+  await runner.stop();
+});
+
+test("send 결과에 usage, 모델 오류로 끝난 턴도 onUsage 호출, 시간 초과·프로세스 종료는 호출 없음", async () => {
+  const { agent, runner } = setup();
+  let n = 0;
+  agent.usage = async () => ({ inputTokens: ++n, outputTokens: 1, cost: 0, contextPct: 5 });
+  agent.script = (m, h) => {
+    if (m === "bad") throw new ModelError("model returned no answer");
+    if (m === "slow") return h.hang();
+    if (m === "die") { setTimeout(() => h.crash(), 10); return h.hang(); }
+    return "ok";
+  };
+  const got: number[] = [];
+  const onUsage = (u: TurnUsage) => got.push(u.inputTokens);
+  const r = await runner.send("hi", { onUsage });
+  assert.deepEqual(r.usage, { inputTokens: 1, outputTokens: 1, cost: 0, contextPct: 5 });
+  await assert.rejects(runner.send("bad", { onUsage }), ModelError);
+  await assert.rejects(runner.send("slow", { timeoutSec: 0.05, onUsage }), TimeoutError);
+  await assert.rejects(runner.send("die", { onUsage }), AgentCrashedError);
+  assert.deepEqual(got, [1, 2]);
+  // a throwing onUsage and a failing usage() never fail the turn
+  assert.equal((await runner.send("hi", { onUsage: () => { throw new Error("x"); } })).text, "ok");
+  agent.usage = async () => { throw new Error("stats down"); };
+  agent.handles.forEach((h) => ((h as AgentHandle).usage = agent.usage));
+  const r2 = await runner.send("hi", { onUsage });
+  assert.equal(r2.text, "ok");
+  assert.equal(r2.usage, undefined);
+  await runner.stop();
+});
+
+test("usage 메서드가 없는 핸들은 그대로 동작", async () => {
+  const { runner } = setup();
+  let called = false;
+  const r = await runner.send("hi", { onUsage: () => { called = true; } });
+  assert.deepEqual(r, { text: "ok" });
+  assert.equal(called, false);
   await runner.stop();
 });

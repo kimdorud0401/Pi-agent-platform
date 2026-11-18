@@ -1,57 +1,106 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
+import { ProfilePicker } from "./ProfilePicker.tsx";
+import { expired, fmt } from "./time.ts";
 
 type U = { subject: string; admin: boolean; profiles: string[]; canWriteBaseSession: boolean; disabled: boolean; chat?: boolean; createdAt: string; lastLoginAt?: string; fixedAdmin: boolean; hasPassword: boolean };
-const split = (s: string) => [...new Set(s.split(",").map((x) => x.trim()).filter(Boolean))];
+type K = { id: string; subject: string; profiles: string[]; expiresAt?: string; createdAt: string };
 const url = (s: string) => `/v1/admin/users/${encodeURIComponent(s)}`;
+const keyUrl = (id: string) => `/v1/admin/keys/${encodeURIComponent(id)}`;
+const SELF = "본인 계정은 바꿀 수 없습니다";
 
-export function Users() {
+export function Users({ me }: { me: { subject: string } }) {
   const [list, setList] = useState<U[]>([]);
+  const [keys, setKeys] = useState<K[]>([]);
+  const [known, setKnown] = useState<string[]>([]);
+  const [defaultPw, setDefaultPw] = useState(false);
   const [err, setErr] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [edit, setEdit] = useState<{ subject: string; text: string } | null>(null);
+  const [open, setOpen] = useState("");
+  const [keyConfirm, setKeyConfirm] = useState(""); // a key id, or "all:<subject>"
+  const [q, setQ] = useState("");
+  const [edit, setEdit] = useState<{ subject: string; profiles: string[] } | null>(null);
   const [pw, setPw] = useState<{ subject: string; text: string } | null>(null);
-  const [nu, setNu] = useState({ subject: "", profiles: "" });
-  const reload = useCallback(() => { api<U[]>("/v1/admin/users").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, []);
+  const [nu, setNu] = useState({ subject: "", profiles: [] as string[] });
+  const reload = useCallback(() => {
+    api<U[]>("/v1/admin/users").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e)));
+    api<K[]>("/v1/admin/keys").then(setKeys, (e) => setErr(errText(e)));
+    api<{ defaultAdminPassword: boolean }>("/v1/admin/warnings").then((w) => setDefaultPw(w.defaultAdminPassword), () => {});
+  }, []);
   useEffect(reload, [reload]);
-  const run = async (f: () => Promise<unknown>) => { try { await f(); setErr(""); reload(); } catch (e) { setErr(errText(e)); } };
+  useEffect(() => { api<{ name: string }[]>("/v1/admin/profiles").then((l) => setKnown(l.map((p) => p.name)), () => {}); }, []);
+  const run = async (f: () => Promise<unknown>) => { let m = ""; try { await f(); } catch (e) { m = errText(e); } reload(); if (m) setErr(m); };
   const patch = (u: U, body: object) => run(() => api(url(u.subject), { method: "PUT", body }));
+  const keysOf = (s: string) => keys.filter((k) => k.subject === s);
+  const unknownOf = (p: string[]) => p.filter((n) => !known.includes(n));
+  const shown = list.filter((u) => u.subject.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <>
       <h2>사용자</h2>
+      {defaultPw && <p role="alert" className="alert">기본 관리자 비밀번호(pass00)를 아직 쓰고 있습니다. admin 행의 비밀번호를 바꾸세요.</p>}
       {err && <p role="alert" className="alert">{err}</p>}
       <form className="card form-row" aria-label="사용자 미리 등록" onSubmit={(e) => { e.preventDefault();
         if (list.some((u) => u.subject === nu.subject)) { setErr("이미 등록된 사용자입니다 — 표에서 고치세요"); return; }
-        run(async () => { await api(url(nu.subject), { method: "PUT", body: { profiles: split(nu.profiles) } }); setNu({ subject: "", profiles: "" }); }); }}>
+        run(async () => { await api(url(nu.subject), { method: "PUT", body: { profiles: nu.profiles } }); setNu({ subject: "", profiles: [] }); }); }}>
         <input required aria-label="사번" placeholder="사번 (미리 등록)" value={nu.subject} onChange={(e) => setNu({ ...nu, subject: e.target.value })} />
-        <input aria-label="프로파일 (쉼표 구분)" placeholder="프로파일 (쉼표 구분)" value={nu.profiles} onChange={(e) => setNu({ ...nu, profiles: e.target.value })} />
+        <ProfilePicker known={known} value={nu.profiles} onChange={(profiles) => setNu({ ...nu, profiles })} />
         <button className="primary">미리 등록</button>
       </form>
+      <input type="search" aria-label="검색" placeholder="검색 (사번)" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>사번</th><th>관리자</th><th>프로파일</th><th>채팅</th><th>기준 세션 쓰기</th><th>정지</th><th>비밀번호</th><th>마지막 로그인</th><th><span className="sr-only">작업</span></th></tr></thead>
-          <tbody>{list.map((u) => (
-            <tr key={u.subject}>
+          <thead><tr><th>사번</th><th>관리자</th><th>프로파일</th><th>채팅</th><th>기준 세션 쓰기</th><th>정지</th><th>비밀번호</th><th>키</th><th>마지막 로그인</th><th><span className="sr-only">작업</span></th></tr></thead>
+          <tbody>{shown.map((u) => {
+            const self = u.subject === me.subject, uk = keysOf(u.subject);
+            const profiles = Array.isArray(u.profiles) ? u.profiles : [];
+            return (
+            <Fragment key={u.subject}>
+            <tr>
               <td className="nowrap">{u.subject}{u.fixedAdmin && <> <span className="badge accent">고정 관리자</span></>}</td>
-              <td><input type="checkbox" aria-label={`${u.subject} 관리자`} checked={u.admin} disabled={u.fixedAdmin} onChange={(e) => patch(u, { admin: e.target.checked })} /></td>
+              <td><input type="checkbox" aria-label={`${u.subject} 관리자`} title={self ? SELF : undefined} checked={u.admin} disabled={u.fixedAdmin || self} onChange={(e) => patch(u, { admin: e.target.checked })} /></td>
               <td>{edit?.subject === u.subject
-                ? <span className="cell"><input aria-label="프로파일 목록" value={edit.text} onChange={(e) => setEdit({ subject: u.subject, text: e.target.value })} />
-                  <button className="primary sm" onClick={() => run(async () => { await api(url(u.subject), { method: "PUT", body: { profiles: split(edit.text) } }); setEdit(null); })}>저장</button><button className="sm" onClick={() => setEdit(null)}>취소</button></span>
-                : <span className="cell">{(Array.isArray(u.profiles) ? u.profiles : []).join(", ") || <span className="muted">없음</span>} <button className="ghost sm" onClick={() => setEdit({ subject: u.subject, text: (Array.isArray(u.profiles) ? u.profiles : []).join(", ") })}>고치기</button></span>}</td>
+                ? <span className="cell"><ProfilePicker known={known} value={edit.profiles} onChange={(p) => setEdit({ subject: u.subject, profiles: p })} />
+                  <button className="primary sm" onClick={() => run(async () => { await api(url(u.subject), { method: "PUT", body: { profiles: edit.profiles } }); setEdit(null); })}>저장</button><button className="sm" onClick={() => setEdit(null)}>취소</button></span>
+                : <span className="cell">{profiles.length ? profiles.map((n) => <span key={n}>{n}{unknownOf(profiles).includes(n) && <> <span className="badge err">없는 프로파일</span></>}</span>) : <span className="muted">없음</span>} <button className="ghost sm" onClick={() => setEdit({ subject: u.subject, profiles })}>고치기</button></span>}</td>
               <td><input type="checkbox" aria-label={`${u.subject} 채팅`} title={u.admin || u.fixedAdmin ? "관리자는 항상 채팅 가능" : undefined} checked={u.admin || u.fixedAdmin || u.chat !== false} disabled={u.admin || u.fixedAdmin} onChange={(e) => patch(u, { chat: e.target.checked })} /></td>
               <td><input type="checkbox" aria-label={`${u.subject} 기준 세션 쓰기`} checked={u.canWriteBaseSession} disabled={u.fixedAdmin} onChange={(e) => patch(u, { canWriteBaseSession: e.target.checked })} /></td>
-              <td><input type="checkbox" aria-label={`${u.subject} 정지`} checked={u.disabled} disabled={u.fixedAdmin} onChange={(e) => patch(u, { disabled: e.target.checked })} /></td>
+              <td><input type="checkbox" aria-label={`${u.subject} 정지`} title={self ? SELF : undefined} checked={u.disabled} disabled={u.fixedAdmin || self} onChange={(e) => patch(u, { disabled: e.target.checked })} /></td>
               <td>{pw?.subject === u.subject
                 ? <form className="cell" onSubmit={(e) => { e.preventDefault(); run(async () => { await api(`${url(u.subject)}/password`, { method: "PUT", body: { password: pw.text } }); setPw(null); }); }}>
                   <input type="password" autoComplete="new-password" aria-label={`${u.subject} 새 비밀번호`} placeholder="6자 이상" minLength={6} value={pw.text} onChange={(e) => setPw({ subject: u.subject, text: e.target.value })} />
                   <button className="primary sm" disabled={pw.text.length < 6}>저장</button><button type="button" className="sm" onClick={() => setPw(null)}>취소</button></form>
                 : <span className="cell">{u.hasPassword ? "설정됨" : <span className="muted">없음</span>} <button className="ghost sm" onClick={() => setPw({ subject: u.subject, text: "" })}>{u.hasPassword ? "바꾸기" : "설정"}</button></span>}</td>
-              <td className="nowrap">{u.lastLoginAt ?? "-"}</td>
+              <td className="nowrap">{uk.length
+                ? <button className="ghost sm" aria-expanded={open === u.subject} aria-label={`${u.subject} 키 ${uk.length}개`} onClick={() => setOpen(open === u.subject ? "" : u.subject)}>키 {uk.length}</button>
+                : <span className="muted">키 0</span>}</td>
+              <td className="nowrap" title={u.lastLoginAt}>{fmt(u.lastLoginAt)}</td>
               <td>{confirm === u.subject
-                ? <span className="confirm">삭제할까요? <span className="warn">삭제는 차단이 아닙니다(남은 키로 계속 쓰고 다시 로그인함). 막으려면 정지하고 키를 폐기하세요. 키 폐기만으로는 이미 로그인한 화면이 끊기지 않고, 정지는 바로 끊습니다.</span> <button className="danger sm" onClick={() => run(async () => { await api(url(u.subject), { method: "DELETE" }); setConfirm(""); })}>예</button><button className="sm" onClick={() => setConfirm("")}>아니오</button></span>
-                : <button className="danger sm" onClick={() => setConfirm(u.subject)}>삭제</button>}</td>
-            </tr>))}
-            {!list.length && <tr><td colSpan={9} className="none">등록된 사용자가 없습니다</td></tr>}</tbody>
+                ? <span className="confirm">삭제할까요? <span className="warn">{uk.length ? `이 사용자의 키 ${uk.length}개는 남습니다 — ` : ""}삭제는 차단이 아닙니다(남은 키로 계속 쓰고 다시 로그인함). 막으려면 정지하고 키를 폐기하세요. 키 폐기만으로는 이미 로그인한 화면이 끊기지 않고, 정지는 바로 끊습니다.</span> <button className="danger sm" onClick={() => run(async () => { await api(url(u.subject), { method: "DELETE" }); setConfirm(""); })}>예</button><button className="sm" onClick={() => setConfirm("")}>아니오</button></span>
+                : <button className="danger sm" disabled={self} title={self ? SELF : undefined} onClick={() => setConfirm(u.subject)}>삭제</button>}</td>
+            </tr>
+            {open === u.subject && uk.length > 0 && <tr><td colSpan={10}>
+              <table className="data">
+                <thead><tr><th>ID</th><th>프로파일</th><th>만료</th><th>발급일</th><th><span className="sr-only">작업</span></th></tr></thead>
+                <tbody>{uk.map((k) => <tr key={k.id}>
+                  <td className="mono">{k.id}</td><td>{k.profiles.join(", ")}</td>
+                  <td className="nowrap" title={k.expiresAt}>{fmt(k.expiresAt)}{expired(k.expiresAt) && <> <span className="badge err">만료</span></>}</td>
+                  <td className="nowrap" title={k.createdAt}>{fmt(k.createdAt)}</td>
+                  <td className="nowrap">{keyConfirm === k.id
+                    ? <span className="confirm">폐기할까요? <button className="danger sm" onClick={() => run(async () => { await api(keyUrl(k.id), { method: "DELETE" }); setKeyConfirm(""); })}>예</button><button className="sm" onClick={() => setKeyConfirm("")}>아니오</button></span>
+                    : <button className="danger sm" onClick={() => setKeyConfirm(k.id)}>폐기</button>}</td>
+                </tr>)}</tbody>
+              </table>
+              {!u.fixedAdmin && !self && (keyConfirm === `all:${u.subject}`
+                ? <span className="confirm">{u.subject}을(를) 정지하고 키 {uk.length}개를 모두 폐기할까요? <button className="danger sm" onClick={() => run(async () => {
+                    await api(url(u.subject), { method: "PUT", body: { disabled: true } });
+                    for (const k of uk) await api(keyUrl(k.id), { method: "DELETE" });
+                    setKeyConfirm("");
+                  })}>예</button><button className="sm" onClick={() => setKeyConfirm("")}>아니오</button></span>
+                : <button className="danger" onClick={() => setKeyConfirm(`all:${u.subject}`)}>정지하고 키 모두 폐기</button>)}
+            </td></tr>}
+            </Fragment>);
+          })}
+            {!shown.length && <tr><td colSpan={10} className="none">{list.length ? "검색 결과가 없습니다" : "등록된 사용자가 없습니다"}</td></tr>}</tbody>
         </table>
       </div>
     </>

@@ -9,7 +9,7 @@ import { Sessions } from "./Sessions.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 import "./style.css";
 
-export type Me = { subject: string; admin: boolean; profiles: string[]; canWriteBaseSession: boolean; chat: boolean };
+export type Me = { subject: string; admin: boolean; profiles: string[]; canWriteBaseSession: boolean; chat: boolean; hasPassword?: boolean };
 
 const VIEWS = { chat: "채팅", users: "사용자", keys: "인증키", profiles: "프로파일 관리" } as const;
 
@@ -46,7 +46,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
       {err && <p role="alert" className="alert page-msg">{err}</p>}
       {!me.chat && <p className="page-msg muted">채팅 사용 권한이 없습니다. 관리자에게 요청하세요.</p>}
       {view === "chat" && profiles && !profiles.length && !err && <p className="page-msg muted">{me.admin ? "프로파일이 없습니다. 위의 ‘프로파일 관리’에서 새 프로파일을 만드세요." : "관리자에게 프로파일 권한을 요청하세요."}</p>}
-      {me.admin && view !== "chat" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users /> : view === "keys" ? <Keys /> : <Profiles />}</div></main>}
+      {me.admin && view !== "chat" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys me={me} /> : <Profiles />}</div></main>}
       {chat && (
         <div className="cols">
           <aside id="side" className={open ? "side open" : "side"} aria-label="세션">

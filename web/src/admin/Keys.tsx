@@ -1,22 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
 import { Icon } from "../icons.tsx";
+import { ProfilePicker } from "./ProfilePicker.tsx";
+import { expired, fmt } from "./time.ts";
 
-const parseList = (s: string) => [...new Set(s.split(",").map((x) => x.trim()).filter(Boolean))];
 const dayStr = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 type K = { id: string; subject: string; profiles: string[]; admin: boolean; canWriteBaseSession: boolean; expiresAt?: string; createdAt: string; stored: boolean };
 
-export function Keys() {
+export function Keys(_: { me: { subject: string } }) {
   const [list, setList] = useState<K[]>([]);
   const [err, setErr] = useState("");
   const [confirm, setConfirm] = useState("");
   const [issued, setIssued] = useState(""); // component state only: never persisted or logged; gone when the screen unmounts
   const [shownId, setShownId] = useState(""); // which row's key is in the panel; "" right after issuing
   const [note, setNote] = useState("");
-  const [f, setF] = useState({ subject: "", profiles: "", admin: false, base: false, expires: "" });
+  const [f, setF] = useState({ subject: "", profiles: [] as string[], admin: false, base: false, expires: "" });
   const [badDate, setBadDate] = useState(false); // a partly typed date input reports value "" but badInput
   const [busy, setBusy] = useState(false);
+  const [known, setKnown] = useState<string[]>([]);
+  const [q, setQ] = useState("");
+  useEffect(() => { api<{ name: string }[]>("/v1/admin/profiles").then((l) => setKnown(l.map((p) => p.name)), () => {}); }, []);
   const reload = useCallback(() => { api<K[]>("/v1/admin/keys").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, []);
   useEffect(reload, [reload]);
   const issue = async (e: React.FormEvent) => {
@@ -32,11 +36,11 @@ export function Keys() {
     setBusy(true);
     try {
       const r = await api<{ id: string; key: string }>("/v1/admin/keys", { method: "POST", body: {
-        subject: f.subject, profiles: parseList(f.profiles),
+        subject: f.subject, profiles: f.profiles,
         ...(f.admin ? { admin: true } : {}), ...(f.base ? { canWriteBaseSession: true } : {}),
         ...(expiresAt ? { expiresAt } : {}),
       } });
-      setIssued(r.key); setShownId(r.id); setNote(""); setErr(""); setF({ subject: "", profiles: "", admin: false, base: false, expires: "" }); setBadDate(false); reload();
+      setIssued(r.key); setShownId(r.id); setNote(""); setErr(""); setF({ subject: "", profiles: [] as string[], admin: false, base: false, expires: "" }); setBadDate(false); reload();
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
   // navigator.clipboard is missing on plain-http origins, so a sync throw must land in the same fallback
@@ -64,23 +68,25 @@ export function Keys() {
       )}
       <form className="card form-row" onSubmit={issue} aria-label="새 키 발급">
         <input required aria-label="대상" placeholder="대상" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} />
-        <input aria-label="프로파일 (쉼표 구분)" placeholder="프로파일 (쉼표 구분)" value={f.profiles} onChange={(e) => setF({ ...f, profiles: e.target.value })} />
+        <ProfilePicker known={known} value={f.profiles} onChange={(profiles) => setF({ ...f, profiles })} />
         <label className="check"><input type="checkbox" checked={f.admin} onChange={(e) => setF({ ...f, admin: e.target.checked })} /> 관리자</label>
         <label className="check"><input type="checkbox" checked={f.base} onChange={(e) => setF({ ...f, base: e.target.checked })} /> 기준 세션</label>
         <label className="check">만료 <input type="date" min={dayStr(new Date())} value={f.expires} onChange={(e) => { setBadDate(e.target.validity.badInput); setF({ ...f, expires: e.target.value }); }} /></label>
         <button className="primary" disabled={busy}>발급</button>
       </form>
+      <input type="search" aria-label="검색" placeholder="검색 (대상 또는 ID)" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>ID</th><th>대상</th><th>프로파일</th><th>관리자</th><th>기준 세션</th><th>만료</th><th><span className="sr-only">작업</span></th></tr></thead>
-          <tbody>{list.map((k) => (
+          <thead><tr><th>ID</th><th>대상</th><th>프로파일</th><th>관리자</th><th>기준 세션</th><th>발급일</th><th>만료</th><th><span className="sr-only">작업</span></th></tr></thead>
+          <tbody>{list.filter((k) => `${k.subject}
+${k.id}`.toLowerCase().includes(q.trim().toLowerCase())).map((k) => (
             <tr key={k.id}>
-              <td className="mono">{k.id}</td><td className="nowrap">{k.subject}</td><td>{k.profiles.join(", ")}</td><td>{k.admin ? <span className="badge accent">예</span> : ""}</td><td>{k.canWriteBaseSession ? <span className="badge">예</span> : ""}</td><td className="nowrap">{k.expiresAt ?? "-"}</td>
+              <td className="mono">{k.id}</td><td className="nowrap">{k.subject}</td><td>{k.profiles.join(", ")}</td><td>{k.admin ? <span className="badge accent">예</span> : ""}</td><td>{k.canWriteBaseSession ? <span className="badge">예</span> : ""}</td><td className="nowrap" title={k.createdAt}>{fmt(k.createdAt)}</td><td className="nowrap" title={k.expiresAt}>{fmt(k.expiresAt)}{expired(k.expiresAt) && <> <span className="badge err">만료</span></>}</td>
               <td className="nowrap">{k.stored && <button className="sm" onClick={() => show(k.id)}>보기</button>} {confirm === k.id
                 ? <span className="confirm">폐기할까요? <button className="danger sm" onClick={() => revoke(k.id)}>예</button><button className="sm" onClick={() => setConfirm("")}>아니오</button></span>
                 : <button className="danger sm" onClick={() => setConfirm(k.id)}>폐기</button>}</td>
             </tr>))}
-            {!list.length && <tr><td colSpan={7} className="none">발급된 키가 없습니다</td></tr>}</tbody>
+            {!list.length && <tr><td colSpan={8} className="none">발급된 키가 없습니다</td></tr>}</tbody>
         </table>
       </div>
     </>

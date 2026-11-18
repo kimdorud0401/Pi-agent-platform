@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "./api.ts";
+import { Icon } from "./icons.tsx";
 
 export function Login({ onDone }: { onDone: () => void }) {
   const [key, setKey] = useState("");
@@ -12,11 +13,14 @@ export function Login({ onDone }: { onDone: () => void }) {
     catch (x) { setErr((x as Error).message); }
   };
   return (
-    <form onSubmit={submit}>
-      <h1>로그인</h1>
-      <label>인증키 <input type="password" value={key} onChange={(e) => setKey(e.target.value)} autoFocus /></label>{" "}
-      <button type="submit" disabled={!key}>로그인</button>
-      {err && <p role="alert">{err}</p>}
-    </form>
+    <main className="login">
+      <form className="card" onSubmit={submit}>
+        <span className="brand"><Icon name="logo" />Agent Chat</span>
+        <h1>로그인</h1>
+        <label className="field">인증키 <input type="password" autoComplete="current-password" value={key} onChange={(e) => setKey(e.target.value)} autoFocus /></label>
+        {err && <p role="alert" className="alert">{err}</p>}
+        <button type="submit" className="primary" disabled={!key}>로그인</button>
+      </form>
+    </main>
   );
 }

@@ -25,17 +25,17 @@ function Editor({ name, onSaved }: { name: string; onSaved: () => void }) {
     if (typeof v !== "object" || v === null || Array.isArray(v)) { setMsg(""); setErr("JSON 오류: 객체여야 합니다"); return; }
     return save({ profileJson: v });
   };
-  if (json === null) return err ? <p role="alert" className="err">{err}</p> : <p className="muted">불러오는 중…</p>;
+  if (json === null) return <div className="card">{err ? <p role="alert" className="alert">{err}</p> : <p className="muted">불러오는 중…</p>}</div>;
   return (
-    <div>
-      <h4>{name}</h4>
-      {warn && <p className="err">{warn}</p>}
-      {err && <p role="alert" className="err">{err}</p>}
-      {msg && <p role="status">{msg}</p>}
-      <label>profile.json<textarea className="edit" rows={14} value={json} onChange={(e) => setJson(e.target.value)} /></label>
-      <button onClick={saveJson}>profile.json 저장</button>
-      <label>SYSTEM.md<textarea className="edit" rows={10} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
-      <button onClick={() => save({ systemPrompt: sys })}>SYSTEM.md 저장</button>
+    <div className="card editor">
+      <h3>{name}</h3>
+      {warn && <p className="alert">{warn}</p>}
+      {err && <p role="alert" className="alert">{err}</p>}
+      {msg && <p role="status" className="status">{msg}</p>}
+      <label className="field">profile.json<textarea rows={14} spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} /></label>
+      <div className="actions"><button className="primary" onClick={saveJson}>profile.json 저장</button></div>
+      <label className="field">SYSTEM.md<textarea rows={10} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
+      <div className="actions"><button className="primary" onClick={() => save({ systemPrompt: sys })}>SYSTEM.md 저장</button></div>
     </div>
   );
 }
@@ -52,22 +52,28 @@ export function Profiles() {
     try { await api("/v1/admin/profiles", { method: "POST", body: nf }); setSel(nf.name); setNf({ name: "", from: "" }); reload(); } catch (x) { setErr(errText(x)); }
   };
   return (
-    <div>
-      <h3>프로파일</h3>
-      {err && <p role="alert" className="err">{err}</p>}
-      <ul>{list.map((p) => (
-        <li key={p.name} className={sel === p.name ? "sel" : ""}>
-          <button className="link" onClick={() => setSel(p.name)}>{p.name}</button>
-          {!p.valid && <span className="err"> 오류: {p.error}</span>}
-        </li>))}</ul>
-      <form className="row" onSubmit={create}>
-        <input required placeholder="새 이름" value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} />
+    <>
+      <h2>프로파일</h2>
+      {err && <p role="alert" className="alert">{err}</p>}
+      <form className="card form-row" aria-label="프로파일 복사로 만들기" onSubmit={create}>
+        <input required aria-label="새 이름" placeholder="새 이름" value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} />
         <select required aria-label="복사할 원본" value={nf.from} onChange={(e) => setNf({ ...nf, from: e.target.value })}>
           <option value="">원본 선택</option>{list.map((p) => <option key={p.name}>{p.name}</option>)}
         </select>
-        <button>복사로 만들기</button>
+        <button className="primary">복사로 만들기</button>
       </form>
-      {sel && <Editor key={sel} name={sel} onSaved={reload} />}
-    </div>
+      <div className="split">
+        <ul className="list card" aria-label="프로파일 목록">{list.map((p) => (
+          <li key={p.name} className={sel === p.name ? "sel" : ""}>
+            <button className="pick" aria-current={sel === p.name ? "true" : undefined} onClick={() => setSel(p.name)}>
+              <span className="name">{p.name}</span>
+              {!p.valid && <span className="badge err" title={p.error}>오류</span>}
+            </button>
+          </li>))}
+          {!list.length && <li className="none">없음</li>}
+        </ul>
+        {sel ? <Editor key={sel} name={sel} onSaved={reload} /> : <p className="card muted">편집할 프로파일을 고르세요.</p>}
+      </div>
+    </>
   );
 }

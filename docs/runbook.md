@@ -1,6 +1,6 @@
-# 운영 안내서 (1단계: 관문 + 에이전트 서버)
+# 운영 안내서 (관문 + 에이전트 서버, 이후 단계와 관리 화면 기능 포함)
 
-대상: 서버를 설치하고 운영하는 사람. 구조 설명은 `docs/superpowers/specs/2026-11-17-agent-server-design.md`를 본다.
+대상: 서버를 설치하고 운영하는 사람. 구조 설명은 `docs/superpowers/specs/2026-11-17-agent-server-design.md`를, 관리 화면과 Pi 1.5 기능(모델 서버·MCP·스킬·사용량 등)의 설계는 `docs/superpowers/specs/2026-11-18-admin-pi15-design.md`를 본다. 단계별 절차를 한 문서로 따라 하려면 `docs/ops-manual.html`이다.
 구성: 관문(`src/gateway/main.ts`, 공개 `/v1` API) → 에이전트 서버(`src/agent-server/main.ts`, 내부 API) → 세션마다 Pi 프로세스 하나. 모든 상태는 공유 NFS 폴더에 있다.
 
 ## 1. NFS 폴더 만들기
@@ -48,8 +48,9 @@ NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신
 | `sessions/` | 에이전트 서버 | 관문, 에이전트 서버 |
 | `servers/` | 에이전트 서버 | 관문 |
 | `lots/` | 구조화 서비스(`summary.md`, `index.jsonl`, `state.json`, `lease.json.<n>`) | 에이전트 서버 |
-| `auth/` (`keys.json`, `users.json`) | 관문 | 관문만 |
+| `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`) | 관문 | 관문만 |
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
+| `skill-library/` (`<스킬>/SKILL.md` 외) | 관문 | 관문만(스킬은 프로파일로 복사되므로 `agent` 계정은 접근 불필요) |
 | `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도) | 관문(사용량 탭). 세션의 읽기 도구는 경로 차단에 막힌다(어느 `allowedRoots`에도, 컨테이너 연결 폴더에도 없음) |
 
 - **`profiles/<이름>/agent/models.json`에는 모델 서버 접속 키(자격 증명)가 들어 있다.** 모든 사용자에게 읽기를 열지 않는다(`a+rX` 금지). 위 ACL 명령으로 `gw`와 `agent` 계정에만 준다(ACL을 쓸 수 없으면 위 폴백 그룹).
@@ -105,7 +106,10 @@ profiles/lot-status/
   profile.json
   agent/
     models.json
-    SYSTEM.md
+    SYSTEM.md          (또는 APPEND_SYSTEM.md: 덧붙이기. Pi 1.5 이상)
+    settings.json      (선택, Pi 설정. 화면 "Pi 설정"이 여섯 값만 쓴다)
+    mcp.json           (선택, MCP 화면이 쓴다)
+    prompts/<이름>.md  (선택, 프롬프트 템플릿)
     skills/            (선택)
 ```
 
@@ -197,7 +201,7 @@ profiles/lot-status/
 | `INTERNAL_TOKEN` | 예 | | 관문과 에이전트 서버가 공유하는 비밀값 |
 | `PORT` | 아니오 | 8080 | |
 | `PUBLIC_URL` | `COOKIE_SECRET`을 쓰면 예 | | 사용자가 브라우저로 여는 주소. 브라우저 주소창의 origin(스킴·호스트·포트)과 **정확히 같아야** 한다(다르면 모든 POST가 403 `cross-site request`). 운영에서는 `https://`(TLS는 앞단 프록시에서 끝내도 된다). `http://`이면 `COOKIE_SECURE=false`가 없을 때 기동 실패 |
-| `COOKIE_SECRET` | 아니오 | | 로그인 쿠키 서명 비밀값. 32바이트 이상. 없으면 쿠키 로그인과 `/auth`가 꺼진다. 관문이 여러 대면 모두 같은 값 |
+| `COOKIE_SECRET` | 아니오 | | 로그인 쿠키 서명 비밀값이자 인증키 원문 암호화 키. 32바이트 이상. 없으면 쿠키 로그인과 `/auth`가 꺼지고 새 키는 해시만 남는다. 바꾸면 기존 키 원문은 화면에서 볼 수 없다(키는 계속 동작). 관문이 여러 대면 모두 같은 값 |
 | `ADMIN_SUBJECTS` | 아니오 | | 관리자로 둘 사번 목록(쉼표로 구분) |
 | `SESSION_HOURS` | 아니오 | 8 | 로그인 유지 시간(시간). 0 이하면 기동 실패 |
 | `COOKIE_SECURE` | 아니오 | true | `false`는 로컬 개발(http)에서만 쓴다. 브라우저는 localhost가 아닌 http 페이지에서 `Secure` 쿠키를 저장하지 않으므로 http `PUBLIC_URL`과 함께 쓰면 기동을 거부한다 |
@@ -329,13 +333,13 @@ npm run build:web      # web/ 의존성 설치 후 web/dist 생성
 ```sh
 NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=https://agent.example COOKIE_SECRET=<32바이트 이상> ADMIN_SUBJECTS=<사번> node src/gateway/main.ts
 ```
-- `COOKIE_SECRET`을 바꾸면 모든 사용자의 로그인이 풀린다. 관문이 여러 대면 모두 같은 값을 쓴다.
+- `COOKIE_SECRET`을 바꾸면 모든 사용자의 로그인이 풀리고, 이미 저장된 인증키의 원문은 화면 **인증키 → 보기**로 볼 수 없게 된다(키는 계속 동작). 관문이 여러 대면 모두 같은 값을 쓴다.
 - 사용자 정보는 `auth/users.json`에 저장된다. `keys.json`과 같은 폴더이므로 권한도 같다(`gw` 계정만, 700).
 
 **최초 관리자 지정과 첫 로그인**
 1. `ADMIN_SUBJECTS=<사번>`으로 관문을 기동한다.
 2. 그 사번으로 키를 발급한다(5장과 같은 명령): `NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject <사번> --profiles <프로파일,...> --admin`
-3. 화면의 로그인에서 이 키를 입력한다. 관리자로 들어가진다(`ADMIN_SUBJECTS`에 있으므로).
+3. 화면의 로그인에서 "인증키로 로그인"을 눌러 이 키를 입력한다. 관리자로 들어가진다(`ADMIN_SUBJECTS`에 있으므로). 키 없이 시작하려면 아래 아이디·비밀번호 로그인의 기본 관리자 계정으로 들어간다.
 
 **아이디·비밀번호 로그인**
 - 로그인이 켜진 관문은 기동할 때 비밀번호를 가진 계정이 하나도 없으면 기본 관리자 계정 **`admin` / `pass00`**을 만든다(로그에 `created default admin account` 한 줄). 화면 로그인 첫 화면이 아이디·비밀번호이고, "인증키로 로그인"을 누르면 키 입력으로 바뀐다.

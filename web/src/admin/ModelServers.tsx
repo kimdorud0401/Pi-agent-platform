@@ -29,7 +29,8 @@ function Editor({ stored, onSaved, onDeleted }: { stored: StoredServer | null; o
     e.preventDefault(); setMsg(""); setErr("");
     let body: Record<string, unknown>;
     try { body = toServerBody(f, stored); } catch (x) { setErr((x as Error).message); return; }
-    if (stored && !Object.keys(body).length) { setMsg("바뀐 것이 없습니다"); return; }
+    // Nothing changed: still PUT (a no-op field) so saving again re-runs the profile rewrites after a partial failure.
+    if (stored && !Object.keys(body).length) body = { api: f.api };
     try {
       if (!stored) { await api(url, { method: "POST", body: { name: f.name.trim(), ...body } }); onSaved(f.name.trim(), { msg: "등록했습니다" }); return; }
       const r = await api<SaveResult>(url, { method: "PUT", body });

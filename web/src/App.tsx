@@ -24,6 +24,7 @@ const fromHash = (admin: boolean): View => { const v = location.hash.slice(1); r
 
 export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [profiles, setProfiles] = useState<string[] | null>(null);
+  const [models, setModels] = useState<Record<string, string[]>>({}); // per profile, default first
   const [profile, setProfile] = useState("");
   const [session, setSession] = useState<SessionMeta | null>(null);
   const [err, setErr] = useState("");
@@ -41,7 +42,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [navOpen, setNavOpen] = useState(false); // phone width only; the drawer stays open while no session is chosen
   useEffect(() => {
     if (!me.chat || view !== "chat") return; // every chat route answers 403; re-read on return so a profile made on the admin screen shows up
-    api<{ name: string }[]>("/v1/profiles").then((l) => { const n = l.map((p) => p.name); setErr(""); setProfiles(n); setProfile((c) => (n.includes(c) ? c : n[0] || "")); }, (e) => { setErr(errText(e)); setProfiles([]); });
+    api<{ name: string; model: string; models?: string[] }[]>("/v1/profiles").then((l) => { const n = l.map((p) => p.name); setErr(""); setProfiles(n); setModels(Object.fromEntries(l.map((p) => [p.name, p.models ?? [p.model]]))); setProfile((c) => (n.includes(c) ? c : n[0] || "")); }, (e) => { setErr(errText(e)); setProfiles([]); });
   }, [me.chat, view]);
   const logout = async () => { await api("/auth/logout", { method: "POST" }).catch(() => {}); onLogout(); };
   const pick = (s: SessionMeta | null) => { setSession(s); if (s) setNavOpen(false); };
@@ -78,7 +79,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
             <Sessions profile={profile} canWriteBase={me.canWriteBaseSession} admin={me.admin} subject={me.subject} selected={session} onSelect={pick} />
           </aside>
           {open && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
-          <main className="main">{session ? <Chat key={session.id} session={session} canSend={session.kind !== "base" || me.canWriteBaseSession} /> : <p className="empty">세션을 선택하세요.</p>}</main>
+          <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} canSend={session.kind !== "base" || me.canWriteBaseSession} /> : <p className="empty">세션을 선택하세요.</p>}</main>
         </div>
       )}
     </div>

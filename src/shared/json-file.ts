@@ -17,7 +17,13 @@ export async function writeJson(file: string, value: unknown): Promise<void> {
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmp, JSON.stringify(value, null, 2));
-    await rename(tmp, file);
+    // Windows refuses to replace a file that a reader has open at that instant (EPERM/EACCES/EBUSY); readers close within ms.
+    for (let i = 0; ; i++) {
+      try { await rename(tmp, file); break; } catch (e: any) {
+        if (process.platform !== "win32" || i >= 10 || !["EPERM", "EACCES", "EBUSY"].includes(e?.code)) throw e;
+        await new Promise((r) => setTimeout(r, 10 * (i + 1)));
+      }
+    }
   } catch (e) {
     await unlink(tmp).catch(() => {});
     throw e;

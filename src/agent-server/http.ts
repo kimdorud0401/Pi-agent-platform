@@ -5,7 +5,7 @@ import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "copy" | "remove">;
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "copy" | "remove" | "setModel">;
 export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
@@ -13,6 +13,7 @@ const createBody = {
   type: "object", additionalProperties: false, required: ["kind"],
   properties: { id: str, kind: { enum: ["base", "copy", "plain"] }, lot: str, name: str },
 } as const;
+const modelBody = { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 1, maxLength: 264 } } } as const;
 const copyBody = { type: "object", additionalProperties: false, properties: { name: str } } as const;
 const messageBody = {
   type: "object", additionalProperties: false, required: ["message"],
@@ -82,6 +83,10 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     names(req.params);
     const owner = caller(req.headers);
     return manager.copy(req.params.profile, req.params.id, owner, (req.body as { name?: string } | undefined)?.name);
+  });
+  app.put<{ Params: P; Body: { model: string } }>("/internal/sessions/:profile/:id/model", { schema: { body: modelBody } }, async (req) => {
+    names(req.params);
+    return manager.setModel(req.params.profile, req.params.id, req.body.model);
   });
   app.delete<{ Params: P }>("/internal/sessions/:profile/:id", async (req, reply) => {
     names(req.params);

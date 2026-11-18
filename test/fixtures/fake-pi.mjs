@@ -1,7 +1,7 @@
 // Fake `pi --mode rpc`: just enough of the protocol for adapter tests.
 // Magic prompts: __crash__ exits 1, __hang__ never settles (abort settles it unless the id has "ignoreabort"),
 // __reject__ makes prompt fail, __handled__ returns disposition handled, __late__ emits a stray late response,
-// __modelerror__ ends with stopReason "error" and no text.
+// __modelerror__ ends with stopReason "error" and no text, __model__ answers "model: <provider>/<id>" (the current model).
 // Behavior flags ride in --session-id (the adapter passes no other env): "failstate" makes get_state fail,
 // "ignoreabort" makes abort a no-op.
 import fs from "node:fs";
@@ -19,6 +19,8 @@ let file;
 let hanging = false;
 let lastText;
 let slowText = false;
+// set_model state; get_state reports it and the magic prompt __model__ answers with it.
+const model = (() => { const m = arg("--model") ?? ""; const i = m.indexOf("/"); return { provider: m.slice(0, i), id: m.slice(i + 1) }; })();
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const readLines = (f) => fs.readFileSync(f, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
@@ -64,7 +66,11 @@ function handle(c) {
   switch (c.type) {
     case "get_state":
       if (failState) return out({ id: c.id, type: "response", command: "get_state", success: false, error: "bad model" });
-      return ok("get_state", { sessionId, sessionFile: file, messageCount: messages.length });
+      return ok("get_state", { sessionId, sessionFile: file, messageCount: messages.length, model: { ...model } });
+    case "set_model":
+      if (c.modelId === "__bad__") return out({ id: c.id, type: "response", command: "set_model", success: false, error: `Model not found: ${c.provider}/${c.modelId}` });
+      model.provider = c.provider; model.id = c.modelId;
+      return ok("set_model", { id: c.modelId, provider: c.provider });
     case "get_messages":
       return ok("get_messages", { messages });
     case "get_last_assistant_text":
@@ -94,7 +100,7 @@ function handle(c) {
         out({ type: "message_end", message: { role: "assistant", stopReason: "error" } });
         return settle();
       }
-      const text = m.startsWith("응답이 정해진 형식에") ? '{"ok":true}' : `echo: ${m}`; // format-retry prompt gets a valid JSON answer
+      const text = m.startsWith("응답이 정해진 형식에") ? '{"ok":true}' : m === "__model__" ? `model: ${model.provider}/${model.id}` : `echo: ${m}`; // format-retry prompt gets a valid JSON answer
       for (const delta of ["echo: ", m]) out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta } });
       if (m === "__tool__") {
         out({ type: "tool_execution_start", toolCallId: "t1", toolName: "read", args: {} });

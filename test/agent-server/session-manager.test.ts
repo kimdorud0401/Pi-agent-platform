@@ -656,3 +656,105 @@ test("LOG_ROOT는 절대 경로이고 NFS agent 폴더·LOCAL_RUN_DIR와 겹치�
   const m = st.mk("s1", { logRoot: path.dirname(st.nfsRoot) }); // contains NFS_ROOT/agent
   await assert.rejects(m.start(), /LOG_ROOT/);
 });
+
+const twoModels = (prof: string, ids = ["fake", "m2"]) =>
+  writeFileSync(path.join(prof, "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: "x", apiKey: "k", models: ids.map((id) => ({ id })) } } }));
+
+test("setModel: meta에 기록되고 다음 시작의 --model이 됨", async () => {
+  const { mk, prof, pids } = setup();
+  twoModels(prof);
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  const meta = await m.setModel("p1", s.id, "internal/m2");
+  assert.equal(meta.model, "internal/m2");
+  assert.equal(pids.length, 0); // no process for a switch alone
+  assert.equal((await m.get("p1", s.id)).model, "internal/m2");
+  assert.equal((await m.send("p1", s.id, "__model__")).text, "model: internal/m2"); // started with --model internal/m2
+  // live switch, then a respawn keeps it
+  await m.setModel("p1", s.id, "internal/fake");
+  assert.equal((await m.send("p1", s.id, "__model__")).text, "model: internal/fake");
+  await m.setModel("p1", s.id, "internal/m2");
+  process.kill(pids[0]);
+  await until(() => !alive(pids[0]));
+  await until(() => m.activeCount === 0);
+  assert.equal((await m.send("p1", s.id, "__model__")).text, "model: internal/m2");
+  assert.equal(pids.length, 2);
+  await assert.rejects(m.setModel("p1", s.id, "nomodel"), (e: any) => e.statusCode === 400);
+  await assert.rejects(m.setModel("p1", "nope", "internal/m2"), NotFoundError);
+});
+
+test("프로파일 models.json에서 빠진 모델은 기본 모델로 시작", async () => {
+  const { mk, prof } = setup();
+  twoModels(prof);
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.setModel("p1", s.id, "internal/m2");
+  twoModels(prof, ["fake"]);
+  assert.equal((await m.send("p1", s.id, "__model__")).text, "model: internal/fake");
+  assert.equal((await m.get("p1", s.id)).model, "internal/m2"); // meta is left alone
+});
+
+test("복사본은 원본의 model을 물려받음", async () => {
+  const { mk, prof } = setup();
+  twoModels(prof);
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "hi");
+  await m.setModel("p1", s.id, "internal/m2");
+  const c = await m.copy("p1", s.id, "u2");
+  assert.equal(c.model, "internal/m2");
+  assert.equal((await m.send("p1", c.id, "__model__")).text, "model: internal/m2");
+});
+
+test("set_model 실패 시 meta 불변", async () => {
+  const { mk, prof } = setup();
+  twoModels(prof);
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "hi"); // a running process gets the RPC
+  await assert.rejects(m.setModel("p1", s.id, "internal/__bad__"), (e: any) => e.statusCode === 502);
+  assert.equal((await m.get("p1", s.id)).model, undefined);
+});
+
+test("턴이 끝나는 순간의 setModel도 meta에 남음(lastUsedAt 쓰기와 겹쳐도 유실 없음)", async () => {
+  const { mk, prof } = setup();
+  twoModels(prof);
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await sleep(5);
+  for (let i = 0; i < 5; i++) {
+    const want = i % 2 ? "internal/fake" : "internal/m2";
+    await Promise.all([m.send("p1", s.id, `x${i}`), m.setModel("p1", s.id, want)]);
+    const cur = await m.get("p1", s.id);
+    assert.equal(cur.model, want);
+    assert.ok(cur.lastUsedAt > s.lastUsedAt);
+  }
+});
+
+test("실제 Pi: set_model 뒤 프로세스를 멈췄다 다시 띄워도 고른 모델로 요청이 감", { skip: !process.env.PI_CLI, timeout: 60_000 }, async () => {
+  const { startFakeModel } = await import("../fixtures/fake-model.mjs");
+  const fm = await startFakeModel();
+  try {
+    const { mk, prof } = setup();
+    writeFileSync(path.join(prof, "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: fm.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }, { id: "fake2" }] } } }));
+    const m1 = mk("s1", { cliPathFor: () => process.env.PI_CLI! });
+    await m1.start();
+    const s = await m1.create(plain());
+    await m1.send("p1", s.id, "hello");
+    assert.equal(fm.lastBody().model, "fake");
+    await m1.setModel("p1", s.id, "internal/fake2");
+    await m1.send("p1", s.id, "again");
+    assert.equal(fm.lastBody().model, "fake2");
+    await m1.stop(); // the process goes away
+    const m2 = mk("s2", { cliPathFor: () => process.env.PI_CLI! });
+    await m2.start();
+    await m2.send("p1", s.id, "after restart");
+    assert.equal(fm.lastBody().model, "fake2");
+    await m2.stop();
+  } finally { await fm.close(); }
+});

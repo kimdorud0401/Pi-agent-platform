@@ -13,8 +13,15 @@ type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string }
 const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false };
 const toolState = (t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
 
-export function Chat({ session, canSend }: { session: SessionMeta; canSend: boolean }) {
+export function Chat({ session, canSend, models }: { session: SessionMeta; canSend: boolean; models: string[] }) {
   const base = `/v1/sessions/${session.profile}/${session.id}`;
+  // A chosen model no longer in the profile shows the default (the server falls back the same way).
+  const [model, setModel] = useState(() => (session.model && models.includes(session.model) ? session.model : models[0] ?? ""));
+  const switchModel = async (m: string) => {
+    const prev = model;
+    setModel(m); setErr("");
+    try { await api(`${base}/model`, { method: "PUT", body: { model: m } }); } catch (e) { setModel(prev); setErr(errText(e)); }
+  };
   const [lines, setLines] = useState<Line[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -78,6 +85,11 @@ export function Chat({ session, canSend }: { session: SessionMeta; canSend: bool
         {session.kind === "base" && <span className="badge accent">기준</span>}
         {session.kind === "copy" && <span className="badge">복사본</span>}
         {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
+        {canSend && models.length > 1 && (
+          <select className="model" aria-label="모델" title={model} value={model} disabled={busy} onChange={(e) => void switchModel(e.target.value)}>
+            {models.map((m) => <option key={m} value={m} title={m}>{m.slice(m.indexOf("/") + 1)}</option>)}
+          </select>
+        )}
       </header>
       <div className="lines" aria-busy={busy}>
         <div className="thread">

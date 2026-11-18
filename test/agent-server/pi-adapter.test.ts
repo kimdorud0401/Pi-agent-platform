@@ -354,3 +354,20 @@ test("실제 Pi: 세션 파일이 <세션 폴더>/<시각>_<id>.jsonl 로 생김
     assert.match(files[0], /^.+_s1\.jsonl$/);
   } finally { await h.stop(); await m.close(); }
 });
+
+test("piArgs는 spec.model이 있으면 그것을 --model로", () => {
+  const a = piArgs(fakeSpec({ model: "internal/m2" }));
+  assert.equal(a[a.indexOf("--model") + 1], "internal/m2");
+  const b = piArgs(fakeSpec());
+  assert.equal(b[b.indexOf("--model") + 1], "internal/m");
+});
+
+test("setModel은 set_model을 보내고 실패하면 502", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    await h.setModel!("internal", "m2");
+    assert.equal(await h.send("__model__", () => {}), "model: internal/m2");
+    await assert.rejects(h.setModel!("internal", "__bad__"), (e: any) => e.statusCode === 502 && e.message === "model switch failed" && /Model not found/.test(e.internalDetail));
+    assert.equal(await h.send("__model__", () => {}), "model: internal/m2");
+  } finally { await h.stop(); }
+});

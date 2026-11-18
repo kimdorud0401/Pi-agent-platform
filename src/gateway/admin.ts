@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
-import { listProfiles, loadProfile, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
+import { listProfiles, loadProfile, PI15, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import { readAudit } from "./audit.ts";
 import type { GatewayConfig } from "./http.ts";
 import { checkRefs, loadModelServers, registerModelServers, syncProfileModels } from "./model-servers.ts";
@@ -17,7 +17,6 @@ import { DEFAULT_ADMIN } from "./users.ts";
 import type { UserPatch } from "./users.ts";
 
 export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
-const PI15 = "이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다";
 // 422 when the profile's runtime is below 1.5.
 export const gate = (profileJson: any) => { if (!runtimeAtLeast15(profileJson?.runtimeVersion)) throw fail(422, PI15); };
 // For whole-profile.json writes: 422 when a below-1.5 profile carries any 1.5-only value.

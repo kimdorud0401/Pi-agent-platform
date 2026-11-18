@@ -4,6 +4,7 @@ import { chmod, cp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises
 import path from "node:path";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
+import { listModelRefs, splitRef } from "../shared/models.ts";
 import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { loadProfile } from "../shared/profile.ts";
@@ -47,6 +48,7 @@ type Held = {
   key: string; profile: string; id: string; file: string;
   lastOk: number; renewing?: Promise<void>; runner?: SessionRunner;
   ops: number; counted: boolean; reserving: boolean; lost: boolean; noRelease: boolean; dead: boolean; dropP?: Promise<void>;
+  metaQ?: Promise<unknown>; // serializes meta.json read-modify-writes; never rejects
 };
 
 const RUN_DIR_MARKER = ".agent-run-dir";
@@ -307,7 +309,9 @@ export class SessionManager {
     if (!container || cwd !== base) allowedRoots.unshift(cwd); // a container session without a lot already has cwd in the list
     const cliPath = this.cfg.cliPathFor?.(profile) ??
       path.join(this.p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
-    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, guardPath: GUARD_PATH };
+    // A chosen model that was removed from the profile falls back to the default; meta keeps the choice.
+    const model = meta.model && (await listModelRefs(profile.agentDir)).includes(meta.model) ? meta.model : undefined;
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, guardPath: GUARD_PATH, ...(model ? { model } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
       const mounts: Mount[] = [
@@ -378,10 +382,35 @@ export class SessionManager {
       const summaryFile = meta.lot && prof.attachLotSummary ? path.join(this.p.lotOut(meta.lot), "summary.md") : opts.summaryFile;
       const r = await this.runnerOf(h).send(message, { ...opts, summaryFile });
       try {
-        const cur = await readJson<SessionMeta>(this.metaFile(profile, id));
-        if (cur) await writeJson(this.metaFile(profile, id), { ...cur, lastUsedAt: new Date().toISOString() });
+        await this.patchMeta(h, { lastUsedAt: new Date().toISOString() });
       } catch {} // the answer exists; a failed bookkeeping write must not hide it
       return r;
+    });
+  }
+
+  // Read-modify-write of meta.json, chained per session so concurrent patches (lastUsedAt, model) never lose each other. null: no meta.
+  private patchMeta(h: Held, patch: Partial<SessionMeta>): Promise<SessionMeta | null> {
+    const file = this.metaFile(h.profile, h.id);
+    const run = (h.metaQ ?? Promise.resolve()).then(async () => {
+      const cur = await readJson<SessionMeta>(file);
+      if (!cur) return null;
+      const next = { ...cur, ...patch };
+      await writeJson(file, next);
+      return next;
+    });
+    h.metaQ = run.catch(() => {});
+    return run;
+  }
+
+  // The RPC goes first: when it fails, meta is unchanged. The allow-list is the gateway's; a start checks models.json again.
+  setModel(profile: string, id: string, model: string): Promise<SessionMeta> {
+    const ref = splitRef(model);
+    if (!ref) return Promise.reject(Object.assign(new Error("model must be provider/id"), { statusCode: 400 }));
+    return this.use(profile, id, false, async (h) => {
+      await this.runnerOf(h).setModel(ref.provider, ref.id);
+      const meta = await this.patchMeta(h, { model });
+      if (!meta) throw new NotFoundError(`session "${id}" not found`);
+      return meta;
     });
   }
 
@@ -404,7 +433,7 @@ export class SessionManager {
     const now = new Date().toISOString();
     const meta: SessionMeta = {
       id: randomUUID(), profile, kind: "copy", owner, source: id,
-      ...(src.lot ? { lot: src.lot } : {}), ...(name ? { name } : {}), filesDir: "pi", createdAt: now, lastUsedAt: now,
+      ...(src.lot ? { lot: src.lot } : {}), ...(name ? { name } : {}), ...(src.model ? { model: src.model } : {}), filesDir: "pi", createdAt: now, lastUsedAt: now,
     };
     const srcDir = piFilesDir(this.p.sessionDir(profile, id), src);
     const dir = this.p.sessionDir(profile, meta.id);

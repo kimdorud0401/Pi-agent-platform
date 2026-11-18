@@ -283,3 +283,21 @@ test("I5: cli.js가 없으면 502 'agent failed to start', 경로는 로그에�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("PUT …/model: 200과 meta, 본문 오류 400, 없는 세션 404", async () => {
+  const f = fake();
+  f.manager.setModel = async (profile: string, id: string, model: string) => {
+    f.calls.push({ m: "setModel", args: [profile, id, model] });
+    if (id === "gone") throw new NotFoundError(`session "${id}" not found`);
+    return { ...meta, model };
+  };
+  const app = build(f);
+  const put = (url: string, payload: any) => app.inject({ method: "PUT", url, headers: H, payload });
+  const r = await put("/internal/sessions/p1/s1/model", { model: "internal/m2" });
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.json().model, "internal/m2");
+  assert.deepEqual(f.calls.at(-1)!.args, ["p1", "s1", "internal/m2"]);
+  for (const bad of [{}, { model: "" }, { model: "a/b", x: 1 }, { model: "a/" + "x".repeat(300) }]) assert.equal((await put("/internal/sessions/p1/s1/model", bad)).statusCode, 400);
+  assert.equal((await put("/internal/sessions/p1/gone/model", { model: "internal/m2" })).statusCode, 404);
+  assert.equal((await put("/internal/sessions/p1/..%2Fx/model", { model: "internal/m2" })).statusCode, 400);
+});

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "./api.ts";
 import { Icon } from "./icons.tsx";
 
-export type SessionMeta = { id: string; profile: string; kind: "base" | "copy" | "plain"; owner: string; lot?: string; source?: string; name?: string; createdAt: string; lastUsedAt: string };
+export type SessionMeta = { id: string; profile: string; kind: "base" | "copy" | "plain"; owner: string; lot?: string; source?: string; name?: string; model?: string; createdAt: string; lastUsedAt: string };
 
 const label = (s: SessionMeta) => s.name || s.lot || s.id.slice(0, 8);
 

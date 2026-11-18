@@ -5,7 +5,9 @@ import { StringDecoder } from "node:string_decoder";
 import { readJson } from "../shared/json-file.ts";
 import { assertName } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
-import { listProfiles, loadProfile } from "../shared/profile.ts";
+import { listModelRefs } from "../shared/models.ts";
+import { listProfiles, loadProfile, PI15, runtimeAtLeast15 } from "../shared/profile.ts";
+import type { Profile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
 import type { GatewayConfig } from "./http.ts";
 import { liveServers, pickServer } from "./route.ts";
@@ -19,6 +21,7 @@ export const schemas = {
     type: "object", additionalProperties: false, required: ["message"],
     properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, stream: { type: "boolean" }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
   },
+  model: { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 3, maxLength: 264 } } },
   listQuery: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str } },
 } as const;
 
@@ -35,6 +38,7 @@ export type Ops = {
   history(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   abort(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   remove(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
+  setModel(ctx: OpCtx, a: SessionRef & { model: string }): Promise<OpResult>;
   openMessage(ctx: OpCtx, a: MessageArgs): Promise<Up>;
   sendMessage(ctx: OpCtx, a: MessageArgs, onEvent?: (e: { type: string; [k: string]: unknown }) => void): Promise<OpResult>;
 };
@@ -100,6 +104,9 @@ const profileOk = (c: Caller, profile: string) => {
 const canSee = (c: Caller, m: SessionMeta) => m.kind === "base" || m.owner === c.subject || c.admin;
 const canWrite = (c: Caller, m: SessionMeta) => (m.kind === "base" ? c.canWriteBaseSession : m.owner === c.subject || c.admin);
 const canRemove = (c: Caller, m: SessionMeta) => c.admin || (m.kind !== "base" && m.owner === c.subject);
+// What a chat may switch to: the default first, then every models.json model; below Pi 1.5 only the default. Listing and allow-list share this.
+const chatModels = async (pr: Profile) =>
+  runtimeAtLeast15(pr.runtimeVersion) ? [...new Set([pr.model, ...(await listModelRefs(pr.agentDir))])] : [pr.model];
 const sUrl = (profile: string, id?: string, tail = "") => `/internal/sessions/${profile}${id ? `/${id}` : ""}${tail}`;
 // Names are checked before any file path or internal URL is built.
 const checkNames = (ctx: OpCtx, profile: string, id?: string, lot?: string) => {
@@ -173,7 +180,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
     async listProfiles(ctx) {
       const c = ctx.caller;
       const names = (await listProfiles(p)).filter((n) => c.admin || c.profiles.includes(n));
-      const out = await Promise.all(names.map((n) => loadProfile(p, n).then((pr) => ({ name: pr.name, agent: pr.agent, model: pr.model }), () => null)));
+      const out = await Promise.all(names.map((n) => loadProfile(p, n).then(async (pr) => ({ name: pr.name, agent: pr.agent, model: pr.model, models: await chatModels(pr) }), () => null)));
       return { status: 200, body: out.filter((x) => x !== null) };
     },
 
@@ -216,6 +223,14 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
     async remove(ctx, { profile, id }) {
       const c = await loadSession(ctx, profile, id, canRemove);
       return toResult(await dispatch(profile, id, c.subject, "DELETE", sUrl(profile, id)));
+    },
+
+    async setModel(ctx, { profile, id, model }) {
+      const c = await loadSession(ctx, profile, id, canWrite);
+      const pr = await loadProfile(p, profile);
+      if (!runtimeAtLeast15(pr.runtimeVersion)) throw fail(422, PI15);
+      if (!(await chatModels(pr)).includes(model)) throw fail(400, "model not allowed for this profile");
+      return toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/model"), { model }));
     },
 
     openMessage,

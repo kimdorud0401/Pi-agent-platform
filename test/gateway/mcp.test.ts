@@ -57,7 +57,7 @@ test("7개 도구 실행", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const c = await mcpClient(e.port, e.k.alice);
   const lp: any = await c.callTool({ name: "list_profiles", arguments: {} });
-  assert.deepEqual(lp.structuredContent, { profiles: [{ name: "p1", agent: "pi", model: "internal/fake" }] });
+  assert.deepEqual(lp.structuredContent, { profiles: [{ name: "p1", agent: "pi", model: "internal/fake", models: ["internal/fake"] }] });
   assert.equal(text(lp), JSON.stringify(lp.structuredContent));
   const cs: any = await c.callTool({ name: "create_session", arguments: { profile: "p1", name: "mine" } });
   assert.equal(cs.structuredContent.owner, "alice");

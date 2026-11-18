@@ -12,6 +12,8 @@ export class ProfileError extends Error {
   }
 }
 
+export const PI15 = "이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다";
+
 // Leading "major.minor" of runtimeVersion; a string without it (custom folder name) counts as supported. "1" is 1.0.
 export function runtimeAtLeast15(version: unknown): boolean {
   if (typeof version !== "string" || version === "") return false;

@@ -477,3 +477,19 @@ test("M8: stop({ graceMs: 0 })는 핸들에 유예 0을 넘기고, 그냥 stop()
   await b.runner.stop();
   assert.equal(b.agent.handles[0].grace, undefined);
 });
+
+test("setModel은 진행 중인 send 뒤에 실행되고 프로세스가 없으면 아무것도 띄우지 않음", async () => {
+  const { agent, runner } = setup();
+  const log: string[] = [];
+  const patch = (h: FakeHandle) => Object.assign(h, { setModel: async (p: string, m: string) => { log.push(`set ${p}/${m}`); } });
+  await runner.setModel("x", "y");
+  assert.equal(agent.starts, 0);
+  assert.equal(runner.active, false);
+  agent.script = async (m) => { await sleep(30); log.push(`sent ${m}`); return "ok"; };
+  await runner.send("a");
+  patch(agent.handles[0]);
+  await Promise.all([runner.send("b"), runner.setModel("x", "z")]);
+  assert.deepEqual(log, ["sent a", "sent b", "set x/z"]);
+  assert.equal(agent.starts, 1);
+  await runner.stop();
+});

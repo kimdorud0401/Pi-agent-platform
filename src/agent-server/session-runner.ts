@@ -93,6 +93,11 @@ export class SessionRunner {
     return this.enqueue(async () => (await this.ensure()).history());
   }
 
+  // Applies to the running process only; never starts one (the next start passes the model as --model).
+  setModel(provider: string, modelId: string): Promise<void> {
+    return this.enqueue(async () => { await this.handle?.setModel?.(provider, modelId); });
+  }
+
   runBetweenTurns<T>(fn: () => Promise<T>): Promise<T> {
     return this.enqueue(fn);
   }

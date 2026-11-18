@@ -41,7 +41,7 @@ test("권한 없는 프로파일의 세션 생성은 403", async () => {
 test("프로파일 목록은 권한 있는 것만", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const a = await e.call("GET", "/v1/profiles", e.k.alice);
-  assert.deepEqual(a.json, [{ name: "p1", agent: "pi", model: "internal/fake" }]);
+  assert.deepEqual(a.json, [{ name: "p1", agent: "pi", model: "internal/fake", models: ["internal/fake"] }]);
   assert.deepEqual((await e.call("GET", "/v1/profiles", e.k.admin)).json.map((x: any) => x.name), ["p1", "p2"]);
 });
 
@@ -456,4 +456,54 @@ test("/v1/admin/servers: 살아 있는 서버는 ok, 응답 없는 등록 서버
   assert.deepEqual(by(e.agents[0].addr), { addr: e.agents[0].addr, active: 0, max: 5, ok: true });
   assert.deepEqual(by(dead), { addr: dead, active: 0, max: null, ok: false });
   assert.equal((await e.call("GET", "/v1/admin/servers", e.k.alice)).status, 403);
+});
+
+// p1 becomes a Pi 1.5 profile with two models (m2 listed first in models.json); p2 stays at runtime "1".
+function twoModelP1(e: Awaited<ReturnType<typeof mkEnv>>) {
+  writeFileSync(path.join(e.p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
+  writeFileSync(path.join(e.p.profileDir("p1"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: "x", apiKey: "SECRET-KEY-1", headers: { "X-Org": "SECRET-HDR" }, models: [{ id: "m2" }, { id: "fake" }] } } }));
+}
+
+test("모델 바꾸기: 허용 목록의 모델은 200이고 세션 meta에 남음, 목록 밖(내장 제공자 이름 포함)은 400, 남의 세션 403, 기준 세션은 canWriteBaseSession 필요", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  twoModelP1(e);
+  const s = (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id;
+  const put = (key: string, id: string, model: unknown) => e.call("PUT", `/v1/sessions/p1/${id}/model`, key, { model });
+  const r = await put(e.k.alice, s, "internal/m2");
+  assert.equal(r.status, 200);
+  assert.equal(r.json.model, "internal/m2");
+  assert.equal((await e.call("GET", "/v1/sessions?profile=p1", e.k.alice)).json.find((x: any) => x.id === s).model, "internal/m2");
+  for (const bad of ["openai/gpt-4o", "anthropic/claude", "internal/nope", "internal"]) assert.equal((await put(e.k.alice, s, bad)).status, 400, bad);
+  assert.equal((await e.call("PUT", `/v1/sessions/p1/${s}/model`, e.k.alice, {})).status, 400);
+  assert.equal((await put(e.k.bob, s, "internal/fake")).status, 403);
+  assert.equal((await put(e.k.alice, "nope", "internal/fake")).status, 404);
+  const b = (await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true, lot: "L1" })).json.id;
+  assert.equal((await put(e.k.alice, b, "internal/m2")).status, 403);
+  assert.equal((await put(e.k.writer, b, "internal/m2")).status, 200);
+  assert.equal((await e.call("GET", `/v1/sessions?profile=p1`, e.k.alice)).json.find((x: any) => x.id === s).model, "internal/m2"); // the refused calls changed nothing
+});
+
+test("/v1/profiles에 models 목록(기본 모델이 첫째), 키·주소는 없음; 1.5 미만 프로파일은 기본 모델 하나뿐이고 모델 바꾸기는 422", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  twoModelP1(e);
+  writeFileSync(path.join(e.p.profileDir("p2"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: "x", apiKey: "k", models: [{ id: "fake" }, { id: "m2" }] } } }));
+  const a = await e.call("GET", "/v1/profiles", e.k.alice);
+  assert.deepEqual(a.json, [{ name: "p1", agent: "pi", model: "internal/fake", models: ["internal/fake", "internal/m2"] }]);
+  assert.ok(!/SECRET|baseUrl|X-Org/.test(a.text));
+  const all = (await e.call("GET", "/v1/profiles", e.k.admin)).json;
+  assert.deepEqual(all.find((x: any) => x.name === "p2").models, ["internal/fake"]);
+  const s = await mkSession(e, "p2");
+  const r = await e.call("PUT", `/v1/sessions/p2/${s}/model`, e.k.admin, { model: "internal/m2" });
+  assert.equal(r.status, 422);
+  assert.match(r.json.error, /Pi 1\.5/);
+});
+
+test("모델을 바꾼 뒤 메시지를 보내면 fake-pi가 그 모델로 시작", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  twoModelP1(e);
+  const s = (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id;
+  assert.equal((await e.call("PUT", `/v1/sessions/p1/${s}/model`, e.k.alice, { model: "internal/m2" })).status, 200);
+  const m = await e.call("POST", `/v1/sessions/p1/${s}/messages`, e.k.alice, { message: "__model__" });
+  assert.equal(m.status, 200);
+  assert.equal(m.json.text, "model: internal/m2");
 });

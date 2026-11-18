@@ -27,7 +27,7 @@ export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   // Pi's --no-extensions also drops the built-in MCP/codemode/tool-search extensions: load them explicitly (the path guard always loads).
   const builtin = !v15 || pr.piExtensions || !pr.piMcp ? [] : ["builtin:mcp", ...(pr.mcpTools.includes("codemode") ? ["builtin:codemode"] : []), ...(pr.mcpTools.includes("tool_search") ? ["builtin:tool-search"] : [])];
   return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
-    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : [])].join(","), "--model", pr.model, "--no-approve",
+    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
     ...(!v15 || pr.piContextFiles ? [] : ["--no-context-files"]), ...(!v15 || pr.piExtensions ? [] : ["--no-extensions"]),
     ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...extra];
 }
@@ -176,6 +176,11 @@ class PiHandle implements AgentHandle {
     if (!r.success) throw new Error(r.error ?? "get_messages failed");
     // Real Pi 1.5.2 prepends a role:"system" entry to get_messages; it is not conversation history.
     return ((r.data?.messages ?? []) as any[]).filter((m) => m?.role !== "system");
+  }
+
+  async setModel(provider: string, modelId: string): Promise<void> {
+    const r = await this.proc.request({ type: "set_model", provider, modelId });
+    if (!r.success) throw Object.assign(new Error("model switch failed"), { statusCode: 502, internalDetail: String(r.error ?? "unknown error") });
   }
 
   stop(graceMs?: number) { return this.proc.stop(graceMs); }

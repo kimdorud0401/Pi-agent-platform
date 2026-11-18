@@ -12,7 +12,7 @@
 
 ```sh
 # 첫 줄의 중괄호 확장은 bash 문법이다(sh/dash에서는 폴더 이름이 그대로 만들어진다)
-mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,lots}
+mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,lots,skill-library}
 chown -R ops:agentsvc <NFS>/agent/runtime                         # agentsvc: gw와 agent 계정만 든 그룹
 chmod -R u+rwX,g+rX,o-rwx  <NFS>/agent/runtime                    # runtime: gw·agent는 읽기만, 그 밖의 계정은 접근 불가
 chown -R ops <NFS>/agent/profiles
@@ -23,6 +23,7 @@ chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers
 chown ops:ops <NFS>/agent/lots && chmod 1755 <NFS>/agent/lots      # agent 소유로 두지 않는다. ACL은 14장 "계정과 권한"
 chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 chown gw:gw        <NFS>/agent/audit && chmod 700 <NFS>/agent/audit   # 감사 로그: 관문만 읽고 쓴다
+chown gw:gw        <NFS>/agent/skill-library && chmod 700 <NFS>/agent/skill-library   # 스킬 보관함: 관문만 읽고 쓴다(에이전트 계정은 접근 불필요: 스킬은 프로파일로 복사된다)
 ```
 권한은 ACL이 정한다. 관문의 umask는 바꾸지 않는다. 마스크 `m::rwX`를 넓게 두는 이유: 기본 마스크가 좁으면 새로 만든 파일에서 gw의 쓰기나 agent의 읽기가 마스크에 막혀 사라지기 때문이다.
 확인(`<프로파일>`은 실제 이름): `getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json` 결과(유효 권한)에 `user:gw:rw-`, `user:agent:r--`가 보여야 한다.
@@ -171,6 +172,12 @@ profiles/lot-status/
 **프롬프트 템플릿 (`agent/prompts/<이름>.md`, Pi 1.5 이상)**: 채팅에서 `/이름 인자`로 부른다. 인자 문법(`$1`, `${1:-x}`, `$@`)은 Pi 것이라 그대로 저장한다. 실제 Pi 1.5.2 확인: RPC `prompt`로 `/hi Bob`을 보내면 `disposition: "started"`로 평범한 턴이 시작되고 모델은 "Say hi to Bob."을 받는다(`--no-extensions`일 때도 동작). 없는 `/nope`는 글자 그대로 모델에 간다.
 - PUT 본문에 `"create": true`를 보내면 같은 이름이 이미 있을 때 409(새 템플릿 화면이 쓴다. 덮어쓰기는 `create` 없이). 이름 `^[a-z0-9][a-z0-9-]{0,63}$`, Pi 명령 이름(`/model`, `/new` 등)과 `skill`·`mcp`는 400. 내용 1~100,000바이트, 프로파일당 100개(101번째 409). `prompts` 폴더나 파일이 심볼릭 링크면 422.
 - API(쓰기는 관리자·Pi 1.5 이상): `GET /v1/admin/profiles/<이름>/prompts`(`[{name,description,bytes}]`, description은 머리말 `description` 또는 첫 줄), `GET|PUT|DELETE …/prompts/<템플릿>`(PUT 본문 `{"content"}`). 감사 로그의 대상은 프로파일 이름, `id`가 템플릿 이름.
+
+**스킬 보관함 (`<NFS>/agent/skill-library/<이름>/`, Pi 1.5 이상)**: 관리자가 웹 "스킬" 탭에서 폴더를 올리면(`SKILL.md` + 보조 파일) 보관함에 저장되고, 프로파일 화면의 "스킬"에서 골라 `agent/skills/<이름>/`으로 **복사**한다(보관함 스킬을 다시 올리면 쓰는 프로파일의 사본도 다시 복사). 손으로 둔 `agent/skills/` 폴더는 그대로 두며 "프로파일 전용"으로 보인다. 같은 이름의 손으로 둔 폴더가 있으면 409.
+- 업로드 한도: 파일 50개, 합계 2MiB, 한 파일 1MiB, 경로 6단계 이하·`A-Za-z0-9._-`, 대소문자만 다른 중복 불가, 루트에 `SKILL.md` 하나. `SKILL.md` 머리말은 한 줄 `name`(폴더 이름과 같아야 함, 소문자·숫자·하이픈 64자 이하)과 `description`(1024자 이하). `.`로 시작하는 보관함 폴더는 작업용이라 목록에 나오지 않는다.
+- 실험 P6-E6(실제 Pi 1.5.2): 보관함에서 복사한 스킬이 `get_commands`에 `skill:<이름>`으로 나오고 `/skill:<이름>`이 `<skill>` 블록으로 펼쳐지며 프롬프트의 스킬 목록에도 들어간다. **`description`이 없는 스킬은 Pi가 아예 읽지 않는다**(명령도 목록도 없음). 폴더와 다른 `name`은 Pi가 머리말 `name`을 명령 이름으로 쓰고, 대문자·여러 줄·1024자 초과 description은 Pi가 받아들이므로, 이 화면의 거부는 보관함 폴더 = 명령 이름을 지키기 위한 더 엄격한 규칙이다.
+- 스킬에 든 스크립트는 셸 도구가 있는 프로파일에서만 실행된다. 업로드 내용의 악성 코드·비밀 값 검사는 하지 않는다(관리자 전용). 실행 중인 세션에는 다음 시작 때 반영된다.
+- API(관리자): `GET /v1/admin/skills`, `GET|PUT|DELETE /v1/admin/skills/<이름>`(PUT 본문 `{files:[{path,content(base64)}]}`, 본문 4MiB 한도), `PUT /v1/admin/profiles/<이름>/skills {skills:[…]}`. 쓰이는 스킬 삭제는 409.
 
 `agent/SYSTEM.md`: 시스템 프롬프트(자유 문장). `agent/skills/`: Pi 스킬 폴더(선택). 프로파일 수정은 새로 뜨는 프로세스부터 적용된다.
 

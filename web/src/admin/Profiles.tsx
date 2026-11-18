@@ -4,6 +4,7 @@ import { atLeast15, PI15, REPLACE_DROPS_SKILLS } from "./gate.ts";
 import { keyProblem, refsOf } from "./model-form.ts";
 import type { StoredServer } from "./model-form.ts";
 import { ProfilePrompts } from "./ProfilePrompts.tsx";
+import { ProfileSkills } from "./ProfileSkills.tsx";
 import { ProfileSettings } from "./ProfileSettings.tsx";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
 
@@ -105,7 +106,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [mode, setMode] = useState<Mode>("replace");
   const [appendText, setAppendText] = useState("");
   const [minfo, setMinfo] = useState<Detail["models"]>([]);
-  const [dSet, setDSet] = useState(false), [dPrm, setDPrm] = useState(false);
+  const [dSet, setDSet] = useState(false), [dPrm, setDPrm] = useState(false), [dSkl, setDSkl] = useState(false);
   const [orig, setOrig] = useState({ json: "", sys: "", mode: "replace", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)), pick: JSON.stringify({ sel: {}, def: "" }) });
   const [test, setTest] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false });
   const [delAsk, setDelAsk] = useState(false);
@@ -140,7 +141,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   useEffect(() => load(), [load]);
   useEffect(() => { api<StoredServer[]>("/v1/admin/model-servers").then(setServers, (e) => setErr(errText(e))); }, []);
   const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys || mode !== orig.mode, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
-  const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm;
+  const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm || dSkl;
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async (url: string, body: object, after?: () => void) => {
@@ -266,6 +267,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
               <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys, ...(mode !== orig.mode ? { promptMode: mode } : {}) }, () => { setOrig((o) => ({ ...o, sys, mode })); load("none"); })}>시스템 프롬프트 저장</button></div>
             </>}
       </section>
+      <ProfileSkills base={base} pi15={pi15} replaceMode={mode === "replace" && sys.trim() !== ""} onDirty={setDSkl} />
       <ProfilePrompts base={base} pi15={pi15} onDirty={setDPrm} />
       <details>
         <summary>고급: profile.json 직접 편집</summary>

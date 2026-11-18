@@ -1,0 +1,42 @@
+import { useCallback, useEffect, useState } from "react";
+import { api, errText } from "../api.ts";
+import { PI15, REPLACE_DROPS_SKILLS } from "./gate.ts";
+import type { Skill } from "./Skills.tsx";
+
+// Library skills copied into this profile's agent/skills (own save + dirty flag, like ProfilePrompts).
+export function ProfileSkills({ base, pi15, replaceMode, onDirty }: { base: string; pi15: boolean; replaceMode: boolean; onDirty: (d: boolean) => void }) {
+  const [lib, setLib] = useState<Skill[]>([]);
+  const [sel, setSel] = useState<string[]>([]);
+  const [orig, setOrig] = useState<string[]>([]);
+  const [local, setLocal] = useState<string[]>([]);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const load = useCallback(() => Promise.all([api<Skill[]>("/v1/admin/skills"), api<{ skills?: string[]; localSkills?: string[] }>(base)]).then(([l, d]) => {
+    setLib(l); setSel(d.skills ?? []); setOrig(d.skills ?? []); setLocal(d.localSkills ?? []);
+  }, (e) => setErr(errText(e))), [base]);
+  useEffect(() => { load(); }, [load]);
+  const dirty = [...sel].sort().join() !== [...orig].sort().join();
+  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useEffect(() => () => onDirty(false), [onDirty]);
+  const save = async () => {
+    setErr(""); setMsg("");
+    try { await api(`${base}/skills`, { method: "PUT", body: { skills: sel } }); setMsg("저장했습니다. 실행 중인 세션에는 다음 시작 때 반영됩니다"); await load(); } catch (e) { setErr(errText(e)); }
+  };
+  const toggle = (n: string) => setSel(sel.includes(n) ? sel.filter((x) => x !== n) : [...sel, n]);
+  return (
+    <section className="editor" aria-label="스킬">
+      <h4>스킬</h4>
+      <p className="muted">스킬 탭의 보관함에서 골라 이 프로파일에 복사합니다. 스킬에 든 스크립트는 셸 도구가 있는 프로파일에서만 실행됩니다. 채팅에서 /skill:이름 으로도 부를 수 있습니다.</p>
+      {REPLACE_DROPS_SKILLS && replaceMode && <p className="alert">시스템 프롬프트가 ‘대체’ 방식이면 스킬 목록이 프롬프트에 들어가지 않습니다.</p>}
+      {err && <p role="alert" className="alert">{err}</p>}
+      {msg && <p role="status" className="status">{msg}</p>}
+      <fieldset disabled={!pi15} title={pi15 ? undefined : PI15}>
+        {lib.filter((s) => s.valid || sel.includes(s.name)).map((s) => (
+          <label key={s.name} className="check"><input type="checkbox" checked={sel.includes(s.name)} disabled={!s.valid} onChange={() => toggle(s.name)} /> <span className="mono">{s.name}</span> <span className="muted">{s.description}</span></label>))}
+        {!lib.some((s) => s.valid) && <p className="muted">보관함에 스킬이 없습니다. 스킬 탭에서 먼저 올리세요.</p>}
+      </fieldset>
+      {local.length > 0 && <p className="muted">프로파일 전용(손으로 둔 폴더): {local.join(", ")}</p>}
+      <div className="actions">{dirty && <span className="badge err" role="status">저장 안 됨</span>}<button type="button" className="primary" disabled={!pi15 && sel.length > 0} onClick={save}>스킬 저장</button></div>
+    </section>
+  );
+}

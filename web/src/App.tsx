@@ -79,7 +79,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
             <Sessions profile={profile} canWriteBase={me.canWriteBaseSession} admin={me.admin} subject={me.subject} selected={session} onSelect={pick} />
           </aside>
           {open && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
-          <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} canSend={session.kind !== "base" || me.canWriteBaseSession} /> : <p className="empty">세션을 선택하세요.</p>}</main>
+          <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} onMeta={setSession} canSend={session.kind !== "base" || me.canWriteBaseSession} /> : <p className="empty">세션을 선택하세요.</p>}</main>
         </div>
       )}
     </div>

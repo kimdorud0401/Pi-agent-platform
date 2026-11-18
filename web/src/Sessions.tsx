@@ -16,6 +16,8 @@ export function Sessions({ profile, canWriteBase, admin, subject, selected, onSe
   const q = `/v1/sessions?profile=${encodeURIComponent(profile)}${lot ? `&lot=${encodeURIComponent(lot)}` : ""}`;
   const reload = useCallback(() => { api<SessionMeta[]>(q).then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, [q]);
   useEffect(reload, [reload]);
+  // The chat updates the selected session's meta (model switch); keep the list entry in step so reselecting it shows the same.
+  useEffect(() => { if (selected) setList((l) => l.map((x) => (x.id === selected.id ? selected : x))); }, [selected]);
   const run = async (f: () => Promise<SessionMeta | void>) => {
     try { const s = await f(); reload(); if (s) onSelect(s); } catch (e) { setErr(errText(e)); }
   };

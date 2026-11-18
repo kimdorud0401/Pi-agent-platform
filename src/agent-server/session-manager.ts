@@ -7,7 +7,7 @@ import { readJson, writeJson } from "../shared/json-file.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
 import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
-import { loadProfile } from "../shared/profile.ts";
+import { loadProfile, runtimeAtLeast15 } from "../shared/profile.ts";
 import type { Profile } from "../shared/profile.ts";
 import type { SessionKind, SessionMeta } from "../shared/types.ts";
 import type { AgentAdapter, StartSpec } from "./adapter.ts";
@@ -310,7 +310,7 @@ export class SessionManager {
     const cliPath = this.cfg.cliPathFor?.(profile) ??
       path.join(this.p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
     // A chosen model that was removed from the profile falls back to the default; meta keeps the choice.
-    const model = meta.model && (await listModelRefs(profile.agentDir)).includes(meta.model) ? meta.model : undefined;
+    const model = meta.model && runtimeAtLeast15(profile.runtimeVersion) && (await listModelRefs(profile.agentDir)).includes(meta.model) ? meta.model : undefined;
     const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, guardPath: GUARD_PATH, ...(model ? { model } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
@@ -402,15 +402,19 @@ export class SessionManager {
     return run;
   }
 
-  // The RPC goes first: when it fails, meta is unchanged. The allow-list is the gateway's; a start checks models.json again.
+  // RPC and meta write run as one runner job. A failed RPC leaves meta unchanged unless the model is in the profile's current models.json
+  // (added after the process started): then the process is dropped and restarts on it. The allow-list is the gateway's; a start checks again.
   setModel(profile: string, id: string, model: string): Promise<SessionMeta> {
     const ref = splitRef(model);
     if (!ref) return Promise.reject(Object.assign(new Error("model must be provider/id"), { statusCode: 400 }));
     return this.use(profile, id, false, async (h) => {
-      await this.runnerOf(h).setModel(ref.provider, ref.id);
-      const meta = await this.patchMeta(h, { model });
-      if (!meta) throw new NotFoundError(`session "${id}" not found`);
-      return meta;
+      const commit = async () => {
+        const meta = await this.patchMeta(h, { model });
+        if (!meta) throw new NotFoundError(`session "${id}" not found`);
+        return meta;
+      };
+      const inProfile = async () => (await listModelRefs((await loadProfile(this.p, profile)).agentDir)).includes(model);
+      return this.runnerOf(h).setModel(ref.provider, ref.id, commit, inProfile);
     });
   }
 

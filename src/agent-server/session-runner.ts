@@ -93,9 +93,23 @@ export class SessionRunner {
     return this.enqueue(async () => (await this.ensure()).history());
   }
 
-  // Applies to the running process only; never starts one (the next start passes the model as --model).
-  setModel(provider: string, modelId: string): Promise<void> {
-    return this.enqueue(async () => { await this.handle?.setModel?.(provider, modelId); });
+  // One job: RPC on the running process (never starts one) and `commit` (the meta write), so a later start or copy sees the new meta.
+  // A failed RPC the caller accepts (canRestart: the model exists in the current models.json, which the running copy predates) or a
+  // failed commit drops the process: the next start passes the recorded model as --model, so process and meta cannot disagree.
+  setModel<T>(provider: string, modelId: string, commit: () => Promise<T>, canRestart: () => Promise<boolean>): Promise<T> {
+    return this.enqueue(async () => {
+      const h = this.handle;
+      if (h?.setModel) {
+        try { await h.setModel(provider, modelId); } catch (e) {
+          if (!(await canRestart())) throw e;
+          await this.release();
+        }
+      }
+      try { return await commit(); } catch (e) {
+        if (h && this.handle === h) await this.release(); // the process may already be on the new model
+        throw e;
+      }
+    });
   }
 
   runBetweenTurns<T>(fn: () => Promise<T>): Promise<T> {

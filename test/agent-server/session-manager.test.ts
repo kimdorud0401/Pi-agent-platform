@@ -709,8 +709,8 @@ test("복사본은 원본의 model을 물려받음", async () => {
   assert.equal((await m.send("p1", c.id, "__model__")).text, "model: internal/m2");
 });
 
-test("set_model 실패 시 meta 불변", async () => {
-  const { mk, prof } = setup();
+test("set_model 실패 시 meta 불변 (프로파일에도 없는 모델)", async () => {
+  const { mk, prof, pids } = setup();
   twoModels(prof);
   const m = mk("s1");
   await m.start();
@@ -718,6 +718,46 @@ test("set_model 실패 시 meta 불변", async () => {
   await m.send("p1", s.id, "hi"); // a running process gets the RPC
   await assert.rejects(m.setModel("p1", s.id, "internal/__bad__"), (e: any) => e.statusCode === 502);
   assert.equal((await m.get("p1", s.id)).model, undefined);
+  assert.ok(alive(pids[0]));
+});
+
+test("I-2: 프로세스가 뜬 뒤 프로파일에 더한 모델은 set_model이 실패해도 기록되고 다음 메시지가 그 모델로 다시 시작", async () => {
+  const { mk, prof, pids } = setup();
+  twoModels(prof);
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "hi");
+  twoModels(prof, ["fake", "m2", "__bad__"]); // fake-pi refuses "__bad__" like a Pi whose models.json copy predates it
+  assert.equal((await m.setModel("p1", s.id, "internal/__bad__")).model, "internal/__bad__");
+  await until(() => !alive(pids[0]));
+  assert.equal((await m.send("p1", s.id, "__model__")).text, "model: internal/__bad__");
+  assert.equal(pids.length, 2);
+});
+
+test("I-1: 쉬는 세션에 setModel과 send가 동시에 와도 새 프로세스가 고른 모델로 시작", async () => {
+  const { mk, prof } = setup();
+  twoModels(prof);
+  const m = mk("s1");
+  await m.start();
+  for (let i = 0; i < 8; i++) {
+    const s = await m.create(plain());
+    await Promise.all([m.send("p1", s.id, "__model__"), m.setModel("p1", s.id, "internal/m2")]);
+    const meta = await m.get("p1", s.id);
+    assert.equal(meta.model, "internal/m2");
+    assert.equal((await m.send("p1", s.id, "__model__")).text, "model: internal/m2"); // a later turn on the same process
+  }
+});
+
+test("M-5: 1.5 미만 프로파일은 meta.model이 있어도 기본 모델로 시작", async () => {
+  const { mk, prof } = setup();
+  twoModels(prof);
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.setModel("p1", s.id, "internal/m2");
+  writeFileSync(path.join(prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.4.0", model: "internal/fake" }));
+  assert.equal((await m.send("p1", s.id, "__model__")).text, "model: internal/fake");
 });
 
 test("턴이 끝나는 순간의 setModel도 meta에 남음(lastUsedAt 쓰기와 겹쳐도 유실 없음)", async () => {

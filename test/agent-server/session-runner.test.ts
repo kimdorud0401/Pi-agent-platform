@@ -482,14 +482,33 @@ test("setModel은 진행 중인 send 뒤에 실행되고 프로세스가 없으�
   const { agent, runner } = setup();
   const log: string[] = [];
   const patch = (h: FakeHandle) => Object.assign(h, { setModel: async (p: string, m: string) => { log.push(`set ${p}/${m}`); } });
-  await runner.setModel("x", "y");
+  const no = async () => false;
+  assert.equal(await runner.setModel("x", "y", async () => "committed", no), "committed");
   assert.equal(agent.starts, 0);
   assert.equal(runner.active, false);
   agent.script = async (m) => { await sleep(30); log.push(`sent ${m}`); return "ok"; };
   await runner.send("a");
   patch(agent.handles[0]);
-  await Promise.all([runner.send("b"), runner.setModel("x", "z")]);
-  assert.deepEqual(log, ["sent a", "sent b", "set x/z"]);
+  await Promise.all([runner.send("b"), runner.setModel("x", "z", async () => { log.push("commit"); }, no), runner.send("c")]);
+  assert.deepEqual(log, ["sent a", "sent b", "set x/z", "commit", "sent c"]); // RPC and commit form one job: a later send sees the commit
   assert.equal(agent.starts, 1);
+  await runner.stop();
+});
+
+test("setModel: RPC 실패는 canRestart가 참이면 프로세스를 내리고 commit, 거짓이면 오류; commit 실패도 프로세스를 내림", async () => {
+  const { agent, runner } = setup();
+  await runner.send("a");
+  const h = agent.handles[0];
+  Object.assign(h, { setModel: async () => { throw new Error("Model not found"); } });
+  await assert.rejects(runner.setModel("x", "y", async () => "c", async () => false), /Model not found/);
+  assert.equal(h.stopped, false);
+  assert.equal(await runner.setModel("x", "y", async () => "c", async () => true), "c");
+  assert.equal(h.stopped, true);
+  await runner.send("b");
+  const h2 = agent.handles[1];
+  Object.assign(h2, { setModel: async () => {} });
+  await assert.rejects(runner.setModel("x", "y", async () => { throw new Error("disk"); }, async () => false), /disk/);
+  assert.equal(h2.stopped, true);
+  assert.equal(agent.starts, 2);
   await runner.stop();
 });

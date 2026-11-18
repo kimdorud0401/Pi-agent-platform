@@ -13,14 +13,17 @@ type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string }
 const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false };
 const toolState = (t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
 
-export function Chat({ session, canSend, models }: { session: SessionMeta; canSend: boolean; models: string[] }) {
+export function Chat({ session, canSend, models, onMeta }: { session: SessionMeta; canSend: boolean; models: string[]; onMeta: (m: SessionMeta) => void }) {
   const base = `/v1/sessions/${session.profile}/${session.id}`;
-  // A chosen model no longer in the profile shows the default (the server falls back the same way).
-  const [model, setModel] = useState(() => (session.model && models.includes(session.model) ? session.model : models[0] ?? ""));
+  const [model, setModel] = useState(session.model ?? "");
+  // A chosen model no longer in the profile shows the default (the server falls back the same way); recomputed when the list reloads.
+  const shown = models.includes(model) ? model : models[0] ?? "";
+  const [switching, setSwitching] = useState(false); // select and send stay locked until the PUT settles, so a send cannot overtake it
   const switchModel = async (m: string) => {
     const prev = model;
-    setModel(m); setErr("");
-    try { await api(`${base}/model`, { method: "PUT", body: { model: m } }); } catch (e) { setModel(prev); setErr(errText(e)); }
+    setModel(m); setErr(""); setSwitching(true);
+    try { onMeta(await api<SessionMeta>(`${base}/model`, { method: "PUT", body: { model: m } })); } catch (e) { setModel(prev); setErr(errText(e)); }
+    setSwitching(false);
   };
   const [lines, setLines] = useState<Line[]>([]);
   const [input, setInput] = useState("");
@@ -55,7 +58,7 @@ export function Chat({ session, canSend, models }: { session: SessionMeta; canSe
   };
   const send = async () => {
     const message = input.trim();
-    if (!message || busy) return;
+    if (!message || busy || switching) return;
     setInput(""); setErr(""); setBusy(true);
     setLines((l) => [...l, { role: "user", text: message }]);
     try { await sendStream(`${base}/messages`, { message }, onEvent); }
@@ -86,7 +89,7 @@ export function Chat({ session, canSend, models }: { session: SessionMeta; canSe
         {session.kind === "copy" && <span className="badge">복사본</span>}
         {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
         {canSend && models.length > 1 && (
-          <select className="model" aria-label="모델" title={model} value={model} disabled={busy} onChange={(e) => void switchModel(e.target.value)}>
+          <select className="model" aria-label="모델" title={shown} value={shown} disabled={busy || switching} onChange={(e) => void switchModel(e.target.value)}>
             {models.map((m) => <option key={m} value={m} title={m}>{m.slice(m.indexOf("/") + 1)}</option>)}
           </select>
         )}
@@ -106,7 +109,7 @@ export function Chat({ session, canSend, models }: { session: SessionMeta; canSe
                 onKeyDown={(e) => { if (sendsOnKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); void send(); } }} />
               {busy
                 ? <button type="button" className="danger icon" title="중단" aria-label="중단" onClick={abort}><Icon name="stop" /></button>
-                : <button type="submit" className="primary icon" title="전송" aria-label="전송" disabled={!input.trim()}><Icon name="send" /></button>}
+                : <button type="submit" className="primary icon" title="전송" aria-label="전송" disabled={!input.trim() || switching}><Icon name="send" /></button>}
             </form>
           : <p className="readonly">기준 세션입니다. 세션 목록의 복사 버튼으로 사본을 만들어 사용하세요.</p>}
         {canSend && <p className="hint">Enter 전송 · Shift+Enter 줄바꿈</p>}

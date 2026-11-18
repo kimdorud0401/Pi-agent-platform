@@ -243,3 +243,74 @@ test("/v1/admin/warnings: 기본 관리자 비밀번호 여부, 비관리자 403
   assert.deepEqual((await e.call(e.admin, "GET", "/v1/admin/warnings")).json, { defaultAdminPassword: false });
   assert.equal((await e.call(e.user, "GET", "/v1/admin/warnings")).status, 403);
 });
+
+test("프로파일 삭제: 세션 없음 204, 세션 있음 409, 없음 404, 비관리자 403", async () => {
+  const e = await mk();
+  assert.equal((await e.call(e.user, "DELETE", "/v1/admin/profiles/p1")).status, 403);
+  assert.equal((await e.call(e.admin, "DELETE", "/v1/admin/profiles/nope")).status, 404);
+  mkdirSync(path.join(e.p.sessionsRoot("p1")), { recursive: true });
+  writeFileSync(path.join(e.p.sessionsRoot("p1"), "x"), "");
+  const r = await e.call(e.admin, "DELETE", "/v1/admin/profiles/p1");
+  assert.equal(r.status, 409); assert.equal(r.json.error, "profile has sessions; delete them first");
+  assert.ok(existsSync(e.p.profileDir("p1")));
+  rmSync(path.join(e.p.sessionsRoot("p1"), "x"));
+  assert.equal((await e.call(e.admin, "DELETE", "/v1/admin/profiles/p1")).status, 204);
+  assert.ok(!existsSync(e.p.profileDir("p1")));
+});
+
+test("모델 연결 시험: 저장된 키 사용, 키 가림, 연결 실패, 본문 덮어쓰기, 비관리자 403", async () => {
+  const e = await mk();
+  const seen: (string | undefined)[] = [];
+  let mode = 200;
+  const srv = http.createServer((q, s) => {
+    seen.push(q.headers.authorization);
+    q.resume().on("end", () => {
+      const key = String(q.headers.authorization ?? "").replace("Bearer ", "");
+      s.writeHead(mode, { "content-type": "application/json" });
+      s.end(mode === 200 ? '{"ok":1}' : `{"error":"bad key ${key}"}`);
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  closers.push(() => new Promise((r) => srv.close(r)));
+  const base = `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}/v1`;
+  writeFileSync(path.join(e.p.profileDir("p1"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: base, apiKey: "STORED-KEY", models: [{ id: "fake" }] } } }));
+  const url = "/v1/admin/profiles/p1/model-test";
+  assert.equal((await e.call(e.user, "POST", url, {})).status, 403);
+  let r = await e.call(e.admin, "POST", url, {});
+  assert.equal(r.json.ok, true); assert.equal(r.json.status, 200);
+  assert.equal(seen[0], "Bearer STORED-KEY");
+  assert.ok(!r.text.includes("STORED-KEY"));
+  r = await e.call(e.admin, "POST", url, { apiKey: "other" });
+  assert.equal(seen[1], "Bearer other");
+  mode = 401;
+  r = await e.call(e.admin, "POST", url, {});
+  assert.equal(r.status, 200); assert.equal(r.json.ok, false); assert.equal(r.json.status, 401);
+  assert.ok(r.json.error.includes("***") && !r.text.includes("STORED-KEY"));
+  r = await e.call(e.admin, "POST", url, { baseUrl: "http://127.0.0.1:1/v1" });
+  assert.equal(r.json.ok, false); assert.equal(r.json.status, null); assert.ok(r.json.error);
+});
+
+test("lot·메신저 상태: 폴더가 없으면 0, 있으면 개수만", async () => {
+  const e = await mk();
+  assert.deepEqual((await e.call(e.admin, "GET", "/v1/admin/lots")).json, []);
+  assert.deepEqual((await e.call(e.admin, "GET", "/v1/admin/bridge")).json, { conversations: 0, seen: 0, lastActivityAt: null });
+  assert.equal((await e.call(e.user, "GET", "/v1/admin/lots")).status, 403);
+  assert.equal((await e.call(e.user, "GET", "/v1/admin/bridge")).status, 403);
+  const out = e.p.lotOut("L1");
+  mkdirSync(out, { recursive: true }); mkdirSync(e.p.lotLogs("L1"), { recursive: true });
+  mkdirSync(e.p.lotOut("L0"), { recursive: true });
+  writeFileSync(path.join(out, "summary.md"), "SECRET-SUMMARY");
+  writeFileSync(path.join(out, "index.jsonl"), '{"seq":1,"kind":"error","text":"a"}\n{"seq":2,"kind":"unprocessed","text":"b"}\n');
+  writeFileSync(path.join(out, "state.json"), JSON.stringify({ version: 1, files: { "a.log": { offset: 4 } } }));
+  writeFileSync(path.join(e.p.lotLogs("L1"), "a.log"), "0123456789");
+  const r = await e.call(e.admin, "GET", "/v1/admin/lots");
+  assert.deepEqual(r.json.map((l: any) => l.lot), ["L0", "L1"]);
+  assert.deepEqual(r.json[0], { lot: "L0", summaryUpdatedAt: null, entries: 0, unprocessed: 0, backlogBytes: null });
+  assert.deepEqual({ ...r.json[1], summaryUpdatedAt: typeof r.json[1].summaryUpdatedAt }, { lot: "L1", summaryUpdatedAt: "string", entries: 2, unprocessed: 1, backlogBytes: 6 });
+  assert.ok(!r.text.includes("SECRET-SUMMARY"));
+  const b = path.join(e.p.lotsRoot, "..", "bridge");
+  mkdirSync(path.join(b, "conversations"), { recursive: true }); mkdirSync(path.join(b, "seen"), { recursive: true });
+  writeFileSync(path.join(b, "conversations", "c1.json"), "{}"); writeFileSync(path.join(b, "seen", "s1"), ""); writeFileSync(path.join(b, "seen", "s2"), "");
+  const br = (await e.call(e.admin, "GET", "/v1/admin/bridge")).json;
+  assert.equal(br.conversations, 1); assert.equal(br.seen, 2); assert.equal(typeof br.lastActivityAt, "string");
+});

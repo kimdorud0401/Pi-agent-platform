@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
@@ -194,6 +196,86 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     await writeModel(dir, req.body);
     if (pj.model !== next.model) await writeJson(join(dir, "profile.json"), next);
     return { ok: true };
+  });
+
+  v1.delete<{ Params: { name: string } }>("/admin/profiles/:name", opts(), async (req, reply) => {
+    target(req, req.params.name);
+    await dirOf(req.params.name);
+    // Live or past sessions reference the profile's runtime and model, so a profile with sessions is not removed.
+    const sessions = await readdir(p.sessionsRoot(req.params.name)).catch((e) => { if (!missing(e)) throw e; return [] as string[]; });
+    if (sessions.length > 0) throw fail(409, "profile has sessions; delete them first");
+    // shortcut: a session created between the check and the rm is not prevented (admin only, low rate).
+    await rm(p.profileDir(req.params.name), { recursive: true, force: true });
+    return reply.code(204).send();
+  });
+
+  // Tests the endpoint with one tiny completion. Body fields override the stored model; the key never leaves the server.
+  const testSchema = { type: "object", additionalProperties: false, properties: { baseUrl: modelSchema.properties.baseUrl, id: modelSchema.properties.id, apiKey: modelSchema.properties.apiKey } };
+  v1.post<{ Params: { name: string }; Body: { baseUrl?: string; id?: string; apiKey?: string } }>("/admin/profiles/:name/model-test", opts({ body: testSchema }), async (req) => {
+    target(req, req.params.name);
+    const dir = await dirOf(req.params.name);
+    const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+    const stored = await readModel(dir, pj?.model).catch((e) => { if (e?.statusCode === 422) return null; throw e; });
+    const data = await readJson<any>(await agentFile(dir, "models.json")).catch((e) => { if (!(e instanceof SyntaxError) && !missing(e)) throw e; return null; });
+    const storedKey = data?.providers?.[PROVIDER]?.apiKey;
+    const baseUrl = req.body.baseUrl ?? stored?.baseUrl;
+    const id = req.body.id ?? stored?.id;
+    const key = req.body.apiKey ?? (typeof storedKey === "string" ? storedKey : "");
+    if (!baseUrl || !id) throw fail(400, "baseUrl and id required");
+    const t0 = Date.now();
+    const scrub = (s: string) => (key ? s.split(key).join("***") : s);
+    try {
+      const r = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(key && key !== "none" ? { authorization: `Bearer ${key}` } : {}) },
+        body: JSON.stringify({ model: id, messages: [{ role: "user", content: "ping" }], max_tokens: 1, stream: false }),
+        signal: AbortSignal.timeout(10_000), redirect: "error",
+      });
+      const text = r.ok ? "" : (await r.text().catch(() => "")).slice(0, 300);
+      return { ok: r.ok, status: r.status, ms: Date.now() - t0, ...(r.ok ? {} : { error: scrub(text) }) };
+    } catch (e: any) {
+      return { ok: false, status: null, ms: Date.now() - t0, error: scrub(e?.name === "TimeoutError" ? "timeout" : String(e?.message ?? e)) };
+    }
+  });
+
+  // Counts only: lot folders hold summaries and log excerpts, which never leave through this route.
+  v1.get("/admin/lots", opts(), async () => {
+    const lots = (await readdir(p.lotsRoot, { withFileTypes: true }).catch((e) => { if (!missing(e)) throw e; return []; }))
+      .filter((d) => d.isDirectory()).map((d) => d.name).sort().slice(0, 500);
+    return Promise.all(lots.map(async (lot) => {
+      const out = p.lotOut(lot);
+      const summaryUpdatedAt = await stat(join(out, "summary.md")).then((s) => s.mtime.toISOString(), (e) => { if (!missing(e)) throw e; return null; });
+      let entries = 0, unprocessed = 0;
+      try {
+        for await (const line of createInterface({ input: createReadStream(join(out, "index.jsonl")), crlfDelay: Infinity })) {
+          if (line === "") continue;
+          entries++;
+          if (line.includes('"kind":"unprocessed"')) unprocessed++;
+        }
+      } catch (e) { if (!missing(e)) throw e; }
+      // backlogBytes = log bytes not yet indexed (current size minus state offset); null when the log folder or state.json is unreadable here.
+      let backlogBytes: number | null = null;
+      const state = await readJson<any>(join(out, "state.json")).catch(() => null);
+      const names = await readdir(p.lotLogs(lot)).catch(() => null);
+      if (state?.files && names) {
+        backlogBytes = 0;
+        for (const n of names) {
+          const s = await stat(join(p.lotLogs(lot), n)).catch(() => null);
+          if (s?.isFile()) backlogBytes += Math.max(0, s.size - (Number(state.files[n]?.offset) || 0));
+        }
+      }
+      return { lot, summaryUpdatedAt, entries, unprocessed, backlogBytes };
+    }));
+  });
+
+  // Counts and the newest mtime only: the files map chat rooms to sessions.
+  v1.get("/admin/bridge", opts(), async () => {
+    const base = join(cfg.nfsRoot, "agent", "bridge");
+    const list = (d: string) => readdir(join(base, d)).catch((e) => { if (!missing(e)) throw e; return [] as string[]; });
+    const conv = await list("conversations");
+    let last = 0;
+    for (const n of conv) last = Math.max(last, (await stat(join(base, "conversations", n)).catch(() => null))?.mtimeMs ?? 0);
+    return { conversations: conv.length, seen: (await list("seen")).length, lastActivityAt: last ? new Date(last).toISOString() : null };
   });
 
   v1.get<{ Params: { name: string } }>("/admin/profiles/:name", opts(), async (req) => {

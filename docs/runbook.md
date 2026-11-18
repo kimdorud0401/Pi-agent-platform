@@ -89,6 +89,7 @@ fd --version        # 배포판에 따라 fdfind --version
 - Pi 런타임이 설치되어 있지 않으면 화면이 설치 명령을 보여 준다(웹에서 설치하지는 않는다, 2장). 설치된 버전 목록은 `GET /v1/admin/runtimes`.
 - 관리자는 만든 즉시 **채팅** 탭에서 그 프로파일로 대화할 수 있다. 다른 사용자는 **사용자** 화면에서 프로파일과 **채팅**을 켜 준다(11장).
 - API: `POST /v1/admin/profiles {"name","runtimeVersion","model":{"baseUrl","id","apiKey"?,"contextWindow"?,"maxTokens"?},"systemPrompt"?}`(복사는 `{"name","from"}`), 모델 변경 `PUT /v1/admin/profiles/<이름>/model`.
+- 삭제 `DELETE /v1/admin/profiles/<이름>`(관리자, 204). 세션 폴더(`sessions/<이름>/`)에 항목이 있으면 409이므로 세션을 먼저 지운다. 모델 연결 시험 `POST /v1/admin/profiles/<이름>/model-test {"baseUrl"?,"id"?,"apiKey"?}` → 200 `{ok,status,ms,error?}`(빠진 값은 저장된 모델에서, 키는 응답에 나오지 않음).
 
 `<NFS>/agent/profiles/<이름>/` (이름 규칙: 영문·숫자·`.`·`_`·`-`, 최대 64자, `..` 불가)
 
@@ -462,6 +463,8 @@ lot 폴더에는 산출물 네 파일이 생긴다.
 - `<NFS>/agent/systems.json`: 읽기.
 - `auth/`, `profiles/`, `sessions/`: 마운트하지 않거나 접근할 수 없게 둔다.
 
+상태 확인: `GET /v1/admin/lots`(관리자)는 lot마다 `{lot,summaryUpdatedAt,entries,unprocessed,backlogBytes}`만 돌려준다(요약·로그 내용 없음). `backlogBytes`는 관문이 `LOG_ROOT`를 읽을 수 없으면 `null`.
+
 에이전트 서버 계정(`agent`)은 lot 산출물(`state.json`, `index.jsonl`, `summary.md`, `lease.json.<n>`)을 **읽기만** 한다. 세션이 이 파일을 고치면 구조화 서비스가 그 값을 믿고 진행하기 때문이다. lot 폴더의 내용은 외부 로그에서 오므로, 그 안의 문장에 조종된 세션이 쓰기를 시도할 수 있다. 다만 에이전트 서버는 lot 세션을 시작할 때 `lots/<lot>/`가 없으면 만든다(`mkdir -p`). 그래서 `agent`는 `lots/` 폴더 자체에만 쓰기 권한을 가지고, 그 아래에서는 읽기만 한다.
 
 2026-11-18 사용자 결정: 에이전트 서버의 **모든 세션**(lot 세션과 lot 없는 일반 세션, `account`와 `container` 모두)은 `lots/` 전체(모든 lot의 산출물)와 `LOG_ROOT` 전체(모든 lot의 원본 로그)를 읽을 수 있다. 읽기 전용이며, 세션 폴더·다른 세션·`auth/`·`profiles/`는 여전히 읽을 수 없다. lot 세션의 작업 폴더는 자기 `lots/<lot>`다. 컨테이너는 `lots/`와 `LOG_ROOT`가 있을 때만 각각 `:ro`로 연결한다(없으면 건너뛴다. lot 세션은 시작할 때 `lots/<lot>`를 만들므로 그 경우 `lots/`도 생긴다).
@@ -724,6 +727,8 @@ node -e 'const c=require("crypto");const ts=String(Math.floor(Date.now()/1000));
 연결부 인터페이스가 다루는 범위는 다음과 같다. 받는 경로는 `POST /messenger/<이름>` 하나다. 연결부는 헤더와 원본 본문만 받는다. 즉시 응답은 올바른 메시지가 나온 뒤 `ack(msg)`가 정한다. 그래서 주소 확인 요청에 challenge 값 같은 본문을 돌려줘야 하는 메신저, GET으로 주소를 확인하는 메신저, 서명을 query string에 싣는 메신저는 위 4단계만으로는 붙지 않는다. `src/messenger-bridge/server.ts`도 고쳐야 한다.
 
 `id`는 메신저 전체에서 고유해야 한다. 중복 판별 키가 메시지 id 하나뿐이기 때문이다. 메신저의 id가 대화방 안에서만 고유하면, 연결부가 대화방 id를 앞에 붙여 만든다(예: `<conversation>:<id>`). 그러지 않으면 다른 대화방의 글이 아무 말 없이 버려진다.
+
+상태 확인: `GET /v1/admin/bridge`(관리자)는 `{conversations,seen,lastActivityAt}`(파일 개수와 `conversations/`의 최신 수정 시각)만 돌려준다. 내용은 돌려주지 않는다.
 
 ### 로컬 확인
 

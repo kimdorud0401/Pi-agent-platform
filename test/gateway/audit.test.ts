@@ -83,22 +83,60 @@ test("조회 라우트: 기본 7일, 검증(from>to·93일·limit 1001·형식)�
 test("정리: 90일 넘은 파일만 지우고 이름이 다른 파일·폴더는 그대로", async () => {
   const dir = tmp();
   const now = Date.parse("2026-11-18T12:00:00Z");
-  for (const n of ["2026-08-19-gw.jsonl", "2026-08-20-gw.jsonl", "2026-11-17-gw.jsonl", "2020-01-01-notes.txt", "old.jsonl"]) writeFileSync(path.join(dir, n), "{}\n");
+  for (const n of ["2026-08-19-gw.jsonl", "2026-08-20-gw.jsonl", "2026-11-18-gw.jsonl", "2020-01-01-notes.txt", "old.jsonl"]) writeFileSync(path.join(dir, n), "{}\n");
   mkdirSync(path.join(dir, "2020-01-01-dir.jsonl"));
   assert.deepEqual(await pruneAudit(dir, now), ["2026-08-19-gw.jsonl"]);
-  assert.deepEqual(readdirSync(dir).sort(), ["2020-01-01-dir.jsonl", "2020-01-01-notes.txt", "2026-08-20-gw.jsonl", "2026-11-17-gw.jsonl", "old.jsonl"]);
+  assert.deepEqual(readdirSync(dir).sort(), ["2020-01-01-dir.jsonl", "2020-01-01-notes.txt", "2026-08-20-gw.jsonl", "2026-11-18-gw.jsonl", "old.jsonl"]);
 });
 
-test("하루 한도를 넘으면 더 쓰지 않고 한 번만 알림", async () => {
+test("하루 한도는 로그인 실패·잠금에만 적용되고 관리 변경은 막히지 않으며 한 번만 알림", async () => {
   const dir = tmp(), logs: string[] = [];
   const a = createAudit(dir, "h:1", { maxBytesPerDay: 300, log: (m) => logs.push(m), now: () => Date.parse("2026-11-18T00:00:00Z") });
-  for (let i = 0; i < 10; i++) a.record({ event: "admin", subject: "s", method: "PUT", route: "/v1/admin/x", status: 200 });
+  for (let i = 0; i < 10; i++) a.record({ event: "login_failed", subject: "-", method: "POST", route: "/auth/key-login", status: 401 });
+  for (let i = 0; i < 3; i++) a.record({ event: "admin", subject: "root", method: "PUT", route: "/v1/admin/x", status: 200 });
+  a.record({ event: "key_reveal", subject: "root", method: "GET", route: "/v1/admin/keys/:id/key", status: 200 });
   await a.flush();
   assert.equal(logs.length, 1);
   const files = readdirSync(dir);
   assert.deepEqual(files, ["2026-11-18-h_1.jsonl"]); // instance sanitized
-  const n = readFileSync(path.join(dir, files[0]), "utf8").trim().split("\n").length;
-  assert.ok(n >= 1 && n < 10);
+  const ev = readFileSync(path.join(dir, files[0]), "utf8").trim().split("\n").map((l) => JSON.parse(l).event);
+  assert.equal(ev.filter((x) => x === "admin").length, 3);
+  assert.equal(ev.filter((x) => x === "key_reveal").length, 1);
+  const f = ev.filter((x) => x === "login_failed").length;
+  assert.ok(f >= 1 && f < 10);
+});
+
+test("조회는 최신 파일부터 읽고 limit만 남김: 파일 여러 개·줄 많아도 최신 limit줄", async () => {
+  const dir = tmp();
+  const line = (at: string, n: number) => JSON.stringify({ at, event: "admin", subject: "s" + n, method: "PUT", route: "/v1/admin/x", status: 200 });
+  for (let d = 1; d <= 20; d++) {
+    const day = "2026-10-" + String(d).padStart(2, "0");
+    const rows = Array.from({ length: 500 }, (_, i) => line(day + "T" + String(i % 24).padStart(2, "0") + ":" + String(i % 60).padStart(2, "0") + ":00." + String(i).padStart(3, "0") + "Z", d));
+    writeFileSync(path.join(dir, day + "-gw.jsonl"), rows.join("\n") + "\n");
+  }
+  const r = await readAudit(dir, { from: "2026-10-01", to: "2026-10-31", limit: 5 });
+  assert.equal(r.entries.length, 5); assert.equal(r.truncated, true);
+  assert.ok(r.entries.every((e) => e.subject === "s20")); // newest day only
+  assert.ok(r.entries[0].at >= r.entries[4].at);
+});
+
+test("조회: 파일이 너무 크면 끝부분만 읽고 첫 줄(잘린 줄)은 버리며 truncated", async () => {
+  const dir = tmp();
+  const rows = Array.from({ length: 50 }, (_, i) => JSON.stringify({ at: "2026-11-18T00:00:" + String(i).padStart(2, "0") + ".000Z", event: "admin", subject: "s", method: "PUT", route: "/v1/admin/x", status: 200 }));
+  writeFileSync(path.join(dir, "2026-11-18-gw.jsonl"), rows.join("\n") + "\n");
+  const r = await readAudit(dir, { ...wide, readCap: 700 });
+  assert.equal(r.truncated, true);
+  assert.ok(r.entries.length > 0 && r.entries.length < 50);
+  assert.equal(r.entries[0].at, "2026-11-18T00:00:49.000Z"); // newest kept, every kept line parsed whole
+});
+
+test("정리: 시계가 앞서가도 가장 새 파일보다 90일 안쪽은 지우지 않음", async () => {
+  const dir = tmp();
+  for (const n of ["2026-06-01-gw.jsonl", "2026-11-17-gw.jsonl"]) writeFileSync(path.join(dir, n), "{}\n");
+  assert.deepEqual(await pruneAudit(dir, Date.parse("2027-06-01T00:00:00Z")), ["2026-06-01-gw.jsonl"]); // 06-01 is >90 days before the newest file
+  writeFileSync(path.join(dir, "2026-10-01-gw.jsonl"), "{}\n");
+  assert.deepEqual(await pruneAudit(dir, Date.parse("2027-06-01T00:00:00Z")), []); // 10-01 is within 90 days of 11-17
+  assert.deepEqual(await pruneAudit(path.join(dir, "none"), Date.now()), []);
 });
 
 test("기록 실패는 요청을 실패시키지 않음", async () => {

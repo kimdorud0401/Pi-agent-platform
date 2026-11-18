@@ -65,7 +65,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   app.decorateRequest("selfLog", false);
   app.decorateRequest("auditEvent", null);
   const audit = cfg._audit ?? createAudit(p.auditDir, cfg.instance ?? "gw", { log: (m) => app.log.warn(m) });
-  app.addHook("onClose", () => audit.flush());
+  app.addHook("onClose", () => Promise.race([audit.flush(), new Promise((r) => setTimeout(r, 5000).unref())])); // a hung NFS write must not block shutdown
 
   // One line per request: never the body, the key or the Authorization header.
   const logged = new WeakSet<object>();
@@ -167,7 +167,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         const n = attempt(id);
         let ok: boolean;
         try { ok = await cfg.users.checkPassword(id, password); } catch { return reply.code(503).send({ error: "user store unavailable" }); }
-        if (!ok) { req.auditEvent = n >= MAX_FAILS ? "lockout" : "login_failed"; return reply.code(401).send({ error: "unauthorized" }); }
+        if (!ok) { req.auditEvent = n === MAX_FAILS ? "lockout" : "login_failed"; return reply.code(401).send({ error: "unauthorized" }); }
         fails.delete(id);
         req.audit = { subject: id, target: id };
         try { await establishLogin(cfg, reply, id); req.auditEvent = "login"; } catch (e: any) { if (e?.statusCode === 403) req.auditEvent = "login_failed"; return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
@@ -182,7 +182,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         if (locked(id)) return tooMany(reply);
         const n = attempt(id);
         try {
-          if (!(await cfg.users.checkPassword(id, req.body.current))) { req.auditEvent = n >= MAX_FAILS ? "lockout" : "password_change_failed"; return reply.code(401).send({ error: "wrong password" }); }
+          if (!(await cfg.users.checkPassword(id, req.body.current))) { req.auditEvent = n === MAX_FAILS ? "lockout" : "password_change_failed"; return reply.code(401).send({ error: "wrong password" }); }
           fails.delete(id);
           await cfg.users.setPassword(id, req.body.password);
         } catch { return reply.code(503).send({ error: "user store unavailable" }); }

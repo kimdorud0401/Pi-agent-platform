@@ -1,11 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { api, errText, sendStream, unauthorized } from "./api.ts";
+import { sendsOnKey } from "./composer.ts";
 import { toChat } from "./history.ts";
 import type { Line } from "./history.ts";
+import { Icon } from "./icons.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 
 type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string } | { type: "error"; message: string; status?: number };
+
+// Marker lines written by history.ts; shown as small notes instead of assistant prose (true = failure).
+const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false };
+const toolState = (t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
 
 export function Chat({ session, canSend }: { session: SessionMeta; canSend: boolean }) {
   const base = `/v1/sessions/${session.profile}/${session.id}`;
@@ -14,13 +20,17 @@ export function Chat({ session, canSend }: { session: SessionMeta; canSend: bool
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const wasBusy = useRef(false);
   useEffect(() => {
     let live = true;
     setLines([]); setErr(""); setBusy(false);
     api<unknown[] | { messages: unknown[] }>(`${base}/messages`).then((h) => live && setLines(toChat(Array.isArray(h) ? h : h.messages)), (e) => live && setErr(errText(e)));
     return () => { live = false; };
   }, [base]);
-  useEffect(() => { bottom.current?.scrollIntoView?.({ block: "end" }); }, [lines]);
+  useEffect(() => { bottom.current?.scrollIntoView?.({ block: "end" }); }, [lines, busy]);
+  useLayoutEffect(() => { const t = box.current; if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; } }, [input]);
+  useEffect(() => { if (wasBusy.current && !busy) box.current?.focus(); wasBusy.current = busy; }, [busy]); // a disabled textarea loses focus
 
   const onEvent = (raw: unknown) => {
     const e = raw as Ev;
@@ -46,23 +56,49 @@ export function Chat({ session, canSend }: { session: SessionMeta; canSend: bool
     setBusy(false);
   };
   const abort = () => api(`${base}/abort`, { method: "POST" }).catch((e) => setErr(errText(e)));
+  const line = (l: Line, i: number) => {
+    if (l.role === "tool") {
+      const [cls, word] = toolState(l.text);
+      return (
+        <details key={i} className={`tool ${cls}`}>
+          <summary><span className="dot" aria-hidden="true" />{l.text.split(" ")[0]}{word && <span>· {word}</span>}</summary>
+          <pre>{l.text}</pre>
+        </details>
+      );
+    }
+    if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}</div>;
+    if (l.text in NOTES) return <p key={i} className={NOTES[l.text] ? "msg note bad" : "msg note"}>{l.text.slice(1, -1)}</p>;
+    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Markdown disallowedElements={["img"]} unwrapDisallowed>{l.text}</Markdown></div>;
+  };
+  const waiting = busy && lines[lines.length - 1]?.role !== "assistant";
   return (
-    <div className="chat">
-      <header>세션: {session.name || session.lot || session.id}{session.kind === "base" ? " (기준)" : session.kind === "copy" ? " (복사본)" : ""}
-        {busy && <button onClick={abort}>중단</button>}</header>
-      <div className="lines">
-        {lines.map((l, i) => l.role === "tool"
-          ? <details key={i} className="tool"><summary>도구: {l.text.split(" ")[0]}</summary><pre>{l.text}</pre></details>
-          : <div key={i} className={l.role}><b>{l.role === "user" ? "사용자" : "에이전트"}</b>{l.role === "user" ? <p>{l.text}</p> : <Markdown disallowedElements={["img"]} unwrapDisallowed>{l.text}</Markdown>}</div>)}
-        <div ref={bottom} />
+    <section className="chat" aria-label="대화">
+      <header className="chat-head">
+        <h2>{session.name || session.lot || session.id}</h2>
+        {session.kind === "base" && <span className="badge accent">기준</span>}
+        {session.kind === "copy" && <span className="badge">복사본</span>}
+        {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
+      </header>
+      <div className="lines" aria-busy={busy}>
+        <div className="thread">
+          {lines.map(line)}
+          {waiting && <div className="typing" role="status" aria-label="응답 생성 중"><span /><span /><span /></div>}
+          <div ref={bottom} />
+        </div>
       </div>
-      {err && <p role="alert" className="err">{err}</p>}
-      {canSend
-        ? <form onSubmit={(e) => { e.preventDefault(); void send(); }}>
-            <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="메시지 입력…" disabled={busy} />
-            <button type="submit" disabled={busy || !input.trim()}>전송</button>
-          </form>
-        : <p className="muted">기준 세션입니다. 복사(⧉)해서 사용하세요.</p>}
-    </div>
+      <div className="chat-foot">
+        {err && <p role="alert" className="alert">{err}</p>}
+        {canSend
+          ? <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+              <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => setInput(e.target.value)} placeholder="메시지 입력…" disabled={busy}
+                onKeyDown={(e) => { if (sendsOnKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); void send(); } }} />
+              {busy
+                ? <button type="button" className="danger icon" title="중단" aria-label="중단" onClick={abort}><Icon name="stop" /></button>
+                : <button type="submit" className="primary icon" title="전송" aria-label="전송" disabled={!input.trim()}><Icon name="send" /></button>}
+            </form>
+          : <p className="readonly">기준 세션입니다. 세션 목록의 복사 버튼으로 사본을 만들어 사용하세요.</p>}
+        {canSend && <p className="hint">Enter 전송 · Shift+Enter 줄바꿈</p>}
+      </div>
+    </section>
   );
 }

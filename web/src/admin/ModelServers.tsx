@@ -37,7 +37,11 @@ function Editor({ stored, onSaved, onDeleted }: { stored: StoredServer | null; o
       onSaved(stored.name, r.failed.length
         ? { err: `저장했지만 다음 프로파일의 models.json을 다시 쓰지 못했습니다: ${r.failed.map((x) => `${x.profile} (${x.error})`).join(", ")}. 다시 저장하면 재시도합니다.` }
         : { msg: r.rewritten.length ? `저장했습니다. 다시 쓴 프로파일: ${r.rewritten.join(", ")}` : "저장했습니다" });
-    } catch (x) { setErr((x as { status?: number }).status === 409 && stored ? inUse(stored, "이 모델") : errText(x)); }
+    } catch (x) {
+      const kept = new Set(f.models.map((m) => m.id.trim()));
+      const users = stored ? { ...stored, usedBy: stored.usedBy.filter((u) => u.models.some((id) => !kept.has(id))) } : null;
+      setErr((x as { status?: number }).status === 409 && stored ? inUse(users, "이 모델") : errText(x));
+    }
   };
   const del = async () => {
     setMsg(""); setErr("");
@@ -131,7 +135,7 @@ export function ModelServers() {
   const [gen, setGen] = useState(0); // remounts the editor after a save so it starts from the stored values
   const reload = useCallback(() => api<StoredServer[]>("/v1/admin/model-servers").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))), []);
   useEffect(() => { reload(); }, [reload]);
-  const go = (n: string) => { if (n !== sel && !leaveOk()) return; setSel(n); setNote(""); };
+  const go = (n: string) => { if (n !== sel && !leaveOk()) return; setSel(n); setNote(""); setErr(""); };
   const stored = list?.find((s) => s.name === sel) ?? null;
   return (
     <>

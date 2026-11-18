@@ -262,6 +262,9 @@ profiles/lot-status/
 {"providers":{"internal":{"baseUrl":"http://<모델 서버>:<포트>/v1","api":"openai-completions","apiKey":"<키>","models":[{"id":"<모델 ID>","contextWindow":64000,"maxTokens":4096}]}}}
 ```
 →`$`, 맨 앞 `!`→`$!`로 저장된다. 응답과 화면에는 `hasKey`와 헤더 이름만 나온다. 키 칸을 비워 저장하면 기존 키를 유지한다. `authorization` 헤더는 키 칸이 대신한다.
+- 모델 항목에는 `headers`·`baseUrl`·`apiKey`를 넣을 수 없다(400). 접속 정보는 서버 단위로만 둔다(키 이스케이프·비노출·같은 origin 규칙을 지키기 위해). `cost.tiers`(구간 단가)는 그대로 저장된다.
+- **새 프로파일**(Pi 1.5 이상, 모델이 있는 서버가 등록된 경우)은 만들 때 바로 등록부 모델을 고를 수 있다("모델 서버에서 고르기" / "직접 입력"). API: `POST /v1/admin/profiles {"name","runtimeVersion","refs":[…],"default","systemPrompt"?}`(`model`과 `refs`는 둘 중 하나).
+- 등록부 파일 항목이 손상되면(`models` 배열 없음 등) 관련 API가 이유를 담은 500을 준다. NFS에서 고친다.
 - 모델의 컨텍스트 크기·최대 출력 토큰을 비우면 파일에 쓰지 않아 Pi 기본값(128000 / 16384)이 적용된다(직접 입력 `internal`은 예전처럼 64000 / 4096). 단가(USD/100만 토큰)를 넣으면 `cost`의 네 값이 모두 써진다(캐시 단가는 0).
 - 실제 Pi 1.5.2에서 확인: id만 있는 모델은 128K/16.4K로 뜨고, `$`로 저장된 키·헤더는 `# 운영 안내서 (1단계: 관문 + 에이전트 서버)
 

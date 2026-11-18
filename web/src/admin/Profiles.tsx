@@ -34,6 +34,39 @@ function ModelFields({ m, set, keyHint }: { m: ModelForm; set: (m: ModelForm) =>
   );
 }
 
+// Registry models as checkboxes per server, a "기본" radio per ticked model; own = hand-made refs that can only be the default.
+function ModelPicker({ servers, pick, own, set }: { servers: StoredServer[]; pick: Pick; own: string[]; set: (p: Pick) => void }) {
+  const refs = refsOf(pick.sel);
+  const tick = (srv: string, id: string, on: boolean) => {
+    const ids = (pick.sel[srv] ?? []).filter((x) => x !== id);
+    const sel = { ...pick.sel, [srv]: on ? [...ids, id] : ids };
+    const next = refsOf(sel);
+    // Keep the default while it is still choosable; otherwise fall back to the first choosable model.
+    set({ sel, def: next.includes(pick.def) || own.includes(pick.def) ? pick.def : next[0] ?? own[0] ?? "" });
+  };
+  const radio = (ref: string) => <input type="radio" name="default-model" aria-label={`${ref} 기본`} checked={pick.def === ref} onChange={() => set({ ...pick, def: ref })} />;
+  return (
+    <>
+      {servers.map((s) => (
+        <fieldset key={s.name}><legend>{s.name}</legend>
+          {s.models.map((m) => {
+            const ref = `${s.name}/${m.id}`, on = refs.includes(ref);
+            return (
+              <div key={m.id} className="form-row">
+                <label><input type="checkbox" checked={on} onChange={(e) => tick(s.name, m.id, e.target.checked)} /> {m.name || m.id}{m.name ? <span className="muted"> ({m.id})</span> : null}</label>
+                {on && <label>{radio(ref)} 기본</label>}
+              </div>);
+          })}
+          {!s.models.length && <p className="muted">모델이 없습니다</p>}
+        </fieldset>))}
+      {own.length > 0 && (
+        <fieldset><legend>프로파일 전용 설정</legend>
+          {own.map((ref) => <label key={ref}>{radio(ref)} <span className="mono">{ref}</span> 기본</label>)}
+        </fieldset>)}
+    </>
+  );
+}
+
 function RuntimeWarning({ version }: { version: string }) {
   return (
     <p className="alert">Pi 런타임 {version || "(버전 없음)"}이 설치되어 있지 않아 채팅이 시작되지 않습니다. 서버에서 <code>&lt;NFS_ROOT&gt;/agent/runtime/pi/{version || "<버전>"}</code> 폴더에 <code>npm install --ignore-scripts @earendil-works/pi-coding-agent@{version || "<버전>"}</code>를 실행하세요.</p>
@@ -126,13 +159,6 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
     return save(`${base}/model`, modelBody(model), () => load("model"));
   };
   const refs = refsOf(pick.sel);
-  const tick = (srv: string, id: string, on: boolean) => {
-    const ids = (pick.sel[srv] ?? []).filter((x) => x !== id);
-    const sel = { ...pick.sel, [srv]: on ? [...ids, id] : ids };
-    const next = refsOf(sel);
-    // Keep the default while it is still choosable; otherwise fall back to the first choosable model.
-    setPick({ sel, def: next.includes(pick.def) || own.includes(pick.def) ? pick.def : next[0] ?? own[0] ?? "" });
-  };
   const savePick = (e: React.FormEvent) => {
     e.preventDefault();
     if (!refs.includes(pick.def) && !own.includes(pick.def)) { setMsg(""); setErr("기본 모델을 고르세요"); return; }
@@ -177,22 +203,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         <h4>사용할 모델</h4>
         <fieldset disabled={!pi15} title={pi15 ? undefined : PI15} className="editor">
           {!servers.length && <p className="muted">등록된 모델 서버가 없습니다. 모델 서버 탭에서 먼저 등록하세요.</p>}
-          {servers.map((s) => (
-            <fieldset key={s.name}><legend>{s.name}</legend>
-              {s.models.map((m) => {
-                const ref = `${s.name}/${m.id}`, on = refs.includes(ref);
-                return (
-                  <div key={m.id} className="form-row">
-                    <label><input type="checkbox" checked={on} onChange={(e) => tick(s.name, m.id, e.target.checked)} /> {m.name || m.id}{m.name ? <span className="muted"> ({m.id})</span> : null}</label>
-                    {on && <label><input type="radio" name="default-model" checked={pick.def === ref} onChange={() => setPick({ ...pick, def: ref })} /> 기본</label>}
-                  </div>);
-              })}
-              {!s.models.length && <p className="muted">모델이 없습니다</p>}
-            </fieldset>))}
-          {own.length > 0 && (
-            <fieldset><legend>프로파일 전용 설정</legend>
-              {own.map((ref) => <label key={ref}><input type="radio" name="default-model" checked={pick.def === ref} onChange={() => setPick({ ...pick, def: ref })} /> <span className="mono">{ref}</span> 기본</label>)}
-            </fieldset>)}
+          <ModelPicker servers={servers} pick={pick} own={own} set={setPick} />
         </fieldset>
         <p className="muted">저장하면 이 프로파일의 models.json을 다시 씁니다. 실행 중인 세션에는 다음 시작 때 반영됩니다.</p>
         <div className="actions">{dPick && <Unsaved />}<button className="primary" disabled={!pi15}>사용할 모델 저장</button></div>
@@ -249,15 +260,23 @@ function NewProfile({ runtimes, onCreated }: { runtimes: string[]; onCreated: (n
   const [sys, setSys] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [servers, setServers] = useState<StoredServer[]>([]);
+  const [direct, setDirect] = useState(false);
+  const [pick, setPick] = useState<Pick>({ sel: {}, def: "" });
+  useEffect(() => { api<StoredServer[]>("/v1/admin/model-servers").then(setServers, () => setServers([])); }, []);
   const runtimeVersion = version || runtimes.at(-1) || "1.5.2";
+  // Registry models need Pi 1.5; with no usable server (or "직접 입력") the hand-typed fields are used.
+  const useReg = !direct && atLeast15(runtimeVersion) && servers.some((s) => s.models.length > 0);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const bad = keyProblem(model.apiKey);
+    const refs = refsOf(pick.sel);
+    if (useReg && !refs.includes(pick.def)) { setErr("모델을 하나 이상 고르고 기본을 정하세요"); return; }
+    const bad = useReg ? "" : keyProblem(model.apiKey);
     if (bad) { setErr(bad); return; }
     setBusy(true); setErr("");
     try {
-      await api("/v1/admin/profiles", { method: "POST", body: { name: name.trim(), runtimeVersion, model: modelBody(model), systemPrompt: sys } });
-      onCreated(name.trim()); setName(""); setModel(emptyModel); setSys("");
+      await api("/v1/admin/profiles", { method: "POST", body: { name: name.trim(), runtimeVersion, ...(useReg ? { refs, default: pick.def } : { model: modelBody(model) }), systemPrompt: sys } });
+      onCreated(name.trim()); setName(""); setModel(emptyModel); setSys(""); setPick({ sel: {}, def: "" });
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
   return (
@@ -271,8 +290,14 @@ function NewProfile({ runtimes, onCreated }: { runtimes: string[]; onCreated: (n
           : <input required value={runtimeVersion} onChange={(e) => setVersion(e.target.value)} />}
       </label>
       {!runtimes.includes(runtimeVersion) && <RuntimeWarning version={runtimeVersion} />}
-      <ModelFields m={model} set={setModel} keyHint="없으면 비워 둠" />
-      <p className="muted">모델 서버 탭에 등록한 서버는 만든 뒤 ‘사용할 모델’에서 고릅니다.</p>
+      {atLeast15(runtimeVersion) && servers.some((s) => s.models.length > 0) && (
+        <fieldset><legend>모델</legend>
+          <label><input type="radio" name="new-model-mode" checked={!direct} onChange={() => setDirect(false)} /> 모델 서버에서 고르기</label>
+          <label><input type="radio" name="new-model-mode" checked={direct} onChange={() => setDirect(true)} /> 직접 입력</label>
+        </fieldset>)}
+      {useReg
+        ? <ModelPicker servers={servers} pick={pick} own={[]} set={setPick} />
+        : <><ModelFields m={model} set={setModel} keyHint="없으면 비워 둠" /><p className="muted">모델 서버 탭에 서버를 등록하면(Pi 1.5 이상) 여기서 바로 고를 수 있습니다. 만든 뒤에는 ‘사용할 모델’에서 바꿉니다.</p></>}
       <label className="field">SYSTEM.md (시스템 프롬프트)<textarea rows={6} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
       <div className="actions"><button className="primary" disabled={busy}>만들기</button></div>
     </form>

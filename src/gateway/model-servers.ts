@@ -24,7 +24,10 @@ const fileOf = (p: Paths) => join(p.authDir, "model-servers.json");
 export async function loadModelServers(p: Paths): Promise<Record<string, RegServer>> {
   const d = await readJson<any>(fileOf(p));
   if (d === null) return {};
-  if (!isObj(d) || !isObj(d.servers)) throw new Error("model-servers.json has no servers object");
+  if (!isObj(d) || !isObj(d.servers)) throw fail(500, "model-servers.json has no servers object; fix it on NFS");
+  for (const [n, s] of Object.entries<any>(d.servers))
+    if (!isObj(s) || typeof s.baseUrl !== "string" || typeof s.api !== "string" || typeof s.apiKey !== "string" || !Array.isArray(s.models) || !s.models.every((m: any) => isObj(m) && typeof m.id === "string"))
+      throw fail(500, `model-servers.json: server "${n}" must be an object with baseUrl, api, apiKey and a models array; fix it on NFS`);
   return d.servers;
 }
 // shortcut: two admins saving at once can lose one update (same as keys.json); upgrade with a lock file if edits become frequent.
@@ -49,13 +52,24 @@ export async function syncProfileModels(dir: string, servers: Record<string, Reg
     chosen.get(s.provider)!.add(s.id);
   }
   for (const [name, ids] of chosen) {
-    if (Object.hasOwn(providers, name)) throw fail(409, `models.json already has a provider named "${name}" that the registry does not manage`);
     const srv = own(servers, name);
     if (!srv) throw fail(400, `unknown model server "${name}"`);
+    const ex = providers[name];
+    // Same connection as the registry entry: left by an interrupted earlier save, so it is ours to replace.
+    const ours = isObj(ex) && ex.baseUrl === srv.baseUrl && ex.api === srv.api && ex.apiKey === srv.apiKey && Array.isArray(ex.models) && ex.models.every((m: any) => srv.models.some((r) => r.id === m?.id));
+    if (Object.hasOwn(providers, name) && !ours) throw fail(409, `models.json already has a provider named "${name}" that the registry does not manage; remove it from models.json or rename the server`);
     providers[name] = { baseUrl: srv.baseUrl, api: srv.api, apiKey: srv.apiKey, ...(srv.headers && Object.keys(srv.headers).length ? { headers: srv.headers } : {}), ...(srv.compat ? { compat: srv.compat } : {}), models: srv.models.filter((m) => ids.has(m.id)) };
   }
   await mkdir(join(dir, "agent"), { recursive: true });
   await writeJson(file, { ...data, providers });
+}
+
+// 400 unless every ref names a registry server and one of its models.
+export function checkRefs(servers: Record<string, RegServer>, refs: string[]): void {
+  for (const r of refs) {
+    const s = splitRef(r), srv = s && own(servers, s.provider);
+    if (!srv || !srv.models.some((m) => m.id === s!.id)) throw fail(400, `unknown model "${r}"`);
+  }
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -65,6 +79,8 @@ const apiKey = { type: "string", maxLength: 500, pattern: "^[\\x21-\\x7e]*$" } a
 const num = { type: "number", minimum: 0 } as const;
 const modelItem = {
   type: "object", required: ["id"], propertyNames: { pattern: "^[A-Za-z][A-Za-z0-9]{0,40}$" },
+  // Per-model connection fields would bypass piLiteral, hasKey and the same-origin rule: only the server level sets them.
+  not: { anyOf: [{ required: ["headers"] }, { required: ["baseUrl"] }, { required: ["apiKey"] }] },
   properties: {
     id: { type: "string", minLength: 1, maxLength: 200, pattern: "^[\\x21-\\x7e]+$" },
     name: { type: "string", maxLength: 200 },
@@ -73,7 +89,7 @@ const modelItem = {
     reasoning: { type: "boolean" },
     input: { type: "array", uniqueItems: true, items: { enum: ["text", "image"] }, contains: { const: "text" } },
     samplingParams: { type: "object" },
-    cost: { type: "object", additionalProperties: false, required: ["input", "output"], properties: { input: num, output: num, cacheRead: num, cacheWrite: num } },
+    cost: { type: "object", additionalProperties: false, required: ["input", "output"], properties: { input: num, output: num, cacheRead: num, cacheWrite: num, tiers: { type: "array", maxItems: 20, items: { type: "object" } } } },
   },
 } as const;
 const fields = {
@@ -110,7 +126,7 @@ function apply(old: RegServer | undefined, b: Body): RegServer {
       seen.add(m.id);
       if (m.samplingParams !== undefined && size(m.samplingParams) > 2000) throw fail(400, `model "${m.id}": samplingParams is too large`);
       // Pi requires all four cost fields.
-      const out = m.cost ? { ...m, cost: { input: m.cost.input, output: m.cost.output, cacheRead: m.cost.cacheRead ?? 0, cacheWrite: m.cost.cacheWrite ?? 0 } } : m;
+      const out = m.cost ? { ...m, cost: { ...m.cost, cacheRead: m.cost.cacheRead ?? 0, cacheWrite: m.cost.cacheWrite ?? 0 } } : m;
       if (size(out) > 8000) throw fail(400, `model "${m.id}" is too large`);
       return out;
     });
@@ -127,7 +143,7 @@ function apply(old: RegServer | undefined, b: Body): RegServer {
 const usedByOf = (uses: { profile: string; values: string[] }[], name: string, only?: Set<string>) =>
   uses.map(({ profile, values }) => ({ profile, models: values.map(splitRef).filter((s) => s?.provider === name && (!only || only.has(s.id))).map((s) => s!.id) })).filter((u) => u.models.length > 0);
 
-const decode = (stored: string) => (stored === "none" || stored === "" ? { ok: true as const, value: "" } : fromPiLiteral(stored));
+const decodeKey = (stored: string) => (stored === "none" || stored === "" ? { ok: true as const, value: "" } : fromPiLiteral(stored));
 
 export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelpers): void {
   const { opts, dirOf, gate } = h;
@@ -219,7 +235,7 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
     if (useStored) {
       const parts = [...(b.apiKey === undefined ? [["", stored!.apiKey]] : []), ...Object.entries(isObj(stored!.headers) ? stored!.headers : {})];
       for (const [h, form] of parts) {
-        const d = decode(String(form));
+        const d = h === "" ? decodeKey(String(form)) : fromPiLiteral(String(form));
         if (!d.ok) return { ok: false, status: null, ms: 0, error: REVIEW_REASON };
         secrets.push(String(form), d.value);
         if (h === "") key = d.value; else extra[h] = d.value;
@@ -256,10 +272,7 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
     if (refs.length > 0) gate(pj);
     const prev: string[] = Array.isArray(pj.modelRefs) ? pj.modelRefs.filter((r: unknown) => typeof r === "string") : [];
     const servers = await loadModelServers(p);
-    for (const r of refs) {
-      const s = splitRef(r), srv = s && own(servers, s.provider);
-      if (!srv || !srv.models.some((m) => m.id === s!.id)) throw fail(400, `unknown model "${r}"`);
-    }
+    checkRefs(servers, refs);
     if (!refs.includes(def)) {
       // Otherwise only a hand-made provider's model already in models.json; a provider that the old or new selection manages is rewritten below.
       const managed = new Set([...refs, ...prev].map((r) => splitRef(r)?.provider));

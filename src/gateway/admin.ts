@@ -8,7 +8,7 @@ import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import { readAudit } from "./audit.ts";
 import type { GatewayConfig } from "./http.ts";
-import { registerModelServers } from "./model-servers.ts";
+import { checkRefs, loadModelServers, registerModelServers, syncProfileModels } from "./model-servers.ts";
 import { fromPiLiteral, piLiteral } from "./pi-literal.ts";
 import { readHead, sameOrigin, scrubber } from "./probe.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
@@ -211,30 +211,35 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       (e) => ({ name, valid: false, error: e instanceof ProfileError ? e.message : "profile unreadable" }),
     ))));
 
-  // Either a copy ({name, from}) or a new profile ({name, runtimeVersion, model, systemPrompt?}).
-  v1.post<{ Body: { name: string; from?: string; runtimeVersion?: string; model?: ModelInput; systemPrompt?: string } }>("/admin/profiles", opts({
+  // Either a copy ({name, from}) or a new profile ({name, runtimeVersion, systemPrompt?} with model, or with registry refs + default).
+  v1.post<{ Body: { name: string; from?: string; runtimeVersion?: string; model?: ModelInput; refs?: string[]; default?: string; systemPrompt?: string } }>("/admin/profiles", opts({
     body: {
       type: "object", additionalProperties: false, required: ["name"],
-      properties: { name: str, from: str, runtimeVersion: { type: "string", minLength: 1, maxLength: 64, pattern: "^[0-9A-Za-z._-]+$" }, model: modelSchema, systemPrompt: { type: "string" } },
+      properties: { name: str, from: str, runtimeVersion: { type: "string", minLength: 1, maxLength: 64, pattern: "^[0-9A-Za-z._-]+$" }, model: modelSchema, systemPrompt: { type: "string" },
+        refs: { type: "array", minItems: 1, maxItems: 50, uniqueItems: true, items: { type: "string", minLength: 3, maxLength: 240 } }, default: { type: "string", minLength: 3, maxLength: 240 } },
     },
   }), async (req, reply) => {
-    const { name, from, runtimeVersion, model, systemPrompt } = req.body;
+    const { name, from, runtimeVersion, model, refs, default: def, systemPrompt } = req.body;
     target(req, name);
     const fresh = from === undefined;
-    if (fresh && (!runtimeVersion || !model)) throw fail(400, "from, or runtimeVersion and model, required");
-    if (!fresh && (runtimeVersion || model || systemPrompt !== undefined)) throw fail(400, "from cannot be combined with runtimeVersion, model or systemPrompt");
+    if (fresh && (!runtimeVersion || (!model) === (!refs))) throw fail(400, "from, or runtimeVersion and either model or refs, required");
+    if (!fresh && (runtimeVersion || model || refs || systemPrompt !== undefined)) throw fail(400, "from cannot be combined with runtimeVersion, model, refs or systemPrompt");
+    if ((refs === undefined) !== (def === undefined)) throw fail(400, "refs and default go together");
+    if (refs && !refs.includes(def!)) throw fail(400, `default model "${def}" is not in the chosen models`);
+    const servers = refs ? await loadModelServers(p) : {};
+    if (refs) checkRefs(servers, refs);
     if (runtimeVersion === "." || runtimeVersion === "..") throw fail(400, "invalid runtimeVersion");
     if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
     const src = fresh ? "" : await dirOf(from);
     const dst = p.profileDir(name);
-    const profileJson = fresh ? { agent: "pi", runtimeVersion, model: `${PROVIDER}/${model!.id}`, tools: ["read", "grep", "find", "ls"], isolation: "account", allowShellWithoutContainer: false, ...(runtimeAtLeast15(runtimeVersion) ? { piContextFiles: false, piMcp: false, piExtensions: false } : {}) } : null;
+    const profileJson = fresh ? { agent: "pi", runtimeVersion, model: refs ? def : `${PROVIDER}/${model!.id}`, ...(refs ? { modelRefs: refs } : {}), tools: ["read", "grep", "find", "ls"], isolation: "account", allowShellWithoutContainer: false, ...(runtimeAtLeast15(runtimeVersion) ? { piContextFiles: false, piMcp: false, piExtensions: false } : {}) } : null;
     if (profileJson) { validateProfile(name, profileJson, dst); gateProfileJson(profileJson); } // 422 before anything is written
     await mkdir(p.profilesRoot, { recursive: true });
     try { await mkdir(dst); } catch (e: any) { throw e.code === "EEXIST" ? fail(409, `profile "${name}" already exists`) : e; }
     try {
       if (!fresh) await cp(src, dst, { recursive: true, force: false });
       else {
-        await writeModel(dst, model!);
+        if (refs) await syncProfileModels(dst, servers, refs, []); else await writeModel(dst, model!);
         await writeText(join(dst, "agent", "SYSTEM.md"), systemPrompt ?? "");
         await writeJson(join(dst, "profile.json"), profileJson); // last: the profile is listed only once it is complete
       }

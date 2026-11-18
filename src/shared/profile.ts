@@ -108,10 +108,10 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   if (!Array.isArray(mcpTools) || mcpTools.length > 64 || !mcpTools.every((t) => typeof t === "string" && MCP_TOOL_RE.test(t))) {
     return fail(`profile "${name}": mcpTools must be an array (max 64) of codemode, tool_search or mcp__<server>__*`);
   }
-  // Registry selections (written by their own screens): shape only.
+  // Registry selections (written by their own screens): shape only. 240 covers "<server, 32>/<model id, 200>".
   for (const k of ["modelRefs", "skills", "mcpServers"]) {
     const v = raw[k];
-    if (v !== undefined && (!Array.isArray(v) || v.length > 200 || !v.every((x) => nonEmpty(x) && x.length <= 200))) {
+    if (v !== undefined && (!Array.isArray(v) || v.length > 200 || !v.every((x) => nonEmpty(x) && x.length <= 240))) {
       return fail(`profile "${name}": ${k} must be an array of non-empty strings`);
     }
   }

@@ -34,22 +34,32 @@ function RuntimeWarning({ version }: { version: string }) {
 let unsaved = false;
 export const leaveOk = () => !unsaved || window.confirm("저장하지 않은 변경이 있습니다. 버리고 이동할까요?");
 
+const RO = ["read", "grep", "find", "ls"], RW = ["bash", "write", "edit"];
+type ToolsForm = { tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string };
+const toolsOf = (pj: unknown): ToolsForm => {
+  const o = (pj && typeof pj === "object" ? pj : {}) as Record<string, unknown>;
+  return { tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "" };
+};
+
 const Unsaved = () => <span className="badge err" role="status">저장 안 됨</span>;
 
-function Editor({ name, onSaved, onDirty }: { name: string; onSaved: () => void; onDirty: (d: boolean) => void }) {
+function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string; runtimes: string[]; onSaved: () => void; onDirty: (d: boolean) => void; onDeleted: () => void }) {
   const [json, setJson] = useState<string | null>(null);
   const [sys, setSys] = useState("");
   const [warn, setWarn] = useState("");
   const [model, setModel] = useState<ModelForm>(emptyModel);
   const [hasKey, setHasKey] = useState(false);
   const [runtime, setRuntime] = useState<{ ok: boolean; version: string }>({ ok: true, version: "" });
-  const [orig, setOrig] = useState({ json: "", sys: "", model: JSON.stringify(emptyModel) });
+  const [tf, setTf] = useState<ToolsForm>(toolsOf(null));
+  const [orig, setOrig] = useState({ json: "", sys: "", model: JSON.stringify(emptyModel), tools: "" });
+  const [test, setTest] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false });
+  const [delAsk, setDelAsk] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const cur = useRef({ json, sys, model, orig });
-  cur.current = { json, sys, model, orig };
+  const cur = useRef({ json, sys, model, tf, orig });
+  cur.current = { json, sys, model, tf, orig };
   // Refreshes from the server: the section just saved (or everything on first load) is replaced; the others only if they have no unsaved edits.
-  const load = useCallback((which: "all" | "model" | "json" | "none" = "all") => {
+  const load = useCallback((which: "all" | "model" | "json" | "tools" | "none" = "all") => {
     api<Detail>(`/v1/admin/profiles/${encodeURIComponent(name)}`).then(
       (d) => {
         const j = JSON.stringify(d.profileJson, null, 2);
@@ -57,6 +67,8 @@ function Editor({ name, onSaved, onDirty }: { name: string; onSaved: () => void;
         setWarn(d.error ?? "");
         const c = cur.current, take = (s: string, dirty: boolean) => which === "all" || which === s || !dirty;
         if (take("json", c.json !== null && c.json !== c.orig.json)) { setJson(j); setOrig((o) => ({ ...o, json: j })); }
+        const t = toolsOf(d.profileJson);
+        if (take("tools", JSON.stringify(c.tf) !== c.orig.tools)) { setTf(t); setOrig((o) => ({ ...o, tools: JSON.stringify(t) })); }
         if (take("model", JSON.stringify(c.model) !== c.orig.model)) { setModel(m); setOrig((o) => ({ ...o, model: JSON.stringify(m) })); }
         if (take("sys", c.sys !== c.orig.sys)) { setSys(d.systemPrompt); setOrig((o) => ({ ...o, sys: d.systemPrompt })); }
         setHasKey(!!d.model?.hasKey);
@@ -66,8 +78,8 @@ function Editor({ name, onSaved, onDirty }: { name: string; onSaved: () => void;
       (e) => setErr(errText(e)));
   }, [name]);
   useEffect(() => load(), [load]);
-  const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys, dModel = JSON.stringify(model) !== orig.model;
-  const dirty = dJson || dSys || dModel;
+  const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools;
+  const dirty = dJson || dSys || dModel || dTools;
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async (url: string, body: object, after?: () => void) => {
@@ -87,6 +99,30 @@ function Editor({ name, onSaved, onDirty }: { name: string; onSaved: () => void;
     if (bad) { setMsg(""); setErr(bad); return; }
     return save(`${base}/model`, modelBody(model), () => load("model"));
   };
+  const needShell = tf.tools.some((t) => !RO.includes(t));
+  const saveTools = (e: React.FormEvent) => {
+    e.preventDefault();
+    const idle = Number(tf.idle);
+    if (needShell && !tf.shell) { setMsg(""); setErr("bash·write·edit 등은 ‘셸 도구 허용’을 켜야 저장할 수 있습니다"); return; }
+    if (!(idle > 0)) { setMsg(""); setErr("유휴 종료 시간은 0보다 큰 숫자여야 합니다"); return; }
+    if (!tf.rv) { setMsg(""); setErr("런타임 버전을 고르세요"); return; }
+    let o: object;
+    try { o = JSON.parse(orig.json); } catch { setErr("profile.json을 읽을 수 없습니다"); return; }
+    return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv } }, () => { setWarn(""); load("tools"); });
+  };
+  const flip = (t: string, on: boolean) => setTf({ ...tf, tools: on ? [...tf.tools, t] : tf.tools.filter((x) => x !== t) });
+  const runTest = async () => {
+    setTest({ busy: true });
+    try {
+      const r = await api<{ ok: boolean; status: number | null; ms: number; error?: string }>(`${base}/model-test`, { method: "POST", body: { baseUrl: model.baseUrl.trim(), id: model.id.trim(), ...(model.apiKey ? { apiKey: model.apiKey } : {}) } });
+      setTest({ busy: false, ok: r.ok, text: r.ok ? `연결됨 (HTTP ${r.status}, ${r.ms} ms)` : `실패: ${r.status === null ? "응답 없음" : `HTTP ${r.status}`}${r.error ? ` — ${r.error}` : ""}` });
+    } catch (e) { setTest({ busy: false, ok: false, text: `실패: ${errText(e)}` }); }
+  };
+  const del = async () => {
+    setMsg(""); setErr("");
+    try { await api(base, { method: "DELETE" }); onDeleted(); }
+    catch (e) { setDelAsk(false); setErr((e as { status?: number }).status === 409 ? "이 프로파일에 세션이 있어 지울 수 없습니다. 세션 탭에서 먼저 지우세요." : errText(e)); }
+  };
   if (json === null) return <div className="card">{err ? <p role="alert" className="alert">{err}</p> : <p className="muted">불러오는 중…</p>}</div>;
   return (
     <div className="card editor">
@@ -97,7 +133,21 @@ function Editor({ name, onSaved, onDirty }: { name: string; onSaved: () => void;
       {msg && <p role="status" className="status">{msg}</p>}
       <form className="editor" aria-label="모델 설정" onSubmit={saveModel}>
         <ModelFields m={model} set={setModel} keyHint={hasKey ? "저장됨 (비우면 그대로)" : "없으면 비워 둠"} />
-        <div className="actions">{dModel && <Unsaved />}<button className="primary">모델 설정 저장</button></div>
+        <div className="actions">{dModel && <Unsaved />}<button type="button" disabled={test.busy || !model.baseUrl.trim() || !model.id.trim()} onClick={runTest}>{test.busy ? "시험 중…" : "연결 시험"}</button><button className="primary">모델 설정 저장</button></div>
+        {test.text && (test.ok ? <p role="status" className="status">{test.text}</p> : <p role="alert" className="alert">{test.text}</p>)}
+      </form>
+      <form className="editor" aria-label="도구·실행 설정" onSubmit={saveTools}>
+        <h4>도구·실행 설정</h4>
+        <fieldset><legend>도구</legend>
+          {[...RO, ...RW, ...tf.tools.filter((t) => ![...RO, ...RW].includes(t))].map((t) => <label key={t}><input type="checkbox" checked={tf.tools.includes(t)} onChange={(e) => flip(t, e.target.checked)} /> {t}{RO.includes(t) ? "" : " (쓰기·실행)"}</label>)}
+        </fieldset>
+        {needShell && <p className="alert">쓰기·실행 도구는 서버 계정 권한으로 동작합니다. 경로 차단이 셸을 막지 못하므로 신뢰하는 프로파일에만 켜세요.</p>}
+        <label><input type="checkbox" checked={tf.shell} onChange={(e) => setTf({ ...tf, shell: e.target.checked })} /> 셸 도구 허용 (컨테이너 없이 — 경로 차단이 셸을 막지 못함)</label>
+        <label className="field">격리<select disabled title="아직 지원하지 않음" value="account"><option value="account">account</option></select></label>
+        <label><input type="checkbox" checked={tf.attach} onChange={(e) => setTf({ ...tf, attach: e.target.checked })} /> lot 요약 첨부</label>
+        <label className="field">유휴 종료 시간 (초)<input type="number" min={1} value={tf.idle} onChange={(e) => setTf({ ...tf, idle: e.target.value })} /></label>
+        <label className="field">런타임 버전<select value={tf.rv} onChange={(e) => setTf({ ...tf, rv: e.target.value })}>{[...new Set([...runtimes, tf.rv])].filter(Boolean).map((v) => <option key={v}>{v}</option>)}</select></label>
+        <div className="actions">{dTools && <Unsaved />}<button className="primary">도구·실행 설정 저장</button></div>
       </form>
       <label className="field">SYSTEM.md (시스템 프롬프트)<textarea rows={10} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
       <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys }, () => { setOrig((o) => ({ ...o, sys })); load("none"); })}>SYSTEM.md 저장</button></div>
@@ -106,6 +156,9 @@ function Editor({ name, onSaved, onDirty }: { name: string; onSaved: () => void;
         <label className="field">profile.json<textarea rows={14} spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} /></label>
         <div className="actions">{dJson && <Unsaved />}<button className="primary" onClick={saveJson}>profile.json 저장</button></div>
       </details>
+      <div className="actions">{delAsk
+        ? <span className="confirm">삭제할까요? 되돌릴 수 없습니다 <button className="danger sm" onClick={del}>예</button><button className="sm" onClick={() => setDelAsk(false)}>아니오</button></span>
+        : <button className="danger" onClick={() => setDelAsk(true)}>프로파일 삭제</button>}</div>
     </div>
   );
 }
@@ -187,7 +240,7 @@ export function Profiles() {
             </li>))}
         </ul>
         {sel
-          ? <Editor key={sel} name={sel} onSaved={reload} onDirty={setDirty} />
+          ? <Editor key={sel} name={sel} runtimes={runtimes} onSaved={reload} onDirty={setDirty} onDeleted={() => { setDirty(false); setSel(""); setNote("삭제했습니다"); reload(); }} />
           : (
             <div className="editor">
               <NewProfile runtimes={runtimes} onCreated={created} />

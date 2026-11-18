@@ -8,12 +8,15 @@ import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import { readAudit } from "./audit.ts";
 import type { GatewayConfig } from "./http.ts";
+import { registerModelServers } from "./model-servers.ts";
 import { fromPiLiteral, piLiteral } from "./pi-literal.ts";
+import { readHead, sameOrigin, scrubber } from "./probe.ts";
+import { listModelRefs, splitRef } from "../shared/models.ts";
 import { liveServers } from "./route.ts";
 import { DEFAULT_ADMIN } from "./users.ts";
 import type { UserPatch } from "./users.ts";
 
-const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
+export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 const PI15 = "이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다";
 // 422 when the profile's runtime is below 1.5.
 export const gate = (profileJson: any) => { if (!runtimeAtLeast15(profileJson?.runtimeVersion)) throw fail(422, PI15); };
@@ -57,13 +60,13 @@ async function countIndex(file: string): Promise<{ entries: number; unprocessed:
     return { entries, unprocessed, truncated: true };
   } finally { await fh.close(); }
 }
-async function readHead(r: Response, max: number): Promise<string> {
-  const rd = r.body?.getReader(); if (!rd) return "";
-  const chunks: Uint8Array[] = []; let n = 0;
-  while (n < max) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); n += value.length; }
-  await rd.cancel().catch(() => {});
-  return Buffer.concat(chunks).toString("utf8");
-}
+// A symlinked SYSTEM.md or models.json may point outside the profile: neither read nor replace it.
+export const agentFile = async (dir: string, name: string) => {
+  const file = join(dir, "agent", name);
+  const l = await lstat(file).catch((e) => { if (!missing(e)) throw e; return null; });
+  if (l?.isSymbolicLink()) throw fail(422, `${name} is a symlink; edit it on NFS`);
+  return file;
+};
 const PI_CLI = "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
 const PROVIDER = "internal"; // the provider the web screens create and edit; other providers in models.json are kept
 // Pi fails on a non-ASCII key ("model returned no answer"), so only printable ASCII is accepted.
@@ -78,6 +81,8 @@ const modelSchema = {
     api: { enum: ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] },
   },
 } as const;
+// Passed to the feature files that registerAdmin calls (registerModelServers, …).
+export type AdminHelpers = { opts: (schema?: object) => object; fail: typeof fail; dirOf: (name: string) => Promise<string>; agentFile: typeof agentFile; writeText: (file: string, text: string) => Promise<void>; gate: typeof gate };
 type ModelInput = { baseUrl: string; id: string; apiKey?: string; contextWindow?: number; maxTokens?: number; api?: string };
 
 export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: ReturnType<typeof paths>): void {
@@ -102,13 +107,6 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     return dir;
   };
 
-  // A symlinked SYSTEM.md or models.json may point outside the profile: neither read nor replace it.
-  const agentFile = async (dir: string, name: string) => {
-    const file = join(dir, "agent", name);
-    const l = await lstat(file).catch((e) => { if (!missing(e)) throw e; return null; });
-    if (l?.isSymbolicLink()) throw fail(422, `${name} is a symlink; edit it on NFS`);
-    return file;
-  };
   const systemFile = (dir: string) => agentFile(dir, "SYSTEM.md");
   const writeText = async (file: string, text: string) => {
     const tmp = `${file}.${randomUUID()}.tmp`;
@@ -142,6 +140,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     await mkdir(join(dir, "agent"), { recursive: true });
     await writeJson(file, { ...data, providers });
   };
+  registerModelServers(v1, p, { opts, fail, dirOf, agentFile, writeText, gate });
   const runtimeInstalled = (version: unknown) =>
     typeof version === "string" && /^[0-9A-Za-z._-]+$/.test(version) && version !== "." && version !== ".."
       ? stat(join(p.runtime("pi", version), PI_CLI)).then((s) => s.isFile(), () => false)
@@ -282,10 +281,10 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const baseUrl = req.body.baseUrl ?? stored?.baseUrl;
     const id = req.body.id ?? stored?.id;
     // The stored key is only sent to the stored server: a different origin needs the key typed in.
-    const sameOrigin = !req.body.baseUrl || !stored?.baseUrl || (() => { try { return new URL(req.body.baseUrl!).origin === new URL(stored.baseUrl).origin; } catch { return false; } })();
+    const same = !req.body.baseUrl || !stored?.baseUrl || sameOrigin(req.body.baseUrl, stored.baseUrl);
     let key = req.body.apiKey ?? "";
     let storedForm = "";
-    if (req.body.apiKey === undefined && sameOrigin && typeof storedKey === "string") {
+    if (req.body.apiKey === undefined && same && typeof storedKey === "string") {
       storedForm = storedKey;
       const d = storedKey === "none" ? { ok: true as const, value: "none" } : fromPiLiteral(storedKey);
       if (!d.ok) return { ok: false, status: null, ms: 0, error: d.reason };
@@ -293,9 +292,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     }
     if (!baseUrl || !id) throw fail(400, "baseUrl and id required");
     const t0 = Date.now();
-    // Mask the key (raw, JSON-escaped, URL-encoded) in the whole text before truncating, so a key straddling the cut cannot leak a fragment.
-    const variants = [...new Set([key, storedForm].filter((k) => k && k !== "none").flatMap((k) => [k, JSON.stringify(k).slice(1, -1), encodeURIComponent(k)]))];
-    const scrub = (s: string) => variants.reduce((t, v) => t.split(v).join("***"), s);
+    const scrub = scrubber([key, storedForm]);
     try {
       const r = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
@@ -360,8 +357,14 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     });
     const profileJson = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
     const systemPrompt = await readFile(await systemFile(dir), "utf8").catch((e) => { if (!missing(e)) throw e; return ""; });
-    const model = await readModel(dir, profileJson?.model).catch((e) => { if (e?.statusCode === 422) return null; throw e; });
-    return { profileJson, systemPrompt, model, runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
+    const modelRefs: string[] = Array.isArray(profileJson?.modelRefs) ? profileJson.modelRefs.filter((r: unknown) => typeof r === "string") : [];
+    const managed = new Set(modelRefs.map((r) => splitRef(r)?.provider));
+    const linked = await agentFile(dir, "models.json").then(() => false, (e) => { if (e?.statusCode === 422) return true; throw e; });
+    const models = linked ? [] : (await listModelRefs(join(dir, "agent"))).map((ref) => ({ ref, managed: managed.has(splitRef(ref)?.provider) }));
+    // The legacy editor shows the default model only when its provider is hand-made ("프로파일 전용 설정").
+    const model = typeof profileJson?.model === "string" && managed.has(splitRef(profileJson.model)?.provider) ? null
+      : await readModel(dir, profileJson?.model).catch((e) => { if (e?.statusCode === 422) return null; throw e; });
+    return { profileJson, systemPrompt, model, modelRefs, models, runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
   });
 
   v1.put<{ Params: { name: string }; Body: { profileJson?: object; systemPrompt?: string } }>("/admin/profiles/:name", opts({

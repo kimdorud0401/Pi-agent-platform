@@ -1,0 +1,276 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import type { FastifyInstance } from "fastify";
+import { readJson, writeJson } from "../shared/json-file.ts";
+import { listModelRefs, splitRef } from "../shared/models.ts";
+import type { paths } from "../shared/paths.ts";
+import { validateProfile } from "../shared/profile.ts";
+import type { AdminHelpers } from "./admin.ts";
+import { agentFile, fail } from "./admin.ts";
+import { PI_BUILTIN_PROVIDERS } from "./pi-providers.ts";
+import { fromPiLiteral, piLiteral, REVIEW_REASON } from "./pi-literal.ts";
+import { readHead, sameOrigin, scrubber } from "./probe.ts";
+import { fanOut, profilesUsing } from "./profile-refs.ts";
+
+type Paths = ReturnType<typeof paths>;
+export type RegModel = { id: string; name?: string; contextWindow?: number; maxTokens?: number; reasoning?: boolean; input?: ("text" | "image")[]; samplingParams?: object; cost?: { input: number; output: number; cacheRead: number; cacheWrite: number }; [k: string]: unknown };
+export type RegServer = { baseUrl: string; api: string; apiKey: string; headers?: Record<string, string>; compat?: object; models: RegModel[]; updatedAt: string };
+
+const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (o && Object.hasOwn(o, k) ? o[k] : undefined);
+const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
+const fileOf = (p: Paths) => join(p.authDir, "model-servers.json");
+
+// A missing file means no servers; a file without a servers object fails closed (like KeyStore.load).
+export async function loadModelServers(p: Paths): Promise<Record<string, RegServer>> {
+  const d = await readJson<any>(fileOf(p));
+  if (d === null) return {};
+  if (!isObj(d) || !isObj(d.servers)) throw new Error("model-servers.json has no servers object");
+  return d.servers;
+}
+// shortcut: two admins saving at once can lose one update (same as keys.json); upgrade with a lock file if edits become frequent.
+async function saveModelServers(p: Paths, servers: Record<string, RegServer>): Promise<void> {
+  await mkdir(p.authDir, { recursive: true });
+  await writeJson(fileOf(p), { servers });
+}
+
+// Rewrites <dir>/agent/models.json so it holds exactly the registry providers named by refs (each with only the chosen models) and keeps every provider it does not manage.
+export async function syncProfileModels(dir: string, servers: Record<string, RegServer>, refs: string[], prevRefs: string[]): Promise<void> {
+  const file = await agentFile(dir, "models.json");
+  let data: any;
+  try { data = (await readJson<any>(file)) ?? {}; } catch (e) { if (e instanceof SyntaxError) throw fail(422, "models.json is not valid JSON; fix it on NFS first"); throw e; }
+  if (!isObj(data)) throw fail(422, "models.json must be an object; fix it on NFS first");
+  const providers: Record<string, any> = isObj(data.providers) ? { ...data.providers } : {};
+  for (const r of prevRefs) { const s = splitRef(r); if (s) delete providers[s.provider]; }
+  const chosen = new Map<string, Set<string>>();
+  for (const r of refs) {
+    const s = splitRef(r);
+    if (!s) throw fail(400, `invalid model ref "${r}"`);
+    if (!chosen.has(s.provider)) chosen.set(s.provider, new Set());
+    chosen.get(s.provider)!.add(s.id);
+  }
+  for (const [name, ids] of chosen) {
+    if (Object.hasOwn(providers, name)) throw fail(409, `models.json already has a provider named "${name}" that the registry does not manage`);
+    const srv = own(servers, name);
+    if (!srv) throw fail(400, `unknown model server "${name}"`);
+    providers[name] = { baseUrl: srv.baseUrl, api: srv.api, apiKey: srv.apiKey, ...(srv.headers && Object.keys(srv.headers).length ? { headers: srv.headers } : {}), ...(srv.compat ? { compat: srv.compat } : {}), models: srv.models.filter((m) => ids.has(m.id)) };
+  }
+  await mkdir(join(dir, "agent"), { recursive: true });
+  await writeJson(file, { ...data, providers });
+}
+
+const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const API = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"];
+const baseUrl = { type: "string", minLength: 1, maxLength: 500, pattern: "^https?://" } as const;
+const apiKey = { type: "string", maxLength: 500, pattern: "^[\\x21-\\x7e]*$" } as const;
+const num = { type: "number", minimum: 0 } as const;
+const modelItem = {
+  type: "object", required: ["id"], propertyNames: { pattern: "^[A-Za-z][A-Za-z0-9]{0,40}$" },
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: 200, pattern: "^[\\x21-\\x7e]+$" },
+    name: { type: "string", maxLength: 200 },
+    contextWindow: { type: "integer", minimum: 1024, maximum: 10_000_000 },
+    maxTokens: { type: "integer", minimum: 1, maximum: 1_000_000 },
+    reasoning: { type: "boolean" },
+    input: { type: "array", uniqueItems: true, items: { enum: ["text", "image"] }, contains: { const: "text" } },
+    samplingParams: { type: "object" },
+    cost: { type: "object", additionalProperties: false, required: ["input", "output"], properties: { input: num, output: num, cacheRead: num, cacheWrite: num } },
+  },
+} as const;
+const fields = {
+  baseUrl, api: { enum: API }, apiKey,
+  // null deletes a header / the compat object; explicit null types stop ajv from coercing null to "".
+  headers: { type: "object", maxProperties: 20, propertyNames: { pattern: "^[A-Za-z0-9-]{1,64}$" }, additionalProperties: { type: ["string", "null"], minLength: 1, maxLength: 500, pattern: "^[\\x20-\\x7e]+$" } },
+  compat: { type: ["object", "null"] },
+  models: { type: "array", maxItems: 200, items: modelItem },
+} as const;
+type Body = { baseUrl?: string; api?: string; apiKey?: string; headers?: Record<string, string | null>; compat?: object | null; models?: RegModel[] };
+
+const checkName = (n: string) => { if (!NAME_RE.test(n)) throw fail(400, "server name: lowercase letters, digits, _ and - (max 32), starting with a letter or digit"); };
+const size = (v: unknown) => JSON.stringify(v).length;
+
+// Applies a POST/PUT body to the stored entry (undefined on create). Omitted fields keep what is stored; an empty apiKey keeps the stored key.
+function apply(old: RegServer | undefined, b: Body): RegServer {
+  const url = b.baseUrl ?? old!.baseUrl;
+  try { new URL(url); } catch { throw fail(400, "baseUrl is not a valid URL"); }
+  const headers: Record<string, string> = { ...old?.headers };
+  for (const [k, v] of Object.entries(b.headers ?? {})) {
+    if (k.toLowerCase() === "authorization") throw fail(400, "the authorization header is set by the key field");
+    for (const h of Object.keys(headers)) if (h.toLowerCase() === k.toLowerCase()) delete headers[h];
+    if (v !== null) headers[k] = piLiteral(v);
+  }
+  if (Object.keys(headers).length > 20) throw fail(400, "at most 20 headers");
+  let compat = old?.compat;
+  if (b.compat === null) compat = undefined;
+  else if (b.compat !== undefined) { if (size(b.compat) > 4000) throw fail(400, "compat is too large (max 4000 characters)"); compat = b.compat; }
+  let models = old?.models ?? [];
+  if (b.models) {
+    const seen = new Set<string>();
+    models = b.models.map((m) => {
+      if (seen.has(m.id)) throw fail(400, `duplicate model id "${m.id}"`);
+      seen.add(m.id);
+      if (m.samplingParams !== undefined && size(m.samplingParams) > 2000) throw fail(400, `model "${m.id}": samplingParams is too large`);
+      // Pi requires all four cost fields.
+      const out = m.cost ? { ...m, cost: { input: m.cost.input, output: m.cost.output, cacheRead: m.cost.cacheRead ?? 0, cacheWrite: m.cost.cacheWrite ?? 0 } } : m;
+      if (size(out) > 8000) throw fail(400, `model "${m.id}" is too large`);
+      return out;
+    });
+  }
+  return {
+    baseUrl: url, api: b.api ?? old?.api ?? "openai-completions",
+    apiKey: b.apiKey ? piLiteral(b.apiKey) : (old?.apiKey ?? "none"),
+    ...(Object.keys(headers).length ? { headers } : {}), ...(compat ? { compat } : {}),
+    models, updatedAt: new Date().toISOString(),
+  };
+}
+
+// usedBy for this server: per profile, the model ids it uses (optionally only those in `only`).
+const usedByOf = (uses: { profile: string; values: string[] }[], name: string, only?: Set<string>) =>
+  uses.map(({ profile, values }) => ({ profile, models: values.map(splitRef).filter((s) => s?.provider === name && (!only || only.has(s.id))).map((s) => s!.id) })).filter((u) => u.models.length > 0);
+
+const decode = (stored: string) => (stored === "none" || stored === "" ? { ok: true as const, value: "" } : fromPiLiteral(stored));
+
+export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelpers): void {
+  const { opts, dirOf, gate } = h;
+
+  v1.get("/admin/model-servers", opts(), async () => {
+    const servers = await loadModelServers(p);
+    const { uses } = await profilesUsing(p, "modelRefs");
+    return Object.keys(servers).sort().map((name) => {
+      const s = servers[name];
+      const hasKey = typeof s.apiKey === "string" && s.apiKey !== "" && s.apiKey !== "none";
+      return {
+        name, baseUrl: s.baseUrl, api: s.api, hasKey, keyNeedsReview: hasKey && !fromPiLiteral(s.apiKey).ok,
+        headerNames: Object.keys(isObj(s.headers) ? s.headers : {}), ...(s.compat ? { compat: s.compat } : {}),
+        models: Array.isArray(s.models) ? s.models : [], updatedAt: s.updatedAt, usedBy: usedByOf(uses, name),
+      };
+    });
+  });
+
+  v1.post<{ Body: Body & { name: string } }>("/admin/model-servers", opts({
+    body: { type: "object", additionalProperties: false, required: ["name", "baseUrl"], properties: { name: { type: "string", minLength: 1, maxLength: 32 }, ...fields } },
+  }), async (req, reply) => {
+    const { name, ...b } = req.body;
+    checkName(name);
+    if (name === "internal" || PI_BUILTIN_PROVIDERS.includes(name)) throw fail(400, `"${name}" is a reserved provider name`);
+    req.audit = { target: name };
+    const servers = await loadModelServers(p);
+    if (Object.hasOwn(servers, name)) throw fail(409, `server "${name}" already exists`);
+    await saveModelServers(p, { ...servers, [name]: apply(undefined, b) });
+    return reply.code(201).send({ name });
+  });
+
+  v1.put<{ Params: { name: string }; Body: Body }>("/admin/model-servers/:name", opts({
+    body: { type: "object", additionalProperties: false, minProperties: 1, properties: fields },
+  }), async (req, reply) => {
+    const { name } = req.params;
+    checkName(name);
+    req.audit = { target: name };
+    const servers = await loadModelServers(p);
+    const old = own(servers, name);
+    if (!old) throw fail(404, `server "${name}" not found`);
+    const next = apply(old, req.body);
+    const { uses } = await profilesUsing(p, "modelRefs");
+    if (req.body.models) {
+      const kept = new Set(next.models.map((m) => m.id));
+      const dropped = new Set(old.models.map((m) => m.id).filter((id) => !kept.has(id)));
+      const usedBy = usedByOf(uses, name, dropped);
+      if (usedBy.length) return reply.code(409).send({ error: "model in use", usedBy });
+    }
+    const all = { ...servers, [name]: next };
+    await saveModelServers(p, all);
+    return { ok: true, ...await fanOut(usedByOf(uses, name).map((u) => u.profile), async (profile) => {
+      const pj = await readJson<any>(join(p.profileDir(profile), "profile.json"));
+      const refs = Array.isArray(pj?.modelRefs) ? pj.modelRefs : [];
+      await syncProfileModels(p.profileDir(profile), all, refs, refs);
+    }) };
+  });
+
+  v1.delete<{ Params: { name: string } }>("/admin/model-servers/:name", opts(), async (req, reply) => {
+    const { name } = req.params;
+    checkName(name);
+    req.audit = { target: name };
+    const servers = await loadModelServers(p);
+    if (!own(servers, name)) throw fail(404, `server "${name}" not found`);
+    const usedBy = usedByOf((await profilesUsing(p, "modelRefs")).uses, name);
+    if (usedBy.length) return reply.code(409).send({ error: "server in use", usedBy });
+    const { [name]: _gone, ...rest } = servers;
+    await saveModelServers(p, rest);
+    return reply.code(204).send();
+  });
+
+  // The registry's connection test. The stored key and headers are sent only to the stored server's origin and never returned.
+  v1.post<{ Body: { name?: string; baseUrl?: string; apiKey?: string; api?: string } }>("/admin/model-servers/fetch-models", opts({
+    body: { type: "object", additionalProperties: false, properties: { name: { type: "string", minLength: 1, maxLength: 32 }, baseUrl, apiKey, api: { enum: API } } },
+  }), async (req) => {
+    const b = req.body;
+    let stored: RegServer | undefined;
+    if (b.name !== undefined) {
+      checkName(b.name);
+      req.audit = { target: b.name };
+      stored = own(await loadModelServers(p), b.name);
+      if (!stored) throw fail(404, `server "${b.name}" not found`);
+    }
+    const url = b.baseUrl ?? stored?.baseUrl;
+    if (!url) throw fail(400, "baseUrl or name required");
+    const useStored = !!stored && (b.baseUrl === undefined || sameOrigin(b.baseUrl, stored.baseUrl));
+    const secrets: string[] = [];
+    let key = b.apiKey ?? "";
+    const extra: Record<string, string> = {};
+    if (useStored) {
+      const parts = [...(b.apiKey === undefined ? [["", stored!.apiKey]] : []), ...Object.entries(isObj(stored!.headers) ? stored!.headers : {})];
+      for (const [h, form] of parts) {
+        const d = decode(String(form));
+        if (!d.ok) return { ok: false, status: null, ms: 0, error: REVIEW_REASON };
+        secrets.push(String(form), d.value);
+        if (h === "") key = d.value; else extra[h] = d.value;
+      }
+    }
+    secrets.push(key);
+    const api = b.api ?? stored?.api ?? "openai-completions";
+    const auth: Record<string, string> = !key || key === "none" ? {} : api === "anthropic-messages" ? { "x-api-key": key, "anthropic-version": "2023-06-01" } : api === "google-generative-ai" ? { "x-goog-api-key": key } : { authorization: `Bearer ${key}` };
+    const scrub = scrubber(secrets);
+    const t0 = Date.now();
+    try {
+      const r = await fetch(`${url.replace(/\/+$/, "")}/models`, { headers: { ...extra, ...auth }, signal: AbortSignal.timeout(10_000), redirect: "error" });
+      const text = await readHead(r, 1 << 20).catch(() => "");
+      if (!r.ok) return { ok: false, status: r.status, ms: Date.now() - t0, error: scrub(text).slice(0, 300) };
+      let j: any; try { j = JSON.parse(text); } catch { j = null; }
+      const raw: unknown[] | null = Array.isArray(j?.data) ? j.data.map((m: any) => m?.id) : Array.isArray(j?.models) ? j.models.map((m: any) => (typeof m?.name === "string" ? m.name.replace(/^models\//, "") : m?.name)) : null;
+      if (!raw) return { ok: false, status: r.status, ms: Date.now() - t0, error: "the response is not a model list (data[].id or models[].name)" };
+      const models = [...new Set(raw.filter((x): x is string => typeof x === "string" && x.length >= 1 && x.length <= 200))].sort().slice(0, 500);
+      return { ok: true, status: r.status, ms: Date.now() - t0, models };
+    } catch (e: any) {
+      return { ok: false, status: null, ms: Date.now() - t0, error: scrub(e?.name === "TimeoutError" ? "timeout" : String(e?.cause?.message ?? e?.message ?? e)).slice(0, 300) };
+    }
+  });
+
+  // Chooses registry models for a profile. models.json is written first: a profile.json naming a model missing from models.json breaks process start.
+  v1.put<{ Params: { name: string }; Body: { refs: string[]; default: string } }>("/admin/profiles/:name/models", opts({
+    body: { type: "object", additionalProperties: false, required: ["refs", "default"], properties: { refs: { type: "array", maxItems: 50, uniqueItems: true, items: { type: "string", minLength: 3, maxLength: 240 } }, default: { type: "string", minLength: 3, maxLength: 240 } } },
+  }), async (req) => {
+    const dir = await dirOf(req.params.name);
+    req.audit = { target: req.params.name };
+    const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+    if (!isObj(pj)) throw fail(422, "profile.json is not valid; fix it first");
+    const { refs, default: def } = req.body;
+    if (refs.length > 0) gate(pj);
+    const prev: string[] = Array.isArray(pj.modelRefs) ? pj.modelRefs.filter((r: unknown) => typeof r === "string") : [];
+    const servers = await loadModelServers(p);
+    for (const r of refs) {
+      const s = splitRef(r), srv = s && own(servers, s.provider);
+      if (!srv || !srv.models.some((m) => m.id === s!.id)) throw fail(400, `unknown model "${r}"`);
+    }
+    if (!refs.includes(def)) {
+      // Otherwise only a hand-made provider's model already in models.json; a provider that the old or new selection manages is rewritten below.
+      const managed = new Set([...refs, ...prev].map((r) => splitRef(r)?.provider));
+      await agentFile(dir, "models.json");
+      if (managed.has(splitRef(def)?.provider) || !(await listModelRefs(join(dir, "agent"))).includes(def)) throw fail(400, `default model "${def}" is not in the chosen models or models.json`);
+    }
+    const { modelRefs: _old, ...rest } = pj;
+    const next = { ...rest, model: def, ...(refs.length ? { modelRefs: refs } : {}) };
+    validateProfile(req.params.name, next, dir);
+    await syncProfileModels(dir, servers, refs, prev);
+    await writeJson(join(dir, "profile.json"), next);
+    return { ok: true };
+  });
+}

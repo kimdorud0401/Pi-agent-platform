@@ -6,7 +6,9 @@ import { AllSessions } from "./admin/AllSessions.tsx";
 import { Status } from "./admin/Status.tsx";
 import { Keys } from "./admin/Keys.tsx";
 import { Password } from "./admin/Password.tsx";
-import { Profiles, leaveOk } from "./admin/Profiles.tsx";
+import { ModelServers } from "./admin/ModelServers.tsx";
+import { Profiles } from "./admin/Profiles.tsx";
+import { leaveOk } from "./admin/unsaved.ts";
 import { Servers } from "./admin/Servers.tsx";
 import { Users } from "./admin/Users.tsx";
 import { Icon } from "./icons.tsx";
@@ -16,7 +18,7 @@ import "./style.css";
 
 export type Me = { subject: string; admin: boolean; profiles: string[]; canWriteBaseSession: boolean; chat: boolean; hasPassword?: boolean };
 
-const VIEWS = { chat: "채팅", users: "사용자", keys: "인증키", profiles: "프로파일 관리", sessions: "세션", status: "현황", servers: "서버", audit: "감사 로그" } as const;
+const VIEWS = { chat: "채팅", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", audit: "감사 로그" } as const;
 type View = keyof typeof VIEWS;
 const fromHash = (admin: boolean): View => { const v = location.hash.slice(1); return Object.hasOwn(VIEWS, v) && (admin || v === "chat") ? (v as View) : "chat"; };
 
@@ -30,9 +32,9 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [pwMsg, setPwMsg] = useState("");
   const viewRef = useRef(view);
   viewRef.current = view;
-  // Leaving the profile editor with unsaved edits asks first; cancel stays (and restores the hash).
+  // Leaving a tab with unsaved edits asks first; cancel stays (and restores the hash).
   const setView = (v: View) => {
-    if (v !== viewRef.current && viewRef.current === "profiles" && !leaveOk()) { history.replaceState(null, "", `#${viewRef.current}`); return; }
+    if (v !== viewRef.current && !leaveOk()) { history.replaceState(null, "", `#${viewRef.current}`); return; }
     setViewState(v); if (location.hash !== `#${v}`) history.replaceState(null, "", `#${v}`);
   }; // replaceState: no scroll jump; back/forward still handled via hashchange
   useEffect(() => { const h = () => setView(fromHash(me.admin)); window.addEventListener("hashchange", h); return () => window.removeEventListener("hashchange", h); }, [me.admin]);
@@ -66,7 +68,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
       {err && <p role="alert" className="alert page-msg">{err}</p>}
       {!me.chat && <p className="page-msg muted">채팅 사용 권한이 없습니다. 관리자에게 요청하세요.</p>}
       {view === "chat" && profiles && !profiles.length && !err && <p className="page-msg muted">{me.admin ? "프로파일이 없습니다. 위의 ‘프로파일 관리’에서 새 프로파일을 만드세요." : "관리자에게 프로파일 권한을 요청하세요."}</p>}
-      {me.admin && view !== "chat" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
+      {me.admin && view !== "chat" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
       {chat && (
         <div className="cols">
           <aside id="side" className={open ? "side open" : "side"} aria-label="세션">

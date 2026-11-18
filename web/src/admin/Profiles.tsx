@@ -1,17 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { atLeast15, PI15 } from "./gate.ts";
+import { keyProblem, refsOf } from "./model-form.ts";
+import type { StoredServer } from "./model-form.ts";
+import { leaveOk, setUnsaved } from "./unsaved.ts";
 
 type P = { name: string; valid: boolean; error?: string };
 type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean; keyNeedsReview?: boolean };
-type Detail = { profileJson: unknown; systemPrompt: string; model: Model | null; runtimeInstalled: boolean; error?: string };
+type Detail = { profileJson: unknown; systemPrompt: string; model: Model | null; modelRefs: string[]; models: { ref: string; managed: boolean }[]; runtimeInstalled: boolean; error?: string };
+// Registry models ticked per server, and the default "provider/id".
+type Pick = { sel: Record<string, string[]>; def: string };
+const pickOf = (d: Detail): Pick => {
+  const sel: Record<string, string[]> = {};
+  for (const r of d.modelRefs) { const i = r.indexOf("/"); (sel[r.slice(0, i)] ??= []).push(r.slice(i + 1)); }
+  const m = (d.profileJson as { model?: unknown } | null)?.model;
+  return { sel, def: typeof m === "string" ? m : "" };
+};
 type ModelForm = { baseUrl: string; id: string; apiKey: string; contextWindow: string; maxTokens: string };
 
 const CHAT_HINT = "채팅 탭에서 이 프로파일로 대화할 수 있습니다(관리자는 모든 프로파일 사용). 다른 사용자에게는 사용자 화면에서 프로파일과 채팅을 켜 주세요.";
 const emptyModel: ModelForm = { baseUrl: "", id: "", apiKey: "", contextWindow: "64000", maxTokens: "" };
 const modelBody = (m: ModelForm) => ({ baseUrl: m.baseUrl.trim(), id: m.id.trim(), ...(m.apiKey ? { apiKey: m.apiKey } : {}), ...(m.contextWindow ? { contextWindow: Number(m.contextWindow) } : {}), ...(m.maxTokens ? { maxTokens: Number(m.maxTokens) } : {}) });
-// Same rule as the server: Pi fails on a non-ASCII key.
-const keyProblem = (k: string) => (/^[\x21-\x7e]*$/.test(k) ? "" : "모델 키에는 영문·숫자·기호만 쓸 수 있습니다(공백·한글 불가)");
 
 function ModelFields({ m, set, keyHint }: { m: ModelForm; set: (m: ModelForm) => void; keyHint: string }) {
   return (
@@ -31,9 +40,6 @@ function RuntimeWarning({ version }: { version: string }) {
   );
 }
 
-// The editor's unsaved state, readable by App so leaving this tab asks the same question.
-let unsaved = false;
-export const leaveOk = () => !unsaved || window.confirm("저장하지 않은 변경이 있습니다. 버리고 이동할까요?");
 
 const RO = ["read", "grep", "find", "ls"], RW = ["bash", "powershell", "write", "edit"];
 type ToolsForm = { iso: string; tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string; ctx: boolean; mcp: boolean; ext: boolean };
@@ -56,15 +62,19 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [keyReview, setKeyReview] = useState(false);
   const [runtime, setRuntime] = useState<{ ok: boolean; version: string }>({ ok: true, version: "" });
   const [tf, setTf] = useState<ToolsForm>(toolsOf(null));
-  const [orig, setOrig] = useState({ json: "", sys: "", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)) });
+  const [pick, setPick] = useState<Pick>({ sel: {}, def: "" });
+  const [own, setOwn] = useState<string[]>([]); // "프로파일 전용 설정" models (hand-made providers)
+  const [servers, setServers] = useState<StoredServer[]>([]);
+  const [legacyOpen, setLegacyOpen] = useState(false);
+  const [orig, setOrig] = useState({ json: "", sys: "", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)), pick: JSON.stringify({ sel: {}, def: "" }) });
   const [test, setTest] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false });
   const [delAsk, setDelAsk] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const cur = useRef({ json, sys, model, tf, orig });
-  cur.current = { json, sys, model, tf, orig };
+  const cur = useRef({ json, sys, model, tf, pick, orig });
+  cur.current = { json, sys, model, tf, pick, orig };
   // Refreshes from the server: the section just saved (or everything on first load) is replaced; the others only if they have no unsaved edits.
-  const load = useCallback((which: "all" | "model" | "json" | "tools" | "none" = "all") => {
+  const load = useCallback((which: "all" | "model" | "json" | "tools" | "pick" | "none" = "all") => {
     api<Detail>(`/v1/admin/profiles/${encodeURIComponent(name)}`).then(
       (d) => {
         const j = JSON.stringify(d.profileJson, null, 2);
@@ -75,6 +85,10 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         const t = toolsOf(d.profileJson);
         if (take("tools", JSON.stringify(c.tf) !== c.orig.tools)) { setTf(t); setOrig((o) => ({ ...o, tools: JSON.stringify(t) })); }
         if (take("model", JSON.stringify(c.model) !== c.orig.model)) { setModel(m); setOrig((o) => ({ ...o, model: JSON.stringify(m) })); }
+        const pk = pickOf(d);
+        if (take("pick", JSON.stringify(c.pick) !== c.orig.pick)) { setPick(pk); setOrig((o) => ({ ...o, pick: JSON.stringify(pk) })); }
+        setOwn(d.models.filter((m) => !m.managed).map((m) => m.ref));
+        if (which === "all") setLegacyOpen(d.modelRefs.length === 0);
         if (take("sys", c.sys !== c.orig.sys)) { setSys(d.systemPrompt); setOrig((o) => ({ ...o, sys: d.systemPrompt })); }
         setHasKey(!!d.model?.hasKey); setKeyReview(!!d.model?.keyNeedsReview);
         const v = (d.profileJson as { runtimeVersion?: unknown } | null)?.runtimeVersion;
@@ -83,8 +97,9 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       (e) => setErr(errText(e)));
   }, [name]);
   useEffect(() => load(), [load]);
-  const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools;
-  const dirty = dJson || dSys || dModel || dTools;
+  useEffect(() => { api<StoredServer[]>("/v1/admin/model-servers").then(setServers, (e) => setErr(errText(e))); }, []);
+  const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
+  const dirty = dJson || dSys || dModel || dTools || dPick;
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async (url: string, body: object, after?: () => void) => {
@@ -110,6 +125,20 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
     if (bad) { setMsg(""); setErr(bad); return; }
     return save(`${base}/model`, modelBody(model), () => load("model"));
   };
+  const refs = refsOf(pick.sel);
+  const tick = (srv: string, id: string, on: boolean) => {
+    const ids = (pick.sel[srv] ?? []).filter((x) => x !== id);
+    const sel = { ...pick.sel, [srv]: on ? [...ids, id] : ids };
+    const next = refsOf(sel);
+    // Keep the default while it is still choosable; otherwise fall back to the first choosable model.
+    setPick({ sel, def: next.includes(pick.def) || own.includes(pick.def) ? pick.def : next[0] ?? own[0] ?? "" });
+  };
+  const savePick = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!refs.includes(pick.def) && !own.includes(pick.def)) { setMsg(""); setErr("기본 모델을 고르세요"); return; }
+    return save(`${base}/models`, { refs, default: pick.def }, () => load("pick"));
+  };
+  const pi15 = atLeast15(runtime.version);
   const needShell = tf.tools.some((t) => !RO.includes(t));
   const saveTools = (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,12 +173,39 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       {!runtime.ok && <RuntimeWarning version={runtime.version} />}
       {err && <p role="alert" className="alert">{err}</p>}
       {msg && <p role="status" className="status">{msg}</p>}
+      <form className="editor" aria-label="사용할 모델" onSubmit={savePick}>
+        <h4>사용할 모델</h4>
+        <fieldset disabled={!pi15} title={pi15 ? undefined : PI15} className="editor">
+          {!servers.length && <p className="muted">등록된 모델 서버가 없습니다. 모델 서버 탭에서 먼저 등록하세요.</p>}
+          {servers.map((s) => (
+            <fieldset key={s.name}><legend>{s.name}</legend>
+              {s.models.map((m) => {
+                const ref = `${s.name}/${m.id}`, on = refs.includes(ref);
+                return (
+                  <div key={m.id} className="form-row">
+                    <label><input type="checkbox" checked={on} onChange={(e) => tick(s.name, m.id, e.target.checked)} /> {m.name || m.id}{m.name ? <span className="muted"> ({m.id})</span> : null}</label>
+                    {on && <label><input type="radio" name="default-model" checked={pick.def === ref} onChange={() => setPick({ ...pick, def: ref })} /> 기본</label>}
+                  </div>);
+              })}
+              {!s.models.length && <p className="muted">모델이 없습니다</p>}
+            </fieldset>))}
+          {own.length > 0 && (
+            <fieldset><legend>프로파일 전용 설정</legend>
+              {own.map((ref) => <label key={ref}><input type="radio" name="default-model" checked={pick.def === ref} onChange={() => setPick({ ...pick, def: ref })} /> <span className="mono">{ref}</span> 기본</label>)}
+            </fieldset>)}
+        </fieldset>
+        <p className="muted">저장하면 이 프로파일의 models.json을 다시 씁니다. 실행 중인 세션에는 다음 시작 때 반영됩니다.</p>
+        <div className="actions">{dPick && <Unsaved />}<button className="primary" disabled={!pi15}>사용할 모델 저장</button></div>
+      </form>
+      <details open={legacyOpen} onToggle={(e) => setLegacyOpen((e.target as HTMLDetailsElement).open)}>
+      <summary>프로파일 전용 설정 (직접 입력)</summary>
       <form className="editor" aria-label="모델 설정" onSubmit={saveModel}>
         {keyReview && <p className="alert">저장된 모델 키에 $ 또는 ! 가 그대로 들어 있어 Pi가 다른 값으로 읽습니다. 키를 다시 입력해 저장하세요.</p>}
         <ModelFields m={model} set={(m) => { setModel(m); setTest({ busy: false }); }} keyHint={hasKey ? "저장됨 (비우면 그대로)" : "없으면 비워 둠"} />
         <div className="actions">{dModel && <Unsaved />}<button type="button" disabled={test.busy || !model.baseUrl.trim() || !model.id.trim()} onClick={runTest}>{test.busy ? "시험 중…" : "연결 시험"}</button><button className="primary">모델 설정 저장</button></div>
         {test.text && (test.ok ? <p role="status" className="status">{test.text}</p> : <p role="alert" className="alert">{test.text}</p>)}
       </form>
+      </details>
       <form className="editor" aria-label="도구·실행 설정" onSubmit={saveTools}>
         <h4>도구·실행 설정</h4>
         <fieldset><legend>도구</legend>
@@ -216,6 +272,7 @@ function NewProfile({ runtimes, onCreated }: { runtimes: string[]; onCreated: (n
       </label>
       {!runtimes.includes(runtimeVersion) && <RuntimeWarning version={runtimeVersion} />}
       <ModelFields m={model} set={setModel} keyHint="없으면 비워 둠" />
+      <p className="muted">모델 서버 탭에 등록한 서버는 만든 뒤 ‘사용할 모델’에서 고릅니다.</p>
       <label className="field">SYSTEM.md (시스템 프롬프트)<textarea rows={6} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
       <div className="actions"><button className="primary" disabled={busy}>만들기</button></div>
     </form>
@@ -228,15 +285,8 @@ export function Profiles() {
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [sel, setSel] = useState("");
-  const [dirty, setDirtyState] = useState(false);
-  const setDirty = useCallback((d: boolean) => { unsaved = d; setDirtyState(d); }, []);
-  useEffect(() => {
-    if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
-    window.addEventListener("beforeunload", h);
-    return () => window.removeEventListener("beforeunload", h);
-  }, [dirty]);
-  const go = (n: string) => { if (n !== sel && dirty && !leaveOk()) return; setSel(n); };
+  const setDirty = useCallback((d: boolean) => setUnsaved("profiles", d), []);
+  const go = (n: string) => { if (n !== sel && !leaveOk()) return; setSel(n); };
   const [nf, setNf] = useState({ name: "", from: "" });
   const reload = useCallback(() => { api<P[]>("/v1/admin/profiles").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, []);
   useEffect(reload, [reload]);

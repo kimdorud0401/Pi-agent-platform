@@ -1,0 +1,229 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { after, test } from "node:test";
+import { addProfile, mkEnv } from "./env.ts";
+
+const closers: (() => void)[] = [];
+after(() => { for (const c of closers) c(); });
+
+const URL_ = "/v1/admin/model-servers";
+const regFile = (e: Awaited<ReturnType<typeof mkEnv>>) => path.join(e.p.authDir, "model-servers.json");
+const reg = (e: Awaited<ReturnType<typeof mkEnv>>) => JSON.parse(readFileSync(regFile(e), "utf8"));
+const modelsOf = (e: Awaited<ReturnType<typeof mkEnv>>, prof: string) => JSON.parse(readFileSync(path.join(e.p.profileDir(prof), "agent", "models.json"), "utf8"));
+const pjOf = (e: Awaited<ReturnType<typeof mkEnv>>, prof: string) => JSON.parse(readFileSync(path.join(e.p.profileDir(prof), "profile.json"), "utf8"));
+const BASE = "http://10.0.0.5:8000/v1";
+
+async function server(handler: http.RequestListener) {
+  const srv = http.createServer(handler);
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  closers.push(() => { srv.closeAllConnections(); srv.close(); });
+  return `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}`;
+}
+
+// Two servers and a 1.5.2 profile "m" that keeps a hand-made internal provider.
+async function setup() {
+  const e = await mkEnv();
+  const post = (body: object) => e.call("POST", URL_, e.k.admin, body);
+  assert.equal((await post({ name: "vllm-a", baseUrl: BASE, apiKey: "ab$cd", headers: { "X-Org": "team$1" }, models: [{ id: "qwen", contextWindow: 32000 }, { id: "llama", cost: { input: 1, output: 2 } }, { id: "spare" }] })).status, 201);
+  assert.equal((await post({ name: "vllm-b", baseUrl: "http://10.0.0.6/v1", models: [{ id: "b1" }] })).status, 201);
+  addProfile(e, "m", { runtimeVersion: "1.5.2" });
+  writeFileSync(path.join(e.p.profileDir("m"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: "http://h/v1", api: "openai-completions", apiKey: "K", models: [{ id: "fake" }] } }, extra: 1 }));
+  return { e, post };
+}
+
+test("서버 등록·조회: 키와 헤더 값은 응답에 없고 hasKey·headerNames만, 파일에는 $가 $$로 저장", async () => {
+  const { e } = await setup();
+  const r = await e.call("GET", URL_, e.k.admin);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.map((s: any) => s.name), ["vllm-a", "vllm-b"]);
+  const a = r.json[0];
+  assert.equal(a.hasKey, true); assert.equal(a.keyNeedsReview, false); assert.deepEqual(a.headerNames, ["X-Org"]); assert.equal(a.api, "openai-completions");
+  assert.equal(r.json[1].hasKey, false);
+  assert.ok(!r.text.includes("ab$cd") && !r.text.includes("team"), r.text);
+  assert.equal(a.apiKey, undefined);
+  const f = reg(e).servers["vllm-a"];
+  assert.equal(f.apiKey, "ab$$cd"); assert.equal(f.headers["X-Org"], "team$$1"); assert.equal(reg(e).servers["vllm-b"].apiKey, "none");
+  assert.deepEqual(f.models[1].cost, { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 });
+  assert.equal(f.models[0].maxTokens, undefined); // R12: omitted values are not written, Pi defaults apply
+  const audit = (await e.auditLines()).filter((l) => l.route === URL_);
+  assert.deepEqual(audit.map((l) => [l.event, l.target]), [["admin", "vllm-a"], ["admin", "vllm-b"]]);
+});
+
+test("이름 검증: 내장 제공자(openai, anthropic)·internal·대문자·슬래시는 400, 중복 409", async () => {
+  const { e, post } = await setup();
+  for (const name of ["openai", "anthropic", "internal", "azure-openai-responses", "Vllm", "a/b", "_x", "a".repeat(33)]) assert.equal((await post({ name, baseUrl: BASE })).status, 400, name);
+  assert.equal((await post({ name: "vllm-a", baseUrl: BASE })).status, 409);
+  for (const bad of [{ baseUrl: "ftp://x" }, { baseUrl: "http://" }, { baseUrl: BASE, apiKey: "키" }, { baseUrl: BASE, headers: { Authorization: "x" } }, { baseUrl: BASE, models: [{ id: "a" }, { id: "a" }] },
+    { baseUrl: BASE, models: [{ id: "a", input: ["image"] }] }, { baseUrl: BASE, models: [{ id: "a", "bad-field": 1 }] }, { baseUrl: BASE, models: [{ id: "a", cost: { input: -1, output: 0 } }] }])
+    assert.equal((await post({ name: "x1", ...bad })).status, 400, JSON.stringify(bad));
+  assert.equal((await post({ name: "constructor", baseUrl: BASE, models: [{ id: "a", thinkingLevelMap: { high: "h" } }] })).status, 201);
+  assert.deepEqual(reg(e).servers.constructor.models[0].thinkingLevelMap, { high: "h" });
+});
+
+test("수정: apiKey를 비우면 저장된 값 그대로, headers는 보낸 것만 바뀌고 null이면 삭제", async () => {
+  const { e } = await setup();
+  const put = (body: object) => e.call("PUT", `${URL_}/vllm-a`, e.k.admin, body);
+  await put({ headers: { "X-Two": "2" } });
+  let r = await put({ apiKey: "", baseUrl: "http://10.0.0.9/v1", compat: { supportsUsageInStreaming: true } });
+  assert.equal(r.status, 200); assert.deepEqual(r.json, { ok: true, rewritten: [], failed: [] });
+  let f = reg(e).servers["vllm-a"];
+  assert.equal(f.apiKey, "ab$$cd"); assert.deepEqual(f.headers, { "X-Org": "team$$1", "X-Two": "2" }); assert.deepEqual(f.compat, { supportsUsageInStreaming: true });
+  await put({ headers: { "x-org": null }, compat: null });
+  f = reg(e).servers["vllm-a"];
+  assert.deepEqual(f.headers, { "X-Two": "2" }); assert.equal(f.compat, undefined); assert.equal(f.models.length, 3);
+  assert.equal((await put({})).status, 400);
+  assert.equal((await e.call("PUT", `${URL_}/nope`, e.k.admin, { api: "openai-responses" })).status, 404);
+});
+
+test("쓰이는 모델을 빼거나 쓰이는 서버를 지우면 409와 usedBy, 파일 불변", async () => {
+  const { e } = await setup();
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/models", e.k.admin, { refs: ["vllm-a/qwen"], default: "vllm-a/qwen" })).status, 200);
+  const before = readFileSync(regFile(e), "utf8");
+  let r = await e.call("PUT", `${URL_}/vllm-a`, e.k.admin, { models: [{ id: "llama" }] });
+  assert.equal(r.status, 409); assert.deepEqual(r.json, { error: "model in use", usedBy: [{ profile: "m", models: ["qwen"] }] });
+  r = await e.call("DELETE", `${URL_}/vllm-a`, e.k.admin);
+  assert.equal(r.status, 409); assert.deepEqual(r.json.usedBy, [{ profile: "m", models: ["qwen"] }]);
+  assert.equal(readFileSync(regFile(e), "utf8"), before);
+  assert.deepEqual((await e.call("GET", URL_, e.k.admin)).json[0].usedBy, [{ profile: "m", models: ["qwen"] }]);
+  // An unused model can go, an unused server can be deleted.
+  assert.equal((await e.call("PUT", `${URL_}/vllm-a`, e.k.admin, { models: [{ id: "qwen" }] })).status, 200);
+  assert.equal((await e.call("DELETE", `${URL_}/vllm-b`, e.k.admin)).status, 204);
+  assert.equal((await e.call("DELETE", `${URL_}/vllm-b`, e.k.admin)).status, 404);
+  assert.deepEqual(Object.keys(reg(e).servers), ["vllm-a"]);
+});
+
+test("모델 목록 불러오기: 저장된 키로 Bearer 전송, 다른 origin에는 저장된 키를 보내지 않음, 응답에 키 가림, 리다이렉트·시간 초과는 ok:false, 500개로 자름", async () => {
+  const e = await mkEnv();
+  const seen: http.IncomingHttpHeaders[] = [];
+  let mode = "ok";
+  const base = await server((q, s) => {
+    seen.push(q.headers);
+    if (q.url !== "/v1/models") return void s.writeHead(404).end();
+    if (mode === "401") return void s.writeHead(401).end(`bad key ${q.headers.authorization} org ${q.headers["x-org"]}`);
+    if (mode === "redirect") return void s.writeHead(302, { location: "http://127.0.0.1:1/x" }).end();
+    if (mode === "hang") return; // never answers
+    if (mode === "google") return void s.writeHead(200).end(JSON.stringify({ models: [{ name: "models/gemini-x" }] }));
+    if (mode === "many") return void s.writeHead(200).end(JSON.stringify({ data: Array.from({ length: 600 }, (_, i) => ({ id: `m${String(i).padStart(3, "0")}` })) }));
+    if (mode === "bad") return void s.writeHead(200).end("[]");
+    s.writeHead(200).end(JSON.stringify({ data: [{ id: "z" }, { id: "a" }, { id: "" }, { id: 5 }] }));
+  });
+  const other = await server((q, s) => { seen.push(q.headers); s.writeHead(200).end(JSON.stringify({ data: [] })); });
+  assert.equal((await e.call("POST", URL_, e.k.admin, { name: "s", baseUrl: `${base}/v1/`, apiKey: "SEC$RET-KEY", headers: { "X-Org": "ORG-SECRET" } })).status, 201);
+  const fetchM = (body: object) => e.call("POST", `${URL_}/fetch-models`, e.k.admin, body);
+  let r = await fetchM({ name: "s" });
+  assert.deepEqual({ ...r.json, ms: 0 }, { ok: true, status: 200, ms: 0, models: ["a", "z"] });
+  assert.equal(seen[0].authorization, "Bearer SEC$RET-KEY"); assert.equal(seen[0]["x-org"], "ORG-SECRET");
+  r = await fetchM({ name: "s", baseUrl: `${other}/v1` });
+  assert.equal(r.json.ok, true); assert.equal(seen[1].authorization, undefined); assert.equal(seen[1]["x-org"], undefined);
+  r = await fetchM({ baseUrl: `${base}/v1`, apiKey: "typed", api: "anthropic-messages" });
+  assert.equal(seen[2]["x-api-key"], "typed"); assert.equal(seen[2]["anthropic-version"], "2023-06-01"); assert.equal(seen[2].authorization, undefined);
+  mode = "google";
+  r = await fetchM({ name: "s", api: "google-generative-ai" });
+  assert.equal(seen[3]["x-goog-api-key"], "SEC$RET-KEY"); assert.deepEqual(r.json.models, ["gemini-x"]);
+  mode = "401";
+  r = await fetchM({ name: "s" });
+  assert.equal(r.json.ok, false); assert.equal(r.json.status, 401);
+  assert.ok(!r.text.includes("SEC$RET") && !r.text.includes("ORG-SECRET") && r.json.error.includes("***"), r.text);
+  mode = "redirect";
+  r = await fetchM({ name: "s" });
+  assert.equal(r.json.ok, false); assert.equal(r.json.status, null);
+  mode = "many";
+  r = await fetchM({ name: "s" });
+  assert.equal(r.json.models.length, 500); assert.equal(r.json.models[0], "m000");
+  mode = "bad";
+  assert.equal((await fetchM({ name: "s" })).json.ok, false);
+  assert.equal((await fetchM({})).status, 400);
+  assert.equal((await fetchM({ name: "nope" })).status, 404);
+  mode = "hang";
+  r = await fetchM({ name: "s" });
+  assert.equal(r.json.ok, false); assert.equal(r.json.error, "timeout");
+});
+
+test("비관리자는 모든 model-servers 라우트 403", async () => {
+  const { e } = await setup();
+  for (const [m, u, b] of [["GET", URL_], ["POST", URL_, { name: "x", baseUrl: BASE }], ["PUT", `${URL_}/vllm-a`, { api: "openai-responses" }], ["DELETE", `${URL_}/vllm-a`],
+    ["POST", `${URL_}/fetch-models`, { name: "vllm-a" }], ["PUT", "/v1/admin/profiles/m/models", { refs: [], default: "internal/fake" }]] as const)
+    assert.equal((await e.call(m, u, e.k.alice, b)).status, 403, `${m} ${u}`);
+});
+
+test("모델 선택 저장: models.json에 고른 서버·모델만, 키는 이스케이프된 그대로 복사, profile.json의 model·modelRefs 갱신, internal 직접 입력은 보존", async () => {
+  const { e } = await setup();
+  const r = await e.call("PUT", "/v1/admin/profiles/m/models", e.k.admin, { refs: ["vllm-a/qwen", "vllm-a/llama"], default: "vllm-a/llama" });
+  assert.equal(r.status, 200);
+  const mj = modelsOf(e, "m");
+  assert.deepEqual(Object.keys(mj.providers).sort(), ["internal", "vllm-a"]);
+  assert.equal(mj.extra, 1);
+  const a = mj.providers["vllm-a"];
+  assert.equal(a.apiKey, "ab$$cd"); assert.deepEqual(a.headers, { "X-Org": "team$$1" }); assert.equal(a.baseUrl, BASE);
+  assert.deepEqual(a.models.map((m: any) => m.id), ["qwen", "llama"]); // registry order
+  const pj = pjOf(e, "m");
+  assert.equal(pj.model, "vllm-a/llama"); assert.deepEqual(pj.modelRefs, ["vllm-a/qwen", "vllm-a/llama"]);
+  const d = (await e.call("GET", "/v1/admin/profiles/m", e.k.admin)).json;
+  assert.deepEqual(d.modelRefs, ["vllm-a/qwen", "vllm-a/llama"]);
+  assert.deepEqual(d.models, [{ ref: "internal/fake", managed: false }, { ref: "vllm-a/qwen", managed: true }, { ref: "vllm-a/llama", managed: true }]);
+  assert.equal(d.model, null);
+  // A hand-made model can be the default next to managed ones; the legacy editor then shows it.
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/models", e.k.admin, { refs: ["vllm-a/qwen"], default: "internal/fake" })).status, 200);
+  assert.equal((await e.call("GET", "/v1/admin/profiles/m", e.k.admin)).json.model.id, "fake");
+  assert.equal((await e.auditLines()).at(-1)!.target, "m");
+});
+
+test("선택을 바꾸면 빠진 서버의 provider가 사라지고 손으로 넣은 다른 provider는 남음", async () => {
+  const { e } = await setup();
+  const put = (refs: string[], def: string) => e.call("PUT", "/v1/admin/profiles/m/models", e.k.admin, { refs, default: def });
+  assert.equal((await put(["vllm-a/qwen", "vllm-b/b1"], "vllm-b/b1")).status, 200);
+  assert.deepEqual(Object.keys(modelsOf(e, "m").providers).sort(), ["internal", "vllm-a", "vllm-b"]);
+  assert.equal((await put(["vllm-b/b1"], "vllm-b/b1")).status, 200);
+  assert.deepEqual(Object.keys(modelsOf(e, "m").providers).sort(), ["internal", "vllm-b"]);
+  assert.equal((await put([], "internal/fake")).status, 200);
+  assert.deepEqual(Object.keys(modelsOf(e, "m").providers), ["internal"]);
+  assert.equal(pjOf(e, "m").modelRefs, undefined); assert.equal(pjOf(e, "m").model, "internal/fake");
+});
+
+test("없는 ref, 목록에 없는 default는 400; 1.5 미만 프로파일은 422; 같은 이름의 직접 입력 provider가 있으면 409 — 모두 파일 불변", async () => {
+  const { e } = await setup();
+  const put = (prof: string, refs: string[], def: string) => e.call("PUT", `/v1/admin/profiles/${prof}/models`, e.k.admin, { refs, default: def });
+  await put("m", ["vllm-a/qwen"], "vllm-a/qwen");
+  const snap = () => readFileSync(path.join(e.p.profileDir("m"), "agent", "models.json"), "utf8") + readFileSync(path.join(e.p.profileDir("m"), "profile.json"), "utf8");
+  const before = snap();
+  assert.equal((await put("m", ["vllm-a/nope"], "vllm-a/nope")).status, 400);
+  assert.equal((await put("m", ["nope/x"], "nope/x")).status, 400);
+  assert.equal((await put("m", ["vllm-a/qwen"], "vllm-a/llama")).status, 400);
+  assert.equal((await put("m", ["vllm-b/b1"], "vllm-a/qwen")).status, 400, "default on a server being deselected");
+  assert.equal((await put("m", ["vllm-a/qwen"], "internal/missing")).status, 400);
+  assert.equal((await put("m", ["vllm-a/qwen", "vllm-a/qwen"], "vllm-a/qwen")).status, 400);
+  assert.equal(snap(), before);
+  assert.equal((await put("p1", ["vllm-a/qwen"], "vllm-a/qwen")).status, 422);
+  assert.equal((await put("nope", [], "internal/fake")).status, 404);
+  addProfile(e, "h", { runtimeVersion: "1.5.2" });
+  const hand = JSON.stringify({ providers: { "vllm-b": { baseUrl: "http://own/v1", apiKey: "x", models: [{ id: "b1" }] } } });
+  writeFileSync(path.join(e.p.profileDir("h"), "agent", "models.json"), hand);
+  const r = await put("h", ["vllm-b/b1"], "vllm-b/b1");
+  assert.equal(r.status, 409); assert.match(r.json.error, /does not manage/);
+  assert.equal(readFileSync(path.join(e.p.profileDir("h"), "agent", "models.json"), "utf8"), hand);
+  assert.equal(pjOf(e, "h").modelRefs, undefined);
+});
+
+test("서버 주소·키를 바꾸면 그 서버를 쓰는 모든 프로파일의 models.json이 다시 쓰이고 rewritten에 나옴; 한 프로파일의 models.json이 심볼릭 링크면 failed에 나오고 나머지는 성공", async (t) => {
+  const { e } = await setup();
+  for (const n of ["m2", "m3"]) addProfile(e, n, { runtimeVersion: "1.5.2" });
+  for (const n of ["m", "m2", "m3"]) assert.equal((await e.call("PUT", `/v1/admin/profiles/${n}/models`, e.k.admin, { refs: n === "m3" ? ["vllm-b/b1"] : ["vllm-a/qwen"], default: n === "m3" ? "vllm-b/b1" : "vllm-a/qwen" })).status, 200);
+  let r = await e.call("PUT", `${URL_}/vllm-a`, e.k.admin, { baseUrl: "http://10.0.0.7/v1", apiKey: "new!" });
+  assert.deepEqual(r.json, { ok: true, rewritten: ["m", "m2"], failed: [] });
+  for (const n of ["m", "m2"]) { const a = modelsOf(e, n).providers["vllm-a"]; assert.equal(a.baseUrl, "http://10.0.0.7/v1"); assert.equal(a.apiKey, "new!"); }
+  assert.equal(modelsOf(e, "m").providers.internal.apiKey, "K");
+  assert.equal(modelsOf(e, "m3").providers["vllm-a"], undefined);
+  const real = path.join(e.root, "elsewhere.json");
+  writeFileSync(real, "{}");
+  const mf = path.join(e.p.profileDir("m2"), "agent", "models.json");
+  const { rmSync } = await import("node:fs");
+  rmSync(mf);
+  try { symlinkSync(real, mf); } catch { return t.skip("symlink not permitted"); }
+  r = await e.call("PUT", `${URL_}/vllm-a`, e.k.admin, { apiKey: "newer" });
+  assert.equal(r.status, 200); assert.deepEqual(r.json.rewritten, ["m"]);
+  assert.equal(r.json.failed.length, 1); assert.equal(r.json.failed[0].profile, "m2"); assert.match(r.json.failed[0].error, /symlink/);
+  assert.equal(readFileSync(real, "utf8"), "{}");
+});

@@ -212,3 +212,24 @@ test("issue는 과거 expiresAt을 400으로 거부", async (t) => {
     { statusCode: 400, message: "expiresAt is in the past" },
   );
 });
+
+test("비밀값이 있으면 키를 암호화해 저장하고 reveal로 원문을 돌려줌", async (t) => {
+  const f = await fresh(t);
+  const s = new KeyStore(f, "s".repeat(40));
+  const { id, key } = await s.issue({ subject: "u", profiles: [] });
+  assert.ok(!(await readFile(f, "utf8")).includes(key));
+  assert.equal(await s.reveal(id), key);
+  assert.equal(await s.reveal("00000000"), null);
+  const [rec] = await s.list();
+  assert.equal(rec.stored, true);
+  assert.equal("enc" in rec, false);
+  assert.equal(await new KeyStore(f, "t".repeat(40)).reveal(id), null); // other secret: unviewable
+  assert.ok(await new KeyStore(f, "t".repeat(40)).verify(key)); // but the key still works
+});
+
+test("비밀값이 없으면 원문을 저장하지 않음", async (t) => {
+  const s = new KeyStore(await fresh(t));
+  const { id } = await s.issue({ subject: "u", profiles: [] });
+  assert.equal(await s.reveal(id), null);
+  assert.equal((await s.list())[0].stored, false);
+});

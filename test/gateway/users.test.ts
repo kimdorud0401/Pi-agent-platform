@@ -17,7 +17,7 @@ test("처음 로그인한 사용자는 권한 없이 등록", async (t) => {
   const f = await fresh(t);
   const s = new UserStore(f, []);
   await s.recordLogin("u1");
-  assert.deepEqual(await s.resolve("u1"), { subject: "u1", profiles: [], admin: false, canWriteBaseSession: false });
+  assert.deepEqual(await s.resolve("u1"), { subject: "u1", profiles: [], admin: false, canWriteBaseSession: false, chat: false });
   const data = JSON.parse(await readFile(f, "utf8"));
   assert.equal(typeof data.users.u1.createdAt, "string");
   assert.equal(typeof data.users.u1.lastLoginAt, "string");
@@ -47,19 +47,19 @@ test("없는 사용자는 null (파일이 없어도)", async (t) => {
 test("ADMIN_SUBJECTS는 기록 없이도, disabled여도 관리자", async (t) => {
   const f = await fresh(t);
   const s = new UserStore(f, ["boss"]);
-  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true });
+  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true, chat: true });
   await s.recordLogin("boss", { profiles: ["p1"] });
   await s.put("boss", { disabled: true });
-  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: ["p1"], admin: true, canWriteBaseSession: true });
+  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: ["p1"], admin: true, canWriteBaseSession: true, chat: true });
 });
 
 test("ADMIN_SUBJECTS는 기록의 profiles가 잘못돼도, 기록이 null이어도 관리자", async (t) => {
   const f = await fresh(t);
   const s = new UserStore(f, ["boss"]);
   await writeFile(f, JSON.stringify({ users: { boss: { profiles: "p1", admin: false, canWriteBaseSession: false, disabled: true, createdAt: "x" } } }));
-  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true });
+  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true, chat: true });
   await writeFile(f, JSON.stringify({ users: { boss: null } }));
-  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true });
+  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true, chat: true });
 });
 
 test("기록이 null인 일반 사용자는 던지지 않고 null", async (t) => {
@@ -87,7 +87,7 @@ test("put의 undefined 값은 기존 권한을 지우지 않음", async (t) => {
   const s = new UserStore(await fresh(t), []);
   await s.put("u3", { profiles: ["p1"] });
   await s.put("u3", { profiles: undefined, admin: true });
-  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: true, canWriteBaseSession: false });
+  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: true, canWriteBaseSession: false, chat: true });
 });
 
 test("기존 사용자를 다시 로그인시키면 lastLoginAt만 바뀌고 권한과 createdAt은 그대로", async (t) => {
@@ -114,10 +114,10 @@ test("put은 없는 사용자를 미리 등록하고 patch만 바꿈", async (t)
   assert.deepEqual(created.profiles, ["p1"]);
   assert.equal(created.admin, false);
   assert.equal(created.disabled, false);
-  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: false, canWriteBaseSession: false });
+  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: false, canWriteBaseSession: false, chat: false });
   const updated = await s.put("u3", { admin: true });
   assert.equal(updated.createdAt, created.createdAt);
-  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: true, canWriteBaseSession: false });
+  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: true, canWriteBaseSession: false, chat: true });
 });
 
 test("put은 profiles가 문자열 배열이 아니면 400으로 거부하고 파일을 쓰지 않음", async (t) => {
@@ -191,4 +191,45 @@ test("profiles가 문자열 배열이 아닌 기록은 null", async (t) => {
   data.users.u5.profiles = "p1";
   await writeFile(f, JSON.stringify(data));
   assert.equal(await s.resolve("u5"), null);
+});
+
+test("비밀번호: 맞으면 true, 틀리거나 없는 id·비밀번호 없는 사용자는 false, 목록에 hash 없음", async (t) => {
+  const f = await fresh(t);
+  const s = new UserStore(f, []);
+  await s.put("u7", { profiles: ["p1"] });
+  assert.equal(await s.checkPassword("u7", "x"), false); // no password set
+  await s.setPassword("u7", "secret1");
+  assert.equal(await s.checkPassword("u7", "secret1"), true);
+  assert.equal(await s.checkPassword("u7", "secret2"), false);
+  assert.equal(await s.checkPassword("nobody", "secret1"), false);
+  assert.deepEqual((await s.resolve("u7"))?.profiles, ["p1"]); // setPassword keeps permissions
+  const [u] = await s.list();
+  assert.equal("passwordHash" in u, false);
+  assert.equal(u.hasPassword, true);
+  assert.ok(!(await readFile(f, "utf8")).includes("secret1"));
+  await s.put("u7", { passwordHash: "x" } as any); // put cannot overwrite the hash
+  assert.equal(await s.checkPassword("u7", "secret1"), true);
+});
+
+test("ensureDefaultAdmin: 비밀번호 가진 계정이 없을 때만 admin/pass00 관리자 생성", async (t) => {
+  const s = new UserStore(await fresh(t), []);
+  assert.equal(await s.ensureDefaultAdmin(), true);
+  assert.equal(await s.checkPassword("admin", "pass00"), true);
+  assert.deepEqual(await s.resolve("admin"), { subject: "admin", profiles: [], admin: true, canWriteBaseSession: false, chat: true });
+  await s.setPassword("admin", "changed1");
+  assert.equal(await s.ensureDefaultAdmin(), false);
+  assert.equal(await s.checkPassword("admin", "changed1"), true);
+});
+
+test("chat: 새 사용자는 꺼짐, 필드 없는 옛 기록은 허용, 관리자는 항상 허용", async (t) => {
+  const f = await fresh(t);
+  await writeFile(f, JSON.stringify({ users: { old: { admin: false, profiles: [], canWriteBaseSession: false, disabled: false, createdAt: "x" } } }));
+  const s = new UserStore(f, []);
+  assert.equal((await s.resolve("old"))?.chat, true);
+  await s.put("new1", {});
+  assert.equal((await s.resolve("new1"))?.chat, false);
+  await s.put("new1", { chat: true });
+  assert.equal((await s.resolve("new1"))?.chat, true);
+  await s.put("boss", { admin: true, chat: false });
+  assert.equal((await s.resolve("boss"))?.chat, true);
 });

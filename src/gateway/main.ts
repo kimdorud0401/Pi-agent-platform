@@ -6,7 +6,7 @@ import { paths } from "../shared/paths.ts";
 import { buildGateway, validSubject } from "./http.ts";
 import type { GatewayConfig } from "./http.ts";
 import { KeyStore } from "./keys.ts";
-import { UserStore } from "./users.ts";
+import { DEFAULT_ADMIN, UserStore } from "./users.ts";
 
 const env = process.env;
 const die = (msg: string): never => {
@@ -17,7 +17,8 @@ const need = (names: string[]) => {
   const missing = names.filter((k) => !env[k]);
   if (missing.length) die(`missing required environment variables: ${missing.join(", ")}`);
 };
-const keyStore = () => new KeyStore(path.join(paths(env.NFS_ROOT!, env.LOG_ROOT ?? "").authDir, "keys.json"));
+// With COOKIE_SECRET the key is also stored encrypted so admins can view it; changing the secret makes old ones unviewable (they still work).
+const keyStore = () => new KeyStore(path.join(paths(env.NFS_ROOT!, env.LOG_ROOT ?? "").authDir, "keys.json"), env.COOKIE_SECRET || undefined);
 
 if (process.argv[2] === "issue-key") {
   need(["NFS_ROOT"]);
@@ -28,7 +29,7 @@ if (process.argv[2] === "issue-key") {
     subject: values.subject!, profiles: values.profiles!.split(",").map((s) => s.trim()).filter(Boolean),
     admin: values.admin ?? false, canWriteBaseSession: values.base ?? false,
   });
-  console.log(key); // shown once; only the hash is stored
+  console.log(key); // stored as a hash, plus encrypted when COOKIE_SECRET is set
   process.exit(0);
 }
 
@@ -49,7 +50,8 @@ if (env.COOKIE_SECRET) {
 }
 const adminSubjects = (env.ADMIN_SUBJECTS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const users = new UserStore(path.join(paths(env.NFS_ROOT!, env.LOG_ROOT!).authDir, "users.json"), adminSubjects);
-const defaultWeb = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
+if (login && (await users.ensureDefaultAdmin())) console.error(`created default admin account "${DEFAULT_ADMIN.id}" with the default password; change it on the users page`);
+const defaultWeb =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
 const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), logger: true });

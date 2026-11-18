@@ -1,10 +1,12 @@
+import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import type { Caller } from "../shared/types.ts";
 
-export type UserRecord = { admin: boolean; profiles: string[]; canWriteBaseSession: boolean; disabled: boolean; createdAt: string; lastLoginAt?: string };
-export type UserPatch = Partial<Pick<UserRecord, "admin" | "profiles" | "canWriteBaseSession" | "disabled">>;
+// chat: may use the chat page (cookie logins only). A record without the field predates it and counts as allowed.
+export type UserRecord = { admin: boolean; profiles: string[]; canWriteBaseSession: boolean; disabled: boolean; chat?: boolean; passwordHash?: string; createdAt: string; lastLoginAt?: string };
+export type UserPatch = Partial<Pick<UserRecord, "admin" | "profiles" | "canWriteBaseSession" | "disabled" | "chat">>;
 type UserMap = Record<string, UserRecord>;
 type UserFile = { users: UserMap };
 
@@ -15,12 +17,27 @@ const isUserFile = (v: unknown): v is UserFile => {
 };
 // Own keys only, so a subject such as "constructor" cannot match Object.prototype.
 const own = (users: UserMap, subject: string): UserRecord | undefined => (Object.hasOwn(users, subject) ? users[subject] : undefined);
-// Only the four permission fields are stored, so a caller passing a whole Caller cannot write subject or other keys.
-const PATCH_KEYS = ["admin", "profiles", "canWriteBaseSession", "disabled"] as const;
+// Only the permission fields are stored, so a caller passing a whole Caller cannot write subject, passwordHash or other keys.
+const PATCH_KEYS = ["admin", "profiles", "canWriteBaseSession", "disabled", "chat"] as const;
 const pick = (p: UserPatch): UserPatch => Object.fromEntries(PATCH_KEYS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]])) as UserPatch;
 const newRecord = (seed: UserPatch, now: string): UserRecord => ({
-  admin: false, profiles: [], canWriteBaseSession: false, disabled: false, ...pick(seed), createdAt: now,
+  admin: false, profiles: [], canWriteBaseSession: false, disabled: false, chat: false, ...pick(seed), createdAt: now,
 });
+
+const SCRYPT_LEN = 32;
+const scryptAsync = (pw: string, salt: Buffer) => new Promise<Buffer>((res, rej) => scrypt(pw, salt, SCRYPT_LEN, (e, k) => (e ? rej(e) : res(k))));
+async function hashPassword(pw: string): Promise<string> {
+  const salt = randomBytes(16);
+  return `scrypt$${salt.toString("hex")}$${(await scryptAsync(pw, salt)).toString("hex")}`;
+}
+const HASH_SHAPE = /^scrypt\$([0-9a-f]{32})\$([0-9a-f]{64})$/;
+// An unknown id or a malformed hash still runs one scrypt, so the answer time does not tell which ids exist.
+async function checkHash(stored: unknown, pw: string): Promise<boolean> {
+  const m = typeof stored === "string" ? HASH_SHAPE.exec(stored) : null;
+  const got = await scryptAsync(pw, Buffer.from(m ? m[1] : "0".repeat(32), "hex"));
+  return m !== null && timingSafeEqual(got, Buffer.from(m[2], "hex"));
+}
+export const DEFAULT_ADMIN = { id: "admin", password: "pass00" } as const;
 
 export class UserStore {
   private readonly file: string;
@@ -37,10 +54,11 @@ export class UserStore {
     const rec = own(await this.load(), subject);
     if (this.adminSubjects.has(subject)) {
       const profiles = rec && isStringArray(rec.profiles) ? [...rec.profiles] : [];
-      return { subject, profiles, admin: true, canWriteBaseSession: true };
+      return { subject, profiles, admin: true, canWriteBaseSession: true, chat: true };
     }
     if (!rec || !isStringArray(rec.profiles) || rec.disabled !== false) return null;
-    return { subject, profiles: [...rec.profiles], admin: rec.admin === true, canWriteBaseSession: rec.canWriteBaseSession === true };
+    const admin = rec.admin === true;
+    return { subject, profiles: [...rec.profiles], admin, canWriteBaseSession: rec.canWriteBaseSession === true, chat: admin || rec.chat !== false };
   }
 
   // For Bearer callers: only a record with disabled:true blocks (no record = phase-1 key user); ADMIN_SUBJECTS never.
@@ -56,9 +74,36 @@ export class UserStore {
     });
   }
 
-  async list(): Promise<Array<{ subject: string } & UserRecord & { fixedAdmin: boolean }>> {
+  // Never returns passwordHash, only whether one is set.
+  async list(): Promise<Array<{ subject: string } & Omit<UserRecord, "passwordHash"> & { fixedAdmin: boolean; hasPassword: boolean }>> {
     const users = structuredClone(await this.load());
-    return Object.entries(users).map(([subject, rec]) => ({ subject, ...rec, fixedAdmin: this.adminSubjects.has(subject) }));
+    return Object.entries(users).map(([subject, rec]) => {
+      const { passwordHash, ...rest } = rec ?? ({} as UserRecord);
+      return { subject, ...rest, fixedAdmin: this.adminSubjects.has(subject), hasPassword: typeof passwordHash === "string" };
+    });
+  }
+
+  // Registers a missing user with no permissions, like put().
+  async setPassword(subject: string, password: string): Promise<void> {
+    const passwordHash = await hashPassword(password); // before mutate, so the read-modify-write window stays short
+    await this.mutate((users) => {
+      users[subject] = { ...(own(users, subject) ?? newRecord({}, new Date().toISOString())), passwordHash };
+    });
+  }
+
+  // Checks the password only; whether the account may log in is resolve()'s job.
+  async checkPassword(subject: string, password: string): Promise<boolean> {
+    return checkHash(own(await this.load(), subject)?.passwordHash, password);
+  }
+
+  // When no account has a password yet, admin/pass00 becomes an admin (first start with password login).
+  async ensureDefaultAdmin(): Promise<boolean> {
+    if (Object.values(await this.load(true)).some((r) => typeof r?.passwordHash === "string")) return false;
+    const passwordHash = await hashPassword(DEFAULT_ADMIN.password);
+    await this.mutate((users) => {
+      users[DEFAULT_ADMIN.id] = { ...(own(users, DEFAULT_ADMIN.id) ?? newRecord({}, new Date().toISOString())), admin: true, chat: true, disabled: false, passwordHash };
+    });
+    return true;
   }
 
   // Registers a missing user with no permissions, then applies patch.

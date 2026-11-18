@@ -47,11 +47,19 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   v1.get("/admin/users", opts(), async () => cfg.users.list());
 
   v1.put<{ Params: { subject: string }; Body: UserPatch }>("/admin/users/:subject", opts({
-    body: { type: "object", additionalProperties: false, properties: { admin: { type: "boolean" }, profiles: { type: "array", items: str, maxItems: 200 }, canWriteBaseSession: { type: "boolean" }, disabled: { type: "boolean" } } },
+    body: { type: "object", additionalProperties: false, properties: { admin: { type: "boolean" }, profiles: { type: "array", items: str, maxItems: 200 }, canWriteBaseSession: { type: "boolean" }, disabled: { type: "boolean" }, chat: { type: "boolean" } } },
   }), async (req) => {
     const subject = subjectOf(req, req.params.subject);
     if (subject === req.caller!.subject && (req.body.admin === false || req.body.disabled === true)) throw fail(400, "cannot remove your own admin access");
-    return cfg.users.put(subject, req.body);
+    const { passwordHash: _h, ...rec } = await cfg.users.put(subject, req.body);
+    return rec;
+  });
+
+  v1.put<{ Params: { subject: string }; Body: { password: string } }>("/admin/users/:subject/password", opts({
+    body: { type: "object", additionalProperties: false, required: ["password"], properties: { password: { type: "string", minLength: 6, maxLength: 200 } } },
+  }), async (req, reply) => {
+    await cfg.users.setPassword(subjectOf(req, req.params.subject), req.body.password);
+    return reply.code(204).send();
   });
 
   v1.delete<{ Params: { subject: string } }>("/admin/users/:subject", opts(), async (req, reply) => {

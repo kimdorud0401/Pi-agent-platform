@@ -1,11 +1,12 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import type { Caller } from "../shared/types.ts";
 
+// enc: the key itself, AES-256-GCM under a key derived from the secret (COOKIE_SECRET), so admins can view it later.
 export type KeyRecord = {
-  id: string; hash: string; subject: string; profiles: string[];
+  id: string; hash: string; enc?: string; subject: string; profiles: string[];
   admin: boolean; canWriteBaseSession: boolean; expiresAt?: string; createdAt: string;
 };
 type KeyFile = { keys: KeyRecord[] };
@@ -19,10 +20,34 @@ const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every
 
 export class KeyStore {
   private readonly file: string;
+  private readonly aes: Buffer | null;
   private cache: { mtimeMs: number; size: number; ino: number; keys: KeyRecord[] } | null = null;
 
-  constructor(file: string) {
+  // Without a secret, keys are stored as a hash only and cannot be viewed again.
+  constructor(file: string, secret?: string) {
     this.file = file;
+    this.aes = secret ? createHash("sha256").update(`key-store:${secret}`).digest() : null;
+  }
+
+  private seal(key: string): string | undefined {
+    if (!this.aes) return undefined;
+    const iv = randomBytes(12), c = createCipheriv("aes-256-gcm", this.aes, iv);
+    const ct = Buffer.concat([c.update(key, "utf8"), c.final()]);
+    return [iv, c.getAuthTag(), ct].map((b) => b.toString("base64url")).join(".");
+  }
+
+  // null: no such key, stored without a secret, or sealed under a different secret.
+  async reveal(id: string): Promise<string | null> {
+    const enc = (await this.load()).find((r) => r.id === id)?.enc;
+    if (!this.aes || typeof enc !== "string") return null;
+    try {
+      const [iv, tag, ct] = enc.split(".").map((s) => Buffer.from(s, "base64url"));
+      const d = createDecipheriv("aes-256-gcm", this.aes, iv);
+      d.setAuthTag(tag);
+      return Buffer.concat([d.update(ct), d.final()]).toString("utf8");
+    } catch {
+      return null;
+    }
   }
 
   async issue(input: { subject: string; profiles: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string }): Promise<{ id: string; key: string }> {
@@ -39,7 +64,7 @@ export class KeyStore {
     const data = (await readJson<KeyFile>(this.file)) ?? { keys: [] };
     if (!Array.isArray(data.keys)) throw new Error("keys.json is corrupt: no keys array");
     data.keys.push({
-      id, hash: sha256(key), subject: input.subject, profiles: input.profiles,
+      id, hash: sha256(key), enc: this.seal(key), subject: input.subject, profiles: input.profiles,
       admin: input.admin ?? false, canWriteBaseSession: input.canWriteBaseSession ?? false,
       expiresAt: input.expiresAt, createdAt: new Date().toISOString(),
     });
@@ -62,8 +87,8 @@ export class KeyStore {
     return { subject: rec.subject, profiles: [...rec.profiles], admin: rec.admin === true, canWriteBaseSession: rec.canWriteBaseSession === true };
   }
 
-  async list(): Promise<Omit<KeyRecord, "hash">[]> {
-    return (await this.load()).map(({ hash: _hash, profiles, ...rest }) => ({ ...rest, profiles: [...profiles] }));
+  async list(): Promise<(Omit<KeyRecord, "hash" | "enc"> & { stored: boolean })[]> {
+    return (await this.load()).map(({ hash: _hash, enc, profiles, ...rest }) => ({ ...rest, profiles: [...profiles], stored: typeof enc === "string" }));
   }
 
   async revoke(id: string): Promise<boolean> {

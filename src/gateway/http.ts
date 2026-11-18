@@ -120,6 +120,17 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
           return reply.code(204).send();
         });
       }
+      // shortcut: no attempt limit, so a weak password can be guessed online; add a per-id lockout before exposing this to the internet.
+      auth.post<{ Body: { id: string; password: string } }>("/password-login", { schema: { body: { type: "object", additionalProperties: false, required: ["id", "password"], properties: { id: { type: "string", minLength: 1, maxLength: 128 }, password: { type: "string", minLength: 1, maxLength: 200 } } } } }, async (req, reply) => {
+        if (crossSite(req, reply)) return reply;
+        const { id, password } = req.body;
+        let ok: boolean;
+        try { ok = validSubject(id) && (await cfg.users.checkPassword(id, password)); } catch { return reply.code(503).send({ error: "user store unavailable" }); }
+        if (!ok) return reply.code(401).send({ error: "unauthorized" });
+        req.audit = { subject: id };
+        try { await establishLogin(cfg, reply, id); } catch (e: any) { return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
+        return reply.code(204).send();
+      });
       auth.post("/logout", async (req, reply) => {
         if (crossSite(req, reply)) return reply;
         const raw = readCookie(req.headers.cookie, COOKIE_NAME);
@@ -130,7 +141,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       auth.get("/me", async (req, reply) => {
         const c = await authenticate(req, reply);
         if (c) req.caller = c;
-        return c ? { subject: c.subject, admin: c.admin, profiles: c.profiles, canWriteBaseSession: c.canWriteBaseSession } : reply;
+        return c ? { subject: c.subject, admin: c.admin, profiles: c.profiles, canWriteBaseSession: c.canWriteBaseSession, chat: c.chat !== false } : reply;
       });
     }, { prefix: "/auth" });
   }
@@ -138,8 +149,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   app.register(async (v1) => {
     v1.addHook("onRequest", async (req, reply) => {
       const caller = await authenticate(req, reply);
-      if (caller) req.caller = caller;
-      else return reply; // authenticate already answered
+      if (!caller) return reply; // authenticate already answered
+      if (caller.chat === false && !/^\/v1\/admin\//.test(req.url)) return reply.code(403).send({ error: "chat not allowed" });
+      req.caller = caller;
     });
 
     const ctxOf = (req: FastifyRequest): OpCtx => ({ caller: req.caller!, audit: (a) => { req.audit = a; } });
@@ -230,6 +242,12 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         return reply.code(201).send(await cfg.keys.issue(req.body));
       });
     v1.get("/admin/keys", { preValidation: adminOnly }, async () => cfg.keys.list());
+    v1.get<{ Params: { id: string } }>("/admin/keys/:id/key", { preValidation: adminOnly }, async (req, reply) => {
+      const key = await cfg.keys.reveal(req.params.id);
+      if (!key) throw fail(404, "key not stored");
+      req.audit = { target: req.params.id };
+      return reply.header("cache-control", "no-store").send({ key });
+    });
     v1.delete<{ Params: { id: string } }>("/admin/keys/:id", { preValidation: adminOnly }, async (req, reply) => {
       if (!(await cfg.keys.revoke(req.params.id))) throw fail(404, "key not found");
       req.audit = { target: req.params.id }; // only an id that matched: a pasted raw key never reaches the log

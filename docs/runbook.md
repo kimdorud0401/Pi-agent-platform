@@ -167,9 +167,9 @@ node src/agent-server/main.ts
 ```sh
 NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject admin --profiles lot-status --admin --base
 ```
-키(`ak_...`)가 한 번만 출력된다. 저장소에는 해시만 남으므로 분실하면 새로 발급한다. `--base`는 기준 세션에 메시지를 보낼 수 있는 권한(`canWriteBaseSession`)이다. 이 명령에는 만료 옵션이 없다.
+키(`ak_...`)가 출력된다. 키 원문은 해시와 함께 `COOKIE_SECRET`으로 암호화(AES-256-GCM)해 저장되어 관리 화면 **인증키 → 보기**로 다시 볼 수 있다. `COOKIE_SECRET`이 없으면 해시만 남아 한 번만 나오고, `COOKIE_SECRET`을 바꾸면 기존 키의 원문은 볼 수 없게 된다(키는 계속 동작). `--base`는 기준 세션에 메시지를 보낼 수 있는 권한(`canWriteBaseSession`)이다. 이 명령에는 만료 옵션이 없다. 이 명령으로 만든 키도 원문을 저장하려면 관문과 같은 `COOKIE_SECRET`을 환경에 넣고 실행한다.
 
-이후 키는 관리자 키로 `POST /v1/admin/keys`(발급), `GET /v1/admin/keys`(목록), `DELETE /v1/admin/keys/<id>`(폐기)를 쓴다. `POST /v1/admin/keys`는 본문에 `expiresAt`(ISO 시각)을 받는다. 이미 지난 `expiresAt`으로는 키를 발급할 수 없다(거부된다).
+이후 키는 관리자 키로 `POST /v1/admin/keys`(발급), `GET /v1/admin/keys`(목록, 원문 저장 여부 `stored`), `GET /v1/admin/keys/<id>/key`(원문 보기, 없으면 404), `DELETE /v1/admin/keys/<id>`(폐기)를 쓴다. `POST /v1/admin/keys`는 본문에 `expiresAt`(ISO 시각)을 받는다. 이미 지난 `expiresAt`으로는 키를 발급할 수 없다(거부된다).
 
 ## 6. curl 예시
 
@@ -263,7 +263,15 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 2. 그 사번으로 키를 발급한다(5장과 같은 명령): `NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject <사번> --profiles <프로파일,...> --admin`
 3. 화면의 로그인에서 이 키를 입력한다. 관리자로 들어가진다(`ADMIN_SUBJECTS`에 있으므로).
 
-**사용자 권한**: 키로 처음 로그인한 사용자는 **권한 없이** 등록된다(키의 권한은 쓰지 않는다). 관리자가 화면의 사용자 관리에서 프로파일·관리자·기준 세션 쓰기 권한을 준다. 미리 등록해 두면 첫 로그인 때 그 권한으로 들어간다. Bearer(API) 호출은 1단계처럼 키의 권한을 쓴다.
+**아이디·비밀번호 로그인**
+- 로그인이 켜진 관문은 기동할 때 비밀번호를 가진 계정이 하나도 없으면 기본 관리자 계정 **`admin` / `pass00`**을 만든다(로그에 `created default admin account` 한 줄). 화면 로그인 첫 화면이 아이디·비밀번호이고, "인증키로 로그인"을 누르면 키 입력으로 바뀐다.
+- **운영 투입 전에 `admin`의 비밀번호를 바꾼다**(사용자 → 비밀번호 → 바꾸기, 6자 이상). 첫 로그인 때 변경을 강제하지 않는다. 시도 횟수 제한도 없으므로 인터넷에 직접 노출하지 않는다.
+- 다른 사용자의 비밀번호도 관리자가 사용자 화면에서 설정한다(`PUT /v1/admin/users/<사번>/password {"password"}`). 비밀번호는 `users.json`에 scrypt 해시로만 저장되고 목록 API에는 `hasPassword`만 나온다.
+- 비밀번호 계정을 모두 지우면 다음 기동 때 `admin`/`pass00`이 다시 생긴다.
+
+**사용자 권한**: 키로 처음 로그인한 사용자는 **권한 없이** 등록된다(키의 권한은 쓰지 않는다). 관리자가 화면의 사용자 관리에서 프로파일·관리자·기준 세션 쓰기·**채팅** 권한을 준다. 미리 등록해 두면 첫 로그인 때 그 권한으로 들어간다. Bearer(API) 호출은 1단계처럼 키의 권한을 쓴다.
+
+**채팅 권한**(`chat`): 꺼진 사용자는 로그인은 되지만 채팅 화면이 "채팅 사용 권한이 없습니다"로 바뀌고, 쿠키로 부르는 `/v1/*`(관리자 API 제외)가 403 `chat not allowed`가 된다. 새로 등록되는 사용자는 꺼져 있고, 이 기능 전부터 있던 기록(필드 없음)은 켜진 것으로 본다. 관리자는 항상 켜져 있다. Bearer 키 호출(API·메신저·MCP)에는 적용되지 않는다.
 
 **사용자 차단**
 - 차단은 **정지**(`disabled`)로 한다. 정지하면 그 사번의 로그인 쿠키와 Bearer 키가 모두 즉시 401이 된다. 그리고 그 사번의 키를 모두 폐기한다(`DELETE /v1/admin/keys/<id>`).
@@ -648,7 +656,7 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject messenger-bridge --p
 - `--base`와 `--admin`을 주지 않는다. 키는 기준 세션을 만들 권한(`canWriteBaseSession`)이 없다. 그래서 `/lot`은 기준 세션 `lot-<lot>`이 이미 있는 lot에서만 된다. 없으면 복사가 404, 기준 세션 만들기가 403이라 "기준 세션이 아직 없습니다. 관리자가 먼저 만들어야 합니다." 글이 가고, 대화방의 연결은 바뀌지 않는다. 기준 세션은 관리자 키나 외부 시스템이 미리 만든다.
 - `--profiles`에 없는 프로파일로 `/new`·`/lot`을 하면 관문이 403을 주고, "권한" 글이 간다.
 - 세션 소유자와 관문 감사 로그의 subject는 이 키의 subject(`messenger-bridge`) 하나다. 메신저 사용자, 대화방, 세션의 대응은 이 서비스 로그의 `"message"` 줄에만 남는다.
-- 키 원문은 한 번만 나온다. 서버에는 해시만 남는다.
+- 키 원문은 해시와 함께 `COOKIE_SECRET`으로 암호화(AES-256-GCM)해 저장되어 관리 화면 **인증키 → 보기**로 다시 볼 수 있다. `COOKIE_SECRET`이 없으면 해시만 남아 한 번만 나오고, `COOKIE_SECRET`을 바꾸면 기존 키의 원문은 볼 수 없게 된다(키는 계속 동작).
 
 ### 웹훅 계약
 

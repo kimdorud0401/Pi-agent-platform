@@ -9,7 +9,7 @@ import { Sessions } from "./Sessions.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 import "./style.css";
 
-export type Me = { subject: string; admin: boolean; profiles: string[]; canWriteBaseSession: boolean };
+export type Me = { subject: string; admin: boolean; profiles: string[]; canWriteBaseSession: boolean; chat: boolean };
 
 const VIEWS = { chat: "채팅", users: "사용자", keys: "인증키", profiles: "프로파일 관리" } as const;
 
@@ -21,8 +21,9 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [view, setView] = useState<keyof typeof VIEWS>("chat");
   const [navOpen, setNavOpen] = useState(false); // phone width only; the drawer stays open while no session is chosen
   useEffect(() => {
+    if (!me.chat) return; // every chat route answers 403
     api<{ name: string }[]>("/v1/profiles").then((l) => { const n = l.map((p) => p.name); setProfiles(n); setProfile((c) => c || n[0] || ""); }, (e) => { setErr(errText(e)); setProfiles([]); });
-  }, []);
+  }, [me.chat]);
   const logout = async () => { await api("/auth/logout", { method: "POST" }).catch(() => {}); onLogout(); };
   const pick = (s: SessionMeta | null) => { setSession(s); if (s) setNavOpen(false); };
   const open = navOpen || !session;
@@ -43,6 +44,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         <button className="ghost sm" onClick={logout}>로그아웃</button>
       </header>
       {err && <p role="alert" className="alert page-msg">{err}</p>}
+      {!me.chat && <p className="page-msg muted">채팅 사용 권한이 없습니다. 관리자에게 요청하세요.</p>}
       {profiles && !profiles.length && !err && <p className="page-msg muted">관리자에게 프로파일 권한을 요청하세요.</p>}
       {me.admin && view !== "chat" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users /> : view === "keys" ? <Keys /> : <Profiles />}</div></main>}
       {chat && (

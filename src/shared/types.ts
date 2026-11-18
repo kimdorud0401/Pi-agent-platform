@@ -11,4 +11,5 @@ export type AgentEvent =
   | { type: "tool_end"; name: string; ok: boolean }
   | { type: "done"; text: string }
   | { type: "error"; message: string };
-export type Caller = { subject: string; profiles: string[]; admin: boolean; canWriteBaseSession: boolean };
+// chat comes only from the user store (cookie logins); false blocks every /v1 route but /v1/admin/*.
+export type Caller = { subject: string; profiles: string[]; admin: boolean; canWriteBaseSession: boolean; chat?: boolean };

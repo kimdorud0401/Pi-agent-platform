@@ -49,7 +49,7 @@ const O = { origin: ORIGIN };
 const cookieOf = (r: Res) => String(r.headers["set-cookie"]).split(";")[0];
 async function login(e: Awaited<ReturnType<typeof mk>>, subject = "alice") {
   const key = (await e.keys.issue({ subject, profiles: ["p1"] })).key;
-  await e.users.put(subject, { profiles: ["p1"] }); // key login grants nothing; an admin grants web permissions
+  await e.users.put(subject, { profiles: ["p1"], chat: true }); // key login grants nothing; an admin grants web permissions
   const r = await e.call("POST", "/auth/key-login", O, { key });
   return { r, key, cookie: cookieOf(r) };
 }
@@ -75,9 +75,9 @@ test("키 로그인은 키 권한을 쓰지 않음: 처음 로그인하면 권�
   const r = await e.call("POST", "/auth/key-login", O, { key });
   assert.equal(r.status, 204);
   const cookie = cookieOf(r);
-  assert.deepEqual((await e.call("GET", "/auth/me", { cookie })).json, { subject: "dave", admin: false, profiles: [], canWriteBaseSession: false });
+  assert.deepEqual((await e.call("GET", "/auth/me", { cookie })).json, { subject: "dave", admin: false, profiles: [], canWriteBaseSession: false, chat: false });
   assert.equal((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
-  await e.users.put("dave", { profiles: ["p1"] });
+  await e.users.put("dave", { profiles: ["p1"], chat: true });
   assert.notEqual((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
 });
 
@@ -189,7 +189,7 @@ test("/auth/me, logout", async () => {
   const { cookie, key } = await login(e);
   const me = await e.call("GET", "/auth/me", { cookie });
   assert.equal(me.status, 200);
-  assert.deepEqual(me.json, { subject: "alice", admin: false, profiles: ["p1"], canWriteBaseSession: false });
+  assert.deepEqual(me.json, { subject: "alice", admin: false, profiles: ["p1"], canWriteBaseSession: false, chat: true });
   assert.equal((await e.call("GET", "/auth/me", { authorization: `Bearer ${key}` })).status, 200);
   assert.equal((await e.call("GET", "/auth/me")).status, 401);
   assert.equal((await e.call("POST", "/auth/logout", {})).status, 403);
@@ -240,4 +240,61 @@ test("쿠키만 있는 /mcp 요청은 401, Bearer면 통과", async () => {
   const INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } };
   assert.equal((await e.call("POST", "/mcp", { cookie, ...O, accept: "application/json, text/event-stream" }, INIT)).status, 401);
   assert.equal((await e.call("POST", "/mcp", { authorization: "Bearer " + key, accept: "application/json, text/event-stream" }, INIT)).status, 200);
+});
+
+test("비밀번호 로그인: 맞으면 쿠키, 틀리면 401, Origin 불일치 403, disabled 403", async () => {
+  const e = await mk();
+  await e.users.put("pw1", { profiles: ["p1"], chat: true });
+  await e.users.setPassword("pw1", "secret1");
+  assert.equal((await e.call("POST", "/auth/password-login", O, { id: "pw1", password: "bad" })).status, 401);
+  assert.equal((await e.call("POST", "/auth/password-login", O, { id: "nobody", password: "secret1" })).status, 401);
+  assert.equal((await e.call("POST", "/auth/password-login", {}, { id: "pw1", password: "secret1" })).status, 403);
+  const r = await e.call("POST", "/auth/password-login", O, { id: "pw1", password: "secret1" });
+  assert.equal(r.status, 204);
+  assert.equal((await e.call("GET", "/v1/profiles", { cookie: cookieOf(r) })).status, 200);
+  await e.users.put("pw1", { disabled: true });
+  assert.equal((await e.call("POST", "/auth/password-login", O, { id: "pw1", password: "secret1" })).status, 403);
+});
+
+test("기본 관리자 admin/pass00으로 로그인해 관리 화면 사용, 비밀번호 변경", async () => {
+  const e = await mk();
+  await e.users.ensureDefaultAdmin();
+  const r = await e.call("POST", "/auth/password-login", O, { id: "admin", password: "pass00" });
+  assert.equal(r.status, 204);
+  const cookie = cookieOf(r);
+  assert.equal((await e.call("GET", "/auth/me", { cookie })).json.admin, true);
+  assert.equal((await e.call("PUT", "/v1/admin/users/admin/password", { cookie, ...O }, { password: "abc" })).status, 400); // too short
+  assert.equal((await e.call("PUT", "/v1/admin/users/admin/password", { cookie, ...O }, { password: "newpass1" })).status, 204);
+  assert.equal((await e.call("POST", "/auth/password-login", O, { id: "admin", password: "pass00" })).status, 401);
+  const users = (await e.call("GET", "/v1/admin/users", { cookie })).json;
+  assert.equal(users[0].hasPassword, true);
+  assert.equal(JSON.stringify(users).includes("scrypt"), false);
+});
+
+test("chat 꺼진 쿠키 사용자는 /v1 403, 켜면 통과, Bearer는 영향 없음", async () => {
+  const e = await mk();
+  const { key, cookie } = await login(e, "frank");
+  await e.users.put("frank", { chat: false });
+  const me = await e.call("GET", "/auth/me", { cookie });
+  assert.equal(me.json.chat, false);
+  assert.equal((await e.call("GET", "/v1/profiles", { cookie })).status, 403);
+  assert.equal((await e.call("GET", "/v1/profiles", { authorization: `Bearer ${key}` })).status, 200);
+  await e.users.put("frank", { chat: true });
+  assert.equal((await e.call("GET", "/v1/profiles", { cookie })).status, 200);
+});
+
+test("관리자는 저장된 키를 다시 볼 수 있고 일반 사용자는 403", async () => {
+  const b = base(["root"]);
+  const keys = new KeyStore(path.join(paths(b.nfsRoot, b.logRoot).authDir, "keys.json"), SECRET);
+  const e = await mk({}, { ...b, keys });
+  const admin = (await keys.issue({ subject: "root", profiles: ["p1"], admin: true })).key;
+  const H = { authorization: `Bearer ${admin}` };
+  const { id, key } = await keys.issue({ subject: "gina", profiles: ["p1"] });
+  const r = await e.call("GET", `/v1/admin/keys/${id}/key`, H);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.key, key);
+  assert.equal(r.headers["cache-control"], "no-store");
+  assert.equal((await e.call("GET", "/v1/admin/keys/00000000/key", H)).status, 404);
+  assert.equal((await e.call("GET", `/v1/admin/keys/${id}/key`, { authorization: `Bearer ${key}` })).status, 403);
+  assert.equal((await e.call("GET", "/v1/admin/keys", H)).json.find((k: any) => k.id === id).stored, true);
 });

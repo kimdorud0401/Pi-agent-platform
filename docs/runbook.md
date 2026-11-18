@@ -68,7 +68,7 @@ npm install --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
 ls node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js    # 서버가 쓰는 경로
 ```
 
-서버는 프로파일의 `runtimeVersion`으로 `runtime/pi/<버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`를 찾는다. `--ignore-scripts`는 설치 스크립트가 돌지 않게 한다.
+서버는 프로파일의 `runtimeVersion`으로 `runtime/pi/<버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`를 찾는다. `--ignore-scripts`는 설치 스크립트가 돌지 않게 한다. 런타임 폴더·`cli.js`가 없거나 agent 계정이 읽지 못하거나 모델 이름이 잘못되어 Pi가 시작되지 않으면 REST·MCP 응답은 502 `agent failed to start`(경로·stderr 없음)이고, 원인(`internalDetail`)은 에이전트 서버 로그에만 남는다.
 
 **`grep`/`find` 도구에는 `rg`(ripgrep)와 `fd`(또는 `fdfind`)가 필요하다.** Pi는 이것들을 PATH 또는 `profiles/<프로파일>/agent/bin`에서 찾고, `PI_OFFLINE=1`이므로 없어도 내려받지 않는다. 사내 미러에서 ripgrep과 fd를 에이전트 서버 호스트에 설치하고(에이전트 서버 계정의 PATH에 보여야 한다) 확인한다.
 ```sh
@@ -688,6 +688,7 @@ node -e 'const c=require("crypto");const ts=String(Math.floor(Date.now()/1000));
 
 ### 알아 둘 것
 
+- 같은 대화방의 글은 서비스 한 대(프로세스) 안에서 도착 순서대로 하나씩 처리된다(`/new` 직후 질문을 보내도 연결이 먼저 만들어진다). 다른 대화방은 동시에 처리된다. 순서 보장은 서비스 한 대 안에서만 성립한다. 로드 밸런서 뒤 여러 대는 순서가 뒤바뀔 수 있으니 대화방 기준 고정 라우팅(sticky)이나 한 대 운영을 권장한다.
 - 답은 세션 작업이 끝난 뒤 한꺼번에 온다. 관문 호출은 `REPLY_TIMEOUT_SEC`(+30초)까지 기다린다. 긴 답은 `MAX_REPLY_CHARS` 단위로 나눠 순서대로 보낸다.
 - 답 보내기가 실패하면 재시도하지 않는다. 로그(`send failed`)에만 남기고 남은 조각은 버린다. 서비스는 죽지 않는다.
 - 관문이 내려가 있거나 시간이 넘으면 "잠시 뒤 다시" 글이 간다. 글에는 관문의 주소·포트·예외 원문이 들어가지 않는다.

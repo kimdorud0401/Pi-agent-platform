@@ -7,3 +7,5 @@ export function atLeast15(v: string): boolean {
   const major = Number(m[1]);
   return major > 1 || (major === 1 && Number(m[2] ?? 0) >= 5);
 }
+// E5-1 (Pi 1.5.2): a SYSTEM.md replaces Pi's default prompt text but the skills list, AGENTS.md files and cwd stay. MCP notes under replace: re-check in P7.
+export const REPLACE_DROPS_SKILLS = false;

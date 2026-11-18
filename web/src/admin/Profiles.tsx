@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
-import { atLeast15, PI15 } from "./gate.ts";
+import { atLeast15, PI15, REPLACE_DROPS_SKILLS } from "./gate.ts";
 import { keyProblem, refsOf } from "./model-form.ts";
 import type { StoredServer } from "./model-form.ts";
+import { ProfilePrompts } from "./ProfilePrompts.tsx";
+import { ProfileSettings } from "./ProfileSettings.tsx";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
 
 type P = { name: string; valid: boolean; error?: string };
 type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean; keyNeedsReview?: boolean };
-type Detail = { profileJson: unknown; systemPrompt: string; model: Model | null; modelRefs: string[]; models: { ref: string; managed: boolean }[]; runtimeInstalled: boolean; error?: string };
+type Mode = "replace" | "append" | "both";
+type Detail = { profileJson: unknown; systemPrompt: string; promptMode: Mode; appendPrompt?: string; model: Model | null; modelRefs: string[]; models: { ref: string; managed: boolean; reasoning: boolean; contextWindow: number }[]; runtimeInstalled: boolean; error?: string };
 // Registry models ticked per server, and the default "provider/id".
 type Pick = { sel: Record<string, string[]>; def: string };
 const pickOf = (d: Detail): Pick => {
@@ -99,13 +102,17 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [own, setOwn] = useState<string[]>([]); // "프로파일 전용 설정" models (hand-made providers)
   const [servers, setServers] = useState<StoredServer[]>([]);
   const [legacyOpen, setLegacyOpen] = useState(false);
-  const [orig, setOrig] = useState({ json: "", sys: "", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)), pick: JSON.stringify({ sel: {}, def: "" }) });
+  const [mode, setMode] = useState<Mode>("replace");
+  const [appendText, setAppendText] = useState("");
+  const [minfo, setMinfo] = useState<Detail["models"]>([]);
+  const [dSet, setDSet] = useState(false), [dPrm, setDPrm] = useState(false);
+  const [orig, setOrig] = useState({ json: "", sys: "", mode: "replace", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)), pick: JSON.stringify({ sel: {}, def: "" }) });
   const [test, setTest] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false });
   const [delAsk, setDelAsk] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const cur = useRef({ json, sys, model, tf, pick, orig });
-  cur.current = { json, sys, model, tf, pick, orig };
+  const cur = useRef({ json, sys, mode, model, tf, pick, orig });
+  cur.current = { json, sys, mode, model, tf, pick, orig };
   // Refreshes from the server: the section just saved (or everything on first load) is replaced; the others only if they have no unsaved edits.
   const load = useCallback((which: "all" | "model" | "json" | "tools" | "pick" | "none" = "all") => {
     api<Detail>(`/v1/admin/profiles/${encodeURIComponent(name)}`).then(
@@ -122,7 +129,8 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         if (take("pick", JSON.stringify(c.pick) !== c.orig.pick)) { setPick(pk); setOrig((o) => ({ ...o, pick: JSON.stringify(pk) })); }
         setOwn(d.models.filter((m) => !m.managed).map((m) => m.ref));
         if (which === "all") setLegacyOpen(d.modelRefs.length === 0);
-        if (take("sys", c.sys !== c.orig.sys)) { setSys(d.systemPrompt); setOrig((o) => ({ ...o, sys: d.systemPrompt })); }
+        setMinfo(d.models); setAppendText(d.appendPrompt ?? "");
+        if (take("sys", c.sys !== c.orig.sys || c.mode !== c.orig.mode)) { setSys(d.systemPrompt); setMode(d.promptMode); setOrig((o) => ({ ...o, sys: d.systemPrompt, mode: d.promptMode })); }
         setHasKey(!!d.model?.hasKey); setKeyReview(!!d.model?.keyNeedsReview);
         const v = (d.profileJson as { runtimeVersion?: unknown } | null)?.runtimeVersion;
         setRuntime({ ok: d.runtimeInstalled, version: typeof v === "string" ? v : "" });
@@ -131,8 +139,8 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   }, [name]);
   useEffect(() => load(), [load]);
   useEffect(() => { api<StoredServer[]>("/v1/admin/model-servers").then(setServers, (e) => setErr(errText(e))); }, []);
-  const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
-  const dirty = dJson || dSys || dModel || dTools || dPick;
+  const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys || mode !== orig.mode, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
+  const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm;
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async (url: string, body: object, after?: () => void) => {
@@ -239,8 +247,26 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         <label className="field">런타임 버전<select value={tf.rv} onChange={(e) => setTf({ ...tf, rv: e.target.value })}>{[...new Set([...runtimes, tf.rv])].filter(Boolean).map((v) => <option key={v}>{v}</option>)}</select></label>
         <div className="actions">{dTools && <Unsaved />}<button className="primary">도구·실행 설정 저장</button></div>
       </form>
-      <label className="field">SYSTEM.md (시스템 프롬프트)<textarea rows={10} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
-      <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys }, () => { setOrig((o) => ({ ...o, sys })); load("none"); })}>SYSTEM.md 저장</button></div>
+      <ProfileSettings base={base} pi15={pi15} reasoning={minfo.some((m) => m.reasoning)} contextWindow={minfo.find((m) => m.ref === pick.def)?.contextWindow} onDirty={setDSet} />
+      <section className="editor" aria-label="시스템 프롬프트">
+        <h4>시스템 프롬프트</h4>
+        {mode === "both"
+          ? <>
+              <p className="alert">SYSTEM.md와 APPEND_SYSTEM.md가 둘 다 있습니다. NFS에서 두 파일 중 하나를 정리하세요.</p>
+              <label className="field">SYSTEM.md (읽기 전용)<textarea rows={6} readOnly value={sys} /></label>
+              <label className="field">APPEND_SYSTEM.md (읽기 전용)<textarea rows={6} readOnly value={appendText} /></label>
+            </>
+          : <>
+              <fieldset title={pi15 ? undefined : PI15}>
+                <label><input type="radio" name="prompt-mode" checked={mode === "replace"} onChange={() => setMode("replace")} /> 대체 (SYSTEM.md — Pi 기본 프롬프트를 바꿈)</label>
+                <label><input type="radio" name="prompt-mode" disabled={!pi15} checked={mode === "append"} onChange={() => setMode("append")} /> 덧붙이기 (APPEND_SYSTEM.md — 기본 프롬프트 뒤에 붙임)</label>
+              </fieldset>
+              {mode === "replace" && sys.trim() !== "" && <p className="alert">{REPLACE_DROPS_SKILLS ? "대체 방식에서는 스킬 목록(·MCP 안내)이 프롬프트에 들어가지 않습니다. ‘덧붙이기’를 쓰세요." : "대체하면 Pi 기본 프롬프트의 도구 안내와 규칙이 사라집니다(스킬 목록·AGENTS.md는 그대로). 내용이 비어 있으면 Pi 기본 프롬프트를 씁니다. 대부분은 ‘덧붙이기’가 안전합니다."}</p>}
+              <label className="field">{mode === "append" ? "APPEND_SYSTEM.md" : "SYSTEM.md"} (시스템 프롬프트)<textarea rows={10} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
+              <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys, ...(mode !== orig.mode ? { promptMode: mode } : {}) }, () => { setOrig((o) => ({ ...o, sys, mode })); load("none"); })}>시스템 프롬프트 저장</button></div>
+            </>}
+      </section>
+      <ProfilePrompts base={base} pi15={pi15} onDirty={setDPrm} />
       <details>
         <summary>고급: profile.json 직접 편집</summary>
         <label className="field">profile.json<textarea rows={14} spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} /></label>

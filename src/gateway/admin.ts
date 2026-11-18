@@ -7,6 +7,8 @@ import { assertName, validSubject } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, PI15, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import { readAudit } from "./audit.ts";
+import { registerPiSettings } from "./pi-settings.ts";
+import { registerPrompts } from "./prompts.ts";
 import type { GatewayConfig } from "./http.ts";
 import { checkRefs, loadModelServers, registerModelServers, syncProfileModels } from "./model-servers.ts";
 import { fromPiLiteral, piLiteral } from "./pi-literal.ts";
@@ -106,7 +108,20 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     return dir;
   };
 
-  const systemFile = (dir: string) => agentFile(dir, "SYSTEM.md");
+  // Prompt mode is the stored state: SYSTEM.md = replace, APPEND_SYSTEM.md = append, both = hand-made on NFS. null = file absent.
+  const promptFiles = async (dir: string) => {
+    const read = async (name: string) => { const f = await agentFile(dir, name); return { f, text: await readFile(f, "utf8").catch((e) => { if (!missing(e)) throw e; return null; }) }; };
+    const [s, a] = [await read("SYSTEM.md"), await read("APPEND_SYSTEM.md")];
+    return { system: s.text, append: a.text, sysFile: s.f, appendFile: a.f };
+  };
+  const promptModeOf = (f: { system: string | null; append: string | null }) => (f.system !== null && f.append !== null ? "both" : f.append !== null ? "append" : "replace");
+  // Per "provider/id" in models.json: whether it declares reasoning, and its contextWindow (Pi's default 128000 when absent).
+  const modelInfo = async (agentDir: string) => {
+    const data = await readJson<any>(join(agentDir, "models.json")).catch(() => null);
+    const out = new Map<string, { reasoning: boolean; contextWindow: number }>();
+    for (const [prov, v] of Object.entries<any>(data?.providers ?? {})) for (const m of Array.isArray(v?.models) ? v.models : []) if (typeof m?.id === "string") out.set(`${prov}/${m.id}`, { reasoning: m.reasoning === true, contextWindow: typeof m.contextWindow === "number" ? m.contextWindow : 128000 });
+    return out;
+  };
   const writeText = async (file: string, text: string) => {
     const tmp = `${file}.${randomUUID()}.tmp`;
     try { await writeFile(tmp, text); await rename(tmp, file); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
@@ -139,7 +154,10 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     await mkdir(join(dir, "agent"), { recursive: true });
     await writeJson(file, { ...data, providers });
   };
-  registerModelServers(v1, p, { opts, fail, dirOf, agentFile, writeText, gate });
+  const helpers: AdminHelpers = { opts, fail, dirOf, agentFile, writeText, gate };
+  registerModelServers(v1, p, helpers);
+  registerPiSettings(v1, helpers);
+  registerPrompts(v1, helpers);
   const runtimeInstalled = (version: unknown) =>
     typeof version === "string" && /^[0-9A-Za-z._-]+$/.test(version) && version !== "." && version !== ".."
       ? stat(join(p.runtime("pi", version), PI_CLI)).then((s) => s.isFile(), () => false)
@@ -360,22 +378,25 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       error = e.message;
     });
     const profileJson = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
-    const systemPrompt = await readFile(await systemFile(dir), "utf8").catch((e) => { if (!missing(e)) throw e; return ""; });
+    const sys = await promptFiles(dir);
+    const promptMode = promptModeOf(sys);
+    const systemPrompt = promptMode === "append" ? sys.append! : sys.system ?? "";
     const modelRefs: string[] = Array.isArray(profileJson?.modelRefs) ? profileJson.modelRefs.filter((r: unknown) => typeof r === "string") : [];
     const managed = new Set(modelRefs.map((r) => splitRef(r)?.provider));
     const linked = await agentFile(dir, "models.json").then(() => false, (e) => { if (e?.statusCode === 422) return true; throw e; });
-    const models = linked ? [] : (await listModelRefs(join(dir, "agent"))).map((ref) => ({ ref, managed: managed.has(splitRef(ref)?.provider) }));
+    const info = linked ? new Map<string, { reasoning: boolean; contextWindow: number }>() : await modelInfo(join(dir, "agent"));
+    const models = linked ? [] : (await listModelRefs(join(dir, "agent"))).map((ref) => ({ ref, managed: managed.has(splitRef(ref)?.provider), reasoning: info.get(ref)?.reasoning ?? false, contextWindow: info.get(ref)?.contextWindow ?? 128000 }));
     // The legacy editor shows the default model only when its provider is hand-made ("프로파일 전용 설정").
     const model = typeof profileJson?.model === "string" && managed.has(splitRef(profileJson.model)?.provider) ? null
       : await readModel(dir, profileJson?.model).catch((e) => { if (e?.statusCode === 422) return null; throw e; });
-    return { profileJson, systemPrompt, model, modelRefs, models, runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
+    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), model, modelRefs, models, runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
   });
 
-  v1.put<{ Params: { name: string }; Body: { profileJson?: object; systemPrompt?: string } }>("/admin/profiles/:name", opts({
-    body: { type: "object", additionalProperties: false, properties: { profileJson: { type: "object" }, systemPrompt: { type: "string" } } },
+  v1.put<{ Params: { name: string }; Body: { profileJson?: object; systemPrompt?: string; promptMode?: "replace" | "append" } }>("/admin/profiles/:name", opts({
+    body: { type: "object", additionalProperties: false, properties: { profileJson: { type: "object" }, systemPrompt: { type: "string" }, promptMode: { enum: ["replace", "append"] } } },
   }), async (req) => {
-    const { profileJson, systemPrompt } = req.body;
-    if (profileJson === undefined && systemPrompt === undefined) throw fail(400, "profileJson or systemPrompt required");
+    const { profileJson, systemPrompt, promptMode } = req.body;
+    if (profileJson === undefined && systemPrompt === undefined && promptMode === undefined) throw fail(400, "profileJson, systemPrompt or promptMode required");
     if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
     target(req, req.params.name);
     const dir = await dirOf(req.params.name);
@@ -385,11 +406,23 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       const old = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return undefined; });
       if (old !== undefined) keepDerived(old && typeof old === "object" && !Array.isArray(old) ? old : {}, profileJson); // unparsable stored file: nothing to compare
     }
-    const sysFile = systemPrompt !== undefined ? await systemFile(dir) : ""; // refuse a symlink before writing anything
+    // Refuse a symlink and decide the target file before writing anything.
+    let write: { file: string; text: string; remove?: string } | null = null;
+    if (systemPrompt !== undefined || promptMode !== undefined) {
+      const cur = await promptFiles(dir), mode = promptModeOf(cur);
+      if (promptMode === undefined) write = { file: mode === "append" ? cur.appendFile : cur.sysFile, text: systemPrompt! };
+      else {
+        if (mode === "both") throw fail(409, "SYSTEM.md and APPEND_SYSTEM.md both exist; remove one on NFS");
+        if (promptMode === "append") gate(profileJson ?? await readJson<any>(join(dir, "profile.json")).catch(() => null));
+        const text = systemPrompt ?? (mode === "append" ? cur.append! : cur.system ?? "");
+        write = promptMode === "append" ? { file: cur.appendFile, text, ...(cur.system !== null ? { remove: cur.sysFile } : {}) } : { file: cur.sysFile, text, ...(cur.append !== null ? { remove: cur.appendFile } : {}) };
+      }
+    }
     if (profileJson !== undefined) await writeJson(join(dir, "profile.json"), profileJson);
-    if (systemPrompt !== undefined) {
+    if (write) {
       await mkdir(join(dir, "agent"), { recursive: true });
-      await writeText(sysFile, systemPrompt);
+      await writeText(write.file, write.text);
+      if (write.remove) await unlink(write.remove); // a failure here leaves both files: visible and safe
     }
     return { ok: true };
   });

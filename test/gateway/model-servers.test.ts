@@ -163,7 +163,7 @@ test("모델 선택 저장: models.json에 고른 서버·모델만, 키는 이�
   assert.equal(pj.model, "vllm-a/llama"); assert.deepEqual(pj.modelRefs, ["vllm-a/qwen", "vllm-a/llama"]);
   const d = (await e.call("GET", "/v1/admin/profiles/m", e.k.admin)).json;
   assert.deepEqual(d.modelRefs, ["vllm-a/qwen", "vllm-a/llama"]);
-  assert.deepEqual(d.models, [{ ref: "internal/fake", managed: false }, { ref: "vllm-a/qwen", managed: true }, { ref: "vllm-a/llama", managed: true }]);
+  assert.deepEqual(d.models, [{ ref: "internal/fake", managed: false, reasoning: false, contextWindow: 128000 }, { ref: "vllm-a/qwen", managed: true, reasoning: false, contextWindow: 32000 }, { ref: "vllm-a/llama", managed: true, reasoning: false, contextWindow: 128000 }]);
   assert.equal(d.model, null);
   // A hand-made model can be the default next to managed ones; the legacy editor then shows it.
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m/models", e.k.admin, { refs: ["vllm-a/qwen"], default: "internal/fake" })).status, 200);

@@ -407,6 +407,26 @@ profiles/lot-status/
 - 런타임이 1.5 미만이면 NFS에서 손으로 적은 위 세 플래그도 Pi에 넘기지 않는다(옛 Pi가 모르는 옵션으로 거부할 수 있음).
 - `modelRefs`·`skills`·`mcpServers`·`mcpTools`는 이후 화면이 쓰는 값이라 "profile.json 직접 편집"으로는 바꿀 수 없다(400).
 
+**Pi 설정 (`agent/settings.json`, Pi 1.5 이상)**: 편집 화면 "Pi 설정"이 아래 키만 쓴다. 비워 두면 키를 지워 Pi 기본값을 쓴다. 다른 키(`extensions`, `packages`, `theme` 등)와 `compaction`·`retry`의 다른 값은 그대로 둔다. 깨진 JSON이거나 심볼릭 링크면 422(NFS에서 고친다).
+| 화면 | 키 | 범위 | Pi 기본 |
+|---|---|---|---|
+| 요약용 여유 토큰 | `compaction.reserveTokens` | 0~1,000,000 | 16384 |
+| 요약 때 남길 최근 토큰 | `compaction.keepRecentTokens` | 0~1,000,000 | 20000 |
+| 재시도 횟수 | `retry.maxRetries` | 0~20 | 3 |
+| 응답 대기 시간(ms) | `httpIdleTimeoutMs` | 0(끄기) 또는 10000~3600000 | 300000 |
+| 생각 수준 | `defaultThinkingLevel` | off, minimal, low, medium, high, xhigh, max | medium |
+| 프록시 | `httpProxy` | http(s) 주소 | 없음 |
+- API: `GET|PUT /v1/admin/profiles/<이름>/settings`(PUT 본문은 위 필드 이름 `reserveTokens`·`keepRecentTokens`·`maxRetries`·`httpIdleTimeoutMs`·`defaultThinkingLevel`·`httpProxy`, 값 `null` = 지움, 보낸 필드만 바뀜). Pi 1.5 미만은 422. 응답 대기 시간은 프로파일의 `timeoutSec`(기본 600초)보다 길게 잡아도 효과가 없다.
+- 생각 수준은 모델이 `reasoning: true`일 때만 요청에 실린다(실제 Pi 1.5.2 확인: `high` → `reasoning_effort: "high"`, `off`와 `reasoning: false` 모델 → 없음, 미설정 → `medium`). `--thinking` 인자는 필요 없다. 모델을 바꿔도 수준은 프로파일 하나뿐이다.
+- 설정은 새로 뜨는 프로세스부터 적용된다("실행 중인 세션에는 다음 시작 때 반영").
+
+**시스템 프롬프트 방식**: 어느 파일이 있는지가 곧 상태다. `agent/SYSTEM.md` = **대체**(Pi 기본 프롬프트의 도구 안내·규칙·문서 안내를 바꿈), `agent/APPEND_SYSTEM.md` = **덧붙이기**(기본 프롬프트 뒤에 붙임, Pi 1.5 이상). 둘 다 있으면 화면은 읽기 전용으로 보여 주고 `promptMode`를 보낸 저장은 409(NFS에서 하나를 지운다). 방식을 바꿔 저장하면 새 파일을 먼저 쓰고 다른 파일을 지운다. API: `PUT /v1/admin/profiles/<이름> {"systemPrompt"?,"promptMode"?:"replace"|"append"}`(`promptMode` 없이 `systemPrompt`만 보내면 현재 방식의 파일에 쓴다). GET은 `promptMode`(`replace`/`append`/`both`)와 `both`일 때 `appendPrompt`를 더 준다.
+- 실제 Pi 1.5.2 확인(실험 P5-E5): 대체(`SYSTEM.md`)는 기본 프롬프트의 도구 목록·규칙·문서 안내를 없애지만 **스킬 목록, AGENTS.md(프로젝트 지시문), 작업 폴더는 그대로** 프롬프트에 남는다. **빈 `SYSTEM.md`는 파일이 없는 것과 같아** Pi 기본 프롬프트를 그대로 쓴다(웹이 새 프로파일에 빈 파일을 만들어도 문제 없음). 덧붙이기는 기본 프롬프트 뒤에 붙는다. 대체 방식에서 MCP 안내가 남는지는 MCP 단계에서 다시 확인한다.
+
+**프롬프트 템플릿 (`agent/prompts/<이름>.md`, Pi 1.5 이상)**: 채팅에서 `/이름 인자`로 부른다. 인자 문법(`$1`, `${1:-x}`, `$@`)은 Pi 것이라 그대로 저장한다. 실제 Pi 1.5.2 확인: RPC `prompt`로 `/hi Bob`을 보내면 `disposition: "started"`로 평범한 턴이 시작되고 모델은 "Say hi to Bob."을 받는다(`--no-extensions`일 때도 동작). 없는 `/nope`는 글자 그대로 모델에 간다.
+- 이름 `^[a-z0-9][a-z0-9-]{0,63}$`, Pi 명령 이름(`/model`, `/new` 등)과 `skill`·`mcp`는 400. 내용 1~100,000바이트, 프로파일당 100개(101번째 409). `prompts` 폴더나 파일이 심볼릭 링크면 422.
+- API(쓰기는 관리자·Pi 1.5 이상): `GET /v1/admin/profiles/<이름>/prompts`(`[{name,description,bytes}]`, description은 머리말 `description` 또는 첫 줄), `GET|PUT|DELETE …/prompts/<템플릿>`(PUT 본문 `{"content"}`). 감사 로그의 대상은 프로파일 이름, `id`가 템플릿 이름.
+
 `agent/SYSTEM.md`: 시스템 프롬프트(자유 문장). `agent/skills/`: Pi 스킬 폴더(선택). 프로파일 수정은 새로 뜨는 프로세스부터 적용된다.
 
 ## 4. 환경변수와 실행
@@ -571,6 +591,8 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 
 **모델 서버 탭**: 관리자 화면 **모델 서버**에서 사내 모델 서버를 등록하고(주소, API 종류, 키, 추가 헤더, 호환 설정, 모델 표), **모델 목록 불러오기**로 서버가 알려 주는 모델 ID를 골라 표에 더한다. 프로파일 편집의 **사용할 모델**에서 체크하고 **기본**을 고른 뒤 저장한다(3장). 직접 입력하던 모델 설정은 "프로파일 전용 설정 (직접 입력)" 아래로 옮겨졌고 그대로 동작한다. 저장하지 않은 편집이 있는 탭을 떠나면 먼저 묻는다.
 
+**프로파일 편집의 Pi 설정·시스템 프롬프트·프롬프트 템플릿**: 편집 화면에 "Pi 설정"(settings.json 여섯 값, 칸을 비우면 Pi 기본값), "시스템 프롬프트"(대체/덧붙이기 선택), "프롬프트 템플릿"(목록·새 템플릿·삭제)이 있다(3장). 각 구역은 저장 단추와 "저장 안 됨" 표시가 따로이고, 저장하지 않은 채 탭을 떠나면 묻는다. Pi 1.5 미만 프로파일에서는 Pi 설정과 템플릿이 막혀 있다. 컨텍스트 크기보다 요약 토큰 합이 크면 경고가 뜬다.
+
 **채팅의 모델 선택**: 프로파일에 모델이 둘 이상이고(Pi 1.5 이상) 그 세션에 쓸 수 있으면 채팅 머리에 **모델** 선택 상자가 나온다(이름은 `/` 뒤, 전체 이름은 툴팁). 바꾸면 바로 저장되고 다음 메시지부터 그 모델로 간다. 응답 중과 저장 중에는 바꿀 수 없고, 저장 중에는 전송도 잠긴다. 실패하면 원래 값으로 돌아가고 오류를 보여 준다. 다른 세션에 갔다 와도 고른 값이 그대로 보인다.
 
 **사용자 권한**: 키로 처음 로그인한 사용자는 **권한 없이** 등록된다(키의 권한은 쓰지 않는다). 관리자가 화면의 사용자 관리에서 프로파일·관리자·기준 세션 쓰기·**채팅** 권한을 준다. 미리 등록해 두면 첫 로그인 때 그 권한으로 들어간다. Bearer(API) 호출은 1단계처럼 키의 권한을 쓴다.
@@ -658,6 +680,8 @@ Node 22.19 이상의 `node`가 PATH에 있어야 하고, 셸 도구용 `bash`와
 
 ### 네트워크
 서버는 `--network <CONTAINER_NETWORK>`만 붙인다. 나가는 길 제한은 운영자가 만든다. 예시 둘:
+
+(모델 서버로 나가는 길이 프록시뿐인 컨테이너 프로파일에서 Pi 자신의 HTTP 클라이언트가 프록시를 쓰게 하려면 편집 화면 "Pi 설정"의 **프록시**(`httpProxy`)를 채운다. Pi가 `HTTP_PROXY`·`HTTPS_PROXY`로 적용한다.)
 
 1. 내부 전용 네트워크 + 프록시. `docker network create --internal agent-net`으로 외부 경로가 없는 네트워크를 만들고, 그 네트워크와 바깥 네트워크 양쪽에 붙은 프록시 컨테이너를 둔다. 프록시는 모델 서버와 MCP 주소만 통과시킨다. 에이전트 컨테이너(`CONTAINER_NETWORK=agent-net`)는 프록시로만 나갈 수 있다. 이때 `models.json`의 `baseUrl`은 프록시 주소다.
 2. 호스트 방화벽. 네트워크 대역을 알고 있을 때 `DOCKER-USER` 체인에 규칙을 둔다(대역 `172.30.0.0/16`, 모델 서버 `10.0.0.5:8000` 예시):

@@ -45,6 +45,8 @@ const escapesRoot = (glob: string) =>
 
 export default function (pi: any): void {
   pi.on("tool_call", async (event: any, ctx?: any) => {
+    // MCP tools run on the remote server; their path arguments are not local paths (E7-4: real Pi passes them through this handler).
+    if (typeof event.toolName === "string" && event.toolName.startsWith("mcp__")) return undefined;
     const roots = (process.env.AGENT_ALLOWED_ROOTS ?? "").split(path.delimiter).filter(Boolean);
     const input = event.input ?? {};
     // Pi resolves tool paths against ctx.cwd when present.

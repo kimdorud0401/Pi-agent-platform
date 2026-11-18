@@ -10,6 +10,8 @@ import { SessionManager } from "../../src/agent-server/session-manager.ts";
 import { paths } from "../../src/shared/paths.ts";
 import type { Profile } from "../../src/shared/profile.ts";
 import { startFakeModel } from "../fixtures/fake-model.mjs";
+import { startMcpTest } from "../fixtures/mcp-test-server.mjs";
+import { computeMcpTools, planProfileMcp, writeProfileMcp } from "../../src/gateway/mcp-registry.ts";
 
 const skip = !process.env.PI_CLI;
 const GUARD = path.resolve("src/agent-server/path-guard.ts");
@@ -139,3 +141,35 @@ for (const [tool, args] of [["grep", (d: string) => ({ path: d, pattern: MARKER 
     assert.ok(!out.includes(MARKER), `${tool} leaked through a symlink: ${out}`);
   });
 }
+
+// D-5 / E7-4: a profile written like PUT /v1/admin/profiles/:name/mcp (built-in extensions off, MCP on), started through SessionManager.
+test("실제 Pi: MCP 도구의 path 인자는 통과하고 read의 허용 밖 경로는 여전히 차단", T, async () => {
+  const model = await startFakeModel();
+  const srv = await startMcpTest();
+  const root = mkdtempSync(path.join(tmpdir(), "pg-mcp-"));
+  const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
+  const dir = p.profileDir("p");
+  mkdirSync(path.join(dir, "agent"), { recursive: true });
+  mkdirSync(p.authDir, { recursive: true });
+  writeFileSync(path.join(p.authDir, "keys.json"), MARKER);
+  writeFileSync(path.join(dir, "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
+  const servers = { "my-srv": { url: srv.url, tokenHeader: "Authorization", token: "Bearer t$$1", exposure: "direct" as const, updatedAt: "" } };
+  await writeProfileMcp(dir, await planProfileMcp(dir, servers, ["my-srv"], []));
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", piContextFiles: false, piExtensions: false, piMcp: true, mcpServers: ["my-srv"], mcpTools: computeMcpTools([{ name: "my-srv", exposure: "direct" }]) }));
+  const m = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, localRunDir: path.join(root, "local"),
+    adapters: { pi: piAdapter }, cliPathFor: () => process.env.PI_CLI ?? "", leaseTtlMs: 5000, renewMs: 500 });
+  await m.start();
+  const toolOut = () => JSON.stringify((model.lastBody().messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => x.content));
+  try {
+    const s = await m.create({ profile: "p", kind: "plain", owner: "u1" });
+    const keys = path.join(p.authDir, "keys.json");
+    model.queueToolCall("mcp__my_srv__read_file", { path: keys });
+    await m.send("p", s.id, "go");
+    assert.ok(toolOut().includes("remote:") && !toolOut().includes(REASON), toolOut());
+    assert.deepEqual(srv.calls.map((c: any) => c.name), ["read_file"]);
+    assert.equal(srv.log.find((x: any) => x.rpc === "initialize")?.headers.authorization, "Bearer t$1");
+    model.queueToolCall("read", { path: keys });
+    await m.send("p", s.id, "again");
+    blocked(toolOut());
+  } finally { await m.stop(); await model.close(); await srv.close(); rmSync(root, { recursive: true, force: true }); }
+});

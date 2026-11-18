@@ -5,6 +5,7 @@ import { keyProblem, refsOf } from "./model-form.ts";
 import type { StoredServer } from "./model-form.ts";
 import { ProfilePrompts } from "./ProfilePrompts.tsx";
 import { ProfileSkills } from "./ProfileSkills.tsx";
+import { ProfileMcp } from "./ProfileMcp.tsx";
 import { ProfileSettings } from "./ProfileSettings.tsx";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
 
@@ -106,7 +107,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [mode, setMode] = useState<Mode>("replace");
   const [appendText, setAppendText] = useState("");
   const [minfo, setMinfo] = useState<Detail["models"]>([]);
-  const [dSet, setDSet] = useState(false), [dPrm, setDPrm] = useState(false), [dSkl, setDSkl] = useState(false);
+  const [dSet, setDSet] = useState(false), [dPrm, setDPrm] = useState(false), [dSkl, setDSkl] = useState(false), [dMcp, setDMcp] = useState(false);
   const [orig, setOrig] = useState({ json: "", sys: "", mode: "replace", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)), pick: JSON.stringify({ sel: {}, def: "" }) });
   const [test, setTest] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false });
   const [delAsk, setDelAsk] = useState(false);
@@ -141,7 +142,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   useEffect(() => load(), [load]);
   useEffect(() => { api<StoredServer[]>("/v1/admin/model-servers").then(setServers, (e) => setErr(errText(e))); }, []);
   const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys || mode !== orig.mode, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
-  const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm || dSkl;
+  const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm || dSkl || dMcp;
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async (url: string, body: object, after?: () => void) => {
@@ -184,7 +185,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
     // Merge into the server's current profile.json (not an editor baseline), so other fields such as model are never reverted.
     return latestJson().then((o) => {
       if (!o) { setErr("profile.json을 읽을 수 없습니다"); return; }
-      return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: needShell && tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv, ...flag(o, "piContextFiles", tf.ctx), ...flag(o, "piMcp", tf.mcp), ...flag(o, "piExtensions", tf.ext) } }, () => { setWarn(""); load("tools"); });
+      return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: needShell && tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv, ...flag(o, "piContextFiles", tf.ctx), ...flag(o, "piExtensions", tf.ext) } }, () => { setWarn(""); load("tools"); });
     }, (e) => { setErr(errText(e)); });
   };
   const flip = (t: string, on: boolean) => setTf({ ...tf, tools: on ? [...tf.tools, t] : tf.tools.filter((x) => x !== t) });
@@ -238,8 +239,8 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         <fieldset disabled={!atLeast15(tf.rv)} title={atLeast15(tf.rv) ? undefined : PI15}><legend>Pi 1.5 자동 로드</legend>
           <label><input type="checkbox" checked={tf.ctx} onChange={(e) => setTf({ ...tf, ctx: e.target.checked })} /> 폴더의 지시문 파일 읽기 (AGENTS.md·CLAUDE.md)</label>
           {tf.ctx && atLeast15(tf.rv) && <p className="alert">작업 폴더와 모든 상위 폴더의 AGENTS.md·CLAUDE.md가 프롬프트에 들어갑니다. 끄면 프로파일 agent 폴더의 AGENTS.md도 읽지 않습니다.</p>}
-          <label><input type="checkbox" checked={tf.mcp} onChange={(e) => setTf({ ...tf, mcp: e.target.checked })} /> MCP 사용</label>
-          {tf.mcp && atLeast15(tf.rv) && <p className="alert">agent/mcp.json에 적힌 서버에 연결합니다. 도구 허용 목록은 MCP 도구를 막지 않습니다.</p>}
+          <label title="MCP 서버 항목에서 정해짐"><input type="checkbox" checked={tf.mcp} disabled readOnly /> MCP 사용 (MCP 서버를 고르면 켜집니다)</label>
+          {tf.mcp && atLeast15(tf.rv) && <p className="alert">agent/mcp.json에 적힌 서버에 연결합니다. 도구 허용 목록과 경로 차단은 MCP 도구를 막지 않습니다.</p>}
           <label><input type="checkbox" checked={tf.ext} onChange={(e) => setTf({ ...tf, ext: e.target.checked })} /> 확장 자동 로드 (agent/extensions, settings.json의 extensions·packages)</label>
           {tf.ext && atLeast15(tf.rv) && <p className="alert">확장은 에이전트 서버에서 코드로 실행됩니다.</p>}
         </fieldset>
@@ -268,6 +269,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
             </>}
       </section>
       <ProfileSkills base={base} pi15={pi15} replaceMode={mode === "replace" && sys.trim() !== ""} onDirty={setDSkl} />
+      <ProfileMcp base={base} pi15={pi15} onDirty={setDMcp} onSaved={() => load("none")} />
       <ProfilePrompts base={base} pi15={pi15} onDirty={setDPrm} />
       <details>
         <summary>고급: profile.json 직접 편집</summary>

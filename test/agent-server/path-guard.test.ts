@@ -116,6 +116,21 @@ test("tool_call: 허용 밖 read는 block", async () => {
   });
 });
 
+test("mcp__ 도구의 path 인자는 검사하지 않음", async () => {
+  const { root, outside } = makeFixture();
+  await withEnv(root, async () => {
+    assert.equal(await loadHandler()({ toolName: "mcp__docs__read_file", input: { path: path.join(outside, "x") } }, {}), undefined);
+    assert.equal(await loadHandler()({ toolName: "mcp__docs__read_file", input: { path: 5 } }, {}), undefined);
+  });
+});
+
+test("이름이 mcp__로 시작하지 않는 도구는 그대로 검사", async () => {
+  const { root, outside } = makeFixture();
+  await withEnv(root, async () => {
+    for (const toolName of ["my_mcp__x", "MCP__docs__x", "read", "x_mcp__"]) assert.deepEqual(await loadHandler()({ toolName, input: { path: path.join(outside, "x") } }, {}), BLOCK, toolName);
+  });
+});
+
 test("tool_call: grep의 glob에 ..이 있으면 block", async () => {
   const { root } = makeFixture();
   await withEnv(root, async () => {

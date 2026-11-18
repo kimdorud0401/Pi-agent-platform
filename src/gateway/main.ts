@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { paths } from "../shared/paths.ts";
+import { hostname } from "node:os";
+import { pruneAudit } from "./audit.ts";
 import { buildGateway, validSubject } from "./http.ts";
 import type { GatewayConfig } from "./http.ts";
 import { KeyStore } from "./keys.ts";
@@ -54,8 +56,11 @@ if (login && (await users.ensureDefaultAdmin())) console.error(`created default 
 const defaultWeb =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
-const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), logger: true });
+const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
 await app.listen({ port, host: "0.0.0.0" });
+const prune = () => pruneAudit(paths(env.NFS_ROOT!, env.LOG_ROOT!).auditDir, Date.now()).catch((e) => console.error("audit prune failed:", e));
+void prune();
+setInterval(prune, 24 * 3_600_000).unref();
 let closing = false;
 const shutdown = async () => {
   if (closing) process.exit(1); // second signal: stop waiting

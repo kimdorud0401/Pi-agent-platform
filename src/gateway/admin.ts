@@ -6,6 +6,7 @@ import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
+import { readAudit } from "./audit.ts";
 import type { GatewayConfig } from "./http.ts";
 import { fromPiLiteral, piLiteral } from "./pi-literal.ts";
 import { liveServers } from "./route.ts";
@@ -145,6 +146,18 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     typeof version === "string" && /^[0-9A-Za-z._-]+$/.test(version) && version !== "." && version !== ".."
       ? stat(join(p.runtime("pi", version), PI_CLI)).then((s) => s.isFile(), () => false)
       : Promise.resolve(false);
+
+  const DAY_RE = "^\\d{4}-\\d{2}-\\d{2}$";
+  v1.get<{ Querystring: { from?: string; to?: string; subject?: string; limit?: number } }>("/admin/audit", opts({
+    querystring: { type: "object", additionalProperties: false, properties: { from: { type: "string", pattern: DAY_RE }, to: { type: "string", pattern: DAY_RE }, subject: { type: "string", minLength: 1, maxLength: 128 }, limit: { type: "integer", minimum: 1, maximum: 1000 } } },
+  }), async (req) => {
+    const ms = (d: string) => { const t = Date.parse(`${d}T00:00:00Z`); if (isNaN(t) || new Date(t).toISOString().slice(0, 10) !== d) throw fail(400, "invalid date"); return t; };
+    const to = req.query.to ?? new Date().toISOString().slice(0, 10);
+    const from = req.query.from ?? new Date(ms(to) - 6 * 86_400_000).toISOString().slice(0, 10);
+    if (from > to) throw fail(400, "from is after to");
+    if ((ms(to) - ms(from)) / 86_400_000 + 1 > 92) throw fail(400, "range is over 92 days");
+    return readAudit(p.auditDir, { from, to, ...(req.query.subject !== undefined ? { subject: req.query.subject } : {}), limit: req.query.limit ?? 200 });
+  });
 
   v1.get("/admin/runtimes", opts(), async () => {
     const dir = p.runtime("pi", "");

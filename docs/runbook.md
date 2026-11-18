@@ -12,7 +12,7 @@
 
 ```sh
 # 첫 줄의 중괄호 확장은 bash 문법이다(sh/dash에서는 폴더 이름이 그대로 만들어진다)
-mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,lots}
+mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,lots}
 chown -R ops:agentsvc <NFS>/agent/runtime                         # agentsvc: gw와 agent 계정만 든 그룹
 chmod -R u+rwX,g+rX,o-rwx  <NFS>/agent/runtime                    # runtime: gw·agent는 읽기만, 그 밖의 계정은 접근 불가
 chown -R ops <NFS>/agent/profiles
@@ -22,6 +22,7 @@ chmod -R o-rwx <NFS>/agent/profiles                                  # 그 밖�
 chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers
 chown ops:ops <NFS>/agent/lots && chmod 1755 <NFS>/agent/lots      # agent 소유로 두지 않는다. ACL은 14장 "계정과 권한"
 chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
+chown gw:gw        <NFS>/agent/audit && chmod 700 <NFS>/agent/audit   # 감사 로그: 관문만 읽고 쓴다
 ```
 권한은 ACL이 정한다. 관문의 umask는 바꾸지 않는다. 마스크 `m::rwX`를 넓게 두는 이유: 기본 마스크가 좁으면 새로 만든 파일에서 gw의 쓰기나 agent의 읽기가 마스크에 막혀 사라지기 때문이다.
 확인(`<프로파일>`은 실제 이름): `getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json` 결과(유효 권한)에 `user:gw:rw-`, `user:agent:r--`가 보여야 한다.
@@ -45,6 +46,7 @@ NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신
 | `servers/` | 에이전트 서버 | 관문 |
 | `lots/` | 구조화 서비스(`summary.md`, `index.jsonl`, `state.json`, `lease.json.<n>`) | 에이전트 서버 |
 | `auth/` (`keys.json`, `users.json`) | 관문 | 관문만 |
+| `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 
 - **`profiles/<이름>/agent/models.json`에는 모델 서버 접속 키(자격 증명)가 들어 있다.** 모든 사용자에게 읽기를 열지 않는다(`a+rX` 금지). 위 ACL 명령으로 `gw`와 `agent` 계정에만 준다(ACL을 쓸 수 없으면 위 폴백 그룹).
 - **관문 계정 `gw`는 `sessions/`, `servers/`에 읽기 권한, `profiles/`에 읽기·쓰기 권한이 있어야 한다.** 쓰기가 없으면 관리자 화면의 프로파일 생성·저장이 500(`internal error`)으로 실패한다.
@@ -287,6 +289,8 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 - 비밀번호 계정을 모두 지우면 다음 기동 때 `admin`/`pass00`이 다시 생긴다.
 
 **사용자·키 화면의 확인과 수정**: 사용자 화면에서 **관리자**를 켜거나 **정지**를 켤 때는 먼저 인라인 확인("예/아니오")이 뜬다(끄는 것은 바로 적용). 인증키 화면의 **고치기**로 키의 프로파일·관리자·기준 세션·만료일을 바꾼다(키 값과 대상은 그대로). API: `PUT /v1/admin/keys/<id> {"profiles"?,"admin"?,"canWriteBaseSession"?,"expiresAt"?}`(`expiresAt`은 ISO 날짜-시각, 발급·수정 모두 `2027-06-30T00:00:00Z` 형식이 아니면 400. `expiresAt: null`은 만료 제거, 지난 날짜는 키를 바로 만료시킴, 빈 본문 400, 없는 id 404).
+
+**감사 로그**: 관문이 감사 로그를 `audit/`에 남긴다: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공·실패·잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id). 본문·키·비밀번호는 기록하지 않는다. 파일은 `<NFS>/agent/audit/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`(날짜는 UTC, 관문마다 파일이 따로라 여러 대가 한 파일에 덧붙이지 않는다)이고 한 줄이 JSON 하나다. 90일이 지난 파일은 기동할 때와 하루마다 지운다. 하루 64 MiB를 넘으면 그날은 더 쓰지 않고 로그에 한 번 알린다. 기록에 실패해도 요청은 실패하지 않는다. 관리자 화면 **감사 로그** 탭(`GET /v1/admin/audit?from&to&subject&limit`, 기본 최근 7일·200건, 최대 92일·1000건)에서 본다. 인증 안 된 요청(401)은 기록하지 않는다.
 
 **사용자 권한**: 키로 처음 로그인한 사용자는 **권한 없이** 등록된다(키의 권한은 쓰지 않는다). 관리자가 화면의 사용자 관리에서 프로파일·관리자·기준 세션 쓰기·**채팅** 권한을 준다. 미리 등록해 두면 첫 로그인 때 그 권한으로 들어간다. Bearer(API) 호출은 1단계처럼 키의 권한을 쓴다.
 

@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { createAudit, pruneAudit, readAudit } from "../../src/gateway/audit.ts";
+import { buildGateway } from "../../src/gateway/http.ts";
+import { KeyStore } from "../../src/gateway/keys.ts";
+import { UserStore } from "../../src/gateway/users.ts";
+import { paths } from "../../src/shared/paths.ts";
+import { dirs, mkEnv } from "./env.ts";
+
+const tmp = () => { const d = mkdtempSync(path.join(tmpdir(), "audit-test-")); dirs.push(d); return d; };
+const wide = { from: "2000-01-01", to: "2999-12-31", limit: 1000 };
+
+test("관리 변경은 한 줄씩 기록되고 본문·키·비밀번호가 없음", async () => {
+  const e = await mkEnv();
+  const put = await e.call("PUT", "/v1/admin/users/carol", e.k.admin, { profiles: ["p2-secret-body"], chat: true });
+  assert.equal(put.status, 200);
+  const issued = await e.call("POST", "/v1/admin/keys", e.k.admin, { subject: "dora", profiles: ["p1"] });
+  const pw = await e.call("PUT", "/v1/admin/users/carol/password", e.k.admin, { password: "hunter2-pw" });
+  assert.equal(pw.status, 204);
+  const l = await e.auditLines();
+  assert.deepEqual(l.map((x) => [x.event, x.subject, x.method, x.route, x.status, x.target]), [
+    ["admin", "root", "PUT", "/v1/admin/users/:subject", 200, "carol"],
+    ["admin", "root", "POST", "/v1/admin/keys", 201, "dora"],
+    ["admin", "root", "PUT", "/v1/admin/users/:subject/password", 204, "carol"],
+  ]);
+  const text = readdirSync(e.p.auditDir).map((f) => readFileSync(path.join(e.p.auditDir, f), "utf8")).join("");
+  for (const s of [issued.json.key, "hunter2-pw", "p2-secret-body", e.k.admin]) assert.ok(!text.includes(s));
+  assert.match(readdirSync(e.p.auditDir)[0], /^\d{4}-\d{2}-\d{2}-gw\.jsonl$/);
+});
+
+test("키 고치기는 target이 키 id로 끝까지 기록됨", async () => {
+  const e = await mkEnv();
+  const id = (await e.call("POST", "/v1/admin/keys", e.k.admin, { subject: "dora", profiles: ["p1"] })).json.id;
+  assert.equal((await e.call("PUT", `/v1/admin/keys/${id}`, e.k.admin, { admin: true })).status, 200);
+  const l = (await e.auditLines()).filter((x) => x.method === "PUT");
+  assert.deepEqual(l.map((x) => [x.route, x.target, x.status]), [["/v1/admin/keys/:id", id, 200]]);
+});
+
+test("GET과 인증 안 된 요청은 기록하지 않음, 비관리자의 관리 변경 시도는 403으로 기록", async () => {
+  const e = await mkEnv();
+  await e.call("GET", "/v1/admin/users", e.k.admin);
+  await e.call("PUT", "/v1/admin/users/x", undefined, { chat: true });
+  await e.call("PUT", "/v1/admin/users/x", "not-a-key", { chat: true });
+  assert.equal((await e.call("PUT", "/v1/admin/users/x", e.k.alice, { chat: true })).status, 403);
+  const l = await e.auditLines();
+  assert.deepEqual(l.map((x) => [x.subject, x.status]), [["alice", 403]]);
+});
+
+test("조회: 기간·subject·limit, 최신순, 여러 인스턴스 파일 병합, 깨진 줄 무시", async () => {
+  const dir = tmp();
+  const line = (at: string, subject: string, target?: string) => JSON.stringify({ at, event: "admin", subject, method: "PUT", route: "/v1/admin/x", status: 200, ...(target ? { target } : {}) });
+  writeFileSync(path.join(dir, "2026-11-17-hostA-8080.jsonl"), [line("2026-11-17T01:00:00.000Z", "a"), "{broken", line("2026-11-17T03:00:00.000Z", "b", "a")].join("\n") + "\n");
+  writeFileSync(path.join(dir, "2026-11-17-hostB-8080.jsonl"), line("2026-11-17T02:00:00.000Z", "a") + "\n");
+  writeFileSync(path.join(dir, "2026-11-18-hostA-8080.jsonl"), line("2026-11-18T01:00:00.000Z", "c") + "\n");
+  writeFileSync(path.join(dir, "notes.txt"), "x");
+  const all = await readAudit(dir, { from: "2026-11-17", to: "2026-11-18", limit: 100 });
+  assert.deepEqual(all.entries.map((x) => x.at.slice(5, 13)), ["11-18T01", "11-17T03", "11-17T02", "11-17T01"]);
+  assert.equal(all.truncated, false);
+  assert.equal((await readAudit(dir, { from: "2026-11-17", to: "2026-11-17", limit: 100 })).entries.length, 3);
+  assert.deepEqual((await readAudit(dir, { ...wide, subject: "a" })).entries.map((x) => x.subject), ["b", "a", "a"]); // subject or target
+  const cut = await readAudit(dir, { ...wide, limit: 2 });
+  assert.equal(cut.entries.length, 2); assert.equal(cut.truncated, true);
+  assert.deepEqual((await readAudit(path.join(dir, "none"), wide)).entries, []);
+});
+
+test("조회 라우트: 기본 7일, 검증(from>to·93일·limit 1001·형식)은 400, 비관리자 403", async () => {
+  const e = await mkEnv();
+  await e.call("PUT", "/v1/admin/users/carol", e.k.admin, { chat: true });
+  await e.auditLines(); // flush
+  const r = await e.call("GET", "/v1/admin/audit", e.k.admin);
+  assert.equal(r.status, 200); assert.equal(r.json.entries.length, 1); assert.equal(r.json.truncated, false);
+  assert.equal((await e.call("GET", "/v1/admin/audit?subject=carol", e.k.admin)).json.entries.length, 1);
+  assert.equal((await e.call("GET", "/v1/admin/audit?subject=zed", e.k.admin)).json.entries.length, 0);
+  for (const q of ["from=2026-11-18&to=2026-11-17", "from=2026-01-01&to=2026-04-04", "limit=1001", "from=nope", "from=2026-02-31&to=2026-03-01", "bogus=1"])
+    assert.equal((await e.call("GET", `/v1/admin/audit?${q}`, e.k.admin)).status, 400, q);
+  const rr = await e.call("GET", "/v1/admin/audit?from=2026-01-01&to=2026-04-02", e.k.admin); assert.equal(rr.status, 200, rr.text); // 92 days
+  assert.equal((await e.call("GET", "/v1/admin/audit", e.k.alice)).status, 403);
+});
+
+test("정리: 90일 넘은 파일만 지우고 이름이 다른 파일·폴더는 그대로", async () => {
+  const dir = tmp();
+  const now = Date.parse("2026-11-18T12:00:00Z");
+  for (const n of ["2026-08-19-gw.jsonl", "2026-08-20-gw.jsonl", "2026-11-17-gw.jsonl", "2020-01-01-notes.txt", "old.jsonl"]) writeFileSync(path.join(dir, n), "{}\n");
+  mkdirSync(path.join(dir, "2020-01-01-dir.jsonl"));
+  assert.deepEqual(await pruneAudit(dir, now), ["2026-08-19-gw.jsonl"]);
+  assert.deepEqual(readdirSync(dir).sort(), ["2020-01-01-dir.jsonl", "2020-01-01-notes.txt", "2026-08-20-gw.jsonl", "2026-11-17-gw.jsonl", "old.jsonl"]);
+});
+
+test("하루 한도를 넘으면 더 쓰지 않고 한 번만 알림", async () => {
+  const dir = tmp(), logs: string[] = [];
+  const a = createAudit(dir, "h:1", { maxBytesPerDay: 300, log: (m) => logs.push(m), now: () => Date.parse("2026-11-18T00:00:00Z") });
+  for (let i = 0; i < 10; i++) a.record({ event: "admin", subject: "s", method: "PUT", route: "/v1/admin/x", status: 200 });
+  await a.flush();
+  assert.equal(logs.length, 1);
+  const files = readdirSync(dir);
+  assert.deepEqual(files, ["2026-11-18-h_1.jsonl"]); // instance sanitized
+  const n = readFileSync(path.join(dir, files[0]), "utf8").trim().split("\n").length;
+  assert.ok(n >= 1 && n < 10);
+});
+
+test("기록 실패는 요청을 실패시키지 않음", async () => {
+  const root = tmp(), logs: string[] = [];
+  const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
+  mkdirSync(p.authDir, { recursive: true });
+  writeFileSync(p.auditDir, "i am a file");
+  const keys = new KeyStore(path.join(p.authDir, "keys.json"));
+  const admin = (await keys.issue({ subject: "root", profiles: [], admin: true })).key;
+  const audit = createAudit(p.auditDir, "gw", { log: (m) => logs.push(m) });
+  const gw = buildGateway({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), internalToken: "t", keys, users: new UserStore(path.join(p.authDir, "users.json"), []), _audit: audit });
+  try {
+    const r = await gw.inject({ method: "PUT", url: "/v1/admin/users/carol", headers: { authorization: `Bearer ${admin}` }, payload: { chat: true } });
+    assert.equal(r.statusCode, 200);
+    await audit.flush();
+    assert.equal(logs.length, 1);
+  } finally { await gw.close(); }
+});

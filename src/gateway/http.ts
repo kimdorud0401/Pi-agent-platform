@@ -6,6 +6,7 @@ import { validSubject } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
+import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
 import type { KeyStore } from "./keys.ts";
 import { createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
@@ -19,12 +20,14 @@ export type GatewayConfig = {
   login?: { secret: string; publicUrl: string; ttlMs: number; secure: boolean; keyLogin: boolean };
   webDir?: string; // built browser app, served at /
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
+  instance?: string; // audit file name part, e.g. hostname-port
+  _audit?: ReturnType<typeof createAudit>; // test seam
   _now?: () => number; // test seam: the clock of the login attempt limit
   _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
 };
 
 declare module "fastify" {
-  interface FastifyRequest { caller: Caller | null; t0: number; audit: Record<string, string> | null; selfLog: boolean }
+  interface FastifyRequest { caller: Caller | null; t0: number; audit: Record<string, string> | null; selfLog: boolean; auditEvent: string | null }
 }
 
 const WEB_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -60,6 +63,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   app.decorateRequest("t0", 0);
   app.decorateRequest("audit", null);
   app.decorateRequest("selfLog", false);
+  app.decorateRequest("auditEvent", null);
+  const audit = cfg._audit ?? createAudit(p.auditDir, cfg.instance ?? "gw", { log: (m) => app.log.warn(m) });
+  app.addHook("onClose", () => audit.flush());
 
   // One line per request: never the body, the key or the Authorization header.
   const logged = new WeakSet<object>();
@@ -67,6 +73,12 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     if (logged.has(req)) return;
     logged.add(req);
     app.log.info({ subject: req.caller?.subject ?? "-", method: req.method, route: req.routeOptions?.url ?? "unmatched", ...req.audit, status, ms: Date.now() - req.t0 }, "request");
+    // Never the body, a key, a password or a header: only the route template and values that passed validation.
+    const route = req.routeOptions?.url ?? "";
+    const event = req.auditEvent ?? (req.caller && req.method !== "GET" && req.method !== "HEAD" && route.startsWith("/v1/admin/") ? "admin" : null);
+    if (!event) return;
+    const a = req.audit ?? {}, sub = req.caller?.subject ?? a.subject ?? "-";
+    audit.record({ event, subject: sub, method: req.method, route, status, ...(a.target ? { target: a.target } : {}), ...(a.profile ? { profile: a.profile } : {}), ...(a.id ? { id: a.id } : {}), ...(a.lot ? { lot: a.lot } : {}) });
   };
   const logTool = (subject: string, tool: string, audit: Record<string, string>, status: number, ms: number) =>
     app.log.info({ subject, ...audit, tool, method: "POST", route: "mcp", status, ms }, "request");
@@ -117,14 +129,16 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const locked = (id: string) => { const f = fails.get(id); return !!f && f.n >= MAX_FAILS && now() - f.at < LOCK_MS; };
   // Counts the attempt before the slow async password check so concurrent guesses are counted; success clears it.
   let pruned = 0;
-  const attempt = (id: string) => {
+  const attempt = (id: string): number => {
     const t = now(), f = fails.get(id);
     if (!f && fails.size > MAX_TRACKED && t - pruned >= 60_000) {
       pruned = t;
       for (const [k, v] of fails) if (t - v.at >= LOCK_MS) fails.delete(k);
     }
-    fails.set(id, { n: f && t - f.at < LOCK_MS ? f.n + 1 : 1, at: t });
+    const n = f && t - f.at < LOCK_MS ? f.n + 1 : 1;
+    fails.set(id, { n, at: t });
     while (fails.size > MAX_TRACKED) fails.delete(fails.keys().next().value!); // hard cap: drop the oldest inserted
+    return n;
   };
   const tooMany = (reply: FastifyReply) => reply.code(429).send({ error: "too many attempts, try again later" });
 
@@ -137,10 +151,10 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
           if (crossSite(req, reply)) return reply;
           let caller: Caller | null;
           try { caller = await cfg.keys.verify(req.body.key); } catch { return reply.code(503).send({ error: "key store unavailable" }); }
-          if (!caller) return reply.code(401).send({ error: "unauthorized" });
+          if (!caller) { req.auditEvent = "login_failed"; return reply.code(401).send({ error: "unauthorized" }); } // subject "-": the key is never logged
           req.audit = { subject: caller.subject };
           // No seed: a first login registers the user with no permissions; an admin grants them.
-          try { await establishLogin(cfg, reply, caller.subject); } catch (e: any) { return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
+          try { await establishLogin(cfg, reply, caller.subject); req.auditEvent = "login"; } catch (e: any) { if (e?.statusCode === 403) req.auditEvent = "login_failed"; return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
           return reply.code(204).send();
         });
       }
@@ -148,14 +162,15 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         if (crossSite(req, reply)) return reply;
         const { id, password } = req.body;
         if (!validSubject(id)) return reply.code(401).send({ error: "unauthorized" }); // cannot be an account: not counted
+        req.audit = { target: id }; // passed validSubject
         if (locked(id)) return tooMany(reply);
-        attempt(id);
+        const n = attempt(id);
         let ok: boolean;
         try { ok = await cfg.users.checkPassword(id, password); } catch { return reply.code(503).send({ error: "user store unavailable" }); }
-        if (!ok) return reply.code(401).send({ error: "unauthorized" });
+        if (!ok) { req.auditEvent = n >= MAX_FAILS ? "lockout" : "login_failed"; return reply.code(401).send({ error: "unauthorized" }); }
         fails.delete(id);
-        req.audit = { subject: id };
-        try { await establishLogin(cfg, reply, id); } catch (e: any) { return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
+        req.audit = { subject: id, target: id };
+        try { await establishLogin(cfg, reply, id); req.auditEvent = "login"; } catch (e: any) { if (e?.statusCode === 403) req.auditEvent = "login_failed"; return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
         return reply.code(204).send();
       });
       auth.post<{ Body: { current: string; password: string } }>("/password", { schema: { body: { type: "object", additionalProperties: false, required: ["current", "password"], properties: { current: { type: "string", minLength: 1, maxLength: 200 }, password: { type: "string", minLength: 6, maxLength: 200 } } } } }, async (req, reply) => {
@@ -165,12 +180,13 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         const id = c.subject;
         req.audit = { subject: id };
         if (locked(id)) return tooMany(reply);
-        attempt(id);
+        const n = attempt(id);
         try {
-          if (!(await cfg.users.checkPassword(id, req.body.current))) return reply.code(401).send({ error: "wrong password" });
+          if (!(await cfg.users.checkPassword(id, req.body.current))) { req.auditEvent = n >= MAX_FAILS ? "lockout" : "password_change_failed"; return reply.code(401).send({ error: "wrong password" }); }
           fails.delete(id);
           await cfg.users.setPassword(id, req.body.password);
         } catch { return reply.code(503).send({ error: "user store unavailable" }); }
+        req.auditEvent = "password_change";
         return reply.code(204).send();
       });
       auth.post("/logout", async (req, reply) => {
@@ -289,6 +305,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       const key = await cfg.keys.reveal(req.params.id);
       if (!key) throw fail(404, "key not stored");
       req.audit = { target: req.params.id };
+      req.auditEvent = "key_reveal"; // a GET, but it hands out a secret: recorded with the key id only
       return reply.header("cache-control", "no-store").send({ key });
     });
     v1.put<{ Params: { id: string }; Body: { profiles?: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string | null } }>(

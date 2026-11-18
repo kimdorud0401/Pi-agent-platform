@@ -7,6 +7,7 @@ import { after } from "node:test";
 import { buildAgentServer } from "../../src/agent-server/http.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import { createAudit, readAudit } from "../../src/gateway/audit.ts";
 import { KeyStore } from "../../src/gateway/keys.ts";
 import { UserStore } from "../../src/gateway/users.ts";
 import { buildGateway } from "../../src/gateway/http.ts";
@@ -63,7 +64,9 @@ export async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?
     agents.push({ addr, mgr, hits });
   }
   const users = new UserStore(path.join(p.authDir, "users.json"), []);
-  const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, users, ...(opts.pick ? { _pick: opts.pick(agents) } : {}) } as any);
+  const audit = createAudit(p.auditDir, "gw");
+  const auditLines = async () => { await audit.flush(); return (await readAudit(p.auditDir, { from: "2000-01-01", to: "2999-12-31", limit: 1000 })).entries.reverse(); };
+  const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, users, _audit: audit, ...(opts.pick ? { _pick: opts.pick(agents) } : {}) } as any);
   await gw.listen({ port: 0, host: "127.0.0.1" });
   closers.push(() => gw.close());
   const port = (gw.server.address() as net.AddressInfo).port;
@@ -80,7 +83,7 @@ export async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?
     r.end(data);
   });
   const hitCount = () => agents.reduce((n, a) => n + a.hits.n, 0);
-  return { p, keys, k, agents, call, port, hitCount, root, gw, users, nfsRoot, logRoot };
+  return { p, keys, k, agents, call, port, hitCount, root, gw, users, nfsRoot, logRoot, audit, auditLines };
 }
 export const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
 

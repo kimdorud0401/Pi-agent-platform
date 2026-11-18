@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { createAudit, readAudit } from "../../src/gateway/audit.ts";
 import { buildGateway } from "../../src/gateway/http.ts";
 import type { GatewayConfig } from "../../src/gateway/http.ts";
 import { KeyStore } from "../../src/gateway/keys.ts";
@@ -30,7 +31,9 @@ function base(adminSubjects: string[] = []) {
 async function mk(login: Partial<NonNullable<GatewayConfig["login"]>> | null = {}, shared?: ReturnType<typeof base>) {
   const b = shared ?? base();
   const lines: any[] = [];
-  const gw = buildGateway({ nfsRoot: b.nfsRoot, logRoot: b.logRoot, internalToken: "t", keys: b.keys, users: b.users, ...(login ? { login: { secret: SECRET, publicUrl: ORIGIN, ttlMs: 3_600_000, secure: true, keyLogin: true, ...login } } : {}) });
+  const dir = paths(b.nfsRoot, b.logRoot).auditDir, audit = createAudit(dir, "gw");
+  const auditLines = async () => { await audit.flush(); return (await readAudit(dir, { from: "2000-01-01", to: "2999-12-31", limit: 1000 })).entries.reverse(); };
+  const gw = buildGateway({ _audit: audit, nfsRoot: b.nfsRoot, logRoot: b.logRoot, internalToken: "t", keys: b.keys, users: b.users, ...(login ? { login: { secret: SECRET, publicUrl: ORIGIN, ttlMs: 3_600_000, secure: true, keyLogin: true, ...login } } : {}) });
   (gw.log as any).info = (o: any) => lines.push(o);
   await gw.listen({ port: 0, host: "127.0.0.1" });
   closers.push(() => gw.close());
@@ -43,7 +46,7 @@ async function mk(login: Partial<NonNullable<GatewayConfig["login"]>> | null = {
     });
     r.on("error", rej); r.end(data);
   });
-  return { ...b, call, lines, gw };
+  return { ...b, call, lines, gw, auditLines, auditDir: dir };
 }
 const O = { origin: ORIGIN };
 const cookieOf = (r: Res) => String(r.headers["set-cookie"]).split(";")[0];
@@ -349,4 +352,56 @@ test("/auth/password도 5회 연속 실패하면 429(맞는 비밀번호도)", a
   const change = (current: string) => e.call("POST", "/auth/password", { cookie, ...O }, { current, password: "newpass1" });
   for (let i = 0; i < 5; i++) assert.equal((await change("bad")).status, 401);
   assert.equal((await change("secret1")).status, 429);
+});
+
+test("감사: 키 로그인은 성공 login, 틀린 키는 subject '-'의 login_failed이고 키 원문은 파일에 없음", async () => {
+  const e = await mk();
+  const { key } = await login(e, "alice");
+  assert.equal((await e.call("POST", "/auth/key-login", O, { key: "wrong-key-" + key })).status, 401);
+  const l = await e.auditLines();
+  assert.deepEqual(l.map((x) => [x.event, x.subject, x.route, x.status]), [["login", "alice", "/auth/key-login", 204], ["login_failed", "-", "/auth/key-login", 401]]);
+  assert.ok(!l.some((x) => "target" in x));
+  const text = readFileSync(path.join(e.auditDir, readdirSync(e.auditDir)[0]), "utf8");
+  assert.ok(!text.includes(key));
+});
+
+test("감사: 비밀번호 로그인 login, 실패 login_failed(target=아이디), 5번째 실패 lockout, 잠긴 뒤 요청은 기록 없음", async () => {
+  const e = await mk();
+  await e.users.put("pw1", { profiles: ["p1"], chat: true });
+  await e.users.setPassword("pw1", "secret1");
+  const go = (password: string) => e.call("POST", "/auth/password-login", O, { id: "pw1", password });
+  assert.equal((await go("secret1")).status, 204);
+  for (let i = 0; i < 5; i++) assert.equal((await go("bad-password")).status, 401);
+  assert.equal((await go("secret1")).status, 429);
+  const l = await e.auditLines();
+  assert.deepEqual(l.map((x) => x.event), ["login", "login_failed", "login_failed", "login_failed", "login_failed", "lockout"]);
+  assert.deepEqual(l.map((x) => x.target), Array(6).fill("pw1"));
+  assert.equal(l[0].subject, "pw1"); assert.equal(l[1].subject, "-");
+  const text = JSON.stringify(l);
+  assert.ok(!text.includes("secret1") && !text.includes("bad-password"));
+});
+
+test("감사: 본인 비밀번호 변경은 password_change, 틀리면 password_change_failed, 관리자 키 보기는 key_reveal(target=키 id)", async () => {
+  const e = await mk();
+  await e.users.put("pw2", { profiles: ["p1"], chat: true });
+  await e.users.setPassword("pw2", "secret1");
+  const cookie = cookieOf(await e.call("POST", "/auth/password-login", O, { id: "pw2", password: "secret1" }));
+  await e.call("POST", "/auth/password", { cookie, ...O }, { current: "wrong", password: "newpass1" });
+  await e.call("POST", "/auth/password", { cookie, ...O }, { current: "secret1", password: "newpass1" });
+  const l = (await e.auditLines()).filter((x) => x.route === "/auth/password");
+  assert.deepEqual(l.map((x) => [x.event, x.subject, x.status]), [["password_change_failed", "pw2", 401], ["password_change", "pw2", 204]]);
+  assert.ok(!JSON.stringify(l).includes("newpass1"));
+});
+
+test("감사: 키 보기(GET)는 key_reveal로 기록하고 본문 키는 없음, 못 찾으면 기록 없음", async () => {
+  const b = base(["root"]);
+  const keys = new KeyStore(path.join(paths(b.nfsRoot, b.logRoot).authDir, "keys.json"), SECRET);
+  const e = await mk({}, { ...b, keys });
+  const H = { authorization: `Bearer ${(await keys.issue({ subject: "root", profiles: ["p1"], admin: true })).key}` };
+  const { id, key } = await keys.issue({ subject: "gina", profiles: ["p1"] });
+  assert.equal((await e.call("GET", "/v1/admin/keys/00000000/key", H)).status, 404);
+  assert.equal((await e.call("GET", `/v1/admin/keys/${id}/key`, H)).status, 200);
+  const l = await e.auditLines();
+  assert.deepEqual(l.map((x) => [x.event, x.subject, x.method, x.route, x.target]), [["key_reveal", "root", "GET", "/v1/admin/keys/:id/key", id]]);
+  assert.ok(!JSON.stringify(l).includes(key));
 });

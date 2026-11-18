@@ -61,6 +61,27 @@ test("단일 노드: 서비스가 기동하자마자 죽으면(설정 오류) �
   assert.equal(await status(`http://127.0.0.1:${agent}/internal/health`), 0);
 });
 
+test("단일 노드: 예시 파일은 NFS_ROOT가 비어 있고, 실행기는 그 자리에 플랫폼 기본값(Windows C:/nfs, Linux data/nfs)을 적음", () => {
+  const example = readFileSync(path.resolve(import.meta.dirname, "../../single-node.env.example"), "utf8");
+  assert.match(example, /^NFS_ROOT=$/m);
+  const src = readFileSync(LAUNCHER, "utf8");
+  assert.match(src, /process\.platform === "win32" \? "C:\/nfs" : "data\/nfs"/);
+  assert.match(src, /\.replace\(\/\^NFS_ROOT=\\s\*\$\/m, `NFS_ROOT=\$\{DEFAULT_NFS\}`\)/);
+});
+
+test("단일 노드: 설정 파일의 NFS_ROOT를 그대로 쓰고 시작 줄에 보여 줌", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(`GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
+  try {
+    await until(async () => (await status(`http://127.0.0.1:${gw}/auth/me`)) === 401);
+    assert.ok(l.out().includes(`NFS_ROOT: ${path.join(l.root, "nfs")}`), l.out());
+    assert.ok(existsSync(path.join(l.root, "nfs", "agent", "profiles")));
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+});
+
 test("단일 노드: 잘못된 포트는 아무것도 띄우지 않고 1", async () => {
   const l = launch("GATEWAY_PORT=abc\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=x\n");
   assert.equal(await l.exited, 1);

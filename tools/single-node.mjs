@@ -10,9 +10,11 @@ import { parseEnv } from "node:util";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const file = path.resolve(repo, process.argv[2] ?? "single-node.env");
 const die = (msg) => { console.error(`[start] ${msg}`); process.exit(1); };
+const DEFAULT_NFS = process.platform === "win32" ? "C:/nfs" : "data/nfs";
 
 if (!existsSync(file)) {
-  const example = readFileSync(path.join(repo, "single-node.env.example"), "utf8");
+  // The new file names the default NFS_ROOT, so it is visible and editable.
+  const example = readFileSync(path.join(repo, "single-node.env.example"), "utf8").replace(/^NFS_ROOT=\s*$/m, `NFS_ROOT=${DEFAULT_NFS}`);
   writeFileSync(file, example, { mode: 0o600 });
   console.log(`[start] created ${file} (edit it to add the model or messenger)`);
 }
@@ -38,7 +40,7 @@ const port = (key, def) => {
   if (!Number.isInteger(n) || n < 1 || n > 65535) die(`${key} must be a port number, got "${cfg[key]}"`);
   return String(n);
 };
-const nfs = abs(cfg.NFS_ROOT || "data/nfs"), logs = abs(cfg.LOG_ROOT || "data/lot-logs"), runLogs = abs(cfg.RUN_LOG_DIR || "data/run-logs");
+const nfs = abs(cfg.NFS_ROOT || DEFAULT_NFS), logs = abs(cfg.LOG_ROOT || "data/lot-logs"), runLogs = abs(cfg.RUN_LOG_DIR || "data/run-logs");
 const gwPort = port("GATEWAY_PORT", 8080), agentPort = port("AGENT_PORT", 8081), bridgePort = port("BRIDGE_PORT", 8083);
 for (const d of ["runtime/pi", "profiles", "sessions", "servers", "auth", "lots", "bridge"]) mkdirSync(path.join(nfs, "agent", d), { recursive: true });
 mkdirSync(logs, { recursive: true });
@@ -108,4 +110,4 @@ process.on("message", (m) => { if (m === "stop") stop(0); }); // test seam: a po
 // Agent server first, so the gateway finds it on its first request.
 for (const s of services) run(s);
 console.log(`[start] open ${base.PUBLIC_URL}  (first login: admin / pass00, then change the password)`);
-console.log(`[start] logs: ${runLogs}   stop: Ctrl+C`);
+console.log(`[start] NFS_ROOT: ${nfs}   logs: ${runLogs}   stop: Ctrl+C`);

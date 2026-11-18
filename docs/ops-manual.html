@@ -1035,7 +1035,7 @@ npm test</code></pre></div>
 </section>
 <section id="s14"><h2>14. Windows 단일 서버 (한 대에 모두)</h2>
 <p>Windows 서버(또는 PC) <strong>한 대</strong>에 네 서비스를 모두 띄우는 절차다. 이 장만 위에서 아래로 따라 하면 되도록 썼고, 표와 API 설명은 앞 장을 가리킨다. 명령은 모두 <strong>Windows PowerShell 5.1</strong>(Windows 기본) 기준이다. <strong>코드는 커밋 <code>a193fea</code> 이후</strong>여야 한다. 그 전 코드는 에이전트 서버 등록 파일 이름에 <code>:</code>가 들어가 NTFS에서 관문이 서버를 찾지 못한다(항상 503 <code>no agent server available</code>).</p>
-<div class="callout"><b>빠른 방법</b> 계정 분리·작업 스케줄러 없이 현재 사용자로 바로 띄우려면 저장소의 <code>start.bat</code>(Linux는 <code>start.sh</code>)을 실행한다. 설정은 처음 실행할 때 만들어지는 <code>single-node.env</code> 하나이고, 기본 저장 위치는 저장소 아래 <code>data\</code>다. 동작·설정 항목은 <code>docs/runbook.md</code> 16장. 시험·소규모용이며, 이 장은 서비스 계정·폴더 권한·부팅 시 시작까지 갖춘 설치 절차다.</div>
+<div class="callout"><b>빠른 방법</b> 계정 분리·작업 스케줄러 없이 현재 사용자로 바로 띄우려면 저장소의 <code>start.bat</code>(Linux는 <code>start.sh</code>)을 실행한다. 설정은 처음 실행할 때 만들어지는 <code>single-node.env</code> 하나이고, NFS 폴더 기본값은 <code>C:\nfs</code>(설정 파일의 <code>NFS_ROOT</code>로 바꾼다, Linux 기본은 저장소 아래 <code>data/nfs</code>)이고 실행 로그는 저장소 아래 <code>data\run-logs</code>다. 동작·설정 항목은 <code>docs/runbook.md</code> 16장. 시험·소규모용이며, 이 장은 서비스 계정·폴더 권한·부팅 시 시작까지 갖춘 설치 절차다.</div>
 <h3 id="s14-1">14.1 Linux 구성과 다른 점</h3>
 <div class="tbl"><table><thead><tr><th>항목</th><th>Linux 다중 서버 (2~13장)</th><th>Windows 단일 서버 (이 장)</th></tr></thead><tbody>
 <tr><td>공유 저장소</td><td>NFS</td><td>로컬 디스크 폴더. <code>NFS_ROOT</code>에 그 폴더를 준다(이름만 NFS)</td></tr>

@@ -745,7 +745,7 @@ start.bat             # Windows (cmd 또는 탐색기에서 더블클릭)
 ./start.sh other.env  # 다른 설정 파일
 ```
 
-- **설정**: 저장소의 `single-node.env` 하나. 없으면 `single-node.env.example`을 복사해 만들고 `INTERNAL_TOKEN`·`COOKIE_SECRET`을 무작위로 채운다. 이 파일은 비밀값을 담으므로 git에 올리지 않는다(`.gitignore`). 기본 저장 위치는 저장소 아래 `data/`(`NFS_ROOT=data/nfs`, `LOG_ROOT=data/lot-logs`)이고 필요한 폴더를 만든다.
+- **설정**: 저장소의 `single-node.env` 하나. 없으면 `single-node.env.example`을 복사해 만들고 `INTERNAL_TOKEN`·`COOKIE_SECRET`을 무작위로 채운다. 이 파일은 비밀값을 담으므로 git에 올리지 않는다(`.gitignore`). **`NFS_ROOT` 기본값은 Windows `C:/nfs`, Linux `data/nfs`(저장소 기준)**이고 처음 만들 때 파일에 적힌다. 다른 폴더(예: `D:/agent-nfs`, `/srv/nfs`)로 바꾸면 다음 실행부터 그곳을 쓴다(기존 데이터는 옮기지 않으니 직접 옮긴다). 값을 비우면 다시 기본값을 쓴다. `LOG_ROOT`·`RUN_LOG_DIR`은 기본이 저장소 아래 `data/lot-logs`, `data/run-logs`다. 필요한 폴더는 실행기가 만들고, 시작 줄에 쓰는 `NFS_ROOT`를 보여 준다.
 - **띄우는 것**: 에이전트 서버(`AGENT_PORT`, 기본 8081, `ADVERTISE_ADDR=127.0.0.1:<포트>`), 관문(`GATEWAY_PORT`, 기본 8080). `MODEL_BASE_URL`·`MODEL_ID`가 있으면 로그 구조화 서비스, `BRIDGE_KEY`가 있으면 메신저 연결(`BRIDGE_PORT`, 기본 8083, `GATEWAY_URL`은 자동)도 띄운다. 빠진 것은 이유를 한 줄 출력한다.
 - **접속**: `PUBLIC_URL`(기본 `http://localhost:<GATEWAY_PORT>`). 다른 PC에서 접속하면 그 주소로 바꾼다. `COOKIE_SECURE`를 비우면 `PUBLIC_URL`이 https일 때만 켠다. 첫 로그인은 `admin` / `pass00`이고 바로 비밀번호를 바꾼다(11장).
 - **로그**: 화면에 `[서비스 이름]`을 앞에 붙여 나오고, `data/run-logs/<서비스>.log`에도 이어 쓴다(지우거나 돌리는 것은 운영자 몫).

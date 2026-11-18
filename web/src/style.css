@@ -143,6 +143,7 @@ label.field { display: grid; gap: 6px; font-size: var(--fs-sm); color: var(--tex
 .tabs button { height: 28px; background: transparent; border-color: transparent; color: var(--text-muted); }
 .tabs button:hover { color: var(--text); }
 .tabs button[aria-current="page"] { background: var(--surface-2); border-color: var(--border); color: var(--text); }
+.tabs button:focus-visible { outline-offset: -2px; }
 .who { color: var(--text-muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16ch; }
 .navtoggle { display: none; }
 .cols { display: flex; flex: 1; min-height: 0; position: relative; }
@@ -253,7 +254,7 @@ label.field { display: grid; gap: 6px; font-size: var(--fs-sm); color: var(--tex
 .admin-inner > h2 { font-size: var(--fs-xl); }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--s-4); min-width: 0; }
 .card > h3 { font-size: var(--fs-base); margin-bottom: var(--s-3); }
-.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+.table-wrap { position: relative; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
 table.data { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 table.data th { padding: var(--s-2) var(--s-3); text-align: left; font-size: var(--fs-xs); font-weight: 500; color: var(--text-muted); white-space: nowrap; border-bottom: 1px solid var(--border); }
 table.data td { padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -288,7 +289,7 @@ table.data .none { color: var(--text-subtle); text-align: center; }
   .navtoggle { display: inline-flex; }
   .who { display: none; }
   .side {
-    position: absolute; inset: 0 auto 0 0; z-index: 20; width: min(320px, 86vw);
+    position: absolute; inset: 0 auto 0 0; z-index: 20; width: min(320px, 86vw); padding: var(--s-4);
     transform: translateX(-100%); visibility: hidden; box-shadow: var(--shadow-lg);
     transition: transform .2s ease-out, visibility 0s linear .2s;
   }

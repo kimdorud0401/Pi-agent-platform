@@ -19,6 +19,7 @@ export type GatewayConfig = {
   login?: { secret: string; publicUrl: string; ttlMs: number; secure: boolean; keyLogin: boolean };
   webDir?: string; // built browser app, served at /
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
+  _now?: () => number; // test seam: the clock of the login attempt limit
   _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
 };
 
@@ -34,6 +35,10 @@ const issueSchema = {
     properties: { subject: { type: "string", minLength: 1, maxLength: 128, pattern: "^[^\\x00-\\x1f\\x7f]+$" }, profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: str },
   },
 } as const;
+
+const MAX_FAILS = 5;
+const LOCK_MS = 5 * 60_000;
+const MAX_TRACKED = 10_000;
 
 const cookieHeader = (value: string, maxAgeSec: number, secure: boolean) =>
   `${COOKIE_NAME}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${secure ? "; Secure" : ""}`;
@@ -104,6 +109,17 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     }
   }
 
+  // shortcut: the counter is per gateway process (several gateways count separately); use a shared store when running more than one.
+  const fails = new Map<string, { n: number; at: number }>();
+  const now = cfg._now ?? Date.now;
+  const locked = (id: string) => { const f = fails.get(id); return !!f && f.n >= MAX_FAILS && now() - f.at < LOCK_MS; };
+  const failed = (id: string) => {
+    const t = now(), f = fails.get(id);
+    if (!f && fails.size > MAX_TRACKED) for (const [k, v] of fails) if (t - v.at >= LOCK_MS) fails.delete(k);
+    fails.set(id, { n: f && t - f.at < LOCK_MS ? f.n + 1 : 1, at: t });
+  };
+  const tooMany = (reply: FastifyReply) => reply.code(429).send({ error: "too many attempts, try again later" });
+
   if (cfg.login) {
     const l = cfg.login;
     app.register(async (auth) => {
@@ -120,15 +136,30 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
           return reply.code(204).send();
         });
       }
-      // shortcut: no attempt limit, so a weak password can be guessed online; add a per-id lockout before exposing this to the internet.
       auth.post<{ Body: { id: string; password: string } }>("/password-login", { schema: { body: { type: "object", additionalProperties: false, required: ["id", "password"], properties: { id: { type: "string", minLength: 1, maxLength: 128 }, password: { type: "string", minLength: 1, maxLength: 200 } } } } }, async (req, reply) => {
         if (crossSite(req, reply)) return reply;
         const { id, password } = req.body;
+        if (locked(id)) return tooMany(reply);
         let ok: boolean;
         try { ok = validSubject(id) && (await cfg.users.checkPassword(id, password)); } catch { return reply.code(503).send({ error: "user store unavailable" }); }
-        if (!ok) return reply.code(401).send({ error: "unauthorized" });
+        if (!ok) { failed(id); return reply.code(401).send({ error: "unauthorized" }); }
+        fails.delete(id);
         req.audit = { subject: id };
         try { await establishLogin(cfg, reply, id); } catch (e: any) { return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
+        return reply.code(204).send();
+      });
+      auth.post<{ Body: { current: string; password: string } }>("/password", { schema: { body: { type: "object", additionalProperties: false, required: ["current", "password"], properties: { current: { type: "string", minLength: 1, maxLength: 200 }, password: { type: "string", minLength: 6, maxLength: 200 } } } } }, async (req, reply) => {
+        if (crossSite(req, reply)) return reply;
+        const c = await authenticate(req, reply);
+        if (!c) return reply;
+        const id = c.subject;
+        req.audit = { subject: id };
+        if (locked(id)) return tooMany(reply);
+        try {
+          if (!(await cfg.users.checkPassword(id, req.body.current))) { failed(id); return reply.code(401).send({ error: "wrong password" }); }
+          fails.delete(id);
+          await cfg.users.setPassword(id, req.body.password);
+        } catch { return reply.code(503).send({ error: "user store unavailable" }); }
         return reply.code(204).send();
       });
       auth.post("/logout", async (req, reply) => {
@@ -141,7 +172,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       auth.get("/me", async (req, reply) => {
         const c = await authenticate(req, reply);
         if (c) req.caller = c;
-        return c ? { subject: c.subject, admin: c.admin, profiles: c.profiles, canWriteBaseSession: c.canWriteBaseSession, chat: c.chat !== false } : reply;
+        if (!c) return reply;
+        try { return { subject: c.subject, admin: c.admin, profiles: c.profiles, canWriteBaseSession: c.canWriteBaseSession, chat: c.chat !== false, hasPassword: await cfg.users.hasPassword(c.subject) }; } catch { return reply.code(503).send({ error: "user store unavailable" }); }
       });
     }, { prefix: "/auth" });
   }

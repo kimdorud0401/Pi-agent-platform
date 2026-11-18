@@ -210,3 +210,25 @@ test("런타임 목록: cli.js가 있는 버전만", async () => {
   assert.equal((await e.call(e.admin, "GET", "/v1/admin/profiles/rt")).json.runtimeInstalled, true);
   assert.equal((await e.call(e.user, "GET", "/v1/admin/runtimes")).status, 403);
 });
+
+test("모델 설정 변경: 다른 모델 항목과 생략한 contextWindow/maxTokens 보존, 새 id는 기본값으로 추가", async () => {
+  const e = await mk();
+  await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "m2", runtimeVersion: "1.5.2", model: MODEL });
+  const file = path.join(e.p.profileDir("m2"), "agent", "models.json");
+  const cur = JSON.parse(readFileSync(file, "utf8"));
+  cur.providers.internal.models = [{ id: "a", contextWindow: 32000, maxTokens: 8192 }, { id: "b", contextWindow: 16000, maxTokens: 2048 }];
+  writeFileSync(file, JSON.stringify(cur));
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/m2/model", { baseUrl: "http://m/v1", id: "a" })).status, 200);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).providers.internal.models, [{ id: "a", contextWindow: 32000, maxTokens: 8192 }, { id: "b", contextWindow: 16000, maxTokens: 2048 }]);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/m2/model", { baseUrl: "http://m/v1", id: "c" })).status, 200);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).providers.internal.models, [{ id: "a", contextWindow: 32000, maxTokens: 8192 }, { id: "b", contextWindow: 16000, maxTokens: 2048 }, { id: "c", contextWindow: 64000, maxTokens: 4096 }]);
+});
+
+test("/v1/admin/warnings: 기본 관리자 비밀번호 여부, 비관리자 403", async () => {
+  const e = await mk();
+  await e.users.ensureDefaultAdmin();
+  assert.deepEqual((await e.call(e.admin, "GET", "/v1/admin/warnings")).json, { defaultAdminPassword: true });
+  await e.users.setPassword("admin", "other12");
+  assert.deepEqual((await e.call(e.admin, "GET", "/v1/admin/warnings")).json, { defaultAdminPassword: false });
+  assert.equal((await e.call(e.user, "GET", "/v1/admin/warnings")).status, 403);
+});

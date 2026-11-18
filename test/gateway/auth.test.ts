@@ -75,7 +75,7 @@ test("키 로그인은 키 권한을 쓰지 않음: 처음 로그인하면 권�
   const r = await e.call("POST", "/auth/key-login", O, { key });
   assert.equal(r.status, 204);
   const cookie = cookieOf(r);
-  assert.deepEqual((await e.call("GET", "/auth/me", { cookie })).json, { subject: "dave", admin: false, profiles: [], canWriteBaseSession: false, chat: false });
+  assert.deepEqual((await e.call("GET", "/auth/me", { cookie })).json, { subject: "dave", admin: false, profiles: [], canWriteBaseSession: false, chat: false, hasPassword: false });
   assert.equal((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
   await e.users.put("dave", { profiles: ["p1"], chat: true });
   assert.notEqual((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
@@ -189,7 +189,7 @@ test("/auth/me, logout", async () => {
   const { cookie, key } = await login(e);
   const me = await e.call("GET", "/auth/me", { cookie });
   assert.equal(me.status, 200);
-  assert.deepEqual(me.json, { subject: "alice", admin: false, profiles: ["p1"], canWriteBaseSession: false, chat: true });
+  assert.deepEqual(me.json, { subject: "alice", admin: false, profiles: ["p1"], canWriteBaseSession: false, chat: true, hasPassword: false });
   assert.equal((await e.call("GET", "/auth/me", { authorization: `Bearer ${key}` })).status, 200);
   assert.equal((await e.call("GET", "/auth/me")).status, 401);
   assert.equal((await e.call("POST", "/auth/logout", {})).status, 403);
@@ -297,4 +297,38 @@ test("관리자는 저장된 키를 다시 볼 수 있고 일반 사용자는 40
   assert.equal((await e.call("GET", "/v1/admin/keys/00000000/key", H)).status, 404);
   assert.equal((await e.call("GET", `/v1/admin/keys/${id}/key`, { authorization: `Bearer ${key}` })).status, 403);
   assert.equal((await e.call("GET", "/v1/admin/keys", H)).json.find((k: any) => k.id === id).stored, true);
+});
+
+test("/auth/password: 현재 비밀번호가 맞으면 204 후 새 비밀번호로 로그인, 틀리면 401, Origin 없으면 403, 짧으면 400", async () => {
+  const e = await mk();
+  await e.users.put("pw2", { profiles: ["p1"], chat: true });
+  await e.users.setPassword("pw2", "secret1");
+  const cookie = cookieOf(await e.call("POST", "/auth/password-login", O, { id: "pw2", password: "secret1" }));
+  assert.equal((await e.call("GET", "/auth/me", { cookie })).json.hasPassword, true);
+  const change = (h: Record<string, string>, current: string, password: string) => e.call("POST", "/auth/password", h, { current, password });
+  assert.equal((await change({ cookie, ...O }, "wrong", "newpass1")).status, 401);
+  assert.equal((await change({ cookie }, "secret1", "newpass1")).status, 403);
+  assert.equal((await change({ cookie, ...O }, "secret1", "abc")).status, 400);
+  assert.equal((await change({ cookie, ...O }, "secret1", "newpass1")).status, 204);
+  assert.equal((await e.call("POST", "/auth/password-login", O, { id: "pw2", password: "secret1" })).status, 401);
+  assert.equal((await e.call("POST", "/auth/password-login", O, { id: "pw2", password: "newpass1" })).status, 204);
+});
+
+test("비밀번호 로그인 5회 연속 실패는 5분 잠금(429), 시간이 지나면 해제, 성공하면 횟수 초기화", async () => {
+  const b = base();
+  let t = 1_000_000;
+  const gw = buildGateway({ nfsRoot: b.nfsRoot, logRoot: b.logRoot, internalToken: "t", keys: b.keys, users: b.users, _now: () => t, login: { secret: SECRET, publicUrl: ORIGIN, ttlMs: 3_600_000, secure: true, keyLogin: false } });
+  await gw.listen({ port: 0, host: "127.0.0.1" });
+  closers.push(() => gw.close());
+  const call = async (id: string, password: string) => (await gw.inject({ method: "POST", url: "/auth/password-login", headers: O, payload: { id, password } })).statusCode;
+  await b.users.put("pw3", { profiles: ["p1"], chat: true });
+  await b.users.setPassword("pw3", "secret1");
+  for (let i = 0; i < 3; i++) assert.equal(await call("pw3", "bad"), 401);
+  assert.equal(await call("pw3", "secret1"), 204); // success resets the count
+  for (let i = 0; i < 5; i++) assert.equal(await call("pw3", "bad"), 401);
+  assert.equal(await call("pw3", "secret1"), 429);
+  assert.equal(await call("other", "secret1"), 401); // other ids are not locked
+  t += 5 * 60_000 + 1;
+  assert.equal(await call("pw3", "secret1"), 204);
+
 });

@@ -91,6 +91,10 @@ export class UserStore {
     });
   }
 
+  async hasPassword(subject: string): Promise<boolean> {
+    return typeof own(await this.load(), subject)?.passwordHash === "string";
+  }
+
   // Checks the password only; whether the account may log in is resolve()'s job.
   async checkPassword(subject: string, password: string): Promise<boolean> {
     return checkHash(own(await this.load(), subject)?.passwordHash, password);

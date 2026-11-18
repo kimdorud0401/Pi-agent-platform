@@ -7,6 +7,8 @@ import { assertName, validSubject } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, ProfileError, validateProfile } from "../shared/profile.ts";
 import type { GatewayConfig } from "./http.ts";
+import { liveServers } from "./route.ts";
+import { DEFAULT_ADMIN } from "./users.ts";
 import type { UserPatch } from "./users.ts";
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -74,14 +76,19 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const m = Array.isArray(prov.models) ? prov.models.find((x: any) => x?.id === id) : undefined;
     return { baseUrl: typeof prov.baseUrl === "string" ? prov.baseUrl : "", id, contextWindow: m?.contextWindow, maxTokens: m?.maxTokens, hasKey: typeof prov.apiKey === "string" && prov.apiKey !== "" };
   };
-  // Replaces the "internal" provider; an omitted or empty apiKey keeps the one already stored.
+  // Edits one entry of the "internal" provider; omitted apiKey/contextWindow/maxTokens keep what is stored, other entries stay.
   const writeModel = async (dir: string, m: ModelInput) => {
     const file = await agentFile(dir, "models.json");
     const data = (await readJson<any>(file).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; })) ?? {};
     const providers = typeof data.providers === "object" && data.providers !== null && !Array.isArray(data.providers) ? data.providers : {};
     const old = providers[PROVIDER];
     const apiKey = m.apiKey || (typeof old?.apiKey === "string" && old.apiKey) || "none";
-    providers[PROVIDER] = { baseUrl: m.baseUrl, api: "openai-completions", apiKey, models: [{ id: m.id, contextWindow: m.contextWindow ?? 64000, maxTokens: m.maxTokens ?? 4096 }] };
+    const models: any[] = Array.isArray(old?.models) ? [...old.models] : [];
+    const i = models.findIndex((x) => x?.id === m.id);
+    const prev = i >= 0 ? models[i] : undefined;
+    const entry = { ...prev, id: m.id, contextWindow: m.contextWindow ?? prev?.contextWindow ?? 64000, maxTokens: m.maxTokens ?? prev?.maxTokens ?? 4096 };
+    if (i >= 0) models[i] = entry; else models.push(entry);
+    providers[PROVIDER] = { ...(typeof old === "object" && old !== null ? old : {}), baseUrl: m.baseUrl, api: "openai-completions", apiKey, models };
     await mkdir(join(dir, "agent"), { recursive: true });
     await writeJson(file, { ...data, providers });
   };
@@ -98,6 +105,21 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   });
 
   v1.get("/admin/users", opts(), async () => cfg.users.list());
+
+  v1.get("/admin/warnings", opts(), async () => ({ defaultAdminPassword: await cfg.users.checkPassword(DEFAULT_ADMIN.id, DEFAULT_ADMIN.password) }));
+
+  // Admin only: the addresses are internal.
+  v1.get("/admin/servers", opts(), async () =>
+    Promise.all((await liveServers(p)).map(async ({ addr, active }) => {
+      try {
+        const r = await fetch(`http://${addr}/internal/health`, { headers: { "x-internal-token": cfg.internalToken }, signal: AbortSignal.timeout(2000) });
+        if (!r.ok) throw new Error(String(r.status));
+        const body: any = await r.json();
+        return { addr, active, max: typeof body?.max === "number" ? body.max : null, ok: true };
+      } catch {
+        return { addr, active, max: null, ok: false };
+      }
+    })));
 
   v1.put<{ Params: { subject: string }; Body: UserPatch }>("/admin/users/:subject", opts({
     body: { type: "object", additionalProperties: false, properties: { admin: { type: "boolean" }, profiles: { type: "array", items: str, maxItems: 200 }, canWriteBaseSession: { type: "boolean" }, disabled: { type: "boolean" }, chat: { type: "boolean" } } },

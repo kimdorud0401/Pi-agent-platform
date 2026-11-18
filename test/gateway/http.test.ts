@@ -444,3 +444,16 @@ test("PUBLIC_URL이 http://인데 COOKIE_SECURE가 false가 아니면 기동 거
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stderr, /https.*COOKIE_SECURE=false/);
 });
+
+test("/v1/admin/servers: 살아 있는 서버는 ok, 응답 없는 등록 서버는 ok:false, 비관리자 403", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const dead = `127.0.0.1:${await freePort()}`;
+  writeFileSync(path.join(e.p.serversDir, "dead.json"), JSON.stringify({ addr: dead, active: 0, updatedAt: new Date().toISOString() }));
+  const r = await e.call("GET", "/v1/admin/servers", e.k.admin);
+  assert.equal(r.status, 200);
+  const by = (a: string) => r.json.find((s: any) => s.addr === a);
+  assert.equal(r.json.length, 2);
+  assert.deepEqual(by(e.agents[0].addr), { addr: e.agents[0].addr, active: 0, max: 5, ok: true });
+  assert.deepEqual(by(dead), { addr: dead, active: 0, max: null, ok: false });
+  assert.equal((await e.call("GET", "/v1/admin/servers", e.k.alice)).status, 403);
+});

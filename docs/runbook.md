@@ -248,6 +248,7 @@ ls <NFS>/agent/sessions/lot-status/<ID>/; cat <NFS>/agent/sessions/lot-status/<I
 ```sh
 npm run build:web      # web/ 의존성 설치 후 web/dist 생성
 ```
+웹 의존성(미러에 있어야 함): react 18.3.1, react-dom 18.3.1, react-markdown 10.1.0, remark-gfm 4.0.1(표·취소선·각주·자동 링크; 이미지는 계속 차단)과 그 하위 패키지 17개.
 `web/dist`는 git에 없다. 코드를 갱신할 때마다 다시 빌드한다. 다른 곳에 두려면 `WEB_DIR`로 지정한다.
 
 **로그인 켜기**: `PUBLIC_URL`, `COOKIE_SECRET`(32바이트 이상), 필요하면 `ADMIN_SUBJECTS`를 정해 관문을 기동한다.

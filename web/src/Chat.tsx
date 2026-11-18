@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
+import { Md } from "./md.ts";
 import { api, errText, sendStream, unauthorized } from "./api.ts";
 import { sendsOnKey } from "./composer.ts";
 import { toChat } from "./history.ts";
@@ -68,7 +68,7 @@ export function Chat({ session, canSend }: { session: SessionMeta; canSend: bool
     }
     if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}</div>;
     if (Object.hasOwn(NOTES, l.text)) return <p key={i} className={NOTES[l.text] ? "msg note bad" : "msg note"}>{l.text.slice(1, -1)}</p>;
-    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Markdown disallowedElements={["img"]} unwrapDisallowed>{l.text}</Markdown></div>;
+    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Md text={l.text} /></div>;
   };
   const waiting = busy && lines[lines.length - 1]?.role !== "assistant";
   return (

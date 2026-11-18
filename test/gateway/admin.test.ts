@@ -160,7 +160,7 @@ test("새 프로파일: 세 파일 생성, loadProfile 통과, 상세에 키 값
   assert.deepEqual(models.providers.internal, { baseUrl: MODEL.baseUrl, api: "openai-completions", apiKey: "sk-test-123", models: [{ id: "qwen-32b", contextWindow: 32000, maxTokens: 4096 }] });
   assert.equal(readFileSync(path.join(dir, "agent", "SYSTEM.md"), "utf8"), "너는 도우미다.");
   const d = await e.call(e.admin, "GET", "/v1/admin/profiles/fresh");
-  assert.deepEqual(d.json.model, { baseUrl: MODEL.baseUrl, id: "qwen-32b", contextWindow: 32000, maxTokens: 4096, hasKey: true });
+  assert.deepEqual(d.json.model, { baseUrl: MODEL.baseUrl, id: "qwen-32b", contextWindow: 32000, maxTokens: 4096, hasKey: true, keyNeedsReview: false });
   assert.equal(d.json.runtimeInstalled, false);
   assert.ok(!d.text.includes("sk-test-123"));
   assert.equal((await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "fresh", runtimeVersion: "1.5.2", model: MODEL })).status, 409);
@@ -344,4 +344,28 @@ test("lot 상태: 심볼릭 링크·폴더·거대 index는 한 lot의 null/하�
   assert.equal(by.A.entries, null); assert.equal(by.A.unprocessed, null);
   if (linked) assert.equal(by.B.entries, null);
   assert.equal(by.C.truncated, true); assert.ok(by.C.entries > 1000000);
+});
+
+test("모델 키의 $·! 는 Pi 규칙대로 이스케이프 저장되고 연결 시험·표시가 따른다", async () => {
+  const e = await mk();
+  const seen: (string | undefined)[] = [];
+  const srv = http.createServer((q, s) => { seen.push(q.headers.authorization); q.resume().on("end", () => s.writeHead(200).end("{}")); });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  closers.push(() => new Promise((r) => srv.close(r)));
+  const base = `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}/v1`;
+  assert.equal((await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "esc", runtimeVersion: "1.5.2", model: { baseUrl: base, id: "m", apiKey: "ab$cd" } })).status, 201);
+  const file = path.join(e.p.profileDir("esc"), "agent", "models.json");
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).providers.internal.apiKey, "ab$$cd");
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/esc/model", { baseUrl: base, id: "m", apiKey: "" })).status, 200);
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).providers.internal.apiKey, "ab$$cd");
+  assert.equal((await e.call(e.admin, "GET", "/v1/admin/profiles/esc")).json.model.keyNeedsReview, false);
+  const url = "/v1/admin/profiles/esc/model-test";
+  assert.equal((await e.call(e.admin, "POST", url, {})).json.ok, true);
+  assert.equal(seen[0], "Bearer ab$cd");
+  // legacy raw key: not reproducible, nothing sent
+  writeFileSync(file, JSON.stringify({ providers: { internal: { baseUrl: base, apiKey: "k$HOME", models: [{ id: "m" }] } } }));
+  const r = await e.call(e.admin, "POST", url, {});
+  assert.equal(r.json.ok, false); assert.match(r.json.error, /환경변수/); assert.equal(seen.length, 1);
+  const d = await e.call(e.admin, "GET", "/v1/admin/profiles/esc");
+  assert.equal(d.json.model.keyNeedsReview, true); assert.ok(!d.text.includes("k$HOME"));
 });

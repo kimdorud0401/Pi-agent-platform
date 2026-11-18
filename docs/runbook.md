@@ -85,7 +85,7 @@ fd --version        # 배포판에 따라 fdfind --version
 ## 3. 프로파일 폴더 예시
 
 **웹에서 만들기(권장)**: 관리자로 로그인 → **프로파일 관리 → + 새 프로파일**에서 이름, Pi 버전, 모델 서버 주소(OpenAI 호환 `…/v1`)·모델 ID·모델 키·컨텍스트 크기, 시스템 프롬프트를 넣고 **만들기**. 아래 세 파일(`profile.json`, `agent/models.json`의 `internal` provider, `agent/SYSTEM.md`)이 만들어진다. 도구는 `read,grep,find,ls`, `isolation: account`로 고정이며 바꾸려면 편집 화면의 "고급: profile.json 직접 편집"을 쓴다.
-- 모델 키는 영문·숫자·기호만 받는다(한글이 들어가면 Pi가 답을 못 한다). 화면과 API는 키 값을 돌려주지 않고 저장 여부만 보여 준다. 편집에서 키를 비워 두면 기존 키를 유지한다.
+- 모델 키는 영문·숫자·기호만 받는다(한글이 들어가면 Pi가 답을 못 한다). 화면과 API는 키 값을 돌려주지 않고 저장 여부만 보여 준다. 편집에서 키를 비워 두면 기존 키를 유지한다. 모델 키에는 인쇄 가능한 ASCII 문자(`$`, `!` 포함)를 쓸 수 있다. 관문은 Pi 규칙에 따라 `$`와 맨 앞 `!`를 `$$`, `$!`로 바꿔 저장하며, 예전에 그대로 저장된 키는 편집 화면에서 다시 입력하라고 표시한다.
 - Pi 런타임이 설치되어 있지 않으면 화면이 설치 명령을 보여 준다(웹에서 설치하지는 않는다, 2장). 설치된 버전 목록은 `GET /v1/admin/runtimes`.
 - 관리자는 만든 즉시 **채팅** 탭에서 그 프로파일로 대화할 수 있다. 다른 사용자는 **사용자** 화면에서 프로파일과 **채팅**을 켜 준다(11장).
 - API: `POST /v1/admin/profiles {"name","runtimeVersion","model":{"baseUrl","id","apiKey"?,"contextWindow"?,"maxTokens"?},"systemPrompt"?}`(복사는 `{"name","from"}`), 모델 변경 `PUT /v1/admin/profiles/<이름>/model`.

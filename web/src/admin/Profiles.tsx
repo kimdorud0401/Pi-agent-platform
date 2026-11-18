@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 
 type P = { name: string; valid: boolean; error?: string };
-type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean };
+type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean; keyNeedsReview?: boolean };
 type Detail = { profileJson: unknown; systemPrompt: string; model: Model | null; runtimeInstalled: boolean; error?: string };
 type ModelForm = { baseUrl: string; id: string; apiKey: string; contextWindow: string; maxTokens: string };
 
@@ -49,6 +49,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [warn, setWarn] = useState("");
   const [model, setModel] = useState<ModelForm>(emptyModel);
   const [hasKey, setHasKey] = useState(false);
+  const [keyReview, setKeyReview] = useState(false);
   const [runtime, setRuntime] = useState<{ ok: boolean; version: string }>({ ok: true, version: "" });
   const [tf, setTf] = useState<ToolsForm>(toolsOf(null));
   const [orig, setOrig] = useState({ json: "", sys: "", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)) });
@@ -71,7 +72,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         if (take("tools", JSON.stringify(c.tf) !== c.orig.tools)) { setTf(t); setOrig((o) => ({ ...o, tools: JSON.stringify(t) })); }
         if (take("model", JSON.stringify(c.model) !== c.orig.model)) { setModel(m); setOrig((o) => ({ ...o, model: JSON.stringify(m) })); }
         if (take("sys", c.sys !== c.orig.sys)) { setSys(d.systemPrompt); setOrig((o) => ({ ...o, sys: d.systemPrompt })); }
-        setHasKey(!!d.model?.hasKey);
+        setHasKey(!!d.model?.hasKey); setKeyReview(!!d.model?.keyNeedsReview);
         const v = (d.profileJson as { runtimeVersion?: unknown } | null)?.runtimeVersion;
         setRuntime({ ok: d.runtimeInstalled, version: typeof v === "string" ? v : "" });
       },
@@ -140,6 +141,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       {err && <p role="alert" className="alert">{err}</p>}
       {msg && <p role="status" className="status">{msg}</p>}
       <form className="editor" aria-label="모델 설정" onSubmit={saveModel}>
+        {keyReview && <p className="alert">저장된 모델 키에 $ 또는 ! 가 그대로 들어 있어 Pi가 다른 값으로 읽습니다. 키를 다시 입력해 저장하세요.</p>}
         <ModelFields m={model} set={(m) => { setModel(m); setTest({ busy: false }); }} keyHint={hasKey ? "저장됨 (비우면 그대로)" : "없으면 비워 둠"} />
         <div className="actions">{dModel && <Unsaved />}<button type="button" disabled={test.busy || !model.baseUrl.trim() || !model.id.trim()} onClick={runTest}>{test.busy ? "시험 중…" : "연결 시험"}</button><button className="primary">모델 설정 저장</button></div>
         {test.text && (test.ok ? <p role="status" className="status">{test.text}</p> : <p role="alert" className="alert">{test.text}</p>)}

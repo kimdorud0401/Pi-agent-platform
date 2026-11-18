@@ -7,6 +7,7 @@ import { assertName, validSubject } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, ProfileError, validateProfile } from "../shared/profile.ts";
 import type { GatewayConfig } from "./http.ts";
+import { fromPiLiteral, piLiteral } from "./pi-literal.ts";
 import { liveServers } from "./route.ts";
 import { DEFAULT_ADMIN } from "./users.ts";
 import type { UserPatch } from "./users.ts";
@@ -107,7 +108,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const prov = data?.providers?.[provider];
     if (!prov || typeof prov !== "object") return null;
     const m = Array.isArray(prov.models) ? prov.models.find((x: any) => x?.id === id) : undefined;
-    return { baseUrl: typeof prov.baseUrl === "string" ? prov.baseUrl : "", id, contextWindow: m?.contextWindow, maxTokens: m?.maxTokens, hasKey: typeof prov.apiKey === "string" && prov.apiKey !== "" };
+    return { baseUrl: typeof prov.baseUrl === "string" ? prov.baseUrl : "", id, contextWindow: m?.contextWindow, maxTokens: m?.maxTokens, hasKey: typeof prov.apiKey === "string" && prov.apiKey !== "", keyNeedsReview: typeof prov.apiKey === "string" && prov.apiKey !== "" && prov.apiKey !== "none" && !fromPiLiteral(prov.apiKey).ok };
   };
   // Edits one entry of the "internal" provider; omitted apiKey/contextWindow/maxTokens keep what is stored, other entries stay.
   const writeModel = async (dir: string, m: ModelInput) => {
@@ -115,7 +116,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const data = (await readJson<any>(file).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; })) ?? {};
     const providers = typeof data.providers === "object" && data.providers !== null && !Array.isArray(data.providers) ? data.providers : {};
     const old = providers[PROVIDER];
-    const apiKey = m.apiKey || (typeof old?.apiKey === "string" && old.apiKey) || "none";
+    const apiKey = (m.apiKey && piLiteral(m.apiKey)) || (typeof old?.apiKey === "string" && old.apiKey) || "none";
     const models: any[] = Array.isArray(old?.models) ? [...old.models] : [];
     const i = models.findIndex((x) => x?.id === m.id);
     const prev = i >= 0 ? models[i] : undefined;
@@ -253,11 +254,18 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const id = req.body.id ?? stored?.id;
     // The stored key is only sent to the stored server: a different origin needs the key typed in.
     const sameOrigin = !req.body.baseUrl || !stored?.baseUrl || (() => { try { return new URL(req.body.baseUrl!).origin === new URL(stored.baseUrl).origin; } catch { return false; } })();
-    const key = req.body.apiKey ?? (sameOrigin && typeof storedKey === "string" ? storedKey : "");
+    let key = req.body.apiKey ?? "";
+    let storedForm = "";
+    if (req.body.apiKey === undefined && sameOrigin && typeof storedKey === "string") {
+      storedForm = storedKey;
+      const d = storedKey === "none" ? { ok: true as const, value: "none" } : fromPiLiteral(storedKey);
+      if (!d.ok) return { ok: false, status: null, ms: 0, error: d.reason };
+      key = d.value;
+    }
     if (!baseUrl || !id) throw fail(400, "baseUrl and id required");
     const t0 = Date.now();
     // Mask the key (raw, JSON-escaped, URL-encoded) in the whole text before truncating, so a key straddling the cut cannot leak a fragment.
-    const variants = key && key !== "none" ? [...new Set([key, JSON.stringify(key).slice(1, -1), encodeURIComponent(key)])] : [];
+    const variants = [...new Set([key, storedForm].filter((k) => k && k !== "none").flatMap((k) => [k, JSON.stringify(k).slice(1, -1), encodeURIComponent(k)]))];
     const scrub = (s: string) => variants.reduce((t, v) => t.split(v).join("***"), s);
     try {
       const r = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {

@@ -4,11 +4,11 @@ import { api, errText } from "../api.ts";
 type P = { name: string; valid: boolean; error?: string };
 type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean };
 type Detail = { profileJson: unknown; systemPrompt: string; model: Model | null; runtimeInstalled: boolean; error?: string };
-type ModelForm = { baseUrl: string; id: string; apiKey: string; contextWindow: string };
+type ModelForm = { baseUrl: string; id: string; apiKey: string; contextWindow: string; maxTokens: string };
 
 const CHAT_HINT = "채팅 탭에서 이 프로파일로 대화할 수 있습니다(관리자는 모든 프로파일 사용). 다른 사용자에게는 사용자 화면에서 프로파일과 채팅을 켜 주세요.";
-const emptyModel: ModelForm = { baseUrl: "", id: "", apiKey: "", contextWindow: "64000" };
-const modelBody = (m: ModelForm) => ({ baseUrl: m.baseUrl.trim(), id: m.id.trim(), ...(m.apiKey ? { apiKey: m.apiKey } : {}), ...(m.contextWindow ? { contextWindow: Number(m.contextWindow) } : {}) });
+const emptyModel: ModelForm = { baseUrl: "", id: "", apiKey: "", contextWindow: "64000", maxTokens: "" };
+const modelBody = (m: ModelForm) => ({ baseUrl: m.baseUrl.trim(), id: m.id.trim(), ...(m.apiKey ? { apiKey: m.apiKey } : {}), ...(m.contextWindow ? { contextWindow: Number(m.contextWindow) } : {}), ...(m.maxTokens ? { maxTokens: Number(m.maxTokens) } : {}) });
 // Same rule as the server: Pi fails on a non-ASCII key.
 const keyProblem = (k: string) => (/^[\x21-\x7e]*$/.test(k) ? "" : "모델 키에는 영문·숫자·기호만 쓸 수 있습니다(공백·한글 불가)");
 
@@ -19,6 +19,7 @@ function ModelFields({ m, set, keyHint }: { m: ModelForm; set: (m: ModelForm) =>
       <label className="field">모델 ID<input required placeholder="모델 서버의 model 이름" value={m.id} onChange={(e) => set({ ...m, id: e.target.value })} /></label>
       <label className="field">모델 키<input type="password" autoComplete="off" placeholder={keyHint} value={m.apiKey} onChange={(e) => set({ ...m, apiKey: e.target.value })} /></label>
       <label className="field">컨텍스트 크기 (토큰, 모델의 실제 값)<input type="number" min={1024} value={m.contextWindow} onChange={(e) => set({ ...m, contextWindow: e.target.value })} /></label>
+      <label className="field">최대 출력 토큰 (비우면 기존 값 유지, 새 프로파일은 4096)<input type="number" min={1} value={m.maxTokens} onChange={(e) => set({ ...m, maxTokens: e.target.value })} /></label>
     </>
   );
 }
@@ -29,27 +30,38 @@ function RuntimeWarning({ version }: { version: string }) {
   );
 }
 
-function Editor({ name, onSaved }: { name: string; onSaved: () => void }) {
+const Unsaved = () => <span className="badge err" role="status">저장 안 됨</span>;
+
+function Editor({ name, onSaved, onDirty }: { name: string; onSaved: () => void; onDirty: (d: boolean) => void }) {
   const [json, setJson] = useState<string | null>(null);
   const [sys, setSys] = useState("");
   const [warn, setWarn] = useState("");
   const [model, setModel] = useState<ModelForm>(emptyModel);
   const [hasKey, setHasKey] = useState(false);
   const [runtime, setRuntime] = useState<{ ok: boolean; version: string }>({ ok: true, version: "" });
+  const [orig, setOrig] = useState({ json: "", sys: "", model: JSON.stringify(emptyModel) });
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const load = useCallback(() => {
+  const load = useCallback((which: "all" | "model" | "json" = "all") => {
     api<Detail>(`/v1/admin/profiles/${encodeURIComponent(name)}`).then(
       (d) => {
-        setJson(JSON.stringify(d.profileJson, null, 2)); setSys(d.systemPrompt); setWarn(d.error ?? "");
-        setModel(d.model ? { baseUrl: d.model.baseUrl, id: d.model.id, apiKey: "", contextWindow: String(d.model.contextWindow ?? "") } : emptyModel);
+        const j = JSON.stringify(d.profileJson, null, 2);
+        const m: ModelForm = d.model ? { baseUrl: d.model.baseUrl, id: d.model.id, apiKey: "", contextWindow: String(d.model.contextWindow ?? ""), maxTokens: String(d.model.maxTokens ?? "") } : emptyModel;
+        setWarn(d.error ?? "");
+        if (which !== "model") { setJson(j); setOrig((o) => ({ ...o, json: j })); }
+        if (which !== "json") { setModel(m); setOrig((o) => ({ ...o, model: JSON.stringify(m) })); }
+        if (which === "all") { setSys(d.systemPrompt); setOrig((o) => ({ ...o, sys: d.systemPrompt })); }
         setHasKey(!!d.model?.hasKey);
         const v = (d.profileJson as { runtimeVersion?: unknown } | null)?.runtimeVersion;
         setRuntime({ ok: d.runtimeInstalled, version: typeof v === "string" ? v : "" });
       },
       (e) => setErr(errText(e)));
   }, [name]);
-  useEffect(load, [load]);
+  useEffect(() => load(), [load]);
+  const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys, dModel = JSON.stringify(model) !== orig.model;
+  const dirty = dJson || dSys || dModel;
+  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useEffect(() => () => onDirty(false), [onDirty]);
   const save = async (url: string, body: object, after?: () => void) => {
     setMsg(""); setErr("");
     try { await api(url, { method: "PUT", body }); setMsg("저장했습니다"); after?.(); onSaved(); } catch (e) { setErr(errText(e)); }
@@ -59,13 +71,13 @@ function Editor({ name, onSaved }: { name: string; onSaved: () => void }) {
     let v: unknown;
     try { v = JSON.parse(json ?? ""); } catch (e) { setMsg(""); setErr(`JSON 오류: ${(e as Error).message}`); return; }
     if (typeof v !== "object" || v === null || Array.isArray(v)) { setMsg(""); setErr("JSON 오류: 객체여야 합니다"); return; }
-    return save(base, { profileJson: v }, () => { setWarn(""); load(); });
+    return save(base, { profileJson: v }, () => { setWarn(""); load("json"); });
   };
   const saveModel = (e: React.FormEvent) => {
     e.preventDefault();
     const bad = keyProblem(model.apiKey);
     if (bad) { setMsg(""); setErr(bad); return; }
-    return save(`${base}/model`, modelBody(model), load);
+    return save(`${base}/model`, modelBody(model), () => load("model"));
   };
   if (json === null) return <div className="card">{err ? <p role="alert" className="alert">{err}</p> : <p className="muted">불러오는 중…</p>}</div>;
   return (
@@ -77,14 +89,14 @@ function Editor({ name, onSaved }: { name: string; onSaved: () => void }) {
       {msg && <p role="status" className="status">{msg}</p>}
       <form className="editor" aria-label="모델 설정" onSubmit={saveModel}>
         <ModelFields m={model} set={setModel} keyHint={hasKey ? "저장됨 (비우면 그대로)" : "없으면 비워 둠"} />
-        <div className="actions"><button className="primary">모델 설정 저장</button></div>
+        <div className="actions">{dModel && <Unsaved />}<button className="primary">모델 설정 저장</button></div>
       </form>
       <label className="field">SYSTEM.md (시스템 프롬프트)<textarea rows={10} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
-      <div className="actions"><button className="primary" onClick={() => save(base, { systemPrompt: sys })}>SYSTEM.md 저장</button></div>
+      <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys }, () => setOrig((o) => ({ ...o, sys })))}>SYSTEM.md 저장</button></div>
       <details>
         <summary>고급: profile.json 직접 편집</summary>
         <label className="field">profile.json<textarea rows={14} spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} /></label>
-        <div className="actions"><button className="primary" onClick={saveJson}>profile.json 저장</button></div>
+        <div className="actions">{dJson && <Unsaved />}<button className="primary" onClick={saveJson}>profile.json 저장</button></div>
       </details>
     </div>
   );
@@ -132,6 +144,14 @@ export function Profiles() {
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [sel, setSel] = useState("");
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [dirty]);
+  const go = (n: string) => { if (n !== sel && dirty && !window.confirm("저장하지 않은 변경이 있습니다. 버리고 이동할까요?")) return; setSel(n); };
   const [nf, setNf] = useState({ name: "", from: "" });
   const reload = useCallback(() => { api<P[]>("/v1/admin/profiles").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, []);
   useEffect(reload, [reload]);
@@ -148,17 +168,17 @@ export function Profiles() {
       {note && <p role="status" className="status">{note}</p>}
       <div className="split">
         <ul className="list card" aria-label="프로파일 목록">
-          <li className={sel === "" ? "sel" : ""}><button className="pick" aria-current={sel === "" ? "true" : undefined} onClick={() => setSel("")}><span className="name">+ 새 프로파일</span></button></li>
+          <li className={sel === "" ? "sel" : ""}><button className="pick" aria-current={sel === "" ? "true" : undefined} onClick={() => go("")}><span className="name">+ 새 프로파일</span></button></li>
           {list.map((p) => (
             <li key={p.name} className={sel === p.name ? "sel" : ""}>
-              <button className="pick" aria-current={sel === p.name ? "true" : undefined} onClick={() => setSel(p.name)}>
+              <button className="pick" aria-current={sel === p.name ? "true" : undefined} onClick={() => go(p.name)}>
                 <span className="name">{p.name}</span>
                 {!p.valid && <span className="badge err" title={p.error}>오류</span>}
               </button>
             </li>))}
         </ul>
         {sel
-          ? <Editor key={sel} name={sel} onSaved={reload} />
+          ? <Editor key={sel} name={sel} onSaved={reload} onDirty={setDirty} />
           : (
             <div className="editor">
               <NewProfile runtimes={runtimes} onCreated={created} />

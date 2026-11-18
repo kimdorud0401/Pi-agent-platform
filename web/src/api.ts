@@ -4,13 +4,13 @@ let onUnauthorized: () => void = () => {};
 export const setOnUnauthorized = (f: () => void) => { onUnauthorized = f; };
 export const unauthorized = () => onUnauthorized();
 
-export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; noAuthRedirect?: boolean } = {}): Promise<T> {
   const res = await fetch(path, {
     method: init.method ?? "GET",
     credentials: "same-origin",
     ...(init.body !== undefined ? { headers: { "content-type": "application/json" }, body: JSON.stringify(init.body) } : {}),
   });
-  if (res.status === 401) onUnauthorized();
+  if (res.status === 401 && !init.noAuthRedirect) onUnauthorized();
   if (!res.ok) {
     const j = await res.json().catch(() => null) as { error?: string } | null;
     throw Object.assign(new Error(j?.error ?? `HTTP ${res.status}`), { status: res.status });

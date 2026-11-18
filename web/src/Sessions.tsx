@@ -6,7 +6,7 @@ export type SessionMeta = { id: string; profile: string; kind: "base" | "copy" |
 
 const label = (s: SessionMeta) => s.name || s.lot || s.id.slice(0, 8);
 
-export function Sessions({ profile, canWriteBase, admin, selected, onSelect }: { profile: string; canWriteBase: boolean; admin: boolean; selected: SessionMeta | null; onSelect: (s: SessionMeta | null) => void }) {
+export function Sessions({ profile, canWriteBase, admin, subject, selected, onSelect }: { profile: string; canWriteBase: boolean; admin: boolean; subject: string; selected: SessionMeta | null; onSelect: (s: SessionMeta | null) => void }) {
   const [lot, setLot] = useState("");
   const [list, setList] = useState<SessionMeta[]>([]);
   const [err, setErr] = useState("");
@@ -35,6 +35,7 @@ export function Sessions({ profile, canWriteBase, admin, selected, onSelect }: {
           {s.lot && s.lot !== label(s) && <span className="badge">{s.lot}</span>}
           {s.kind === "base" && <span className="badge accent">기준</span>}
           {s.kind === "copy" && <span className="badge">복사본</span>}
+          {s.kind !== "base" && s.owner !== subject && <span className="badge" title="소유자">{s.owner}</span>}
         </button>
         {confirmId === s.id
           ? <span className="confirm">삭제할까요? <button className="danger sm" onClick={() => del(s)}>예</button><button className="sm" onClick={() => setConfirmId("")}>아니오</button></span>
@@ -45,7 +46,7 @@ export function Sessions({ profile, canWriteBase, admin, selected, onSelect }: {
       </li>
     );
   };
-  const bases = list.filter((s) => s.kind === "base"), mine = list.filter((s) => s.kind !== "base");
+  const bases = list.filter((s) => s.kind === "base"), mine = list.filter((s) => s.kind !== "base" && s.owner === subject), others = list.filter((s) => s.kind !== "base" && s.owner !== subject);
   return (
     <>
       <input type="search" aria-label="lot 검색" placeholder="lot 검색" value={lot} onChange={(e) => setLot(e.target.value)} />
@@ -58,6 +59,12 @@ export function Sessions({ profile, canWriteBase, admin, selected, onSelect }: {
         <h3 id="h-mine">내 세션</h3>
         <ul className="list">{mine.map((s) => item(s, true))}{!mine.length && <li className="none">없음</li>}</ul>
       </section>
+      {others.length > 0 && (
+        <section aria-labelledby="h-others">
+          <h3 id="h-others">다른 사용자 세션</h3>
+          <ul className="list">{others.map((s) => item(s, true))}</ul>
+        </section>
+      )}
       <div className="new">
         <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" value={newLot} onChange={(e) => setNewLot(e.target.value)} />
         <div className="new-row">

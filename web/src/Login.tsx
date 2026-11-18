@@ -18,7 +18,7 @@ export function Login({ onDone }: { onDone: () => void }) {
       onDone();
     } catch (x) {
       const s = (x as { status?: number }).status;
-      setErr(s === 401 ? (mode === "password" ? "아이디 또는 비밀번호가 틀립니다" : "인증키가 맞지 않습니다") : s === 403 ? "정지된 계정입니다" : (x as Error).message);
+      setErr(s === 401 ? (mode === "password" ? "아이디 또는 비밀번호가 틀립니다" : "인증키가 맞지 않습니다") : s === 403 ? "정지된 계정입니다" : s === 429 ? "시도가 너무 많습니다. 5분 뒤 다시 하세요" : (x as Error).message);
     }
   };
   const switchTo = (m: "password" | "key") => { setMode(m); setErr(""); };

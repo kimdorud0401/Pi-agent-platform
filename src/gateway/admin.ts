@@ -27,12 +27,12 @@ export const gate = (profileJson: any) => { if (!runtimeAtLeast15(profileJson?.r
 export const gateProfileJson = (pj: any) => {
   if (runtimeAtLeast15(pj?.runtimeVersion)) return;
   const used = (v: unknown) => Array.isArray(v) && v.length > 0;
-  if (pj?.piContextFiles === false || pj?.piMcp === false || pj?.piExtensions === false || used(pj?.modelRefs) || used(pj?.skills) || used(pj?.mcpServers) || used(pj?.mcpTools)) throw fail(422, PI15);
+  if (pj?.piContextFiles === false || pj?.piMcpLocal === true || pj?.piExtensions === false || used(pj?.modelRefs) || used(pj?.skills) || used(pj?.mcpServers) || used(pj?.mcpTools)) throw fail(422, PI15);
 };
 // Registry-derived fields are changed on their own screens; the raw editor must not drift from the managed files.
 export const keepDerived = (oldPj: any, newPj: any) => {
-  for (const k of ["modelRefs", "skills", "mcpServers", "mcpTools"])
-    if (JSON.stringify(oldPj?.[k] ?? null) !== JSON.stringify(newPj?.[k] ?? null)) throw fail(400, "modelRefs, skills, mcpServers and mcpTools are changed on their own screens");
+  for (const k of ["modelRefs", "skills", "mcpServers", "mcpTools", "piMcp", "piMcpLocal"])
+    if (JSON.stringify(oldPj?.[k] ?? null) !== JSON.stringify(newPj?.[k] ?? null)) throw fail(400, "modelRefs, skills, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens");
 };
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const MAX_PROMPT = 200_000;

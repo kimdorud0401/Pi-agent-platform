@@ -103,7 +103,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     return fail(`profile "${name}": responseSchema must be an object`);
   }
 
-  for (const k of ["piContextFiles", "piMcp", "piExtensions"]) {
+  for (const k of ["piContextFiles", "piMcp", "piExtensions", "piMcpLocal"]) {
     if (raw[k] !== undefined && typeof raw[k] !== "boolean") return fail(`profile "${name}": ${k} must be a boolean`);
   }
   const mcpTools: unknown = raw.mcpTools ?? [];

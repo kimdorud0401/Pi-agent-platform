@@ -244,7 +244,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
           <label><input type="checkbox" checked={tf.ext} onChange={(e) => setTf({ ...tf, ext: e.target.checked })} /> 확장 자동 로드 (agent/extensions, settings.json의 extensions·packages)</label>
           {tf.ext && atLeast15(tf.rv) && <p className="alert">확장은 에이전트 서버에서 코드로 실행됩니다.</p>}
         </fieldset>
-        {!atLeast15(tf.rv) && (!tf.ctx || !tf.mcp || !tf.ext) && <p className="alert">1.5 미만으로 바꾸려면 먼저 세 항목을 켜고 저장하세요(MCP 사용은 profile.json 편집기에서 piMcp를 true로).</p>}
+        {!atLeast15(tf.rv) && (!tf.ctx || !tf.ext) && <p className="alert">1.5 미만으로 바꾸려면 먼저 지시문 파일 읽기와 확장 자동 로드를 켜고 저장하세요(MCP 사용은 1.5 미만에서 쓰이지 않음).</p>}
         <label className="field">유휴 종료 시간 (초)<input type="number" min={1} value={tf.idle} onChange={(e) => setTf({ ...tf, idle: e.target.value })} /></label>
         <label className="field">런타임 버전<select value={tf.rv} onChange={(e) => setTf({ ...tf, rv: e.target.value })}>{[...new Set([...runtimes, tf.rv])].filter(Boolean).map((v) => <option key={v}>{v}</option>)}</select></label>
         <div className="actions">{dTools && <Unsaved />}<button className="primary">도구·실행 설정 저장</button></div>

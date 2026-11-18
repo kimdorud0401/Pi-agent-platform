@@ -413,13 +413,18 @@ test("profile.json 직접 편집으로 modelRefs·skills·mcpServers·mcpTools�
   assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/d1", { profileJson: { ...base, idleTimeoutSec: 99 } })).status, 200);
 });
 
-test("1.5 미만 프로파일에 piMcp:false 저장은 422, 1.5.2는 저장됨; 1.5 기능 값이 있는 프로파일을 1.4로 내리면 422", async () => {
+test("piMcp·piMcpLocal은 직접 편집으로 못 바꿈(400); 1.5 미만 piContextFiles:false·piMcpLocal:true는 422, piMcp:false는 1.5 미만으로 내려도 됨", async () => {
   const e = await mk();
   const old = { agent: "pi", runtimeVersion: "1", model: "internal/fake" };
-  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, piMcp: false } })).status, 422);
-  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, piMcp: true } })).status, 200);
-  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, runtimeVersion: "1.5.2", piMcp: false } })).status, 200);
-  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, runtimeVersion: "1.4.0", piMcp: false } })).status, 422);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, piMcp: false } })).status, 400);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, piMcpLocal: true } })).status, 422);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, runtimeVersion: "1.5.2", piMcpLocal: true } })).status, 400);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, piContextFiles: false } })).status, 422);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, runtimeVersion: "1.5.2", piContextFiles: false } })).status, 200);
+  await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "n15", runtimeVersion: "1.5.2", model: MODEL });
+  const pj = JSON.parse(readFileSync(path.join(e.p.profileDir("n15"), "profile.json"), "utf8"));
+  assert.equal(pj.piMcp, false);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/n15", { profileJson: { ...pj, runtimeVersion: "1.4.0", piContextFiles: true, piExtensions: true } })).status, 200);
 });
 
 test("새 프로파일(1.5.2)은 세 플래그가 false, 복사본은 원본 값", async () => {

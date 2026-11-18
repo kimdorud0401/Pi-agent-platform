@@ -31,6 +31,10 @@ test("등록·조회: 토큰은 응답에 없고 hasToken만, Authorization이�
   assert.equal(reg(e).docs.token, "Basic a b");
   await e.call("PUT", `${U}/docs`, e.k.admin, { token: "", description: "새 설명" });
   assert.deepEqual([reg(e).docs.token, reg(e).docs.description], ["Basic a b", "새 설명"]);
+  // Changing the header without the token again would leave a Bearer prefix on the wrong header.
+  assert.equal((await e.call("PUT", `${U}/docs`, e.k.admin, { tokenHeader: "X-Key" })).status, 400);
+  assert.equal((await e.call("PUT", `${U}/docs`, e.k.admin, { tokenHeader: "X-Key", token: "k1" })).status, 200);
+  assert.equal(reg(e).docs.token, "k1");
   await e.call("PUT", `${U}/docs`, e.k.admin, { token: null, timeoutSec: null });
   assert.equal(reg(e).docs.token, undefined); assert.equal(reg(e).docs.timeoutSec, undefined);
   assert.ok((await e.auditLines()).some((x) => x.method === "PUT" && x.target === "docs"));
@@ -43,7 +47,7 @@ test("검증: 밑줄 이름·command 필드·sse/stdio URL 아님·exposure 값�
     { name: "a", url: "http://h/mcp", command: "npx" }, { name: "a", url: "ftp://h/mcp" }, { name: "a", url: "http://" },
     { name: "a", url: "http://h/mcp", exposure: "hidden" }, { name: "a", url: "http://h/mcp", hiddenTools: ["a b"] },
     { name: "a", url: "http://h/mcp", description: "two\nlines" }, { name: "a", url: "http://h/mcp", tokenHeader: "X Y" },
-    { name: "a", url: "http://h/mcp", token: "한글" }, { name: "a", url: "http://h/mcp", timeoutSec: 0 }, { name: "a", url: "http://h/mcp", oauth: {} },
+    { name: "a", url: "http://h/mcp", token: "한글" }, { name: "a", url: "http://h/mcp", timeoutSec: 0 }, { name: "a", url: "http://h/mcp", oauth: {} }, { name: "a", url: "http://u:p@h/mcp" }, { name: "a", url: "http://u@h/mcp" },
   ];
   for (const b of bad) assert.equal((await e.call("POST", U, e.k.admin, b)).status, 400, JSON.stringify(b));
   assert.equal(existsSync(path.join(e.p.authDir, "mcp-servers.json")), false);
@@ -66,22 +70,29 @@ test("프로파일에 선택: mcp.json에 url·headers·exposure·toolExposure, 
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const m = mcpOf(e);
   assert.equal(m.autoEnableCodemode, false);
-  assert.deepEqual(m.mcpServers.mine, { command: "x" });
+  // Hand-written servers stay but are switched off (marker) until piMcpLocal is turned on.
+  assert.deepEqual(m.mcpServers.mine, { command: "x", enabled: false, "x-agent-gateway": "disabled" });
   assert.deepEqual(m.mcpServers.docs, { url: "http://h/mcp", headers: { Authorization: "Bearer t$$1" }, description: "문서", exposure: "direct", toolExposure: { slow: "hidden", "del_*": "hidden" }, timeout: 30 });
   assert.deepEqual(m.mcpServers["code-x"], { url: "http://c/mcp", exposure: "codemode" });
-  const pj = pjOf(e);
-  assert.deepEqual([pj.mcpServers, pj.piMcp, pj.piExtensions], [["docs", "code-x"], true, false]);
-  assert.deepEqual(pj.mcpTools, ["codemode", "mcp__code_x__*", "mcp__docs__*", "mcp__docs_old__*", "mcp__mine__*"]);
+  let pj = pjOf(e);
+  assert.deepEqual([pj.mcpServers, pj.piMcp, pj.piExtensions, pj.piMcpLocal], [["docs", "code-x"], true, false, undefined]);
+  assert.deepEqual(pj.mcpTools, ["codemode", "mcp__code_x__*", "mcp__docs__*"]);
+  // Turning hand-written servers on: markers go, their tools join --tools.
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: ["docs", "code-x"], local: true })).status, 200);
+  assert.deepEqual(mcpOf(e).mcpServers.mine, { command: "x" });
+  assert.deepEqual([pjOf(e).piMcpLocal, pjOf(e).mcpTools], [true, ["codemode", "mcp__code_x__*", "mcp__docs__*", "mcp__docs_old__*", "mcp__mine__*"]]);
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m", e.k.admin, { profileJson: { ...pjOf(e), piMcp: false } })).status, 400);
   const d = (await e.call("GET", "/v1/admin/profiles/m", e.k.admin)).json;
   assert.deepEqual([d.mcpServers, d.localMcp], [["docs", "code-x"], ["docs_old", "mine"]]);
   // Raw editor cannot change the derived fields.
+  pj = pjOf(e);
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m", e.k.admin, { profileJson: { ...pj, mcpTools: [] } })).status, 400);
   // A hand-made entry whose name matches a registry server up to -/_ is refused.
   writeFileSync(mcpFile(e), JSON.stringify({ mcpServers: { ...mcpOf(e).mcpServers, code_x: { url: "http://other" } } }));
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: ["code-x"] })).status, 409);
 });
 
-test("선택을 모두 빼면 piMcp:false이고 mcp.json 삭제(손으로 넣은 서버가 있으면 파일·piMcp 유지); 중단된 저장은 다시 저장으로 복구", async () => {
+test("선택을 모두 빼면 piMcp:false(손으로 적은 서버가 있어도), mcp.json은 그 서버가 있으면 남음; 손으로 적은 서버만 켜기; 중단된 저장은 다시 저장으로 복구", async () => {
   const e = await setup();
   await e.call("POST", U, e.k.admin, { name: "docs", url: "http://h/mcp" });
   await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: ["docs"] });
@@ -90,14 +101,29 @@ test("선택을 모두 빼면 piMcp:false이고 mcp.json 삭제(손으로 넣은
   let pj = pjOf(e);
   assert.deepEqual([pj.piMcp, pj.mcpServers, pj.mcpTools], [false, undefined, undefined]);
   // Interrupted save: mcp.json has the entry but profile.json does not name it.
-  writeFileSync(mcpFile(e), JSON.stringify({ mcpServers: { docs: { url: "http://h/mcp" }, mine: { url: "http://m", exposure: "direct" } } }));
+  writeFileSync(mcpFile(e), JSON.stringify({ mcpServers: { docs: { url: "http://h/mcp" }, mine: { url: "http://m", exposure: "direct" }, off: { url: "http://o", enabled: false } } }));
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: ["docs"] })).status, 200);
-  assert.deepEqual(pjOf(e).mcpTools, ["mcp__docs__*", "mcp__mine__*"]);
+  assert.deepEqual(pjOf(e).mcpTools, ["mcp__docs__*"]);
+  // Deselect with a hand-written server left: MCP goes off (I1), the entry stays, switched off.
   await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: [] });
   pj = pjOf(e);
-  assert.deepEqual(Object.keys(mcpOf(e).mcpServers), ["mine"]);
-  assert.deepEqual([pj.piMcp, pj.mcpTools], [true, ["mcp__mine__*"]]);
+  assert.deepEqual(Object.keys(mcpOf(e).mcpServers), ["mine", "off"]);
+  assert.deepEqual([pj.piMcp, pj.mcpTools, mcpOf(e).mcpServers.mine.enabled], [false, undefined, false]);
+  // Only hand-written servers: piMcp on; an entry switched off by hand stays off and out of --tools.
+  await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: [], local: true });
+  pj = pjOf(e);
+  assert.deepEqual([pj.piMcp, pj.piMcpLocal, pj.mcpTools], [true, true, ["mcp__mine__*"]]);
+  assert.deepEqual([mcpOf(e).mcpServers.mine, mcpOf(e).mcpServers.off], [{ url: "http://m", exposure: "direct" }, { url: "http://o", enabled: false }]);
+  await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: [], local: false });
+  assert.deepEqual([pjOf(e).piMcp, pjOf(e).piMcpLocal], [false, undefined]);
+  // A hand-written name that cannot fit mcpTools: a clear 422, nothing written.
+  writeFileSync(mcpFile(e), JSON.stringify({ mcpServers: { ["n".repeat(70)]: { url: "http://m" } } }));
+  const long = await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: [], local: true });
+  assert.equal(long.status, 422); assert.match(long.json.error, /longer than 64/);
+  assert.equal(pjOf(e).piMcpLocal, undefined);
+  // Broken or symlinked mcp.json: GET shows localMcp null; saving is 422.
   writeFileSync(mcpFile(e), "{broken");
+  assert.equal((await e.call("GET", "/v1/admin/profiles/m", e.k.admin)).json.localMcp, null);
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: ["docs"] })).status, 422);
 });
 
@@ -135,7 +161,7 @@ test("도구 불러오기: 시험 서버의 도구 이름, 저장된 토큰은 �
   const e = await setup();
   const s = await startMcpTest();
   const hits: string[] = [];
-  const other = http.createServer((req, res) => { hits.push(String(req.headers.authorization ?? "")); res.writeHead(500).end("boom Bearer sec$ret"); });
+  const other = http.createServer((req, res) => { hits.push(String(req.headers.authorization ?? "")); res.writeHead(401).end("boom " + String(req.headers.authorization ?? "").replace(/^Bearer /, "")); });
   const redir = http.createServer((req, res) => res.writeHead(307, { location: s.url }).end());
   const hang = http.createServer(() => {});
   for (const x of [other, redir, hang]) await new Promise<void>((r) => x.listen(0, "127.0.0.1", r));
@@ -153,6 +179,11 @@ test("도구 불러오기: 시험 서버의 도구 이름, 저장된 토큰은 �
     const o2 = await e.call("POST", `${U}/tools`, e.k.admin, { url: at(other), token: "sec$ret" });
     assert.equal(o2.json.ok, false); assert.equal(hits.at(-1), "Bearer sec$ret");
     assert.equal(JSON.stringify(o2.json).includes("sec$ret"), false, o2.json.error);
+    // M2: a same-origin server that echoes the bare stored token gets it masked.
+    await e.call("POST", U, e.k.admin, { name: "t2", url: at(other), token: "bare-tok1" });
+    const t2 = await e.call("POST", `${U}/tools`, e.k.admin, { name: "t2" });
+    assert.equal(hits.at(-1), "Bearer bare-tok1");
+    assert.equal(t2.json.ok, false); assert.equal(JSON.stringify(t2.json).includes("bare-tok1"), false, t2.json.error); assert.match(t2.json.error, /boom \*\*\*/);
     const before = s.log.length;
     const rd = await e.call("POST", `${U}/tools`, e.k.admin, { url: at(redir), token: "zz" });
     assert.equal(rd.json.ok, false);

@@ -52,27 +52,40 @@ const entryOf = (s: McpServer) => ({
   ...(s.hiddenTools?.length ? { toolExposure: Object.fromEntries(s.hiddenTools.map((t) => [t, "hidden"])) } : {}), ...(s.timeoutSec ? { timeout: s.timeoutSec } : {}),
 });
 
-// Works out the new agent/mcp.json without writing it: hand-made entries (names not in prev) are kept; data null = delete the file.
-export async function planProfileMcp(dir: string, servers: Record<string, McpServer>, next: string[], prev: string[]) {
+// Marks a hand-written entry that the gateway switched off (E7-8: Pi accepts the extra key, and enabled:false keeps a stdio server from starting).
+const OFF = "x-agent-gateway";
+
+// Works out the new agent/mcp.json without writing it: hand-made entries (names not in prev) are kept, switched off when localOn is false and left as they are when it is undefined; data null = delete the file.
+export async function planProfileMcp(dir: string, servers: Record<string, McpServer>, next: string[], prev: string[], localOn?: boolean) {
   const file = await agentFile(dir, "mcp.json");
   let data: any;
   try { data = (await readJson<any>(file)) ?? {}; } catch (e) { if (e instanceof SyntaxError) throw fail(422, "mcp.json is not valid JSON; fix it on NFS first"); throw e; }
   if (!isObj(data)) throw fail(422, "mcp.json must be an object; fix it on NFS first");
   const entries: Record<string, any> = isObj(data.mcpServers) ? { ...data.mcpServers } : {};
   for (const n of prev) delete entries[n];
-  const local = Object.keys(entries).map((name) => ({ name, exposure: typeof entries[name]?.exposure === "string" ? entries[name].exposure : "codemode" }));
   for (const name of next) {
     const s = own(servers, name);
     if (!s) throw fail(400, `unknown MCP server "${name}"`);
     const clash = Object.keys(entries).find((k) => norm(k) === norm(name));
     // Same url as the registry entry: left by an interrupted earlier save, so it is ours to replace.
-    if (clash !== undefined && !(clash === name && entries[clash]?.url === s.url)) throw fail(409, `mcp.json already has a server named "${clash}" that the registry does not manage; remove it from mcp.json or rename the server`);
+    if (clash !== undefined && !(clash === name && entries[clash]?.url === s.url)) throw fail(409, `mcp.json already has a server named "${clash}" that the registry does not manage; rename or remove that entry in the profile's agent/mcp.json on NFS (if it is left from an interrupted save, deleting it is safe), then save again`);
     entries[name] = entryOf(s);
   }
   const managed = new Set(next);
+  const local: { name: string; exposure: string }[] = [];
+  for (const name of Object.keys(entries)) {
+    if (managed.has(name)) continue;
+    const e = entries[name];
+    if (isObj(e) && localOn !== undefined) {
+      if (!localOn && e.enabled !== false) entries[name] = { ...e, enabled: false, [OFF]: "disabled" };
+      else if (localOn && e[OFF] !== undefined) { const { [OFF]: _o, enabled: _e, ...rest } = e; entries[name] = rest; }
+    }
+    const cur = entries[name];
+    if (localOn && !(isObj(cur) && cur.enabled === false)) local.push({ name, exposure: isObj(cur) && typeof cur.exposure === "string" ? cur.exposure : "codemode" });
+  }
   const { mcpServers: _m, ...top } = data;
   const empty = Object.keys(entries).length === 0 && Object.keys(top).length === 0;
-  return { file, data: empty ? null : { ...top, mcpServers: entries }, local: local.filter((l) => !managed.has(l.name)) };
+  return { file, data: empty ? null : { ...top, mcpServers: entries }, local, hasLocal: Object.keys(entries).some((n) => !managed.has(n)) };
 }
 
 export async function writeProfileMcp(dir: string, plan: { file: string; data: object | null }): Promise<void> {
@@ -81,27 +94,37 @@ export async function writeProfileMcp(dir: string, plan: { file: string; data: o
   await writeJson(plan.file, plan.data);
 }
 
-// Names of hand-made mcp.json entries (values never leave the server); [] for a symlinked or broken file.
-export async function localMcp(dir: string, managed: string[]): Promise<string[]> {
-  const d = await agentFile(dir, "mcp.json").then((f) => readJson<any>(f), () => null).catch(() => null);
-  return isObj(d) && isObj(d.mcpServers) ? Object.keys(d.mcpServers).filter((n) => !managed.includes(n)).sort() : [];
+// Names of hand-made mcp.json entries (values never leave the server); null when mcp.json is a symlink, broken or not an object (Pi may still read it).
+export async function localMcp(dir: string, managed: string[]): Promise<string[] | null> {
+  let d: any;
+  try { d = await readJson<any>(await agentFile(dir, "mcp.json")); } catch { return null; }
+  if (d === null) return [];
+  if (!isObj(d)) return null;
+  return isObj(d.mcpServers) ? Object.keys(d.mcpServers).filter((n) => !managed.includes(n)).sort() : [];
 }
 
 const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
-// The profile.json that goes with a selection: mcpServers, computed mcpTools and the derived piMcp flag.
-function nextProfile(pj: any, servers: Record<string, McpServer>, next: string[], prev: string[], local: { name: string; exposure: string }[]) {
-  const { mcpServers: _s, mcpTools: _t, ...rest } = pj;
-  const tools = runtimeAtLeast15(pj.runtimeVersion) && (next.length || local.length) ? computeMcpTools(next.map((n) => ({ name: n, exposure: servers[n].exposure })), local) : [];
-  // piMcp follows the selection; with nothing selected it is left alone unless a selection was just removed and no hand-made server is left.
-  const piMcp = next.length ? true : prev.length && !local.length ? false : pj.piMcp;
-  return { ...rest, ...(next.length ? { mcpServers: next } : {}), ...(tools.length ? { mcpTools: tools } : {}), ...(piMcp !== undefined ? { piMcp } : {}) };
+// The profile.json that goes with a selection. piMcp is derived: on iff a registry server is selected or hand-written servers are switched on (piMcpLocal).
+function nextProfile(pj: any, servers: Record<string, McpServer>, next: string[], localOn: boolean, local: { name: string; exposure: string }[]) {
+  const { mcpServers: _s, mcpTools: _t, piMcp: _p, piMcpLocal: _l, ...rest } = pj;
+  // Below 1.5 the flags mean nothing to Pi (piArgs ignores them) and the selection is gated empty: leave the stored values alone.
+  if (!runtimeAtLeast15(pj.runtimeVersion)) return { ...rest, ...(pj.piMcp !== undefined ? { piMcp: pj.piMcp } : {}), ...(pj.piMcpLocal !== undefined ? { piMcpLocal: pj.piMcpLocal } : {}) };
+  // Limits of profile.json mcpTools (a hand-written name must fit mcp__<64 chars>__*, 64 entries at most): a clear 422 instead of validateProfile's generic one.
+  const long = local.find((l) => l.name.replace(/[^A-Za-z0-9_]/g, "_").length > 64);
+  if (long) throw fail(422, `mcp.json server name "${long.name.slice(0, 80)}" is longer than 64 characters; shorten it on NFS or switch hand-written servers off`);
+  const tools = computeMcpTools(next.map((n) => ({ name: n, exposure: servers[n].exposure })), local);
+  if (tools.length > 64) throw fail(422, "too many MCP servers for one profile (at most 64 --tools entries); remove hand-written servers from mcp.json or switch them off");
+  return { ...rest, ...(next.length ? { mcpServers: next } : {}), ...(tools.length ? { mcpTools: tools } : {}), piMcp: next.length > 0 || localOn, ...(localOn ? { piMcpLocal: true } : {}) };
 }
 
-// Writes mcp.json then profile.json for one profile (selection screen and registry fan-out).
-async function applyProfile(dir: string, profile: string, servers: Record<string, McpServer>, next: string[], prev: string[], pj: any): Promise<void> {
-  const plan = await planProfileMcp(dir, servers, next, prev);
-  const out = nextProfile(pj, servers, next, prev, plan.local);
+// Writes mcp.json then profile.json for one profile (selection screen and registry fan-out). localOn undefined keeps the stored piMcpLocal.
+async function applyProfile(dir: string, profile: string, servers: Record<string, McpServer>, next: string[], prev: string[], pj: any, localReq?: boolean): Promise<void> {
+  const want = localReq ?? pj?.piMcpLocal === true;
+  const plan = await planProfileMcp(dir, servers, next, prev, runtimeAtLeast15(pj?.runtimeVersion) ? want : undefined);
+  // Nothing hand-written left: the switch goes off with it.
+  const localOn = want && plan.hasLocal;
+  const out = nextProfile(pj, servers, next, localOn, plan.local);
   validateProfile(profile, out, dir);
   await writeProfileMcp(dir, plan);
   await writeJson(join(dir, "profile.json"), out);
@@ -121,7 +144,7 @@ const fields = {
 type Body = { url?: string; tokenHeader?: string; token?: string | null; description?: string; exposure?: "direct" | "codemode"; hiddenTools?: string[]; timeoutSec?: number | null };
 
 const checkName = (n: string) => { if (!NAME_RE.test(n)) throw fail(400, "server name: lowercase letters, digits and - (max 32), starting with a letter or digit"); };
-const checkUrl = (u: string) => { let x: URL; try { x = new URL(u); } catch { throw fail(400, "url is not a valid URL"); } if (x.protocol !== "http:" && x.protocol !== "https:") throw fail(400, "url must be http or https"); };
+const checkUrl = (u: string) => { let x: URL; try { x = new URL(u); } catch { throw fail(400, "url is not a valid URL"); } if (x.protocol !== "http:" && x.protocol !== "https:") throw fail(400, "url must be http or https"); if (x.username || x.password) throw fail(400, "url must not contain a user name or password; use the token field"); };
 // The full header value as typed: an Authorization token without a space gets "Bearer " in front.
 const headerValue = (header: string, token: string) => (header.toLowerCase() === "authorization" && !token.includes(" ") ? `Bearer ${token}` : token);
 
@@ -129,6 +152,8 @@ function apply(old: McpServer | undefined, b: Body): McpServer {
   const url = b.url ?? old!.url;
   checkUrl(url);
   const tokenHeader = b.tokenHeader ?? old?.tokenHeader ?? "Authorization";
+  // The stored value was built for the old header (Bearer prefix or not): a header change needs the token again.
+  if (old?.token && b.tokenHeader !== undefined && b.tokenHeader.toLowerCase() !== old.tokenHeader.toLowerCase() && b.token === undefined) throw fail(400, "tokenHeader changed: enter the token again (or send token: null to remove it)");
   // Bearer first, then piLiteral over the whole value (E7-0: $$ and $! are Pi's escapes in mcp.json headers too).
   const token = b.token === null ? undefined : b.token ? piLiteral(headerValue(tokenHeader, b.token)) : old?.token;
   const timeoutSec = b.timeoutSec === null ? undefined : b.timeoutSec ?? old?.timeoutSec;
@@ -225,7 +250,8 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
       value = d.value;
     }
     if (b.token) secrets.push(b.token);
-    secrets.push(value);
+    // The bare token too: a server may echo it back without the scheme.
+    secrets.push(value, value.replace(/^Bearer /, ""));
     const scrub = scrubber(secrets);
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), TOOLS_TIMEOUT_MS);
@@ -247,19 +273,19 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
     }
   });
 
-  // Chooses registry MCP servers for a profile: agent/mcp.json first, then profile.json (mcpServers, mcpTools, piMcp).
-  v1.put<{ Params: { name: string }; Body: { servers: string[] } }>("/admin/profiles/:name/mcp", opts({
-    body: { type: "object", additionalProperties: false, required: ["servers"], properties: { servers: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 32 } } } },
+  // Chooses registry MCP servers (and whether hand-written ones run: local) for a profile: agent/mcp.json first, then profile.json (mcpServers, mcpTools, piMcp, piMcpLocal).
+  v1.put<{ Params: { name: string }; Body: { servers: string[]; local?: boolean } }>("/admin/profiles/:name/mcp", opts({
+    body: { type: "object", additionalProperties: false, required: ["servers"], properties: { servers: { type: "array", maxItems: 20, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 32 } }, local: { type: "boolean" } } },
   }), async (req) => {
     const dir = await dirOf(req.params.name);
     req.audit = { target: req.params.name };
     const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
     if (!isObj(pj)) throw fail(422, "profile.json is not valid; fix it first");
     const next = req.body.servers;
-    if (next.length) gate(pj);
+    if (next.length || req.body.local === true) gate(pj);
     const servers = await loadMcpServers(p);
     for (const n of next) if (!NAME_RE.test(n) || !own(servers, n)) throw fail(400, `unknown MCP server "${n}"`);
-    await applyProfile(dir, req.params.name, servers, next, names(pj.mcpServers), pj);
+    await applyProfile(dir, req.params.name, servers, next, names(pj.mcpServers), pj, req.body.local);
     return { ok: true };
   });
 }

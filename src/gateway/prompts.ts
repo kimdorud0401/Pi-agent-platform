@@ -2,6 +2,7 @@ import { lstat, mkdir, readdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { readJson } from "../shared/json-file.ts";
+import { assertName } from "../shared/names.ts";
 import type { AdminHelpers } from "./admin.ts";
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -45,17 +46,17 @@ export function registerPrompts(v1: FastifyInstance, h: AdminHelpers): void {
     for (const e of await readdir(d, { withFileTypes: true })) {
       if (!e.name.endsWith(".md")) continue;
       const n = e.name.slice(0, -3);
-      if (!NAME_RE.test(n)) continue; // hand-made names the screen cannot address
+      if (!NAME_RE.test(n) || RESERVED.has(n)) continue; // hand-made names the screen cannot address
       if (e.isSymbolicLink()) throw fail(422, `${e.name} is a symlink; fix it on NFS`);
       if (e.isFile()) out.push(n);
     }
     return out.sort();
   };
-  const note = (req: any, profile: string, id?: string) => { req.audit = { target: profile, ...(id ? { id } : {}) }; };
+  const note = (req: any, profile: string, id?: string) => { assertName("profile", profile); req.audit = { target: profile, ...(id ? { id } : {}) }; };
 
   v1.get<{ Params: { name: string } }>("/admin/profiles/:name/prompts", opts(), async (req) => {
-    const dir = await dirOf(req.params.name);
     note(req, req.params.name);
+    const dir = await dirOf(req.params.name);
     const { d, exists } = await folder(dir);
     if (!exists) return [];
     return Promise.all((await names(d)).map(async (name) => {
@@ -65,21 +66,22 @@ export function registerPrompts(v1: FastifyInstance, h: AdminHelpers): void {
   });
 
   v1.get<{ Params: { name: string; prompt: string } }>("/admin/profiles/:name/prompts/:prompt", opts(), async (req) => {
-    const dir = await dirOf(req.params.name);
     note(req, req.params.name, req.params.prompt);
+    const dir = await dirOf(req.params.name);
     const { d } = await folder(dir);
     const { f, exists } = await fileOf(d, req.params.prompt);
     if (!exists) throw fail(404, "template not found");
     return { name: req.params.prompt, content: await readFile(f, "utf8") };
   });
 
-  v1.put<{ Params: { name: string; prompt: string }; Body: { content: string } }>("/admin/profiles/:name/prompts/:prompt", opts({
-    body: { type: "object", additionalProperties: false, required: ["content"], properties: { content: { type: "string", minLength: 1 } } },
+  v1.put<{ Params: { name: string; prompt: string }; Body: { content: string; create?: boolean } }>("/admin/profiles/:name/prompts/:prompt", opts({
+    body: { type: "object", additionalProperties: false, required: ["content"], properties: { content: { type: "string", minLength: 1 }, create: { type: "boolean" } } },
   }), async (req) => {
-    const dir = await dirOf(req.params.name);
     note(req, req.params.name, req.params.prompt);
+    const dir = await dirOf(req.params.name);
     const { d, exists: folderThere } = await folder(dir);
     const { f, exists } = await fileOf(d, req.params.prompt);
+    if (req.body.create && exists) throw fail(409, `template "${req.params.prompt}" already exists`);
     if (Buffer.byteLength(req.body.content) > MAX_BYTES) throw fail(400, "content too large");
     const pj = await readJson<any>(join(dir, "profile.json")).catch(() => null);
     gate(pj);
@@ -90,8 +92,8 @@ export function registerPrompts(v1: FastifyInstance, h: AdminHelpers): void {
   });
 
   v1.delete<{ Params: { name: string; prompt: string } }>("/admin/profiles/:name/prompts/:prompt", opts(), async (req, reply) => {
-    const dir = await dirOf(req.params.name);
     note(req, req.params.name, req.params.prompt);
+    const dir = await dirOf(req.params.name);
     const { d } = await folder(dir);
     const { f, exists } = await fileOf(d, req.params.prompt);
     gate(await readJson<any>(join(dir, "profile.json")).catch(() => null));

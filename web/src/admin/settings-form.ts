@@ -1,5 +1,5 @@
 // Pi settings.json form (D-7): text fields, blank = Pi default (null on the server).
-export type Loaded = { reserveTokens: number | null; keepRecentTokens: number | null; maxRetries: number | null; httpIdleTimeoutMs: number | null; defaultThinkingLevel: string | null; httpProxy: string | null; otherKeys: string[] };
+export type Loaded = { reserveTokens: number | null; keepRecentTokens: number | null; maxRetries: number | null; httpIdleTimeoutMs: number | null; defaultThinkingLevel: string | null; httpProxy: string | null; otherKeys: string[]; httpProxyHasAuth?: boolean; compactionOverrides?: boolean };
 export type SettingsForm = { reserveTokens: string; keepRecentTokens: string; maxRetries: string; httpIdleTimeoutMs: string; idleOff: boolean; defaultThinkingLevel: string; httpProxy: string };
 
 const s = (n: number | string | null) => (n === null ? "" : String(n));

@@ -35,7 +35,8 @@ export function ProfilePrompts({ base, pi15, onDirty }: { base: string; pi15: bo
     const n = cur!.isNew ? name.trim() : cur!.name;
     if (!NAME_RE.test(n)) { setErr("이름은 영문 소문자·숫자·하이픈(64자 이하)만 쓸 수 있습니다"); return; }
     if (!text.trim()) { setErr("내용을 입력하세요"); return; }
-    try { await api(`${base}/prompts/${n}`, { method: "PUT", body: { content: text } }); setMsg("저장했습니다"); setCur({ name: n, isNew: false, orig: text }); await reload(); } catch (e) { setErr(errText(e)); }
+    if (cur!.isNew && list.some((t) => t.name === n)) { setErr(`"/${n}" 템플릿이 이미 있습니다. 목록에서 골라 고치거나 다른 이름을 쓰세요`); return; }
+    try { await api(`${base}/prompts/${n}`, { method: "PUT", body: { content: text, ...(cur!.isNew ? { create: true } : {}) } }); setMsg("저장했습니다"); setCur({ name: n, isNew: false, orig: text }); await reload(); } catch (e) { setErr(errText(e)); }
   };
   const del = async () => {
     setErr(""); setMsg("");

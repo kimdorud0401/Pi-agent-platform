@@ -410,7 +410,10 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     let write: { file: string; text: string; remove?: string } | null = null;
     if (systemPrompt !== undefined || promptMode !== undefined) {
       const cur = await promptFiles(dir), mode = promptModeOf(cur);
-      if (promptMode === undefined) write = { file: mode === "append" ? cur.appendFile : cur.sysFile, text: systemPrompt! };
+      if (promptMode === undefined) {
+        if (mode === "append") gate(profileJson ?? await readJson<any>(join(dir, "profile.json")).catch(() => null)); // APPEND_SYSTEM.md is a 1.5 feature
+        write = { file: mode === "append" ? cur.appendFile : cur.sysFile, text: systemPrompt! };
+      }
       else {
         if (mode === "both") throw fail(409, "SYSTEM.md and APPEND_SYSTEM.md both exist; remove one on NFS");
         if (promptMode === "append") gate(profileJson ?? await readJson<any>(join(dir, "profile.json")).catch(() => null));
@@ -422,7 +425,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     if (write) {
       await mkdir(join(dir, "agent"), { recursive: true });
       await writeText(write.file, write.text);
-      if (write.remove) await unlink(write.remove); // a failure here leaves both files: visible and safe
+      if (write.remove) await unlink(write.remove).catch((e) => { if (!missing(e)) throw e; }); // a failure here leaves both files: visible and safe
     }
     return { ok: true };
   });

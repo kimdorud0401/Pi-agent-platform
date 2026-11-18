@@ -160,15 +160,16 @@ profiles/lot-status/
 | 응답 대기 시간(ms) | `httpIdleTimeoutMs` | 0(끄기) 또는 10000~3600000 | 300000 |
 | 생각 수준 | `defaultThinkingLevel` | off, minimal, low, medium, high, xhigh, max | medium |
 | 프록시 | `httpProxy` | http(s) 주소 | 없음 |
-- API: `GET|PUT /v1/admin/profiles/<이름>/settings`(PUT 본문은 위 필드 이름 `reserveTokens`·`keepRecentTokens`·`maxRetries`·`httpIdleTimeoutMs`·`defaultThinkingLevel`·`httpProxy`, 값 `null` = 지움, 보낸 필드만 바뀜). Pi 1.5 미만은 422. 응답 대기 시간은 프로파일의 `timeoutSec`(기본 600초)보다 길게 잡아도 효과가 없다.
+- API: `GET|PUT /v1/admin/profiles/<이름>/settings`(PUT 본문은 위 필드 이름 `reserveTokens`·`keepRecentTokens`·`maxRetries`·`httpIdleTimeoutMs`·`defaultThinkingLevel`·`httpProxy`, 값 `null` = 지움, 보낸 필드만 바뀜). Pi 1.5 미만은 422. 응답 대기 시간은 메시지 요청의 `timeoutSec`(기본 600초)보다 길게 잡아도 효과가 없다.
 - 생각 수준은 모델이 `reasoning: true`일 때만 요청에 실린다(실제 Pi 1.5.2 확인: `high` → `reasoning_effort: "high"`, `off`와 `reasoning: false` 모델 → 없음, 미설정 → `medium`). `--thinking` 인자는 필요 없다. 모델을 바꿔도 수준은 프로파일 하나뿐이다.
-- 설정은 새로 뜨는 프로세스부터 적용된다("실행 중인 세션에는 다음 시작 때 반영").
+- 프록시 주소에 사용자·비밀번호(`http://user:pass@…`)가 있어도 GET은 `http://***@host:port`로 가려 주고 `httpProxyHasAuth: true`를 더한다. 화면에서 그 칸을 고치지 않으면 저장된 값이 그대로 남고, `***@`가 든 값을 PUT하면 400이다. 바꾸려면 주소 전체를 다시 넣는다. `compaction.modelOverrides`가 NFS에서 들어 있으면 화면 값보다 우선하며 `compactionOverrides: true`로 알려 준다.
+- 설정은 새로 뜨는 프로세스부터 적용된다("실행 중인 세션에는 다음 시작 때 반영"). 런타임을 1.5 미만으로 내려도 `APPEND_SYSTEM.md`·`prompts/`·`settings.json`이 있으면 거부하지 않고 Pi가 무시할 뿐이다(손으로 만든 `APPEND_SYSTEM.md`를 `promptMode` 없이 저장하는 것은 422).
 
 **시스템 프롬프트 방식**: 어느 파일이 있는지가 곧 상태다. `agent/SYSTEM.md` = **대체**(Pi 기본 프롬프트의 도구 안내·규칙·문서 안내를 바꿈), `agent/APPEND_SYSTEM.md` = **덧붙이기**(기본 프롬프트 뒤에 붙임, Pi 1.5 이상). 둘 다 있으면 화면은 읽기 전용으로 보여 주고 `promptMode`를 보낸 저장은 409(NFS에서 하나를 지운다). 방식을 바꿔 저장하면 새 파일을 먼저 쓰고 다른 파일을 지운다. API: `PUT /v1/admin/profiles/<이름> {"systemPrompt"?,"promptMode"?:"replace"|"append"}`(`promptMode` 없이 `systemPrompt`만 보내면 현재 방식의 파일에 쓴다). GET은 `promptMode`(`replace`/`append`/`both`)와 `both`일 때 `appendPrompt`를 더 준다.
 - 실제 Pi 1.5.2 확인(실험 P5-E5): 대체(`SYSTEM.md`)는 기본 프롬프트의 도구 목록·규칙·문서 안내를 없애지만 **스킬 목록, AGENTS.md(프로젝트 지시문), 작업 폴더는 그대로** 프롬프트에 남는다. **빈 `SYSTEM.md`는 파일이 없는 것과 같아** Pi 기본 프롬프트를 그대로 쓴다(웹이 새 프로파일에 빈 파일을 만들어도 문제 없음). 덧붙이기는 기본 프롬프트 뒤에 붙는다. 대체 방식에서 MCP 안내가 남는지는 MCP 단계에서 다시 확인한다.
 
 **프롬프트 템플릿 (`agent/prompts/<이름>.md`, Pi 1.5 이상)**: 채팅에서 `/이름 인자`로 부른다. 인자 문법(`$1`, `${1:-x}`, `$@`)은 Pi 것이라 그대로 저장한다. 실제 Pi 1.5.2 확인: RPC `prompt`로 `/hi Bob`을 보내면 `disposition: "started"`로 평범한 턴이 시작되고 모델은 "Say hi to Bob."을 받는다(`--no-extensions`일 때도 동작). 없는 `/nope`는 글자 그대로 모델에 간다.
-- 이름 `^[a-z0-9][a-z0-9-]{0,63}$`, Pi 명령 이름(`/model`, `/new` 등)과 `skill`·`mcp`는 400. 내용 1~100,000바이트, 프로파일당 100개(101번째 409). `prompts` 폴더나 파일이 심볼릭 링크면 422.
+- PUT 본문에 `"create": true`를 보내면 같은 이름이 이미 있을 때 409(새 템플릿 화면이 쓴다. 덮어쓰기는 `create` 없이). 이름 `^[a-z0-9][a-z0-9-]{0,63}$`, Pi 명령 이름(`/model`, `/new` 등)과 `skill`·`mcp`는 400. 내용 1~100,000바이트, 프로파일당 100개(101번째 409). `prompts` 폴더나 파일이 심볼릭 링크면 422.
 - API(쓰기는 관리자·Pi 1.5 이상): `GET /v1/admin/profiles/<이름>/prompts`(`[{name,description,bytes}]`, description은 머리말 `description` 또는 첫 줄), `GET|PUT|DELETE …/prompts/<템플릿>`(PUT 본문 `{"content"}`). 감사 로그의 대상은 프로파일 이름, `id`가 템플릿 이름.
 
 `agent/SYSTEM.md`: 시스템 프롬프트(자유 문장). `agent/skills/`: Pi 스킬 폴더(선택). 프로파일 수정은 새로 뜨는 프로세스부터 적용된다.

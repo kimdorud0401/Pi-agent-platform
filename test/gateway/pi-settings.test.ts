@@ -17,7 +17,7 @@ test("설정 저장: 보낸 키만 바뀌고 settings.json의 다른 키(extensi
   assert.equal((await put(e, { keepRecentTokens: 8000, maxRetries: 5, httpIdleTimeoutMs: 0, defaultThinkingLevel: "high", httpProxy: "http://proxy.local:3128" })).status, 200);
   assert.deepEqual(read(e), { extensions: ["x"], compaction: { enabled: true, reserveTokens: 1, keepRecentTokens: 8000 }, theme: "dark", retry: { maxRetries: 5 }, httpIdleTimeoutMs: 0, defaultThinkingLevel: "high", httpProxy: "http://proxy.local:3128" });
   const g = await e.call("GET", URL_, e.k.admin);
-  assert.deepEqual(g.json, { reserveTokens: 1, keepRecentTokens: 8000, maxRetries: 5, httpIdleTimeoutMs: 0, defaultThinkingLevel: "high", httpProxy: "http://proxy.local:3128", otherKeys: ["extensions", "theme"] });
+  assert.deepEqual(g.json, { reserveTokens: 1, keepRecentTokens: 8000, maxRetries: 5, httpIdleTimeoutMs: 0, defaultThinkingLevel: "high", httpProxy: "http://proxy.local:3128", httpProxyHasAuth: false, compactionOverrides: false, otherKeys: ["extensions", "theme"] });
 });
 
 test("null이면 키 삭제, 비워진 compaction 객체는 제거", async () => {
@@ -49,9 +49,33 @@ test("검증: 음수·범위 밖·잘못된 수준·scheme 없는 프록시는 4
 test("GET: 없는 파일이면 모두 null, otherKeys에 extensions", async () => {
   const e = await setup();
   const g = await e.call("GET", URL_, e.k.admin);
-  assert.deepEqual(g.json, { reserveTokens: null, keepRecentTokens: null, maxRetries: null, httpIdleTimeoutMs: null, defaultThinkingLevel: null, httpProxy: null, otherKeys: [] });
+  assert.deepEqual(g.json, { reserveTokens: null, keepRecentTokens: null, maxRetries: null, httpIdleTimeoutMs: null, defaultThinkingLevel: null, httpProxy: null, httpProxyHasAuth: false, compactionOverrides: false, otherKeys: [] });
   mkdirSync(path.dirname(file(e)), { recursive: true });
   writeFileSync(file(e), JSON.stringify({ extensions: ["x"], httpIdleTimeoutMs: "disabled" }));
   const g2 = await e.call("GET", URL_, e.k.admin);
   assert.deepEqual(g2.json.otherKeys, ["extensions"]); assert.equal(g2.json.httpIdleTimeoutMs, 0);
+});
+
+test("I2: 프록시의 사용자·비밀번호는 GET에서 가려지고, 고치지 않으면 그대로 남고, 가린 값을 보내면 400", async () => {
+  const e = await setup();
+  assert.equal((await put(e, { httpProxy: "http://bob:s3cret@proxy.local:3128" })).status, 200);
+  assert.equal(read(e).httpProxy, "http://bob:s3cret@proxy.local:3128");
+  const g = await e.call("GET", URL_, e.k.admin);
+  assert.equal(g.json.httpProxy, "http://***@proxy.local:3128"); assert.equal(g.json.httpProxyHasAuth, true);
+  assert.ok(!g.text.includes("s3cret") && !g.text.includes("bob"));
+  assert.equal((await put(e, { maxRetries: 2 })).status, 200); // other field: proxy untouched
+  assert.equal(read(e).httpProxy, "http://bob:s3cret@proxy.local:3128");
+  assert.equal((await put(e, { httpProxy: "http://***@proxy.local:3128" })).status, 400);
+  assert.equal(read(e).httpProxy, "http://bob:s3cret@proxy.local:3128");
+  assert.equal((await put(e, { httpProxy: "http://plain.local:3128" })).status, 200);
+  assert.equal((await e.call("GET", URL_, e.k.admin)).json.httpProxyHasAuth, false);
+});
+
+test("M4: compaction.modelOverrides가 있으면 GET이 알려 줌; 없는 프로파일 404도 감사에 대상이 남음", async () => {
+  const e = await setup();
+  mkdirSync(path.dirname(file(e)), { recursive: true });
+  writeFileSync(file(e), JSON.stringify({ compaction: { modelOverrides: { "a/b": {} } } }));
+  assert.equal((await e.call("GET", URL_, e.k.admin)).json.compactionOverrides, true);
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/nope/settings", e.k.admin, { maxRetries: 1 })).status, 404);
+  assert.equal((await e.auditLines()).at(-1)!.target, "nope");
 });

@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
+import { assertName } from "../shared/names.ts";
 import type { AdminHelpers } from "./admin.ts";
 
 type AgentFile = AdminHelpers["agentFile"];
@@ -16,6 +17,7 @@ async function readSettings(dir: string, agentFile: AgentFile): Promise<{ file: 
   return { file, data };
 }
 
+// shortcut: unlocked read-modify-write (like keys.json); two concurrent saves of one profile can drop one, admin-only and rare.
 // The one writer of <dir>/agent/settings.json: null deletes a key, nested objects merge one level (an emptied one is removed), every other key is kept.
 export async function mergeSettings(dir: string, patch: Record<string, unknown>, agentFile: AgentFile): Promise<void> {
   const { file, data } = await readSettings(dir, agentFile);
@@ -33,6 +35,11 @@ export async function mergeSettings(dir: string, patch: Record<string, unknown>,
 }
 
 const num = (min: number, max: number) => ({ type: ["integer", "null"], minimum: min, maximum: max });
+// A proxy password never leaves the server: userinfo is shown as ***.
+export const MASK = "***@";
+function maskProxy(v: string): string {
+  try { const u = new URL(v); return !u.username && !u.password ? v : `${u.protocol}//${MASK}${u.host}`; } catch { return v; } // path and query of a proxy address are not meaningful
+}
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 export function registerPiSettings(v1: FastifyInstance, h: AdminHelpers): void {
@@ -44,8 +51,8 @@ export function registerPiSettings(v1: FastifyInstance, h: AdminHelpers): void {
   };
 
   v1.get<{ Params: { name: string } }>("/admin/profiles/:name/settings", opts(), async (req) => {
+    assertName("profile", req.params.name); req.audit = { target: req.params.name };
     const dir = await dirOf(req.params.name);
-    req.audit = { target: req.params.name };
     const { data: d } = await readSettings(dir, agentFile);
     const n = (v: unknown) => (typeof v === "number" ? v : null);
     const other = new Set(["compaction", "retry", "httpIdleTimeoutMs", "defaultThinkingLevel", "httpProxy"]);
@@ -53,7 +60,9 @@ export function registerPiSettings(v1: FastifyInstance, h: AdminHelpers): void {
       reserveTokens: n(d.compaction?.reserveTokens), keepRecentTokens: n(d.compaction?.keepRecentTokens), maxRetries: n(d.retry?.maxRetries),
       httpIdleTimeoutMs: d.httpIdleTimeoutMs === "disabled" ? 0 : n(d.httpIdleTimeoutMs),
       defaultThinkingLevel: typeof d.defaultThinkingLevel === "string" ? d.defaultThinkingLevel : null,
-      httpProxy: typeof d.httpProxy === "string" ? d.httpProxy : null,
+      httpProxy: typeof d.httpProxy === "string" ? maskProxy(d.httpProxy) : null,
+      httpProxyHasAuth: typeof d.httpProxy === "string" && maskProxy(d.httpProxy) !== d.httpProxy,
+      compactionOverrides: isObj(d.compaction) && "modelOverrides" in d.compaction,
       otherKeys: Object.keys(d).filter((k) => !other.has(k)),
     };
   });
@@ -70,10 +79,11 @@ export function registerPiSettings(v1: FastifyInstance, h: AdminHelpers): void {
       },
     },
   }), async (req) => {
+    assertName("profile", req.params.name); req.audit = { target: req.params.name };
     const dir = await dirOf(req.params.name);
-    req.audit = { target: req.params.name };
     const b = req.body;
     if (typeof b.httpIdleTimeoutMs === "number" && b.httpIdleTimeoutMs !== 0 && b.httpIdleTimeoutMs < 10_000) throw fail(400, "httpIdleTimeoutMs must be 0 (disabled) or at least 10000");
+    if (typeof b.httpProxy === "string" && b.httpProxy.includes(MASK)) throw fail(400, "httpProxy shows the masked form; type the whole address to change it");
     if (typeof b.httpProxy === "string") {
       let ok = /^https?:\/\//.test(b.httpProxy) && !/[\x00-\x1f\x7f]/.test(b.httpProxy);
       if (ok) try { new URL(b.httpProxy); } catch { ok = false; }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { addProfile, mkEnv } from "./env.ts";
@@ -51,4 +51,18 @@ test("프로파일 GET: models 항목에 reasoning", async () => {
   writeFileSync(f(e, "models.json"), JSON.stringify({ providers: { internal: { baseUrl: "http://h/v1", api: "openai-completions", apiKey: "K", models: [{ id: "fake" }, { id: "think", reasoning: true }] } } }));
   const g = (await e.call("GET", U, e.k.admin)).json;
   assert.deepEqual(g.models.map((m: any) => [m.ref, m.reasoning]), [["internal/fake", false], ["internal/think", true]]);
+});
+
+test("M9: 지울 쪽 파일이 심볼릭 링크면 422이고 새 파일은 안 만들어짐; 손으로 만든 APPEND는 1.5 미만에서 promptMode 없이 쓰기 422", async (t) => {
+  const e = await setup();
+  const out = path.join(e.root, "o.txt"); writeFileSync(out, "outside");
+  try { symlinkSync(out, f(e, "SYSTEM.md")); } catch { t.diagnostic("symlink not permitted"); }
+  if (existsSync(f(e, "SYSTEM.md"))) {
+    assert.equal((await e.call("PUT", U, e.k.admin, { promptMode: "append", systemPrompt: "x" })).status, 422);
+    assert.equal(existsSync(f(e, "APPEND_SYSTEM.md")), false); assert.equal(readFileSync(out, "utf8"), "outside");
+  }
+  const old = await setup({ runtimeVersion: "1.4.0" });
+  writeFileSync(f(old, "APPEND_SYSTEM.md"), "A");
+  assert.equal((await old.call("PUT", U, old.k.admin, { systemPrompt: "B" })).status, 422);
+  assert.equal(readFileSync(f(old, "APPEND_SYSTEM.md"), "utf8"), "A");
 });

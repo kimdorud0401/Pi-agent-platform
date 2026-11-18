@@ -67,3 +67,19 @@ test("prompts 안의 파일 심볼릭 링크는 422", async (t) => {
   assert.equal((await e.call("GET", U, e.k.admin)).status, 422);
   assert.equal(readFileSync(other, "utf8"), "secret");
 });
+
+test("I1: create:true는 같은 이름이 있으면 409이고 기존 내용은 그대로, 없으면 생성", async () => {
+  const e = await setup();
+  assert.equal((await e.call("PUT", `${U}/review`, e.k.admin, { content: "old", create: true })).status, 200);
+  assert.equal((await e.call("PUT", `${U}/review`, e.k.admin, { content: "new", create: true })).status, 409);
+  assert.equal(readFileSync(path.join(dir(e), "review.md"), "utf8"), "old");
+  assert.equal((await e.call("PUT", `${U}/review`, e.k.admin, { content: "new" })).status, 200); // plain PUT replaces
+  assert.equal(readFileSync(path.join(dir(e), "review.md"), "utf8"), "new");
+});
+
+test("M3: 예약 이름의 손으로 만든 파일은 목록에 나오지 않음", async () => {
+  const e = await setup();
+  mkdirSync(dir(e), { recursive: true });
+  writeFileSync(path.join(dir(e), "model.md"), "x"); writeFileSync(path.join(dir(e), "ok.md"), "y");
+  assert.deepEqual((await e.call("GET", U, e.k.admin)).json.map((x: any) => x.name), ["ok"]);
+});

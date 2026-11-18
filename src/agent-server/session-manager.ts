@@ -105,7 +105,8 @@ export class SessionManager {
     return this.active;
   }
 
-  private serverFile = () => path.join(this.p.serversDir, `${this.cfg.serverId}.json`);
+  // ":" in host:port names an alternate data stream on NTFS, so the file name uses "_"; the gateway reads addr from the content.
+  private serverFile = () => path.join(this.p.serversDir, `${this.cfg.serverId.replaceAll(":", "_")}.json`);
   private metaFile = (profile: string, id: string) => path.join(this.p.sessionDir(profile, id), "meta.json");
 
   private async writeServer() {

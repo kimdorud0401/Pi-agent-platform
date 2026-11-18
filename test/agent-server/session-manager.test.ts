@@ -380,6 +380,16 @@ test("복사가 진행 중인 turn과 겹쳐도 복사본 파일이 온전함", 
   for (const l of lines) JSON.parse(l);
 });
 
+test("host:port 서버 id는 servers 파일 이름에서 :를 _로 바꿈 (NTFS)", async () => {
+  const { mk, p } = setup();
+  const m = mk("h:8081");
+  await m.start();
+  assert.deepEqual(readdirSync(p.serversDir), ["h_8081.json"]);
+  assert.equal(JSON.parse(readFileSync(path.join(p.serversDir, "h_8081.json"), "utf8")).addr, "h:8081:1");
+  await m.stop();
+  assert.deepEqual(readdirSync(p.serversDir), []);
+});
+
 test("stop 중 servers 파일 갱신이 겹쳐도 파일이 남지 않음", async () => {
   const { mk, p } = setup();
   for (let i = 0; i < 15; i++) {

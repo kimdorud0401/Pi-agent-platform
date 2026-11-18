@@ -69,7 +69,7 @@ export function Keys() {
           <thead><tr><th>ID</th><th>대상</th><th>프로파일</th><th>관리자</th><th>기준 세션</th><th>만료</th><th><span className="sr-only">작업</span></th></tr></thead>
           <tbody>{list.map((k) => (
             <tr key={k.id}>
-              <td className="mono">{k.id}</td><td>{k.subject}</td><td>{k.profiles.join(", ")}</td><td>{k.admin ? <span className="badge accent">예</span> : ""}</td><td>{k.canWriteBaseSession ? <span className="badge">예</span> : ""}</td><td className="nowrap">{k.expiresAt ?? "-"}</td>
+              <td className="mono">{k.id}</td><td className="nowrap">{k.subject}</td><td>{k.profiles.join(", ")}</td><td>{k.admin ? <span className="badge accent">예</span> : ""}</td><td>{k.canWriteBaseSession ? <span className="badge">예</span> : ""}</td><td className="nowrap">{k.expiresAt ?? "-"}</td>
               <td className="nowrap">{confirm === k.id
                 ? <span className="confirm">폐기할까요? <button className="danger sm" onClick={() => revoke(k.id)}>예</button><button className="sm" onClick={() => setConfirm("")}>아니오</button></span>
                 : <button className="danger sm" onClick={() => setConfirm(k.id)}>폐기</button>}</td>

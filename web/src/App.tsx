@@ -32,6 +32,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
       <header className="top">
         {chat && <button className="ghost icon navtoggle" aria-label="세션 목록" aria-expanded={open} aria-controls="side" onClick={() => setNavOpen(!open)}><Icon name="menu" /></button>}
         <span className="brand"><Icon name="logo" />Agent Chat</span>
+        {me.admin && <span className="break" aria-hidden="true" />}
         {me.admin && (
           <nav className="tabs" aria-label="관리 메뉴">
             {(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((v) => <button key={v} aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}>{VIEWS[v]}</button>)}

@@ -196,7 +196,7 @@ curl -s $GW/v1/sessions/lot-status/<ID>/messages -H "Authorization: Bearer $KEY"
 
 ## 7. 에이전트 서버 추가
 
-새 호스트에 같은 코드와 같은 NFS(`auth/` 제외)를 마운트하고 4장의 명령으로 기동한다. `ADVERTISE_ADDR`만 서버마다 다르게 한다. 기동하면 `servers/<ADVERTISE_ADDR>.json`이 생기고 주기적으로 갱신되며, 관문이 자동으로 대상에 넣는다. 관문 설정 변경은 없다. 확인:
+새 호스트에 같은 코드와 같은 NFS(`auth/` 제외)를 마운트하고 4장의 명령으로 기동한다. `ADVERTISE_ADDR`만 서버마다 다르게 한다. 기동하면 `servers/<ADVERTISE_ADDR>.json`(파일 이름에서는 `:`가 `_`로 바뀐다. 예: `agent1_8081.json`)이 생기고 주기적으로 갱신되며, 관문이 자동으로 대상에 넣는다. 관문 설정 변경은 없다. 확인:
 ```sh
 curl -H "x-internal-token: <비밀값>" http://<서버>/internal/health      # -> {"active":0,"max":50}
 ```

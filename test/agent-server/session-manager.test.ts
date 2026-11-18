@@ -756,5 +756,12 @@ test("실제 Pi: set_model 뒤 프로세스를 멈췄다 다시 띄워도 고른
     await m2.send("p1", s.id, "after restart");
     assert.equal(fm.lastBody().model, "fake2");
     await m2.stop();
+    // idle switch: only meta changes (the session file still ends on fake2), so the next start must follow --model
+    const m3 = mk("s3", { cliPathFor: () => process.env.PI_CLI! });
+    await m3.start();
+    await m3.setModel("p1", s.id, "internal/fake");
+    await m3.send("p1", s.id, "idle switch");
+    assert.equal(fm.lastBody().model, "fake");
+    await m3.stop();
   } finally { await fm.close(); }
 });

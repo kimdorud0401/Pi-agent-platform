@@ -314,3 +314,34 @@ test("lot·메신저 상태: 폴더가 없으면 0, 있으면 개수만", async 
   const br = (await e.call(e.admin, "GET", "/v1/admin/bridge")).json;
   assert.equal(br.conversations, 1); assert.equal(br.seen, 2); assert.equal(typeof br.lastActivityAt, "string");
 });
+
+test("모델 시험: 키가 300자 경계에 걸리거나 인코딩돼도 가린다", async () => {
+  const e = await mk();
+  const key = "K!ey+/\"SECRET-0123456789";
+  const srv = http.createServer((q, s) => q.resume().on("end", () => {
+    const body = [`{"error":"x ${"p".repeat(290)}${JSON.stringify(key).slice(1, -1)}"}`, encodeURIComponent(key)];
+    s.writeHead(401).end(q.url?.includes("a") ? body.join(" ") : "");
+  }));
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  closers.push(() => new Promise((r) => srv.close(r)));
+  const base = `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}/v1`;
+  const r = await e.call(e.admin, "POST", "/v1/admin/profiles/p1/model-test", { baseUrl: base, id: "m", apiKey: key });
+  assert.equal(r.json.ok, false);
+  for (const frag of ["SECRET", "0123456789", "K!ey"]) assert.ok(!r.text.includes(frag), frag);
+  assert.ok(r.json.error.length <= 300);
+});
+
+test("lot 상태: 심볼릭 링크·폴더·거대 index는 한 lot의 null/하한으로만 나타난다", async () => {
+  const e = await mk();
+  for (const l of ["A", "B", "C"]) mkdirSync(e.p.lotOut(l), { recursive: true });
+  mkdirSync(path.join(e.p.lotOut("A"), "index.jsonl")); // not a regular file
+  writeFileSync(path.join(e.p.lotOut("C"), "index.jsonl"), "x\n".repeat(26 * 1024 * 1024)); // > 50 MB cap
+  let linked = true;
+  try { writeFileSync(path.join(e.p.lotOut("B"), "real"), "{}\n"); symlinkSync(path.join(e.p.lotOut("B"), "real"), path.join(e.p.lotOut("B"), "index.jsonl")); } catch { linked = false; }
+  const r = await e.call(e.admin, "GET", "/v1/admin/lots");
+  assert.equal(r.status, 200);
+  const by = Object.fromEntries(r.json.map((l: any) => [l.lot, l]));
+  assert.equal(by.A.entries, null); assert.equal(by.A.unprocessed, null);
+  if (linked) assert.equal(by.B.entries, null);
+  assert.equal(by.C.truncated, true); assert.ok(by.C.entries > 1000000);
+});

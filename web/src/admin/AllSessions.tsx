@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { fmt } from "./time.ts";
 
@@ -16,17 +16,19 @@ export function AllSessions() {
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const cur = useRef(profile); // a response for a profile that is no longer selected is dropped
+  cur.current = profile;
   useEffect(() => { api<{ name: string }[]>("/v1/admin/profiles").then((l) => { const n = l.map((p) => p.name); setProfiles(n); setProfile((c) => c || n[0] || ""); }, (e) => { setErr(errText(e)); setProfiles([]); }); }, []);
   // Resolves after the list loaded; returns the load error so callers can set it last.
   const reload = useCallback(() => profile
-    ? api<S[]>(`/v1/sessions?profile=${encodeURIComponent(profile)}`).then((l) => { setList(l.filter((s) => s.profile === profile).sort((a, b) => +new Date(a.lastUsedAt) - +new Date(b.lastUsedAt))); return ""; }, (e) => { setList([]); return errText(e); })
+    ? api<S[]>(`/v1/sessions?profile=${encodeURIComponent(profile)}`).then((l) => { if (cur.current !== profile) return ""; setList(l.filter((s) => s.profile === profile).sort((a, b) => +new Date(a.lastUsedAt) - +new Date(b.lastUsedAt))); return ""; }, (e) => { if (cur.current !== profile) return ""; setList([]); return errText(e); })
     : Promise.resolve(""), [profile]);
-  useEffect(() => { setList(null); setSel(new Set()); setAsk(false); reload().then((m) => { if (m) setErr(m); }); }, [reload]);
+  useEffect(() => { setList(null); setSel(new Set()); setAsk(false); setErr(""); reload().then((m) => { if (m) setErr(m); }); }, [reload]);
   const needle = q.trim().toLowerCase(), d = Number(days);
   const shown = (list ?? []).filter((s) =>
     (!needle || [s.owner, s.name, s.lot, s.id].some((x) => x?.toLowerCase().includes(needle))) &&
     (!days || !(d >= 0) || Date.now() - +new Date(s.lastUsedAt) > d * 86400000));
-  const picked = (list ?? []).filter((s) => sel.has(s.id));
+  const picked = shown.filter((s) => sel.has(s.id)); // only visible rows are deleted
   const bases = picked.filter((s) => s.kind === "base").length;
   const toggle = (s: S, on: boolean) => setSel((p) => { const n = new Set(p); if (on) n.add(s.id); else n.delete(s.id); return n; });
   const allShown = shown.length > 0 && shown.every((s) => sel.has(s.id));
@@ -46,7 +48,7 @@ export function AllSessions() {
       {profiles && !profiles.length ? <p className="muted">프로파일이 없습니다</p> : (
         <>
           <div className="form-row">
-            <select aria-label="프로파일" value={profile} onChange={(e) => setProfile(e.target.value)}>{(profiles ?? []).map((n) => <option key={n}>{n}</option>)}</select>
+            <select aria-label="프로파일" disabled={busy} value={profile} onChange={(e) => setProfile(e.target.value)}>{(profiles ?? []).map((n) => <option key={n}>{n}</option>)}</select>
             <input type="search" aria-label="검색" placeholder="검색 (소유자·이름·lot·ID)" value={q} onChange={(e) => setQ(e.target.value)} />
             <label><input type="number" min={0} aria-label="안 쓴 일수" value={days} onChange={(e) => setDays(e.target.value)} /> 일 넘게 안 쓴 것만</label>
             <button disabled={!shown.length} onClick={selectAll}>{allShown ? "선택 해제" : "전체 선택"}</button>

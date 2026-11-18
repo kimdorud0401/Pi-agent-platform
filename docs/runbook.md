@@ -463,7 +463,7 @@ lot 폴더에는 산출물 네 파일이 생긴다.
 - `<NFS>/agent/systems.json`: 읽기.
 - `auth/`, `profiles/`, `sessions/`: 마운트하지 않거나 접근할 수 없게 둔다.
 
-상태 확인: `GET /v1/admin/lots`(관리자)는 lot마다 `{lot,summaryUpdatedAt,entries,unprocessed,backlogBytes}`만 돌려준다(요약·로그 내용 없음). `backlogBytes`는 관문이 `LOG_ROOT`를 읽을 수 없으면 `null`.
+상태 확인: `GET /v1/admin/lots`(관리자)는 lot마다 `{lot,summaryUpdatedAt,entries,unprocessed,backlogBytes}`만 돌려준다(요약·로그 내용 없음). `backlogBytes`는 관문이 `LOG_ROOT`를 읽을 수 없으면 `null`. 관문 계정(`gw`)이 lot 폴더나 `index.jsonl`을 읽을 수 없으면(권한 오류, 심볼릭 링크·폴더 등 일반 파일이 아님) 그 lot의 `entries`·`unprocessed`가 `null`(화면 "알 수 없음")이고 나머지 lot은 정상 표시된다. `index.jsonl`은 앞 50 MB까지만 세며, 넘으면 `truncated: true`(항목 수는 하한, 화면 "≥"). `lots/` 폴더 자체를 읽을 수 없으면 503이다. 관문 계정에 읽기 권한을 주려면 `setfacl -R -m u:gw:rX` 와 `setfacl -R -d -m u:gw:rX`를 `<NFS>/agent/lots`에 실행한다(폴더가 아예 없으면 "lot 없음"과 같이 빈 목록).
 
 에이전트 서버 계정(`agent`)은 lot 산출물(`state.json`, `index.jsonl`, `summary.md`, `lease.json.<n>`)을 **읽기만** 한다. 세션이 이 파일을 고치면 구조화 서비스가 그 값을 믿고 진행하기 때문이다. lot 폴더의 내용은 외부 로그에서 오므로, 그 안의 문장에 조종된 세션이 쓰기를 시도할 수 있다. 다만 에이전트 서버는 lot 세션을 시작할 때 `lots/<lot>/`가 없으면 만든다(`mkdir -p`). 그래서 `agent`는 `lots/` 폴더 자체에만 쓰기 권한을 가지고, 그 아래에서는 읽기만 한다.
 
@@ -728,7 +728,7 @@ node -e 'const c=require("crypto");const ts=String(Math.floor(Date.now()/1000));
 
 `id`는 메신저 전체에서 고유해야 한다. 중복 판별 키가 메시지 id 하나뿐이기 때문이다. 메신저의 id가 대화방 안에서만 고유하면, 연결부가 대화방 id를 앞에 붙여 만든다(예: `<conversation>:<id>`). 그러지 않으면 다른 대화방의 글이 아무 말 없이 버려진다.
 
-상태 확인: `GET /v1/admin/bridge`(관리자)는 `{conversations,seen,lastActivityAt}`(파일 개수와 `conversations/`의 최신 수정 시각)만 돌려준다. 내용은 돌려주지 않는다.
+상태 확인: `GET /v1/admin/bridge`(관리자)는 `{conversations,seen,lastActivityAt}`(파일 개수와 `conversations/`의 최신 수정 시각)만 돌려준다. 내용은 돌려주지 않는다. `bridge/` 폴더를 `gw`가 읽을 수 없으면 503이므로 같은 방식으로 읽기 권한을 준다.
 
 ### 로컬 확인
 

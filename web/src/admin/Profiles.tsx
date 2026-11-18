@@ -34,11 +34,11 @@ function RuntimeWarning({ version }: { version: string }) {
 let unsaved = false;
 export const leaveOk = () => !unsaved || window.confirm("저장하지 않은 변경이 있습니다. 버리고 이동할까요?");
 
-const RO = ["read", "grep", "find", "ls"], RW = ["bash", "write", "edit"];
-type ToolsForm = { tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string };
+const RO = ["read", "grep", "find", "ls"], RW = ["bash", "powershell", "write", "edit"];
+type ToolsForm = { iso: string; tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string };
 const toolsOf = (pj: unknown): ToolsForm => {
   const o = (pj && typeof pj === "object" ? pj : {}) as Record<string, unknown>;
-  return { tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "" };
+  return { iso: typeof o.isolation === "string" ? o.isolation : "account", tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "" };
 };
 
 const Unsaved = () => <span className="badge err" role="status">저장 안 됨</span>;
@@ -51,7 +51,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [hasKey, setHasKey] = useState(false);
   const [runtime, setRuntime] = useState<{ ok: boolean; version: string }>({ ok: true, version: "" });
   const [tf, setTf] = useState<ToolsForm>(toolsOf(null));
-  const [orig, setOrig] = useState({ json: "", sys: "", model: JSON.stringify(emptyModel), tools: "" });
+  const [orig, setOrig] = useState({ json: "", sys: "", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)) });
   const [test, setTest] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false });
   const [delAsk, setDelAsk] = useState(false);
   const [msg, setMsg] = useState("");
@@ -87,10 +87,16 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
     try { await api(url, { method: "PUT", body }); setMsg("저장했습니다"); after?.(); onSaved(); } catch (e) { setErr(errText(e)); }
   };
   const base = `/v1/admin/profiles/${encodeURIComponent(name)}`;
-  const saveJson = () => {
+  const latestJson = () => api<Detail>(base).then((d) => (d.profileJson && typeof d.profileJson === "object" ? (d.profileJson as Record<string, unknown>) : null));
+  const saveJson = async () => {
     let v: unknown;
     try { v = JSON.parse(json ?? ""); } catch (e) { setMsg(""); setErr(`JSON 오류: ${(e as Error).message}`); return; }
     if (typeof v !== "object" || v === null || Array.isArray(v)) { setMsg(""); setErr("JSON 오류: 객체여야 합니다"); return; }
+    // The editor replaces the whole file; warn if another section changed it since this editor last loaded it.
+    try {
+      const cur = await latestJson(), was = (() => { try { return JSON.parse(orig.json); } catch { return null; } })();
+      if (JSON.stringify(cur) !== JSON.stringify(was) && !window.confirm("이 편집기를 연 뒤 다른 곳에서 profile.json이 바뀌었습니다. 편집한 내용으로 덮어쓸까요?")) return;
+    } catch (e) { setErr(errText(e)); return; }
     return save(base, { profileJson: v }, () => { setWarn(""); load("json"); });
   };
   const saveModel = (e: React.FormEvent) => {
@@ -103,12 +109,14 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const saveTools = (e: React.FormEvent) => {
     e.preventDefault();
     const idle = Number(tf.idle);
-    if (needShell && !tf.shell) { setMsg(""); setErr("bash·write·edit 등은 ‘셸 도구 허용’을 켜야 저장할 수 있습니다"); return; }
+    if (needShell && !tf.shell && tf.iso === "account") { setMsg(""); setErr("bash·write·edit 등은 ‘셸 도구 허용’을 켜야 저장할 수 있습니다"); return; }
     if (!(idle > 0)) { setMsg(""); setErr("유휴 종료 시간은 0보다 큰 숫자여야 합니다"); return; }
     if (!tf.rv) { setMsg(""); setErr("런타임 버전을 고르세요"); return; }
-    let o: object;
-    try { o = JSON.parse(orig.json); } catch { setErr("profile.json을 읽을 수 없습니다"); return; }
-    return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv } }, () => { setWarn(""); load("tools"); });
+    // Merge into the server's current profile.json (not an editor baseline), so other fields such as model are never reverted.
+    return latestJson().then((o) => {
+      if (!o) { setErr("profile.json을 읽을 수 없습니다"); return; }
+      return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: needShell && tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv } }, () => { setWarn(""); load("tools"); });
+    }, (e) => { setErr(errText(e)); });
   };
   const flip = (t: string, on: boolean) => setTf({ ...tf, tools: on ? [...tf.tools, t] : tf.tools.filter((x) => x !== t) });
   const runTest = async () => {
@@ -132,7 +140,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       {err && <p role="alert" className="alert">{err}</p>}
       {msg && <p role="status" className="status">{msg}</p>}
       <form className="editor" aria-label="모델 설정" onSubmit={saveModel}>
-        <ModelFields m={model} set={setModel} keyHint={hasKey ? "저장됨 (비우면 그대로)" : "없으면 비워 둠"} />
+        <ModelFields m={model} set={(m) => { setModel(m); setTest({ busy: false }); }} keyHint={hasKey ? "저장됨 (비우면 그대로)" : "없으면 비워 둠"} />
         <div className="actions">{dModel && <Unsaved />}<button type="button" disabled={test.busy || !model.baseUrl.trim() || !model.id.trim()} onClick={runTest}>{test.busy ? "시험 중…" : "연결 시험"}</button><button className="primary">모델 설정 저장</button></div>
         {test.text && (test.ok ? <p role="status" className="status">{test.text}</p> : <p role="alert" className="alert">{test.text}</p>)}
       </form>
@@ -143,7 +151,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         </fieldset>
         {needShell && <p className="alert">쓰기·실행 도구는 서버 계정 권한으로 동작합니다. 경로 차단이 셸을 막지 못하므로 신뢰하는 프로파일에만 켜세요.</p>}
         <label><input type="checkbox" checked={tf.shell} onChange={(e) => setTf({ ...tf, shell: e.target.checked })} /> 셸 도구 허용 (컨테이너 없이 — 경로 차단이 셸을 막지 못함)</label>
-        <label className="field">격리<select disabled title="아직 지원하지 않음" value="account"><option value="account">account</option></select></label>
+        <label className="field">격리<select disabled title="profile.json에서만 바꿀 수 있음" value={tf.iso}><option>{tf.iso}</option></select></label>
         <label><input type="checkbox" checked={tf.attach} onChange={(e) => setTf({ ...tf, attach: e.target.checked })} /> lot 요약 첨부</label>
         <label className="field">유휴 종료 시간 (초)<input type="number" min={1} value={tf.idle} onChange={(e) => setTf({ ...tf, idle: e.target.value })} /></label>
         <label className="field">런타임 버전<select value={tf.rv} onChange={(e) => setTf({ ...tf, rv: e.target.value })}>{[...new Set([...runtimes, tf.rv])].filter(Boolean).map((v) => <option key={v}>{v}</option>)}</select></label>

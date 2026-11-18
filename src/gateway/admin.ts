@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
@@ -17,6 +15,39 @@ const fail = (statusCode: number, message: string) => Object.assign(new Error(me
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const MAX_PROMPT = 200_000;
 const missing = (e: any) => e?.code === "ENOENT";
+// A folder the gateway account cannot read is reported as such, not as "empty".
+const unreadable = (e: any, what: string) => (e?.code === "EACCES" || e?.code === "EPERM") ? fail(503, `${what} is not readable by the gateway account`) : e;
+const INDEX_CAP = 50 * 1024 * 1024;
+// Counts index.jsonl lines in bounded chunks; regular files only (no symlinks, FIFOs); stops at INDEX_CAP bytes and flags truncated.
+async function countIndex(file: string): Promise<{ entries: number; unprocessed: number; truncated?: true }> {
+  const st = await lstat(file).catch((e) => { if (missing(e)) return null; throw e; });
+  if (!st) return { entries: 0, unprocessed: 0 };
+  if (!st.isFile()) throw fail(422, "index.jsonl is not a regular file");
+  const fh = await open(file, "r");
+  try {
+    const buf = Buffer.alloc(1 << 20);
+    let entries = 0, unprocessed = 0, pos = 0, carry = "";
+    const line = (l: string) => { if (l === "") return; entries++; if (l.includes('"kind":"unprocessed"')) unprocessed++; };
+    while (pos < INDEX_CAP) {
+      const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, INDEX_CAP - pos), pos);
+      if (!bytesRead) break;
+      pos += bytesRead;
+      const parts = (carry + buf.toString("latin1", 0, bytesRead)).split("\n");
+      carry = parts.pop()!;
+      parts.forEach(line);
+      if (carry.length > buf.length) carry = ""; // shortcut: an over-1 MB line is not scanned for its kind, only counted by the next newline
+    }
+    if (pos < INDEX_CAP || pos >= st.size) { line(carry); return { entries, unprocessed }; }
+    return { entries, unprocessed, truncated: true };
+  } finally { await fh.close(); }
+}
+async function readHead(r: Response, max: number): Promise<string> {
+  const rd = r.body?.getReader(); if (!rd) return "";
+  const chunks: Uint8Array[] = []; let n = 0;
+  while (n < max) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); n += value.length; }
+  await rd.cancel().catch(() => {});
+  return Buffer.concat(chunks).toString("utf8");
+}
 const PI_CLI = "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
 const PROVIDER = "internal"; // the provider the web screens create and edit; other providers in models.json are kept
 // Pi fails on a non-ASCII key ("model returned no answer"), so only printable ASCII is accepted.
@@ -209,7 +240,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     return reply.code(204).send();
   });
 
-  // Tests the endpoint with one tiny completion. Body fields override the stored model; the key never leaves the server.
+  // Tests the endpoint with one tiny completion. Body fields override the stored model; the stored key is sent only to the stored server origin and is never returned.
   const testSchema = { type: "object", additionalProperties: false, properties: { baseUrl: modelSchema.properties.baseUrl, id: modelSchema.properties.id, apiKey: modelSchema.properties.apiKey } };
   v1.post<{ Params: { name: string }; Body: { baseUrl?: string; id?: string; apiKey?: string } }>("/admin/profiles/:name/model-test", opts({ body: testSchema }), async (req) => {
     target(req, req.params.name);
@@ -217,13 +248,17 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
     const stored = await readModel(dir, pj?.model).catch((e) => { if (e?.statusCode === 422) return null; throw e; });
     const data = await readJson<any>(await agentFile(dir, "models.json")).catch((e) => { if (!(e instanceof SyntaxError) && !missing(e)) throw e; return null; });
-    const storedKey = data?.providers?.[PROVIDER]?.apiKey;
+    const storedKey = data?.providers?.[typeof pj?.model === "string" ? pj.model.split("/")[0] : PROVIDER]?.apiKey;
     const baseUrl = req.body.baseUrl ?? stored?.baseUrl;
     const id = req.body.id ?? stored?.id;
-    const key = req.body.apiKey ?? (typeof storedKey === "string" ? storedKey : "");
+    // The stored key is only sent to the stored server: a different origin needs the key typed in.
+    const sameOrigin = !req.body.baseUrl || !stored?.baseUrl || (() => { try { return new URL(req.body.baseUrl!).origin === new URL(stored.baseUrl).origin; } catch { return false; } })();
+    const key = req.body.apiKey ?? (sameOrigin && typeof storedKey === "string" ? storedKey : "");
     if (!baseUrl || !id) throw fail(400, "baseUrl and id required");
     const t0 = Date.now();
-    const scrub = (s: string) => (key ? s.split(key).join("***") : s);
+    // Mask the key (raw, JSON-escaped, URL-encoded) in the whole text before truncating, so a key straddling the cut cannot leak a fragment.
+    const variants = key && key !== "none" ? [...new Set([key, JSON.stringify(key).slice(1, -1), encodeURIComponent(key)])] : [];
+    const scrub = (s: string) => variants.reduce((t, v) => t.split(v).join("***"), s);
     try {
       const r = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
@@ -231,28 +266,24 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
         body: JSON.stringify({ model: id, messages: [{ role: "user", content: "ping" }], max_tokens: 1, stream: false }),
         signal: AbortSignal.timeout(10_000), redirect: "error",
       });
-      const text = r.ok ? "" : (await r.text().catch(() => "")).slice(0, 300);
-      return { ok: r.ok, status: r.status, ms: Date.now() - t0, ...(r.ok ? {} : { error: scrub(text) }) };
+      let text = "";
+      if (!r.ok) text = await readHead(r, 64 * 1024).catch(() => "");
+      else await r.body?.cancel().catch(() => {});
+      return { ok: r.ok, status: r.status, ms: Date.now() - t0, ...(r.ok ? {} : { error: scrub(text).slice(0, 300) }) };
     } catch (e: any) {
       return { ok: false, status: null, ms: Date.now() - t0, error: scrub(e?.name === "TimeoutError" ? "timeout" : String(e?.message ?? e)) };
     }
   });
 
   // Counts only: lot folders hold summaries and log excerpts, which never leave through this route.
+  // Per-lot read errors give null fields (screen: unknown); entries is a lower bound when truncated is true.
   v1.get("/admin/lots", opts(), async () => {
-    const lots = (await readdir(p.lotsRoot, { withFileTypes: true }).catch((e) => { if (!missing(e)) throw e; return []; }))
+    const lots = (await readdir(p.lotsRoot, { withFileTypes: true }).catch((e) => { if (!missing(e)) throw unreadable(e, "lots folder"); return []; }))
       .filter((d) => d.isDirectory()).map((d) => d.name).sort().slice(0, 500);
-    return Promise.all(lots.map(async (lot) => {
+    const one = async (lot: string) => {
       const out = p.lotOut(lot);
-      const summaryUpdatedAt = await stat(join(out, "summary.md")).then((s) => s.mtime.toISOString(), (e) => { if (!missing(e)) throw e; return null; });
-      let entries = 0, unprocessed = 0;
-      try {
-        for await (const line of createInterface({ input: createReadStream(join(out, "index.jsonl")), crlfDelay: Infinity })) {
-          if (line === "") continue;
-          entries++;
-          if (line.includes('"kind":"unprocessed"')) unprocessed++;
-        }
-      } catch (e) { if (!missing(e)) throw e; }
+      const summaryUpdatedAt = await stat(join(out, "summary.md")).then((s) => s.mtime.toISOString(), () => null);
+      const idx = await countIndex(join(out, "index.jsonl")).catch(() => null);
       // backlogBytes = log bytes not yet indexed (current size minus state offset); null when the log folder or state.json is unreadable here.
       let backlogBytes: number | null = null;
       const state = await readJson<any>(join(out, "state.json")).catch(() => null);
@@ -260,21 +291,24 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       if (state?.files && names) {
         backlogBytes = 0;
         for (const n of names) {
-          const s = await stat(join(p.lotLogs(lot), n)).catch(() => null);
+          const s = await lstat(join(p.lotLogs(lot), n)).catch(() => null);
           if (s?.isFile()) backlogBytes += Math.max(0, s.size - (Number(state.files[n]?.offset) || 0));
         }
       }
-      return { lot, summaryUpdatedAt, entries, unprocessed, backlogBytes };
-    }));
+      return { lot, summaryUpdatedAt, entries: idx?.entries ?? null, unprocessed: idx?.unprocessed ?? null, ...(idx?.truncated ? { truncated: true } : {}), backlogBytes };
+    };
+    const res: Awaited<ReturnType<typeof one>>[] = [];
+    for (let i = 0; i < lots.length; i += 8) res.push(...await Promise.all(lots.slice(i, i + 8).map(one)));
+    return res;
   });
 
   // Counts and the newest mtime only: the files map chat rooms to sessions.
   v1.get("/admin/bridge", opts(), async () => {
     const base = join(cfg.nfsRoot, "agent", "bridge");
-    const list = (d: string) => readdir(join(base, d)).catch((e) => { if (!missing(e)) throw e; return [] as string[]; });
+    const list = (d: string) => readdir(join(base, d)).catch((e) => { if (!missing(e)) throw unreadable(e, "bridge folder"); return [] as string[]; });
     const conv = await list("conversations");
     let last = 0;
-    for (const n of conv) last = Math.max(last, (await stat(join(base, "conversations", n)).catch(() => null))?.mtimeMs ?? 0);
+    for (let i = 0; i < conv.length; i += 16) for (const m of await Promise.all(conv.slice(i, i + 16).map((n) => stat(join(base, "conversations", n)).then((x) => x.mtimeMs, () => 0)))) last = Math.max(last, m);
     return { conversations: conv.length, seen: (await list("seen")).length, lastActivityAt: last ? new Date(last).toISOString() : null };
   });
 

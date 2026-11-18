@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+
+const LAUNCHER = path.resolve(import.meta.dirname, "../../tools/single-node.mjs");
+const dirs: string[] = [];
+after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+
+const freePort = () => new Promise<number>((res) => {
+  const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); });
+});
+const status = (url: string) => fetch(url).then((r) => r.status, () => 0);
+async function until(f: () => Promise<boolean>, ms = 20_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 200))) if (await f()) return;
+  throw new Error("timed out");
+}
+function launch(settings: string) {
+  const root = mkdtempSync(path.join(tmpdir(), "single-node-"));
+  dirs.push(root);
+  const file = path.join(root, "single-node.env");
+  writeFileSync(file, `NFS_ROOT=${path.join(root, "nfs")}\nLOG_ROOT=${path.join(root, "logs")}\nRUN_LOG_DIR=${path.join(root, "run")}\n${settings}`);
+  let out = "";
+  const child = fork(LAUNCHER, [file], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  child.stdout!.on("data", (d) => (out += d));
+  child.stderr!.on("data", (d) => (out += d));
+  const exited = new Promise<number | null>((res) => child.on("exit", (c) => res(c)));
+  return { root, file, child, exited, out: () => out };
+}
+
+test("단일 노드: 비밀값을 채우고 관문·에이전트 서버를 띄우며, stop이면 모두 끄고 0으로 끝남", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(`GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=\nCOOKIE_SECRET=\n`);
+  try {
+    await until(async () => (await status(`http://127.0.0.1:${gw}/auth/me`)) === 401);
+    await until(async () => (await status(`http://127.0.0.1:${agent}/internal/health`)) !== 0);
+    const saved = readFileSync(l.file, "utf8");
+    assert.match(saved, /^INTERNAL_TOKEN=\S{40,}$/m);
+    assert.match(saved, /^COOKIE_SECRET=\S{40,}$/m);
+    assert.ok(existsSync(path.join(l.root, "nfs", "agent", "servers")));
+    assert.ok(existsSync(path.join(l.root, "run", "gateway.log")));
+    assert.match(l.out(), /log-structurer not started/);
+    assert.match(l.out(), /messenger-bridge not started/);
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+  assert.equal(await status(`http://127.0.0.1:${gw}/auth/me`), 0);
+  assert.equal(await status(`http://127.0.0.1:${agent}/internal/health`), 0);
+});
+
+test("단일 노드: 서비스가 기동하자마자 죽으면(설정 오류) 전체를 멈추고 1로 끝남", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(`GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=too-short\n`);
+  assert.equal(await l.exited, 1);
+  assert.match(l.out(), /COOKIE_SECRET must be at least 32 bytes/);
+  assert.match(l.out(), /gateway exited at startup/);
+  assert.equal(await status(`http://127.0.0.1:${agent}/internal/health`), 0);
+});
+
+test("단일 노드: 잘못된 포트는 아무것도 띄우지 않고 1", async () => {
+  const l = launch("GATEWAY_PORT=abc\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=x\n");
+  assert.equal(await l.exited, 1);
+  assert.match(l.out(), /GATEWAY_PORT must be a port number/);
+});

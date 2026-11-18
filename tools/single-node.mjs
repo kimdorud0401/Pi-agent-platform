@@ -1,0 +1,111 @@
+// Runs every service on one machine from one settings file. Called by start.sh / start.bat.
+// usage: node tools/single-node.mjs [settings file, default single-node.env]
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const file = path.resolve(repo, process.argv[2] ?? "single-node.env");
+const die = (msg) => { console.error(`[start] ${msg}`); process.exit(1); };
+
+if (!existsSync(file)) {
+  const example = readFileSync(path.join(repo, "single-node.env.example"), "utf8");
+  writeFileSync(file, example, { mode: 0o600 });
+  console.log(`[start] created ${file} (edit it to add the model or messenger)`);
+}
+// A BOM (Notepad) would hide the first key, so strip it before parsing.
+let text = readFileSync(file, "utf8").replace(/^﻿/, "");
+const fill = (key) => {
+  const value = randomBytes(32).toString("base64url");
+  const re = new RegExp(`^${key}=\\s*$`, "m");
+  text = re.test(text) ? text.replace(re, `${key}=${value}`) : `${text.replace(/\n?$/, "\n")}${key}=${value}\n`;
+};
+let cfg = parseEnv(text);
+const empty = ["INTERNAL_TOKEN", "COOKIE_SECRET"].filter((k) => !cfg[k]);
+if (empty.length) {
+  empty.forEach(fill);
+  writeFileSync(file, text, { mode: 0o600 });
+  cfg = parseEnv(text);
+  console.log(`[start] wrote new INTERNAL_TOKEN / COOKIE_SECRET to ${file}`);
+}
+
+const abs = (p) => path.resolve(repo, p);
+const port = (key, def) => {
+  const n = Number(cfg[key] || def);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) die(`${key} must be a port number, got "${cfg[key]}"`);
+  return String(n);
+};
+const nfs = abs(cfg.NFS_ROOT || "data/nfs"), logs = abs(cfg.LOG_ROOT || "data/lot-logs"), runLogs = abs(cfg.RUN_LOG_DIR || "data/run-logs");
+const gwPort = port("GATEWAY_PORT", 8080), agentPort = port("AGENT_PORT", 8081), bridgePort = port("BRIDGE_PORT", 8083);
+for (const d of ["runtime/pi", "profiles", "sessions", "servers", "auth", "lots", "bridge"]) mkdirSync(path.join(nfs, "agent", d), { recursive: true });
+mkdirSync(logs, { recursive: true });
+mkdirSync(runLogs, { recursive: true });
+if (!existsSync(path.join(repo, "web", "dist", "index.html"))) console.log("[start] web/dist is missing: the gateway serves the API only (build it with: npm run build:web)");
+
+// Settings shared by all services; each service then gets its own PORT.
+const publicUrl = cfg.PUBLIC_URL || `http://localhost:${gwPort}`;
+// The gateway refuses Secure cookies on an http PUBLIC_URL, so the default follows the scheme.
+const base = { ...process.env, ...cfg, NFS_ROOT: nfs, LOG_ROOT: logs, PUBLIC_URL: publicUrl, COOKIE_SECURE: cfg.COOKIE_SECURE || String(publicUrl.startsWith("https:")) };
+const services = [
+  cfg.MODEL_BASE_URL ? { name: "log-structurer", script: "src/log-structurer/main.ts", env: {} } : null,
+  { name: "agent-server", script: "src/agent-server/main.ts", env: { PORT: agentPort, ADVERTISE_ADDR: `127.0.0.1:${agentPort}` } },
+  { name: "gateway", script: "src/gateway/main.ts", env: { PORT: gwPort } },
+  cfg.BRIDGE_KEY ? { name: "messenger-bridge", script: "src/messenger-bridge/main.ts", env: { PORT: bridgePort, GATEWAY_URL: `http://127.0.0.1:${gwPort}` } } : null,
+].filter(Boolean);
+for (const [key, name] of [["MODEL_BASE_URL", "log-structurer"], ["BRIDGE_KEY", "messenger-bridge"]]) {
+  if (!cfg[key]) console.log(`[start] ${name} not started (${key} is empty)`);
+}
+
+const QUICK_EXIT_MS = 5000, RESTART_MS = 5000, STOP_WAIT_MS = 15000;
+let stopping = false;
+const running = new Map(); // name -> child
+
+function run(s) {
+  const log = createWriteStream(path.join(runLogs, `${s.name}.log`), { flags: "a" });
+  const child = spawn(process.execPath, [path.join(repo, s.script)], { cwd: repo, env: { ...base, ...s.env }, stdio: ["ignore", "pipe", "pipe"] });
+  const started = Date.now();
+  running.set(s.name, child);
+  for (const stream of [child.stdout, child.stderr]) {
+    let rest = "";
+    stream.setEncoding("utf8").on("data", (chunk) => {
+      log.write(chunk);
+      const lines = (rest + chunk).split("\n");
+      rest = lines.pop();
+      for (const l of lines) console.log(`[${s.name}] ${l}`);
+    });
+  }
+  child.on("exit", (code, signal) => {
+    running.delete(s.name);
+    log.end();
+    if (stopping) return;
+    if (Date.now() - started < QUICK_EXIT_MS) {
+      console.error(`[start] ${s.name} exited at startup (code ${code ?? signal}); fix the setting above and run again`);
+      return stop(1);
+    }
+    console.error(`[start] ${s.name} exited (code ${code ?? signal}); restarting in ${RESTART_MS / 1000}s`);
+    setTimeout(() => { if (!stopping) run(s); }, RESTART_MS);
+  });
+}
+
+function stop(code = 0) {
+  if (stopping) return;
+  stopping = true;
+  console.log("[start] stopping all services");
+  // On Windows kill() always ends the process at once; Pi children then exit by themselves.
+  for (const c of running.values()) c.kill("SIGTERM");
+  const force = setTimeout(() => { for (const c of running.values()) c.kill("SIGKILL"); }, STOP_WAIT_MS);
+  const done = () => { if (running.size === 0) { clearTimeout(force); process.exit(code); } };
+  for (const c of running.values()) c.on("exit", done);
+  done();
+}
+process.on("SIGINT", () => stop(0));
+process.on("SIGTERM", () => stop(0));
+process.on("message", (m) => { if (m === "stop") stop(0); }); // test seam: a portable stop
+
+// Agent server first, so the gateway finds it on its first request.
+for (const s of services) run(s);
+console.log(`[start] open ${base.PUBLIC_URL}  (first login: admin / pass00, then change the password)`);
+console.log(`[start] logs: ${runLogs}   stop: Ctrl+C`);

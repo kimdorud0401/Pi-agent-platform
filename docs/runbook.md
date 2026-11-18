@@ -726,3 +726,23 @@ node -e 'const c=require("crypto");const ts=String(Math.floor(Date.now()/1000));
 - `url`을 `GATEWAY_URL`, `key`를 `BRIDGE_KEY`, `profile`을 `DEFAULT_PROFILE`로 넣고, `NFS_ROOT`는 빈 임시 폴더로 서비스를 띄운다. `BRIDGE_REPLY_URL`에는 답을 받을 임시 HTTP 서버 주소를 준다.
 - 위 서명 한 줄로 만든 요청을 `/messenger/webhook`에 보내고, 답을 받을 서버에 `{"conversation","text"}`가 도착하는지 본다.
 - 이 키는 로컬 확인용 관리자 키다. 운영에 쓰지 않는다.
+
+## 16. 단일 노드 실행 (start.sh / start.bat)
+
+한 대에 서비스를 모두 띄우는 가장 짧은 방법이다. 계정 분리·NFS·서비스 등록(systemd, 작업 스케줄러) 없이 현재 사용자로 돈다. 시험·소규모 운영용이다. 여러 대나 계정 분리가 필요하면 1~15장(Windows는 매뉴얼 14장)을 따른다.
+
+준비: Node.js 22.19 이상, 저장소에서 `npm ci`(Windows는 `npm.cmd ci`), 화면이 필요하면 `npm run build:web`. 채팅을 하려면 Pi 런타임(2장, 위치는 `<NFS_ROOT>/agent/runtime/pi/<버전>`)과 프로파일(3장)이 있어야 한다.
+
+```sh
+./start.sh            # Linux
+start.bat             # Windows (cmd 또는 탐색기에서 더블클릭)
+./start.sh other.env  # 다른 설정 파일
+```
+
+- **설정**: 저장소의 `single-node.env` 하나. 없으면 `single-node.env.example`을 복사해 만들고 `INTERNAL_TOKEN`·`COOKIE_SECRET`을 무작위로 채운다. 이 파일은 비밀값을 담으므로 git에 올리지 않는다(`.gitignore`). 기본 저장 위치는 저장소 아래 `data/`(`NFS_ROOT=data/nfs`, `LOG_ROOT=data/lot-logs`)이고 필요한 폴더를 만든다.
+- **띄우는 것**: 에이전트 서버(`AGENT_PORT`, 기본 8081, `ADVERTISE_ADDR=127.0.0.1:<포트>`), 관문(`GATEWAY_PORT`, 기본 8080). `MODEL_BASE_URL`·`MODEL_ID`가 있으면 로그 구조화 서비스, `BRIDGE_KEY`가 있으면 메신저 연결(`BRIDGE_PORT`, 기본 8083, `GATEWAY_URL`은 자동)도 띄운다. 빠진 것은 이유를 한 줄 출력한다.
+- **접속**: `PUBLIC_URL`(기본 `http://localhost:<GATEWAY_PORT>`). 다른 PC에서 접속하면 그 주소로 바꾼다. `COOKIE_SECURE`를 비우면 `PUBLIC_URL`이 https일 때만 켠다. 첫 로그인은 `admin` / `pass00`이고 바로 비밀번호를 바꾼다(11장).
+- **로그**: 화면에 `[서비스 이름]`을 앞에 붙여 나오고, `data/run-logs/<서비스>.log`에도 이어 쓴다(지우거나 돌리는 것은 운영자 몫).
+- **재시작**: 서비스가 죽으면 5초 뒤 다시 띄운다. 기동 5초 안에 죽으면 설정 오류로 보고 위에 원인 한 줄을 남긴 채 전체를 멈추고 1로 끝난다.
+- **정지**: Ctrl+C(또는 Linux에서 `kill <실행기 pid>`). 모두 끄고 끝난다. Linux는 정상 종료를 15초 기다리고, Windows는 바로 끈다(진행 중 답은 잃는다). Windows에서 실행기만 작업 관리자로 강제 종료하면 서비스가 남으니 창을 닫거나 Ctrl+C를 쓴다.
+- **부팅 시 시작**은 하지 않는다. 필요하면 Linux는 `start.sh`를 systemd `ExecStart`로, Windows는 작업 스케줄러에서 `start.bat`을 실행하게 등록한다.

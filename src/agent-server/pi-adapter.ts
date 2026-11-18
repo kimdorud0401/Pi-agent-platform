@@ -185,10 +185,12 @@ class PiHandle implements AgentHandle {
 
   // Pi reports session-cumulative totals (a respawn or fork starts with the inherited ones): usage() returns deltas against `base`.
   private base: Totals | null = null;
+  private baseWarned = false;
+  log?: (warning: string) => void;
 
   private async stats(): Promise<{ t: Totals; pct: number | null } | null> {
     try {
-      const r = await this.proc.request({ type: "get_session_stats" }, STATS_MS);
+      const r = await this.proc.request({ type: "get_session_stats" }, _stats.ms);
       if (!r.success) return null;
       const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
       const tk = r.data?.tokens ?? {}, pct = r.data?.contextUsage?.percent;
@@ -199,14 +201,19 @@ class PiHandle implements AgentHandle {
     } catch { return null; }
   }
 
-  // At start: a failure leaves usage off for this process, never a start failure.
+  // At start; a failure is never a start failure: usage() then takes the baseline at the end of the first turn (that turn is not counted).
   async initUsage(): Promise<void> { this.base = (await this.stats())?.t ?? null; }
 
   async usage(): Promise<TurnUsage | null> {
-    if (!this.base || this.exited) return null;
+    if (this.exited) return null;
     const s = await this.stats();
     if (!s) return null; // base unchanged: this turn rolls into the next delta
     const b = this.base;
+    if (!b) {
+      this.base = s.t;
+      if (!this.baseWarned) { this.baseWarned = true; this.log?.(`usage: no stats baseline at process start (pid ${this.pid}); the turns before this one are not counted`); }
+      return null;
+    }
     this.base = s.t;
     const d = (k: keyof Totals) => Math.max(0, s.t[k] - b[k]);
     return { inputTokens: d("input"), outputTokens: d("output"), cost: Math.round(d("cost") * 1e9) / 1e9, contextPct: s.pct };
@@ -217,11 +224,13 @@ class PiHandle implements AgentHandle {
 }
 
 type Totals = { input: number; output: number; cost: number };
-const STATS_MS = 5000;
+// Stats answer in about 1 ms (P8-E8); a stalled Pi adds at most this to a turn result and a start. ms: test seam.
+export const _stats = { ms: 2000 };
 
 export const piAdapter: AgentAdapter = {
   async start(spec) {
     const h = new PiHandle(await launch(spec));
+    h.log = spec.log;
     await h.initUsage();
     return h as AgentHandle;
   },

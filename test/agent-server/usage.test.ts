@@ -29,3 +29,13 @@ test("pruneUsage: 400일 지난 달의 파일만 지우고, 시계가 앞서도 
     assert.deepEqual(await pruneUsage(path.join(dir, "none"), now), []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("M5: 첫 기록 뒤 폴더가 지워져도 다시 만들어 기록", async () => {
+  const dir = path.join(mkdtempSync(path.join(tmpdir(), "usage-")), "usage");
+  try {
+    await appendUsage(dir, "s", line);
+    rmSync(dir, { recursive: true, force: true });
+    await appendUsage(dir, "s", line);
+    assert.deepEqual(readdirSync(dir), ["2026-11-s.jsonl"]);
+  } finally { rmSync(path.dirname(dir), { recursive: true, force: true }); }
+});

@@ -25,6 +25,7 @@ export async function readUsage(dir: string, q: { from: string; to: string; grou
       const fh = await open(file, "r");
       try {
         const size = (await fh.stat()).size, start = Math.max(0, size - cap);
+        // shortcut: whole tail in memory (up to 64 MiB + decoded copies per file and request); stream with readline if files get that big.
         const buf = Buffer.alloc(size - start);
         await fh.read(buf, 0, buf.length, start);
         text = buf.toString("utf8");

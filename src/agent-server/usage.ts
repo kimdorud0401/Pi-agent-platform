@@ -9,9 +9,15 @@ const month = (ms: number) => new Date(ms).toISOString().slice(0, 7);
 
 // Per-server monthly files: several agent servers append on NFS and one shared file could interleave lines. Throws; the caller logs and continues.
 export async function appendUsage(usageDir: string, serverId: string, line: UsageLine): Promise<void> {
-  if (!made.has(usageDir)) { await mkdir(usageDir, { recursive: true }); made.add(usageDir); }
   const id = serverId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120) || "agent";
-  await appendFile(join(usageDir, `${line.at.slice(0, 7)}-${id}.jsonl`), JSON.stringify(line) + "\n");
+  const write = async () => {
+    if (!made.has(usageDir)) { await mkdir(usageDir, { recursive: true, mode: 0o750 }); made.add(usageDir); }
+    await appendFile(join(usageDir, `${line.at.slice(0, 7)}-${id}.jsonl`), JSON.stringify(line) + "\n");
+  };
+  try { await write(); } catch (e: any) {
+    if (e?.code !== "ENOENT" || !made.delete(usageDir)) throw e;
+    await write(); // the folder was removed after our first write: create it again
+  }
 }
 
 // Deletes monthly files whose month ended more than keepDays ago. Like the audit pruner, a clock far ahead also keeps keepDays before the newest file.

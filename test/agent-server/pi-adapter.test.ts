@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
-import { AgentStartError, ModelError, piAdapter, piArgs, piEnv } from "../../src/agent-server/pi-adapter.ts";
+import { AgentStartError, ModelError, _stats, piAdapter, piArgs, piEnv } from "../../src/agent-server/pi-adapter.ts";
 import type { Profile } from "../../src/shared/profile.ts";
 import type { AgentEvent } from "../../src/shared/types.ts";
 import { startFakeModel } from "../fixtures/fake-model.mjs";
@@ -417,4 +417,29 @@ test("실제 Pi: usage는 턴별 증가분(모델 서버가 준 토큰·cost 단
     await h.send("third", () => {});
     assert.deepEqual({ ...(await h.usage!()), contextPct: undefined }, { ...want, contextPct: undefined });
   } finally { await h.stop(); await m.close(); }
+});
+
+test("M1: 시작 때 기준값을 못 읽으면 첫 턴 뒤에 기준을 잡고 다음 턴부터 기록, 경고는 한 번", async () => {
+  const warnings: string[] = [];
+  const h = await piAdapter.start(fakeSpec({ sessionId: "s-statsfailfirst", log: (w) => warnings.push(w) }));
+  try {
+    await h.send("one", () => {});
+    assert.equal(await h.usage!(), null); // baseline taken now
+    await h.send("two", () => {});
+    assert.deepEqual(await h.usage!(), { inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3 });
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /no stats baseline/);
+  } finally { await h.stop(); }
+});
+
+test("M9: get_session_stats가 답하지 않으면 시작과 usage가 제한 시간만큼만 늦고 send는 정상", async () => {
+  const old = _stats.ms;
+  _stats.ms = 200;
+  const t0 = Date.now();
+  const h = await piAdapter.start(fakeSpec({ sessionId: "s-slowstats" }));
+  try {
+    assert.equal(await h.send("hi", () => {}), "echo: hi");
+    assert.equal(await h.usage!(), null);
+    assert.ok(Date.now() - t0 < 5000);
+  } finally { _stats.ms = old; await h.stop(); }
 });

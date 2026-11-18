@@ -824,6 +824,9 @@ test("턴이 끝나면 usage/<월>-<서버>.jsonl에 한 줄(프로파일·세�
   assert.deepEqual(rest, { profile: "p1", sessionId: s.id, subject: "홍길동", inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3 });
   assert.deepEqual(lines.map((l) => l.subject), ["홍길동", "-", "-"]);
   assert.equal((await m.get("p1", s.id)).contextPct, 12.3);
+  // M6: another model may have another context window, so a switch clears the old percentage
+  assert.equal((await m.setModel("p1", s.id, "internal/other")).contextPct, undefined);
+  assert.equal((await m.get("p1", s.id)).contextPct, undefined);
 });
 
 test("usage 폴더에 쓸 수 없어도 응답은 성공하고 경고만", async () => {

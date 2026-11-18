@@ -515,7 +515,7 @@ test("setModel: RPC 실패는 canRestart가 참이면 프로세스를 내리고 
   await runner.stop();
 });
 
-test("send 결과에 usage, 모델 오류로 끝난 턴도 onUsage 호출, 시간 초과·프로세스 종료는 호출 없음", async () => {
+test("send 결과에 usage, 모델 오류·시간 초과(프로세스가 살아남음)로 끝난 턴도 onUsage 호출, 프로세스 종료는 호출 없음", async () => {
   const { agent, runner } = setup();
   let n = 0;
   agent.usage = async () => ({ inputTokens: ++n, outputTokens: 1, cost: 0, contextPct: 5 });
@@ -532,7 +532,7 @@ test("send 결과에 usage, 모델 오류로 끝난 턴도 onUsage 호출, 시�
   await assert.rejects(runner.send("bad", { onUsage }), ModelError);
   await assert.rejects(runner.send("slow", { timeoutSec: 0.05, onUsage }), TimeoutError);
   await assert.rejects(runner.send("die", { onUsage }), AgentCrashedError);
-  assert.deepEqual(got, [1, 2]);
+  assert.deepEqual(got, [1, 2, 3]); // the timed-out turn is charged to itself (M2), the crashed one is not recorded
   // a throwing onUsage and a failing usage() never fail the turn
   assert.equal((await runner.send("hi", { onUsage: () => { throw new Error("x"); } })).text, "ok");
   agent.usage = async () => { throw new Error("stats down"); };

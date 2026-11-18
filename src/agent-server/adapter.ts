@@ -6,6 +6,7 @@ export type StartSpec = {
   profile: Profile; cliPath: string; agentDir: string; sessionDir: string; sessionId: string;
   cwd: string; allowedRoots: string[]; guardPath: string;
   model?: string; // the session's chosen provider/id; absent: profile.model
+  log?: (warning: string) => void; // operator-facing warnings of the running process (e.g. usage unavailable)
   container?: { config: ContainerConfig; mounts: Mount[]; log?: (warning: string) => void }; // log: failed runtime calls
 };
 // One turn's usage: deltas of Pi's session-cumulative totals; inputTokens includes cache read/write. contextPct null: unknown (e.g. right after a compaction).

@@ -285,6 +285,12 @@ table.data .none { color: var(--text-subtle); text-align: center; }
 .login button { width: 100%; height: 36px; }
 .boot { display: grid; place-items: center; min-height: 100dvh; color: var(--text-muted); }
 
+/* 12 admin tabs do not fit one row below about 1200 px: wrap instead of a hidden scroll */
+@media (max-width: 1200px) {
+  .top { height: auto; min-height: var(--top-h); padding-top: 4px; padding-bottom: 4px; }
+  .tabs { flex: 1 1 0; flex-wrap: wrap; overflow: visible; }
+  .tabs + .grow { flex: 0; }
+}
 /* Phone width: sidebar becomes an off-canvas drawer */
 @media (max-width: 720px) {
   /* admin tabs get their own row (with logout) so every tab stays reachable; DOM order = focus order */

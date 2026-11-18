@@ -250,19 +250,16 @@ export class SessionRunner {
       try { r = await Promise.race([ex, guard]); } catch (e) { failure = { e }; }
       clearTimeout(timer); // the usage read below is not part of the turn's time limit
       // A turn that ended with an answer or a model/format error spent tokens; after a timeout or crash the process is busy or gone.
-      const h = flight.h;
-      if (!timedOut && !crashed && h && h === this.handle && h.usage) {
-        const u = await h.usage().catch(() => null);
-        if (u) {
-          if (r) r.usage = u;
-          try { opts.onUsage?.(u); } catch {}
-        }
+      if (!timedOut) {
+        const u = await this.turnUsage(flight, crashed, opts);
+        if (u && r) r.usage = u;
       }
       if (failure) throw failure.e;
       return r!;
     } catch (e) {
       if (timedOut) {
         await abortDone;
+        await this.turnUsage(flight, crashed, opts); // the aborted run settled on a surviving process: charge it to this turn, not the next
         throw e instanceof TimeoutError ? e : new TimeoutError(`request timed out after ${opts.timeoutSec ?? 600}s`);
       }
       if (!crashed) throw e;
@@ -271,6 +268,15 @@ export class SessionRunner {
       clearTimeout(timer);
       if (this.inflight === flight) this.inflight = undefined;
     }
+  }
+
+  // Only while the turn's process is still the current one and alive (after a crash or a dropped process there is nothing to ask).
+  private async turnUsage(flight: Flight, crashed: boolean, opts: SendOptions): Promise<TurnUsage | null> {
+    const h = flight.h;
+    if (crashed || !h || h !== this.handle || !h.usage) return null;
+    const u = await h.usage().catch(() => null);
+    if (u) try { opts.onUsage?.(u); } catch {}
+    return u;
   }
 
   private async abortForTimeout(settled: Promise<unknown>): Promise<void> {

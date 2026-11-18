@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
@@ -13,6 +13,20 @@ const fail = (statusCode: number, message: string) => Object.assign(new Error(me
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const MAX_PROMPT = 200_000;
 const missing = (e: any) => e?.code === "ENOENT";
+const PI_CLI = "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js";
+const PROVIDER = "internal"; // the provider the web screens create and edit; other providers in models.json are kept
+// Pi fails on a non-ASCII key ("model returned no answer"), so only printable ASCII is accepted.
+const modelSchema = {
+  type: "object", additionalProperties: false, required: ["baseUrl", "id"],
+  properties: {
+    baseUrl: { type: "string", minLength: 1, maxLength: 500, pattern: "^https?://" },
+    id: { type: "string", minLength: 1, maxLength: 200, pattern: "^[\\x21-\\x7e]+$" },
+    apiKey: { type: "string", maxLength: 500, pattern: "^[\\x21-\\x7e]*$" },
+    contextWindow: { type: "integer", minimum: 1024, maximum: 10_000_000 },
+    maxTokens: { type: "integer", minimum: 1, maximum: 1_000_000 },
+  },
+} as const;
+type ModelInput = { baseUrl: string; id: string; apiKey?: string; contextWindow?: number; maxTokens?: number };
 
 export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: ReturnType<typeof paths>): void {
   const adminOnly = async (req: FastifyRequest) => {
@@ -36,13 +50,52 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     return dir;
   };
 
-  // A symlinked SYSTEM.md may point outside the profile: neither read nor replace it.
-  const systemFile = async (dir: string) => {
-    const file = join(dir, "agent", "SYSTEM.md");
+  // A symlinked SYSTEM.md or models.json may point outside the profile: neither read nor replace it.
+  const agentFile = async (dir: string, name: string) => {
+    const file = join(dir, "agent", name);
     const l = await lstat(file).catch((e) => { if (!missing(e)) throw e; return null; });
-    if (l?.isSymbolicLink()) throw fail(422, "SYSTEM.md is a symlink; edit it on NFS");
+    if (l?.isSymbolicLink()) throw fail(422, `${name} is a symlink; edit it on NFS`);
     return file;
   };
+  const systemFile = (dir: string) => agentFile(dir, "SYSTEM.md");
+  const writeText = async (file: string, text: string) => {
+    const tmp = `${file}.${randomUUID()}.tmp`;
+    try { await writeFile(tmp, text); await rename(tmp, file); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
+  };
+
+  // models.json holds the provider key: only whether one is set ever leaves the server.
+  const readModel = async (dir: string, profileModel: unknown) => {
+    const [provider, ...rest] = typeof profileModel === "string" ? profileModel.split("/") : [];
+    const id = rest.join("/");
+    const file = await agentFile(dir, "models.json");
+    const data = await readJson<any>(file).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+    const prov = data?.providers?.[provider];
+    if (!prov || typeof prov !== "object") return null;
+    const m = Array.isArray(prov.models) ? prov.models.find((x: any) => x?.id === id) : undefined;
+    return { baseUrl: typeof prov.baseUrl === "string" ? prov.baseUrl : "", id, contextWindow: m?.contextWindow, maxTokens: m?.maxTokens, hasKey: typeof prov.apiKey === "string" && prov.apiKey !== "" };
+  };
+  // Replaces the "internal" provider; an omitted or empty apiKey keeps the one already stored.
+  const writeModel = async (dir: string, m: ModelInput) => {
+    const file = await agentFile(dir, "models.json");
+    const data = (await readJson<any>(file).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; })) ?? {};
+    const providers = typeof data.providers === "object" && data.providers !== null && !Array.isArray(data.providers) ? data.providers : {};
+    const old = providers[PROVIDER];
+    const apiKey = m.apiKey || (typeof old?.apiKey === "string" && old.apiKey) || "none";
+    providers[PROVIDER] = { baseUrl: m.baseUrl, api: "openai-completions", apiKey, models: [{ id: m.id, contextWindow: m.contextWindow ?? 64000, maxTokens: m.maxTokens ?? 4096 }] };
+    await mkdir(join(dir, "agent"), { recursive: true });
+    await writeJson(file, { ...data, providers });
+  };
+  const runtimeInstalled = (version: unknown) =>
+    typeof version === "string" && /^[0-9A-Za-z._-]+$/.test(version) && version !== "." && version !== ".."
+      ? stat(join(p.runtime("pi", version), PI_CLI)).then((s) => s.isFile(), () => false)
+      : Promise.resolve(false);
+
+  v1.get("/admin/runtimes", opts(), async () => {
+    const dir = p.runtime("pi", "");
+    const names = await readdir(dir).catch((e) => { if (!missing(e)) throw e; return [] as string[]; });
+    const ok = await Promise.all(names.map(async (n) => ((await runtimeInstalled(n)) ? n : null)));
+    return ok.filter((n): n is string => n !== null).sort();
+  });
 
   v1.get("/admin/users", opts(), async () => cfg.users.list());
 
@@ -75,21 +128,50 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       (e) => ({ name, valid: false, error: e instanceof ProfileError ? e.message : "profile unreadable" }),
     ))));
 
-  v1.post<{ Body: { name: string; from: string } }>("/admin/profiles", opts({
-    body: { type: "object", additionalProperties: false, required: ["name", "from"], properties: { name: str, from: str } },
+  // Either a copy ({name, from}) or a new profile ({name, runtimeVersion, model, systemPrompt?}).
+  v1.post<{ Body: { name: string; from?: string; runtimeVersion?: string; model?: ModelInput; systemPrompt?: string } }>("/admin/profiles", opts({
+    body: {
+      type: "object", additionalProperties: false, required: ["name"],
+      properties: { name: str, from: str, runtimeVersion: { type: "string", minLength: 1, maxLength: 64, pattern: "^[0-9A-Za-z._-]+$" }, model: modelSchema, systemPrompt: { type: "string" } },
+    },
   }), async (req, reply) => {
-    const { name, from } = req.body;
+    const { name, from, runtimeVersion, model, systemPrompt } = req.body;
     target(req, name);
-    const src = await dirOf(from);
+    const fresh = from === undefined;
+    if (fresh && (!runtimeVersion || !model)) throw fail(400, "from, or runtimeVersion and model, required");
+    if (!fresh && (runtimeVersion || model || systemPrompt !== undefined)) throw fail(400, "from cannot be combined with runtimeVersion, model or systemPrompt");
+    if (runtimeVersion === "." || runtimeVersion === "..") throw fail(400, "invalid runtimeVersion");
+    if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
+    const src = fresh ? "" : await dirOf(from);
     const dst = p.profileDir(name);
+    const profileJson = fresh ? { agent: "pi", runtimeVersion, model: `${PROVIDER}/${model!.id}`, tools: ["read", "grep", "find", "ls"], isolation: "account", allowShellWithoutContainer: false } : null;
+    if (profileJson) validateProfile(name, profileJson, dst); // 422 before anything is written
+    await mkdir(p.profilesRoot, { recursive: true });
     try { await mkdir(dst); } catch (e: any) { throw e.code === "EEXIST" ? fail(409, `profile "${name}" already exists`) : e; }
     try {
-      await cp(src, dst, { recursive: true, force: false });
+      if (!fresh) await cp(src, dst, { recursive: true, force: false });
+      else {
+        await writeModel(dst, model!);
+        await writeText(join(dst, "agent", "SYSTEM.md"), systemPrompt ?? "");
+        await writeJson(join(dst, "profile.json"), profileJson); // last: the profile is listed only once it is complete
+      }
     } catch (e) {
       await rm(dst, { recursive: true, force: true }); // we created dst just above, so it is ours to remove
       throw e;
     }
     return reply.code(201).send({ name });
+  });
+
+  v1.put<{ Params: { name: string }; Body: ModelInput }>("/admin/profiles/:name/model", opts({ body: modelSchema }), async (req) => {
+    target(req, req.params.name);
+    const dir = await dirOf(req.params.name);
+    const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+    if (!pj || typeof pj !== "object" || Array.isArray(pj)) throw fail(422, "profile.json is not valid; fix it first");
+    const next = { ...pj, model: `${PROVIDER}/${req.body.id}` };
+    validateProfile(req.params.name, next, dir);
+    await writeModel(dir, req.body);
+    if (pj.model !== next.model) await writeJson(join(dir, "profile.json"), next);
+    return { ok: true };
   });
 
   v1.get<{ Params: { name: string } }>("/admin/profiles/:name", opts(), async (req) => {
@@ -101,10 +183,10 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       if (e.statusCode === 404) throw e;
       error = e.message;
     });
-    // models.json holds provider keys and is never read here.
-    const profileJson = await readJson<unknown>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+    const profileJson = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
     const systemPrompt = await readFile(await systemFile(dir), "utf8").catch((e) => { if (!missing(e)) throw e; return ""; });
-    return { profileJson, systemPrompt, ...(error ? { error } : {}) };
+    const model = await readModel(dir, profileJson?.model).catch((e) => { if (e?.statusCode === 422) return null; throw e; });
+    return { profileJson, systemPrompt, model, runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
   });
 
   v1.put<{ Params: { name: string }; Body: { profileJson?: object; systemPrompt?: string } }>("/admin/profiles/:name", opts({
@@ -119,9 +201,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const sysFile = systemPrompt !== undefined ? await systemFile(dir) : ""; // refuse a symlink before writing anything
     if (profileJson !== undefined) await writeJson(join(dir, "profile.json"), profileJson);
     if (systemPrompt !== undefined) {
-      const file = sysFile, tmp = `${file}.${randomUUID()}.tmp`;
       await mkdir(join(dir, "agent"), { recursive: true });
-      try { await writeFile(tmp, systemPrompt); await rename(tmp, file); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
+      await writeText(sysFile, systemPrompt);
     }
     return { ok: true };
   });

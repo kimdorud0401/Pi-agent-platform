@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -144,4 +144,69 @@ test("SYSTEM.md가 심볼릭 링크면 GET/PUT 422", async (t) => {
   assert.equal(g.status, 422); assert.match(g.json.error, /symlink/);
   assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { systemPrompt: "x" })).status, 422);
   assert.equal(readFileSync(target, "utf8"), "outside");
+});
+
+const MODEL = { baseUrl: "http://model.internal:8000/v1", id: "qwen-32b", apiKey: "sk-test-123", contextWindow: 32000 };
+
+test("새 프로파일: 세 파일 생성, loadProfile 통과, 상세에 키 값 없이 모델·런타임 표시", async () => {
+  const e = await mk();
+  const r = await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "fresh", runtimeVersion: "1.5.2", model: MODEL, systemPrompt: "너는 도우미다." });
+  assert.equal(r.status, 201);
+  const dir = e.p.profileDir("fresh");
+  const prof = await loadProfile(e.p, "fresh");
+  assert.equal(prof.model, "internal/qwen-32b");
+  assert.deepEqual(prof.tools, ["read", "grep", "find", "ls"]);
+  const models = JSON.parse(readFileSync(path.join(dir, "agent", "models.json"), "utf8"));
+  assert.deepEqual(models.providers.internal, { baseUrl: MODEL.baseUrl, api: "openai-completions", apiKey: "sk-test-123", models: [{ id: "qwen-32b", contextWindow: 32000, maxTokens: 4096 }] });
+  assert.equal(readFileSync(path.join(dir, "agent", "SYSTEM.md"), "utf8"), "너는 도우미다.");
+  const d = await e.call(e.admin, "GET", "/v1/admin/profiles/fresh");
+  assert.deepEqual(d.json.model, { baseUrl: MODEL.baseUrl, id: "qwen-32b", contextWindow: 32000, maxTokens: 4096, hasKey: true });
+  assert.equal(d.json.runtimeInstalled, false);
+  assert.ok(!d.text.includes("sk-test-123"));
+  assert.equal((await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "fresh", runtimeVersion: "1.5.2", model: MODEL })).status, 409);
+});
+
+test("새 프로파일 거부: 한글 키·http 아닌 주소·경로 runtimeVersion·from과 섞기·필수값 없음 → 400, 폴더 안 생김", async () => {
+  const e = await mk();
+  for (const body of [
+    { name: "x1", runtimeVersion: "1.5.2", model: { ...MODEL, apiKey: "키없음" } },
+    { name: "x2", runtimeVersion: "1.5.2", model: { ...MODEL, baseUrl: "ftp://m" } },
+    { name: "x3", runtimeVersion: "../../etc", model: MODEL },
+    { name: "x4", runtimeVersion: "..", model: MODEL },
+    { name: "x5", from: "p1", model: MODEL },
+    { name: "x6", model: MODEL },
+  ]) {
+    assert.equal((await e.call(e.admin, "POST", "/v1/admin/profiles", body)).status, 400, JSON.stringify(body));
+    assert.equal(existsSync(e.p.profileDir(body.name)), false, body.name);
+  }
+});
+
+test("모델 설정 변경: 키를 비우면 기존 키 유지, profile.json의 model도 바뀜, 다른 provider 보존", async () => {
+  const e = await mk();
+  await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "m1", runtimeVersion: "1.5.2", model: MODEL });
+  const file = path.join(e.p.profileDir("m1"), "agent", "models.json");
+  const cur = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ providers: { ...cur.providers, other: { baseUrl: "http://o/v1", apiKey: "o" } } }));
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/m1/model", { baseUrl: "https://m2.internal/v1", id: "llama-70b", apiKey: "" })).status, 200);
+  const models = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(models.providers.internal.apiKey, "sk-test-123");
+  assert.equal(models.providers.internal.baseUrl, "https://m2.internal/v1");
+  assert.equal(models.providers.other.apiKey, "o");
+  assert.equal((await loadProfile(e.p, "m1")).model, "internal/llama-70b");
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/m1/model", { baseUrl: "http://m/v1", id: "a", apiKey: "새키" })).status, 400);
+  assert.equal((await e.call(e.user, "PUT", "/v1/admin/profiles/m1/model", MODEL)).status, 403);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/none/model", MODEL)).status, 404);
+});
+
+test("런타임 목록: cli.js가 있는 버전만", async () => {
+  const e = await mk();
+  assert.deepEqual((await e.call(e.admin, "GET", "/v1/admin/runtimes")).json, []);
+  const cli = path.join(e.p.runtime("pi", "1.5.2"), "node_modules/@earendil-works/pi-coding-agent/dist/bundle");
+  mkdirSync(cli, { recursive: true });
+  writeFileSync(path.join(cli, "cli.js"), "");
+  mkdirSync(e.p.runtime("pi", "9.9.9"), { recursive: true }); // empty: not installed
+  assert.deepEqual((await e.call(e.admin, "GET", "/v1/admin/runtimes")).json, ["1.5.2"]);
+  await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "rt", runtimeVersion: "1.5.2", model: MODEL });
+  assert.equal((await e.call(e.admin, "GET", "/v1/admin/profiles/rt")).json.runtimeInstalled, true);
+  assert.equal((await e.call(e.user, "GET", "/v1/admin/runtimes")).status, 403);
 });

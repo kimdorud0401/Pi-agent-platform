@@ -21,9 +21,9 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [view, setView] = useState<keyof typeof VIEWS>("chat");
   const [navOpen, setNavOpen] = useState(false); // phone width only; the drawer stays open while no session is chosen
   useEffect(() => {
-    if (!me.chat) return; // every chat route answers 403
-    api<{ name: string }[]>("/v1/profiles").then((l) => { const n = l.map((p) => p.name); setProfiles(n); setProfile((c) => c || n[0] || ""); }, (e) => { setErr(errText(e)); setProfiles([]); });
-  }, [me.chat]);
+    if (!me.chat || view !== "chat") return; // every chat route answers 403; re-read on return so a profile made on the admin screen shows up
+    api<{ name: string }[]>("/v1/profiles").then((l) => { const n = l.map((p) => p.name); setErr(""); setProfiles(n); setProfile((c) => (n.includes(c) ? c : n[0] || "")); }, (e) => { setErr(errText(e)); setProfiles([]); });
+  }, [me.chat, view]);
   const logout = async () => { await api("/auth/logout", { method: "POST" }).catch(() => {}); onLogout(); };
   const pick = (s: SessionMeta | null) => { setSession(s); if (s) setNavOpen(false); };
   const open = navOpen || !session;
@@ -45,7 +45,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
       </header>
       {err && <p role="alert" className="alert page-msg">{err}</p>}
       {!me.chat && <p className="page-msg muted">채팅 사용 권한이 없습니다. 관리자에게 요청하세요.</p>}
-      {profiles && !profiles.length && !err && <p className="page-msg muted">관리자에게 프로파일 권한을 요청하세요.</p>}
+      {view === "chat" && profiles && !profiles.length && !err && <p className="page-msg muted">{me.admin ? "프로파일이 없습니다. 위의 ‘프로파일 관리’에서 새 프로파일을 만드세요." : "관리자에게 프로파일 권한을 요청하세요."}</p>}
       {me.admin && view !== "chat" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users /> : view === "keys" ? <Keys /> : <Profiles />}</div></main>}
       {chat && (
         <div className="cols">

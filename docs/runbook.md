@@ -132,6 +132,7 @@ profiles/lot-status/
 - `piExtensions`: `false`면 `--no-extensions`. `agent/extensions`, `settings.json`의 `extensions`·`packages`와 내장 확장을 끈다. 경로 차단(`-e <path-guard>`)은 명시 경로라 계속 로드된다. `piMcp`가 `true`면 `-e builtin:mcp`를 함께 넘긴다.
 - NFS에서 손으로 만든 프로파일은 이 필드가 없으면 모두 켜짐이다. **웹에서 만든 프로파일(런타임 1.5 이상)은 세 값이 `false`로 시작한다**(편집 화면 "Pi 1.5 자동 로드"에서 켠다. 켤 때마다 경고가 뜬다). Pi 1.5 미만 런타임 프로파일에는 `false`를 저장할 수 없다(422).
 - 실제 Pi 1.5.2에서 세 플래그를 모두 끄고 확인한 것: 시작, 스킬 목록, `/skill:<이름>`, `--fork`, 경로 차단이 모두 정상이고 `AGENTS.md`만 프롬프트에서 빠진다.
+- 런타임이 1.5 미만이면 NFS에서 손으로 적은 위 세 플래그도 Pi에 넘기지 않는다(옛 Pi가 모르는 옵션으로 거부할 수 있음).
 - `modelRefs`·`skills`·`mcpServers`·`mcpTools`는 이후 화면이 쓰는 값이라 "profile.json 직접 편집"으로는 바꿀 수 없다(400).
 
 `agent/SYSTEM.md`: 시스템 프롬프트(자유 문장). `agent/skills/`: Pi 스킬 폴더(선택). 프로파일 수정은 새로 뜨는 프로세스부터 적용된다.
@@ -285,7 +286,7 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 - 다른 사용자의 비밀번호도 관리자가 사용자 화면에서 설정한다(`PUT /v1/admin/users/<사번>/password {"password"}`). 비밀번호는 `users.json`에 scrypt 해시로만 저장되고 목록 API에는 `hasPassword`만 나온다.
 - 비밀번호 계정을 모두 지우면 다음 기동 때 `admin`/`pass00`이 다시 생긴다.
 
-**사용자·키 화면의 확인과 수정**: 사용자 화면에서 **관리자**를 켜거나 **정지**를 켤 때는 먼저 인라인 확인("예/아니오")이 뜬다(끄는 것은 바로 적용). 인증키 화면의 **고치기**로 키의 프로파일·관리자·기준 세션·만료일을 바꾼다(키 값과 대상은 그대로). API: `PUT /v1/admin/keys/<id> {"profiles"?,"admin"?,"canWriteBaseSession"?,"expiresAt"?}`(`expiresAt: null`은 만료 제거, 지난 날짜는 키를 바로 만료시킴, 빈 본문 400, 없는 id 404).
+**사용자·키 화면의 확인과 수정**: 사용자 화면에서 **관리자**를 켜거나 **정지**를 켤 때는 먼저 인라인 확인("예/아니오")이 뜬다(끄는 것은 바로 적용). 인증키 화면의 **고치기**로 키의 프로파일·관리자·기준 세션·만료일을 바꾼다(키 값과 대상은 그대로). API: `PUT /v1/admin/keys/<id> {"profiles"?,"admin"?,"canWriteBaseSession"?,"expiresAt"?}`(`expiresAt`은 ISO 날짜-시각, 발급·수정 모두 `2027-06-30T00:00:00Z` 형식이 아니면 400. `expiresAt: null`은 만료 제거, 지난 날짜는 키를 바로 만료시킴, 빈 본문 400, 없는 id 404).
 
 **사용자 권한**: 키로 처음 로그인한 사용자는 **권한 없이** 등록된다(키의 권한은 쓰지 않는다). 관리자가 화면의 사용자 관리에서 프로파일·관리자·기준 세션 쓰기·**채팅** 권한을 준다. 미리 등록해 두면 첫 로그인 때 그 권한으로 들어간다. Bearer(API) 호출은 1단계처럼 키의 권한을 쓴다.
 

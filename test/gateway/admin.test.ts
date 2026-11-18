@@ -435,3 +435,23 @@ test("새 프로파일(1.5.2)은 세 플래그가 false, 복사본은 원본 값
   await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "n1c", from: "p1" });
   assert.equal("piMcp" in pjOf("n1c"), false);
 });
+
+test("expiresAt는 ISO 날짜-시각만: 발급·고치기 모두 '12/31'·'2027'·숫자는 400", async () => {
+  const e = await mk();
+  for (const bad of ["12/31", "2027", 123, "2027-01-01"]) {
+    assert.equal((await e.call(e.admin, "POST", "/v1/admin/keys", { subject: "x", profiles: [], expiresAt: bad })).status, 400, String(bad));
+  }
+  const issued = (await e.call(e.admin, "POST", "/v1/admin/keys", { subject: "x", profiles: [], expiresAt: "2099-01-01T00:00:00.000Z" })).json;
+  for (const bad of ["12/31", "2027", 123, "nonsense"]) {
+    assert.equal((await e.call(e.admin, "PUT", `/v1/admin/keys/${issued.id}`, { expiresAt: bad })).status, 400, String(bad));
+  }
+  const row = (await e.call(e.admin, "GET", "/v1/admin/keys")).json.find((k: any) => k.id === issued.id);
+  assert.equal(row.expiresAt, "2099-01-01T00:00:00.000Z");
+});
+
+test("profile.json이 null이어도 직접 편집으로 modelRefs를 넣을 수 없음", async () => {
+  const e = await mk();
+  mkdirSync(e.p.profileDir("d2"), { recursive: true });
+  writeFileSync(path.join(e.p.profileDir("d2"), "profile.json"), "null");
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/d2", { profileJson: { agent: "pi", runtimeVersion: "1.5.2", model: "internal/x", modelRefs: ["s/a"] } })).status, 400);
+});

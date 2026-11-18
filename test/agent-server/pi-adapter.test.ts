@@ -15,7 +15,7 @@ const GUARD = path.resolve("src/agent-server/path-guard.ts");
 const tmp = () => mkdtempSync(path.join(tmpdir(), "pi-adapter-"));
 
 const profile = (agentDir: string, model = "internal/m"): Profile => ({
-  name: "p", agent: "pi", runtimeVersion: "1", model, tools: ["read", "grep", "find", "ls"], isolation: "account",
+  name: "p", agent: "pi", runtimeVersion: "1.5.2", model, tools: ["read", "grep", "find", "ls"], isolation: "account",
   allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], idleTimeoutSec: 600, agentDir,
 });
 const mkSpec = (cliPath: string, over: Partial<StartSpec> = {}): StartSpec => {
@@ -62,6 +62,18 @@ test("piArgs: piMcp가 false면 mcpTools는 --tools에 들어가지 않음", () 
   const a = piArgs(spec);
   assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls");
   assert.ok(a.includes("--no-mcp"));
+});
+
+test("piArgs: tool_search만 있으면 builtin:mcp와 builtin:tool-search, codemode 없음", () => {
+  const spec = fakeSpec();
+  spec.profile = { ...spec.profile, piExtensions: false, piMcp: true, mcpTools: ["tool_search"] };
+  assert.deepEqual(piArgs(spec).slice(10), ["--no-approve", "--no-extensions", "-e", "builtin:mcp", "-e", "builtin:tool-search", "-e", spec.guardPath]);
+});
+
+test("piArgs: 1.5 미만 런타임이면 손으로 적은 D-2 플래그도 Pi에 넘기지 않음", () => {
+  const spec = fakeSpec();
+  spec.profile = { ...spec.profile, runtimeVersion: "1.4.0", piContextFiles: false, piMcp: false, piExtensions: false };
+  assert.deepEqual(piArgs(spec).slice(10), ["--no-approve", "-e", spec.guardPath]);
 });
 
 test("piEnv는 서버 환경변수를 물려주지 않음", () => {

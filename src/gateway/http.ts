@@ -29,10 +29,12 @@ declare module "fastify" {
 
 const WEB_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 export { validSubject };
+// ISO date-time only: Date.parse alone accepts "12/31" or "2027", which would silently expire a key.
+const isoDateTime = { type: "string", minLength: 1, maxLength: 200, pattern: "^\\d{4}-\\d{2}-\\d{2}T" } as const;
 const issueSchema = {
   issue: {
     type: "object", additionalProperties: false, required: ["subject", "profiles"],
-    properties: { subject: { type: "string", minLength: 1, maxLength: 128, pattern: "^[^\\x00-\\x1f\\x7f]+$" }, profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: str },
+    properties: { subject: { type: "string", minLength: 1, maxLength: 128, pattern: "^[^\\x00-\\x1f\\x7f]+$" }, profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: isoDateTime },
   },
 } as const;
 
@@ -290,7 +292,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.header("cache-control", "no-store").send({ key });
     });
     v1.put<{ Params: { id: string }; Body: { profiles?: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string | null } }>(
-      "/admin/keys/:id", { schema: { body: { type: "object", additionalProperties: false, minProperties: 1, properties: { profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: { type: ["string", "null"], minLength: 1, maxLength: 200 } } } }, preValidation: adminOnly }, async (req) => {
+      "/admin/keys/:id", { schema: { body: { type: "object", additionalProperties: false, minProperties: 1, properties: { profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: { ...isoDateTime, type: ["string", "null"] } } } }, preValidation: adminOnly }, async (req) => {
         const rec = await cfg.keys.update(req.params.id, req.body);
         if (!rec) throw fail(404, "key not found");
         req.audit = { target: req.params.id };

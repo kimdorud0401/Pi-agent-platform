@@ -257,6 +257,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   });
 
   // Tests the endpoint with one tiny completion. Body fields override the stored model; the stored key is sent only to the stored server origin and is never returned.
+  // shortcut: sends /chat/completions whatever the provider's api is (false failure for anthropic-messages); D-4's fetch-models replaces this.
   const testSchema = { type: "object", additionalProperties: false, properties: { baseUrl: modelSchema.properties.baseUrl, id: modelSchema.properties.id, apiKey: modelSchema.properties.apiKey } };
   v1.post<{ Params: { name: string }; Body: { baseUrl?: string; id?: string; apiKey?: string } }>("/admin/profiles/:name/model-test", opts({ body: testSchema }), async (req) => {
     target(req, req.params.name);
@@ -361,8 +362,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     if (profileJson !== undefined) {
       validateProfile(req.params.name, profileJson, dir); // 422 before anything is written
       gateProfileJson(profileJson);
-      const old = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
-      if (old && typeof old === "object") keepDerived(old, profileJson); // unreadable stored file: nothing to compare
+      const old = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return undefined; });
+      if (old !== undefined) keepDerived(old && typeof old === "object" && !Array.isArray(old) ? old : {}, profileJson); // unparsable stored file: nothing to compare
     }
     const sysFile = systemPrompt !== undefined ? await systemFile(dir) : ""; // refuse a symlink before writing anything
     if (profileJson !== undefined) await writeJson(join(dir, "profile.json"), profileJson);

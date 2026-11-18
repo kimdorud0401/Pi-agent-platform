@@ -53,9 +53,10 @@ export function Keys() {
   const saveEdit = async (confirmed = false) => {
     const k = list.find((x) => x.id === ed?.id);
     if (!ed || !k || busy) return;
-    if (ed.bad) { setErr("만료일을 끝까지 입력하거나 비우세요"); return; }
+    if (ed.bad && !ed.noExp) { setErr("만료일을 끝까지 입력하거나 비우세요"); return; }
     if (ed.admin && !k.admin && !confirmed) { setEd({ ...ed, ask: true }); return; }
     const body: Record<string, unknown> = {};
+    if (!ed.noExp && !ed.expires) { setErr("만료일을 입력하거나 ‘만료 없음’을 켜세요"); return; }
     if (JSON.stringify(ed.profiles) !== JSON.stringify(k.profiles)) body.profiles = ed.profiles;
     if (ed.admin !== k.admin) body.admin = ed.admin;
     if (ed.base !== k.canWriteBaseSession) body.canWriteBaseSession = ed.base;
@@ -116,6 +117,7 @@ ${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
                 <label className="check"><input type="checkbox" checked={ed.base} onChange={(e) => setEd({ ...ed, base: e.target.checked })} /> 기준 세션</label>
                 <label className="check">만료 <input type="date" aria-label="만료일" disabled={ed.noExp} value={ed.expires} onChange={(e) => setEd({ ...ed, bad: e.target.validity.badInput, expires: e.target.value })} /></label>
                 <label className="check"><input type="checkbox" checked={ed.noExp} onChange={(e) => setEd({ ...ed, noExp: e.target.checked })} /> 만료 없음</label>
+                {err && <span role="alert" className="alert">{err}</span>}
                 {ed.ask
                   ? <Confirm text={`${k.subject}에게 관리자 권한을 줄까요? 모든 프로파일·사용자·키를 관리할 수 있게 됩니다.`} yes={() => saveEdit(true)} no={() => setEd({ ...ed, ask: false })} />
                   : <><button className="primary sm" disabled={busy} onClick={() => saveEdit()}>저장</button><button className="sm" onClick={() => setEd(null)}>취소</button></>}

@@ -2,6 +2,7 @@ import path from "node:path";
 import type { AgentAdapter, AgentHandle, StartSpec } from "./adapter.ts";
 import { containerArgs, containerName, removeContainer } from "./container.ts";
 import { JsonlProcess } from "./jsonl-process.ts";
+import { runtimeAtLeast15 } from "../shared/profile.ts";
 import type { AgentEvent } from "../shared/types.ts";
 
 export class ModelError extends Error {
@@ -21,12 +22,14 @@ export class AgentStartError extends Error {
 
 export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   const pr = spec.profile;
+  // The D-2 flags are Pi 1.5 options: a hand-edited profile below 1.5 never passes them (an older Pi may reject them).
+  const v15 = runtimeAtLeast15(pr.runtimeVersion);
   // Pi's --no-extensions also drops the built-in MCP/codemode/tool-search extensions: load them explicitly (the path guard always loads).
-  const builtin = pr.piExtensions || !pr.piMcp ? [] : ["builtin:mcp", ...(pr.mcpTools.includes("codemode") ? ["builtin:codemode"] : []), ...(pr.mcpTools.includes("tool_search") ? ["builtin:tool-search"] : [])];
+  const builtin = !v15 || pr.piExtensions || !pr.piMcp ? [] : ["builtin:mcp", ...(pr.mcpTools.includes("codemode") ? ["builtin:codemode"] : []), ...(pr.mcpTools.includes("tool_search") ? ["builtin:tool-search"] : [])];
   return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
     "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : [])].join(","), "--model", pr.model, "--no-approve",
-    ...(pr.piContextFiles ? [] : ["--no-context-files"]), ...(pr.piExtensions ? [] : ["--no-extensions"]),
-    ...builtin.flatMap((b) => ["-e", b]), ...(pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...extra];
+    ...(!v15 || pr.piContextFiles ? [] : ["--no-context-files"]), ...(!v15 || pr.piExtensions ? [] : ["--no-extensions"]),
+    ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...extra];
 }
 
 export function piEnv(spec: StartSpec): Record<string, string> {

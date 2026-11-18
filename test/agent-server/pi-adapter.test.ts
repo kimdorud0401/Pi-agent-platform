@@ -16,7 +16,7 @@ const tmp = () => mkdtempSync(path.join(tmpdir(), "pi-adapter-"));
 
 const profile = (agentDir: string, model = "internal/m"): Profile => ({
   name: "p", agent: "pi", runtimeVersion: "1", model, tools: ["read", "grep", "find", "ls"], isolation: "account",
-  allowShellWithoutContainer: false, attachLotSummary: true, idleTimeoutSec: 600, agentDir,
+  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], idleTimeoutSec: 600, agentDir,
 });
 const mkSpec = (cliPath: string, over: Partial<StartSpec> = {}): StartSpec => {
   const root = tmp();
@@ -36,6 +36,32 @@ test("piArgs", () => {
   assert.deepEqual(piArgs(spec), ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", "s1",
     "--tools", "read,grep,find,ls", "--model", "internal/m", "--no-approve", "-e", spec.guardPath]);
   assert.deepEqual(piArgs(spec, ["--fork", "f"]).slice(-2), ["--fork", "f"]);
+});
+
+test("piArgs: 플래그 false면 --no-context-files/--no-extensions/--no-mcp, 순서 고정", () => {
+  const spec = fakeSpec();
+  spec.profile = { ...spec.profile, piContextFiles: false, piMcp: false, piExtensions: false, mcpTools: ["codemode"] };
+  assert.deepEqual(piArgs(spec).slice(10), ["--no-approve", "--no-context-files", "--no-extensions", "--no-mcp", "-e", spec.guardPath]);
+  assert.equal(piArgs(spec)[7], "read,grep,find,ls");
+});
+
+test("piArgs: 확장 끔 + MCP 켬이면 -e builtin:mcp, codemode가 있으면 -e builtin:codemode, --no-mcp 없음", () => {
+  const spec = fakeSpec();
+  spec.profile = { ...spec.profile, piExtensions: false, piMcp: true, mcpTools: ["codemode", "tool_search", "mcp__a__*"] };
+  const a = piArgs(spec);
+  assert.deepEqual(a.slice(10), ["--no-approve", "--no-extensions", "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search", "-e", spec.guardPath]);
+  assert.ok(!a.includes("--no-mcp"));
+  assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls,codemode,tool_search,mcp__a__*");
+  spec.profile = { ...spec.profile, mcpTools: [] };
+  assert.ok(!piArgs(spec).includes("builtin:codemode"));
+});
+
+test("piArgs: piMcp가 false면 mcpTools는 --tools에 들어가지 않음", () => {
+  const spec = fakeSpec();
+  spec.profile = { ...spec.profile, piMcp: false, mcpTools: ["codemode"] };
+  const a = piArgs(spec);
+  assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls");
+  assert.ok(a.includes("--no-mcp"));
 });
 
 test("piEnv는 서버 환경변수를 물려주지 않음", () => {
@@ -270,6 +296,23 @@ test("실제 Pi: fork한 복사본을 같은 ID로 다시 열면 원본 이력�
     await a.stop();
     const baseFile = path.join(spec.sessionDir, jsonl(spec.sessionDir)[0]);
     const copy = { ...spec, sessionDir: path.join(spec.cwd, "copy"), sessionId: "copy-1" };
+    await piAdapter.fork({ ...copy, sourceFile: baseFile });
+    assert.equal(jsonl(copy.sessionDir).length, 1);
+    const c = await piAdapter.start(copy);
+    try { assert.equal((await c.history()).length, 2); } finally { await c.stop(); }
+  } finally { await m.close(); }
+});
+
+test("실제 Pi: 세 플래그를 끈 프로파일로 대화하고 fork한 복사본에 이력이 있음", { skip, timeout: 30000 }, async () => {
+  const m = await startFakeModel();
+  const base = await realSpec(m);
+  const spec = { ...base, profile: { ...base.profile, piContextFiles: false, piMcp: false, piExtensions: false } };
+  try {
+    const a = await piAdapter.start(spec);
+    assert.ok((await a.send("hello", () => {})).length > 0);
+    await a.stop();
+    const baseFile = path.join(spec.sessionDir, jsonl(spec.sessionDir)[0]);
+    const copy = { ...spec, sessionDir: path.join(spec.cwd, "copy"), sessionId: "copy-2" };
     await piAdapter.fork({ ...copy, sourceFile: baseFile });
     assert.equal(jsonl(copy.sessionDir).length, 1);
     const c = await piAdapter.start(copy);

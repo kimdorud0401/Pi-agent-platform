@@ -20,8 +20,13 @@ export class AgentStartError extends Error {
 }
 
 export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
+  const pr = spec.profile;
+  // Pi's --no-extensions also drops the built-in MCP/codemode/tool-search extensions: load them explicitly (the path guard always loads).
+  const builtin = pr.piExtensions || !pr.piMcp ? [] : ["builtin:mcp", ...(pr.mcpTools.includes("codemode") ? ["builtin:codemode"] : []), ...(pr.mcpTools.includes("tool_search") ? ["builtin:tool-search"] : [])];
   return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
-    "--tools", spec.profile.tools.join(","), "--model", spec.profile.model, "--no-approve", "-e", spec.guardPath, ...extra];
+    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : [])].join(","), "--model", pr.model, "--no-approve",
+    ...(pr.piContextFiles ? [] : ["--no-context-files"]), ...(pr.piExtensions ? [] : ["--no-extensions"]),
+    ...builtin.flatMap((b) => ["-e", b]), ...(pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...extra];
 }
 
 export function piEnv(spec: StartSpec): Record<string, string> {

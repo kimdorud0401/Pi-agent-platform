@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { paths } from "../../src/shared/paths.ts";
-import { listProfiles, loadProfile, ProfileError } from "../../src/shared/profile.ts";
+import { listProfiles, loadProfile, ProfileError, runtimeAtLeast15 } from "../../src/shared/profile.ts";
 
 const root = await mkdtemp(join(tmpdir(), "profile-test-"));
 const P = paths(root, join(root, "logs"));
@@ -157,4 +157,27 @@ test("validateProfile은 loadProfile과 같은 메시지로 거부", async () =>
     const viaLoad = await loadProfile(P, "v1").catch((e) => e.message);
     assert.throws(() => validateProfile("v1", raw, P.profileDir("v1")), (e: any) => e instanceof ProfileError && e.statusCode === 422 && e.message === viaLoad);
   }
+});
+
+test("runtimeAtLeast15", () => {
+  for (const v of ["1.5.2", "1.5", "2.0.0", "1.10.0", "dev"]) assert.equal(runtimeAtLeast15(v), true, v);
+  for (const v of ["1", "1.4.9", "0.99.0", "", undefined, 15]) assert.equal(runtimeAtLeast15(v), false, String(v));
+});
+
+test("D-2 플래그: 없으면 true, false 유지, 불리언이 아니면 422", async () => {
+  await put("f1", ok);
+  const d = await loadProfile(P, "f1");
+  assert.deepEqual([d.piContextFiles, d.piMcp, d.piExtensions, d.mcpTools], [true, true, true, []]);
+  await put("f2", { ...ok, piContextFiles: false, piMcp: false, piExtensions: false });
+  const f = await loadProfile(P, "f2");
+  assert.deepEqual([f.piContextFiles, f.piMcp, f.piExtensions], [false, false, false]);
+  for (const k of ["piContextFiles", "piMcp", "piExtensions"]) await assert422(`f3${k}`, { ...ok, [k]: "false" }, k);
+});
+
+test("mcpTools: 형식에 안 맞으면 422", async () => {
+  await put("m1", { ...ok, mcpTools: ["codemode", "tool_search", "mcp__a_b__*"] });
+  assert.equal((await loadProfile(P, "m1")).mcpTools.length, 3);
+  for (const [i, v] of ["bash", "mcp__a__b", "mcp__a b__*"].entries()) await assert422(`m2${i}`, { ...ok, mcpTools: [v] }, "mcpTools");
+  await assert422("m3", { ...ok, mcpTools: "codemode" }, "mcpTools");
+  await assert422("m4", { ...ok, modelRefs: [""] }, "modelRefs");
 });

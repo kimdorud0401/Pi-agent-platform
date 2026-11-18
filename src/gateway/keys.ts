@@ -102,6 +102,25 @@ export class KeyStore {
     return true;
   }
 
+  // Changes only profiles, admin, canWriteBaseSession and expiresAt (null removes the expiry; a past date expires the key at once).
+  async update(id: string, patch: { profiles?: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string | null }): Promise<(Omit<KeyRecord, "hash" | "enc"> & { stored: boolean }) | null> {
+    if (typeof patch.expiresAt === "string" && Number.isNaN(Date.parse(patch.expiresAt))) throw Object.assign(new Error("invalid expiresAt"), { statusCode: 400 });
+    // shortcut: same lost-update risk as issue(); fine for admin-only, low-rate writes.
+    const data = await readJson<KeyFile>(this.file);
+    if (!data) return null;
+    if (!Array.isArray(data.keys)) throw new Error("keys.json is corrupt: no keys array");
+    const rec = data.keys.find((r) => r.id === id);
+    if (!rec) return null;
+    if (patch.profiles !== undefined) rec.profiles = [...patch.profiles];
+    if (patch.admin !== undefined) rec.admin = patch.admin;
+    if (patch.canWriteBaseSession !== undefined) rec.canWriteBaseSession = patch.canWriteBaseSession;
+    if (patch.expiresAt === null) delete rec.expiresAt;
+    else if (patch.expiresAt !== undefined) rec.expiresAt = patch.expiresAt;
+    await writeJson(this.file, data);
+    const { hash: _h, enc, profiles, ...rest } = rec;
+    return { ...rest, profiles: [...profiles], stored: typeof enc === "string" };
+  }
+
   // Re-read only when the file's mtime, size or inode changed (writeJson renames, so the inode
   // changes on every write). A missing file means no keys. A corrupt file throws and never
   // falls back to the previous cache.

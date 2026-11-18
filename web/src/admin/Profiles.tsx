@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
+import { atLeast15, PI15 } from "./gate.ts";
 
 type P = { name: string; valid: boolean; error?: string };
 type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean; keyNeedsReview?: boolean };
@@ -35,11 +36,14 @@ let unsaved = false;
 export const leaveOk = () => !unsaved || window.confirm("저장하지 않은 변경이 있습니다. 버리고 이동할까요?");
 
 const RO = ["read", "grep", "find", "ls"], RW = ["bash", "powershell", "write", "edit"];
-type ToolsForm = { iso: string; tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string };
+type ToolsForm = { iso: string; tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string; ctx: boolean; mcp: boolean; ext: boolean };
 const toolsOf = (pj: unknown): ToolsForm => {
   const o = (pj && typeof pj === "object" ? pj : {}) as Record<string, unknown>;
-  return { iso: typeof o.isolation === "string" ? o.isolation : "account", tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "" };
+  return { iso: typeof o.isolation === "string" ? o.isolation : "account", tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "", ctx: o.piContextFiles !== false, mcp: o.piMcp !== false, ext: o.piExtensions !== false };
 };
+
+// A flag is written when it is false or already in the file, so profiles that never had it stay byte-for-byte as they were.
+const flag = (o: Record<string, unknown>, k: string, v: boolean) => (v && !(k in o) ? {} : { [k]: v });
 
 const Unsaved = () => <span className="badge err" role="status">저장 안 됨</span>;
 
@@ -116,7 +120,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
     // Merge into the server's current profile.json (not an editor baseline), so other fields such as model are never reverted.
     return latestJson().then((o) => {
       if (!o) { setErr("profile.json을 읽을 수 없습니다"); return; }
-      return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: needShell && tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv } }, () => { setWarn(""); load("tools"); });
+      return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: needShell && tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv, ...flag(o, "piContextFiles", tf.ctx), ...flag(o, "piMcp", tf.mcp), ...flag(o, "piExtensions", tf.ext) } }, () => { setWarn(""); load("tools"); });
     }, (e) => { setErr(errText(e)); });
   };
   const flip = (t: string, on: boolean) => setTf({ ...tf, tools: on ? [...tf.tools, t] : tf.tools.filter((x) => x !== t) });
@@ -155,6 +159,14 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         <label><input type="checkbox" checked={tf.shell} onChange={(e) => setTf({ ...tf, shell: e.target.checked })} /> 셸 도구 허용 (컨테이너 없이 — 경로 차단이 셸을 막지 못함)</label>
         <label className="field">격리<select disabled title="profile.json에서만 바꿀 수 있음" value={tf.iso}><option>{tf.iso}</option></select></label>
         <label><input type="checkbox" checked={tf.attach} onChange={(e) => setTf({ ...tf, attach: e.target.checked })} /> lot 요약 첨부</label>
+        <fieldset disabled={!atLeast15(tf.rv)} title={atLeast15(tf.rv) ? undefined : PI15}><legend>Pi 1.5 자동 로드</legend>
+          <label><input type="checkbox" checked={tf.ctx} onChange={(e) => setTf({ ...tf, ctx: e.target.checked })} /> 폴더의 지시문 파일 읽기 (AGENTS.md·CLAUDE.md)</label>
+          {tf.ctx && <p className="alert">작업 폴더와 모든 상위 폴더의 AGENTS.md·CLAUDE.md가 프롬프트에 들어갑니다. 끄면 프로파일 agent 폴더의 AGENTS.md도 읽지 않습니다.</p>}
+          <label><input type="checkbox" checked={tf.mcp} onChange={(e) => setTf({ ...tf, mcp: e.target.checked })} /> MCP 사용</label>
+          {tf.mcp && <p className="alert">agent/mcp.json에 적힌 서버에 연결합니다. 도구 허용 목록은 MCP 도구를 막지 않습니다.</p>}
+          <label><input type="checkbox" checked={tf.ext} onChange={(e) => setTf({ ...tf, ext: e.target.checked })} /> 확장 자동 로드 (agent/extensions, settings.json의 extensions·packages)</label>
+          {tf.ext && <p className="alert">확장은 에이전트 서버에서 코드로 실행됩니다.</p>}
+        </fieldset>
         <label className="field">유휴 종료 시간 (초)<input type="number" min={1} value={tf.idle} onChange={(e) => setTf({ ...tf, idle: e.target.value })} /></label>
         <label className="field">런타임 버전<select value={tf.rv} onChange={(e) => setTf({ ...tf, rv: e.target.value })}>{[...new Set([...runtimes, tf.rv])].filter(Boolean).map((v) => <option key={v}>{v}</option>)}</select></label>
         <div className="actions">{dTools && <Unsaved />}<button className="primary">도구·실행 설정 저장</button></div>

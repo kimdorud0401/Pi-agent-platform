@@ -369,3 +369,69 @@ test("모델 키의 $·! 는 Pi 규칙대로 이스케이프 저장되고 연결
   const d = await e.call(e.admin, "GET", "/v1/admin/profiles/esc");
   assert.equal(d.json.model.keyNeedsReview, true); assert.ok(!d.text.includes("k$HOME"));
 });
+
+test("키 고치기: 200 후 목록에 반영, 없는 id 404, 빈 본문 400, 비관리자 403, 응답에 hash·enc 없음", async () => {
+  const e = await mk();
+  const issued = (await e.call(e.admin, "POST", "/v1/admin/keys", { subject: "dave", profiles: ["p1"] })).json;
+  const r = await e.call(e.admin, "PUT", `/v1/admin/keys/${issued.id}`, { profiles: ["p1", "p2"], admin: true, expiresAt: "2099-01-01T00:00:00.000Z" });
+  assert.equal(r.status, 200);
+  assert.ok(!("hash" in r.json) && !("enc" in r.json));
+  const row = (await e.call(e.admin, "GET", "/v1/admin/keys")).json.find((k: any) => k.id === issued.id);
+  assert.deepEqual(row.profiles, ["p1", "p2"]);
+  assert.equal(row.admin, true);
+  assert.equal((await e.call(e.admin, "PUT", `/v1/admin/keys/${issued.id}`, { expiresAt: null })).json.expiresAt, undefined);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/keys/deadbeef", { admin: true })).status, 404);
+  assert.equal((await e.call(e.admin, "PUT", `/v1/admin/keys/${issued.id}`, {})).status, 400);
+  assert.equal((await e.call(e.user, "PUT", `/v1/admin/keys/${issued.id}`, { admin: true })).status, 403);
+});
+
+test("모델 설정 변경: api를 보내지 않으면 기존 api 유지, 보내면 바뀜, 새 provider는 openai-completions", async () => {
+  const e = await mk();
+  await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "m4", runtimeVersion: "1.5.2", model: MODEL });
+  const file = path.join(e.p.profileDir("m4"), "agent", "models.json");
+  const api = () => JSON.parse(readFileSync(file, "utf8")).providers.internal.api;
+  assert.equal(api(), "openai-completions");
+  const cur = JSON.parse(readFileSync(file, "utf8"));
+  cur.providers.internal.api = "anthropic-messages";
+  writeFileSync(file, JSON.stringify(cur));
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/m4/model", { baseUrl: "http://m/v1", id: "a" })).status, 200);
+  assert.equal(api(), "anthropic-messages");
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/m4/model", { baseUrl: "http://m/v1", id: "a", api: "openai-responses" })).status, 200);
+  assert.equal(api(), "openai-responses");
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/m4/model", { baseUrl: "http://m/v1", id: "a", api: "bogus" })).status, 400);
+});
+
+test("profile.json 직접 편집으로 modelRefs·skills·mcpServers·mcpTools를 바꾸면 400, 다른 필드만 바꾸면 저장", async () => {
+  const e = await mk();
+  const base = { agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", modelRefs: ["s/a"] };
+  mkdirSync(e.p.profileDir("d1"), { recursive: true });
+  writeFileSync(path.join(e.p.profileDir("d1"), "profile.json"), JSON.stringify(base));
+  for (const extra of [{ modelRefs: ["s/b"] }, { modelRefs: undefined }, { skills: ["x"] }, { mcpServers: ["m"] }, { mcpTools: ["codemode"] }]) {
+    const r = await e.call(e.admin, "PUT", "/v1/admin/profiles/d1", { profileJson: { ...base, ...extra } });
+    assert.equal(r.status, 400, JSON.stringify(extra));
+  }
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/d1", { profileJson: { ...base, idleTimeoutSec: 99 } })).status, 200);
+});
+
+test("1.5 미만 프로파일에 piMcp:false 저장은 422, 1.5.2는 저장됨; 1.5 기능 값이 있는 프로파일을 1.4로 내리면 422", async () => {
+  const e = await mk();
+  const old = { agent: "pi", runtimeVersion: "1", model: "internal/fake" };
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, piMcp: false } })).status, 422);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, piMcp: true } })).status, 200);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, runtimeVersion: "1.5.2", piMcp: false } })).status, 200);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { profileJson: { ...old, runtimeVersion: "1.4.0", piMcp: false } })).status, 422);
+});
+
+test("새 프로파일(1.5.2)은 세 플래그가 false, 복사본은 원본 값", async () => {
+  const e = await mk();
+  const pjOf = (n: string) => JSON.parse(readFileSync(path.join(e.p.profileDir(n), "profile.json"), "utf8"));
+  await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "n15", runtimeVersion: "1.5.2", model: MODEL });
+  const a = pjOf("n15");
+  assert.deepEqual([a.piContextFiles, a.piMcp, a.piExtensions], [false, false, false]);
+  await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "n1", runtimeVersion: "1", model: MODEL });
+  assert.equal("piMcp" in pjOf("n1"), false);
+  await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "n15c", from: "n15" });
+  assert.deepEqual(pjOf("n15c"), a);
+  await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "n1c", from: "p1" });
+  assert.equal("piMcp" in pjOf("n1c"), false);
+});

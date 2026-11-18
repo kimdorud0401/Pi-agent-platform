@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
+import { Confirm } from "./Confirm.tsx";
 import { ProfilePicker } from "./ProfilePicker.tsx";
 import { expired, fmt } from "./time.ts";
 
@@ -17,6 +18,7 @@ export function Users({ me }: { me: { subject: string } }) {
   const [defaultPw, setDefaultPw] = useState(false);
   const [err, setErr] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [ask, setAsk] = useState(""); // "admin:<subject>" or "disable:<subject>": waiting for the inline confirm
   const [open, setOpen] = useState("");
   const [keyConfirm, setKeyConfirm] = useState(""); // a key id, or "all:<subject>"
   const [q, setQ] = useState("");
@@ -60,14 +62,16 @@ export function Users({ me }: { me: { subject: string } }) {
             <Fragment key={u.subject}>
             <tr>
               <td className="nowrap">{u.subject}{u.fixedAdmin && <> <span className="badge accent">고정 관리자</span></>}</td>
-              <td><input type="checkbox" aria-label={`${u.subject} 관리자`} title={self ? SELF : undefined} checked={u.admin} disabled={u.fixedAdmin || self} onChange={(e) => patch(u, { admin: e.target.checked })} /></td>
+              <td><input type="checkbox" aria-label={`${u.subject} 관리자`} title={self ? SELF : undefined} checked={u.admin} disabled={u.fixedAdmin || self} onChange={(e) => e.target.checked ? setAsk(`admin:${u.subject}`) : patch(u, { admin: false })} />
+                {ask === `admin:${u.subject}` && <Confirm text={`${u.subject}에게 관리자 권한을 줄까요? 모든 프로파일·사용자·키를 관리할 수 있게 됩니다.`} yes={() => { setAsk(""); patch(u, { admin: true }); }} no={() => setAsk("")} />}</td>
               <td>{edit?.subject === u.subject
                 ? <span className="cell"><ProfilePicker known={known} value={edit.profiles} onChange={(p) => setEdit({ subject: u.subject, profiles: p })} />
                   <button className="primary sm" onClick={() => run(async () => { await api(url(u.subject), { method: "PUT", body: { profiles: edit.profiles } }); setEdit(null); })}>저장</button><button className="sm" onClick={() => setEdit(null)}>취소</button></span>
                 : <span className="cell">{profiles.length ? profiles.map((n) => <span key={n}>{n}{unknownOf(profiles).includes(n) && <> <span className="badge err">없는 프로파일</span></>}</span>) : <span className="muted">없음</span>} <button className="ghost sm" onClick={() => setEdit({ subject: u.subject, profiles })}>고치기</button></span>}</td>
               <td><input type="checkbox" aria-label={`${u.subject} 채팅`} title={u.admin || u.fixedAdmin ? "관리자는 항상 채팅 가능" : undefined} checked={u.admin || u.fixedAdmin || u.chat !== false} disabled={u.admin || u.fixedAdmin} onChange={(e) => patch(u, { chat: e.target.checked })} /></td>
               <td><input type="checkbox" aria-label={`${u.subject} 기준 세션 쓰기`} checked={u.canWriteBaseSession} disabled={u.fixedAdmin} onChange={(e) => patch(u, { canWriteBaseSession: e.target.checked })} /></td>
-              <td><input type="checkbox" aria-label={`${u.subject} 정지`} title={self ? SELF : undefined} checked={u.disabled} disabled={u.fixedAdmin || self} onChange={(e) => patch(u, { disabled: e.target.checked })} /></td>
+              <td><input type="checkbox" aria-label={`${u.subject} 정지`} title={self ? SELF : undefined} checked={u.disabled} disabled={u.fixedAdmin || self} onChange={(e) => e.target.checked ? setAsk(`disable:${u.subject}`) : patch(u, { disabled: false })} />
+                {ask === `disable:${u.subject}` && <Confirm text={`${u.subject}을(를) 정지할까요? 로그인과 이 사용자의 키가 바로 막힙니다.`} yes={() => { setAsk(""); patch(u, { disabled: true }); }} no={() => setAsk("")} />}</td>
               <td>{pw?.subject === u.subject
                 ? <form className="cell" onSubmit={(e) => { e.preventDefault(); run(async () => { await api(`${url(u.subject)}/password`, { method: "PUT", body: { password: pw.text } }); setPw(null); }); }}>
                   <input type="password" autoComplete="new-password" aria-label={`${u.subject} 새 비밀번호`} placeholder="6자 이상" minLength={6} value={pw.text} onChange={(e) => setPw({ subject: u.subject, text: e.target.value })} />

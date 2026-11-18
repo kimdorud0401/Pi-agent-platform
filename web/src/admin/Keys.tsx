@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
 import { Icon } from "../icons.tsx";
 import { ProfilePicker } from "./ProfilePicker.tsx";
-import { expired, fmt } from "./time.ts";
+import { Confirm } from "./Confirm.tsx";
+import { dayStr, endOfDayIso, expired, fmt } from "./time.ts";
 
-const dayStr = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+type Ed = { id: string; profiles: string[]; admin: boolean; base: boolean; expires: string; noExp: boolean; bad: boolean; ask: boolean };
 
 type K = { id: string; subject: string; profiles: string[]; admin: boolean; canWriteBaseSession: boolean; expiresAt?: string; createdAt: string; stored: boolean };
 
@@ -21,6 +22,7 @@ export function Keys() {
   const [known, setKnown] = useState<string[] | null>(null); // null: loading or failed
   const [knownErr, setKnownErr] = useState("");
   const [q, setQ] = useState("");
+  const [ed, setEd] = useState<Ed | null>(null);
   useEffect(() => { api<{ name: string }[]>("/v1/admin/profiles").then((l) => setKnown(l.map((p) => p.name)), (e) => setKnownErr(errText(e))); }, []);
   const reload = useCallback(() => { api<K[]>("/v1/admin/keys").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, []);
   useEffect(reload, [reload]);
@@ -30,9 +32,8 @@ export function Keys() {
     let expiresAt: string | undefined;
     if (badDate) { setErr("만료일을 끝까지 입력하거나 비우세요"); return; }
     if (f.expires) {
-      const [y, m, d] = f.expires.split("-").map(Number);
       if (f.expires < dayStr(new Date())) { setErr("만료일이 지났습니다"); return; }
-      expiresAt = new Date(y, m - 1, d, 23, 59, 59, 999).toISOString(); // valid through the end of that local day
+      expiresAt = endOfDayIso(f.expires); // valid through the end of that local day
     }
     setBusy(true);
     try {
@@ -47,6 +48,24 @@ export function Keys() {
   // navigator.clipboard is missing on plain-http origins, so a sync throw must land in the same fallback
   const copy = () => Promise.resolve().then(() => navigator.clipboard.writeText(issued)).then(() => setNote("복사했습니다"), () => setNote("복사할 수 없습니다. 키를 직접 선택해 복사하세요."));
   const revoke = async (id: string) => { try { await api(`/v1/admin/keys/${encodeURIComponent(id)}`, { method: "DELETE" }); setConfirm(""); if (id === shownId) setIssued(""); reload(); } catch (x) { setErr(errText(x)); } };
+  const startEdit = (k: K) => setEd({ id: k.id, profiles: k.profiles, admin: k.admin, base: k.canWriteBaseSession, expires: k.expiresAt ? dayStr(new Date(k.expiresAt)) : "", noExp: !k.expiresAt, bad: false, ask: false });
+  // Sends only what changed; granting admin needs the inline confirm first.
+  const saveEdit = async (confirmed = false) => {
+    const k = list.find((x) => x.id === ed?.id);
+    if (!ed || !k || busy) return;
+    if (ed.bad) { setErr("만료일을 끝까지 입력하거나 비우세요"); return; }
+    if (ed.admin && !k.admin && !confirmed) { setEd({ ...ed, ask: true }); return; }
+    const body: Record<string, unknown> = {};
+    if (JSON.stringify(ed.profiles) !== JSON.stringify(k.profiles)) body.profiles = ed.profiles;
+    if (ed.admin !== k.admin) body.admin = ed.admin;
+    if (ed.base !== k.canWriteBaseSession) body.canWriteBaseSession = ed.base;
+    if (ed.noExp) { if (k.expiresAt) body.expiresAt = null; }
+    else if (ed.expires && ed.expires !== (k.expiresAt ? dayStr(new Date(k.expiresAt)) : "")) body.expiresAt = endOfDayIso(ed.expires);
+    if (!Object.keys(body).length) { setEd(null); return; }
+    setBusy(true);
+    try { await api(`/v1/admin/keys/${encodeURIComponent(k.id)}`, { method: "PUT", body }); setEd(null); setErr(""); reload(); }
+    catch (x) { setErr(errText(x)); setEd({ ...ed, ask: false }); } finally { setBusy(false); }
+  };
   const show = async (id: string) => {
     try { const r = await api<{ key: string }>(`/v1/admin/keys/${encodeURIComponent(id)}/key`); setIssued(r.key); setShownId(id); setNote(""); setErr(""); }
     catch (x) { setErr((x as { status?: number }).status === 404 ? "이 키는 원문이 저장돼 있지 않습니다" : errText(x)); }
@@ -83,12 +102,26 @@ ${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
         <table className="data">
           <thead><tr><th>ID</th><th>대상</th><th>프로파일</th><th>관리자</th><th>기준 세션</th><th>발급일</th><th>만료</th><th><span className="sr-only">작업</span></th></tr></thead>
           <tbody>{shown.map((k) => (
-            <tr key={k.id}>
+            <Fragment key={k.id}>
+            <tr>
               <td className="mono">{k.id}</td><td className="nowrap">{k.subject}</td><td>{k.profiles.join(", ")}</td><td>{k.admin ? <span className="badge accent">예</span> : ""}</td><td>{k.canWriteBaseSession ? <span className="badge">예</span> : ""}</td><td className="nowrap" title={k.createdAt}>{fmt(k.createdAt)}</td><td className="nowrap" title={k.expiresAt}>{fmt(k.expiresAt)}{expired(k.expiresAt) && <> <span className="badge err">만료</span></>}</td>
-              <td className="nowrap">{k.stored && <button className="sm" onClick={() => show(k.id)}>보기</button>} {confirm === k.id
+              <td className="nowrap">{k.stored && <button className="sm" onClick={() => show(k.id)}>보기</button>} <button className="sm" onClick={() => startEdit(k)}>고치기</button> {confirm === k.id
                 ? <span className="confirm">폐기할까요? <button className="danger sm" onClick={() => revoke(k.id)}>예</button><button className="sm" onClick={() => setConfirm("")}>아니오</button></span>
                 : <button className="danger sm" onClick={() => setConfirm(k.id)}>폐기</button>}</td>
-            </tr>))}
+            </tr>
+            {ed?.id === k.id && <tr><td colSpan={8}>
+              <div className="cell">
+                <ProfilePicker known={known} value={ed.profiles} onChange={(profiles) => setEd({ ...ed, profiles })} />
+                <label className="check"><input type="checkbox" checked={ed.admin} onChange={(e) => setEd({ ...ed, admin: e.target.checked, ask: false })} /> 관리자</label>
+                <label className="check"><input type="checkbox" checked={ed.base} onChange={(e) => setEd({ ...ed, base: e.target.checked })} /> 기준 세션</label>
+                <label className="check">만료 <input type="date" aria-label="만료일" disabled={ed.noExp} value={ed.expires} onChange={(e) => setEd({ ...ed, bad: e.target.validity.badInput, expires: e.target.value })} /></label>
+                <label className="check"><input type="checkbox" checked={ed.noExp} onChange={(e) => setEd({ ...ed, noExp: e.target.checked })} /> 만료 없음</label>
+                {ed.ask
+                  ? <Confirm text={`${k.subject}에게 관리자 권한을 줄까요? 모든 프로파일·사용자·키를 관리할 수 있게 됩니다.`} yes={() => saveEdit(true)} no={() => setEd({ ...ed, ask: false })} />
+                  : <><button className="primary sm" disabled={busy} onClick={() => saveEdit()}>저장</button><button className="sm" onClick={() => setEd(null)}>취소</button></>}
+              </div>
+            </td></tr>}
+            </Fragment>))}
             {!shown.length && <tr><td colSpan={8} className="none">{list.length ? "검색 결과가 없습니다" : "발급된 키가 없습니다"}</td></tr>}</tbody>
         </table>
       </div>

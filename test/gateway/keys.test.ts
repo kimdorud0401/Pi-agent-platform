@@ -233,3 +233,26 @@ test("비밀값이 없으면 원문을 저장하지 않음", async (t) => {
   assert.equal(await s.reveal(id), null);
   assert.equal((await s.list())[0].stored, false);
 });
+
+test("update는 권한·만료만 바꾸고 키는 그대로 검증됨", async (t) => {
+  const f = await fresh(t);
+  const s = new KeyStore(f);
+  const { id, key } = await s.issue({ subject: "sysA", profiles: ["p1"] });
+  const hash = JSON.parse(await readFile(f, "utf8")).keys[0].hash;
+  const rec = await s.update(id, { profiles: ["p2", "p3"], admin: true, canWriteBaseSession: true });
+  assert.deepEqual(rec?.profiles, ["p2", "p3"]);
+  assert.equal("hash" in rec!, false);
+  assert.deepEqual(await s.verify(key), { subject: "sysA", profiles: ["p2", "p3"], admin: true, canWriteBaseSession: true });
+  assert.equal(JSON.parse(await readFile(f, "utf8")).keys[0].hash, hash);
+});
+
+test("update: 없는 id는 null, 잘못된 expiresAt 400, null이면 만료 제거, 과거 날짜면 즉시 만료", async (t) => {
+  const s = new KeyStore(await fresh(t));
+  assert.equal(await s.update("deadbeef", { admin: true }), null);
+  const { id, key } = await s.issue({ subject: "sysA", profiles: ["p1"], expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+  await assert.rejects(s.update(id, { expiresAt: "nonsense" }), (e: any) => e.statusCode === 400);
+  assert.equal((await s.update(id, { expiresAt: null }))?.expiresAt, undefined);
+  assert.ok(await s.verify(key));
+  await s.update(id, { expiresAt: new Date(Date.now() - 1000).toISOString() });
+  assert.equal(await s.verify(key), null);
+});

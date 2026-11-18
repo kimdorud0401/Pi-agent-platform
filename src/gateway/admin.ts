@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
-import { listProfiles, loadProfile, ProfileError, validateProfile } from "../shared/profile.ts";
+import { listProfiles, loadProfile, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import type { GatewayConfig } from "./http.ts";
 import { fromPiLiteral, piLiteral } from "./pi-literal.ts";
 import { liveServers } from "./route.ts";
@@ -13,6 +13,20 @@ import { DEFAULT_ADMIN } from "./users.ts";
 import type { UserPatch } from "./users.ts";
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
+const PI15 = "이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다";
+// 422 when the profile's runtime is below 1.5.
+export const gate = (profileJson: any) => { if (!runtimeAtLeast15(profileJson?.runtimeVersion)) throw fail(422, PI15); };
+// For whole-profile.json writes: 422 when a below-1.5 profile carries any 1.5-only value.
+export const gateProfileJson = (pj: any) => {
+  if (runtimeAtLeast15(pj?.runtimeVersion)) return;
+  const used = (v: unknown) => Array.isArray(v) && v.length > 0;
+  if (pj?.piContextFiles === false || pj?.piMcp === false || pj?.piExtensions === false || used(pj?.modelRefs) || used(pj?.skills) || used(pj?.mcpServers) || used(pj?.mcpTools)) throw fail(422, PI15);
+};
+// Registry-derived fields are changed on their own screens; the raw editor must not drift from the managed files.
+export const keepDerived = (oldPj: any, newPj: any) => {
+  for (const k of ["modelRefs", "skills", "mcpServers", "mcpTools"])
+    if (JSON.stringify(oldPj?.[k] ?? null) !== JSON.stringify(newPj?.[k] ?? null)) throw fail(400, "modelRefs, skills, mcpServers and mcpTools are changed on their own screens");
+};
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const MAX_PROMPT = 200_000;
 const missing = (e: any) => e?.code === "ENOENT";
@@ -60,9 +74,10 @@ const modelSchema = {
     apiKey: { type: "string", maxLength: 500, pattern: "^[\\x21-\\x7e]*$" },
     contextWindow: { type: "integer", minimum: 1024, maximum: 10_000_000 },
     maxTokens: { type: "integer", minimum: 1, maximum: 1_000_000 },
+    api: { enum: ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"] },
   },
 } as const;
-type ModelInput = { baseUrl: string; id: string; apiKey?: string; contextWindow?: number; maxTokens?: number };
+type ModelInput = { baseUrl: string; id: string; apiKey?: string; contextWindow?: number; maxTokens?: number; api?: string };
 
 export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: ReturnType<typeof paths>): void {
   const adminOnly = async (req: FastifyRequest) => {
@@ -122,7 +137,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const prev = i >= 0 ? models[i] : undefined;
     const entry = { ...prev, id: m.id, contextWindow: m.contextWindow ?? prev?.contextWindow ?? 64000, maxTokens: m.maxTokens ?? prev?.maxTokens ?? 4096 };
     if (i >= 0) models[i] = entry; else models.push(entry);
-    providers[PROVIDER] = { ...(typeof old === "object" && old !== null ? old : {}), baseUrl: m.baseUrl, api: "openai-completions", apiKey, models };
+    providers[PROVIDER] = { ...(typeof old === "object" && old !== null ? old : {}), baseUrl: m.baseUrl, api: m.api ?? (typeof old?.api === "string" ? old.api : "openai-completions"), apiKey, models };
     await mkdir(join(dir, "agent"), { recursive: true });
     await writeJson(file, { ...data, providers });
   };
@@ -200,8 +215,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
     const src = fresh ? "" : await dirOf(from);
     const dst = p.profileDir(name);
-    const profileJson = fresh ? { agent: "pi", runtimeVersion, model: `${PROVIDER}/${model!.id}`, tools: ["read", "grep", "find", "ls"], isolation: "account", allowShellWithoutContainer: false } : null;
-    if (profileJson) validateProfile(name, profileJson, dst); // 422 before anything is written
+    const profileJson = fresh ? { agent: "pi", runtimeVersion, model: `${PROVIDER}/${model!.id}`, tools: ["read", "grep", "find", "ls"], isolation: "account", allowShellWithoutContainer: false, ...(runtimeAtLeast15(runtimeVersion) ? { piContextFiles: false, piMcp: false, piExtensions: false } : {}) } : null;
+    if (profileJson) { validateProfile(name, profileJson, dst); gateProfileJson(profileJson); } // 422 before anything is written
     await mkdir(p.profilesRoot, { recursive: true });
     try { await mkdir(dst); } catch (e: any) { throw e.code === "EEXIST" ? fail(409, `profile "${name}" already exists`) : e; }
     try {
@@ -343,7 +358,12 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
     target(req, req.params.name);
     const dir = await dirOf(req.params.name);
-    if (profileJson !== undefined) validateProfile(req.params.name, profileJson, dir); // 422 before anything is written
+    if (profileJson !== undefined) {
+      validateProfile(req.params.name, profileJson, dir); // 422 before anything is written
+      gateProfileJson(profileJson);
+      const old = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+      if (old && typeof old === "object") keepDerived(old, profileJson); // unreadable stored file: nothing to compare
+    }
     const sysFile = systemPrompt !== undefined ? await systemFile(dir) : ""; // refuse a symlink before writing anything
     if (profileJson !== undefined) await writeJson(join(dir, "profile.json"), profileJson);
     if (systemPrompt !== undefined) {

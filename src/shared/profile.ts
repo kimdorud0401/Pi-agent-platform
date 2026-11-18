@@ -12,6 +12,15 @@ export class ProfileError extends Error {
   }
 }
 
+// Leading "major.minor" of runtimeVersion; a string without it (custom folder name) counts as supported. "1" is 1.0.
+export function runtimeAtLeast15(version: unknown): boolean {
+  if (typeof version !== "string" || version === "") return false;
+  const m = /^(\d+)(?:\.(\d+))?/.exec(version);
+  if (!m) return true;
+  const major = Number(m[1]);
+  return major > 1 || (major === 1 && Number(m[2] ?? 0) >= 5);
+}
+
 export type Profile = {
   name: string;
   agent: "pi";
@@ -23,11 +32,16 @@ export type Profile = {
   attachLotSummary: boolean;
   idleTimeoutSec: number;
   responseSchema?: object;
+  piContextFiles: boolean;
+  piMcp: boolean;
+  piExtensions: boolean;
+  mcpTools: string[];
   agentDir: string;
 };
 
 const DEFAULT_TOOLS = ["read", "grep", "find", "ls"];
 const TOOL_NAME_RE = /^[a-z][a-z0-9_-]*$/;
+const MCP_TOOL_RE = /^(codemode|tool_search|mcp__[A-Za-z0-9_]{1,64}__\*)$/;
 
 const fail = (reason: string): never => {
   throw new ProfileError(422, reason);
@@ -87,6 +101,21 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     return fail(`profile "${name}": responseSchema must be an object`);
   }
 
+  for (const k of ["piContextFiles", "piMcp", "piExtensions"]) {
+    if (raw[k] !== undefined && typeof raw[k] !== "boolean") return fail(`profile "${name}": ${k} must be a boolean`);
+  }
+  const mcpTools: unknown = raw.mcpTools ?? [];
+  if (!Array.isArray(mcpTools) || mcpTools.length > 64 || !mcpTools.every((t) => typeof t === "string" && MCP_TOOL_RE.test(t))) {
+    return fail(`profile "${name}": mcpTools must be an array (max 64) of codemode, tool_search or mcp__<server>__*`);
+  }
+  // Registry selections (written by their own screens): shape only.
+  for (const k of ["modelRefs", "skills", "mcpServers"]) {
+    const v = raw[k];
+    if (v !== undefined && (!Array.isArray(v) || v.length > 200 || !v.every((x) => nonEmpty(x) && x.length <= 200))) {
+      return fail(`profile "${name}": ${k} must be an array of non-empty strings`);
+    }
+  }
+
   return {
     name,
     agent: "pi",
@@ -98,6 +127,10 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     attachLotSummary: raw.attachLotSummary ?? true,
     idleTimeoutSec,
     ...(raw.responseSchema !== undefined ? { responseSchema: raw.responseSchema } : {}),
+    piContextFiles: raw.piContextFiles ?? true,
+    piMcp: raw.piMcp ?? true,
+    piExtensions: raw.piExtensions ?? true,
+    mcpTools: mcpTools as string[],
     agentDir: join(dir, "agent"),
   };
 }

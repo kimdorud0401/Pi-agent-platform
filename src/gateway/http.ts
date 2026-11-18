@@ -289,6 +289,13 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       req.audit = { target: req.params.id };
       return reply.header("cache-control", "no-store").send({ key });
     });
+    v1.put<{ Params: { id: string }; Body: { profiles?: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string | null } }>(
+      "/admin/keys/:id", { schema: { body: { type: "object", additionalProperties: false, minProperties: 1, properties: { profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: { type: ["string", "null"], minLength: 1, maxLength: 200 } } } }, preValidation: adminOnly }, async (req) => {
+        const rec = await cfg.keys.update(req.params.id, req.body);
+        if (!rec) throw fail(404, "key not found");
+        req.audit = { target: req.params.id };
+        return rec;
+      });
     v1.delete<{ Params: { id: string } }>("/admin/keys/:id", { preValidation: adminOnly }, async (req, reply) => {
       if (!(await cfg.keys.revoke(req.params.id))) throw fail(404, "key not found");
       req.audit = { target: req.params.id }; // only an id that matched: a pasted raw key never reaches the log

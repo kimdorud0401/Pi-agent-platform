@@ -26,6 +26,7 @@ export function buildBridge(cfg: BridgeConfig): { app: FastifyInstance; idle(): 
     ...(cfg.defaultProfile ? { defaultProfile: cfg.defaultProfile } : {}), replyTimeoutSec: cfg.replyTimeoutSec,
   });
   const pending = new Set<Promise<void>>();
+  const chains = new Map<string, Promise<void>>();
   const idle = async () => { while (pending.size) await Promise.all([...pending]); };
 
   async function process(msg: IncomingMessage) {
@@ -63,7 +64,14 @@ export function buildBridge(cfg: BridgeConfig): { app: FastifyInstance; idle(): 
       app.log.error({ err: why(e) }, "seen store failed");
       return reply.code(503).send({ error: "state store unavailable" });
     }
-    const p: Promise<void> = process(msg).catch((e) => app.log.error({ err: why(e) }, "processing failed")).finally(() => pending.delete(p));
+    // One chain per conversation keeps arrival order (/new before the question); the entry goes away when its chain drains.
+    // shortcut: order holds per process only; several bridge instances need sticky routing by conversation.
+    const prev = chains.get(msg.conversation) ?? Promise.resolve();
+    const p: Promise<void> = prev.then(() => process(msg)).catch((e) => app.log.error({ err: why(e) }, "processing failed")).finally(() => {
+      pending.delete(p);
+      if (chains.get(msg.conversation) === p) chains.delete(msg.conversation);
+    });
+    chains.set(msg.conversation, p);
     pending.add(p);
     return reply.code(ack.status).send(ack.body);
   });

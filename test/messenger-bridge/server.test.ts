@@ -189,3 +189,37 @@ test("다른 경로와 본문 크기", async () => {
   const r = await new Promise<number>((res) => { const q = http.request({ host: "127.0.0.1", port: b.port, method: "POST", path: "/messenger/webhook" }, (x) => { x.resume(); res(x.statusCode!); }); q.end(); });
   assert.equal(r, 401);
 });
+
+test("같은 대화의 메시지는 도착 순서대로 처리 (/new → 질문 → /where)", async () => {
+  const bb = await mk();
+  const n = m.got.length;
+  for (const [i, t] of ["/new", "ordered question", "/where"].entries()) {
+    assert.equal((await post(bb.port, msg("ord" + i, t, { conversation: "ord" }))).status, 200);
+  }
+  await waitFor(() => m.got.length === n + 3);
+  const [a, q, w] = m.got.slice(n).map((g) => g.text);
+  assert.doesNotMatch(a!, /echo:/);
+  assert.equal(q, "echo: ordered question");
+  assert.match(w!, /p1/);
+});
+
+test("다른 대화는 동시에 처리", async () => {
+  const bb = await mk({ replyTimeoutSec: 2 });
+  await connect(bb, "hang"); // reuse earlier bindings: agent slots are scarce
+  const n = m.got.length;
+  await post(bb.port, msg("cc1", "__hang__", { conversation: "hang" }));
+  await post(bb.port, msg("cc2", "quick", { conversation: "c1" }));
+  await waitFor(() => m.got.length === n + 1, 1500);
+  assert.equal(m.got[n]!.text, "echo: quick");
+  await waitFor(() => m.got.length === n + 2, 15000);
+  assert.match(m.got[n + 1]!.text, /잠시 뒤 다시/);
+});
+
+test("앞 메시지의 처리가 실패해도 다음 메시지는 처리", async () => {
+  const bad = await fakeMessenger("500");
+  const bb = await mk({}, bad.url);
+  await post(bb.port, msg("fl1", "/help", { conversation: "failc" }));
+  await post(bb.port, msg("fl2", "/help", { conversation: "failc" }));
+  await waitFor(() => bad.got.length === 2);
+  await bb.idle();
+});

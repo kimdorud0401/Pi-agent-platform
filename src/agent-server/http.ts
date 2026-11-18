@@ -43,7 +43,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
 
   app.setErrorHandler((err: any, req, reply) => {
     const { status, body } = bodyOf(err);
-    if (status === 500) logInternal(req.log, err);
+    if (status === 500 || err?.internalDetail) logInternal(req.log, err);
     return reply.code(status).send(body);
   });
 
@@ -115,7 +115,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
       } catch (err: any) {
         if (!started) throw err; // nothing sent yet: a normal JSON error
         const { status, body } = bodyOf(err);
-        if (status === 500) logInternal(req.log, err);
+        if (status === 500 || err?.internalDetail) logInternal(req.log, err);
         const { error, ...extra } = body;
         emit({ type: "error", message: error, status, ...extra });
       } finally {

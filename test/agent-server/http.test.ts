@@ -246,9 +246,37 @@ test("I4: 시작 실패의 stderr 끝부분은 로그에만 남고 응답 본문
     await manager.start();
     const id = (await post(app, "/internal/sessions/p1", { kind: "plain", id: "x-failstart" })).json().id;
     const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "hello" });
-    assert.equal(r.statusCode, 500);
+    assert.equal(r.statusCode, 502);
+    assert.deepEqual(r.json(), { error: "agent failed to start" });
     assert.ok(!r.body.includes("bad agent dir"), r.body);
     assert.ok(lines.some((l) => l.includes("bad agent dir")), "the stderr tail is in the log");
+  } finally {
+    await app.close();
+    await manager.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("I5: cli.js가 없으면 502 'agent failed to start', 경로는 로그에만", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "http-i5-"));
+  const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
+  mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
+  writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
+  const missing = path.join(root, "no-such-runtime", "cli.js");
+  const manager = new SessionManager({
+    nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
+    localRunDir: path.join(root, "local"), adapters: { pi: piAdapter }, cliPathFor: () => missing, leaseTtlMs: 3000, renewMs: 300,
+  });
+  const lines: string[] = [];
+  const app = buildAgentServer(manager, TOKEN, { logger: { level: "info", stream: { write: (s: string) => void lines.push(s) } } });
+  try {
+    await manager.start();
+    const id = (await post(app, "/internal/sessions/p1", { kind: "plain" })).json().id;
+    const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "hello" });
+    assert.equal(r.statusCode, 502);
+    assert.deepEqual(r.json(), { error: "agent failed to start" });
+    assert.ok(!r.body.includes("no-such-runtime"), r.body);
+    assert.ok(lines.some((l) => l.includes("no-such-runtime")), "the detail is in the log");
   } finally {
     await app.close();
     await manager.stop();

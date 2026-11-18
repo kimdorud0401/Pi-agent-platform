@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
-import { ModelError, piAdapter, piArgs, piEnv } from "../../src/agent-server/pi-adapter.ts";
+import { AgentStartError, ModelError, piAdapter, piArgs, piEnv } from "../../src/agent-server/pi-adapter.ts";
 import type { Profile } from "../../src/shared/profile.ts";
 import type { AgentEvent } from "../../src/shared/types.ts";
 import { startFakeModel } from "../fixtures/fake-model.mjs";
@@ -145,7 +145,14 @@ test("마지막 assistant가 stopReason error면 ModelError(502), 이전 답을 
 });
 
 test("start는 get_state 실패 시 거부", async () => {
-  await assert.rejects(piAdapter.start(fakeSpec({ sessionId: "failstate" })), /bad model/);
+  await assert.rejects(piAdapter.start(fakeSpec({ sessionId: "failstate" })), (e: any) => e instanceof AgentStartError && e.statusCode === 502 && e.message === "agent failed to start" && /bad model/.test(e.internalDetail));
+});
+
+test("start·fork는 cliPath가 없으면 502 AgentStartError, 경로는 메시지에 없음", async () => {
+  const missing = path.join(tmp(), "no", "cli.js");
+  const ok = (e: any) => e instanceof AgentStartError && e.statusCode === 502 && e.message === "agent failed to start" && e.internalDetail.length > 0;
+  await assert.rejects(piAdapter.start(mkSpec(missing)), ok);
+  await assert.rejects(piAdapter.fork({ ...mkSpec(missing), sourceFile: "x" }), ok);
 });
 
 test("프로세스가 요청 중 죽으면 send 거부, onExit 호출", async () => {
@@ -194,7 +201,7 @@ test("fork는 복사본 폴더에 새 파일을 만들고 원본을 바꾸지 �
 });
 
 test("fork는 get_state 실패 시 거부", async () => {
-  await assert.rejects(piAdapter.fork({ ...fakeSpec({ sessionId: "failstate" }), sourceFile: "nope" }), /bad model/);
+  await assert.rejects(piAdapter.fork({ ...fakeSpec({ sessionId: "failstate" }), sourceFile: "nope" }), (e: any) => e instanceof AgentStartError && /bad model/.test(e.internalDetail));
 });
 
 // ---- real Pi (needs PI_CLI) ----

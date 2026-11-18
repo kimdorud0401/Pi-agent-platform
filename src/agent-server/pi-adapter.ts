@@ -8,6 +8,17 @@ export class ModelError extends Error {
   statusCode = 502;
 }
 
+// Start failures answer 502 with a fixed message; paths, stderr and Pi's own error text stay in internalDetail (log only).
+export class AgentStartError extends Error {
+  statusCode = 502;
+  internalDetail: string;
+  constructor(cause: unknown) {
+    super("agent failed to start", { cause });
+    const c = cause as any;
+    this.internalDetail = [c instanceof Error ? c.message : String(c), c?.internalDetail].filter(Boolean).join("\n");
+  }
+}
+
 export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
     "--tools", spec.profile.tools.join(","), "--model", spec.profile.model, "--no-approve", "-e", spec.guardPath, ...extra];
@@ -49,6 +60,16 @@ async function getState(proc: JsonlProcess) {
     if (e instanceof Error && proc.stderr) Object.defineProperty(e, "internalDetail", { value: proc.stderr.slice(-2048), enumerable: false });
     await proc.stop();
     throw e;
+  }
+}
+
+async function launch(spec: StartSpec, extra?: string[]) {
+  try {
+    const proc = await spawnPi(spec, extra);
+    await getState(proc); // a bad model or broken install fails here, not on the first message
+    return proc;
+  } catch (e) {
+    throw new AgentStartError(e);
   }
 }
 
@@ -155,13 +176,10 @@ class PiHandle implements AgentHandle {
 
 export const piAdapter: AgentAdapter = {
   async start(spec) {
-    const proc = await spawnPi(spec);
-    await getState(proc); // a bad model or broken install fails here, not on the first message
+    const proc = await launch(spec);
     return new PiHandle(proc) as AgentHandle;
   },
   async fork(spec) {
-    const proc = await spawnPi(spec, ["--fork", spec.sourceFile]);
-    await getState(proc);
-    await proc.stop();
+    await (await launch(spec, ["--fork", spec.sourceFile])).stop();
   },
 };

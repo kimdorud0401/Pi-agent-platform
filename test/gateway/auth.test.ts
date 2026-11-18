@@ -330,5 +330,23 @@ test("비밀번호 로그인 5회 연속 실패는 5분 잠금(429), 시간이 �
   assert.equal(await call("other", "secret1"), 401); // other ids are not locked
   t += 5 * 60_000 + 1;
   assert.equal(await call("pw3", "secret1"), 204);
+});
 
+test("동시에 보낸 틀린 비밀번호도 횟수에 들어가 잠기고, 잠긴 뒤에는 맞는 비밀번호도 429", async () => {
+  const e = await mk();
+  await e.users.put("pw4", { profiles: ["p1"], chat: true });
+  await e.users.setPassword("pw4", "secret1");
+  const rs = await Promise.all(Array.from({ length: 6 }, (_, i) => e.call("POST", "/auth/password-login", O, { id: "pw4", password: `bad${i}` })));
+  assert.ok(rs.some((r) => r.status === 429), rs.map((r) => r.status).join());
+  assert.equal((await e.call("POST", "/auth/password-login", O, { id: "pw4", password: "secret1" })).status, 429);
+});
+
+test("/auth/password도 5회 연속 실패하면 429(맞는 비밀번호도)", async () => {
+  const e = await mk();
+  await e.users.put("pw5", { profiles: ["p1"], chat: true });
+  await e.users.setPassword("pw5", "secret1");
+  const cookie = cookieOf(await e.call("POST", "/auth/password-login", O, { id: "pw5", password: "secret1" }));
+  const change = (current: string) => e.call("POST", "/auth/password", { cookie, ...O }, { current, password: "newpass1" });
+  for (let i = 0; i < 5; i++) assert.equal((await change("bad")).status, 401);
+  assert.equal((await change("secret1")).status, 429);
 });

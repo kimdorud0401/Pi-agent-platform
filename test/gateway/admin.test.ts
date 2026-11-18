@@ -224,6 +224,17 @@ test("모델 설정 변경: 다른 모델 항목과 생략한 contextWindow/maxT
   assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).providers.internal.models, [{ id: "a", contextWindow: 32000, maxTokens: 8192 }, { id: "b", contextWindow: 16000, maxTokens: 2048 }, { id: "c", contextWindow: 64000, maxTokens: 4096 }]);
 });
 
+test("모델 설정 변경: 기존 internal provider의 다른 필드 보존", async () => {
+  const e = await mk();
+  await e.call(e.admin, "POST", "/v1/admin/profiles", { name: "m3", runtimeVersion: "1.5.2", model: MODEL });
+  const file = path.join(e.p.profileDir("m3"), "agent", "models.json");
+  const cur = JSON.parse(readFileSync(file, "utf8"));
+  cur.providers.internal.headers = { "x-team": "t" };
+  writeFileSync(file, JSON.stringify(cur));
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/m3/model", { baseUrl: "http://m/v1", id: "a" })).status, 200);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).providers.internal.headers, { "x-team": "t" });
+});
+
 test("/v1/admin/warnings: 기본 관리자 비밀번호 여부, 비관리자 403", async () => {
   const e = await mk();
   await e.users.ensureDefaultAdmin();

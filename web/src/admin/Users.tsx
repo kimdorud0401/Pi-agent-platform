@@ -12,7 +12,8 @@ const SELF = "본인 계정은 바꿀 수 없습니다";
 export function Users({ me }: { me: { subject: string } }) {
   const [list, setList] = useState<U[]>([]);
   const [keys, setKeys] = useState<K[]>([]);
-  const [known, setKnown] = useState<string[]>([]);
+  const [known, setKnown] = useState<string[] | null>(null); // null: loading or failed, so no "unknown profile" badges
+  const [knownErr, setKnownErr] = useState("");
   const [defaultPw, setDefaultPw] = useState(false);
   const [err, setErr] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -22,23 +23,25 @@ export function Users({ me }: { me: { subject: string } }) {
   const [edit, setEdit] = useState<{ subject: string; profiles: string[] } | null>(null);
   const [pw, setPw] = useState<{ subject: string; text: string } | null>(null);
   const [nu, setNu] = useState({ subject: "", profiles: [] as string[] });
-  const reload = useCallback(() => {
-    api<U[]>("/v1/admin/users").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e)));
-    api<K[]>("/v1/admin/keys").then(setKeys, (e) => setErr(errText(e)));
-    api<{ defaultAdminPassword: boolean }>("/v1/admin/warnings").then((w) => setDefaultPw(w.defaultAdminPassword), () => {});
-  }, []);
-  useEffect(reload, [reload]);
-  useEffect(() => { api<{ name: string }[]>("/v1/admin/profiles").then((l) => setKnown(l.map((p) => p.name)), () => {}); }, []);
-  const run = async (f: () => Promise<unknown>) => { let m = ""; try { await f(); } catch (e) { m = errText(e); } reload(); if (m) setErr(m); };
+  // Resolves after every load finished; the load error (if any) is set once, here.
+  const reload = useCallback(() => Promise.all([
+    api<U[]>("/v1/admin/users").then((l) => { setList(l); return ""; }, errText),
+    api<K[]>("/v1/admin/keys").then((k) => { setKeys(k); return ""; }, errText),
+    api<{ defaultAdminPassword: boolean }>("/v1/admin/warnings").then((w) => setDefaultPw(w.defaultAdminPassword), () => {}),
+  ]).then(([a, b]) => setErr(a || b)), []);
+  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => { api<{ name: string }[]>("/v1/admin/profiles").then((l) => setKnown(l.map((p) => p.name)), (e) => setKnownErr(errText(e))); }, []);
+  const run = async (f: () => Promise<unknown>) => { let m = ""; try { await f(); } catch (e) { m = errText(e); } await reload(); if (m) setErr(m); };
   const patch = (u: U, body: object) => run(() => api(url(u.subject), { method: "PUT", body }));
   const keysOf = (s: string) => keys.filter((k) => k.subject === s);
-  const unknownOf = (p: string[]) => p.filter((n) => !known.includes(n));
+  const unknownOf = (p: string[]) => known ? p.filter((n) => !known.includes(n)) : [];
   const shown = list.filter((u) => u.subject.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <>
       <h2>사용자</h2>
       {defaultPw && <p role="alert" className="alert">기본 관리자 비밀번호(pass00)를 아직 쓰고 있습니다. admin 행의 비밀번호를 바꾸세요.</p>}
       {err && <p role="alert" className="alert">{err}</p>}
+      {knownErr && <p role="alert" className="alert">프로파일 목록: {knownErr}</p>}
       <form className="card form-row" aria-label="사용자 미리 등록" onSubmit={(e) => { e.preventDefault();
         if (list.some((u) => u.subject === nu.subject)) { setErr("이미 등록된 사용자입니다 — 표에서 고치세요"); return; }
         run(async () => { await api(url(nu.subject), { method: "PUT", body: { profiles: nu.profiles } }); setNu({ subject: "", profiles: [] }); }); }}>
@@ -92,9 +95,10 @@ export function Users({ me }: { me: { subject: string } }) {
               </table>
               {!u.fixedAdmin && !self && (keyConfirm === `all:${u.subject}`
                 ? <span className="confirm">{u.subject}을(를) 정지하고 키 {uk.length}개를 모두 폐기할까요? <button className="danger sm" onClick={() => run(async () => {
-                    await api(url(u.subject), { method: "PUT", body: { disabled: true } });
-                    for (const k of uk) await api(keyUrl(k.id), { method: "DELETE" });
-                    setKeyConfirm("");
+                    try {
+                      await api(url(u.subject), { method: "PUT", body: { disabled: true } });
+                      for (const k of uk) await api(keyUrl(k.id), { method: "DELETE" });
+                    } finally { setKeyConfirm(""); }
                   })}>예</button><button className="sm" onClick={() => setKeyConfirm("")}>아니오</button></span>
                 : <button className="danger" onClick={() => setKeyConfirm(`all:${u.subject}`)}>정지하고 키 모두 폐기</button>)}
             </td></tr>}

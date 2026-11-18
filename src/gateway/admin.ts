@@ -112,7 +112,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   v1.get("/admin/servers", opts(), async () =>
     Promise.all((await liveServers(p)).map(async ({ addr, active }) => {
       try {
-        const r = await fetch(`http://${addr}/internal/health`, { headers: { "x-internal-token": cfg.internalToken }, signal: AbortSignal.timeout(2000) });
+        const r = await fetch(`http://${addr}/internal/health`, { headers: { "x-internal-token": cfg.internalToken }, signal: AbortSignal.timeout(2000), redirect: "error" });
         if (!r.ok) throw new Error(String(r.status));
         const body: any = await r.json();
         return { addr, active, max: typeof body?.max === "number" ? body.max : null, ok: true };

@@ -8,7 +8,7 @@ const dayStr = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padSt
 
 type K = { id: string; subject: string; profiles: string[]; admin: boolean; canWriteBaseSession: boolean; expiresAt?: string; createdAt: string; stored: boolean };
 
-export function Keys(_: { me: { subject: string } }) {
+export function Keys() {
   const [list, setList] = useState<K[]>([]);
   const [err, setErr] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -18,9 +18,10 @@ export function Keys(_: { me: { subject: string } }) {
   const [f, setF] = useState({ subject: "", profiles: [] as string[], admin: false, base: false, expires: "" });
   const [badDate, setBadDate] = useState(false); // a partly typed date input reports value "" but badInput
   const [busy, setBusy] = useState(false);
-  const [known, setKnown] = useState<string[]>([]);
+  const [known, setKnown] = useState<string[] | null>(null); // null: loading or failed
+  const [knownErr, setKnownErr] = useState("");
   const [q, setQ] = useState("");
-  useEffect(() => { api<{ name: string }[]>("/v1/admin/profiles").then((l) => setKnown(l.map((p) => p.name)), () => {}); }, []);
+  useEffect(() => { api<{ name: string }[]>("/v1/admin/profiles").then((l) => setKnown(l.map((p) => p.name)), (e) => setKnownErr(errText(e))); }, []);
   const reload = useCallback(() => { api<K[]>("/v1/admin/keys").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, []);
   useEffect(reload, [reload]);
   const issue = async (e: React.FormEvent) => {
@@ -50,11 +51,14 @@ export function Keys(_: { me: { subject: string } }) {
     try { const r = await api<{ key: string }>(`/v1/admin/keys/${encodeURIComponent(id)}/key`); setIssued(r.key); setShownId(id); setNote(""); setErr(""); }
     catch (x) { setErr((x as { status?: number }).status === 404 ? "이 키는 원문이 저장돼 있지 않습니다" : errText(x)); }
   };
+  const shown = list.filter((k) => `${k.subject}
+${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
   const stored = list.find((k) => k.id === shownId)?.stored;
   return (
     <>
       <h2>인증키</h2>
       {err && <p role="alert" className="alert">{err}</p>}
+      {knownErr && <p role="alert" className="alert">프로파일 목록: {knownErr}</p>}
       {issued && (
         <div className="issued" role="region" aria-label="발급된 키">
           <strong>{stored === false ? "키는 지금 한 번만 표시됩니다(COOKIE_SECRET이 없어 원문을 저장하지 않음). 안전한 곳에 복사해 두세요." : `키 ${shownId} · 이 목록의 '보기'로 다시 볼 수 있습니다.`}</strong>
@@ -78,15 +82,14 @@ export function Keys(_: { me: { subject: string } }) {
       <div className="table-wrap">
         <table className="data">
           <thead><tr><th>ID</th><th>대상</th><th>프로파일</th><th>관리자</th><th>기준 세션</th><th>발급일</th><th>만료</th><th><span className="sr-only">작업</span></th></tr></thead>
-          <tbody>{list.filter((k) => `${k.subject}
-${k.id}`.toLowerCase().includes(q.trim().toLowerCase())).map((k) => (
+          <tbody>{shown.map((k) => (
             <tr key={k.id}>
               <td className="mono">{k.id}</td><td className="nowrap">{k.subject}</td><td>{k.profiles.join(", ")}</td><td>{k.admin ? <span className="badge accent">예</span> : ""}</td><td>{k.canWriteBaseSession ? <span className="badge">예</span> : ""}</td><td className="nowrap" title={k.createdAt}>{fmt(k.createdAt)}</td><td className="nowrap" title={k.expiresAt}>{fmt(k.expiresAt)}{expired(k.expiresAt) && <> <span className="badge err">만료</span></>}</td>
               <td className="nowrap">{k.stored && <button className="sm" onClick={() => show(k.id)}>보기</button>} {confirm === k.id
                 ? <span className="confirm">폐기할까요? <button className="danger sm" onClick={() => revoke(k.id)}>예</button><button className="sm" onClick={() => setConfirm("")}>아니오</button></span>
                 : <button className="danger sm" onClick={() => setConfirm(k.id)}>폐기</button>}</td>
             </tr>))}
-            {!list.length && <tr><td colSpan={8} className="none">발급된 키가 없습니다</td></tr>}</tbody>
+            {!shown.length && <tr><td colSpan={8} className="none">{list.length ? "검색 결과가 없습니다" : "발급된 키가 없습니다"}</td></tr>}</tbody>
         </table>
       </div>
     </>

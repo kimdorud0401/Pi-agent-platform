@@ -113,10 +113,16 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const fails = new Map<string, { n: number; at: number }>();
   const now = cfg._now ?? Date.now;
   const locked = (id: string) => { const f = fails.get(id); return !!f && f.n >= MAX_FAILS && now() - f.at < LOCK_MS; };
-  const failed = (id: string) => {
+  // Counts the attempt before the slow async password check so concurrent guesses are counted; success clears it.
+  let pruned = 0;
+  const attempt = (id: string) => {
     const t = now(), f = fails.get(id);
-    if (!f && fails.size > MAX_TRACKED) for (const [k, v] of fails) if (t - v.at >= LOCK_MS) fails.delete(k);
+    if (!f && fails.size > MAX_TRACKED && t - pruned >= 60_000) {
+      pruned = t;
+      for (const [k, v] of fails) if (t - v.at >= LOCK_MS) fails.delete(k);
+    }
     fails.set(id, { n: f && t - f.at < LOCK_MS ? f.n + 1 : 1, at: t });
+    while (fails.size > MAX_TRACKED) fails.delete(fails.keys().next().value!); // hard cap: drop the oldest inserted
   };
   const tooMany = (reply: FastifyReply) => reply.code(429).send({ error: "too many attempts, try again later" });
 
@@ -139,10 +145,12 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       auth.post<{ Body: { id: string; password: string } }>("/password-login", { schema: { body: { type: "object", additionalProperties: false, required: ["id", "password"], properties: { id: { type: "string", minLength: 1, maxLength: 128 }, password: { type: "string", minLength: 1, maxLength: 200 } } } } }, async (req, reply) => {
         if (crossSite(req, reply)) return reply;
         const { id, password } = req.body;
+        if (!validSubject(id)) return reply.code(401).send({ error: "unauthorized" }); // cannot be an account: not counted
         if (locked(id)) return tooMany(reply);
+        attempt(id);
         let ok: boolean;
-        try { ok = validSubject(id) && (await cfg.users.checkPassword(id, password)); } catch { return reply.code(503).send({ error: "user store unavailable" }); }
-        if (!ok) { failed(id); return reply.code(401).send({ error: "unauthorized" }); }
+        try { ok = await cfg.users.checkPassword(id, password); } catch { return reply.code(503).send({ error: "user store unavailable" }); }
+        if (!ok) return reply.code(401).send({ error: "unauthorized" });
         fails.delete(id);
         req.audit = { subject: id };
         try { await establishLogin(cfg, reply, id); } catch (e: any) { return reply.code(e?.statusCode === 403 ? 403 : 503).send({ error: e?.statusCode === 403 ? e.message : "user store unavailable" }); }
@@ -155,8 +163,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         const id = c.subject;
         req.audit = { subject: id };
         if (locked(id)) return tooMany(reply);
+        attempt(id);
         try {
-          if (!(await cfg.users.checkPassword(id, req.body.current))) { failed(id); return reply.code(401).send({ error: "wrong password" }); }
+          if (!(await cfg.users.checkPassword(id, req.body.current))) return reply.code(401).send({ error: "wrong password" });
           fails.delete(id);
           await cfg.users.setPassword(id, req.body.password);
         } catch { return reply.code(503).send({ error: "user store unavailable" }); }

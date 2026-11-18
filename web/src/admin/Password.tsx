@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, errText } from "../api.ts";
+import { api, errText, unauthorized } from "../api.ts";
 
 export function Password({ onClose }: { onClose: (done: boolean) => void }) {
   const [f, setF] = useState({ current: "", password: "", again: "" });
@@ -15,6 +15,7 @@ export function Password({ onClose }: { onClose: (done: boolean) => void }) {
       onClose(true);
     } catch (x) {
       const s = (x as { status?: number }).status;
+      if (s === 401 && (x as Error).message !== "wrong password") { unauthorized(); return; } // session expired, not a wrong password
       setErr(s === 401 ? "현재 비밀번호가 틀립니다" : s === 429 ? "시도가 너무 많습니다. 5분 뒤 다시 하세요" : errText(x));
     } finally { setBusy(false); }
   };

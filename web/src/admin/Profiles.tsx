@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 
 type P = { name: string; valid: boolean; error?: string };
@@ -30,6 +30,10 @@ function RuntimeWarning({ version }: { version: string }) {
   );
 }
 
+// The editor's unsaved state, readable by App so leaving this tab asks the same question.
+let unsaved = false;
+export const leaveOk = () => !unsaved || window.confirm("저장하지 않은 변경이 있습니다. 버리고 이동할까요?");
+
 const Unsaved = () => <span className="badge err" role="status">저장 안 됨</span>;
 
 function Editor({ name, onSaved, onDirty }: { name: string; onSaved: () => void; onDirty: (d: boolean) => void }) {
@@ -42,15 +46,19 @@ function Editor({ name, onSaved, onDirty }: { name: string; onSaved: () => void;
   const [orig, setOrig] = useState({ json: "", sys: "", model: JSON.stringify(emptyModel) });
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const load = useCallback((which: "all" | "model" | "json" = "all") => {
+  const cur = useRef({ json, sys, model, orig });
+  cur.current = { json, sys, model, orig };
+  // Refreshes from the server: the section just saved (or everything on first load) is replaced; the others only if they have no unsaved edits.
+  const load = useCallback((which: "all" | "model" | "json" | "none" = "all") => {
     api<Detail>(`/v1/admin/profiles/${encodeURIComponent(name)}`).then(
       (d) => {
         const j = JSON.stringify(d.profileJson, null, 2);
         const m: ModelForm = d.model ? { baseUrl: d.model.baseUrl, id: d.model.id, apiKey: "", contextWindow: String(d.model.contextWindow ?? ""), maxTokens: String(d.model.maxTokens ?? "") } : emptyModel;
         setWarn(d.error ?? "");
-        if (which !== "model") { setJson(j); setOrig((o) => ({ ...o, json: j })); }
-        if (which !== "json") { setModel(m); setOrig((o) => ({ ...o, model: JSON.stringify(m) })); }
-        if (which === "all") { setSys(d.systemPrompt); setOrig((o) => ({ ...o, sys: d.systemPrompt })); }
+        const c = cur.current, take = (s: string, dirty: boolean) => which === "all" || which === s || !dirty;
+        if (take("json", c.json !== null && c.json !== c.orig.json)) { setJson(j); setOrig((o) => ({ ...o, json: j })); }
+        if (take("model", JSON.stringify(c.model) !== c.orig.model)) { setModel(m); setOrig((o) => ({ ...o, model: JSON.stringify(m) })); }
+        if (take("sys", c.sys !== c.orig.sys)) { setSys(d.systemPrompt); setOrig((o) => ({ ...o, sys: d.systemPrompt })); }
         setHasKey(!!d.model?.hasKey);
         const v = (d.profileJson as { runtimeVersion?: unknown } | null)?.runtimeVersion;
         setRuntime({ ok: d.runtimeInstalled, version: typeof v === "string" ? v : "" });
@@ -92,7 +100,7 @@ function Editor({ name, onSaved, onDirty }: { name: string; onSaved: () => void;
         <div className="actions">{dModel && <Unsaved />}<button className="primary">모델 설정 저장</button></div>
       </form>
       <label className="field">SYSTEM.md (시스템 프롬프트)<textarea rows={10} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
-      <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys }, () => setOrig((o) => ({ ...o, sys })))}>SYSTEM.md 저장</button></div>
+      <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys }, () => { setOrig((o) => ({ ...o, sys })); load("none"); })}>SYSTEM.md 저장</button></div>
       <details>
         <summary>고급: profile.json 직접 편집</summary>
         <label className="field">profile.json<textarea rows={14} spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} /></label>
@@ -144,14 +152,15 @@ export function Profiles() {
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [sel, setSel] = useState("");
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirtyState] = useState(false);
+  const setDirty = useCallback((d: boolean) => { unsaved = d; setDirtyState(d); }, []);
   useEffect(() => {
     if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => e.preventDefault();
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", h);
     return () => window.removeEventListener("beforeunload", h);
   }, [dirty]);
-  const go = (n: string) => { if (n !== sel && dirty && !window.confirm("저장하지 않은 변경이 있습니다. 버리고 이동할까요?")) return; setSel(n); };
+  const go = (n: string) => { if (n !== sel && dirty && !leaveOk()) return; setSel(n); };
   const [nf, setNf] = useState({ name: "", from: "" });
   const reload = useCallback(() => { api<P[]>("/v1/admin/profiles").then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, []);
   useEffect(reload, [reload]);

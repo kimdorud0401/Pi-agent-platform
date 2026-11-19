@@ -465,7 +465,22 @@ export class SessionManager {
     return meta;
   }
 
+  // A send in progress, queued ones included. In memory only: a restart ends every run anyway.
+  private sending = new Map<string, number>();
+  running(profile: string, id: string): boolean {
+    return (this.sending.get(`${profile}/${id}`) ?? 0) > 0;
+  }
+
   send(profile: string, id: string, message: string, opts: SendOptions = {}): Promise<SendResult> {
+    const key = `${profile}/${id}`;
+    this.sending.set(key, (this.sending.get(key) ?? 0) + 1);
+    return this.doSend(profile, id, message, opts).finally(() => {
+      const n = this.sending.get(key)! - 1;
+      if (n > 0) this.sending.set(key, n); else this.sending.delete(key);
+    });
+  }
+
+  private doSend(profile: string, id: string, message: string, opts: SendOptions): Promise<SendResult> {
     return this.use(profile, id, true, async (h) => {
       const [meta, prof] = await Promise.all([this.get(profile, id), loadProfile(this.p, profile)]);
       const summaryFile = meta.lot && prof.attachLotSummary ? await lotSummary(this.p.lotOut(meta.lot)) : opts.summaryFile;

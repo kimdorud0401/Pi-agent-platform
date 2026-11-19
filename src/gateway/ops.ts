@@ -54,6 +54,7 @@ export type Ops = {
   listSessions(ctx: OpCtx, a: { profile: string; lot?: string }): Promise<OpResult>;
   createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string }): Promise<OpResult>;
   history(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
+  status(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   abort(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   remove(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   setModel(ctx: OpCtx, a: SessionRef & { model: string }): Promise<OpResult>;
@@ -258,6 +259,13 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
     async history(ctx, { profile, id }) {
       const c = await loadSession(ctx, profile, id, canUse);
       return toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages")));
+    },
+
+    // Asks the lease owner whether a turn runs; takes no lease and starts no process. An agent server without the field: false.
+    async status(ctx, { profile, id }) {
+      const c = await loadSession(ctx, profile, id, canUse);
+      const r = await toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id)));
+      return r.status === 200 ? { status: 200, body: { running: (r.body as { running?: unknown } | undefined)?.running === true } } : r;
     },
 
     async abort(ctx, { profile, id }) {

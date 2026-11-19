@@ -5,7 +5,7 @@ import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "restartProfile" | "upload">;
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "restartProfile" | "upload" | "running">;
 export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
@@ -78,7 +78,10 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     const owner = caller(req.headers);
     return manager.create({ ...(({ kind: _kind, ...b }) => b)(req.body as { id?: string; kind?: string; lot?: string; name?: string }), profile: req.params.profile, owner });
   });
-  app.get<{ Params: P }>("/internal/sessions/:profile/:id", async (req) => { names(req.params); return manager.get(req.params.profile, req.params.id); });
+  app.get<{ Params: P }>("/internal/sessions/:profile/:id", async (req) => {
+    names(req.params);
+    return { ...(await manager.get(req.params.profile, req.params.id)), running: manager.running(req.params.profile, req.params.id) }; // true on the lease owner only
+  });
   app.get<{ Params: P; Querystring: { noWait?: string } }>("/internal/sessions/:profile/:id/messages", async (req) => {
     names(req.params);
     return { messages: await manager.history(req.params.profile, req.params.id, req.query.noWait === "1") };

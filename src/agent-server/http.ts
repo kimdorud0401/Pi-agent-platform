@@ -5,7 +5,7 @@ import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "copy" | "remove" | "setModel">;
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "copy" | "remove" | "setModel" | "rename">;
 export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
@@ -15,6 +15,7 @@ const createBody = {
 } as const;
 const modelBody = { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 1, maxLength: 264 } } } as const;
 const copyBody = { type: "object", additionalProperties: false, properties: { name: str } } as const;
+const nameBody = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 100 } } } as const;
 const messageBody = {
   type: "object", additionalProperties: false, required: ["message"],
   properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
@@ -87,6 +88,10 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.put<{ Params: P; Body: { model: string } }>("/internal/sessions/:profile/:id/model", { schema: { body: modelBody } }, async (req) => {
     names(req.params);
     return manager.setModel(req.params.profile, req.params.id, req.body.model);
+  });
+  app.put<{ Params: P; Body: { name: string } }>("/internal/sessions/:profile/:id/name", { schema: { body: nameBody } }, async (req) => {
+    names(req.params);
+    return manager.rename(req.params.profile, req.params.id, req.body.name);
   });
   app.delete<{ Params: P }>("/internal/sessions/:profile/:id", async (req, reply) => {
     names(req.params);

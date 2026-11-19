@@ -68,6 +68,11 @@ export function Chat({ session, canSend, models, onMeta }: { session: SessionMet
     try { await sendStream(`${base}/messages`, { message }, onEvent); }
     catch (e) { setErr(errText(e)); }
     setBusy(false);
+    // The server names an unnamed session after its first message: fetch it so the list and header show it.
+    if (!session.name && session.kind !== "base") {
+      api<SessionMeta[]>(`/v1/sessions?profile=${encodeURIComponent(session.profile)}`)
+        .then((l) => { const m = l.find((x) => x.id === session.id); if (m?.name) onMeta(m); }, () => {});
+    }
   };
   const abort = () => api(`${base}/abort`, { method: "POST" }).catch((e) => setErr(errText(e)));
   const line = (l: Line, i: number) => {

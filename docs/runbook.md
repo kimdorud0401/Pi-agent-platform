@@ -259,6 +259,9 @@ curl -N -X POST $GW/v1/sessions/lot-status/<ID>/messages -H "Authorization: Bear
 # (3) 복사 (기준 세션 -> 내 복사본)
 curl -s -X POST $GW/v1/sessions/lot-status/lot-L1/copy -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d '{"name":"mine"}'
 
+# 이름 바꾸기 (이름 없이 만든 세션은 첫 메시지 앞 40자가 이름이 된다. 기준 세션 제외)
+curl -s -X PUT $GW/v1/sessions/lot-status/<ID>/name -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d '{"name":"라인2 점검"}'
+
 # (4) 이력
 curl -s $GW/v1/sessions/lot-status/<ID>/messages -H "Authorization: Bearer $KEY"
 

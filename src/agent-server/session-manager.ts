@@ -30,6 +30,13 @@ export type ManagerConfig = {
 export class NotFoundError extends Error {
   statusCode = 404;
 }
+
+export const NAME_MAX = 100, AUTO_NAME_MAX = 40;
+// One line, no control characters, at most max characters (code points, so a cut never splits an emoji); longer gets "…".
+export function cleanName(text: string, max: number): string {
+  const chars = Array.from(text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim());
+  return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : chars.join("");
+}
 export class NotOwnerError extends Error {
   statusCode = 409;
   ownerAddr: string;
@@ -389,7 +396,9 @@ export class SessionManager {
       const r = await this.runnerOf(h).send(message, { ...opts, summaryFile, onUsage });
       try {
         // contextPct null (just compacted) clears the old value: a stale high percentage would keep warning.
-        await this.patchMeta(h, { lastUsedAt: new Date().toISOString(), ...(r.usage ? { contextPct: r.usage.contextPct ?? undefined } : {}) });
+        // An unnamed session takes its first message as name; a base session keeps showing its lot.
+        const name = !meta.name && meta.kind !== "base" ? cleanName(message, AUTO_NAME_MAX) : "";
+        await this.patchMeta(h, { lastUsedAt: new Date().toISOString(), ...(r.usage ? { contextPct: r.usage.contextPct ?? undefined } : {}), ...(name ? { name } : {}) });
       } catch {} // the answer exists; a failed bookkeeping write must not hide it
       return r;
     });
@@ -433,6 +442,16 @@ export class SessionManager {
       };
       const inProfile = async () => (await listModelRefs((await loadProfile(this.p, profile)).agentDir)).includes(model);
       return this.runnerOf(h).setModel(ref.provider, ref.id, commit, inProfile);
+    });
+  }
+
+  rename(profile: string, id: string, name: string): Promise<SessionMeta> {
+    const clean = cleanName(name, NAME_MAX);
+    if (!clean) return Promise.reject(Object.assign(new Error("name must not be empty"), { statusCode: 400 }));
+    return this.use(profile, id, false, async (h) => {
+      const meta = await this.patchMeta(h, { name: clean });
+      if (!meta) throw new NotFoundError(`session "${id}" not found`);
+      return meta;
     });
   }
 

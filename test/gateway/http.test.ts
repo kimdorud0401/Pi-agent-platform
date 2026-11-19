@@ -487,6 +487,27 @@ test("모델 바꾸기: 허용 목록의 모델은 200이고 세션 meta에 남�
   assert.equal((await e.call("GET", `/v1/sessions?profile=p1`, e.k.alice)).json.find((x: any) => x.id === s).model, "internal/m2"); // the refused calls changed nothing
 });
 
+test("세션 이름: 첫 메시지로 자동 지정, PUT …/name은 쓰기 권한(남의 세션 403, 기준 세션은 canWriteBaseSession), 빈 이름 400", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const s = (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id;
+  const name = async () => (await e.call("GET", "/v1/sessions?profile=p1", e.k.alice)).json.find((x: any) => x.id === s).name;
+  assert.equal((await e.call("POST", `/v1/sessions/p1/${s}/messages`, e.k.alice, { message: "로그 분석 부탁해" })).status, 200);
+  assert.equal(await name(), "로그 분석 부탁해");
+  const put = (key: string, id: string, body: unknown) => e.call("PUT", `/v1/sessions/p1/${id}/name`, key, body);
+  const r = await put(e.k.alice, s, { name: "내 세션" });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.name, "내 세션");
+  assert.equal(await name(), "내 세션");
+  for (const bad of [{}, { name: "" }, { name: "x".repeat(101) }]) assert.equal((await put(e.k.alice, s, bad)).status, 400);
+  assert.equal((await put(e.k.alice, s, { name: "  " })).status, 400);
+  assert.equal((await put(e.k.bob, s, { name: "남의 것" })).status, 403);
+  assert.equal((await put(e.k.alice, "nope", { name: "x" })).status, 404);
+  const b = (await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true, lot: "L1" })).json.id;
+  assert.equal((await put(e.k.alice, b, { name: "기준" })).status, 403);
+  assert.equal((await put(e.k.writer, b, { name: "기준" })).status, 200);
+  assert.equal(await name(), "내 세션"); // the refused calls changed nothing
+});
+
 test("/v1/profiles에 models 목록(기본 모델이 첫째), 키·주소는 없음; 1.5 미만 프로파일은 기본 모델 하나뿐이고 모델 바꾸기는 422", async () => {
   const e = await mkEnv({ maxActive: [5] });
   twoModelP1(e);

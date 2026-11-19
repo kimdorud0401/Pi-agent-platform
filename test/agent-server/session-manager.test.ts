@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter } from "../../src/agent-server/adapter.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
-import { assertLogRootSeparate, BusyError, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
+import { assertLogRootSeparate, BusyError, cleanName, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { readLease, renewLease } from "../../src/shared/lease.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -682,6 +682,38 @@ test("setModel: meta에 기록되고 다음 시작의 --model이 됨", async () 
   assert.equal(pids.length, 2);
   await assert.rejects(m.setModel("p1", s.id, "nomodel"), (e: any) => e.statusCode === 400);
   await assert.rejects(m.setModel("p1", "nope", "internal/m2"), NotFoundError);
+});
+
+test("cleanName: 한 줄로 접고 제어문자를 지우고 글자 수(코드 포인트)로 자름", () => {
+  assert.equal(cleanName("  안녕\n\t하세요\u0007 ", 40), "안녕 하세요");
+  assert.equal(cleanName("a".repeat(41), 40), `${"a".repeat(40)}…`);
+  assert.equal(cleanName("😀".repeat(3), 2), "😀😀…");
+  assert.equal(cleanName(" \n ", 40), "");
+});
+
+test("세션 이름: 첫 메시지로 자동 지정되고 다음 메시지·기준 세션은 바꾸지 않음, rename은 덮어씀", async () => {
+  const { mk } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, `  첫 질문입니다\n${"x".repeat(60)}`);
+  assert.equal((await m.get("p1", s.id)).name, `첫 질문입니다 ${"x".repeat(32)}…`);
+  await m.send("p1", s.id, "두 번째");
+  assert.equal((await m.get("p1", s.id)).name, `첫 질문입니다 ${"x".repeat(32)}…`);
+  const named = await m.create({ ...plain(), name: "정한 이름" });
+  await m.send("p1", named.id, "hello");
+  assert.equal((await m.get("p1", named.id)).name, "정한 이름");
+  const b = await m.create({ profile: "p1", kind: "base", owner: "u1", lot: "L7" });
+  await m.send("p1", b.id, "hello");
+  assert.equal((await m.get("p1", b.id)).name, undefined);
+
+  const r = await m.rename("p1", s.id, "  새\n이름 ");
+  assert.equal(r.name, "새 이름");
+  await m.send("p1", s.id, "세 번째");
+  assert.equal((await m.get("p1", s.id)).name, "새 이름");
+  await assert.rejects(m.rename("p1", s.id, " \n"), (e: any) => e.statusCode === 400);
+  await assert.rejects(m.rename("p1", "nope", "x"), NotFoundError);
+  assert.equal((await m.get("p1", s.id)).name, "새 이름");
 });
 
 test("프로파일 models.json에서 빠진 모델은 기본 모델로 시작", async () => {

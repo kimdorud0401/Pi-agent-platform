@@ -310,6 +310,23 @@ test("PUT …/model: 200과 meta, 본문 오류 400, 없는 세션 404", async (
   assert.equal((await put("/internal/sessions/p1/..%2Fx/model", { model: "internal/m2" })).statusCode, 400);
 });
 
+test("PUT …/name: 200과 meta, 본문 오류 400, 없는 세션 404", async () => {
+  const f = fake();
+  (f.manager as any).rename = async (profile: string, id: string, name: string) => {
+    f.calls.push({ m: "rename", args: [profile, id, name] });
+    if (id === "gone") throw new NotFoundError(`session "${id}" not found`);
+    return { ...meta, name };
+  };
+  const app = build(f);
+  const put = (url: string, payload: any) => app.inject({ method: "PUT", url, headers: H, payload });
+  const r = await put("/internal/sessions/p1/s1/name", { name: "새 이름" });
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.json().name, "새 이름");
+  assert.deepEqual(f.calls.at(-1)!.args, ["p1", "s1", "새 이름"]);
+  for (const bad of [{}, { name: "" }, { name: "a", x: 1 }, { name: "x".repeat(101) }]) assert.equal((await put("/internal/sessions/p1/s1/name", bad)).statusCode, 400);
+  assert.equal((await put("/internal/sessions/p1/gone/name", { name: "a" })).statusCode, 404);
+});
+
 test("메시지: x-caller-subject를 send에 넘기고(없으면 '-'), done 이벤트에 contextPct(null도)", async () => {
   const f = fake(async (_p: string, _i: string, _m: string, o: any) => ({ text: "hi", usage: { inputTokens: 1, outputTokens: 1, cost: 0, contextPct: o.subject === "-" ? null : 42.5 } }));
   const app = build(f);

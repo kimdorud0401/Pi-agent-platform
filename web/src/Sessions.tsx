@@ -13,6 +13,8 @@ export function Sessions({ profile, canWriteBase, admin, subject, selected, onSe
   const [newLot, setNewLot] = useState("");
   const [asBase, setAsBase] = useState(false);
   const [confirmId, setConfirmId] = useState("");
+  const [editId, setEditId] = useState("");
+  const [editName, setEditName] = useState("");
   const q = `/v1/sessions?profile=${encodeURIComponent(profile)}${lot ? `&lot=${encodeURIComponent(lot)}` : ""}`;
   const reload = useCallback(() => { api<SessionMeta[]>(q).then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, [q]);
   useEffect(reload, [reload]);
@@ -28,8 +30,24 @@ export function Sessions({ profile, canWriteBase, admin, subject, selected, onSe
     setConfirmId("");
     if (selected?.id === s.id) onSelect(null);
   });
+  const startEdit = (s: SessionMeta) => { setEditId(s.id); setEditName(label(s)); setConfirmId(""); };
+  // Saves the new name; only a selected session is reselected, so renaming another one does not switch the chat.
+  const rename = (s: SessionMeta) => run(async () => {
+    const m = await api<SessionMeta>(`/v1/sessions/${s.profile}/${s.id}/name`, { method: "PUT", body: { name: editName.trim() } });
+    setEditId("");
+    if (selected?.id === s.id) return m;
+  });
   const item = (s: SessionMeta, deletable: boolean) => {
     const sel = selected?.id === s.id;
+    if (editId === s.id) return (
+      <li key={s.id} className={sel ? "sel" : ""}>
+        <input className="rename" aria-label="세션 이름" maxLength={100} autoFocus value={editName} onChange={(e) => setEditName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && editName.trim()) void rename(s); else if (e.key === "Escape") setEditId(""); }} />
+        <button className="sm" disabled={!editName.trim()} onClick={() => void rename(s)}>저장</button>
+        <button className="sm" onClick={() => setEditId("")}>취소</button>
+      </li>
+    );
+    const canRename = s.kind === "base" ? canWriteBase : true;
     return (
       <li key={s.id} className={sel ? "sel" : ""}>
         <button className="pick" aria-current={sel ? "true" : undefined} onClick={() => onSelect(s)}>
@@ -42,6 +60,7 @@ export function Sessions({ profile, canWriteBase, admin, subject, selected, onSe
         {confirmId === s.id
           ? <span className="confirm">삭제할까요? <button className="danger sm" onClick={() => del(s)}>예</button><button className="sm" onClick={() => setConfirmId("")}>아니오</button></span>
           : <>
+              {canRename && <button className="ghost icon" title="이름 바꾸기" aria-label="이름 바꾸기" onClick={() => startEdit(s)}><Icon name="edit" /></button>}
               {s.kind === "base" && <button className="ghost icon" title="복사" aria-label="복사" onClick={() => copy(s)}><Icon name="copy" /></button>}
               {deletable && <button className="ghost icon" title="삭제" aria-label="삭제" onClick={() => setConfirmId(s.id)}><Icon name="trash" /></button>}
             </>}

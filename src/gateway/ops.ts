@@ -22,6 +22,7 @@ export const schemas = {
     properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, stream: { type: "boolean" }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
   },
   model: { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 3, maxLength: 264 } } },
+  name: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 100 } } },
   listQuery: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str } },
 } as const;
 
@@ -39,6 +40,7 @@ export type Ops = {
   abort(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   remove(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   setModel(ctx: OpCtx, a: SessionRef & { model: string }): Promise<OpResult>;
+  rename(ctx: OpCtx, a: SessionRef & { name: string }): Promise<OpResult>;
   openMessage(ctx: OpCtx, a: MessageArgs): Promise<Up>;
   sendMessage(ctx: OpCtx, a: MessageArgs, onEvent?: (e: { type: string; [k: string]: unknown }) => void): Promise<OpResult>;
 };
@@ -231,6 +233,11 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
       if (!runtimeAtLeast15(pr.runtimeVersion)) throw fail(422, PI15);
       if (!(await chatModels(pr)).includes(model)) throw fail(400, "model not allowed for this profile");
       return toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/model"), { model }));
+    },
+
+    async rename(ctx, { profile, id, name }) {
+      const c = await loadSession(ctx, profile, id, canWrite);
+      return toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/name"), { name }));
     },
 
     openMessage,

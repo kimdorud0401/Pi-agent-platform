@@ -4,7 +4,8 @@ import { api, errText, sendStream, unauthorized } from "./api.ts";
 import { sendsOnKey, slashMatches } from "./composer.ts";
 import type { Cmd } from "./composer.ts";
 import { SlashMenu, SLASH_ID } from "./SlashMenu.tsx";
-import { attachNote, toChat } from "./history.ts";
+import { attachNote, splitAttach, toChat } from "./history.ts";
+import { MsgMeta } from "./MsgMeta.tsx";
 import { AttachButton, AttachChips } from "./Attach.tsx";
 import type { Line } from "./history.ts";
 import { Icon } from "./icons.tsx";
@@ -17,7 +18,7 @@ import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 
-type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string; contextPct?: number | null } | { type: "error"; message: string; status?: number };
+type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
 
 // Marker lines written by history.ts; shown as small notes instead of assistant prose (true = failure).
 const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false };
@@ -57,6 +58,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const unsynced = useRef(true); // the server's history was not read since mount or since a failed send: a send reads it first (the baseline)
   const resendOk = useRef(false); // the next check may resend: the button only, never the automatic check
   const failed = useRef<ChatErr | null>(null);
+  const lastSent = useRef<{ message: string; files: string[] } | null>(null); // the last send that succeeded on this screen (B2: files come back only for the same message)
   const fail = (e: { status?: number; message?: string }) => { const c = chatErr(e); setErr(c.text); setFix(null); failed.current = c; };
   const [gen, setGen] = useState(0); // bump to reload the history
   const recover = (mayResend: boolean) => { resendOk.current = mayResend; setGen((n) => n + 1); }; // the load effect checks status and history
@@ -124,7 +126,12 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     });
     else if (e.type === "done") {
       if (e.contextPct !== undefined) setCtx(e.contextPct);
-      setLines((l) => (l[l.length - 1]?.role === "assistant" || !e.text ? l : [...l, { role: "assistant", text: e.text }]));
+      const meta = { at: Date.now(), ...(e.usage ? { usage: e.usage } : {}) };
+      setLines((l) => { // stamp the streamed answer (or add it when only the done event carried the text)
+        const last = l[l.length - 1];
+        if (last?.role === "assistant") return [...l.slice(0, -1), { ...last, ...meta }];
+        return e.text ? [...l, { role: "assistant", text: e.text, ...meta }] : l;
+      });
     }
     else if (e.type === "error") { if (e.status === 401) unauthorized(); fail(e); };
   };
@@ -146,7 +153,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     setBusy(false);
     // Failures come from the catch or from an error event; both end here, after the stream settled.
     const f = failed.current as ChatErr | null; // set by fail(); TS cannot see that through the closure
-    if (!f) known.current = { users: p.users + 1, last: text };
+    if (!f) { known.current = { users: p.users + 1, last: text }; lastSent.current = { message, files: att }; }
     else if (f.action === "check") { pending.current = p; unsynced.current = true; recover(false); } // once, automatically; never a resend
     // The server names an unnamed session after its first message: fetch it so the list and header show it.
     if (!session.name) {
@@ -161,6 +168,12 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const abort = () => api(`${base}/abort`, { method: "POST" }).catch((e) => setErr(errText(e)));
+  // B2: only the last question and the last answer carry buttons. Attachments come back only when this screen sent that very message.
+  const lastUser = lines.map((x) => x.role).lastIndexOf("user");
+  const lastAns = lastUser < 0 ? -1 : lines.reduce((a, x, i) => (i > lastUser && x.role === "assistant" && !Object.hasOwn(NOTES, x.text) ? i : a), -1);
+  const redo = (text: string) => { const { message } = splitAttach(text), s = lastSent.current; return { message, files: s && s.message === message ? s.files : [] }; };
+  const edit = (text: string) => { const r = redo(text); setInput(r.message); setFiles(r.files); box.current?.focus(); };
+  const regenerate = (text: string) => { const r = redo(text); setLines((l) => [...l, { role: "user", text: r.message + (r.files.length ? attachNote(r.files) : "") }]); void send(r); };
   const line = (l: Line, i: number) => {
     if (l.role === "tool") {
       const [cls, word] = toolState(l.text);
@@ -171,9 +184,9 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         </details>
       );
     }
-    if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}</div>;
+    if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}<MsgMeta line={l} />{i === lastUser && !locked && <button type="button" className="sm msg-act" title="글을 입력창에 가져와 고친 뒤 새 메시지로 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => edit(l.text)}>고쳐 보내기</button>}</div>;
     if (Object.hasOwn(NOTES, l.text)) return <p key={i} className={NOTES[l.text] ? "msg note bad" : "msg note"}>{l.text.slice(1, -1)}</p>;
-    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Md text={l.text} /><CopyBtn text={l.text} /><Feedback base={base} question={lines.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
+    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Md text={l.text} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && <button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(lines[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={lines.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
   };
   const waiting = busy && lines[lines.length - 1]?.role !== "assistant";
   return (

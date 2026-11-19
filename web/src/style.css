@@ -494,3 +494,7 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 .hljs-name, .hljs-tag, .hljs-deletion { color: var(--danger); }
 .hljs-meta { color: var(--text-muted); }
 .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 600; }
+
+/* B2/B3: message time and tokens, edit and regenerate buttons */
+.msg .meta { display: block; margin-top: var(--s-1, 4px); font-size: var(--fs-xs); color: var(--text-subtle); }
+.msg .msg-act { margin-top: var(--s-2); margin-right: var(--s-2); }

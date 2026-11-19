@@ -211,7 +211,7 @@ test("통합: 실제 SessionManager와 fake-pi로 세션 생성 후 메시지", 
     const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "hello" });
     assert.equal(r.statusCode, 200);
     const ev = sse(r.body);
-    assert.deepEqual(ev.at(-1), { type: "done", text: "echo: hello", contextPct: 12.3 }); // done carries the context %
+    assert.deepEqual({ ...ev.at(-1), usage: undefined }, { type: "done", text: "echo: hello", contextPct: 12.3, usage: undefined }); // done carries the context %
     assert.ok(ev.some((e) => e.type === "text"));
     // x-caller-subject becomes the usage line's subject; without it "-"
     const anon = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "again" }, { "x-internal-token": TOKEN });
@@ -345,8 +345,8 @@ test("메시지: x-caller-subject를 send에 넘기고(없으면 '-'), done 이�
   const f = fake(async (_p: string, _i: string, _m: string, o: any) => ({ text: "hi", usage: { inputTokens: 1, outputTokens: 1, cost: 0, contextPct: o.subject === "-" ? null : 42.5 } }));
   const app = build(f);
   const a = await post(app, "/internal/sessions/p1/s1/messages", { message: "x" }, { ...H, "x-caller-subject": encodeURIComponent("홍길동") });
-  assert.deepEqual(sse(a.body).at(-1), { type: "done", text: "hi", contextPct: 42.5 });
+  assert.deepEqual(sse(a.body).at(-1), { type: "done", text: "hi", contextPct: 42.5, usage: { input: 1, output: 1 } }); // B3: the turn's tokens ride on done
   const b = await post(app, "/internal/sessions/p1/s1/messages", { message: "x" }, { "x-internal-token": TOKEN });
-  assert.deepEqual(sse(b.body).at(-1), { type: "done", text: "hi", contextPct: null });
+  assert.deepEqual(sse(b.body).at(-1), { type: "done", text: "hi", contextPct: null, usage: { input: 1, output: 1 } });
   assert.deepEqual(f.calls.filter((c) => c.m === "send").map((c) => c.args[3].subject), ["홍길동", "-"]);
 });

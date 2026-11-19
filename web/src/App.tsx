@@ -34,7 +34,7 @@ function useMedia(q: string) {
   useEffect(() => { const m = matchMedia(q), h = () => setOn(m.matches); h(); m.addEventListener("change", h); return () => m.removeEventListener("change", h); }, [q]);
   return on;
 }
-const fromHash =(admin: boolean): View => { const v = location.hash.slice(1); return Object.hasOwn(VIEWS, v) && (admin || v === "chat") ? (v as View) : "chat"; };
+const fromHash = (admin: boolean): View => { const v = location.hash.slice(1); return Object.hasOwn(VIEWS, v) && (admin || v === "chat") ? (v as View) : "chat"; };
 
 export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [profiles, setProfiles] = useState<string[] | null>(null);

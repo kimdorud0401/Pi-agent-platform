@@ -25,7 +25,7 @@ export class WikiStall extends Error {}
 export const unavailable = (msg: string | undefined) =>
   !!msg && (/^(408|429|5\d\d)\b/.test(msg) || /connection error|timed? ?out|econnrefused|econnreset|enotfound|eai_again|socket hang up|fetch failed/i.test(msg));
 
-export const WIKI_TOOLS =["read", "ls", "grep", "find", "write", "edit"];
+export const WIKI_TOOLS = ["read", "ls", "grep", "find", "write", "edit"];
 const GUARD_PATH = path.resolve(import.meta.dirname, "../agent-server/path-guard.ts");
 const RUN_DIR_MARKER = ".lot-wiki-run-dir";
 const aborted = () => Object.assign(new Error("aborted"), { name: "AbortError" });

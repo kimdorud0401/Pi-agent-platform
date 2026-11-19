@@ -19,9 +19,9 @@ export interface AgentHandle {
   stop(graceMs?: number): Promise<void>; // graceMs 0: kill at once (lease lost)
   onExit(cb: () => void): void;
   setModel?(provider: string, modelId: string): Promise<void>; // between turns only
-  usage?(): Promise<TurnUsage | null>;
+  usage?(): Promise<TurnUsage | null>; // since the previous successful call (or the process start); null: unknown. Never throws.
   newSession?(): Promise<void>; // fresh conversation in the same process (between turns only)
-  lastStop?: string; // stopReason of the latest send's last assistant message // since the previous successful call (or the process start); null: unknown. Never throws.
+  lastStop?: string; // stopReason of the latest send's last assistant message
 }
 export interface AgentAdapter {
   start(spec: StartSpec): Promise<AgentHandle>;

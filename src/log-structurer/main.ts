@@ -38,7 +38,7 @@ try {
   // The run folder holds copies of auth.json/models.json: never on NFS.
   const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
   const rel = path.relative(fold(path.resolve(env.NFS_ROOT!)), fold(path.resolve(runDir)));
-  if (!rel.startsWith("..") && !path.isAbsolute(rel)) throw new Error("WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys");
+  if (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel)) throw new Error("WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys");
   await prepareRunDir(runDir);
 } catch (e) { fail((e as Error).message); }
 

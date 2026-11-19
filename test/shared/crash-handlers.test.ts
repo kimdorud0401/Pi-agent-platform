@@ -20,3 +20,10 @@ test("처리 안 된 예외는 로그를 남기고 종료 코드 1", () => {
   assert.doesNotMatch(r.stdout, /still running/);
   assert.match(r.stderr, /uncaught exception \(exiting\).*bug/);
 });
+
+test("시작 중 실패(최상위 await 거부)는 계속 돌지 않고 종료 코드 1", () => {
+  const r = run(`await Promise.reject(new Error("startup")); console.log("still running");`);
+  assert.equal(r.status, 1);
+  assert.doesNotMatch(r.stdout, /still running/);
+  assert.match(r.stderr, /startup/);
+});

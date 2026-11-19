@@ -789,15 +789,12 @@ test("같은 serverId(ADVERTISE_ADDR)로 이미 도는 서버가 있으면 시�
   assert.equal(m1.activeCount, 1);
 });
 
-test("죽은 앞 프로세스가 남긴 새 서버 파일은 시작을 막지 않음(같은 호스트는 바로, 다른 호스트는 갱신이 멈춘 것을 보고)", async () => {
-  const os = await import("node:os");
-  for (const [host, quick] of [[os.hostname(), true], ["other-host", false]] as const) {
-    const { mk, p } = setup();
-    mkdirSync(p.serversDir, { recursive: true });
-    writeFileSync(path.join(p.serversDir, "s1.json"), JSON.stringify({ addr: "s1:1", active: 3, updatedAt: new Date().toISOString(), host, pid: 2 ** 22 + 12345, boot: "old" }));
-    const t0 = Date.now();
-    await mk("s1").start();
-    assert.equal(Date.now() - t0 < 500, quick, `${host}: ${Date.now() - t0} ms`);
-    assert.equal(JSON.parse(readFileSync(path.join(p.serversDir, "s1.json"), "utf8")).active, 0);
-  }
+test("죽은 앞 프로세스가 남긴 새 서버 파일은 갱신이 멈춘 것을 확인한 뒤 시작을 막지 않음", async () => {
+  const { mk, p } = setup();
+  mkdirSync(p.serversDir, { recursive: true });
+  writeFileSync(path.join(p.serversDir, "s1.json"), JSON.stringify({ addr: "s1:1", active: 3, updatedAt: new Date().toISOString(), boot: "old" }));
+  const t0 = Date.now();
+  await mk("s1").start();
+  assert.ok(Date.now() - t0 >= 500, `waited ${Date.now() - t0} ms`); // two renew intervals (2 x 300 ms)
+  assert.equal(JSON.parse(readFileSync(path.join(p.serversDir, "s1.json"), "utf8")).active, 0);
 });

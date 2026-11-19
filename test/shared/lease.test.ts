@@ -348,3 +348,20 @@ test("획득이 ttl/3 미만이면 성공 (대조)", async () => {
     await done();
   }
 });
+
+test("임대 파일을 읽다 난 오류는 '손상'이 아니라 예외(갱신 쪽이 다음 주기에 다시 함), 내용이 깨진 파일만 손상", async () => {
+  const { f, done } = await setup();
+  try {
+    assert.equal(await acquireLease(f, "A", "A:1"), true);
+    const { mkdir } = await import("node:fs/promises");
+    await rm(`${f}.1`);
+    await mkdir(`${f}.1`); // reading it fails with EISDIR: an I/O error, like an NFS blip
+    await assert.rejects(renewLease(f, "A"), (e: any) => !(e instanceof SyntaxError));
+    await assert.rejects(readLease(f));
+    await rm(`${f}.1`, { recursive: true });
+    await writeFile(`${f}.1`, "{ not json");
+    assert.equal(await renewLease(f, "A"), false);
+    assert.equal(await readLease(f), null);
+    assert.equal(await acquireLease(f, "B", "B:1"), false); // a corrupt highest generation still blocks acquisition
+  } finally { await done(); }
+});

@@ -55,5 +55,7 @@ const shutdown = async () => {
   }
   process.exit(0);
 };
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+// A failed stop must still end the process (the crash handlers would otherwise log the rejection and keep a half-stopped server).
+const onSignal = () => void shutdown().catch((e) => { console.error("shutdown failed:", e); process.exit(1); });
+process.on("SIGTERM", onSignal);
+process.on("SIGINT", onSignal);

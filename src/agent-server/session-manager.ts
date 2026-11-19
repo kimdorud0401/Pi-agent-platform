@@ -63,7 +63,6 @@ type Held = {
 };
 
 const RUN_DIR_MARKER = ".agent-run-dir";
-const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === "EPERM"; } };
 const MiB = 1024 * 1024;
 export const UPLOAD_MAX = 5 * MiB, UPLOAD_FILES = 20, UPLOAD_TOTAL = 50 * MiB;
 const status = (statusCode: number, m: string) => Object.assign(new Error(m), { statusCode });
@@ -152,12 +151,11 @@ export class SessionManager {
     this.wrote = true;
   }
 
-  // Two servers under one ADVERTISE_ADDR would both own every lease (the owner name is the same). A fresh server file of another
-  // boot means a twin, unless its process is gone (our crashed predecessor on this host) or it stops changing (a predecessor elsewhere).
+  // Two servers under one ADVERTISE_ADDR would both own every lease (the owner name is the same). A fresh server file that keeps
+  // changing means a twin; one that stops changing is a crashed predecessor. No shortcut by host name and pid: cloned machines share host names.
   private async assertNoTwin() {
     const a = await this.readServer();
     if (!a || !(Date.now() - Date.parse(a.updatedAt ?? "") < this.ttl)) return; // missing, unreadable or stale
-    if (a.host === os.hostname() && typeof a.pid === "number" && a.pid !== process.pid && !pidAlive(a.pid)) return;
     await new Promise((r) => setTimeout(r, this.renewMs * 2));
     const b = await this.readServer();
     if (b && b.updatedAt !== a.updatedAt) throw new Error(`another agent server is running as ${this.cfg.serverId}: ADVERTISE_ADDR must be unique per server`);

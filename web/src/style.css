@@ -153,11 +153,13 @@ input[type="file"]::file-selector-button:hover { background: var(--hover); }
 label.check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-muted); }
 label.check > input[type="number"] { width: 88px; }
 label.field { display: grid; gap: 6px; font-size: var(--fs-sm); font-weight: 500; color: var(--text-muted); }
-label:not(.check, .field):has(> input:is([type="checkbox"], [type="radio"])) { font-size: var(--fs-sm); line-height: 1.5; color: var(--text); }
+label:not(.check, .field):has(> input:is([type="checkbox"], [type="radio"])) { font-size: var(--fs-sm); line-height: 1.5; }
 label:not(.check, .field) > input:is([type="checkbox"], [type="radio"]) { vertical-align: -3px; margin-right: 2px; }
 /* fieldset = borderless section, legend = its title */
 fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: var(--s-2); }
-fieldset:disabled { opacity: .6; }
+/* No fieldset opacity: it would stack with the controls' own (and nested fieldsets) and drop text contrast */
+fieldset:disabled label { color: var(--text-muted); }
+label:has(> input:disabled) { color: var(--text-muted); }
 legend { padding: 0; margin-bottom: var(--s-2); font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
 /* details (not the chat tool chips) = collapsible section */
 details:not(.tool) > summary {

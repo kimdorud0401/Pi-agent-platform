@@ -26,7 +26,7 @@ export const TOOLS: ReadonlyArray<{ name: string; description: string; inputSche
   { name: "list_profiles", description: "List the agent profiles you may use.", inputSchema: obj({}), outputSchema: out(["profiles"], { profiles: { type: "array" } }) },
   { name: "list_sessions", description: "List the sessions of a profile you can see (your own; admins see all), optionally filtered by lot.", inputSchema: schemas.listQuery, outputSchema: out(["sessions"], { sessions: { type: "array" } }) },
   { name: "create_session", description: "Create a session in a profile. With lot, the session works in that lot folder and gets its wiki overview.", inputSchema: schemas.create, outputSchema: sessionOut },
-  { name: "send_message", description: "Send a message and wait until the answer is complete. If the connection drops the run keeps going: check get_history before sending again. Use abort to stop a run.", inputSchema: obj({ ...ref, message, timeoutSec }, ["profile", "id", "message"]), outputSchema: out(["text"], { text: { type: "string" }, structured: {} }) },
+  { name: "send_message", description: "Send a message and wait until the answer is complete. If the connection drops the run keeps going (for an agent's call, marked X-Agent-Call, it is stopped instead): check get_history before sending again. Use abort to stop a run. An agent's call to a busy session fails at once with 409.", inputSchema: obj({ ...ref, message, timeoutSec }, ["profile", "id", "message"]), outputSchema: out(["text"], { text: { type: "string" }, structured: {} }) },
   { name: "get_history", description: "Get the message history of a session.", inputSchema: obj(ref, ["profile", "id"]), outputSchema: out(["messages"], { messages: { type: "array" } }) },
   { name: "abort", description: "Stop the run in progress in a session.", inputSchema: obj(ref, ["profile", "id"]), outputSchema: out(["ok"]) },
 ];
@@ -106,7 +106,14 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                 if (e.type === "text" && typeof e.delta === "string") { buf = (buf + e.delta).slice(-2000); if (Date.now() - last >= 250) flush(); }
                 else if (e.type === "tool_start") { flush(); notify("tool: " + String(e.name)); }
               };
-              try { r = await run(ops, { caller, audit: (x) => { audit = x as Record<string, string>; }, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined }, name, a, onEvent); flush(); } finally { closed = true; }
+              const ctx: OpCtx = { caller, audit: (x) => { audit = x as Record<string, string>; }, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined };
+              // An agent that gave up on send_message (its MCP timeout, or its own turn aborted) never reads the answer: stop the callee's turn.
+              // noWait made this call the session's only work, so the abort hits this turn. People's calls keep running, as before.
+              // shortcut: a turn the callee had not started yet (process still starting) is not stopped; upgrade by passing a cancel to the agent server.
+              let gaveUp = false; // the cancel signal and the connection close usually both fire
+              const gone = () => { if (closed || gaveUp) return; gaveUp = true; void ops.abort(ctx, a as { profile: string; id: string }).catch(() => {}); };
+              if (ctx.agentCall && name === "send_message") { extra.signal.addEventListener("abort", gone, { once: true }); reply.raw.once("close", gone); }
+              try { r = await run(ops, ctx, name, a, onEvent); flush(); } finally { closed = true; }
             } catch (e) {
               const f = failure(e);
               if (f.reason === "internal error") app.log.error({ err: (e as any)?.message, tool: name }, "unhandled error");

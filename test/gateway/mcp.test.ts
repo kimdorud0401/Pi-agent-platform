@@ -276,6 +276,23 @@ test("도중에 끊어도 작업은 끝나고 감사 줄이 남음", async () =>
   assert.equal(lines.find((l) => l.tool === "send_message")?.status, 200);
 });
 
+test("에이전트 호출(X-Agent-Call)이 send_message 도중에 끊기면 그 세션의 턴을 중단", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mkSess(await mcpClient(e.port, e.k.alice)); // never used, so not yet leased to the real agent
+  const slow = await fakeAgent("sse-slow");
+  announce(e, slow.addr);
+  const body = JSON.stringify(callMsg(1, { profile: "p1", id, message: "abandoned" }, 9));
+  await new Promise<void>((res, rej) => {
+    const r = http.request({ host: "127.0.0.1", port: e.port, method: "POST", path: "/mcp", headers: { accept: "application/json, text/event-stream", "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: "Bearer " + e.k.alice, "x-agent-call": "1" } },
+      (m) => m.once("data", () => { r.destroy(); res(); }));
+    r.on("error", () => {});
+    r.end(body);
+    setTimeout(() => rej(new Error("no data before timeout")), 10_000).unref();
+  });
+  for (let i = 0; i < 100 && !slow.hits.urls.some((u) => u.endsWith("/abort")); i++) await sleep(20);
+  assert.deepEqual(slow.hits.urls, [`/internal/sessions/p1/${id}/messages?noWait=1`, `/internal/sessions/p1/${id}/abort`]);
+});
+
 test("진행 알림은 모아서 보내고 결과 뒤에는 없음", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const id = await mkSess(await mcpClient(e.port, e.k.alice));

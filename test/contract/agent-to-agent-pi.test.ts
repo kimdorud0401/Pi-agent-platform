@@ -167,6 +167,28 @@ test("실제 Pi: 시스템 둘 - X의 A가 Y의 B에 묻고, B가 X의 A를 되�
   } finally { await x.close(); await y.close(); }
 });
 
+// The callee's turn would otherwise run on to its own timeout (600 s) with nobody reading the answer.
+for (const how of ["MCP 시간 제한", "부른 쪽 중단"] as const) {
+  test(`실제 Pi: ${how}으로 부른 쪽이 포기하면 불린 B의 턴도 중단`, T, async () => {
+    const s = await stack({ mcpTimeoutSec: how === "MCP 시간 제한" ? 3 : 30 });
+    try {
+      const a1 = await s.session("a"), b1 = await s.session("b");
+      s.models.b.setMode("hang");
+      s.models.a.queueToolCall("mcp__gw__send_message", { profile: "b", id: b1, message: "slow" });
+      const outer = s.send("a", a1, "start", 60);
+      for (let i = 0; i < 100 && s.models.b.calls() === 0; i++) await sleep(100);
+      assert.equal(s.models.b.calls(), 1, "B's turn reached its model");
+      if (how === "부른 쪽 중단") assert.equal((await s.call("POST", `/v1/sessions/a/${a1}/abort`)).status, 204);
+      await outer;
+      s.models.b.setMode("ok");
+      const t0 = Date.now();
+      const r = await s.send("b", b1, "are you free?", 15);
+      assert.equal(r.status, 200, r.text);
+      assert.ok(Date.now() - t0 < 10_000, `B was still busy for ${Date.now() - t0} ms`);
+    } finally { await s.close(); }
+  });
+}
+
 test("실제 Pi: 사람의 요청은 바쁜 세션에서도 지금처럼 줄을 섬", T, async () => {
   const s = await stack();
   try {

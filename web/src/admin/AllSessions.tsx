@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { fmt } from "./time.ts";
+import { PageHeader } from "../ui.tsx";
 
 type S = { id: string; profile: string; kind: "base" | "copy" | "plain"; owner: string; lot?: string; source?: string; name?: string; createdAt: string; lastUsedAt: string };
 const KIND = { base: "기준", copy: "복사본", plain: "일반" } as const;
@@ -43,20 +44,20 @@ export function AllSessions() {
   };
   return (
     <>
-      <h2>세션</h2>
+      <PageHeader title="세션" />
       {err && <p role="alert" className="alert">{err}</p>}
-      {profiles && !profiles.length ? <p className="muted">프로파일이 없습니다</p> : (
+      {profiles && !profiles.length ? <p className="empty-state">프로파일이 없습니다</p> : (
         <>
-          <div className="form-row">
+          <div className="toolbar">
             <select aria-label="프로파일" disabled={busy} value={profile} onChange={(e) => setProfile(e.target.value)}>{(profiles ?? []).map((n) => <option key={n}>{n}</option>)}</select>
             <input type="search" aria-label="검색" placeholder="검색 (소유자·이름·lot·ID)" value={q} onChange={(e) => setQ(e.target.value)} />
-            <label><input type="number" min={0} aria-label="안 쓴 일수" value={days} onChange={(e) => setDays(e.target.value)} /> 일 넘게 안 쓴 것만</label>
+            <label className="check"><input type="number" min={0} aria-label="안 쓴 일수" value={days} onChange={(e) => setDays(e.target.value)} /> 일 넘게 안 쓴 것만</label>
             <button disabled={!shown.length} onClick={selectAll}>{allShown ? "선택 해제" : "전체 선택"}</button>
             {ask
               ? <span className="confirm">{picked.length}개를 지울까요? 되돌릴 수 없습니다.{bases > 0 && <span className="warn"> 기준 세션 {bases}개 포함: 그 lot의 사용자가 복사해 쓰는 원본입니다.</span>} <button className="danger sm" disabled={busy} onClick={remove}>예</button><button className="sm" disabled={busy} onClick={() => setAsk(false)}>아니오</button></span>
               : <button className="danger" disabled={!picked.length} onClick={() => setAsk(true)}>선택한 세션 삭제 ({picked.length})</button>}
           </div>
-          <div className="table-wrap">
+          <div className="table-wrap scroll">
             <table className="data">
               <thead><tr><th><span className="sr-only">선택</span></th><th>이름</th><th>종류</th><th>소유자</th><th>lot</th><th>만든 시각</th><th>마지막 사용</th></tr></thead>
               <tbody>

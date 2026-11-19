@@ -54,7 +54,7 @@ export function ProfileSettings({ base, pi15, reasoning, contextWindow, onDirty 
       </fieldset>
       {loaded.otherKeys.some((k) => ["extensions", "packages", "skills"].includes(k)) && <p className="alert">settings.json에 extensions/packages가 있습니다(NFS에서 넣은 값). ‘확장 자동 로드’가 꺼져 있으면 무시됩니다.</p>}
       <p className="muted">저장하면 settings.json을 다시 씁니다(다른 키는 그대로). 실행 중인 세션에는 다음 시작 때 반영됩니다. 비워 두면 Pi 기본값을 씁니다.</p>
-      <div className="actions">{dirty && <span className="badge err" role="status">저장 안 됨</span>}<button className="primary" disabled={!pi15}>Pi 설정 저장</button></div>
+      <div className="actions">{dirty && <span className="badge warn" role="status">저장 안 됨</span>}<button className="primary" disabled={!pi15}>Pi 설정 저장</button></div>
     </form>
   );
 }

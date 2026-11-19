@@ -57,7 +57,7 @@ export function ProfileMcp({ base, pi15, onDirty, onSaved }: { base: string; pi1
         </>}
       </fieldset>
       <div className="actions">
-        {dirty && <span className="badge err" role="status">저장 안 됨</span>}
+        {dirty && <span className="badge warn" role="status">저장 안 됨</span>}
         <button type="button" className="primary" disabled={!pi15 && (sel.length > 0 || localOn)} onClick={save}>MCP 서버 저장</button>
       </div>
     </section>

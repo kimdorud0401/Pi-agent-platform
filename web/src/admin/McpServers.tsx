@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
+import { PageHeader } from "../ui.tsx";
 
 export type StoredMcp = { name: string; url: string; tokenHeader: string; hasToken: boolean; description: string; exposure: "direct" | "codemode"; hiddenTools: string[]; timeoutSec?: number; updatedAt: string; usedBy: string[] };
 type Tools = { ok: boolean; ms: number; tools?: { name: string; description: string }[]; error?: string };
@@ -77,7 +78,7 @@ function Editor({ stored, onSaved, onDeleted }: { stored: StoredMcp | null; onSa
       <p className="muted">stdio(명령 실행)·OAuth 서버는 등록할 수 없습니다. 컨테이너 격리 프로파일은 이 주소가 컨테이너 네트워크에서 열려 있어야 합니다. 직접 노출 서버가 응답하지 않으면 첫 질문이 최대 10초 늦어집니다.</p>
       <p className="muted">MCP 도구는 도구 허용 목록·경로 차단 밖에서 원격 서버가 실행합니다. 서버가 할 수 있는 일은 등록하는 관리자가 책임집니다. 저장하면 이 서버를 쓰는 프로파일의 mcp.json을 다시 씁니다. 실행 중인 세션에는 다음 시작 때 반영됩니다.</p>
       <div className="actions">
-        {dirty && <span className="badge err" role="status">저장 안 됨</span>}
+        {dirty && <span className="badge warn" role="status">저장 안 됨</span>}
         {stored && (delAsk
           ? <span className="confirm">삭제할까요? <button type="button" className="danger sm" onClick={del}>예</button><button type="button" className="sm" onClick={() => setDelAsk(false)}>아니오</button></span>
           : <button type="button" className="danger" onClick={() => setDelAsk(true)}>서버 삭제</button>)}
@@ -99,8 +100,7 @@ export function McpServers() {
   const stored = list?.find((s) => s.name === sel) ?? null;
   return (
     <>
-      <h2>MCP</h2>
-      <p className="muted">에이전트가 쓸 MCP 서버(streamable HTTP)를 등록하고, 프로파일 관리의 ‘MCP 서버’에서 고릅니다. 토큰은 화면에 다시 보이지 않습니다.</p>
+      <PageHeader title="MCP" desc="에이전트가 쓸 MCP 서버(streamable HTTP)를 등록하고, 프로파일 관리의 ‘MCP 서버’에서 고릅니다. 토큰은 화면에 다시 보이지 않습니다." />
       {err && <p role="alert" className="alert">{err}</p>}
       {note && <p role="status" className="status">{note}</p>}
       <div className="split">

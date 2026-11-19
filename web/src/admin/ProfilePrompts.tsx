@@ -60,7 +60,7 @@ export function ProfilePrompts({ base, pi15, onDirty }: { base: string; pi15: bo
             : <h5>/{cur.name}</h5>}
           <label className="field">내용 (머리말 description: 선택)<textarea rows={8} value={text} onChange={(e) => setText(e.target.value)} /></label>
           <div className="actions">
-            {dirty && <span className="badge err" role="status">저장 안 됨</span>}
+            {dirty && <span className="badge warn" role="status">저장 안 됨</span>}
             <button type="button" className="primary" disabled={!pi15} onClick={save}>템플릿 저장</button>
             {!cur.isNew && (ask
               ? <Confirm text="삭제할까요?" yes={del} no={() => setAsk(false)} />

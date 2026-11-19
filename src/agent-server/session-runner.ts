@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { Ajv } from "ajv";
 import type { ValidateFunction } from "ajv";
 import type { AgentAdapter, AgentHandle, StartSpec, TurnUsage } from "./adapter.ts";
@@ -6,7 +6,7 @@ import type { AgentEvent } from "../shared/types.ts";
 
 // subject: who sent the turn (usage lines); onUsage: the turn's usage, also for turns that failed after the model answered.
 export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; subject?: string; onUsage?: (u: TurnUsage) => void };
-export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage };
+export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; stopReason?: string }; // stopReason: lot wiki only, never sent to chat clients
 
 export class TimeoutError extends Error {
   statusCode = 504;
@@ -24,6 +24,16 @@ export class ResponseFormatError extends Error {
     super("agent response does not match the response schema");
     this.raw = raw;
   }
+}
+// The lot overview is written by the wiki agent with no hard limit; only its head rides along with every message.
+export const SUMMARY_MAX_BYTES = 16 * 1024;
+async function readHead(file: string, max: number): Promise<string> {
+  const fh = await open(file, "r");
+  try {
+    const buf = Buffer.alloc(max);
+    const { bytesRead } = await fh.read(buf, 0, max, 0);
+    return new TextDecoder().decode(buf.subarray(0, bytesRead)); // a character cut at the end becomes U+FFFD
+  } finally { await fh.close(); }
 }
 const stoppedError = () => Object.assign(new Error("session stopped"), { statusCode: 503 });
 
@@ -110,6 +120,19 @@ export class SessionRunner {
         if (h && this.handle === h) await this.release(); // the process may already be on the new model
         throw e;
       }
+    });
+  }
+
+  // Lot wiki: the next turn starts a fresh conversation. Without a running process there is nothing to reset;
+  // if the process cannot reset, it is dropped and the next turn starts a new one.
+  newSession(): Promise<void> {
+    return this.enqueue(async () => {
+      const h = this.handle;
+      if (!h) return;
+      try {
+        if (!h.newSession) throw new Error("no new_session");
+        await h.newSession();
+      } catch { await this.release(); }
     });
   }
 
@@ -299,7 +322,7 @@ export class SessionRunner {
     let body = message;
     if (opts.summaryFile) {
       try {
-        body = "[lot 현황 요약]\n" + (await readFile(opts.summaryFile, "utf8")) + "\n\n[요청]\n" + message;
+        body = "[lot 현황 요약]\n" + (await readHead(opts.summaryFile, SUMMARY_MAX_BYTES)) + "\n\n[요청]\n" + message;
       } catch (e: any) {
         if (e?.code !== "ENOENT") throw e;
       }
@@ -309,7 +332,7 @@ export class SessionRunner {
     if (timedOut()) throw new TimeoutError("request timed out");
     let text = await h.send(body, emit);
     const schema = this.schema;
-    if (!schema) return { text };
+    if (!schema) return { text, ...(h.lastStop !== undefined ? { stopReason: h.lastStop } : {}) };
     const validate = validatorFor(schema);
     const check = (t: string) => {
       const j = extractJson(t);

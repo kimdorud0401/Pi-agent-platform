@@ -253,3 +253,47 @@ test("tool_call: ctx.cwd로 상대 경로와 기본 경로를 해석", async () 
     });
   });
 });
+
+test("AGENT_WRITE_ROOTS: write/edit는 쓰기 폴더 안만, 읽기 도구는 읽기 폴더 기준", async () => {
+  const { root, outside } = makeFixture();
+  const wiki = path.join(root, "wiki"), logs = path.join(root, "logs");
+  fs.mkdirSync(wiki);
+  fs.mkdirSync(logs);
+  fs.writeFileSync(path.join(logs, "a.log"), "x");
+  process.env.AGENT_WRITE_ROOTS = wiki;
+  try {
+    await withEnv([wiki, logs].join(path.delimiter), async () => {
+      const h = loadHandler();
+      const c = { cwd: wiki };
+      assert.equal(await h({ toolName: "write", input: { path: "index.md", content: "x" } }, c), undefined);
+      assert.equal(await h({ toolName: "edit", input: { path: path.join(wiki, "issues", "a.md") } }, c), undefined);
+      assert.deepEqual(await h({ toolName: "write", input: { path: path.join(logs, "a.log"), content: "x" } }, c), BLOCK); // 로그에 쓰기
+      assert.deepEqual(await h({ toolName: "write", input: { path: "../x.md", content: "x" } }, c), BLOCK); // 위키 밖
+      assert.deepEqual(await h({ toolName: "edit", input: { path: path.join(outside, "x.md") } }, c), BLOCK);
+      assert.deepEqual(await h({ toolName: "write", input: { file_path: path.join(wiki, "x.md") } }, c), BLOCK); // 문자열 path가 없는 쓰기
+      assert.deepEqual(await h({ toolName: "write", input: { path: "~/x.md" } }, c), BLOCK);
+      assert.deepEqual(await h({ toolName: "bash", input: { command: "echo" } }, c), BLOCK);
+      assert.deepEqual(await h({ toolName: "mcp__docs__write", input: {} }, c), BLOCK); // 쓰기 모드에서는 MCP도 막음
+      assert.equal(await h({ toolName: "read", input: { path: path.join(logs, "a.log") } }, c), undefined); // 로그 읽기는 허용
+      assert.deepEqual(await h({ toolName: "write", input: { path: "x.txt" } }, c), BLOCK); // .md만
+      assert.deepEqual(await h({ toolName: "write", input: { path: ".pi/APPEND_SYSTEM.md" } }, c), BLOCK); // .으로 시작하는 마디
+      assert.deepEqual(await h({ toolName: "edit", input: { path: "issues/.hidden.md" } }, c), BLOCK);
+      assert.deepEqual(await h({ toolName: "write", input: { path: "." } }, c), BLOCK);
+    });
+    process.env.AGENT_WRITE_ROOTS = path.delimiter; // 빈 목록(piEnv가 writeRoots: []를 이렇게 넘긴다): 모든 쓰기 거부
+    await withEnv([wiki, logs].join(path.delimiter), async () => {
+      assert.deepEqual(await loadHandler()({ toolName: "write", input: { path: "index.md" } }, { cwd: wiki }), BLOCK);
+    });
+  } finally {
+    delete process.env.AGENT_WRITE_ROOTS;
+  }
+});
+
+test("AGENT_WRITE_ROOTS가 없으면 지금과 같음", async () => {
+  const { root } = makeFixture();
+  assert.equal(process.env.AGENT_WRITE_ROOTS, undefined);
+  await withEnv(root, async () => {
+    assert.equal(await loadHandler()({ toolName: "other", input: {} }, {}), undefined);
+    assert.equal(await loadHandler()({ toolName: "write", input: { path: path.join(root, "a.md") } }, {}), undefined);
+  });
+});

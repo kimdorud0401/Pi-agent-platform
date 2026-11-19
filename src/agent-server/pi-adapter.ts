@@ -8,6 +8,8 @@ import type { AgentEvent } from "../shared/types.ts";
 export class ModelError extends Error {
   statusCode = 502;
 }
+// What Pi reported for a failed send (ModelError.piDetail).
+export type PiDetail = { stopReason: string | undefined; errorMessage: string | undefined; emptyText: boolean };
 
 // Start failures answer 502 with a fixed message; paths, stderr and Pi's own error text stay in internalDetail (log only).
 export class AgentStartError extends Error {
@@ -36,6 +38,8 @@ export function piEnv(spec: StartSpec): Record<string, string> {
   const env: Record<string, string> = {
     PI_CODING_AGENT_DIR: spec.agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
     AGENT_ALLOWED_ROOTS: spec.allowedRoots.join(path.delimiter),
+    // An empty list must still reach the guard (deny all writes): a lone delimiter, since an empty value may not survive on Windows.
+    ...(spec.writeRoots ? { AGENT_WRITE_ROOTS: spec.writeRoots.join(path.delimiter) || path.delimiter } : {}),
   };
   const keys = ["PATH", ...(process.platform === "win32" ? ["SystemRoot", "USERPROFILE", "TEMP", "TMP"] : [])];
   for (const k of keys) if (process.env[k] !== undefined) env[k] = process.env[k]!;
@@ -91,6 +95,8 @@ class PiHandle implements AgentHandle {
   // Waiters of in-flight send/abort calls; each removes itself, so nothing accumulates on the process.
   private exitWaiters = new Set<() => void>();
 
+  lastStop?: string; // stopReason of the last assistant message of the latest send
+
   constructor(proc: JsonlProcess) {
     this.proc = proc;
     this.pid = proc.pid;
@@ -108,7 +114,8 @@ class PiHandle implements AgentHandle {
   // Must not be called concurrently on one handle (the session runner serializes).
   async send(message: string, onEvent: (e: AgentEvent) => void): Promise<string> {
     const emit = (e: AgentEvent) => safe(() => onEvent(e));
-    let lastStop: string | undefined;
+    let lastStop: string | undefined, lastError: string | undefined;
+    this.lastStop = undefined;
     let settle!: () => void, fail!: (e: Error) => void;
     const settled = new Promise<void>((res, rej) => { settle = res; fail = rej; });
     settled.catch(() => {}); // may reject while we are still awaiting the prompt response
@@ -121,7 +128,10 @@ class PiHandle implements AgentHandle {
       if (ev.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") emit({ type: "text", delta: String(ev.assistantMessageEvent.delta ?? "") });
       else if (ev.type === "tool_execution_start") emit({ type: "tool_start", name: ev.toolName });
       else if (ev.type === "tool_execution_end") emit({ type: "tool_end", name: ev.toolName, ok: !ev.isError });
-      else if (ev.type === "message_end" && ev.message?.role === "assistant") lastStop = ev.message.stopReason ?? "";
+      else if (ev.type === "message_end" && ev.message?.role === "assistant") {
+        lastStop = ev.message.stopReason ?? "";
+        lastError = typeof ev.message.errorMessage === "string" ? ev.message.errorMessage.slice(0, 500) : undefined;
+      }
       else if (ev.type === "agent_settled") { this.runSettled = true; settle(); }
     });
     this.running++;
@@ -136,8 +146,12 @@ class PiHandle implements AgentHandle {
       const t = await this.proc.request({ type: "get_last_assistant_text" });
       const text: string = t.success && typeof t.data?.text === "string" ? t.data.text : "";
       // lastStop undefined means no assistant message ended in this run, so `text` would be an older answer.
+      this.lastStop = lastStop;
       if (lastStop === undefined || lastStop === "error" || lastStop === "aborted" || !text) {
-        throw new ModelError(lastStop === "aborted" ? "run aborted" : "model returned no answer");
+        const err = new ModelError(lastStop === "aborted" ? "run aborted" : "model returned no answer");
+        // For the lot wiki's failure handling only; non-enumerable so no log or response ever carries it.
+        Object.defineProperty(err, "piDetail", { value: { stopReason: lastStop, errorMessage: lastError, emptyText: !text } satisfies PiDetail });
+        throw err;
       }
       emit({ type: "done", text });
       return text;
@@ -176,6 +190,13 @@ class PiHandle implements AgentHandle {
     if (!r.success) throw new Error(r.error ?? "get_messages failed");
     // Real Pi 1.5.2 prepends a role:"system" entry to get_messages; it is not conversation history.
     return ((r.data?.messages ?? []) as any[]).filter((m) => m?.role !== "system");
+  }
+
+  // Fresh conversation in the same process (lot wiki: one per chunk). Pi resets its session totals, so usage takes a new baseline.
+  async newSession(): Promise<void> {
+    const r = await this.proc.request({ type: "new_session" });
+    if (!r.success || r.data?.cancelled) throw new Error(r.error ?? "new_session failed");
+    this.base = (await this.stats())?.t ?? null;
   }
 
   async setModel(provider: string, modelId: string): Promise<void> {

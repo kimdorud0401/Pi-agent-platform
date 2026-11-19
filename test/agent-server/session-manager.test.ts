@@ -66,6 +66,24 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
 const plain = (owner = "u1") => ({ profile: "p1", kind: "plain" as const, owner });
 const leaseFile = (p: ReturnType<typeof paths>, id: string) => path.join(p.sessionDir("p1", id), "lease.json");
 
+test("lot 세션은 위키의 overview.md를 붙이고, 없으면 예전 summary.md", async () => {
+  const { mk, p } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create({ profile: "p1", kind: "base", owner: "u1", lot: "L3" });
+  mkdirSync(path.join(p.lotOut("L3"), "wiki"), { recursive: true });
+  writeFileSync(path.join(p.lotOut("L3"), "summary.md"), "OLD-SUMMARY");
+  assert.match((await m.send("p1", s.id, "a")).text, /^echo: \[lot 현황 요약\]\nOLD-SUMMARY\n\n\[요청\]\na$/);
+  writeFileSync(path.join(p.lotOut("L3"), "wiki", "overview.md"), "# 개요\nWIKI");
+  assert.match((await m.send("p1", s.id, "b")).text, /^echo: \[lot 현황 요약\]\n# 개요\nWIKI\n\n\[요청\]\nb$/);
+  // 심볼릭 링크인 overview.md는 붙이지 않는다(위키 API와 같은 규칙)
+  rmSync(path.join(p.lotOut("L3"), "wiki", "overview.md"));
+  const secret = path.join(p.lotOut("L3"), "..", "secret.md");
+  writeFileSync(secret, "SECRET");
+  try { symlinkSync(secret, path.join(p.lotOut("L3"), "wiki", "overview.md"), "file"); } catch { return; } // file symlinks need a privilege on Windows
+  assert.match((await m.send("p1", s.id, "c")).text, /^echo: \[lot 현황 요약\]\nOLD-SUMMARY\n/);
+});
+
 test("세션 생성 후 목록에 보임", async () => {
   const { mk } = setup();
   const m = mk("s1");

@@ -4,10 +4,10 @@ import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { openLot, peekLot, type LotConfig, type LotWorker } from "./lot.ts";
-import type { Model } from "./model.ts";
+import type { Wiki } from "./wiki.ts";
 import { loadSystems } from "./store.ts";
 
-export type ServiceConfig = LotConfig & { instanceId: string; model: Model; scanMs: number; idleScanMs: number; leaseTtlMs: number; renewMs: number; maxLots: number };
+export type ServiceConfig = LotConfig & { instanceId: string; wiki: Wiki; scanMs: number; idleScanMs: number; leaseTtlMs: number; renewMs: number; maxLots: number };
 
 type Held = {
   lot: string; file: string; lastOk: number; lost: boolean; dead: boolean; abort: AbortController;
@@ -125,8 +125,8 @@ export class Structurer {
           const h: Held = { lot, file, lastOk: t0, lost: false, dead: false, abort: new AbortController() };
           this.held_.set(lot, h);
           try {
-            // openLot이 색인 복구(repairIndex)를 한다. 갱신은 그동안에도 돈다
-            h.worker = await openLot(this.cfg, { model: this.cfg.model, systemOf: (n) => this.systemOf(n), mayWrite: () => this.mayWrite(h), signal: h.abort.signal }, lot);
+            // 갱신은 openLot 동안에도 돈다
+            h.worker = await openLot(this.cfg, { wiki: this.cfg.wiki, systemOf: (n) => this.systemOf(n), mayWrite: () => this.mayWrite(h), signal: h.abort.signal }, lot);
           } catch (e) {
             await this.drop(h);
             this.deferUntil.set(lot, this.cfg.now() + this.cfg.idleScanMs); // 계속 실패하는 lot이 매 확인마다 임대 세대를 만들지 않게
@@ -167,7 +167,7 @@ export class Structurer {
           this.deferUntil.set(h.lot, this.cfg.now() + this.cfg.idleScanMs);
           return void (await this.drop(h));
         }
-        if (!(r.chunks > 0 && r.backlogBytes > 0 && !r.modelDown)) return; // 다음 tick까지 쉰다
+        if (!(r.chunks > 0 && r.backlogBytes > 0 && !r.failed)) return; // 다음 tick까지 쉰다
       }
     } catch (e) {
       if (h.dead) return; // 취소로 끝난 차례

@@ -1,10 +1,15 @@
+import { constants } from "node:fs";
+import { access } from "node:fs/promises";
 import os from "node:os";
-import { createModel } from "./model.ts";
+import path from "node:path";
+import { assertLogRootSeparate } from "../agent-server/session-manager.ts";
+import { paths } from "../shared/paths.ts";
 import { Structurer } from "./service.ts";
+import { createWiki, loadWikiProfile, piCliPath, prepareRunDir } from "./wiki.ts";
 
 const env = process.env;
 const fail = (msg: string): never => { console.error(msg); process.exit(1); };
-const missing = ["NFS_ROOT", "LOG_ROOT", "MODEL_BASE_URL", "MODEL_ID"].filter((k) => !env[k]);
+const missing = ["NFS_ROOT", "LOG_ROOT"].filter((k) => !env[k]);
 if (missing.length) fail(`missing required environment variables: ${missing.join(", ")}`);
 const intEnv = (name: string, def: number, max = Number.MAX_SAFE_INTEGER): number => {
   const raw = env[name];
@@ -17,21 +22,40 @@ const encoding = env.LOG_ENCODING || "utf-8";
 try { new TextDecoder(encoding); } catch { fail(`LOG_ENCODING is not a supported encoding: "${encoding}"`); }
 const scanMs = intEnv("SCAN_INTERVAL_SEC", 60, 86_400) * 1000;
 const log = (o: Record<string, unknown>) => console.log(JSON.stringify({ time: new Date().toISOString(), ...o }));
+const profile = env.WIKI_PROFILE || "lot-wiki";
+const runDir = env.WIKI_RUN_DIR || path.join(os.tmpdir(), "lot-wiki-run");
+const instanceId = env.INSTANCE_ID || `${os.hostname()}-${process.pid}`;
+const timeoutSec = intEnv("WIKI_TIMEOUT_SEC", 600, 86_400);
+const maxConcurrent = intEnv("WIKI_MAX_CONCURRENT", 2, 100);
+const chunkChars = intEnv("CHUNK_CHARS", 24_000);
+const idleStopMs = intEnv("IDLE_STOP_DAYS", 7, 36_500) * 86_400_000;
+const idleScanMs = intEnv("IDLE_SCAN_SEC", 3600, 86_400 * 30) * 1000;
+const maxLots = intEnv("MAX_LOTS", 100);
 
-// 모델 클라이언트는 프로세스에 하나만 둔다(동시 요청 상한이 인스턴스 단위다)
-const model = createModel({
-  baseUrl: env.MODEL_BASE_URL!, model: env.MODEL_ID!, apiKey: env.MODEL_API_KEY || undefined,
-  timeoutMs: intEnv("MODEL_TIMEOUT_SEC", 120, 86_400) * 1000, maxConcurrent: intEnv("MODEL_MAX_CONCURRENT", 4, 1000),
-});
+// A missing, invalid or pre-1.5 profile is a configuration error: stop here, like a bad number.
+try {
+  assertLogRootSeparate(env.LOG_ROOT!, env.NFS_ROOT!, runDir);
+  // The run folder holds copies of auth.json/models.json: never on NFS.
+  const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
+  const rel = path.relative(fold(path.resolve(env.NFS_ROOT!)), fold(path.resolve(runDir)));
+  if (!rel.startsWith("..") && !path.isAbsolute(rel)) throw new Error("WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys");
+  await prepareRunDir(runDir);
+} catch (e) { fail((e as Error).message); }
+
+// The Pi limit is per process: every lot shares this one wiki runner.
+const wiki = createWiki({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, profile, runDir, timeoutSec, maxConcurrent, instanceId, log });
 const svc = new Structurer({
-  nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, chunkChars: intEnv("CHUNK_CHARS", 24_000), encoding,
-  summaryCapBytes: intEnv("SUMMARY_MAX_BYTES", 4096), passBudgetMs: scanMs, tailSettleMs: scanMs * 5,
-  idleStopMs: intEnv("IDLE_STOP_DAYS", 7, 36_500) * 86_400_000, now: Date.now, log,
-  instanceId: env.INSTANCE_ID || `${os.hostname()}-${process.pid}`, model, scanMs,
-  idleScanMs: intEnv("IDLE_SCAN_SEC", 3600, 86_400 * 30) * 1000, leaseTtlMs: 30_000, renewMs: 10_000, maxLots: intEnv("MAX_LOTS", 100),
+  nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, chunkChars, encoding, passBudgetMs: scanMs, tailSettleMs: scanMs * 5, idleStopMs, now: Date.now, log,
+  instanceId, wiki, scanMs, idleScanMs, leaseTtlMs: 30_000, renewMs: 10_000, maxLots,
 });
 try { await svc.start(); } catch (e) { fail(`start failed: ${(e as Error).message}`); }
-log({ msg: "log structurer started" });
+log({ msg: "log structurer started", profile });
+// A missing or broken profile/runtime is not a start failure: the admin screen fixes it and every scan retries (lots log "wiki unavailable").
+try {
+  const p = paths(env.NFS_ROOT!, env.LOG_ROOT!);
+  const cli = piCliPath(p, await loadWikiProfile(p, profile));
+  await access(cli, constants.R_OK).catch(() => { throw new Error(`Pi runtime not readable: ${cli}`); });
+} catch (e) { log({ msg: "wiki unavailable", profile, error: (e as Error).message }); }
 
 let closing = false;
 const shutdown = async () => {

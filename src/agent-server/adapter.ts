@@ -5,6 +5,7 @@ import type { AgentEvent } from "../shared/types.ts";
 export type StartSpec = {
   profile: Profile; cliPath: string; agentDir: string; sessionDir: string; sessionId: string;
   cwd: string; allowedRoots: string[]; guardPath: string;
+  writeRoots?: string[]; // lot wiki runs: write/edit only inside these (AGENT_WRITE_ROOTS); absent: chat sessions, unchanged
   model?: string; // the session's chosen provider/id; absent: profile.model
   log?: (warning: string) => void; // operator-facing warnings of the running process (e.g. usage unavailable)
   container?: { config: ContainerConfig; mounts: Mount[]; log?: (warning: string) => void }; // log: failed runtime calls
@@ -18,7 +19,9 @@ export interface AgentHandle {
   stop(graceMs?: number): Promise<void>; // graceMs 0: kill at once (lease lost)
   onExit(cb: () => void): void;
   setModel?(provider: string, modelId: string): Promise<void>; // between turns only
-  usage?(): Promise<TurnUsage | null>; // since the previous successful call (or the process start); null: unknown. Never throws.
+  usage?(): Promise<TurnUsage | null>;
+  newSession?(): Promise<void>; // fresh conversation in the same process (between turns only)
+  lastStop?: string; // stopReason of the latest send's last assistant message // since the previous successful call (or the process start); null: unknown. Never throws.
 }
 export interface AgentAdapter {
   start(spec: StartSpec): Promise<AgentHandle>;

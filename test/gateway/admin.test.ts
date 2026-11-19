@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -300,14 +300,20 @@ test("lot·메신저 상태: 폴더가 없으면 0, 있으면 개수만", async 
   mkdirSync(out, { recursive: true }); mkdirSync(e.p.lotLogs("L1"), { recursive: true });
   mkdirSync(e.p.lotOut("L0"), { recursive: true });
   writeFileSync(path.join(out, "summary.md"), "SECRET-SUMMARY");
-  writeFileSync(path.join(out, "index.jsonl"), '{"seq":1,"kind":"error","text":"a"}\n{"seq":2,"kind":"unprocessed","text":"b"}\n');
-  writeFileSync(path.join(out, "state.json"), JSON.stringify({ version: 1, files: { "a.log": { offset: 4 } } }));
+  mkdirSync(path.join(out, "wiki", "issues"), { recursive: true });
+  writeFileSync(path.join(out, "wiki", "index.md"), "# SECRET-PAGE");
+  writeFileSync(path.join(out, "wiki", "issues", "a.md"), "x");
+  writeFileSync(path.join(out, "wiki", "x.txt"), "not a page");
+  writeFileSync(path.join(out, "wiki", "log.md"), "# 처리 기록\n"); // newest, but written by the service: not counted
+  utimesSync(path.join(out, "wiki", "index.md"), new Date("2026-01-02T03:04:05Z"), new Date("2026-01-02T03:04:05Z"));
+  utimesSync(path.join(out, "wiki", "issues", "a.md"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+  writeFileSync(path.join(out, "state.json"), JSON.stringify({ version: 1, unprocessed: 2, files: { "a.log": { offset: 4 } } }));
   writeFileSync(path.join(e.p.lotLogs("L1"), "a.log"), "0123456789");
   const r = await e.call(e.admin, "GET", "/v1/admin/lots");
   assert.deepEqual(r.json.map((l: any) => l.lot), ["L0", "L1"]);
-  assert.deepEqual(r.json[0], { lot: "L0", summaryUpdatedAt: null, entries: 0, unprocessed: 0, backlogBytes: null });
-  assert.deepEqual({ ...r.json[1], summaryUpdatedAt: typeof r.json[1].summaryUpdatedAt }, { lot: "L1", summaryUpdatedAt: "string", entries: 2, unprocessed: 1, backlogBytes: 6 });
-  assert.ok(!r.text.includes("SECRET-SUMMARY"));
+  assert.deepEqual(r.json[0], { lot: "L0", pages: 0, wikiUpdatedAt: null, unprocessed: null, backlogBytes: null });
+  assert.deepEqual(r.json[1], { lot: "L1", pages: 2, wikiUpdatedAt: "2026-01-02T03:04:05.000Z", unprocessed: 2, backlogBytes: 6 });
+  assert.ok(!r.text.includes("SECRET"));
   const b = path.join(e.p.lotsRoot, "..", "bridge");
   mkdirSync(path.join(b, "conversations"), { recursive: true }); mkdirSync(path.join(b, "seen"), { recursive: true });
   writeFileSync(path.join(b, "conversations", "c1.json"), "{}"); writeFileSync(path.join(b, "seen", "s1"), ""); writeFileSync(path.join(b, "seen", "s2"), "");
@@ -331,19 +337,20 @@ test("모델 시험: 키가 300자 경계에 걸리거나 인코딩돼도 가린
   assert.ok(r.json.error.length <= 300);
 });
 
-test("lot 상태: 심볼릭 링크·폴더·거대 index는 한 lot의 null/하한으로만 나타난다", async () => {
+test("lot 상태: 위키가 파일이거나 심볼릭 링크면 페이지 0, 다른 lot은 그대로", async () => {
   const e = await mk();
   for (const l of ["A", "B", "C"]) mkdirSync(e.p.lotOut(l), { recursive: true });
-  mkdirSync(path.join(e.p.lotOut("A"), "index.jsonl")); // not a regular file
-  writeFileSync(path.join(e.p.lotOut("C"), "index.jsonl"), "x\n".repeat(26 * 1024 * 1024)); // > 50 MB cap
+  writeFileSync(path.join(e.p.lotOut("A"), "wiki"), "not a folder");
+  mkdirSync(path.join(e.p.lotOut("C"), "wiki"));
+  writeFileSync(path.join(e.p.lotOut("C"), "wiki", "index.md"), "# x");
   let linked = true;
-  try { writeFileSync(path.join(e.p.lotOut("B"), "real"), "{}\n"); symlinkSync(path.join(e.p.lotOut("B"), "real"), path.join(e.p.lotOut("B"), "index.jsonl")); } catch { linked = false; }
+  try { symlinkSync(path.join(e.p.lotOut("C"), "wiki"), path.join(e.p.lotOut("B"), "wiki"), process.platform === "win32" ? "junction" : "dir"); } catch { linked = false; }
   const r = await e.call(e.admin, "GET", "/v1/admin/lots");
   assert.equal(r.status, 200);
   const by = Object.fromEntries(r.json.map((l: any) => [l.lot, l]));
-  assert.equal(by.A.entries, null); assert.equal(by.A.unprocessed, null);
-  if (linked) assert.equal(by.B.entries, null);
-  assert.equal(by.C.truncated, true); assert.ok(by.C.entries > 1000000);
+  assert.equal(by.A.pages, 0);
+  if (linked) assert.equal(by.B.pages, 0);
+  assert.equal(by.C.pages, 1);
 });
 
 test("모델 키의 $·! 는 Pi 규칙대로 이스케이프 저장되고 연결 시험·표시가 따른다", async () => {

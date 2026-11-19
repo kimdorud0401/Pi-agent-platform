@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { Ajv } from "ajv";
 import type { ValidateFunction } from "ajv";
 import type { AgentAdapter, AgentHandle, StartSpec, TurnUsage } from "./adapter.ts";
@@ -24,6 +24,16 @@ export class ResponseFormatError extends Error {
     super("agent response does not match the response schema");
     this.raw = raw;
   }
+}
+// The lot overview is written by the wiki agent with no hard limit; only its head rides along with every message.
+export const SUMMARY_MAX_BYTES = 16 * 1024;
+async function readHead(file: string, max: number): Promise<string> {
+  const fh = await open(file, "r");
+  try {
+    const buf = Buffer.alloc(max);
+    const { bytesRead } = await fh.read(buf, 0, max, 0);
+    return new TextDecoder().decode(buf.subarray(0, bytesRead)); // a character cut at the end becomes U+FFFD
+  } finally { await fh.close(); }
 }
 const stoppedError = () => Object.assign(new Error("session stopped"), { statusCode: 503 });
 
@@ -299,7 +309,7 @@ export class SessionRunner {
     let body = message;
     if (opts.summaryFile) {
       try {
-        body = "[lot 현황 요약]\n" + (await readFile(opts.summaryFile, "utf8")) + "\n\n[요청]\n" + message;
+        body = "[lot 현황 요약]\n" + (await readHead(opts.summaryFile, SUMMARY_MAX_BYTES)) + "\n\n[요청]\n" + message;
       } catch (e: any) {
         if (e?.code !== "ENOENT") throw e;
       }

@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import type { AgentAdapter, AgentHandle, StartSpec, TurnUsage } from "../../src/agent-server/adapter.ts";
 import { ModelError } from "../../src/agent-server/pi-adapter.ts";
-import { AgentCrashedError, ResponseFormatError, SessionRunner, TimeoutError, _internals } from "../../src/agent-server/session-runner.ts";
+import { AgentCrashedError, ResponseFormatError, SessionRunner, SUMMARY_MAX_BYTES, TimeoutError, _internals } from "../../src/agent-server/session-runner.ts";
 import type { Profile } from "../../src/shared/profile.ts";
 import type { AgentEvent } from "../../src/shared/types.ts";
 
@@ -141,6 +141,15 @@ test("요약 파일이 있으면 앞에 붙임", async () => {
   writeFileSync(f, "S");
   await runner.send("hi", { summaryFile: f });
   assert.equal(agent.messages[0], "[lot 현황 요약]\nS\n\n[요청]\nhi");
+  await runner.stop();
+});
+
+test("요약 파일은 앞 SUMMARY_MAX_BYTES만 붙임", async () => {
+  const { agent, runner } = setup();
+  const f = path.join(mkdtempSync(path.join(tmpdir(), "sr-")), "overview.md");
+  writeFileSync(f, "a".repeat(SUMMARY_MAX_BYTES) + "TAIL");
+  await runner.send("hi", { summaryFile: f });
+  assert.equal(agent.messages[0], "[lot 현황 요약]\n" + "a".repeat(SUMMARY_MAX_BYTES) + "\n\n[요청]\nhi");
   await runner.stop();
 });
 

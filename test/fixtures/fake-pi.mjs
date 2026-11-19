@@ -2,6 +2,7 @@
 // Magic prompts: __crash__ exits 1, __hang__ never settles (abort settles it unless the id has "ignoreabort"),
 // __reject__ makes prompt fail, __handled__ returns disposition handled, __late__ emits a stray late response,
 // __modelerror__ ends with stopReason "error" and no text, __model__ answers "model: <provider>/<id>" (the current model).
+// Lot wiki prompts have their own markers (see the "[로그 묶음]" branch below).
 // Behavior flags ride in --session-id (the adapter passes no other env): "failstate" makes get_state fail,
 // "ignoreabort" makes abort a no-op, "nostats" makes get_session_stats fail, "statsfailfirst" fails only its first call,
 // "slowstats" never answers it.
@@ -104,6 +105,25 @@ function handle(c) {
       ok("prompt");
       append({ role: "user", content: m });
       if (m === "__hang__") return void (hanging = true);
+      // Lot wiki prompts (they carry "[로그 묶음]"): markers inside the log lines pick the behaviour; a normal chunk
+      // appends its header line to overview.md in the cwd (the wiki folder), __wikiargs__ also dumps argv and the guard env to args.md.
+      if (m.includes("[로그 묶음]")) {
+        if (m.includes("__wikihang__")) return void (hanging = true);
+        if (m.includes("__wikifail__")) {
+          lastText = undefined;
+          spent++;
+          out({ type: "message_end", message: { role: "assistant", stopReason: "error" } });
+          return settle();
+        }
+        const head = m.split("\n").find((l) => l.startsWith("[로그 묶음]"));
+        if (!fs.existsSync("overview.md")) fs.writeFileSync("overview.md", "# 개요\n\n");
+        fs.appendFileSync("overview.md", `- ${head}\n`);
+        if (m.includes("__wikiargs__")) fs.writeFileSync("args.md", JSON.stringify({ argv, cwd: process.cwd(), allowed: process.env.AGENT_ALLOWED_ROOTS, write: process.env.AGENT_WRITE_ROOTS, agentDir: process.env.PI_CODING_AGENT_DIR }));
+        append({ role: "assistant", content: "wiki updated" });
+        lastText = "wiki updated";
+        out({ type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+        return settle();
+      }
       if (m === "__late__") out({ type: "response", id: "stale", command: "x", success: true, error: "late failure", assistantMessageEvent: { type: "text_delta", delta: "LEAK" }, message: { role: "assistant", stopReason: "error" } });
       slowText = m === "__slowtext__";
       if (m === "__modelerror__") {

@@ -1247,7 +1247,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <path class="ln dsh" d="M560,62 C450,10 200,20 110,158" marker-end="url(#ar)"/><text x="330" y="30" text-anchor="middle" class="ts">600초 유휴 → 종료, 임대 반환</text>
 <path class="lnr" d="M700,100 C760,110 800,140 830,158" marker-end="url(#arr)"/><path class="lnr" d="M700,300 C760,290 800,260 830,242" marker-end="url(#arr)"/><text x="800" y="132" class="ts" style="fill:var(--red)">임대 상실(펜스)</text><text x="706" y="352" class="ts halo" style="fill:var(--red)">중단 무시·시간 초과</text>
 <path class="lnr" d="M855,240 C855,380 200,390 105,242" marker-end="url(#arr)"/><text x="480" y="384" text-anchor="middle" class="ts">프로세스가 죽거나 강제 정지되면 진행 중 요청은 오류 → 다음 요청 때 세션 파일에서 다시 기동</text>
-</svg></div><figcaption><b>그림 17.</b> 세션 프로세스의 생애. 어느 상태에서든 서버가 SIGTERM을 받으면 진행 중 요청을 503으로 끝내고 임대를 반환한 뒤 꺼진다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
+</svg></div><figcaption><b>그림 17.</b> 세션 프로세스의 생애. 서버가 SIGTERM을 받으면 새 세션을 받지 않고 진행 중인 답을 DRAIN_SEC(기본 60초)까지 기다린 뒤, 남은 요청을 503으로 끝내고 임대를 반환하고 꺼진다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
 <figure class="fig" id="fig18"><div class="sc"><svg viewBox="0 0 960 350" style="min-width:860px" role="img" aria-labelledby="f18t f18d"><title id="f18t">lot 감시 상태도</title>
 <desc id="f18d">구조화 서비스가 보는 lot의 상태. 미배정에서 임대를 잡으면 감시 중이 되고, 밀린 양이 있으면 따라잡는 중, 다 따라잡으면 최신. 7일 동안 변화가 없으면 휴면이 되고, 새 파일이 들어오면 다시 감시 중이 된다. 임대를 잃으면 미배정으로 돌아간다.</desc>
 <rect class="bx" x="20" y="120" width="160" height="70" rx="35"/><text x="100" y="150" text-anchor="middle" class="tb">미배정</text><text x="100" y="170" text-anchor="middle" class="ts">아무도 안 맡음</text>

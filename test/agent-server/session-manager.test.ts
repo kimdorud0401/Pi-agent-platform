@@ -858,3 +858,16 @@ test("서버 파일에 저장소 시계와의 차이를 적고, 5초 넘게 다�
   } finally { Date.now = real; }
   assert.equal(logs.filter((w) => /clock differs from the storage clock by (5\d|6\d)\.\d s/.test(w)).length, 1, logs.join("\n"));
 });
+
+test("drain 뒤 같은 세션의 다음 메시지는 다른 서버가 이어받음", async () => {
+  const { mk, p } = setup();
+  const m1 = mk("s1"), m2 = mk("s2");
+  await m1.start();
+  await m2.start();
+  const s = await m1.create(plain());
+  assert.equal((await m1.send("p1", s.id, "one")).text, "echo: one");
+  assert.equal(await m1.drain(5000), true);
+  assert.equal(await readLease(leaseFile(p, s.id)), null);
+  assert.equal((await m2.send("p1", s.id, "two")).text, "echo: two");
+  assert.equal((await readLease(leaseFile(p, s.id)))!.owner, "s2");
+});

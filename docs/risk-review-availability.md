@@ -32,9 +32,9 @@
 
 ### 추후 보완 고려: 운영 설정 (코드 변경 없음)
 
-투입 전에 정한다. 1번이 없으면 A1의 "예외 때 종료"가 그대로 정지가 된다.
+투입 전에 정한다. 1번이 없으면 A1의 "예외 때 종료"가 그대로 정지가 된다. 1번의 유닛 예시는 운영 매뉴얼(`docs/ops-manual.html`) 6장에 있다.
 
-1. 서비스 4종을 systemd에 등록: `Restart=always`, `RestartSec=3`, `KillMode=control-group`, `TimeoutStopSec=90`(`DRAIN_SEC`보다 20초 이상 크게), `MemoryMax` (A1, A3, C3, C4)
+1. 서비스 4종을 systemd에 등록: `Restart=on-failure` 이상, `RestartSec`, `KillMode=mixed`, `TimeoutStopSec=90`(`DRAIN_SEC`보다 20초 이상 크게), `MemoryMax` (A1, A3, C3, C4)
 2. 모든 서비스에 `UV_THREADPOOL_SIZE=64` (B2)
 3. 시각 동기화를 천천히 보정하는 방식으로 두고 서버 간 차이를 감시 (B7, D3)
 4. NFS 이중화, 속성 캐시 시간 단축 (B3, D4)
@@ -73,7 +73,7 @@
 
 | 순위 | 위험 | 결과 | 해결 | 크기 |
 |---|---|---|---|---|
-| 1 | 프로세스가 죽었을 때 다시 띄우는 장치가 문서에 없다 (A1) | 한 번 죽으면 사람이 올릴 때까지 정지 | systemd `Restart=always` 등 서비스 등록 표준화 | 설정 |
+| 1 | 프로세스가 죽었을 때 다시 띄우는 장치가 문서에 없다 (A1. 정정: 운영 매뉴얼 6장에 systemd 예시가 있다) | 한 번 죽으면 사람이 올릴 때까지 정지 | systemd `Restart=always` 등 서비스 등록 표준화 | 설정 |
 | 2 | 임대 갱신이 한 번만 실패해도 세션을 바로 끈다 (B1) | NFS가 잠깐 흔들리면 진행 중인 답이 끊김 | 실패하면 다음 주기에 다시 시도, 최종 판단은 기존 25초 차단에 맡김 | 작음 |
 | 3 | 파일 작업용 스레드가 4개뿐이다 (B2) | NFS가 느려지면 임대 갱신이 밀려 그 서버의 세션이 한꺼번에 끊김 | `UV_THREADPOOL_SIZE=64` | 설정 |
 | 4 | 에이전트 서버를 내리면 진행 중인 답이 중단된다 (C1) | 배포할 때마다 사용자가 오류를 봄 | 새 요청을 받지 않고 진행 중인 답을 기다렸다 내리는 "비우기" 방식 | 중간 |
@@ -86,7 +86,7 @@
 
 | # | 위험 | 근거 | 해결 |
 |---|---|---|---|
-| A1 | 전역 예외 처리기가 없고, 죽은 프로세스를 다시 띄우는 방법이 운영 안내서에 없다 | **확인**: `src` 전체에 `uncaughtException`·`unhandledRejection` 처리기 없음. 안내서는 "프로세스 관리는 환경에 맞게"라고만 적음(`docs/runbook.md:240`). 한 대 실행 도구만 자동 재시작함(`tools/single-node.mjs:92`) | 서비스 4종의 systemd 단위 예시를 안내서에 넣는다: `Restart=always`, `RestartSec=3`, `KillMode=control-group`, `TimeoutStopSec`. 코드에는 처리되지 않은 Promise 거부를 로그로 남기고 계속 도는 처리기와, 처리되지 않은 예외를 로그로 남기고 끝내는 처리기를 넣는다 |
+| A1 | 전역 예외 처리기가 없고, 죽은 프로세스를 다시 띄우는 방법이 운영 안내서(`runbook.md`)에 없다. **정정**: 운영 매뉴얼(`docs/ops-manual.html` 6장)에는 `Restart=on-failure`, `KillMode=mixed`가 든 systemd 예시가 이미 있었다. 검토 때 이 문서를 보지 않았다 | **확인**: `src` 전체에 `uncaughtException`·`unhandledRejection` 처리기 없음. 안내서는 "프로세스 관리는 환경에 맞게"라고만 적음(`docs/runbook.md:240`). 한 대 실행 도구만 자동 재시작함(`tools/single-node.mjs:92`) | 운영 매뉴얼 6장의 systemd 예시를 그대로 쓴다(`Restart=on-failure`, `KillMode=mixed`). 코드에는 처리되지 않은 Promise 거부를 로그로 남기고 계속 도는 처리기와, 처리되지 않은 예외를 로그로 남기고 끝내는 처리기를 넣는다 |
 | A2 | MCP 응답 소켓에만 오류 처리기가 없다 | **미확인**: `src/gateway/mcp.ts:140`은 `close`만 듣는다. 다른 두 스트림 경로는 `error`를 무시하도록 돼 있다(`src/gateway/http.ts:301`, `src/agent-server/http.ts:119`). MCP 라이브러리가 안에서 처리하는지는 확인하지 않았다 | 한 줄 추가(`raw.on("error", () => {})`) |
 | A3 | 메모리 부족으로 운영체제가 프로세스를 죽인다 | **추론**: Pi 프로세스가 서버당 최대 50개(`MAX_ACTIVE`)라 호스트 메모리가 모자라면 에이전트 서버 자체가 대상이 될 수 있다. 크기 제한이 없는 버퍼도 있다: Pi 출력의 줄 버퍼(`src/agent-server/jsonl-process.ts:109`), 느린 수신자 쪽 스트림(`src/gateway/http.ts:304`, 코드에 한계로 적혀 있음), 대화 기록 전체를 한 번에 읽는 조회 | `MAX_ACTIVE`를 측정한 메모리로 정한다(안내서 9장에 절차 있음). systemd `MemoryMax`와 `OOMScoreAdjust`로 서버 프로세스보다 Pi가 먼저 죽게 한다. 줄 버퍼에 상한(예: 64MiB)을 둔다 |
 | A4 | 실행 중에는 넘어가지만 시작할 때는 치명적인 설정이 있다 | **확인**: 구조화 서버는 `systems.json`이 틀리면 시작 실패(`src/log-structurer/service.ts:42`)인데 실행 중에는 이전 규칙을 유지한다(`:82-85`). 에이전트 서버는 컨테이너 런타임 확인 실패(`src/agent-server/session-manager.ts:156`), 표시 없는 실행 폴더(`:159`), NFS 미연결이면 시작하지 못한다 | 자동 재시작을 켜면 이런 경우 재시작이 반복된다. `RestartSec`와 재시작 횟수 경보를 함께 둔다. `systems.json`은 시작 때도 경고만 하고 빈 규칙으로 뜨게 바꿀 수 있다 |
@@ -109,7 +109,7 @@
 |---|---|---|---|
 | C1 | 에이전트 서버를 내리면 진행 중인 답이 중단된다 | **확인**: 종료 신호를 받으면 실행 중인 세션을 바로 끈다(`src/agent-server/main.ts:52-53`, `src/agent-server/session-manager.ts:184`). 안내서에도 그렇게 적혀 있다(`docs/runbook.md:287`) | "비우기" 방식을 넣는다. 종료 신호를 받으면 서버 등록 파일에 비우는 중이라고 표시해 관문이 새 세션을 보내지 않게 하고, 진행 중인 답이 끝나면(상한 시간까지) 내린다. 여러 대면 한 대씩 이렇게 내리고 올린다 |
 | C2 | 서버가 갑자기 죽으면 그 서버의 세션은 한동안 쓸 수 없다 | **추론**: 임대가 끝날 때까지 최대 약 30초 동안 503이 나오고(`src/gateway/ops.ts:161-176`), 진행 중이던 답은 사라진다(502). 같은 주소로 바로 다시 뜨면 임대를 즉시 다시 잡는다(`src/shared/lease.ts:85-86`). 웹 화면이 자동으로 다시 시도하는지는 확인하지 않았다 | 자동 재시작(A1)으로 몇 초 안에 복구한다. 화면에 "잠시 뒤 다시 시도" 안내를 넣는다 |
-| C3 | 서버가 강제 종료되면 Pi 프로세스가 남을 수 있다 | **미확인**: 컨테이너는 시작할 때 정리한다(`src/agent-server/container.ts:106-114`). 일반 프로세스는 정리하지 않는다. Pi가 입력이 닫히면 스스로 끝나는지 시험하지 않았다. 남아 있으면 다시 뜬 서버가 같은 세션에 Pi를 하나 더 띄운다 | systemd `KillMode=control-group`(기본값)으로 서비스가 끝날 때 자식까지 함께 끝낸다 |
+| C3 | 서버가 강제 종료되면 Pi 프로세스가 남을 수 있다 | **미확인**: 컨테이너는 시작할 때 정리한다(`src/agent-server/container.ts:106-114`). 일반 프로세스는 정리하지 않는다. Pi가 입력이 닫히면 스스로 끝나는지 시험하지 않았다. 남아 있으면 다시 뜬 서버가 같은 세션에 Pi를 하나 더 띄운다 | systemd `KillMode=mixed`를 쓴다. 종료 신호는 서버 프로세스에만 가고, `TimeoutStopSec` 뒤에도 남은 자식은 강제로 끝난다. `control-group`은 쓰지 않는다: 종료 신호가 Pi에도 동시에 가서 비우기 종료가 소용없어진다 |
 | C4 | 관문 종료는 진행 중인 스트림을 기다린다 | **확인**: `src/gateway/main.ts:72`. 답 하나는 최대 1시간이다. 관문이 죽어도 에이전트 서버의 실행은 계속되고 기록된다(`src/agent-server/http.ts:117`) | `TimeoutStopSec`을 정한다(예: 60초). 관문은 두 대 이상을 로드밸런서 뒤에 둔다 |
 
 ## 5. 여러 대일 때의 충돌
@@ -142,7 +142,7 @@
 ## 6. 권장 순서
 
 **운영 설정(코드 변경 없음)**
-1. 서비스 4종을 systemd에 등록한다: `Restart=always`, `RestartSec=3`, `KillMode=control-group`, `TimeoutStopSec=90`(`DRAIN_SEC`보다 20초 이상 크게), `MemoryMax`.
+1. 서비스 4종을 systemd에 등록한다: `Restart=on-failure` 이상, `RestartSec`, `KillMode=mixed`, `TimeoutStopSec=90`(`DRAIN_SEC`보다 20초 이상 크게), `MemoryMax`.
 2. 모든 서비스에 `UV_THREADPOOL_SIZE=64`를 준다.
 3. 시각 동기화는 천천히 보정하는 방식으로 두고, 서버 간 차이를 감시한다.
 4. NFS는 이중화하고, 속성 캐시 시간을 짧게 한다.

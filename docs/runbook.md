@@ -240,7 +240,7 @@ node src/agent-server/main.ts
 ```
 종료는 SIGTERM 또는 SIGINT. 필수 변수가 빠지면 이유를 출력하고 바로 종료한다. 프로세스 관리(systemd 등)는 환경에 맞게 구성한다.
 
-**예기치 않은 오류.** 네 서비스 모두 처리되지 않은 Promise 거부는 표준 오류에 JSON 한 줄(`"msg":"unhandled rejection (continuing)"`)을 남기고 계속 돈다. 처리되지 않은 예외는 한 줄(`"msg":"uncaught exception (exiting)"`)을 남기고 종료 코드 1로 끝난다. 그래서 서비스 관리자가 다시 띄우게 해야 한다(systemd면 `Restart=always`, `RestartSec=3`, 자식 Pi까지 함께 끝내는 `KillMode=control-group`). 두 줄 모두 나오면 안 되는 것이니 로그 감시에 건다. 위험 전체와 권장 설정은 `docs/risk-review-availability.md`에 있다.
+**예기치 않은 오류.** 네 서비스 모두 처리되지 않은 Promise 거부는 표준 오류에 JSON 한 줄(`"msg":"unhandled rejection (continuing)"`)을 남기고 계속 돈다. 처리되지 않은 예외는 한 줄(`"msg":"uncaught exception (exiting)"`)을 남기고 종료 코드 1로 끝난다. 그래서 서비스 관리자가 다시 띄우게 해야 한다(systemd 유닛 예시는 운영 매뉴얼 6장: `Restart=on-failure`, `KillMode=mixed`). 두 줄 모두 나오면 안 되는 것이니 로그 감시에 건다. 위험 전체와 권장 설정은 `docs/risk-review-availability.md`에 있다.
 
 ## 5. 최초 관리자 키 발급
 
@@ -295,7 +295,7 @@ curl -H "x-internal-token: <비밀값>" http://<서버>/internal/health      # -
 3. 답을 만들고 있는 세션은 끝날 때까지 기다린다. 그 세션으로 오는 요청(중단, 이어지는 메시지)은 계속 받는다. 잡고 있지 않은 세션의 요청은 503 `server is draining`으로 거절하고, 관문이 다른 서버로 다시 보낸다.
 4. 잡은 세션이 없어지면 종료 코드 0으로 끝난다. `DRAIN_SEC`(기본 60초)가 지나도 남은 답은 그때 중단한다(로그 `drain ended with answers still running`).
 
-기다리는 동안 SIGTERM을 한 번 더 보내면 기다림을 끊고 바로 내린다. 세 번째 신호는 정리 없이 끝낸다. 여러 대를 배포할 때는 **한 대씩** 내리고, 새 프로세스가 뜬 것을 서버 표에서 확인한 뒤 다음 대로 넘어간다. 한 대뿐이면 내려가 있는 동안 요청은 503이다. Windows에서는 프로세스가 종료 신호를 받지 못하고 바로 끝나므로 이 동작이 없다. 한 대 실행 도구(`start.sh`)는 `DRAIN_SEC` 기본값을 10초로 둔다.
+기다리는 동안 SIGTERM을 한 번 더 보내면 기다림을 끊고 바로 내린다. 세 번째 신호는 정리 없이 끝낸다. 여러 대를 배포할 때는 **한 대씩** 내리고, 새 프로세스가 뜬 것을 서버 표에서 확인한 뒤 다음 대로 넘어간다. 한 대뿐이면 내려가 있는 동안 요청은 503이다. 비우기는 종료 신호가 **서버 프로세스에만** 갈 때 의미가 있다. systemd는 `KillMode=mixed`를 쓴다(`control-group`은 Pi에도 같은 순간 신호를 보내 답이 끊긴다). 터미널의 Ctrl-C도 Pi까지 함께 받는다. 다른 관리 도구를 쓰면 종료 제한 시간을 확인한다(예: `docker stop`은 기본 10초 뒤 강제 종료). Windows에서는 프로세스가 종료 신호를 받지 못하고 바로 끝나므로 이 동작이 없다. 한 대 실행 도구(`start.sh`)는 `DRAIN_SEC` 기본값을 10초로 둔다.
 
 **시계 차이 감시.** 에이전트 서버는 10초마다 등록 파일을 쓴 뒤 그 파일에 저장소(NFS 서버)가 찍은 시각과 자기 시계를 비교해 차이를 등록 파일(`clockSkewMs`, 양수면 이 서버가 빠름)에 적는다. 5초 넘게 다르면 1분에 한 번 `clock differs from the storage clock by N s` 경고를 남긴다. 관리 화면 서버 표의 "시계 차이" 열에 값이 나오고, 현황의 경고에는 서버별 5초 초과와 서버끼리 10초 초과가 뜬다. 임대는 서버끼리 20초 넘게 다르면 깨지므로 경고가 보이면 시각 동기화를 먼저 고친다. 이 검사는 알리기만 하고 요청을 막지 않는다(저장소 시계가 틀린 경우 모든 서버를 멈추지 않으려는 것이다). 관문의 시계는 재지 않는다.
 

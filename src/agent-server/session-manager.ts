@@ -346,6 +346,17 @@ export class SessionManager {
     return spec;
   }
 
+  // Idle processes only: a turn holds ops > 0 via use(). The drop is not awaited; a request that arrives meanwhile waits on `releasing`.
+  restartProfile(profile: string): { restarted: number; busy: number } {
+    assertName("profile", profile);
+    let restarted = 0, busy = 0;
+    for (const h of [...this.held.values()]) {
+      if (h.profile !== profile || !h.runner?.active) continue;
+      if (h.ops === 0) { restarted++; void this.drop(h); } else busy++;
+    }
+    return { restarted, busy };
+  }
+
   async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string }): Promise<SessionMeta> {
     this.notStopped();
     assertName("profile", input.profile);

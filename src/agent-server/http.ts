@@ -5,7 +5,7 @@ import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename">;
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "restartProfile">;
 export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
@@ -64,6 +64,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   };
 
   app.get("/internal/health", async () => ({ active: manager.activeCount, max: opts.maxActive }));
+  app.post<{ Params: { profile: string } }>("/internal/profiles/:profile/restart", async (req) => manager.restartProfile(req.params.profile));
   app.get<{ Params: { profile: string } }>("/internal/sessions/:profile", async (req) => { names(req.params); return manager.list(req.params.profile); });
   app.post<{ Params: { profile: string }; Body: any }>("/internal/sessions/:profile", { schema: { body: createBody } }, async (req) => {
     names(req.params);

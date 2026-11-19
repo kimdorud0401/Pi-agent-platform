@@ -31,7 +31,7 @@ test("mermaid 블록은 서버 렌더(그리기 전)에서 원래 코드를 보�
 });
 
 test("다른 언어 코드 블록과 인라인 코드는 그대로", () => {
-  assert.match(html(fence("js", "let a = 1")), /<pre><code class="language-js">let a = 1/);
+  assert.match(html(fence("js", "let a = 1")), /<pre><code class="hljs language-js"><span class="hljs-keyword">let<\/span> a = /);
   assert.match(html("`<svg>`"), /<code>&lt;svg&gt;<\/code>/);
   assert.doesNotMatch(html("`<svg>`"), /<img/);
 });

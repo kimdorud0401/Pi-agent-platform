@@ -12,11 +12,12 @@ export function Wiki({ lot }: { lot: string }) {
   const [open, setOpen] = useState<string | undefined>();
   const [text, setText] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0); // bumped to reload the open page after a failure
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let live = true;
-    setPages(null); setOpen(undefined); setErr("");
-    api<{ pages: Page[] }>(url(lot)).then((r) => { if (!live) return; setPages(r.pages); setOpen(firstPage(r.pages.map((p) => p.path))); }, (e) => live && setErr(errText(e)));
+    setPages(null); setOpen(undefined); setText(null); setErr("");
+    api<{ pages: Page[] }>(url(lot)).then((r) => { if (!live) return; const ps = r.pages.filter((p) => p.path !== "log.md"); setPages(ps); setOpen(firstPage(ps.map((p) => p.path))); }, (e) => live && setErr(errText(e)));
     return () => { live = false; };
   }, [lot]);
   useEffect(() => {
@@ -25,33 +26,34 @@ export function Wiki({ lot }: { lot: string }) {
     setText(null);
     api<{ content: string }>(url(lot, open)).then((r) => { if (live) { setText(r.content); setErr(""); body.current?.scrollTo?.(0, 0); } }, (e) => live && setErr(errText(e)));
     return () => { live = false; };
-  }, [lot, open]);
+  }, [lot, open, tries]);
+  const go = (p: string) => { if (p === open) setTries((n) => n + 1); else setOpen(p); body.current?.focus(); };
   const known = (p: string) => pages?.some((x) => x.path === p);
   return (
     <div className="wiki">
       {err && <p role="alert" className="alert">{err}</p>}
       {pages && !pages.length && <p className="muted">아직 위키가 없습니다. 로그 구조화 서비스가 처리하면 생깁니다.</p>}
       {!pages && !err && <p className="muted">불러오는 중…</p>}
-      {!!pages?.length && <>
+      {!!pages?.length && <div className="wiki-cols">
         <nav className="wiki-nav" aria-label="위키 페이지">
           <ul>{pages.map((p) => <li key={p.path}>
-            <button type="button" className="ghost" aria-current={p.path === open ? "page" : undefined} title={`${p.path} · ${fmt(p.updatedAt)}`} onClick={() => setOpen(p.path)}>
+            <button type="button" className="ghost" aria-current={p.path === open ? "page" : undefined} title={`${p.path} · ${fmt(p.updatedAt)}`} onClick={() => go(p.path)}>
               <span>{p.title}</span><small className="muted">{p.path}</small>
             </button>
           </li>)}</ul>
         </nav>
-        <div className="wiki-body md" ref={body} aria-busy={text === null && !!open} tabIndex={0} aria-label={open ?? "위키 본문"}>
+        <div className="wiki-body md" ref={body} role="region" aria-busy={text === null && !err} tabIndex={0} aria-label={open ?? "위키 본문"}>
           {text !== null && <Md text={text} components={{
             a: ({ href = "", children }) => {
               const to = open ? resolveWikiLink(open, href) : null;
-              if (to && known(to)) return <a href={href} onClick={(e) => { e.preventDefault(); setOpen(to); }}>{children}</a>;
+              if (to && known(to)) return <a href="#" onClick={(e) => { e.preventDefault(); go(to); }}>{children}</a>;
               // Anything else (anchors, missing pages, other schemes) is plain text; only http(s) opens, in a new tab.
               if (/^https?:\/\//i.test(href)) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
               return <span>{children}</span>;
             },
           }} />}
         </div>
-      </>}
+      </div>}
     </div>
   );
 }

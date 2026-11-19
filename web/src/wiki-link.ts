@@ -13,5 +13,8 @@ export function resolveWikiLink(current: string, href: string): string | null {
   return p.endsWith(".md") ? p : null;
 }
 
-// The page opened first: index.md, else overview.md, else the first one.
-export const firstPage = (paths: string[]): string | undefined => ["index.md", "overview.md"].find((p) => paths.includes(p)) ?? paths[0];
+// The page opened first: index.md, else overview.md, else the first one; log.md (service record) never counts.
+export const firstPage = (all: string[]): string | undefined => {
+  const paths = all.filter((p) => p !== "log.md");
+  return ["index.md", "overview.md"].find((p) => paths.includes(p)) ?? paths[0];
+};

@@ -20,3 +20,8 @@ test("first page: index, overview, then the first", () => {
   assert.equal(firstPage(["a.md", "b.md"]), "a.md");
   assert.equal(firstPage([]), undefined);
 });
+
+test("log.md is never the first page", () => {
+  assert.equal(firstPage(["log.md", "a.md"]), "a.md");
+  assert.equal(firstPage(["log.md"]), undefined);
+});

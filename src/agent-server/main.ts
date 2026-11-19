@@ -35,6 +35,13 @@ await app.listen({ port, host: "0.0.0.0" });
 const prune = () => pruneUsage(paths(env.NFS_ROOT!, env.LOG_ROOT!).usageDir, Date.now()).catch((e) => app.log.warn(`usage prune failed: ${e?.message ?? e}`));
 void prune();
 setInterval(prune, 24 * 3_600_000).unref();
+// Sessions idle longer than SESSION_RETENTION_DAYS are deleted (start + daily); unset: never.
+const keepDays = intEnv("SESSION_RETENTION_DAYS", 0, 3650);
+if (keepDays) {
+  const pruneSess = () => manager.pruneSessions(keepDays).then((n) => { if (n) app.log.info(`removed ${n} sessions idle for over ${keepDays} days`); }, (e) => app.log.warn(`session prune failed: ${e?.message ?? e}`));
+  void pruneSess();
+  setInterval(pruneSess, 24 * 3_600_000).unref();
+}
 if (container && "missing" in container) app.log.info(`container profiles disabled: missing ${container.missing.join(", ")}`);
 
 let closing = false;

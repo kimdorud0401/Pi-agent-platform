@@ -20,11 +20,12 @@ test("uploadName: 경로 구분자·제어 문자 무해화, 맨 앞 점, 장치
     ["con.txt", "_con.txt"], ["NUL", "_NUL"], ["com1", "_com1"], ["console.txt", "console.txt"], ["a.", "a"], ["a b\u0000c", "a_b_c"], ["", "file"],
   ];
   for (const [raw, want] of cases) assert.equal(uploadName(raw), want, raw);
-  assert.equal(uploadName("가".repeat(150)).length, 100);
+  assert.equal(uploadName("a".repeat(150)).length, 100);
+  assert.equal(uploadName("가".repeat(150)), "가".repeat(85)); // 255 bytes
   assert.equal(uploadName("한.txt"), "한.txt"); // NFD Korean becomes NFC
 });
 
 test("uploadName은 두 번 적용해도 같음", () => {
-  for (const raw of ["..", ".a", "con.txt", "con.", "." + "a".repeat(120), "한.txt", "a".repeat(99) + ".b", "x".repeat(99) + "..", "😀 smile.md", "é.txt"])
+  for (const raw of ["..", ".a", "con.txt", "con.", "." + "a".repeat(120), "한.txt", "a".repeat(99) + ".b", "x".repeat(99) + "..", "😀 smile.md", "é.txt", "가".repeat(84) + "..", "😀".repeat(70)])
     assert.equal(uploadName(uploadName(raw)), uploadName(raw), raw);
 });

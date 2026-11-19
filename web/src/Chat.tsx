@@ -147,7 +147,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         <AttachChips files={files} setFiles={setFiles} uploading={uploading} />
         <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
           {sm.length > 0 && <SlashMenu matches={sm} active={act} onPick={pick} />}
-          <AttachButton base={base} files={files} setFiles={setFiles} setUploading={setUploading} disabled={busy} onError={setErr} />
+          <AttachButton base={base} files={files} setFiles={setFiles} setUploading={setUploading} disabled={busy} onError={(m) => { setErr(m); setFix(null); }} />
           <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => { setInput(e.target.value); setAct(0); }} placeholder="메시지 입력…" disabled={busy}
             role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls={SLASH_ID} aria-expanded={sm.length > 0} aria-activedescendant={sm.length ? `${SLASH_ID}-${act}` : undefined}
             onKeyDown={(e) => { if (sm.length && !e.nativeEvent.isComposing && e.keyCode !== 229) {

@@ -1,7 +1,7 @@
 // Real-Pi contract tests for file uploads (needs env PI_CLI): Pi reads its own session's uploads, never another session's;
 // an old-layout session (Pi files directly in the session folder) is not disturbed by an uploads/ subfolder.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -64,20 +64,28 @@ test("실제 Pi: 옛 구조 세션(Pi 파일이 세션 폴더에 직접)은 uplo
     writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id, profile: "p", owner: "u1", createdAt: "2026-01-01T00:00:00.000Z", lastUsedAt: "2026-01-01T00:00:00.000Z" }));
     e.model.queueToolCall("__text__", {});
     await e.m.send("p", id, "first turn");
-    // a .jsonl inside uploads/ is what would confuse Pi if it scanned its session folder recursively
-    await e.m.upload("p", id, "x.jsonl", Buffer.from('{"type":"session","id":"bogus"}\n'));
+    // The worst case for a Pi that scanned its session folder recursively: a copy of the real session file, same name, other content.
+    const real = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+    assert.equal(real.length, 1, readdirSync(dir).join(","));
+    const fake = await e.m.upload("p", id, real[0]!, Buffer.from(readFileSync(path.join(dir, real[0]!), "utf8").replaceAll("first turn", MARKER)));
+    assert.equal(fake.name, real[0]);
     const { name } = await e.m.upload("p", id, "note.txt", Buffer.from(OWN));
+    // Restart first, so a fresh Pi process starts with uploads/ already present.
+    assert.equal(e.m.restartProfile("p").restarted, 1);
+    await new Promise((r) => setTimeout(r, 500));
     const out = await e.call(id, "read", { path: path.join(e.uploads(id), name) });
     assert.ok(out.includes(OWN), out);
     const h = JSON.stringify(await e.m.history("p", id));
-    assert.ok(h.includes("first turn") && h.includes("go"), h);
-    // the next Pi process (after a restart) resumes the same conversation
-    e.m.restartProfile("p");
+    assert.ok(h.includes("first turn") && h.includes("go") && !h.includes(MARKER), h);
+    assert.ok(JSON.stringify(e.model.lastBody().messages).includes("first turn"), "the restarted Pi sent the old turn to the model");
+    assert.ok(!JSON.stringify(e.model.bodies()).includes(MARKER), "the copy in uploads/ never reached the model");
+    assert.equal(e.m.restartProfile("p").restarted, 1);
     await new Promise((r) => setTimeout(r, 500));
     e.model.queueToolCall("__text__", {});
     await e.m.send("p", id, "third turn");
     const h2 = JSON.stringify(await e.m.history("p", id));
-    assert.ok(h2.includes("first turn") && h2.includes("third turn") && !h2.includes("bogus"), h2);
+    assert.ok(h2.includes("first turn") && h2.includes("third turn") && !h2.includes(MARKER), h2);
+    assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith(".jsonl")), real, "Pi kept writing the one session file in the session folder");
     const sent = JSON.stringify(e.model.lastBody().messages);
     assert.ok(sent.includes("first turn"), "the model got the old turns after restart");
   } finally { await e.close(); }

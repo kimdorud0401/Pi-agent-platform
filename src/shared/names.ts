@@ -24,6 +24,8 @@ export const ATTACH_MARK = "\n\n[첨부 파일]\n";
 export function uploadName(raw: string): string {
   let s = raw.normalize("NFC").replace(/[^\p{L}\p{N}._-]/gu, "_");
   if (DEVICE_RE.test(s)) s = `_${s}`;
-  s = Array.from(s.replace(/^\./, "_")).slice(0, 100).join("").replace(/\.+$/, ""); // Windows drops trailing dots
+  const chars = Array.from(s.replace(/^\./, "_")).slice(0, 100);
+  while (Buffer.byteLength(chars.join("")) > 255) chars.pop(); // Linux limits a name to 255 bytes (100 Hangul are 300)
+  s = chars.join("").replace(/\.+$/, ""); // Windows drops trailing dots
   return s || "file";
 }

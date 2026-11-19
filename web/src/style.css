@@ -260,6 +260,24 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .chat-head { display: flex; align-items: center; gap: var(--s-2); min-height: 44px; padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--border); }
 .chat-head .model { margin-left: auto; max-width: 45%; }
+.chat-head .wiki-btn { margin-left: auto; }
+.chat-head .wiki-btn + .model { margin-left: 0; }
+.wiki-dialog { width: min(960px, calc(100vw - var(--s-4))); max-width: none; height: min(720px, calc(100dvh - var(--s-4))); max-height: none; padding: 0; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); overflow: hidden; }
+.wiki-dialog[open] { display: flex; flex-direction: column; }
+.wiki-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.wiki-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--border); }
+.wiki-dialog > header h3 { font-size: var(--fs-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.wiki-dialog .wiki { flex: 1; padding: var(--s-3) var(--s-4); }
+.wiki { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr); gap: var(--s-4); min-height: 0; align-content: start; }
+.wiki > :is(p, .alert) { grid-column: 1 / -1; }
+.wiki-nav, .wiki-body { min-height: 0; overflow: auto; }
+.wiki-nav ul { display: grid; gap: 1px; list-style: none; margin: 0; padding: 0; }
+.wiki-nav button { display: grid; justify-items: start; gap: 0; width: 100%; height: auto; padding: var(--s-1) var(--s-2); text-align: left; overflow-wrap: anywhere; }
+.wiki-nav button[aria-current="page"] { background: var(--selected); color: var(--text); font-weight: 600; }
+.wiki-body { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .wiki { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 30%) minmax(0, 1fr); }
+}
 .chat-head h2 { font-size: var(--fs-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .lines { flex: 1; overflow-y: auto; padding: var(--s-5) var(--s-5) var(--s-4); }
 .thread { max-width: var(--read-w); margin: 0 auto; display: flex; flex-direction: column; gap: var(--s-4); }

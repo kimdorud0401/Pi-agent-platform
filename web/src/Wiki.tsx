@@ -1,0 +1,69 @@
+import { useEffect, useRef, useState } from "react";
+import { api, errText } from "./api.ts";
+import { Md } from "./md.ts";
+import { fmt } from "./admin/time.ts";
+import { firstPage, resolveWikiLink } from "./wiki-link.ts";
+
+type Page = { path: string; title: string; bytes: number; updatedAt: string };
+const url = (lot: string, path?: string) => `/v1/lots/${encodeURIComponent(lot)}/wiki${path ? `/${path.split("/").map(encodeURIComponent).join("/")}` : ""}`;
+
+export function Wiki({ lot }: { lot: string }) {
+  const [pages, setPages] = useState<Page[] | null>(null);
+  const [open, setOpen] = useState<string | undefined>();
+  const [text, setText] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let live = true;
+    setPages(null); setOpen(undefined); setErr("");
+    api<{ pages: Page[] }>(url(lot)).then((r) => { if (!live) return; setPages(r.pages); setOpen(firstPage(r.pages.map((p) => p.path))); }, (e) => live && setErr(errText(e)));
+    return () => { live = false; };
+  }, [lot]);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    setText(null);
+    api<{ content: string }>(url(lot, open)).then((r) => { if (live) { setText(r.content); setErr(""); body.current?.scrollTo?.(0, 0); } }, (e) => live && setErr(errText(e)));
+    return () => { live = false; };
+  }, [lot, open]);
+  const known = (p: string) => pages?.some((x) => x.path === p);
+  return (
+    <div className="wiki">
+      {err && <p role="alert" className="alert">{err}</p>}
+      {pages && !pages.length && <p className="muted">아직 위키가 없습니다. 로그 구조화 서비스가 처리하면 생깁니다.</p>}
+      {!pages && !err && <p className="muted">불러오는 중…</p>}
+      {!!pages?.length && <>
+        <nav className="wiki-nav" aria-label="위키 페이지">
+          <ul>{pages.map((p) => <li key={p.path}>
+            <button type="button" className="ghost" aria-current={p.path === open ? "page" : undefined} title={`${p.path} · ${fmt(p.updatedAt)}`} onClick={() => setOpen(p.path)}>
+              <span>{p.title}</span><small className="muted">{p.path}</small>
+            </button>
+          </li>)}</ul>
+        </nav>
+        <div className="wiki-body md" ref={body} aria-busy={text === null && !!open} tabIndex={0} aria-label={open ?? "위키 본문"}>
+          {text !== null && <Md text={text} components={{
+            a: ({ href = "", children }) => {
+              const to = open ? resolveWikiLink(open, href) : null;
+              if (to && known(to)) return <a href={href} onClick={(e) => { e.preventDefault(); setOpen(to); }}>{children}</a>;
+              // Anything else (anchors, missing pages, other schemes) is plain text; only http(s) opens, in a new tab.
+              if (/^https?:\/\//i.test(href)) return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+              return <span>{children}</span>;
+            },
+          }} />}
+        </div>
+      </>}
+    </div>
+  );
+}
+
+// Modal viewer: Esc and the close button close it, focus goes back to the opener (native <dialog>).
+export function WikiDialog({ lot, onClose }: { lot: string; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
+  return (
+    <dialog ref={ref} className="wiki-dialog" aria-label={`${lot} 위키`} onClose={onClose}>
+      <header><h3>{lot} 위키</h3><button type="button" onClick={() => ref.current?.close()}>닫기</button></header>
+      <Wiki lot={lot} />
+    </dialog>
+  );
+}

@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "./api.ts";
 import { Icon } from "./icons.tsx";
+import { matchSession } from "./session-filter.ts";
 
 export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
 
 const label = (s: SessionMeta) => s.name || s.lot || s.id.slice(0, 8);
 
 export function Sessions({ profile, subject, selected, onSelect }: { profile: string; subject: string; selected: SessionMeta | null; onSelect: (s: SessionMeta | null) => void }) {
-  const [lot, setLot] = useState("");
+  const [q, setQ] = useState("");
   const [list, setList] = useState<SessionMeta[]>([]);
   const [err, setErr] = useState("");
   const [newLot, setNewLot] = useState("");
   const [confirmId, setConfirmId] = useState("");
   const [editId, setEditId] = useState("");
   const [editName, setEditName] = useState("");
-  const q = `/v1/sessions?profile=${encodeURIComponent(profile)}${lot ? `&lot=${encodeURIComponent(lot)}` : ""}`;
-  const reload = useCallback(() => { api<SessionMeta[]>(q).then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, [q]);
+  const url = `/v1/sessions?profile=${encodeURIComponent(profile)}`; // 검색은 아래에서 화면에서 거른다
+  const reload = useCallback(() => { api<SessionMeta[]>(url).then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, [url]);
   useEffect(reload, [reload]);
   // The chat updates the selected session's meta (model switch); keep the list entry in step so reselecting it shows the same.
   useEffect(() => { if (selected) setList((l) => l.map((x) => (x.id === selected.id ? selected : x))); }, [selected]);
@@ -61,10 +62,11 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       </li>
     );
   };
-  const mine = list.filter((s) => s.owner === subject), others = list.filter((s) => s.owner !== subject);
+  const shown = matchSession(list, q);
+  const mine = shown.filter((s) => s.owner === subject), others = shown.filter((s) => s.owner !== subject);
   return (
     <>
-      <input type="search" aria-label="lot 검색" placeholder="lot 검색" value={lot} onChange={(e) => setLot(e.target.value)} />
+      <input type="search" aria-label="이름·lot 검색" placeholder="이름·lot 검색" value={q} onChange={(e) => setQ(e.target.value)} />
       {err && <p role="alert" className="alert">{err}</p>}
       <section aria-labelledby="h-mine">
         <h3 id="h-mine">내 세션</h3>

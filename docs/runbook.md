@@ -381,6 +381,8 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 
 **SAML**: 아직 연결되어 있지 않다. 지금은 사용자가 화면에서 API 키로 로그인한다(`KEY_LOGIN=true`). SAML을 붙인 뒤에는 `KEY_LOGIN=false`로 바꾼다.
 
+세션 탭의 "이름·lot 검색" 칸은 화면에서만 거른다(프로파일의 세션을 한 번 불러와 이름·lot·ID 부분 일치). 거른 뒤에도 선택한 세션은 유지되며, `GET /v1/sessions?lot=`은 MCP·메신저가 그대로 쓴다.
+
 **로컬 개발**: `node tools/bench/local-stack.mjs`가 가짜 에이전트 서버와 화면이 있는 관문을 띄운다. 출력되는 키가 관리자 키다. Vite 개발 서버(`npm --prefix web run dev`)를 쓰면 `PUBLIC_URL`을 Vite 주소로 맞춘다. 로컬 http에서만 `COOKIE_SECURE=false`를 쓴다.
 
 ## 12. MCP 접점 (3단계)

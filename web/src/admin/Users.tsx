@@ -5,7 +5,7 @@ import { ProfilePicker } from "./ProfilePicker.tsx";
 import { expired, fmt } from "./time.ts";
 import { PageHeader } from "../ui.tsx";
 
-type U = { subject: string; admin: boolean; profiles: string[]; canWriteBaseSession: boolean; disabled: boolean; chat?: boolean; createdAt: string; lastLoginAt?: string; fixedAdmin: boolean; hasPassword: boolean };
+type U = { subject: string; admin: boolean; profiles: string[]; disabled: boolean; chat?: boolean; createdAt: string; lastLoginAt?: string; fixedAdmin: boolean; hasPassword: boolean };
 type K = { id: string; subject: string; profiles: string[]; expiresAt?: string; createdAt: string };
 const url = (s: string) => `/v1/admin/users/${encodeURIComponent(s)}`;
 const keyUrl = (id: string) => `/v1/admin/keys/${encodeURIComponent(id)}`;
@@ -58,7 +58,7 @@ export function Users({ me }: { me: { subject: string } }) {
       <input type="search" aria-label="검색" placeholder="검색 (사번)" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>사번</th><th>관리자</th><th>프로파일</th><th>채팅</th><th>기준 세션 쓰기</th><th>정지</th><th>비밀번호</th><th>키</th><th>마지막 로그인</th><th><span className="sr-only">작업</span></th></tr></thead>
+          <thead><tr><th>사번</th><th>관리자</th><th>프로파일</th><th>채팅</th><th>정지</th><th>비밀번호</th><th>키</th><th>마지막 로그인</th><th><span className="sr-only">작업</span></th></tr></thead>
           <tbody>{shown.map((u) => {
             const self = u.subject === me.subject, uk = keysOf(u.subject);
             const profiles = Array.isArray(u.profiles) ? u.profiles : [];
@@ -73,7 +73,6 @@ export function Users({ me }: { me: { subject: string } }) {
                   <button className="primary sm" onClick={() => run(async () => { await api(url(u.subject), { method: "PUT", body: { profiles: edit.profiles } }); setEdit(null); })}>저장</button><button className="sm" onClick={() => setEdit(null)}>취소</button></span>
                 : <span className="cell">{profiles.length ? profiles.map((n) => <span key={n}>{n}{unknownOf(profiles).includes(n) && <> <span className="badge err">없는 프로파일</span></>}</span>) : <span className="muted">없음</span>} <button className="ghost sm" onClick={() => setEdit({ subject: u.subject, profiles })}>고치기</button></span>}</td>
               <td><input type="checkbox" aria-label={`${u.subject} 채팅`} title={u.admin || u.fixedAdmin ? "관리자는 항상 채팅 가능" : undefined} checked={u.admin || u.fixedAdmin || u.chat !== false} disabled={u.admin || u.fixedAdmin} onChange={(e) => patch(u, { chat: e.target.checked })} /></td>
-              <td><input type="checkbox" aria-label={`${u.subject} 기준 세션 쓰기`} checked={u.canWriteBaseSession} disabled={u.fixedAdmin} onChange={(e) => patch(u, { canWriteBaseSession: e.target.checked })} /></td>
               <td><input type="checkbox" aria-label={`${u.subject} 정지`} title={self ? SELF : undefined} checked={u.disabled} disabled={u.fixedAdmin || self} onChange={(e) => e.target.checked ? setAsk(`disable:${u.subject}`) : patch(u, { disabled: false })} />
                 {ask === `disable:${u.subject}` && <Confirm text={`${u.subject}을(를) 정지할까요? 로그인과 이 사용자의 키가 바로 막힙니다.`} yes={() => { setAsk(""); patch(u, { disabled: true }); }} no={() => setAsk("")} />}</td>
               <td>{pw?.subject === u.subject

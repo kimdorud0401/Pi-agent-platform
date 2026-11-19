@@ -13,7 +13,7 @@ type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string }
 const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false };
 const toolState = (t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
 
-export function Chat({ session, canSend, models, onMeta }: { session: SessionMeta; canSend: boolean; models: string[]; onMeta: (m: SessionMeta) => void }) {
+export function Chat({ session, models, onMeta }: { session: SessionMeta; models: string[]; onMeta: (m: SessionMeta) => void }) {
   const base = `/v1/sessions/${session.profile}/${session.id}`;
   const [model, setModel] = useState(session.model ?? "");
   // A chosen model no longer in the profile shows the default (the server falls back the same way); recomputed when the list reloads.
@@ -69,7 +69,7 @@ export function Chat({ session, canSend, models, onMeta }: { session: SessionMet
     catch (e) { setErr(errText(e)); }
     setBusy(false);
     // The server names an unnamed session after its first message: fetch it so the list and header show it.
-    if (!session.name && session.kind !== "base") {
+    if (!session.name) {
       api<SessionMeta[]>(`/v1/sessions?profile=${encodeURIComponent(session.profile)}`)
         .then((l) => { const m = l.find((x) => x.id === session.id); if (m?.name) onMeta(m); }, () => {});
     }
@@ -94,11 +94,9 @@ export function Chat({ session, canSend, models, onMeta }: { session: SessionMet
     <section className="chat" aria-label="대화">
       <header className="chat-head">
         <h2>{session.name || session.lot || session.id}</h2>
-        {session.kind === "base" && <span className="badge accent">기준</span>}
-        {session.kind === "copy" && <span className="badge">복사본</span>}
         {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
         {typeof ctx === "number" && <span className={ctx >= 80 ? "badge err" : "badge"} title={ctx >= 80 ? "곧 이전 대화가 요약됩니다" : "모델 컨텍스트 창 사용량(Pi 추정)"}>컨텍스트 {ctx}%</span>}
-        {canSend && models.length > 1 && (
+        {models.length > 1 && (
           <select className="model" aria-label="모델" title={shown} value={shown} disabled={busy || switching} onChange={(e) => void switchModel(e.target.value)}>
             {models.map((m) => <option key={m} value={m} title={m}>{m.slice(m.indexOf("/") + 1)}</option>)}
           </select>
@@ -113,16 +111,14 @@ export function Chat({ session, canSend, models, onMeta }: { session: SessionMet
       </div>
       <div className="chat-foot">
         {err && <p role="alert" className="alert">{err}</p>}
-        {canSend
-          ? <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-              <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => setInput(e.target.value)} placeholder="메시지 입력…" disabled={busy}
-                onKeyDown={(e) => { if (sendsOnKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); void send(); } }} />
-              {busy
-                ? <button type="button" className="danger icon" title="중단" aria-label="중단" onClick={abort}><Icon name="stop" /></button>
-                : <button type="submit" className="primary icon" title="전송" aria-label="전송" disabled={!input.trim() || switching}><Icon name="send" /></button>}
-            </form>
-          : <p className="readonly">기준 세션입니다. 세션 목록의 복사 버튼으로 사본을 만들어 사용하세요.</p>}
-        {canSend && <p className="hint">Enter 전송 · Shift+Enter 줄바꿈</p>}
+        <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+          <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => setInput(e.target.value)} placeholder="메시지 입력…" disabled={busy}
+            onKeyDown={(e) => { if (sendsOnKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); void send(); } }} />
+          {busy
+            ? <button type="button" className="danger icon" title="중단" aria-label="중단" onClick={abort}><Icon name="stop" /></button>
+            : <button type="submit" className="primary icon" title="전송" aria-label="전송" disabled={!input.trim() || switching}><Icon name="send" /></button>}
+        </form>
+        <p className="hint">Enter 전송 · Shift+Enter 줄바꿈</p>
       </div>
     </section>
   );

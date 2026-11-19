@@ -20,7 +20,7 @@ import { Sessions } from "./Sessions.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 import "./style.css";
 
-export type Me = { subject: string; admin: boolean; profiles: string[]; canWriteBaseSession: boolean; chat: boolean; hasPassword?: boolean };
+export type Me = { subject: string; admin: boolean; profiles: string[]; chat: boolean; hasPassword?: boolean };
 
 const VIEWS = { chat: "채팅", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", skills: "스킬", mcp: "MCP", usage: "사용량", audit: "감사 로그" } as const;
 type View = keyof typeof VIEWS;
@@ -86,7 +86,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
       {profiles && profiles.length > 1
         ? <select aria-label="프로파일" value={profile} onChange={(e) => { setProfile(e.target.value); setSession(null); }}>{profiles.map((n) => <option key={n}>{n}</option>)}</select>
         : <h3>프로파일 · {profile}</h3>}
-      <Sessions profile={profile} canWriteBase={me.canWriteBaseSession} admin={me.admin} subject={me.subject} selected={session} onSelect={pick} />
+      <Sessions profile={profile} subject={me.subject} selected={session} onSelect={pick} />
     </aside>
   );
   return (
@@ -111,7 +111,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         {drawer && open && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
         <div className="content">
           {me.admin && view !== "chat" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
-          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} onMeta={setSession} canSend={session.kind !== "base" || me.canWriteBaseSession} /> : <p className="empty">세션을 선택하세요.</p>}</main>}
+          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} onMeta={setSession} /> : <p className="empty">세션을 선택하세요.</p>}</main>}
         </div>
       </div>
     </div>

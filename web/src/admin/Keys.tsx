@@ -6,9 +6,9 @@ import { Confirm } from "./Confirm.tsx";
 import { dayStr, endOfDayIso, expired, fmt } from "./time.ts";
 import { PageHeader } from "../ui.tsx";
 
-type Ed = { id: string; profiles: string[]; admin: boolean; base: boolean; expires: string; noExp: boolean; bad: boolean; ask: boolean };
+type Ed = { id: string; profiles: string[]; admin: boolean; expires: string; noExp: boolean; bad: boolean; ask: boolean };
 
-type K = { id: string; subject: string; profiles: string[]; admin: boolean; canWriteBaseSession: boolean; expiresAt?: string; createdAt: string; stored: boolean };
+type K = { id: string; subject: string; profiles: string[]; admin: boolean; expiresAt?: string; createdAt: string; stored: boolean };
 
 export function Keys() {
   const [list, setList] = useState<K[]>([]);
@@ -17,7 +17,7 @@ export function Keys() {
   const [issued, setIssued] = useState(""); // component state only: never persisted or logged; gone when the screen unmounts
   const [shownId, setShownId] = useState(""); // which row's key is in the panel; "" right after issuing
   const [note, setNote] = useState("");
-  const [f, setF] = useState({ subject: "", profiles: [] as string[], admin: false, base: false, expires: "" });
+  const [f, setF] = useState({ subject: "", profiles: [] as string[], admin: false, expires: "" });
   const [badDate, setBadDate] = useState(false); // a partly typed date input reports value "" but badInput
   const [busy, setBusy] = useState(false);
   const [known, setKnown] = useState<string[] | null>(null); // null: loading or failed
@@ -40,16 +40,16 @@ export function Keys() {
     try {
       const r = await api<{ id: string; key: string }>("/v1/admin/keys", { method: "POST", body: {
         subject: f.subject, profiles: f.profiles,
-        ...(f.admin ? { admin: true } : {}), ...(f.base ? { canWriteBaseSession: true } : {}),
+        ...(f.admin ? { admin: true } : {}),
         ...(expiresAt ? { expiresAt } : {}),
       } });
-      setIssued(r.key); setShownId(r.id); setNote(""); setErr(""); setF({ subject: "", profiles: [] as string[], admin: false, base: false, expires: "" }); setBadDate(false); reload();
+      setIssued(r.key); setShownId(r.id); setNote(""); setErr(""); setF({ subject: "", profiles: [] as string[], admin: false, expires: "" }); setBadDate(false); reload();
     } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
   };
   // navigator.clipboard is missing on plain-http origins, so a sync throw must land in the same fallback
   const copy = () => Promise.resolve().then(() => navigator.clipboard.writeText(issued)).then(() => setNote("복사했습니다"), () => setNote("복사할 수 없습니다. 키를 직접 선택해 복사하세요."));
   const revoke = async (id: string) => { try { await api(`/v1/admin/keys/${encodeURIComponent(id)}`, { method: "DELETE" }); setConfirm(""); if (id === shownId) setIssued(""); reload(); } catch (x) { setErr(errText(x)); } };
-  const startEdit = (k: K) => setEd({ id: k.id, profiles: k.profiles, admin: k.admin, base: k.canWriteBaseSession, expires: k.expiresAt ? dayStr(new Date(k.expiresAt)) : "", noExp: !k.expiresAt, bad: false, ask: false });
+  const startEdit = (k: K) => setEd({ id: k.id, profiles: k.profiles, admin: k.admin, expires: k.expiresAt ? dayStr(new Date(k.expiresAt)) : "", noExp: !k.expiresAt, bad: false, ask: false });
   // Sends only what changed; granting admin needs the inline confirm first.
   const saveEdit = async (confirmed = false) => {
     const k = list.find((x) => x.id === ed?.id);
@@ -60,7 +60,6 @@ export function Keys() {
     if (!ed.noExp && !ed.expires) { setErr("만료일을 입력하거나 ‘만료 없음’을 켜세요"); return; }
     if (JSON.stringify(ed.profiles) !== JSON.stringify(k.profiles)) body.profiles = ed.profiles;
     if (ed.admin !== k.admin) body.admin = ed.admin;
-    if (ed.base !== k.canWriteBaseSession) body.canWriteBaseSession = ed.base;
     if (ed.noExp) { if (k.expiresAt) body.expiresAt = null; }
     else if (ed.expires && ed.expires !== (k.expiresAt ? dayStr(new Date(k.expiresAt)) : "")) body.expiresAt = endOfDayIso(ed.expires);
     if (!Object.keys(body).length) { setEd(null); return; }
@@ -97,7 +96,6 @@ ${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
         <input required aria-label="대상" placeholder="대상" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} />
         <ProfilePicker known={known} value={f.profiles} onChange={(profiles) => setF({ ...f, profiles })} />
         <label className="check"><input type="checkbox" checked={f.admin} onChange={(e) => setF({ ...f, admin: e.target.checked })} /> 관리자</label>
-        <label className="check"><input type="checkbox" checked={f.base} onChange={(e) => setF({ ...f, base: e.target.checked })} /> 기준 세션</label>
         <label className="check">만료 <input type="date" min={dayStr(new Date())} value={f.expires} onChange={(e) => { setBadDate(e.target.validity.badInput); setF({ ...f, expires: e.target.value }); }} /></label>
         <button className="primary" disabled={busy}>발급</button>
         </div>
@@ -105,11 +103,11 @@ ${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
       <input type="search" aria-label="검색" placeholder="검색 (대상 또는 ID)" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>ID</th><th>대상</th><th>프로파일</th><th>관리자</th><th>기준 세션</th><th>발급일</th><th>만료</th><th><span className="sr-only">작업</span></th></tr></thead>
+          <thead><tr><th>ID</th><th>대상</th><th>프로파일</th><th>관리자</th><th>발급일</th><th>만료</th><th><span className="sr-only">작업</span></th></tr></thead>
           <tbody>{shown.map((k) => (
             <Fragment key={k.id}>
             <tr>
-              <td className="mono">{k.id}</td><td className="nowrap">{k.subject}</td><td>{k.profiles.join(", ")}</td><td>{k.admin ? <span className="badge accent">예</span> : ""}</td><td>{k.canWriteBaseSession ? <span className="badge">예</span> : ""}</td><td className="nowrap" title={k.createdAt}>{fmt(k.createdAt)}</td><td className="nowrap" title={k.expiresAt}>{fmt(k.expiresAt)}{expired(k.expiresAt) && <> <span className="badge err">만료</span></>}</td>
+              <td className="mono">{k.id}</td><td className="nowrap">{k.subject}</td><td>{k.profiles.join(", ")}</td><td>{k.admin ? <span className="badge accent">예</span> : ""}</td><td className="nowrap" title={k.createdAt}>{fmt(k.createdAt)}</td><td className="nowrap" title={k.expiresAt}>{fmt(k.expiresAt)}{expired(k.expiresAt) && <> <span className="badge err">만료</span></>}</td>
               <td className="nowrap">{k.stored && <button className="sm" onClick={() => show(k.id)}>보기</button>} <button className="sm" onClick={() => startEdit(k)}>고치기</button> {confirm === k.id
                 ? <span className="confirm">폐기할까요? <button className="danger sm" onClick={() => revoke(k.id)}>예</button><button className="sm" onClick={() => setConfirm("")}>아니오</button></span>
                 : <button className="danger sm" onClick={() => setConfirm(k.id)}>폐기</button>}</td>
@@ -118,7 +116,6 @@ ${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
               <div className="cell">
                 <ProfilePicker known={known} value={ed.profiles} onChange={(profiles) => setEd({ ...ed, profiles })} />
                 <label className="check"><input type="checkbox" checked={ed.admin} onChange={(e) => setEd({ ...ed, admin: e.target.checked, ask: false })} /> 관리자</label>
-                <label className="check"><input type="checkbox" checked={ed.base} onChange={(e) => setEd({ ...ed, base: e.target.checked })} /> 기준 세션</label>
                 <label className="check">만료 <input type="date" aria-label="만료일" disabled={ed.noExp} value={ed.expires} onChange={(e) => setEd({ ...ed, bad: e.target.validity.badInput, expires: e.target.value })} /></label>
                 <label className="check"><input type="checkbox" checked={ed.noExp} onChange={(e) => setEd({ ...ed, noExp: e.target.checked })} /> 만료 없음</label>
                 {err && <span role="alert" className="alert">{err}</span>}

@@ -324,6 +324,24 @@ test("임대와 409가 가리키는 주소가 등록된 서버가 아니면 그 
   assert.equal(B.hits.n, 0, "the unregistered address got nothing");
 });
 
+test("에이전트 호출(X-Agent-Call): noWait는 쿼리로 가고, 넘겨받은 소유 서버의 409 busy는 503이 아닌 409 그대로", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mkSession(e, "p1");
+  const busy = await fakeAgent("busy");
+  const redirect = await fakeAgent("409", busy.addr);
+  announce(e, redirect.addr);
+  writeFileSync(path.join(e.p.serversDir, "busy.json"), JSON.stringify({ addr: busy.addr, active: -1, updatedAt: new Date().toISOString() }));
+  assert.ok(await acquireLease(path.join(e.p.sessionDir("p1", id), "lease.json"), "r", redirect.addr, 60_000));
+  const agent = { "x-agent-call": "1" };
+  const r = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "x" }, agent);
+  assert.equal(r.status, 409, r.text);
+  assert.match(r.json.error, /session is busy/);
+  assert.equal((await e.call("GET", `/v1/sessions/p1/${id}/messages`, e.k.admin, undefined, agent)).status, 409);
+  await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "y" });
+  const u = `/internal/sessions/p1/${id}/messages`;
+  assert.deepEqual(busy.hits.urls, [`${u}?noWait=1`, `${u}?noWait=1`, u], "only the agent calls carry noWait");
+});
+
 // ---- final C1: exactly one terminal event ----
 
 test("C1: responseSchema 프로파일은 structured를 돌려줌", async () => {

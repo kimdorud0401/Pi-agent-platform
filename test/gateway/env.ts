@@ -69,9 +69,9 @@ export async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?
   await gw.listen({ port: 0, host: "127.0.0.1" });
   closers.push(() => gw.close());
   const port = (gw.server.address() as net.AddressInfo).port;
-  const call = (method: string, url: string, key?: string, body?: unknown) => new Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string; json: any }>((res, rej) => {
+  const call = (method: string, url: string, key?: string, body?: unknown, extra: Record<string, string> = {}) => new Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string; json: any }>((res, rej) => {
     const data = body === undefined ? undefined : JSON.stringify(body);
-    const r = http.request({ host: "127.0.0.1", port, method, path: url, headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(data ? { "content-type": "application/json", "content-length": Buffer.byteLength(data) } : {}) } }, (m) => {
+    const r = http.request({ host: "127.0.0.1", port, method, path: url, headers: { ...extra, ...(key ? { authorization: `Bearer ${key}` } : {}), ...(data ? { "content-type": "application/json", "content-length": Buffer.byteLength(data) } : {}) } }, (m) => {
       let text = "";
       m.setEncoding("utf8").on("data", (c) => (text += c)).on("end", () => {
         let json: any; try { json = JSON.parse(text); } catch {}
@@ -88,10 +88,11 @@ export const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWi
 
 export const OWNER_SECRET = "10.9.8.7:4321";
 // A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
-export async function fakeAgent(mode: "reset" | "409" | "500" | "cut" | "sse-owner" | "bad-sse" | "sse-tools" | "sse-many" | "sse-slow" | "sse-stopped", ownerAddr?: string) {
-  const hits = { n: 0, done: 0 };
+export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" | "sse-owner" | "bad-sse" | "sse-tools" | "sse-many" | "sse-slow" | "sse-stopped", ownerAddr?: string) {
+  const hits = { n: 0, done: 0, urls: [] as string[] };
   const srv = http.createServer((req, res) => {
     hits.n++;
+    hits.urls.push(req.url ?? "");
     req.resume();
     req.on("end", () => {
       if (mode === "reset") return req.socket.destroy();
@@ -120,6 +121,7 @@ export async function fakeAgent(mode: "reset" | "409" | "500" | "cut" | "sse-own
         res.writeHead(200, { "content-type": "text/event-stream" });
         return void res.end(`data: ${JSON.stringify({ type: "text", delta: "a" })}\n\ndata: ${JSON.stringify({ type: "error", message: "session stopped", status: 503 })}\n\n`);
       }
+      if (mode === "busy") { res.writeHead(409, { "content-type": "application/json" }); return void res.end(JSON.stringify({ error: "session is busy" })); }
       if (mode === "500") { res.writeHead(500, { "content-type": "application/json" }); return void res.end(JSON.stringify({ error: "boom" })); }
       if (mode === "bad-sse") { res.writeHead(200, { "content-type": "text/event-stream" }); return void res.end("data: {not json\n\n"); }
       if (mode === "cut") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write('data: {"type":"text","delta":"x"}\n\n'); return void setTimeout(() => req.socket.destroy(), 50); }

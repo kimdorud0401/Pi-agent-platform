@@ -121,7 +121,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
   const pick = async (profile: string, id: string | null, exclude: string[]) =>
     (await cfg._pick?.(profile, id, exclude)) ?? pickServer(p, profile, id, exclude);
 
-  // Sends to the owning server. A 409 is followed once to ownerAddr; a connection failure or 503
+  // Sends to the owning server. A 409 with ownerAddr is followed once; any other 409 (e.g. a busy session) goes back as is. A connection failure or 503
   // excludes that server and tries another, 3 attempts in all.
   async function dispatch(profile: string, id: string | null, subject: string, method: string, urlPath: string, body?: unknown): Promise<Up> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
@@ -148,9 +148,10 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
       const type = String(res.headers["content-type"] ?? "");
       if (res.statusCode === 409) {
         const text = await readText(res);
-        if (redirected) throw fail(503, OWNER_DOWN); // the owner itself says "not mine": the lease is changing hands
         let owner: unknown;
         try { owner = JSON.parse(text).ownerAddr; } catch {}
+        // "Not mine" (ownerAddr, possibly empty) after the redirect: the lease is changing hands. A 409 without it is the owner's own answer.
+        if (redirected && typeof owner === "string") throw fail(503, OWNER_DOWN);
         if (typeof owner === "string" && owner) {
           // The owner address comes from the lease file: follow it only if it is a registered live server.
           if (!(await liveServers(p)).some((s) => s.addr === owner)) throw fail(503, OWNER_DOWN);
@@ -174,7 +175,8 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
 
   const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec }) => {
     const c = await loadSession(ctx, profile, id, canUse);
-    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}), ...(ctx.agentCall ? { noWait: true } : {}) });
+    // noWait in the query, not the body: an agent server from before this flag ignores the query but rejects an unknown body field.
+    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) });
   };
 
   return {

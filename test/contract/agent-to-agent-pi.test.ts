@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -45,15 +45,21 @@ async function stack(o: { maxActive?: number; bCallsBack?: boolean; mcpTimeoutSe
   const gw = buildGateway({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), internalToken: TOKEN, keys, users: new UserStore(path.join(p.authDir, "users.json"), []) });
   await gw.listen({ port: 0, host: "127.0.0.1" });
   const gwPort = (gw.server.address() as net.AddressInfo).port;
-  const server = { url: `http://127.0.0.1:${gwPort}/mcp`, tokenHeader: "Authorization", token: `Bearer ${key}`, exposure: "direct" as const, updatedAt: "", ...(o.mcpTimeoutSec ? { timeoutSec: o.mcpTimeoutSec } : {}) };
+  const gwUrl = `http://127.0.0.1:${gwPort}/mcp`;
+  // Profile `name` gets the gateway at `url` (this one, or another system's) as registry MCP server "gw"; Pi reads it at the next start.
+  const useGateway = async (name: string, url: string, token: string) => {
+    const dir = p.profileDir(name);
+    const server = { url, tokenHeader: "Authorization", token: `Bearer ${token}`, exposure: "direct" as const, updatedAt: "", ...(o.mcpTimeoutSec ? { timeoutSec: o.mcpTimeoutSec } : {}) };
+    await writeProfileMcp(dir, await planProfileMcp(dir, { gw: server }, ["gw"], existsSync(path.join(dir, "agent", "mcp.json")) ? ["gw"] : []));
+    writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", piContextFiles: false, piExtensions: false, idleTimeoutSec: 2,
+      piMcp: true, mcpServers: ["gw"], mcpTools: computeMcpTools([{ name: "gw", exposure: "direct" }]) }));
+  };
   for (const name of ["a", "b"]) {
     const dir = p.profileDir(name);
     mkdirSync(path.join(dir, "agent"), { recursive: true });
     writeFileSync(path.join(dir, "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: models[name].baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
-    const withMcp = name === "a" || o.bCallsBack;
-    if (withMcp) await writeProfileMcp(dir, await planProfileMcp(dir, { gw: server }, ["gw"], []));
-    writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", piContextFiles: false, piExtensions: false, idleTimeoutSec: 2,
-      ...(withMcp ? { piMcp: true, mcpServers: ["gw"], mcpTools: computeMcpTools([{ name: "gw", exposure: "direct" }]) } : { piMcp: false }) }));
+    if (name === "a" || o.bCallsBack) await useGateway(name, gwUrl, key);
+    else writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", piContextFiles: false, piExtensions: false, idleTimeoutSec: 2, piMcp: false }));
   }
   const call = (method: string, url: string, body?: unknown) => new Promise<{ status: number; text: string; json: any }>((res, rej) => {
     const data = body === undefined ? undefined : JSON.stringify(body);
@@ -74,7 +80,7 @@ async function stack(o: { maxActive?: number; bCallsBack?: boolean; mcpTimeoutSe
     for (let i = 0; i < 50 && [...pids].some(alive); i++) await sleep(100);
     rmSync(root, { recursive: true, force: true });
   };
-  return { models, session, send, call, toolOut, health, pids, close };
+  return { models, session, send, call, toolOut, health, pids, close, gwUrl, key, useGateway };
 }
 
 test("실제 Pi: A가 관문 MCP로 B 세션에 묻고 B의 답을 도구 결과로 받음", T, async () => {
@@ -140,6 +146,25 @@ test("실제 Pi: 연쇄 호출이 MAX_ACTIVE에 닿으면 도구 오류 503, 끝
     for (let i = 0; i < 50 && [...s.pids].some(alive); i++) await sleep(100);
     assert.deepEqual([...s.pids].filter(alive), [], "no Pi left running");
   } finally { await s.close(); }
+});
+
+test("실제 Pi: 시스템 둘 - X의 A가 Y의 B에 묻고, B가 X의 A를 되부르면 X 쪽에서 바로 거절", T, async () => {
+  const x = await stack({ mcpTimeoutSec: 20 }), y = await stack({ mcpTimeoutSec: 20 });
+  try {
+    await x.useGateway("a", y.gwUrl, y.key);
+    await y.useGateway("b", x.gwUrl, x.key);
+    const a1 = await x.session("a"), b1 = await y.session("b");
+    x.models.a.queueToolCall("mcp__gw__send_message", { profile: "b", id: b1, message: "hi Y" });
+    y.models.b.queueToolCall("mcp__gw__send_message", { profile: "a", id: a1, message: "back to X" });
+    const t0 = Date.now();
+    const r = await x.send("a", a1, "start", 60);
+    assert.equal(r.status, 200, r.text);
+    assert.ok(Date.now() - t0 < 10_000, `took ${Date.now() - t0} ms`);
+    refused(y.toolOut(y.models.b));
+    assert.ok(x.toolOut(x.models.a).includes("from the fake model"), "A got B's answer from the other system");
+    await sleep(3000);
+    assert.deepEqual([x.models.a.calls(), y.models.b.calls()], [2, 2], "no extra turns");
+  } finally { await x.close(); await y.close(); }
 });
 
 test("실제 Pi: 사람의 요청은 바쁜 세션에서도 지금처럼 줄을 섬", T, async () => {

@@ -153,6 +153,20 @@ test("메시지 경로는 summaryFile을 넘기지 않고, 추가 속성은 400"
   assert.equal(f.calls.length, before);
 });
 
+test("?noWait=1은 send·history에 noWait로 가고, 바쁜 세션의 409는 SSE가 아닌 JSON", async () => {
+  const f = fake(async () => { throw Object.assign(new Error("session is busy"), { statusCode: 409 }); });
+  const app = build(f);
+  const r = await post(app, "/internal/sessions/p1/s1/messages?noWait=1", { message: "hi" });
+  assert.equal(r.statusCode, 409);
+  assert.deepEqual(r.json(), { error: "session is busy" });
+  assert.equal(f.calls.find((x) => x.m === "send")!.args[3].noWait, true);
+  await post(app, "/internal/sessions/p1/s1/messages", { message: "hi" });
+  assert.equal(f.calls.filter((x) => x.m === "send")[1].args[3].noWait, undefined);
+  await app.inject({ method: "GET", url: "/internal/sessions/p1/s1/messages?noWait=1", headers: H });
+  await app.inject({ method: "GET", url: "/internal/sessions/p1/s1/messages", headers: H });
+  assert.deepEqual(f.calls.filter((x) => x.m === "history").map((x) => x.args[2]), [true, false]);
+});
+
 test("이벤트 시작 뒤의 오류는 status가 있는 SSE error 이벤트", async () => {
   const f = fake(async (_p, _i, _m, o) => { o.onEvent({ type: "text", delta: "a" }); throw new ResponseFormatError("raw-answer"); });
   const r = await post(build(f), "/internal/sessions/p1/s1/messages", { message: "hi" });

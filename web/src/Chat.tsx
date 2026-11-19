@@ -5,6 +5,10 @@ import { sendsOnKey } from "./composer.ts";
 import { toChat } from "./history.ts";
 import type { Line } from "./history.ts";
 import { Icon } from "./icons.tsx";
+import { chatErr } from "./chat-error.ts";
+import type { ChatErr } from "./chat-error.ts";
+import { toMarkdown, exportName } from "./export.ts";
+import { CopyBtn } from "./CopyBtn.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 
@@ -31,6 +35,10 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [fix, setFix] = useState<ChatErr["action"]>(null);
+  const lastMsg = useRef("");
+  const fail = (e: { status?: number; message?: string }) => { const c = chatErr(e); setErr(c.text); setFix(c.action); };
+  const [gen, setGen] = useState(0); // bump to reload the history
   const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const wasBusy = useRef(false);
@@ -39,10 +47,10 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   useEffect(() => setWiki(false), [base]); // another session: close the viewer
   useEffect(() => {
     let live = true;
-    setLines([]); setErr(""); setBusy(false);
+    setLines([]); setErr(""); setFix(null); setBusy(false);
     api<unknown[] | { messages: unknown[] }>(`${base}/messages`).then((h) => live && setLines(toChat(Array.isArray(h) ? h : h.messages)), (e) => live && setErr(errText(e)));
     return () => { live = false; };
-  }, [base]);
+  }, [base, gen]);
   useEffect(() => { bottom.current?.scrollIntoView?.({ block: "end" }); }, [lines, busy]);
   useLayoutEffect(() => { const t = box.current; if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; } }, [input]);
   useEffect(() => { if (wasBusy.current && !busy) box.current?.focus(); wasBusy.current = busy; }, [busy]); // a disabled textarea loses focus
@@ -62,21 +70,28 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       if (e.contextPct !== undefined) setCtx(e.contextPct);
       setLines((l) => (l[l.length - 1]?.role === "assistant" || !e.text ? l : [...l, { role: "assistant", text: e.text }]));
     }
-    else if (e.type === "error") { if (e.status === 401) unauthorized(); setErr(e.status === 503 || e.status === 403 ? errText({ status: e.status }) : `${e.message}${e.status ? ` (${e.status})` : ""}`); };
+    else if (e.type === "error") { if (e.status === 401) unauthorized(); fail(e); };
   };
-  const send = async () => {
-    const message = input.trim();
+  const send = async (again?: string) => {
+    const message = again ?? input.trim();
     if (!message || busy || switching) return;
-    setInput(""); setErr(""); setBusy(true);
-    setLines((l) => [...l, { role: "user", text: message }]);
+    lastMsg.current = message;
+    setErr(""); setFix(null); setBusy(true);
+    if (again === undefined) { setInput(""); setLines((l) => [...l, { role: "user", text: message }]); } // a retry keeps the user line already shown
     try { await sendStream(`${base}/messages`, { message }, onEvent); }
-    catch (e) { setErr(errText(e)); }
+    catch (e) { fail(e as Error); }
     setBusy(false);
     // The server names an unnamed session after its first message: fetch it so the list and header show it.
     if (!session.name) {
       api<SessionMeta[]>(`/v1/sessions?profile=${encodeURIComponent(session.profile)}`)
         .then((l) => { const m = l.find((x) => x.id === session.id); if (m?.name) onMeta(m); }, () => {});
     }
+  };
+  const exportMd = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([toMarkdown(session, lines)], { type: "text/markdown;charset=utf-8" }));
+    a.download = exportName(session); a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const abort = () => api(`${base}/abort`, { method: "POST" }).catch((e) => setErr(errText(e)));
   const line = (l: Line, i: number) => {
@@ -91,7 +106,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     }
     if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}</div>;
     if (Object.hasOwn(NOTES, l.text)) return <p key={i} className={NOTES[l.text] ? "msg note bad" : "msg note"}>{l.text.slice(1, -1)}</p>;
-    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Md text={l.text} /></div>;
+    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Md text={l.text} /><CopyBtn text={l.text} /></div>;
   };
   const waiting = busy && lines[lines.length - 1]?.role !== "assistant";
   return (
@@ -100,6 +115,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         <h2>{session.name || session.lot || session.id}</h2>
         {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
         {typeof ctx === "number" && <span className={ctx >= 80 ? "badge err" : "badge"} title={ctx >= 80 ? "곧 이전 대화가 요약됩니다" : "모델 컨텍스트 창 사용량(Pi 추정)"}>컨텍스트 {ctx}%</span>}
+        <button type="button" className="sm" disabled={busy} onClick={exportMd}>내보내기</button>
         {session.lot && <button type="button" className="sm wiki-btn" ref={wikiBtn} onClick={() => setWiki(true)}>위키</button>}
         {models.length > 1 && (
           <select className="model" aria-label="모델" title={shown} value={shown} disabled={busy || switching} onChange={(e) => void switchModel(e.target.value)}>
@@ -116,7 +132,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         </div>
       </div>
       <div className="chat-foot">
-        {err && <p role="alert" className="alert">{err}</p>}
+        {err && <p role="alert" className="alert">{err}{fix && <button type="button" className="sm" disabled={busy} onClick={() => (fix === "retry" ? void send(lastMsg.current) : setGen((n) => n + 1))}>{fix === "retry" ? "다시 시도" : "대화 다시 불러오기"}</button>}</p>}
         <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
           <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => setInput(e.target.value)} placeholder="메시지 입력…" disabled={busy}
             onKeyDown={(e) => { if (sendsOnKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); void send(); } }} />

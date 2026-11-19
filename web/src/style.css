@@ -458,3 +458,7 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 .md img.diagram { display: block; max-width: min(100%, 720px); height: auto; margin: 0 0 .8em; }
 /* A hand-written SVG usually assumes black on white; Mermaid follows the theme itself. */
 .md img.diagram.svg { background: #fff; border-radius: var(--r-sm); padding: var(--s-2); box-sizing: border-box; }
+.copy-btn { position: absolute; top: 0; right: 0; opacity: 0; } .msg.assistant:hover .copy-btn, .copy-btn:focus-visible { opacity: 1; }
+.copy-note { font-size: var(--fs-xs); color: var(--text-muted); }
+.msg.assistant:focus-within .copy-btn { opacity: 1; }
+@media (hover: none) { .copy-btn { opacity: 1; } }

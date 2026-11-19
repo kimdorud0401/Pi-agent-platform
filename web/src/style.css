@@ -456,3 +456,5 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 .md img.diagram { display: block; max-width: min(100%, 720px); height: auto; margin: 0 0 .8em; }
+/* A hand-written SVG usually assumes black on white; Mermaid follows the theme itself. */
+.md img.diagram.svg { background: #fff; border-radius: var(--r-sm); padding: var(--s-2); box-sizing: border-box; }

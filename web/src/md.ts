@@ -27,17 +27,18 @@ function block(node: Hast | undefined): { lang: string; code: string } | null {
 function Pre({ node, children, ...rest }: { node?: Hast; children?: ReactNode }) {
   const plain = createElement("pre", rest, children);
   const b = block(node);
-  if (b?.lang === "svg" && b.code.length <= SVG_MAX && SVG_START.test(b.code)) return createElement(Picture, { svg: withNs(b.code), alt: "SVG 그림", fallback: plain });
+  // Only a closed <svg>: a streaming answer would otherwise flip between code and a broken image on every token.
+  if (b?.lang === "svg" && b.code.length <= SVG_MAX && SVG_START.test(b.code) && /<\/svg>\s*$/i.test(b.code)) return createElement(Picture, { svg: withNs(b.code), alt: "SVG 그림", cls: "diagram svg", fallback: plain });
   if (b?.lang === "mermaid" && b.code.trim() && b.code.length <= MERMAID_MAX) return createElement(Mermaid, { code: b.code, fallback: plain });
   return plain;
 }
 
-function Picture({ svg, alt, fallback }: { svg: string; alt: string; fallback: ReactNode }) {
+function Picture({ svg, alt, cls = "diagram", fallback }: { svg: string; alt: string; cls?: string; fallback: ReactNode }) {
   const [bad, setBad] = useState(false);
   useEffect(() => setBad(false), [svg]);
   if (bad) return fallback;
   const max = /<svg[^>]*\bstyle="[^"]*max-width:\s*([\d.]+)px/i.exec(svg)?.[1]; // mermaid sizes its svg this way
-  return createElement("img", { className: "diagram", alt, src: svgUri(svg), style: max ? { width: "100%", maxWidth: `${max}px` } : undefined, onError: () => setBad(true) });
+  return createElement("img", { className: cls, alt, src: svgUri(svg), style: max ? { width: "100%", maxWidth: `${max}px` } : undefined, onError: () => setBad(true) });
 }
 
 let mermaid: Promise<typeof import("mermaid").default> | undefined;

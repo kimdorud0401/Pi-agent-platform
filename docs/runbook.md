@@ -12,7 +12,7 @@
 
 ```sh
 # 첫 줄의 중괄호 확장은 bash 문법이다(sh/dash에서는 폴더 이름이 그대로 만들어진다)
-mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,skill-library}
+mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,skill-library,feedback}
 chown -R ops:agentsvc <NFS>/agent/runtime                         # agentsvc: gw와 agent 계정만 든 그룹
 chmod -R u+rwX,g+rX,o-rwx  <NFS>/agent/runtime                    # runtime: gw·agent는 읽기만, 그 밖의 계정은 접근 불가
 chown -R ops <NFS>/agent/profiles
@@ -23,6 +23,7 @@ chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers
 chown ops:ops <NFS>/agent/lots && chmod 1755 <NFS>/agent/lots      # agent 소유로 두지 않는다. ACL은 14장 "계정과 권한"
 chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 chown gw:gw        <NFS>/agent/audit && chmod 700 <NFS>/agent/audit   # 감사 로그: 관문만 읽고 쓴다
+chown gw:gw        <NFS>/agent/feedback && chmod 700 <NFS>/agent/feedback   # 답 평가: 관문만 읽고 쓴다
 chown agent:agentsvc <NFS>/agent/usage && chmod 2750 <NFS>/agent/usage   # 사용량: 에이전트 서버가 쓰고 관문은 읽기만
 setfacl -d -m u:gw:rX,m::rX <NFS>/agent/usage                      # 새 월별 파일도 gw가 읽게(NFSv4는 nfs4_setfacl -a A:fd:gw@<도메인>:rtcy)
 chown gw:gw        <NFS>/agent/skill-library && chmod 700 <NFS>/agent/skill-library   # 스킬 보관함: 관문만 읽고 쓴다(에이전트 계정은 접근 불필요: 스킬은 프로파일로 복사된다)
@@ -50,6 +51,7 @@ NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신
 | `lots/` | 구조화 서비스(`wiki/`, `state.json`, `lease.json.<n>`. 예전 `summary.md`·`index.jsonl`) | 에이전트 서버 |
 | `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`) | 관문 | 관문만 |
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
+| `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `skill-library/` (`<스킬>/SKILL.md` 외) | 관문 | 관문만(스킬은 프로파일로 복사되므로 `agent` 계정은 접근 불필요) |
 | `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도) | 관문(사용량 탭). 세션의 읽기 도구는 경로 차단에 막힌다(어느 `allowedRoots`에도, 컨테이너 연결 폴더에도 없음) |
 
@@ -359,6 +361,8 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 **사용자·키 화면의 확인과 수정**: 사용자 화면에서 **관리자**를 켜거나 **정지**를 켤 때는 먼저 인라인 확인("예/아니오")이 뜬다(끄는 것은 바로 적용). 인증키 화면의 **고치기**로 키의 프로파일·관리자·만료일을 바꾼다(키 값과 대상은 그대로). API: `PUT /v1/admin/keys/<id> {"profiles"?,"admin"?,"expiresAt"?}`(`expiresAt`은 ISO 날짜-시각, 발급·수정 모두 `2027-06-30T00:00:00Z` 형식이 아니면 400. `expiresAt: null`은 만료 제거, 지난 날짜는 키를 바로 만료시킴, 빈 본문 400, 없는 id 404).
 
 **감사 로그**: 관문이 감사 로그를 `audit/`에 남긴다: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공·실패·잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id). 본문·키·비밀번호는 기록하지 않는다. 파일은 `<NFS>/agent/audit/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`(날짜는 UTC, 관문마다 파일이 따로라 여러 대가 한 파일에 덧붙이지 않는다)이고 한 줄이 JSON 하나다. 90일이 지난 파일은 기동할 때와 하루마다 지운다. 로그인 실패·잠금(인증 없이 만들 수 있는 줄)은 관문 프로세스당 하루 64 MiB를 넘으면 그날은 더 쓰지 않고 로그에 한 번 알린다. 관리 변경 등 인증된 줄에는 한도가 없다. 쿠키는 맞지만 Origin이 틀려 403으로 막힌 요청은 기록되지 않는다. 기록에 실패해도 요청은 실패하지 않는다. 관리자 화면 **감사 로그** 탭(`GET /v1/admin/audit?from&to&subject&limit`, 기본 최근 7일·200건, 최대 92일·1000건)에서 본다. 인증 안 된 요청(401)은 기록하지 않는다.
+
+**답 평가**: 채팅 답마다 복사 버튼 옆의 좋아요·싫어요 버튼으로 사용자가 평가를 남긴다(싫어요는 한 줄 의견을 적을 수 있다). 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 쓴다: `{at, subject, profile, id, rating, comment?, question?, answer?}`(질문·답은 앞 200자 발췌). 답을 식별하는 메시지 id가 없어 발췌로 구분하고, 눌렀던 표시는 새로고침하면 사라진다. 400일이 지난 파일은 기동할 때와 하루마다 지운다. 관리자 화면 **답 평가** 탭(`GET /v1/admin/feedback?from&to&rating&limit`, 기본 최근 30일·200건, 최대 366일·1000건)에서 평가 수와 목록을 본다. MCP 도구로는 열지 않는다.
 
 **사용량**: 에이전트 서버가 턴(채팅·API 메시지 한 번)이 끝날 때마다 Pi에 `get_session_stats`를 물어 직전 턴의 증가분을 `<NFS>/agent/usage/<YYYY-MM>-<서버 id>.jsonl`(월은 UTC, 서버 id의 `:` 등은 `_`, 서버마다 파일이 따로)에 한 줄 `{"at","profile","sessionId","subject","inputTokens","outputTokens","cost","contextPct"}`로 덧붙인다. Pi가 주는 값은 세션 누적이라(다시 띄우거나 복사한 세션은 이전 턴의 누적을 물려받는다) 프로세스가 뜰 때의 누적값을 기준으로 빼서 턴별 값으로 만든다. `inputTokens`에는 캐시 읽기·쓰기 토큰이 포함되고, 자동 요약(compaction) 호출의 토큰도 그 턴에 들어간다. 모델 오류로 끝난 턴도 쓴 만큼 기록한다. 시간 초과로 끝난 턴도 중단 뒤 프로세스가 살아 있으면 그 턴으로 기록한다. 프로세스 종료로 끝난 턴(또는 중단이 안 돼 프로세스를 내린 턴)은 기록하지 않는다. 프로세스가 시작할 때 누적값을 못 읽으면 첫 턴이 끝날 때 기준을 잡고(그 턴은 빠진다) 경고를 한 번 남긴다. `subject`는 요청한 사용자(관문이 보내는 `x-caller-subject`, 없으면 `-`). 메신저 연결은 자기 키 하나로 관문을 부르므로 메신저에서 온 대화는 모두 그 키의 사용자로 집계된다(사번별로 나뉘지 않는다). 기록에 실패해도 답은 그대로 가고 에이전트 서버 로그에 분당 한 번 경고한다. 400일이 지난 월 파일은 에이전트 서버가 기동할 때와 하루마다 지운다. 관리자 화면 **사용량** 탭(`GET /v1/admin/usage?from&to&groupBy=profile|subject`, 기본 최근 30일·프로파일별, 최대 366일)에서 턴 수·입력·출력 토큰·비용(USD) 합계를 본다. 토큰은 모델 서버가 스트리밍 응답에 사용량을 넣어 줄 때만, 비용은 모델 서버 탭에서 단가(`cost`)를 넣은 모델만 계산된다. 채팅 머리의 **컨텍스트 N%** 배지는 마지막 턴 뒤 Pi가 추정한 컨텍스트 창 사용률이고 80% 이상이면 빨갛게 바뀐다(곧 이전 대화가 요약된다). 자동 요약 직후에는 값을 모르므로 배지가 숨는다. 실제 Pi 1.5.2로 확인한 내용은 `get_session_stats`가 턴 직후 1~2 ms에 답하고, 요약이 끝난 뒤의 값을 준다는 것이다.
 

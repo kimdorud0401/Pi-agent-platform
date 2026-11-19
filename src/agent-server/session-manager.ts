@@ -474,6 +474,33 @@ export class SessionManager {
     return this.use(profile, id, false, async (h) => { await h.runner?.abort(); });
   }
 
+  // Removes sessions whose lastUsedAt is older than `days`; returns how many. Sessions this server holds, owned by another server,
+  // without a readable meta.json/lastUsedAt, or failing in any way are left alone.
+  // shortcut: a message arriving between the check and the delete is not stopped (the session is N days idle); if that matters, take the lease first and re-read meta.
+  async pruneSessions(days: number, now = Date.now()): Promise<number> {
+    this.notStopped();
+    const ms = days * 86_400_000;
+    let profiles: string[];
+    try { profiles = await readdir(this.p.sessionsBase); } catch { return 0; }
+    const all: { profile: string; id: string; at: number }[] = [];
+    for (const profile of profiles) {
+      try {
+        for (const m of await this.list(profile)) {
+          const at = Date.parse(m.lastUsedAt);
+          if (Number.isFinite(at)) all.push({ profile, id: m.id, at });
+        }
+      } catch {}
+    }
+    // A clock far ahead of the sessions must not delete everything: also keep `days` before the newest lastUsedAt (like pruneAudit).
+    const cutoff = Math.min(now - ms, all.reduce((m, s) => Math.max(m, s.at), -Infinity) - ms);
+    let removed = 0;
+    for (const s of all) {
+      if (s.at >= cutoff || this.held.has(`${s.profile}/${s.id}`)) continue;
+      try { await this.remove(s.profile, s.id); removed++; } catch {} // NotOwnerError, stopping, bad name: next time
+    }
+    return removed;
+  }
+
   async remove(profile: string, id: string): Promise<void> {
     this.notStopped();
     assertName("profile", profile);

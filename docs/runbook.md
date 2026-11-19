@@ -45,7 +45,7 @@ NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신
 |---|---|---|
 | `runtime/` | ops | 관문, 에이전트 서버 |
 | `profiles/` | ops(폴백 그룹 방식에서는 `gw` 소유라 ops는 `sudo -u gw`/root로만), 관문(관리자 화면의 프로파일 생성·저장) | 관문, 에이전트 서버 |
-| `sessions/` | 에이전트 서버 | 관문, 에이전트 서버 |
+| `sessions/` | 에이전트 서버(보관 기간 정리도) | 관문, 에이전트 서버 |
 | `servers/` | 에이전트 서버 | 관문 |
 | `lots/` | 구조화 서비스(`wiki/`, `state.json`, `lease.json.<n>`. 예전 `summary.md`·`index.jsonl`) | 에이전트 서버 |
 | `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`) | 관문 | 관문만 |
@@ -224,6 +224,7 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PORT=8080 node
 | `ADVERTISE_ADDR` | 예 | | 관문이 접속할 `host:port`. 서버 식별자로도 쓰이므로 서버마다 달라야 한다 |
 | `PORT` | 아니오 | 8081 | `ADVERTISE_ADDR`의 포트와 같게 한다 |
 | `MAX_ACTIVE` | 아니오 | 50 | 동시 활성 Pi 프로세스 상한. 정수가 아니면 기동 실패 |
+| `SESSION_RETENTION_DAYS` | 아니오 | 끔 | 정수 1~3650. 마지막 사용(`lastUsedAt`)이 이 일수보다 오래된 세션을 기동 시와 24시간마다 지운다(권장 90). 이 서버가 쓰는 중이거나 다른 서버가 쥔 세션은 건너뛴다. 수동 정리는 세션 탭에서 한다. **켜기 전에 세션 탭에서 대상을 확인한다.** 지운 세션은 되돌릴 수 없다 |
 | `LOCAL_RUN_DIR` | 아니오 | OS 임시 폴더/agent-run | 서버 로컬 디스크. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생긴다. **이 서비스 전용 폴더**여야 하고 절대 경로여야 한다: 기동할 때마다 `.agent-run-dir` 표식이 있는 폴더의 내용만 지우고 권한 700으로 쓴다(없거나 빈 폴더는 첫 기동에 표식을 만든다). 표식 없는 비어 있지 않은 폴더는 지우지 않고 기동을 거부한다 |
 
 컨테이너 설정(`CONTAINER_*`)은 13장.

@@ -507,7 +507,7 @@ PI_CLI=<cli.js> node --test test/contract/container-pi.test.ts
 
 ## 14. 로그 구조화 서비스 (5단계)
 
-구조화 서비스(`src/log-structurer/main.ts`)는 `<LOG_ROOT>/<lot>/`의 로그 파일에서 늘어난 부분만 읽어, lot마다 Pi 에이전트를 띄워 `<NFS>/agent/lots/<lot>/wiki/`의 마크다운 위키를 쌓아 가며 고친다. 에이전트 서버는 위키의 `overview.md`를 lot 세션 메시지에 붙이고(프로파일의 `attachLotSummary`가 켜져 있을 때), 세부 내용은 위키의 다른 페이지를 읽는다. 사람은 관문 API(`GET /v1/lots/<lot>/wiki`)와 웹 화면으로 읽는다. 요청을 받지 않으므로 HTTP 포트를 열지 않는다. 에이전트 서버와의 접점은 NFS의 lot 폴더뿐이다. 설계는 `docs/superpowers/specs/2026-11-19-lot-wiki-design.md`(처음 설계는 `2026-11-17-log-structuring-design.md`)를 본다.
+구조화 서비스(`src/log-structurer/main.ts`)는 `<LOG_ROOT>/<lot>/`의 로그 파일에서 늘어난 부분만 읽어, lot마다 Pi 에이전트를 띄워 `<NFS>/agent/lots/<lot>/wiki/`의 마크다운 위키를 쌓아 가며 고친다. 에이전트 서버는 위키의 `overview.md`를 lot 세션 메시지에 붙이고(프로파일의 `attachLotSummary`가 켜져 있을 때), 세부 내용은 위키의 다른 페이지를 읽는다. 사람은 관문 API(`GET /v1/lots/<lot>/wiki`)로 읽는다(웹 위키 보기 화면과 "현황" 탭의 새 열은 다음 웹 단계에서 붙는다). 요청을 받지 않으므로 HTTP 포트를 열지 않는다. 에이전트 서버와의 접점은 NFS의 lot 폴더뿐이다. 설계는 `docs/superpowers/specs/2026-11-19-lot-wiki-design.md`(처음 설계는 `2026-11-17-log-structuring-design.md`)를 본다.
 
 ### 실행 방식
 
@@ -538,7 +538,7 @@ lot 폴더의 나머지 파일:
 | `lease.json.<n>` | 이 lot을 맡은 서비스의 임대. 번호가 가장 큰 파일이 현재 것이다. 30초 만료, 10초마다 갱신 |
 | `index.jsonl`, `summary.md` | 예전 방식(모델 직접 호출)의 색인과 요약. 더 만들지 않고, 있던 파일은 지우지 않는다 |
 
-차례가 끝나면 서비스가 위키 폴더를 검사한다. `.md`가 아니거나 이름 규칙에 맞지 않는 파일, 64 KB를 넘는 페이지, 200개를 넘는 페이지 수는 `wiki check` 경고 로그만 남기고 지우지 않는다. 관문 API와 웹은 이름 규칙에 맞는 일반 `.md` 파일만 보여 준다.
+차례가 끝나면 서비스가 위키 폴더를 검사한다. `.md`가 아니거나 이름 규칙에 맞지 않는 파일, 64 KB를 넘는 페이지, 200개를 넘는 페이지 수는 `wiki check` 경고 로그만 남기고 지우지 않는다. 관문 API는 이름 규칙에 맞는 일반 `.md` 파일만 보여 준다.
 
 ### 계정과 권한
 
@@ -690,7 +690,8 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs WIKI_PROFILE=lot-wiki npm run start:log-s
 - 7일 동안 변화가 없으면 감시를 멈추고 임대를 놓는다. 그 뒤로는 `IDLE_SCAN_SEC`(기본 1시간)마다 확인한다. 판단 근거가 상태 파일에 있으므로 재시작해도 휴면은 유지된다.
 - 묶음이 실패하면(Pi 시작 실패, 모델 오류, `WIKI_TIMEOUT_SEC` 초과) 처리 위치를 옮기지 않고 그 lot의 차례를 멈춘다. 실패 수를 `state.json`에 세고, 다음 확인 주기에 같은 묶음부터 다시 한다. **같은 묶음이 3번 연속 실패하면** `log.md`에 `미처리`로 남기고(`state.json`의 `unprocessed`가 하나 는다) 다음 묶음으로 넘어간다. 성공하면 실패 수는 지운다. 임대 상실·종료로 끊긴 묶음은 세지 않는다.
 - 모델 서버가 꺼져 있으면 Pi는 연결을 다시 시도하다 시간 제한에 걸린다. 기본값(600초)으로는 묶음 하나를 넘기기까지 약 30분이 걸리고, 장애가 더 길면 묶음이 차례로 미처리로 넘어간다. 모델을 오래 내릴 때는 구조화 서비스를 먼저 멈춘다.
-- 위키 프로파일을 읽을 수 없거나(삭제, 형식 오류, Pi 1.5 미만으로 바뀜) 실행 폴더를 준비하지 못하면 `wiki unavailable`을 남기고 실패로 세지 않은 채 다음 주기에 다시 한다.
+- Pi가 시작하자마자 실패하는 설정 오류(예: 프로파일의 모델 ID가 `models.json`에 없음)는 몇 ms 만에 실패하므로, 확인 주기 3번(기본 약 3분)마다 lot마다 묶음 하나가 미처리로 넘어간다. 위키 프로파일을 고친 뒤에는 로그에 `wiki turn failed`가 없는지 바로 확인한다. 런타임 파일(`cli.js`)이 없거나 읽을 수 없으면 기동 때 거부하고(`WIKI_PROFILE: Pi runtime not readable`), 실행 중이면 세지 않는다(`wiki unavailable`).
+- 위키 프로파일을 읽을 수 없거나(삭제, 형식 오류, Pi 1.5 미만으로 바뀜) 런타임 파일을 읽을 수 없거나 실행 폴더를 준비하지 못하면 `wiki unavailable`을 남기고 실패로 세지 않은 채 다음 주기에 다시 한다.
 - Pi의 마지막 답이 비어 있으면(도구만 쓰고 글을 남기지 않음) 에이전트 서버와 같은 규칙으로 실패(`model returned no answer`)로 본다. 프롬프트는 마지막에 한 줄로 답하라고 시킨다.
 - 묶음마다 토큰·비용을 `usage/`에 한 줄 남긴다(프로파일 `WIKI_PROFILE`, 사용자 `log-structurer`, 세션 `wiki-<lot>`). 관리 화면 사용량 탭에 그대로 보인다.
 

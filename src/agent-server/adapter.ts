@@ -5,6 +5,7 @@ import type { AgentEvent } from "../shared/types.ts";
 export type StartSpec = {
   profile: Profile; cliPath: string; agentDir: string; sessionDir: string; sessionId: string;
   cwd: string; allowedRoots: string[]; guardPath: string;
+  writeRoots?: string[]; // lot wiki runs: write/edit only inside these (AGENT_WRITE_ROOTS); absent: chat sessions, unchanged
   model?: string; // the session's chosen provider/id; absent: profile.model
   log?: (warning: string) => void; // operator-facing warnings of the running process (e.g. usage unavailable)
   container?: { config: ContainerConfig; mounts: Mount[]; log?: (warning: string) => void }; // log: failed runtime calls

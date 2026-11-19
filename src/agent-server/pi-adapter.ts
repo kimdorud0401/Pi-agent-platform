@@ -36,6 +36,7 @@ export function piEnv(spec: StartSpec): Record<string, string> {
   const env: Record<string, string> = {
     PI_CODING_AGENT_DIR: spec.agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
     AGENT_ALLOWED_ROOTS: spec.allowedRoots.join(path.delimiter),
+    ...(spec.writeRoots ? { AGENT_WRITE_ROOTS: spec.writeRoots.join(path.delimiter) } : {}),
   };
   const keys = ["PATH", ...(process.platform === "win32" ? ["SystemRoot", "USERPROFILE", "TEMP", "TMP"] : [])];
   for (const k of keys) if (process.env[k] !== undefined) env[k] = process.env[k]!;

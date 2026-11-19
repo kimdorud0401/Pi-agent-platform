@@ -1,4 +1,4 @@
-// Pi extension: blocks file-tool calls whose paths fall outside AGENT_ALLOWED_ROOTS.
+// Pi extension: blocks file-tool calls whose paths fall outside AGENT_ALLOWED_ROOTS (and, when set, writes outside AGENT_WRITE_ROOTS).
 // Loaded by Pi itself (pi -e <this file>), so it may import only node: built-ins.
 // Known limit: the bash tool cannot be confined by this guard; Task 3's rule covers it.
 import fs from "node:fs";
@@ -45,13 +45,18 @@ const escapesRoot = (glob: string) =>
 
 export default function (pi: any): void {
   pi.on("tool_call", async (event: any, ctx?: any) => {
+    const input = event.input ?? {};
+    // Pi resolves tool paths against ctx.cwd when present.
+    const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
+    // AGENT_WRITE_ROOTS (lot wiki runs): every tool outside the read set must name a path inside a write root; fail closed otherwise.
+    const writeRoots = (process.env.AGENT_WRITE_ROOTS ?? "").split(path.delimiter).filter(Boolean);
+    if (writeRoots.length && !PATH_TOOLS.has(event.toolName)) {
+      if (typeof input.path !== "string" || isReinterpreted(input.path) || !isAllowed(input.path, cwd, writeRoots)) return DENY;
+    }
     // MCP tools: registry servers are remote HTTP, so a path argument is not a local path (E7-4: the guard blocked them all).
     // Hand-written stdio servers in agent/mcp.json are skipped too: they are trusted NFS config and run only when piMcpLocal is on.
     if (typeof event.toolName === "string" && event.toolName.startsWith("mcp__")) return undefined;
     const roots = (process.env.AGENT_ALLOWED_ROOTS ?? "").split(path.delimiter).filter(Boolean);
-    const input = event.input ?? {};
-    // Pi resolves tool paths against ctx.cwd when present.
-    const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
 
     // Tools without a path argument pass through; known file tools default to cwd.
     let target: string | undefined;

@@ -190,6 +190,8 @@ profiles/lot-status/
 - 스킬에 든 스크립트는 셸 도구가 있는 프로파일에서만 실행된다. 업로드 내용의 악성 코드·비밀 값 검사는 하지 않는다(관리자 전용). 실행 중인 세션에는 다음 시작 때 반영된다.
 - API(관리자): `GET /v1/admin/skills`, `GET|PUT|DELETE /v1/admin/skills/<이름>`(PUT 본문 `{files:[{path,content(base64)}]}`, 본문 4MiB 한도), `PUT /v1/admin/profiles/<이름>/skills {skills:[…]}`. 쓰이는 스킬 삭제는 409.
 
+따라 하기용 안내서: 확장 `docs/guide-extensions.md`, MCP `docs/guide-mcp.md`, 스킬 `docs/guide-skills.md`.
+
 `agent/SYSTEM.md`: 시스템 프롬프트(자유 문장). `agent/skills/`: Pi 스킬 폴더(선택). 프로파일 수정은 새로 뜨는 프로세스부터 적용된다.
 
 ## 4. 환경변수와 실행

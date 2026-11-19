@@ -22,7 +22,8 @@ async function head(file: string, size: number, refuseOver?: number): Promise<{ 
   } finally { await fh.close(); }
 }
 
-const titleOf = (text: string, path: string) => /^# +(.+?)\s*$/m.exec(text)?.[1] ?? path.split("/").pop()!.replace(/\.md$/, "");
+// A leading BOM (files saved by Windows editors) must not hide a first-line heading.
+const titleOf = (text: string, path: string) => /^# +(.+?)\s*$/m.exec(text.startsWith("﻿") ? text.slice(1) : text)?.[1] ?? path.split("/").pop()!.replace(/\.md$/, "");
 
 // Wiki pages are written by the lot agent from untrusted logs: names are checked, every segment is lstat'ed (no symlinks), reads are capped.
 // Same scope as lot output for chat sessions: login and the chat permission (the /v1 hook), no per-lot rights.

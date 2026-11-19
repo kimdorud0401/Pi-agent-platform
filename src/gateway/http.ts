@@ -263,6 +263,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
+    v1.post<Params & { Body: { rating: "up" | "down"; comment?: string; question?: string; answer?: string } }>("/sessions/:profile/:id/feedback", { schema: { body: schemas.feedback } }, async (req, reply) => {
+      const r = await ops.feedback(ctxOf(req), { ...req.params, ...req.body });
+      return reply.code(r.status).send(r.body);
+    });
+
     v1.delete<Params>("/sessions/:profile/:id", async (req, reply) => {
       const r = await ops.remove(ctxOf(req), req.params);
       return reply.code(r.status).send(r.body);

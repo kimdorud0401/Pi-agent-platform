@@ -8,6 +8,7 @@ import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, PI15, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import { scanWiki, type WikiPage } from "../shared/wiki.ts";
 import { readAudit } from "./audit.ts";
+import type { FeedbackEntry } from "./ops.ts";
 import { readUsage } from "./usage.ts";
 import { registerPiSettings } from "./pi-settings.ts";
 import { registerPrompts } from "./prompts.ts";
@@ -162,6 +163,13 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   }), async (req) => {
     const { from, to } = dayRange(req.query, 7, 92);
     return readAudit(p.auditDir, { from, to, ...(req.query.subject !== undefined ? { subject: req.query.subject } : {}), limit: req.query.limit ?? 200 });
+  });
+
+  v1.get<{ Querystring: { from?: string; to?: string; rating?: "up" | "down"; limit?: number } }>("/admin/feedback", opts({
+    querystring: { type: "object", additionalProperties: false, properties: { from: { type: "string", pattern: DAY_RE }, to: { type: "string", pattern: DAY_RE }, rating: { enum: ["up", "down"] }, limit: { type: "integer", minimum: 1, maximum: 1000 } } },
+  }), async (req) => {
+    const { rating } = req.query;
+    return readAudit<FeedbackEntry>(p.feedbackDir, { ...dayRange(req.query, 30, 366), limit: req.query.limit ?? 200, ...(rating ? { filter: (e) => e.rating === rating } : {}) });
   });
 
   v1.get<{ Querystring: { from?: string; to?: string; groupBy?: "profile" | "subject" } }>("/admin/usage", opts({

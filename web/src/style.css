@@ -473,3 +473,6 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 .copy-note { font-size: var(--fs-xs); color: var(--text-muted); }
 .msg.assistant:focus-within .copy-btn { opacity: 1; }
 @media (hover: none) { .copy-btn { opacity: 1; } }
+.fb { position: absolute; top: 0; right: 28px; display: flex; gap: 2px; opacity: 0; } .msg.assistant:hover .fb, .fb:focus-within, .fb.sent { opacity: 1; } .fb button[aria-pressed="true"] { color: var(--accent-text); }
+@media (hover: none) { .fb { opacity: 1; } }
+.fb-form { display: flex; gap: 6px; margin-top: 6px; } .fb-form input { flex: 1; }

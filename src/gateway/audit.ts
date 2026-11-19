@@ -12,19 +12,19 @@ const gone = (e: any) => { if (e?.code !== "ENOENT") throw e; }; // another gate
 const FLOODABLE = new Set(["login_failed", "lockout"]);
 
 // Per-instance files: several gateways share NFS and one appended file could interleave lines.
-export function createAudit(dir: string, instance: string, opts: { now?: () => number; log?: (msg: string) => void; maxBytesPerDay?: number } = {}) {
+export function createAudit<E extends object = AuditEntry>(dir: string, instance: string, opts: { now?: () => number; log?: (msg: string) => void; maxBytesPerDay?: number } = {}) {
   const now = opts.now ?? Date.now, log = opts.log ?? (() => {}), max = opts.maxBytesPerDay ?? 64 * 1024 * 1024;
   const inst = instance.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "gw";
   // shortcut: per-process byte counter bounds a login flood; upgrade to a size check if several gateways share a host name.
   const written = new Map<string, number>();
   let chain: Promise<unknown> = Promise.resolve(), made = false, lastWarn = -Infinity;
   return {
-    record(e: Omit<AuditEntry, "at">): void {
+    record(e: Omit<E, "at">): void {
       const t = now(), d = day(t);
       const clean: Record<string, unknown> = { at: new Date(t).toISOString() };
       for (const [k, v] of Object.entries(e)) if (v !== undefined) clean[k] = typeof v === "string" ? cut(v) : v;
       const line = JSON.stringify(clean) + "\n";
-      if (FLOODABLE.has(e.event)) {
+      if (FLOODABLE.has((e as { event?: string }).event ?? "")) {
         const used = written.get(d) ?? 0;
         if (used === -1) return;
         const n = used + Buffer.byteLength(line);
@@ -44,9 +44,9 @@ export function createAudit(dir: string, instance: string, opts: { now?: () => n
 const files = async (dir: string) => (await readdir(dir).catch((e) => { if (e?.code === "ENOENT") return []; throw e; })).flatMap((n) => { const m = NAME.exec(n); return m ? [{ n, date: m[1] }] : []; });
 
 // Newest files first; the result is trimmed to `limit` after every file, so memory is O(limit + one file), not O(all lines).
-export async function readAudit(dir: string, q: { from: string; to: string; subject?: string; limit: number; readCap?: number }): Promise<{ entries: AuditEntry[]; truncated: boolean }> {
+export async function readAudit<E extends { at: string } = AuditEntry>(dir: string, q: { from: string; to: string; subject?: string; limit: number; readCap?: number; filter?: (e: E) => boolean }): Promise<{ entries: E[]; truncated: boolean }> {
   const cap = q.readCap ?? READ_CAP;
-  let out: AuditEntry[] = [];
+  let out: E[] = [];
   let truncated = false;
   const list = (await files(dir)).filter((f) => f.date >= q.from && f.date <= q.to).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.n < b.n ? -1 : 1));
   for (const f of list) {
@@ -66,10 +66,12 @@ export async function readAudit(dir: string, q: { from: string; to: string; subj
     const lines = text.split("\n");
     for (let i = lines.length - 1; i >= 0; i--) { // later line = newer on equal timestamps
       if (!lines[i]) continue;
-      let e: AuditEntry;
+      let e: E;
       try { e = JSON.parse(lines[i]); } catch { continue; }
       if (!e || typeof e.at !== "string") continue;
-      if (q.subject !== undefined && e.subject !== q.subject && e.target !== q.subject) continue;
+      const x = e as { subject?: string; target?: string };
+      if (q.subject !== undefined && x.subject !== q.subject && x.target !== q.subject) continue;
+      if (q.filter && !q.filter(e)) continue;
       out.push(e);
     }
     out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));

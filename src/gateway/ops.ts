@@ -11,6 +11,7 @@ import type { Profile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
 import type { GatewayConfig } from "./http.ts";
 import { createLimiter } from "./limits.ts";
+import { createAudit } from "./audit.ts";
 import { liveServers, pickServer } from "./route.ts";
 
 export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -23,6 +24,10 @@ export const schemas = {
   },
   model: { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 3, maxLength: 264 } } },
   name: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 100 } } },
+  feedback: {
+    type: "object", additionalProperties: false, required: ["rating"],
+    properties: { rating: { enum: ["up", "down"] }, comment: { type: "string", maxLength: 200 }, question: { type: "string", maxLength: 200 }, answer: { type: "string", maxLength: 200 } },
+  },
   listQuery: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str } },
 } as const;
 
@@ -33,7 +38,9 @@ export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string;
 export const AGENT_CALL_HEADER = "x-agent-call";
 export type SessionRef = { profile: string; id: string };
 export type MessageArgs = SessionRef & { message: string; timeoutSec?: number };
+export type FeedbackEntry = { at: string; subject: string; profile: string; id: string; rating: "up" | "down"; comment?: string; question?: string; answer?: string };
 export type Ops = {
+  feedback(ctx: OpCtx, a: SessionRef & { rating: "up" | "down"; comment?: string; question?: string; answer?: string }): Promise<OpResult>;
   listProfiles(ctx: OpCtx): Promise<OpResult>;
   listSessions(ctx: OpCtx, a: { profile: string; lot?: string }): Promise<OpResult>;
   createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string }): Promise<OpResult>;
@@ -175,6 +182,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
     return c;
   }
 
+  const fb = createAudit<FeedbackEntry>(p.feedbackDir, cfg.instance ?? "gw");
   const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec }) => {
     const c = await loadSession(ctx, profile, id, canUse);
     // The one place HTTP, SSE, MCP and the messenger all pass: a JSON answer, so scope reaches every caller through toResult.
@@ -185,6 +193,14 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
   };
 
   return {
+    // Not offered through MCP: it is a person's judgment of an answer.
+    async feedback(ctx, { profile, id, ...rest }) {
+      const c = await loadSession(ctx, profile, id, canUse);
+      fb.record({ subject: c.subject, profile, id, ...rest });
+      await fb.flush();
+      return { status: 204 };
+    },
+
     async listProfiles(ctx) {
       const c = ctx.caller;
       const names = (await listProfiles(p)).filter((n) => c.admin || c.profiles.includes(n));

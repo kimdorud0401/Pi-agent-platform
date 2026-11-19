@@ -60,9 +60,10 @@ if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_D
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
 const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
 await app.listen({ port, host: "0.0.0.0" });
-const prune = () => pruneAudit(paths(env.NFS_ROOT!, env.LOG_ROOT!).auditDir, Date.now()).catch((e) => console.error("audit prune failed:", e));
-void prune();
-setInterval(prune, 24 * 3_600_000).unref();
+const prune = () => { const p = paths(env.NFS_ROOT!, env.LOG_ROOT!); return Promise.all([pruneAudit(p.auditDir, Date.now()), pruneAudit(p.feedbackDir, Date.now(), 400)]); };
+const pruneAll = () => prune().catch((e) => console.error("audit prune failed:", e));
+void pruneAll();
+setInterval(pruneAll, 24 * 3_600_000).unref();
 let closing = false;
 const shutdown = async () => {
   if (closing) process.exit(1); // second signal: stop waiting

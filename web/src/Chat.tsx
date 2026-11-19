@@ -24,7 +24,7 @@ const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)":
 type Seen = { users: number; last: string | undefined };
 type Sent = Seen & { message: string; files: string[]; text: string };
 const userStats = (l: Line[]): Seen => { const u = l.filter((x) => x.role === "user"); return { users: u.length, last: u[u.length - 1]?.text }; };
-const toolState =(t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
+const toolState = (t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
 
 export function Chat({ session, models, onMeta }: { session: SessionMeta; models: string[]; onMeta: (m: SessionMeta) => void }) {
   const base = `/v1/sessions/${session.profile}/${session.id}`;
@@ -204,7 +204,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         <AttachChips files={files} setFiles={setFiles} uploading={uploading} />
         <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
           {sm.length > 0 && <SlashMenu matches={sm} active={act} onPick={pick} />}
-          <AttachButton base={base} files={files} setFiles={setFiles} setUploading={setUploading} disabled={locked}onError={(m) => { setErr(m); setFix(null); }} />
+          <AttachButton base={base} files={files} setFiles={setFiles} setUploading={setUploading} disabled={locked} onError={(m) => { setErr(m); setFix(null); }} />
           <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => { setInput(e.target.value); setAct(0); }} placeholder="메시지 입력…" disabled={locked}
             role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls={SLASH_ID} aria-expanded={sm.length > 0} aria-activedescendant={sm.length ? `${SLASH_ID}-${act}` : undefined}
             onKeyDown={(e) => { if (sm.length && !e.nativeEvent.isComposing && e.keyCode !== 229) {

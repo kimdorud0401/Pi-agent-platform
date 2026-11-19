@@ -11,7 +11,7 @@ const dist = process.env.WEB_DIST_DIR ?? path.join(path.dirname(fileURLToPath(im
 // Mermaid (lazy chunks) adds error-help links of its parsers and ELK's EMF namespace names; CSP connect-src 'self' backs this up.
 const ALLOWED = new RegExp([
   String.raw`^https?:\/\/(?:(?:www\.w3\.org|reactjs\.org|react\.dev)(?:\/|$)|github\.com\/syntax-tree\/hast-util-to-jsx-runtime$)`,
-  String.raw`^https:\/\/(?:chevrotain\.io\/docs\/|langium\.org\/docs\/|rolldown\.rs\/in-depth\/|en\.wikipedia\.org\/wiki\/LL_parser|github\.com\/(?:mermaid-js\/mermaid\/(?:issues|releases\/tag\/)|chevrotain\/chevrotain\/issues|markedjs\/marked\.?$))`,
+  String.raw`^https:\/\/(?:chevrotain\.io\/docs\/|langium\.org\/docs\/|rolldown\.rs\/in-depth\/|en\.wikipedia\.org\/wiki\/LL_parser|github\.com\/(?:mermaid-js\/mermaid\/(?:issues|releases\/tag\/)|chevrotain\/chevrotain\/issues|markedjs\/marked\.?$|highlightjs\/highlight\.js\/(?:issues\/2277|wiki\/security)$))`,
   String.raw`^http:\/\/(?:www\.eclipse\.org\/(?:emf|elk)\/|\/org\/eclipse\/emf\/)`,
 ].join("|"));
 const EXT = String.raw`(?:(?:https?|wss?):)?\/\/`;

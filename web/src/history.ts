@@ -1,4 +1,4 @@
-export type Line = { role: "user" | "assistant" | "tool"; text: string };
+export type Line = { role: "user" | "assistant" | "tool"; text: string; at?: number; usage?: { input: number; output: number } };
 
 // Strings must match src/agent-server/session-runner.ts (the lot summary prepended to each prompt).
 const SUMMARY_HEAD = "[lot 현황 요약]\n", REQUEST_MARK = "\n\n[요청]\n";
@@ -18,12 +18,32 @@ export function showAttach(t: string): string {
   return t.slice(0, i) + attachNote(paths.map((p) => p.slice(Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1)));
 }
 
+// Inverse of attachNote: the text a user typed and the file names it listed. Text without our note comes back whole.
+export function splitAttach(t: string): { message: string; files: string[] } {
+  const m = /\n\n첨부: ([^\n]*)$/.exec(t);
+  return m ? { message: t.slice(0, m.index), files: m[1]!.split(", ") } : { message: t, files: [] };
+}
+
+const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+// Pi message fields read defensively (unconfirmed against real Pi): timestamp in ms, assistant usage { input, output, cacheRead, cacheWrite }.
+const stampOf = (r: { timestamp?: unknown }) => (num(r.timestamp) ? { at: r.timestamp } : {});
+const tokensOf = (u: unknown): { input: number; output: number } | undefined => {
+  const x = u as { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown } | null;
+  if (!x || !num(x.input) || !num(x.output)) return undefined;
+  return { input: x.input + (num(x.cacheRead) ? x.cacheRead : 0) + (num(x.cacheWrite) ? x.cacheWrite : 0), output: x.output };
+};
+
 // Pi history items: content is a string (fake Pi) or parts [{type:"text"|"thinking"|"toolCall"...}] (real Pi). Unknown items are skipped.
 export function toChat(history: unknown[]): Line[] {
   const out: Line[] = [];
+  let sum: { input: number; output: number } | undefined, answer = -1; // this turn's tokens, and its last answer line (where they are shown)
+  const flush = () => { if (sum && answer >= 0) out[answer] = { ...out[answer]!, usage: sum }; sum = undefined; answer = -1; };
   for (const m of history) {
-    const r = m as { role?: unknown; content?: unknown; stopReason?: unknown; isError?: unknown; toolName?: unknown } | null;
+    const r = m as { role?: unknown; content?: unknown; stopReason?: unknown; isError?: unknown; toolName?: unknown; timestamp?: unknown; usage?: unknown } | null;
     if (!r) continue;
+    if (r.role === "user") flush();
+    const u = r.role === "assistant" ? tokensOf(r.usage) : undefined;
+    if (u) sum = { input: (sum?.input ?? 0) + u.input, output: (sum?.output ?? 0) + u.output };
     if (r.role === "compactionSummary") { out.push({ role: "assistant", text: "(이전 대화 요약됨)" }); continue; }
     if (r.role === "toolResult") {
       if (r.isError === true) out.push({ role: "tool", text: `${typeof r.toolName === "string" ? r.toolName : "도구"} 실패` });
@@ -31,7 +51,11 @@ export function toChat(history: unknown[]): Line[] {
     }
     if (r.role !== "user" && r.role !== "assistant") continue;
     const role = r.role;
-    const add = (text: string) => { if (text) out.push({ role, text: role === "user" ? showAttach(stripSummary(text)) : text }); };
+    const add = (text: string) => {
+      if (!text) return;
+      if (role === "assistant") answer = out.length;
+      out.push({ role, text: role === "user" ? showAttach(stripSummary(text)) : text, ...stampOf(r) });
+    };
     if (typeof r.content === "string") add(r.content);
     else if (Array.isArray(r.content)) {
       let text = "";
@@ -47,5 +71,6 @@ export function toChat(history: unknown[]): Line[] {
     if (role === "assistant" && (r.stopReason === "error" || r.stopReason === "aborted"))
       out.push({ role: "assistant", text: r.stopReason === "error" ? "(응답 실패)" : "(중단됨)" });
   }
+  flush();
   return out;
 }

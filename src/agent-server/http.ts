@@ -134,7 +134,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
           ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), ...(req.query.noWait === "1" ? { noWait: true } : {}), subject, // The adapter's own done/error only open the stream (prompt reached the agent); the one terminal event is written below.
           onEvent: (e: AgentEvent) => (e.type === "done" || e.type === "error" ? begin() : emit(e)),
         });
-        emit({ type: "done", text: r.text, ...(r.structured !== undefined ? { structured: r.structured } : {}), ...(r.usage ? { contextPct: r.usage.contextPct } : {}) });
+        emit({ type: "done", text: r.text, ...(r.structured !== undefined ? { structured: r.structured } : {}), ...(r.usage ? { contextPct: r.usage.contextPct, usage: { input: r.usage.inputTokens, output: r.usage.outputTokens } } : {}) });
       } catch (err: any) {
         if (!started) throw err; // nothing sent yet: a normal JSON error
         const { status, body } = bodyOf(err);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { showAttach, toChat } from "../../web/src/history.ts";
+import { attachNote, showAttach, splitAttach, toChat } from "../../web/src/history.ts";
 import { ATTACH_MARK } from "../../src/shared/names.ts";
 
 test("첨부 블록은 경로 없이 '첨부: 이름'으로, lot 요약을 걷어낸 뒤에도", () => {
@@ -50,5 +50,28 @@ test("failed/aborted turns, failed tool results and compaction leave markers", (
     { role: "assistant", text: "part" }, { role: "assistant", text: "(중단됨)" },
     { role: "tool", text: "grep 실패" },
     { role: "assistant", text: "(이전 대화 요약됨)" },
+  ]);
+});
+
+test("splitAttach는 attachNote의 반대: 왕복, 첨부 없는 글은 그대로", () => {
+  for (const [m, f] of [["읽어 줘", ["a.log"]], ["여러 줄\n\n글", ["a.log", "로그_1.txt"]]] as const) assert.deepEqual(splitAttach(m + attachNote([...f])), { message: m, files: [...f] });
+  for (const t of ["그냥 글", "첨부: 가운데\n있음 끝"]) assert.deepEqual(splitAttach(t), { message: t, files: [] });
+});
+
+test("toChat: timestamp와 usage는 숫자일 때만 읽고, 턴 합계는 마지막 답 줄에(캐시 포함)", () => {
+  const u = (input: number, output: number, cacheRead = 0, cacheWrite = 0) => ({ input, output, cacheRead, cacheWrite });
+  const out = toChat([
+    { role: "user", content: "q1", timestamp: 1000 },
+    { role: "assistant", content: [{ type: "toolCall", name: "t" }], usage: u(10, 1, 5, 2) },
+    { role: "assistant", content: "a1", timestamp: 2000, usage: u(20, 4) },
+    { role: "user", content: "q2", timestamp: "x" },
+    { role: "assistant", content: "a2", usage: { input: "9", output: 1 } },
+  ]);
+  assert.deepEqual(out, [
+    { role: "user", text: "q1", at: 1000 },
+    { role: "tool", text: "t" },
+    { role: "assistant", text: "a1", at: 2000, usage: { input: 37, output: 5 } },
+    { role: "user", text: "q2" },
+    { role: "assistant", text: "a2" },
   ]);
 });

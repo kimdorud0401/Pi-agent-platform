@@ -498,3 +498,6 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 /* A3 scroll button, B5 drop highlight */
 .chat-foot .to-bottom { position: absolute; top: -2.5rem; right: var(--s-5); max-width: none; margin: 0; box-shadow: 0 1px 4px rgb(0 0 0 / .25); }
 .chat.dropping { outline: 2px dashed var(--accent); outline-offset: -6px; }
+/* B2/B3: message time and tokens, edit and regenerate buttons */
+.msg .meta { display: block; margin-top: var(--s-1, 4px); font-size: var(--fs-xs); color: var(--text-subtle); }
+.msg .msg-act { margin-top: var(--s-2); margin-right: var(--s-2); }

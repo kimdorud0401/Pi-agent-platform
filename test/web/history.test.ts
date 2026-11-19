@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { toChat } from "../../web/src/history.ts";
+import { showAttach, toChat } from "../../web/src/history.ts";
+import { ATTACH_MARK } from "../../src/shared/names.ts";
+
+test("첨부 블록은 경로 없이 '첨부: 이름'으로, lot 요약을 걷어낸 뒤에도", () => {
+  const msg = `읽어 줘${ATTACH_MARK}/nfs/agent/sessions/p/s1/uploads/a.log\nD:\\nfs\\agent\\sessions\\p\\s1\\uploads\\로그_1.txt`;
+  assert.equal(showAttach(msg), "읽어 줘\n\n첨부: a.log, 로그_1.txt");
+  assert.deepEqual(toChat([{ role: "user", content: [{ type: "text", text: `[lot 현황 요약]\nS\n\n[요청]\n${msg}` }] }]), [{ role: "user", text: "읽어 줘\n\n첨부: a.log, 로그_1.txt" }]);
+  for (const t of ["그냥 글", `질문${ATTACH_MARK}경로 아님`, `질문${ATTACH_MARK}/a/b\n그리고 더`]) assert.equal(showAttach(t), t);
+});
 
 test("fake-pi form: string content", () => {
   assert.deepEqual(toChat([{ role: "user", content: "hi" }, { role: "assistant", content: "echo: hi" }]),

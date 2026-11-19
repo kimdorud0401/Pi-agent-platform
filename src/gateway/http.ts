@@ -268,15 +268,21 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
+    v1.post<Params & { Body: { name: string; content: string } }>("/sessions/:profile/:id/files", { schema: { body: schemas.upload }, bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
+      req.auditEvent = "upload";
+      const r = await ops.upload(ctxOf(req), { ...req.params, ...req.body });
+      return reply.code(r.status).send(r.body);
+    });
+
     v1.delete<Params>("/sessions/:profile/:id", async (req, reply) => {
       const r = await ops.remove(ctxOf(req), req.params);
       return reply.code(r.status).send(r.body);
     });
 
-    v1.post<Params & { Body: { message: string; stream?: boolean; timeoutSec?: number } }>(
+    v1.post<Params & { Body: { message: string; stream?: boolean; timeoutSec?: number; files?: string[] } }>(
       "/sessions/:profile/:id/messages", { schema: { body: schemas.message } }, async (req, reply) => {
-        const { message, stream, timeoutSec } = req.body;
-        const args = { ...req.params, message, ...(timeoutSec ? { timeoutSec } : {}) };
+        const { message, stream, timeoutSec, files } = req.body;
+        const args = { ...req.params, message, ...(timeoutSec ? { timeoutSec } : {}), ...(files?.length ? { files } : {}) };
         if (!stream) {
           const r = await ops.sendMessage(ctxOf(req), args);
           return reply.code(r.status).send(r.body);

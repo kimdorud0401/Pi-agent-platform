@@ -15,3 +15,17 @@ export function assertName(kind: string, value: string): void {
 const SUBJECT_RE = /^[^\x00-\x1f\x7f]{1,128}$/; // no control characters
 // "__proto__" cannot be stored as an own key of a plain object.
 export const validSubject = (s: string) => SUBJECT_RE.test(s) && s !== "__proto__";
+
+// Windows device names (also with an extension): never valid as a file name on an SMB/NTFS share.
+export const DEVICE_RE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+// Separates a message from the attached files' absolute paths; web/src/history.ts and the auto name cut at it.
+export const ATTACH_MARK = "\n\n[첨부 파일]\n";
+// A user-given file name as one safe path segment. Idempotent: the gateway re-runs it on names the agent server returned.
+export function uploadName(raw: string): string {
+  let s = raw.normalize("NFC").replace(/[^\p{L}\p{N}._-]/gu, "_");
+  if (DEVICE_RE.test(s)) s = `_${s}`;
+  const chars = Array.from(s.replace(/^\./, "_")).slice(0, 100);
+  while (Buffer.byteLength(chars.join("")) > 255) chars.pop(); // Linux limits a name to 255 bytes (100 Hangul are 300)
+  s = chars.join("").replace(/\.+$/, ""); // Windows drops trailing dots
+  return s || "file";
+}

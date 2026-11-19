@@ -4,7 +4,8 @@ import { api, errText, sendStream, unauthorized } from "./api.ts";
 import { sendsOnKey, slashMatches } from "./composer.ts";
 import type { Cmd } from "./composer.ts";
 import { SlashMenu, SLASH_ID } from "./SlashMenu.tsx";
-import { toChat } from "./history.ts";
+import { attachNote, toChat } from "./history.ts";
+import { AttachButton, AttachChips } from "./Attach.tsx";
 import type { Line } from "./history.ts";
 import { Icon } from "./icons.tsx";
 import { chatErr } from "./chat-error.ts";
@@ -44,7 +45,8 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const pick = (c: Cmd) => { setInput(`/${c.name} `); setAct(0); box.current?.focus(); };
   const [err, setErr] = useState("");
   const [fix, setFix] = useState<ChatErr["action"]>(null);
-  const lastMsg = useRef("");
+  const [files, setFiles] = useState<string[]>([]), [uploading, setUploading] = useState(0); // uploaded names for the next message
+  const lastMsg = useRef({ message: "", files: [] as string[] });
   const fail = (e: { status?: number; message?: string }) => { const c = chatErr(e); setErr(c.text); setFix(c.action); };
   const [gen, setGen] = useState(0); // bump to reload the history
   const bottom = useRef<HTMLDivElement>(null);
@@ -80,13 +82,14 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     }
     else if (e.type === "error") { if (e.status === 401) unauthorized(); fail(e); };
   };
-  const send = async (again?: string) => {
-    const message = again ?? input.trim();
-    if (!message || busy || switching) return;
-    lastMsg.current = message;
+  const send = async (again?: { message: string; files: string[] }) => {
+    const message = again?.message ?? input.trim(), att = again?.files ?? files;
+    if (!message || busy || switching || uploading) return;
+    lastMsg.current = { message, files: att };
     setErr(""); setFix(null); setBusy(true);
-    if (again === undefined) { setInput(""); setLines((l) => [...l, { role: "user", text: message }]); } // a retry keeps the user line already shown
-    try { await sendStream(`${base}/messages`, { message }, onEvent); }
+    // a retry keeps the user line already shown; the line matches what history.ts shows after a reload
+    if (again === undefined) { setInput(""); setFiles([]); setLines((l) => [...l, { role: "user", text: message + (att.length ? attachNote(att) : "") }]); }
+    try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}) }, onEvent); }
     catch (e) { fail(e as Error); }
     setBusy(false);
     // The server names an unnamed session after its first message: fetch it so the list and header show it.
@@ -141,8 +144,10 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       </div>
       <div className="chat-foot">
         {err && <p role="alert" className="alert">{err}{fix && <button type="button" className="sm" disabled={busy} onClick={() => (fix === "retry" ? void send(lastMsg.current) : setGen((n) => n + 1))}>{fix === "retry" ? "다시 시도" : "대화 다시 불러오기"}</button>}</p>}
+        <AttachChips files={files} setFiles={setFiles} uploading={uploading} />
         <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
           {sm.length > 0 && <SlashMenu matches={sm} active={act} onPick={pick} />}
+          <AttachButton base={base} files={files} setFiles={setFiles} setUploading={setUploading} disabled={busy} onError={(m) => { setErr(m); setFix(null); }} />
           <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => { setInput(e.target.value); setAct(0); }} placeholder="메시지 입력…" disabled={busy}
             role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls={SLASH_ID} aria-expanded={sm.length > 0} aria-activedescendant={sm.length ? `${SLASH_ID}-${act}` : undefined}
             onKeyDown={(e) => { if (sm.length && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -153,7 +158,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
             } if (sendsOnKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); void send(); } }} />
           {busy
             ? <button type="button" className="danger icon" title="중단" aria-label="중단" onClick={abort}><Icon name="stop" /></button>
-            : <button type="submit" className="primary icon" title="전송" aria-label="전송" disabled={!input.trim() || switching}><Icon name="send" /></button>}
+            : <button type="submit" className="primary icon" title="전송" aria-label="전송" disabled={!input.trim() || switching || uploading > 0}><Icon name="send" /></button>}
         </form>
         <p className="hint">Enter 전송 · Shift+Enter 줄바꿈</p>
       </div>

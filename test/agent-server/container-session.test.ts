@@ -138,6 +138,8 @@ test("모든 세션은 모든 lot의 산출물과 원본 로그를 읽기 전용
   const roots2 = specs.at(-1)!.allowedRoots;
   assert.ok(roots.every((r) => roots2.includes(r)) && roots2.includes(p.lotOut("L2")));
   assert.ok(!roots2.includes(p.lotLogs("L2")));
+  // write/edit: only the session's own folder, never the lot folder (the wiki builder is its only writer)
+  for (const s of specs) assert.deepEqual(s.fileWriteRoots, [s.container ? s.sessionDir : p.sessionDir(s.profile.name, s.sessionId)], s.sessionId);
 });
 
 test("없는 lots/ 와 LOG_ROOT는 마운트하지 않음", async () => {

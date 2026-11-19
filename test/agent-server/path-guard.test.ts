@@ -289,6 +289,31 @@ test("AGENT_WRITE_ROOTS: write/edit는 쓰기 폴더 안만, 읽기 도구는 �
   }
 });
 
+test("AGENT_FILE_WRITE_ROOTS: 채팅 세션의 write/edit는 자기 세션 폴더만, lot 폴더는 읽기만", async () => {
+  const { root } = makeFixture();
+  const lot = path.join(root, "lot"), sess = path.join(root, "sess");
+  fs.mkdirSync(lot);
+  fs.mkdirSync(sess);
+  fs.writeFileSync(path.join(lot, "a.md"), "x");
+  process.env.AGENT_FILE_WRITE_ROOTS = sess;
+  try {
+    await withEnv([lot, sess].join(path.delimiter), async () => {
+      const h = loadHandler();
+      const c = { cwd: lot };
+      const w = await h({ toolName: "write", input: { path: "a.md", content: "x" } }, c);
+      assert.equal(w?.block, true); // lot 폴더(작업 폴더)에 쓰기
+      assert.match(w.reason, new RegExp(sess.replace(/[\\.]/g, "\\$&"))); // 쓸 곳을 알려 줌
+      assert.equal((await h({ toolName: "edit", input: { path: path.join(lot, "a.md") } }, c))?.block, true);
+      assert.equal(await h({ toolName: "write", input: { path: path.join(sess, "out.txt") } }, c), undefined); // 아무 파일이나
+      assert.equal(await h({ toolName: "read", input: { path: "a.md" } }, c), undefined);
+      assert.equal(await h({ toolName: "bash", input: { command: "echo" } }, c), undefined); // 경로 없는 도구는 그대로
+      assert.equal(await h({ toolName: "mcp__docs__write", input: { path: "a.md" } }, c), undefined);
+    });
+  } finally {
+    delete process.env.AGENT_FILE_WRITE_ROOTS;
+  }
+});
+
 test("AGENT_WRITE_ROOTS가 없으면 지금과 같음", async () => {
   const { root } = makeFixture();
   assert.equal(process.env.AGENT_WRITE_ROOTS, undefined);

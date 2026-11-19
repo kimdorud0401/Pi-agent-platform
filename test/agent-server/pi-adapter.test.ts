@@ -90,6 +90,8 @@ test("piEnv는 서버 환경변수를 물려주지 않음", () => {
   assert.deepEqual(Object.keys(env).filter((k) => !allowed.has(k)), []);
   assert.equal(piEnv({ ...spec, writeRoots: ["/w1", "/w2"] }).AGENT_WRITE_ROOTS, ["/w1", "/w2"].join(path.delimiter));
   assert.equal(piEnv({ ...spec, writeRoots: [] }).AGENT_WRITE_ROOTS, path.delimiter); // 빈 목록도 넘긴다(가드가 모두 거부)
+  assert.equal(piEnv({ ...spec, fileWriteRoots: ["/s"] }).AGENT_FILE_WRITE_ROOTS, "/s");
+  assert.equal(piEnv(spec).AGENT_FILE_WRITE_ROOTS, undefined);
 });
 
 test("send는 글 조각을 흘리고 최종 답을 돌려줌", async () => {

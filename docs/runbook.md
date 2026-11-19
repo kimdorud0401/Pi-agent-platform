@@ -181,6 +181,7 @@ profiles/lot-status/
 **프롬프트 템플릿 (`agent/prompts/<이름>.md`, Pi 1.5 이상)**: 채팅에서 `/이름 인자`로 부른다. 인자 문법(`$1`, `${1:-x}`, `$@`)은 Pi 것이라 그대로 저장한다. 실제 Pi 1.5.2 확인: RPC `prompt`로 `/hi Bob`을 보내면 `disposition: "started"`로 평범한 턴이 시작되고 모델은 "Say hi to Bob."을 받는다(`--no-extensions`일 때도 동작). 없는 `/nope`는 글자 그대로 모델에 간다.
 - PUT 본문에 `"create": true`를 보내면 같은 이름이 이미 있을 때 409(새 템플릿 화면이 쓴다. 덮어쓰기는 `create` 없이). 이름 `^[a-z0-9][a-z0-9-]{0,63}$`, Pi 명령 이름(`/model`, `/new` 등)과 `skill`·`mcp`는 400. 내용 1~100,000바이트, 프로파일당 100개(101번째 409). `prompts` 폴더나 파일이 심볼릭 링크면 422.
 - API(쓰기는 관리자·Pi 1.5 이상): `GET /v1/admin/profiles/<이름>/prompts`(`[{name,description,bytes}]`, description은 머리말 `description` 또는 첫 줄), `GET|PUT|DELETE …/prompts/<템플릿>`(PUT 본문 `{"content"}`). 감사 로그의 대상은 프로파일 이름, `id`가 템플릿 이름.
+- 채팅 `/` 자동완성용: `GET /v1/profiles/<이름>/commands`(관리자 또는 그 프로파일 권한자, `[{name,description,kind:"prompt"|"skill"}]`, 스킬은 `skill:<이름>`, Pi 1.5 미만은 `[]`). 파일만 읽어서 확장·패키지가 등록한 명령은 나오지 않는다.
 
 **스킬 보관함 (`<NFS>/agent/skill-library/<이름>/`, Pi 1.5 이상)**: 관리자가 웹 "스킬" 탭에서 폴더를 올리면(`SKILL.md` + 보조 파일) 보관함에 저장되고, 프로파일 화면의 "스킬"에서 골라 `agent/skills/<이름>/`으로 **복사**한다(보관함 스킬을 다시 올리면 쓰는 프로파일의 사본도 다시 복사). 손으로 둔 `agent/skills/` 폴더는 그대로 두며 "프로파일 전용"으로 보인다. 같은 이름의 손으로 둔 폴더가 있으면 409.
 - 업로드 한도: 파일 50개, 합계 2MiB, 한 파일 1MiB, 경로 6단계 이하·`A-Za-z0-9._-`, 대소문자만 다른 중복 불가, 루트에 `SKILL.md` 하나. `SKILL.md` 머리말은 한 줄 `name`(폴더 이름과 같아야 함, 소문자·숫자·하이픈 64자 이하)과 `description`(1024자 이하). `.`로 시작하는 보관함 폴더는 작업용이라 목록에 나오지 않는다.

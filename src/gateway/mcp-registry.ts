@@ -47,8 +47,10 @@ export function computeMcpTools(selected: { name: string; exposure: string }[], 
   return [...out].sort();
 }
 
+// Every managed entry marks its calls as an agent's (ops.ts AGENT_CALL_HEADER): a gateway of this system then refuses instead of queueing
+// a message to a busy session, which is what a self or circular call would deadlock on. Other MCP servers ignore the header.
 const entryOf = (s: McpServer) => ({
-  url: s.url, ...(s.token ? { headers: { [s.tokenHeader]: s.token } } : {}), ...(s.description ? { description: s.description } : {}), exposure: s.exposure,
+  url: s.url, headers: { "X-Agent-Call": "1", ...(s.token ? { [s.tokenHeader]: s.token } : {}) }, ...(s.description ? { description: s.description } : {}), exposure: s.exposure,
   ...(s.hiddenTools?.length ? { toolExposure: Object.fromEntries(s.hiddenTools.map((t) => [t, "hidden"])) } : {}), ...(s.timeoutSec ? { timeout: s.timeoutSec } : {}),
 });
 

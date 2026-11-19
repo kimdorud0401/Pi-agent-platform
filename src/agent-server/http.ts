@@ -18,7 +18,7 @@ const modelBody = { type: "object", additionalProperties: false, required: ["mod
 const nameBody = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 100 } } } as const;
 const messageBody = {
   type: "object", additionalProperties: false, required: ["message"],
-  properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
+  properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 }, noWait: { type: "boolean" } },
 } as const;
 
 // Errors without a numeric 4xx/5xx statusCode are unknown: 500 and the message stays inside.
@@ -71,9 +71,9 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     return manager.create({ ...(({ kind: _kind, ...b }) => b)(req.body as { id?: string; kind?: string; lot?: string; name?: string }), profile: req.params.profile, owner });
   });
   app.get<{ Params: P }>("/internal/sessions/:profile/:id", async (req) => { names(req.params); return manager.get(req.params.profile, req.params.id); });
-  app.get<{ Params: P }>("/internal/sessions/:profile/:id/messages", async (req) => {
+  app.get<{ Params: P; Querystring: { noWait?: string } }>("/internal/sessions/:profile/:id/messages", async (req) => {
     names(req.params);
-    return { messages: await manager.history(req.params.profile, req.params.id) };
+    return { messages: await manager.history(req.params.profile, req.params.id, req.query.noWait === "1") };
   });
   app.post<{ Params: P }>("/internal/sessions/:profile/:id/abort", async (req, reply) => {
     names(req.params);
@@ -94,7 +94,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     return reply.code(204).send();
   });
 
-  app.post<{ Params: P; Body: { message: string; timeoutSec?: number } }>(
+  app.post<{ Params: P; Body: { message: string; timeoutSec?: number; noWait?: boolean } }>(
     "/internal/sessions/:profile/:id/messages", { schema: { body: messageBody } }, async (req, reply: FastifyReply) => {
       names(req.params);
       const subject = req.headers["x-caller-subject"] === undefined ? "-" : caller(req.headers); // optional here: only the usage line needs it
@@ -114,7 +114,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
       const ping = setInterval(() => { begin(); if (!closed) raw.write(": ping\n\n"); }, opts.pingMs ?? 15_000);
       try {
         const r = await manager.send(req.params.profile, req.params.id, req.body.message, {
-          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), subject, // The adapter's own done/error only open the stream (prompt reached the agent); the one terminal event is written below.
+          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), ...(req.body.noWait ? { noWait: true } : {}), subject, // The adapter's own done/error only open the stream (prompt reached the agent); the one terminal event is written below.
           onEvent: (e: AgentEvent) => (e.type === "done" || e.type === "error" ? begin() : emit(e)),
         });
         emit({ type: "done", text: r.text, ...(r.structured !== undefined ? { structured: r.structured } : {}), ...(r.usage ? { contextPct: r.usage.contextPct } : {}) });

@@ -104,6 +104,19 @@ test("동시에 보낸 세 요청이 순서대로 하나씩 처리됨", async ()
   await runner.stop();
 });
 
+test("noWait: 일이 있는 세션은 줄을 서지 않고 바로 409, 쉬는 세션은 그대로 처리", async () => {
+  const { agent, runner } = setup();
+  agent.script = async (m) => { await sleep(30); return "re:" + m; };
+  const first = runner.send("a");
+  await assert.rejects(runner.send("b", { noWait: true }), (e: any) => e.statusCode === 409 && /session is busy/.test(e.message));
+  await assert.rejects(runner.history(true), (e: any) => e.statusCode === 409);
+  assert.equal((await first).text, "re:a");
+  assert.equal((await runner.send("c", { noWait: true })).text, "re:c");
+  assert.deepEqual(await runner.history(true), [{ role: "user" }]);
+  assert.deepEqual(agent.messages, ["a", "c"]);
+  await runner.stop();
+});
+
 test("쉬면 프로세스를 내리고 onIdle 호출", async () => {
   const { agent, runner, calls } = setup({ idleTimeoutSec: 0.05 });
   await runner.send("hi");

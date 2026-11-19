@@ -27,7 +27,9 @@ export const schemas = {
 
 export type Up = { status: number; type: string; body: AsyncIterable<Buffer | string> };
 export type OpResult = { status: number; body?: unknown };
-export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string }) => void };
+// agentCall: the request carries AGENT_CALL_HEADER (a Pi session calling through MCP); its messages and history reads never queue.
+export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string }) => void; agentCall?: boolean };
+export const AGENT_CALL_HEADER = "x-agent-call";
 export type SessionRef = { profile: string; id: string };
 export type MessageArgs = SessionRef & { message: string; timeoutSec?: number };
 export type Ops = {
@@ -172,7 +174,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
 
   const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec }) => {
     const c = await loadSession(ctx, profile, id, canUse);
-    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) });
+    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}), ...(ctx.agentCall ? { noWait: true } : {}) });
   };
 
   return {
@@ -202,7 +204,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
 
     async history(ctx, { profile, id }) {
       const c = await loadSession(ctx, profile, id, canUse);
-      return toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, "/messages")));
+      return toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages")));
     },
 
     async abort(ctx, { profile, id }) {

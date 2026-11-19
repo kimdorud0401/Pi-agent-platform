@@ -10,7 +10,7 @@ import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
 import { registerWiki } from "./wiki.ts";
 import type { KeyStore } from "./keys.ts";
-import { createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
+import { AGENT_CALL_HEADER, createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
 import type { OpCtx } from "./ops.ts";
 import { COOKIE_NAME, readCookie, signSession, verifySession } from "./session-cookie.ts";
 import type { UserPatch, UserStore } from "./users.ts";
@@ -214,7 +214,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       req.caller = caller;
     });
 
-    const ctxOf = (req: FastifyRequest): OpCtx => ({ caller: req.caller!, audit: (a) => { req.audit = a; } });
+    const ctxOf = (req: FastifyRequest): OpCtx => ({ caller: req.caller!, audit: (a) => { req.audit = a; }, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined });
 
     v1.get("/profiles", async (req, reply) => {
       const r = await ops.listProfiles(ctxOf(req));

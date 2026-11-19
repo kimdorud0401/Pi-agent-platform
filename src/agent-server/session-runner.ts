@@ -5,7 +5,8 @@ import type { AgentAdapter, AgentHandle, StartSpec, TurnUsage } from "./adapter.
 import type { AgentEvent } from "../shared/types.ts";
 
 // subject: who sent the turn (usage lines); onUsage: the turn's usage, also for turns that failed after the model answered.
-export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; subject?: string; onUsage?: (u: TurnUsage) => void };
+// noWait: an agent's call (another Pi through MCP); it is refused instead of queued while the session has work, see busy().
+export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean };
 export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; stopReason?: string }; // stopReason: lot wiki only, never sent to chat clients
 
 export class TimeoutError extends Error {
@@ -25,6 +26,10 @@ export class ResponseFormatError extends Error {
     this.raw = raw;
   }
 }
+// The running turn may be the very one waiting on this call (a session calling itself, or A -> B -> A): queueing would deadlock
+// until the caller's MCP timeout and then run the message as a turn nobody reads.
+const busy = () => Object.assign(new Error("session is busy with another turn; an agent call does not wait (a session calling itself or back along its own chain). Try again later or use another session"), { statusCode: 409 });
+
 // The lot overview is written by the wiki agent with no hard limit; only its head rides along with every message.
 export const SUMMARY_MAX_BYTES = 16 * 1024;
 async function readHead(file: string, max: number): Promise<string> {
@@ -97,10 +102,12 @@ export class SessionRunner {
   }
 
   send(message: string, opts: SendOptions = {}): Promise<SendResult> {
+    if (opts.noWait && this.pending > 0) return Promise.reject(busy());
     return this.enqueue(() => this.execute(message, opts));
   }
 
-  history(): Promise<unknown[]> {
+  history(noWait = false): Promise<unknown[]> {
+    if (noWait && this.pending > 0) return Promise.reject(busy());
     return this.enqueue(async () => (await this.ensure()).history());
   }
 

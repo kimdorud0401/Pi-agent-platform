@@ -455,8 +455,8 @@ export class SessionManager {
     });
   }
 
-  history(profile: string, id: string): Promise<unknown[]> {
-    return this.use(profile, id, true, (h) => this.runnerOf(h).history());
+  history(profile: string, id: string, noWait = false): Promise<unknown[]> {
+    return this.use(profile, id, true, (h) => this.runnerOf(h).history(noWait));
   }
 
   abort(profile: string, id: string): Promise<void> {

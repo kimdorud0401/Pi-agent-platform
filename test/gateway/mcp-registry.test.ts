@@ -72,8 +72,8 @@ test("프로파일에 선택: mcp.json에 url·headers·exposure·toolExposure, 
   assert.equal(m.autoEnableCodemode, false);
   // Hand-written servers stay but are switched off (marker) until piMcpLocal is turned on.
   assert.deepEqual(m.mcpServers.mine, { command: "x", enabled: false, "x-agent-gateway": "disabled" });
-  assert.deepEqual(m.mcpServers.docs, { url: "http://h/mcp", headers: { Authorization: "Bearer t$$1" }, description: "문서", exposure: "direct", toolExposure: { slow: "hidden", "del_*": "hidden" }, timeout: 30 });
-  assert.deepEqual(m.mcpServers["code-x"], { url: "http://c/mcp", exposure: "codemode" });
+  assert.deepEqual(m.mcpServers.docs, { url: "http://h/mcp", headers: { "X-Agent-Call": "1", Authorization: "Bearer t$$1" }, description: "문서", exposure: "direct", toolExposure: { slow: "hidden", "del_*": "hidden" }, timeout: 30 });
+  assert.deepEqual(m.mcpServers["code-x"], { url: "http://c/mcp", headers: { "X-Agent-Call": "1" }, exposure: "codemode" });
   let pj = pjOf(e);
   assert.deepEqual([pj.mcpServers, pj.piMcp, pj.piExtensions, pj.piMcpLocal], [["docs", "code-x"], true, false, undefined]);
   assert.deepEqual(pj.mcpTools, ["codemode", "mcp__code_x__*", "mcp__docs__*"]);
@@ -136,7 +136,7 @@ test("서버 수정은 쓰는 프로파일의 mcp.json·mcpTools를 다시 씀; 
   writeFileSync(mcpFile(e, "n"), "{broken");
   const r = await e.call("PUT", `${U}/docs`, e.k.admin, { exposure: "codemode", url: "http://h2/mcp" });
   assert.deepEqual([r.json.rewritten, r.json.failed.map((f: any) => f.profile)], [["m"], ["n"]]);
-  assert.deepEqual(mcpOf(e).mcpServers.docs, { url: "http://h2/mcp", exposure: "codemode" });
+  assert.deepEqual(mcpOf(e).mcpServers.docs, { url: "http://h2/mcp", headers: { "X-Agent-Call": "1" }, exposure: "codemode" });
   assert.deepEqual(pjOf(e).mcpTools, ["codemode", "mcp__docs__*"]);
   assert.deepEqual((await e.call("GET", U, e.k.admin)).json[0].usedBy, ["m", "n"]);
   const d = await e.call("DELETE", `${U}/docs`, e.k.admin);

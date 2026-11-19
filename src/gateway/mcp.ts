@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Caller } from "../shared/types.ts";
-import { fail, schemas, str } from "./ops.ts";
+import { AGENT_CALL_HEADER, fail, schemas, str } from "./ops.ts";
 import type { OpCtx, OpResult, Ops } from "./ops.ts";
 
 export type McpDeps = {
@@ -106,7 +106,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                 if (e.type === "text" && typeof e.delta === "string") { buf = (buf + e.delta).slice(-2000); if (Date.now() - last >= 250) flush(); }
                 else if (e.type === "tool_start") { flush(); notify("tool: " + String(e.name)); }
               };
-              try { r = await run(ops, { caller, audit: (x) => { audit = x as Record<string, string>; } }, name, a, onEvent); flush(); } finally { closed = true; }
+              try { r = await run(ops, { caller, audit: (x) => { audit = x as Record<string, string>; }, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined }, name, a, onEvent); flush(); } finally { closed = true; }
             } catch (e) {
               const f = failure(e);
               if (f.reason === "internal error") app.log.error({ err: (e as any)?.message, tool: name }, "unhandled error");

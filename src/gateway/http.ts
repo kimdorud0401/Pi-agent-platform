@@ -250,6 +250,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
+    v1.get<Params>("/sessions/:profile/:id", async (req, reply) => {
+      const r = await ops.status(ctxOf(req), req.params);
+      return reply.code(r.status).send(r.body);
+    });
+
     v1.post<Params>("/sessions/:profile/:id/abort", async (req, reply) => {
       const r = await ops.abort(ctxOf(req), req.params);
       return reply.code(r.status).send(r.body);

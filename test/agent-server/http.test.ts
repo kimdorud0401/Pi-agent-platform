@@ -23,6 +23,7 @@ function fake(send?: (...a: any[]) => Promise<any>) {
     list: rec("list", async () => [meta]),
     create: rec("create", async (i: any) => ({ ...meta, ...i })),
     get: rec("get", async () => meta),
+    running: () => false,
     send: rec("send", send ?? (async () => ({ text: "hi" }))),
     history: rec("history", async () => [{ role: "user" }]),
     abort: rec("abort", async () => {}),

@@ -10,6 +10,7 @@ import type { Line } from "./history.ts";
 import { Icon } from "./icons.tsx";
 import { chatErr } from "./chat-error.ts";
 import type { ChatErr } from "./chat-error.ts";
+import { afterFailure } from "./retry.ts";
 import { toMarkdown, exportName } from "./export.ts";
 import { CopyBtn } from "./CopyBtn.tsx";
 import { Feedback } from "./Feedback.tsx";
@@ -20,7 +21,10 @@ type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string }
 
 // Marker lines written by history.ts; shown as small notes instead of assistant prose (true = failure).
 const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false };
-const toolState = (t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
+type Seen = { users: number; last: string | undefined };
+type Sent = Seen & { message: string; files: string[]; text: string };
+const userStats = (l: Line[]): Seen => { const u = l.filter((x) => x.role === "user"); return { users: u.length, last: u[u.length - 1]?.text }; };
+const toolState =(t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
 
 export function Chat({ session, models, onMeta }: { session: SessionMeta; models: string[]; onMeta: (m: SessionMeta) => void }) {
   const base = `/v1/sessions/${session.profile}/${session.id}`;
@@ -44,22 +48,64 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const sm = shut === input ? [] : slashMatches(input, cmds);
   const pick = (c: Cmd) => { setInput(`/${c.name} `); setAct(0); box.current?.focus(); };
   const [err, setErr] = useState("");
-  const [fix, setFix] = useState<ChatErr["action"]>(null);
+  const [fix, setFix] = useState<"retry" | "reload" | null>(null); // retry: check, then resend if it surely did not arrive; reload: load the history again
   const [files, setFiles] = useState<string[]>([]), [uploading, setUploading] = useState(0); // uploaded names for the next message
-  const lastMsg = useRef({ message: "", files: [] as string[] });
-  const fail = (e: { status?: number; message?: string }) => { const c = chatErr(e); setErr(c.text); setFix(c.action); };
+  const [remote, setRemote] = useState(false); // a turn runs on the server that this page does not stream (reload, other tab, lost connection)
+  const locked = busy || remote;
+  const pending = useRef<Sent | null>(null); // a send whose outcome is not known yet
+  const known = useRef<Seen>({ users: 0, last: undefined }); // the server's user lines as last seen: the baseline a failed send is judged by
+  const unsynced = useRef(true); // the server's history was not read since mount or since a failed send: a send reads it first (the baseline)
+  const resendOk = useRef(false); // the next check may resend: the button only, never the automatic check
+  const failed = useRef<ChatErr | null>(null);
+  const fail = (e: { status?: number; message?: string }) => { const c = chatErr(e); setErr(c.text); setFix(null); failed.current = c; };
   const [gen, setGen] = useState(0); // bump to reload the history
+  const recover = (mayResend: boolean) => { resendOk.current = mayResend; setGen((n) => n + 1); }; // the load effect checks status and history
   const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const wasBusy = useRef(false);
   const [wiki, setWiki] = useState(false);
   const wikiBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => setWiki(false), [base]); // another session: close the viewer
+  const loadHistory = async () => { const h = await api<unknown[] | { messages: unknown[] }>(`${base}/messages`); return toChat(Array.isArray(h) ? h : h.messages); };
+  // The server's history is the truth. A pending failed send is judged against it (retry.ts) and resent only after the button.
+  const synced = (server: Line[]) => {
+    const p = pending.current, again = resendOk.current;
+    pending.current = null; resendOk.current = false; unsynced.current = false;
+    known.current = userStats(server);
+    const v = p ? afterFailure(server, p.text, p.users, p.last) : "delivered";
+    if (p && v === "resend") {
+      setLines([...server, { role: "user", text: p.text }]);
+      // shortcut: a send from another tab between this history read and the resend is not seen (no idempotency key); add one if double runs show up.
+      if (again) void send(p);
+      else { pending.current = { ...p, ...known.current }; setErr("메시지가 전달되지 않았습니다"); setFix("retry"); }
+      return;
+    }
+    setLines(server);
+    if (p && v === "unsure") { setInput(p.message); setFiles(p.files); setErr("전송 여부를 확인할 수 없습니다. 대화를 확인한 뒤 필요하면 다시 보내세요"); }
+    else if (p && server[server.length - 1]?.role !== "user") setErr(""); // a question left without an answer keeps the error
+  };
   useEffect(() => {
-    let live = true;
-    setLines([]); setErr(""); setFix(null); setBusy(false);
-    api<unknown[] | { messages: unknown[] }>(`${base}/messages`).then((h) => live && setLines(toChat(Array.isArray(h) ? h : h.messages)), (e) => live && setErr(errText(e)));
-    return () => { live = false; };
+    let live = true, t: ReturnType<typeof setTimeout> | undefined;
+    setFix(null); setBusy(false);
+    if (!pending.current) setErr(""); // a failed send keeps its message while it is checked
+    // Status first: while a turn runs, a history request would wait behind it. Every 3 s until idle; 3 failures in a row end it.
+    const poll = async (fails: number): Promise<void> => {
+      let running: boolean;
+      try { running = (await api<{ running?: boolean }>(base)).running === true; }
+      catch (e) {
+        if (!live) return;
+        if (fails < 2) { t = setTimeout(() => void poll(fails + 1), 3000); return; }
+        setRemote(false); setErr(errText(e)); setFix("reload");
+        return;
+      }
+      if (!live) return;
+      if (running) { setRemote(true); t = setTimeout(() => void poll(0), 3000); return; }
+      try { const l = await loadHistory(); if (live) synced(l); }
+      catch (e) { if (live) { setErr(errText(e)); setFix("reload"); } }
+      if (live) setRemote(false);
+    };
+    void poll(0);
+    return () => { live = false; clearTimeout(t); };
   }, [base, gen]);
   useEffect(() => { bottom.current?.scrollIntoView?.({ block: "end" }); }, [lines, busy]);
   useLayoutEffect(() => { const t = box.current; if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; } }, [input]);
@@ -84,14 +130,24 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   };
   const send = async (again?: { message: string; files: string[] }) => {
     const message = again?.message ?? input.trim(), att = again?.files ?? files;
-    if (!message || busy || switching || uploading) return;
-    lastMsg.current = { message, files: att };
+    if (!message || locked || switching || uploading) return;
+    const text = message + (att.length ? attachNote(att) : ""); // matches what history.ts shows after a reload
     setErr(""); setFix(null); setBusy(true);
-    // a retry keeps the user line already shown; the line matches what history.ts shows after a reload
-    if (again === undefined) { setInput(""); setFiles([]); setLines((l) => [...l, { role: "user", text: message + (att.length ? attachNote(att) : "") }]); }
+    if (again === undefined && unsynced.current) { // an unchecked failed send: read the history first, or nothing is sent
+      try { const l = await loadHistory(); pending.current = null; synced(l); }
+      catch (e) { setErr(errText(e)); setFix("reload"); setBusy(false); return; }
+    }
+    const p: Sent = { message, files: att, text, ...known.current };
+    pending.current = null; failed.current = null; // judged only after it failed, never while it streams
+    // a retry keeps the user line already shown
+    if (again === undefined) { setInput(""); setFiles([]); setLines((l) => [...l, { role: "user", text }]); }
     try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}) }, onEvent); }
     catch (e) { fail(e as Error); }
     setBusy(false);
+    // Failures come from the catch or from an error event; both end here, after the stream settled.
+    const f = failed.current as ChatErr | null; // set by fail(); TS cannot see that through the closure
+    if (!f) known.current = { users: p.users + 1, last: text };
+    else if (f.action === "check") { pending.current = p; unsynced.current = true; recover(false); } // once, automatically; never a resend
     // The server names an unnamed session after its first message: fetch it so the list and header show it.
     if (!session.name) {
       api<SessionMeta[]>(`/v1/sessions?profile=${encodeURIComponent(session.profile)}`)
@@ -129,7 +185,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         <button type="button" className="sm" disabled={busy} onClick={exportMd}>내보내기</button>
         {session.lot && <button type="button" className="sm wiki-btn" ref={wikiBtn} onClick={() => setWiki(true)}>위키</button>}
         {models.length > 1 && (
-          <select className="model" aria-label="모델" title={shown} value={shown} disabled={busy || switching} onChange={(e) => void switchModel(e.target.value)}>
+          <select className="model" aria-label="모델" title={shown} value={shown} disabled={locked || switching} onChange={(e) => void switchModel(e.target.value)}>
             {models.map((m) => <option key={m} value={m} title={m}>{m.slice(m.indexOf("/") + 1)}</option>)}
           </select>
         )}
@@ -143,12 +199,13 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         </div>
       </div>
       <div className="chat-foot">
-        {err && <p role="alert" className="alert">{err}{fix && <button type="button" className="sm" disabled={busy} onClick={() => (fix === "retry" ? void send(lastMsg.current) : setGen((n) => n + 1))}>{fix === "retry" ? "다시 시도" : "대화 다시 불러오기"}</button>}</p>}
+        {remote && <p role="status" className="hint">답을 생성하고 있습니다. 끝나면 대화가 나타납니다</p>}
+        {err && <p role="alert" className="alert">{err}{fix && <button type="button" className="sm" disabled={locked} onClick={() => recover(fix === "retry")}>{fix === "retry" ? "다시 시도" : "대화 다시 불러오기"}</button>}</p>}
         <AttachChips files={files} setFiles={setFiles} uploading={uploading} />
         <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
           {sm.length > 0 && <SlashMenu matches={sm} active={act} onPick={pick} />}
-          <AttachButton base={base} files={files} setFiles={setFiles} setUploading={setUploading} disabled={busy} onError={(m) => { setErr(m); setFix(null); }} />
-          <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => { setInput(e.target.value); setAct(0); }} placeholder="메시지 입력…" disabled={busy}
+          <AttachButton base={base} files={files} setFiles={setFiles} setUploading={setUploading} disabled={locked}onError={(m) => { setErr(m); setFix(null); }} />
+          <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => { setInput(e.target.value); setAct(0); }} placeholder="메시지 입력…" disabled={locked}
             role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls={SLASH_ID} aria-expanded={sm.length > 0} aria-activedescendant={sm.length ? `${SLASH_ID}-${act}` : undefined}
             onKeyDown={(e) => { if (sm.length && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               const k = e.key;
@@ -156,7 +213,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
               if ((k === "Enter" && !e.shiftKey) || k === "Tab") { e.preventDefault(); pick(sm[act]!); return; }
               if (k === "Escape") { e.preventDefault(); setShut(input); return; }
             } if (sendsOnKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); void send(); } }} />
-          {busy
+          {locked
             ? <button type="button" className="danger icon" title="중단" aria-label="중단" onClick={abort}><Icon name="stop" /></button>
             : <button type="submit" className="primary icon" title="전송" aria-label="전송" disabled={!input.trim() || switching || uploading > 0}><Icon name="send" /></button>}
         </form>

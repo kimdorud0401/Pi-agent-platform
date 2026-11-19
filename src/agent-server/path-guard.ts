@@ -73,6 +73,12 @@ export default function (pi: any): void {
     else if (input.path !== undefined) return DENY; // non-string path: fail closed
 
     if (typeof input.path === "string" && isReinterpreted(input.path)) return DENY;
+    // AGENT_FILE_WRITE_ROOTS (chat sessions): path tools outside the read set (write, edit) only inside these, so a lot folder stays the wiki's.
+    const rawFileWrite = process.env.AGENT_FILE_WRITE_ROOTS;
+    if (rawFileWrite !== undefined && target !== undefined && !PATH_TOOLS.has(event.toolName)) {
+      const fw = rawFileWrite.split(path.delimiter).filter(Boolean);
+      if (!isAllowed(target, cwd, fw)) return { block: true, reason: `writes only inside ${fw.join(", ") || "(none)"}` };
+    }
     if (target !== undefined && !isAllowed(target, cwd, roots)) return DENY;
     // Pi's read retries renamed variants of a missing path (NFD, U+2019, U+202F); a missing target fails anyway.
     if (event.toolName === "read" && target !== undefined && !fs.existsSync(path.resolve(cwd, target))) return DENY;

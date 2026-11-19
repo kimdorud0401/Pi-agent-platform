@@ -40,6 +40,7 @@ export function piEnv(spec: StartSpec): Record<string, string> {
     AGENT_ALLOWED_ROOTS: spec.allowedRoots.join(path.delimiter),
     // An empty list must still reach the guard (deny all writes): a lone delimiter, since an empty value may not survive on Windows.
     ...(spec.writeRoots ? { AGENT_WRITE_ROOTS: spec.writeRoots.join(path.delimiter) || path.delimiter } : {}),
+    ...(spec.fileWriteRoots ? { AGENT_FILE_WRITE_ROOTS: spec.fileWriteRoots.join(path.delimiter) || path.delimiter } : {}),
   };
   const keys = ["PATH", ...(process.platform === "win32" ? ["SystemRoot", "USERPROFILE", "TEMP", "TMP"] : [])];
   for (const k of keys) if (process.env[k] !== undefined) env[k] = process.env[k]!;

@@ -10,6 +10,7 @@ import { listProfiles, loadProfile, PI15, runtimeAtLeast15 } from "../shared/pro
 import type { Profile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
 import type { GatewayConfig } from "./http.ts";
+import { createLimiter } from "./limits.ts";
 import { liveServers, pickServer } from "./route.ts";
 
 export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -117,7 +118,8 @@ const checkNames = (ctx: OpCtx, profile: string, id?: string, lot?: string) => {
   ctx.audit({ profile, ...(id !== undefined ? { id } : {}), ...(lot !== undefined ? { lot } : {}) }); // only validated values are audited
 };
 
-export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops {
+export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?: (m: string) => void): Ops {
+  const limiter = createLimiter(p, log ? { log } : {});
   const pick = async (profile: string, id: string | null, exclude: string[]) =>
     (await cfg._pick?.(profile, id, exclude)) ?? pickServer(p, profile, id, exclude);
 
@@ -175,6 +177,9 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
 
   const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec }) => {
     const c = await loadSession(ctx, profile, id, canUse);
+    // The one place HTTP, SSE, MCP and the messenger all pass: a JSON answer, so scope reaches every caller through toResult.
+    const scope = await limiter.check(c.subject, profile);
+    if (scope) return { status: 429, type: "application/json", body: Readable.from([JSON.stringify({ error: "daily usage limit reached", scope })]) };
     // noWait in the query, not the body: an agent server from before this flag ignores the query but rejects an unknown body field.
     return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) });
   };

@@ -94,7 +94,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     return reply.code(known ? err.statusCode : 500).send({ error: known ? err.message : "internal error" });
   });
 
-  const ops = createOps(cfg, p);
+  const ops = createOps(cfg, p, (m) => app.log.warn(m));
   type Params = { Params: { profile: string; id: string } };
 
   const originOk = (req: FastifyRequest) => req.headers.origin === new URL(cfg.login!.publicUrl).origin;

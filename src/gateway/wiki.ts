@@ -10,11 +10,12 @@ const MAX_PAGE_READ = 1024 * 1024;
 const TITLE_HEAD = 4096;
 
 // First `size` bytes of a regular file; null when the path is missing.
-async function head(file: string, size: number): Promise<{ text: string; bytes: number } | null> {
+async function head(file: string, size: number, refuseOver?: number): Promise<{ text: string; bytes: number } | null> {
   const fh = await open(file, "r").catch((e) => { if (e?.code === "ENOENT") return null; throw e; });
   if (!fh) return null;
   try {
     const st = await fh.stat();
+    if (refuseOver !== undefined && st.size > refuseOver) throw fail(413, "page too large"); // decided on fstat, nothing read
     const buf = Buffer.alloc(Math.min(size, st.size));
     const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
     return { text: buf.subarray(0, bytesRead).toString("utf8"), bytes: st.size };
@@ -62,9 +63,8 @@ export function registerWiki(v1: FastifyInstance, p: ReturnType<typeof paths>): 
     req.audit = { lot: req.params.lot };
     const segs = rel.split("/");
     await checkChain(p.lotOut(req.params.lot), ["wiki", ...segs]);
-    const h = await head(join(dir, ...segs), MAX_PAGE_READ);
+    const h = await head(join(dir, ...segs), MAX_PAGE_READ, MAX_PAGE_READ);
     if (!h) throw fail(404, "page not found");
-    if (h.bytes > MAX_PAGE_READ) throw fail(413, "page too large");
     return { path: rel, content: h.text };
   });
 }

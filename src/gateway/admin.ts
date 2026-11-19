@@ -335,7 +335,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       let pages: WikiPage[] | null = [];
       try {
         const s = await lstat(join(out, "wiki")).catch((e) => { if (missing(e)) return null; throw e; });
-        if (s?.isDirectory() && !s.isSymbolicLink()) pages = (await scanWiki(join(out, "wiki"))).pages;
+        if (s?.isDirectory() && !s.isSymbolicLink()) pages = (await scanWiki(join(out, "wiki"))).pages.filter((x) => x.path !== "log.md"); // log.md is the service's own record
       } catch { pages = null; }
       const newest = pages?.reduce((m, x) => Math.max(m, x.mtimeMs), 0) ?? 0;
       // backlogBytes = log bytes not yet processed (current size minus state offset); null when the log folder or state.json is unreadable here.

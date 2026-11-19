@@ -89,6 +89,7 @@ test("piEnv는 서버 환경변수를 물려주지 않음", () => {
   const allowed = new Set(["PI_CODING_AGENT_DIR", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "PATH", "AGENT_ALLOWED_ROOTS", "SystemRoot", "USERPROFILE", "TEMP", "TMP"]);
   assert.deepEqual(Object.keys(env).filter((k) => !allowed.has(k)), []);
   assert.equal(piEnv({ ...spec, writeRoots: ["/w1", "/w2"] }).AGENT_WRITE_ROOTS, ["/w1", "/w2"].join(path.delimiter));
+  assert.equal(piEnv({ ...spec, writeRoots: [] }).AGENT_WRITE_ROOTS, path.delimiter); // 빈 목록도 넘긴다(가드가 모두 거부)
 });
 
 test("send는 글 조각을 흘리고 최종 답을 돌려줌", async () => {

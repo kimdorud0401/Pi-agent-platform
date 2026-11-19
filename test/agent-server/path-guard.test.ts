@@ -275,6 +275,14 @@ test("AGENT_WRITE_ROOTS: write/edit는 쓰기 폴더 안만, 읽기 도구는 �
       assert.deepEqual(await h({ toolName: "bash", input: { command: "echo" } }, c), BLOCK);
       assert.deepEqual(await h({ toolName: "mcp__docs__write", input: {} }, c), BLOCK); // 쓰기 모드에서는 MCP도 막음
       assert.equal(await h({ toolName: "read", input: { path: path.join(logs, "a.log") } }, c), undefined); // 로그 읽기는 허용
+      assert.deepEqual(await h({ toolName: "write", input: { path: "x.txt" } }, c), BLOCK); // .md만
+      assert.deepEqual(await h({ toolName: "write", input: { path: ".pi/APPEND_SYSTEM.md" } }, c), BLOCK); // .으로 시작하는 마디
+      assert.deepEqual(await h({ toolName: "edit", input: { path: "issues/.hidden.md" } }, c), BLOCK);
+      assert.deepEqual(await h({ toolName: "write", input: { path: "." } }, c), BLOCK);
+    });
+    process.env.AGENT_WRITE_ROOTS = path.delimiter; // 빈 목록(piEnv가 writeRoots: []를 이렇게 넘긴다): 모든 쓰기 거부
+    await withEnv([wiki, logs].join(path.delimiter), async () => {
+      assert.deepEqual(await loadHandler()({ toolName: "write", input: { path: "index.md" } }, { cwd: wiki }), BLOCK);
     });
   } finally {
     delete process.env.AGENT_WRITE_ROOTS;

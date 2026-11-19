@@ -304,6 +304,7 @@ test("lot·메신저 상태: 폴더가 없으면 0, 있으면 개수만", async 
   writeFileSync(path.join(out, "wiki", "index.md"), "# SECRET-PAGE");
   writeFileSync(path.join(out, "wiki", "issues", "a.md"), "x");
   writeFileSync(path.join(out, "wiki", "x.txt"), "not a page");
+  writeFileSync(path.join(out, "wiki", "log.md"), "# 처리 기록\n"); // newest, but written by the service: not counted
   utimesSync(path.join(out, "wiki", "index.md"), new Date("2026-01-02T03:04:05Z"), new Date("2026-01-02T03:04:05Z"));
   utimesSync(path.join(out, "wiki", "issues", "a.md"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
   writeFileSync(path.join(out, "state.json"), JSON.stringify({ version: 1, unprocessed: 2, files: { "a.log": { offset: 4 } } }));

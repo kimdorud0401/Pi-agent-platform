@@ -48,10 +48,18 @@ export default function (pi: any): void {
     const input = event.input ?? {};
     // Pi resolves tool paths against ctx.cwd when present.
     const cwd = typeof ctx?.cwd === "string" && ctx.cwd ? ctx.cwd : process.cwd();
-    // AGENT_WRITE_ROOTS (lot wiki runs): every tool outside the read set must name a path inside a write root; fail closed otherwise.
-    const writeRoots = (process.env.AGENT_WRITE_ROOTS ?? "").split(path.delimiter).filter(Boolean);
-    if (writeRoots.length && !PATH_TOOLS.has(event.toolName)) {
-      if (typeof input.path !== "string" || isReinterpreted(input.path) || !isAllowed(input.path, cwd, writeRoots)) return DENY;
+    // AGENT_WRITE_ROOTS present (lot wiki runs; an empty list denies every write): every tool outside the read set must name a .md file
+    // inside a write root, with no segment below the root starting with "." (keeps out e.g. .pi/ settings). Fail closed otherwise.
+    const rawWrite = process.env.AGENT_WRITE_ROOTS;
+    if (rawWrite !== undefined && !PATH_TOOLS.has(event.toolName)) {
+      const writeRoots = rawWrite.split(path.delimiter).filter(Boolean);
+      if (typeof input.path !== "string" || isReinterpreted(input.path)) return DENY;
+      const resolved = fold(resolveReal(path.resolve(cwd, input.path)));
+      const ok = writeRoots.some((root) => {
+        const rel = path.relative(fold(resolveReal(root)), resolved);
+        return rel !== "" && !path.isAbsolute(rel) && /\.md$/i.test(rel) && rel.split(/[\\/]/).every((s) => s !== "" && !s.startsWith("."));
+      });
+      if (!ok) return DENY;
     }
     // MCP tools: registry servers are remote HTTP, so a path argument is not a local path (E7-4: the guard blocked them all).
     // Hand-written stdio servers in agent/mcp.json are skipped too: they are trusted NFS config and run only when piMcpLocal is on.

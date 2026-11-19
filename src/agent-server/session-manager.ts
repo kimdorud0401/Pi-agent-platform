@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { chmod, cp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
@@ -66,10 +66,12 @@ const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
 // Where Pi keeps its session files: "pi" sessions use <session>/pi, older ones the session folder itself.
 const piFilesDir = (sessionDir: string, meta: Pick<SessionMeta, "filesDir">) => (meta.filesDir === "pi" ? path.join(sessionDir, "pi") : sessionDir);
 
-// The lot wiki's overview; lots processed before the wiki only have summary.md.
-const lotSummary = async (lotOut: string) => {
-  const overview = path.join(lotOut, "wiki", "overview.md");
-  return (await stat(overview).then((s) => s.isFile(), () => false)) ? overview : path.join(lotOut, "summary.md");
+// The lot wiki's overview; lots processed before the wiki only have summary.md. Regular files only: a symlink is never attached.
+const lotSummary = async (lotOut: string): Promise<string | undefined> => {
+  for (const f of [path.join(lotOut, "wiki", "overview.md"), path.join(lotOut, "summary.md")]) {
+    if (await lstat(f).then((s) => s.isFile(), () => false)) return f;
+  }
+  return undefined;
 };
 
 // Every session reads all of LOG_ROOT: it must not be, hold or sit inside the NFS agent folder (auth/, other sessions) or LOCAL_RUN_DIR (profile copies with keys).

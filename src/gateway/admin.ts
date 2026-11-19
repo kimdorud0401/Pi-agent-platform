@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, PI15, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
+import { scanWiki, type WikiPage } from "../shared/wiki.ts";
 import { readAudit } from "./audit.ts";
 import { readUsage } from "./usage.ts";
 import { registerPiSettings } from "./pi-settings.ts";
@@ -40,30 +41,6 @@ const MAX_PROMPT = 200_000;
 const missing = (e: any) => e?.code === "ENOENT";
 // A folder the gateway account cannot read is reported as such, not as "empty".
 const unreadable = (e: any, what: string) => (e?.code === "EACCES" || e?.code === "EPERM") ? fail(503, `${what} is not readable by the gateway account`) : e;
-const INDEX_CAP = 50 * 1024 * 1024;
-// Counts index.jsonl lines in bounded chunks; regular files only (no symlinks, FIFOs); stops at INDEX_CAP bytes and flags truncated.
-async function countIndex(file: string): Promise<{ entries: number; unprocessed: number; truncated?: true }> {
-  const st = await lstat(file).catch((e) => { if (missing(e)) return null; throw e; });
-  if (!st) return { entries: 0, unprocessed: 0 };
-  if (!st.isFile()) throw fail(422, "index.jsonl is not a regular file");
-  const fh = await open(file, "r");
-  try {
-    const buf = Buffer.alloc(1 << 20);
-    let entries = 0, unprocessed = 0, pos = 0, carry = "";
-    const line = (l: string) => { if (l === "") return; entries++; if (l.includes('"kind":"unprocessed"')) unprocessed++; };
-    while (pos < INDEX_CAP) {
-      const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, INDEX_CAP - pos), pos);
-      if (!bytesRead) break;
-      pos += bytesRead;
-      const parts = (carry + buf.toString("latin1", 0, bytesRead)).split("\n");
-      carry = parts.pop()!;
-      parts.forEach(line);
-      if (carry.length > buf.length) carry = ""; // shortcut: an over-1 MB line is not scanned for its kind, only counted by the next newline
-    }
-    if (pos < INDEX_CAP || pos >= st.size) { line(carry); return { entries, unprocessed }; }
-    return { entries, unprocessed, truncated: true };
-  } finally { await fh.close(); }
-}
 // A symlinked SYSTEM.md or models.json may point outside the profile: neither read nor replace it.
 export const agentFile = async (dir: string, name: string) => {
   const file = join(dir, "agent", name);
@@ -347,16 +324,21 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     }
   });
 
-  // Counts only: lot folders hold summaries and log excerpts, which never leave through this route.
-  // Per-lot read errors give null fields (screen: unknown); entries is a lower bound when truncated is true.
+  // Counts only: lot folders hold wiki pages and log excerpts, which never leave through this route.
+  // Per-lot read errors give null fields (screen: unknown). pages/wikiUpdatedAt: readable wiki pages and the newest one's mtime;
+  // unprocessed: chunks given up after repeated wiki failures (state.json).
   v1.get("/admin/lots", opts(), async () => {
     const lots = (await readdir(p.lotsRoot, { withFileTypes: true }).catch((e) => { if (!missing(e)) throw unreadable(e, "lots folder"); return []; }))
       .filter((d) => d.isDirectory()).map((d) => d.name).sort().slice(0, 500);
     const one = async (lot: string) => {
       const out = p.lotOut(lot);
-      const summaryUpdatedAt = await stat(join(out, "summary.md")).then((s) => s.mtime.toISOString(), () => null);
-      const idx = await countIndex(join(out, "index.jsonl")).catch(() => null);
-      // backlogBytes = log bytes not yet indexed (current size minus state offset); null when the log folder or state.json is unreadable here.
+      let pages: WikiPage[] | null = [];
+      try {
+        const s = await lstat(join(out, "wiki")).catch((e) => { if (missing(e)) return null; throw e; });
+        if (s?.isDirectory() && !s.isSymbolicLink()) pages = (await scanWiki(join(out, "wiki"))).pages;
+      } catch { pages = null; }
+      const newest = pages?.reduce((m, x) => Math.max(m, x.mtimeMs), 0) ?? 0;
+      // backlogBytes = log bytes not yet processed (current size minus state offset); null when the log folder or state.json is unreadable here.
       let backlogBytes: number | null = null;
       const state = await readJson<any>(join(out, "state.json")).catch(() => null);
       const names = await readdir(p.lotLogs(lot)).catch(() => null);
@@ -367,7 +349,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
           if (s?.isFile()) backlogBytes += Math.max(0, s.size - (Number(state.files[n]?.offset) || 0));
         }
       }
-      return { lot, summaryUpdatedAt, entries: idx?.entries ?? null, unprocessed: idx?.unprocessed ?? null, ...(idx?.truncated ? { truncated: true } : {}), backlogBytes };
+      const unprocessed = state ? (Number.isInteger(state.unprocessed) ? state.unprocessed : 0) : null;
+      return { lot, pages: pages ? pages.length : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null, unprocessed, backlogBytes };
     };
     const res: Awaited<ReturnType<typeof one>>[] = [];
     for (let i = 0; i < lots.length; i += 8) res.push(...await Promise.all(lots.slice(i, i + 8).map(one)));

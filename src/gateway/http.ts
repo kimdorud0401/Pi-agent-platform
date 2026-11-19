@@ -8,6 +8,7 @@ import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
 import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
+import { registerWiki } from "./wiki.ts";
 import type { KeyStore } from "./keys.ts";
 import { createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
 import type { OpCtx } from "./ops.ts";
@@ -304,6 +305,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       if (!req.caller!.admin) throw fail(403, "admin only");
     };
     registerAdmin(v1, cfg, p);
+    registerWiki(v1, p);
     v1.post<{ Body: { subject: string; profiles: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string } }>(
       "/admin/keys", { schema: { body: issueSchema.issue }, preValidation: adminOnly }, async (req, reply) => {
         req.audit = { target: req.body.subject }; // schema-checked: no control characters

@@ -479,3 +479,18 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 .fb { position: absolute; top: 0; right: 28px; display: flex; gap: 2px; opacity: 0; } .msg.assistant:hover .fb, .fb:focus-within, .fb.sent { opacity: 1; } .fb button[aria-pressed="true"] { color: var(--accent-text); }
 @media (hover: none) { .fb { opacity: 1; } }
 .fb-form { display: flex; gap: 6px; margin-top: 6px; } .fb-form input { flex: 1; }
+
+/* code blocks: copy button + highlight.js token colours */
+.code { position: relative; margin: 0 0 .8em; } .code pre { margin: 0; }
+.code-copy { position: absolute; top: 6px; right: 6px; opacity: 0; min-height: 24px; padding: 0 var(--s-2); font-size: var(--fs-xs); color: var(--text-muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm); cursor: pointer; }
+.code:hover .code-copy, .code:focus-within .code-copy, .code-copy:focus-visible { opacity: 1; }
+@media (hover: none) { .code-copy { opacity: 1; } }
+.hljs-comment, .hljs-quote { color: var(--text-subtle); font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-doctag { color: var(--accent-text); }
+.hljs-string, .hljs-regexp, .hljs-addition { color: var(--success); }
+.hljs-number, .hljs-literal, .hljs-symbol { color: var(--warn); }
+.hljs-title, .hljs-section, .hljs-built_in, .hljs-type { color: var(--warn); }
+.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-property { color: var(--accent-text); }
+.hljs-name, .hljs-tag, .hljs-deletion { color: var(--danger); }
+.hljs-meta { color: var(--text-muted); }
+.hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 600; }

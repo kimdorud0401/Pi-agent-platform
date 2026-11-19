@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Md } from "./md.ts";
 import { api, errText, sendStream, unauthorized } from "./api.ts";
-import { sendsOnKey } from "./composer.ts";
+import { sendsOnKey, slashMatches } from "./composer.ts";
+import type { Cmd } from "./composer.ts";
+import { SlashMenu, SLASH_ID } from "./SlashMenu.tsx";
 import { toChat } from "./history.ts";
 import type { Line } from "./history.ts";
 import { Icon } from "./icons.tsx";
@@ -34,6 +36,11 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const [lines, setLines] = useState<Line[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [cmds, setCmds] = useState<Cmd[]>([]); // "/" menu; a failed lookup just leaves it empty
+  useEffect(() => { let live = true; api<Cmd[]>(`/v1/profiles/${encodeURIComponent(session.profile)}/commands`).then((c) => live && setCmds(c), () => {}); return () => { live = false; }; }, [session.profile]);
+  const [act, setAct] = useState(0), [shut, setShut] = useState(""); // active option; the input Esc closed the menu for
+  const sm = shut === input ? [] : slashMatches(input, cmds);
+  const pick = (c: Cmd) => { setInput(`/${c.name} `); setAct(0); box.current?.focus(); };
   const [err, setErr] = useState("");
   const [fix, setFix] = useState<ChatErr["action"]>(null);
   const lastMsg = useRef("");
@@ -134,8 +141,15 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       <div className="chat-foot">
         {err && <p role="alert" className="alert">{err}{fix && <button type="button" className="sm" disabled={busy} onClick={() => (fix === "retry" ? void send(lastMsg.current) : setGen((n) => n + 1))}>{fix === "retry" ? "다시 시도" : "대화 다시 불러오기"}</button>}</p>}
         <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-          <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => setInput(e.target.value)} placeholder="메시지 입력…" disabled={busy}
-            onKeyDown={(e) => { if (sendsOnKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); void send(); } }} />
+          {sm.length > 0 && <SlashMenu matches={sm} active={act} onPick={pick} />}
+          <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => { setInput(e.target.value); setAct(0); }} placeholder="메시지 입력…" disabled={busy}
+            role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls={SLASH_ID} aria-expanded={sm.length > 0} aria-activedescendant={sm.length ? `${SLASH_ID}-${act}` : undefined}
+            onKeyDown={(e) => { if (sm.length && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              const k = e.key;
+              if (k === "ArrowDown" || k === "ArrowUp") { e.preventDefault(); setAct((act + (k === "ArrowDown" ? 1 : sm.length - 1)) % sm.length); return; }
+              if ((k === "Enter" && !e.shiftKey) || k === "Tab") { e.preventDefault(); pick(sm[act]!); return; }
+              if (k === "Escape") { e.preventDefault(); setShut(input); return; }
+            } if (sendsOnKey({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) { e.preventDefault(); void send(); } }} />
           {busy
             ? <button type="button" className="danger icon" title="중단" aria-label="중단" onClick={abort}><Icon name="stop" /></button>
             : <button type="submit" className="primary icon" title="전송" aria-label="전송" disabled={!input.trim() || switching}><Icon name="send" /></button>}

@@ -10,6 +10,7 @@ import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
 import { liveServers } from "./route.ts";
 import { registerWiki } from "./wiki.ts";
+import { registerCommands } from "./commands.ts";
 import type { KeyStore } from "./keys.ts";
 import { AGENT_CALL_HEADER, createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
 import type { OpCtx } from "./ops.ts";
@@ -313,6 +314,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     };
     registerAdmin(v1, cfg, p);
     registerWiki(v1, p);
+    registerCommands(v1, p);
     v1.post<{ Body: { subject: string; profiles: string[]; admin?: boolean; expiresAt?: string } }>(
       "/admin/keys", { schema: { body: issueSchema.issue }, preValidation: adminOnly }, async (req, reply) => {
         req.audit = { target: req.body.subject }; // schema-checked: no control characters

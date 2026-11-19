@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { readJson } from "../shared/json-file.ts";
 import { assertName } from "../shared/names.ts";
 import type { AdminHelpers } from "./admin.ts";
+import { fail as failWith } from "./ops.ts";
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_BYTES = 100_000, MAX_FILES = 100;
@@ -25,14 +26,35 @@ export function describe(text: string): string {
   return (body.split("\n").find((l) => l.trim()) ?? "").trim().slice(0, 200);
 }
 
+// strict (admin screen): a symlinked folder or file is a 422 to fix on NFS; otherwise (chat menu) it is skipped.
+export async function folder(dir: string, strict = true) {
+  const d = join(dir, "agent", "prompts");
+  const l = await lstat(d).catch((e) => { if (e?.code !== "ENOENT") throw e; return null; });
+  if (l && (l.isSymbolicLink() || !l.isDirectory())) { if (strict) throw failWith(422, "prompts is not a regular folder; fix it on NFS"); return { d, exists: false }; }
+  return { d, exists: !!l };
+}
+export async function names(d: string, strict = true) {
+  const out: string[] = [];
+  for (const e of await readdir(d, { withFileTypes: true })) {
+    if (!e.name.endsWith(".md")) continue;
+    const n = e.name.slice(0, -3);
+    if (!NAME_RE.test(n) || RESERVED.has(n)) continue; // hand-made names the screen cannot address
+    if (e.isSymbolicLink()) { if (strict) throw failWith(422, `${e.name} is a symlink; fix it on NFS`); continue; }
+    if (e.isFile()) out.push(n);
+  }
+  return out.sort();
+}
+export async function listPrompts(dir: string, strict = true): Promise<{ name: string; description: string; bytes: number }[]> {
+  const { d, exists } = await folder(dir, strict);
+  if (!exists) return [];
+  return Promise.all((await names(d, strict)).map(async (name) => {
+    const text = await readFile(join(d, `${name}.md`), "utf8");
+    return { name, description: describe(text), bytes: Buffer.byteLength(text) };
+  }));
+}
+
 export function registerPrompts(v1: FastifyInstance, h: AdminHelpers): void {
   const { opts, fail, dirOf, writeText, gate } = h;
-  const folder = async (dir: string) => {
-    const d = join(dir, "agent", "prompts");
-    const l = await lstat(d).catch((e) => { if (e?.code !== "ENOENT") throw e; return null; });
-    if (l && (l.isSymbolicLink() || !l.isDirectory())) throw fail(422, "prompts is not a regular folder; fix it on NFS");
-    return { d, exists: !!l };
-  };
   // A symlinked template may point outside the profile: refused.
   const fileOf = async (d: string, name: string) => {
     if (!NAME_RE.test(name) || RESERVED.has(name)) throw fail(400, `invalid template name "${name}"`);
@@ -41,28 +63,12 @@ export function registerPrompts(v1: FastifyInstance, h: AdminHelpers): void {
     if (l && (l.isSymbolicLink() || !l.isFile())) throw fail(422, `${name}.md is not a regular file; fix it on NFS`);
     return { f, exists: !!l };
   };
-  const names = async (d: string) => {
-    const out: string[] = [];
-    for (const e of await readdir(d, { withFileTypes: true })) {
-      if (!e.name.endsWith(".md")) continue;
-      const n = e.name.slice(0, -3);
-      if (!NAME_RE.test(n) || RESERVED.has(n)) continue; // hand-made names the screen cannot address
-      if (e.isSymbolicLink()) throw fail(422, `${e.name} is a symlink; fix it on NFS`);
-      if (e.isFile()) out.push(n);
-    }
-    return out.sort();
-  };
   const note = (req: any, profile: string, id?: string) => { assertName("profile", profile); req.audit = { target: profile, ...(id ? { id } : {}) }; };
 
   v1.get<{ Params: { name: string } }>("/admin/profiles/:name/prompts", opts(), async (req) => {
     note(req, req.params.name);
     const dir = await dirOf(req.params.name);
-    const { d, exists } = await folder(dir);
-    if (!exists) return [];
-    return Promise.all((await names(d)).map(async (name) => {
-      const text = await readFile(join(d, `${name}.md`), "utf8");
-      return { name, description: describe(text), bytes: Buffer.byteLength(text) };
-    }));
+    return listPrompts(dir);
   });
 
   v1.get<{ Params: { name: string; prompt: string } }>("/admin/profiles/:name/prompts/:prompt", opts(), async (req) => {

@@ -430,4 +430,20 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     }
     return { ok: true };
   });
+
+  // Drops the idle Pi processes of the profile on every live server; the next message starts one on a fresh agent/ copy.
+  v1.post<{ Params: { name: string } }>("/admin/profiles/:name/restart", opts(), async (req) => {
+    target(req, req.params.name);
+    await dirOf(req.params.name);
+    const out = { restarted: 0, busy: 0, failed: 0 };
+    await Promise.all((await liveServers(p)).map(async ({ addr }) => {
+      try {
+        const r = await fetch(`http://${addr}/internal/profiles/${encodeURIComponent(req.params.name)}/restart`, { method: "POST", headers: { "x-internal-token": cfg.internalToken }, signal: AbortSignal.timeout(5000), redirect: "error" });
+        const b: any = r.ok ? await r.json() : null; // an older server answers 404
+        if (!Number.isInteger(b?.restarted) || !Number.isInteger(b?.busy)) throw new Error(String(r.status));
+        out.restarted += b.restarted; out.busy += b.busy;
+      } catch { out.failed++; }
+    }));
+    return out;
+  });
 }

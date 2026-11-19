@@ -202,10 +202,19 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
     try { await api(base, { method: "DELETE" }); onDeleted(); }
     catch (e) { setDelAsk(false); setErr((e as { status?: number }).status === 409 ? "이 프로파일에 세션이 있어 지울 수 없습니다. 세션 탭에서 먼저 지우세요." : errText(e)); }
   };
+  const restart = async () => {
+    setMsg(""); setErr("");
+    try {
+      const r = await api<{ restarted: number; busy: number; failed: number }>(`${base}/restart`, { method: "POST" });
+      setMsg(`유휴 세션 ${r.restarted}개를 내렸습니다(다음 메시지부터 새 설정).${r.busy ? ` 응답 중 ${r.busy}개는 건너뜀 — 끝난 뒤 다시 누르세요.` : ""}`);
+      if (r.failed) setErr(`에이전트 서버 ${r.failed}대가 응답하지 않아 적용하지 못했습니다.`);
+    } catch (e) { setErr(errText(e)); }
+  };
   if (json === null) return <div className="card">{err ? <p role="alert" className="alert">{err}</p> : <p className="muted">불러오는 중…</p>}</div>;
   return (
     <div className="card editor">
       <h3>{name}</h3>
+      <div className="actions"><button type="button" onClick={restart} title="저장한 설정을 쓰도록 유휴 세션의 Pi 프로세스를 내립니다. 대화는 유지됩니다.">실행 중 세션에 바로 적용</button></div>
       {warn && <p className="alert">{warn}</p>}
       {!runtime.ok && <RuntimeWarning version={runtime.version} />}
       {err && <p role="alert" className="alert">{err}</p>}

@@ -494,3 +494,7 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 .hljs-name, .hljs-tag, .hljs-deletion { color: var(--danger); }
 .hljs-meta { color: var(--text-muted); }
 .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 600; }
+
+/* A3 scroll button, B5 drop highlight */
+.chat-foot .to-bottom { position: absolute; top: -2.5rem; right: var(--s-5); max-width: none; margin: 0; box-shadow: 0 1px 4px rgb(0 0 0 / .25); }
+.chat.dropping { outline: 2px dashed var(--accent); outline-offset: -6px; }

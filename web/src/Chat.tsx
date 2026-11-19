@@ -5,7 +5,9 @@ import { sendsOnKey, slashMatches } from "./composer.ts";
 import type { Cmd } from "./composer.ts";
 import { SlashMenu, SLASH_ID } from "./SlashMenu.tsx";
 import { attachNote, toChat } from "./history.ts";
-import { AttachButton, AttachChips } from "./Attach.tsx";
+import { AttachButton, AttachChips, useAttach } from "./Attach.tsx";
+import { nearBottom } from "./scroll.ts";
+import { loadDraft, saveDraft } from "./draft.ts";
 import type { Line } from "./history.ts";
 import { Icon } from "./icons.tsx";
 import { chatErr } from "./chat-error.ts";
@@ -40,7 +42,9 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   };
   const [ctx, setCtx] = useState<number | null | undefined>(session.contextPct); // context window use after the last turn; null/undefined: hidden
   const [lines, setLines] = useState<Line[]>([]);
-  const [input, setInput] = useState("");
+  const draftKey = `${session.profile}/${session.id}`;
+  const [input, setInput] = useState(() => loadDraft(draftKey));
+  useEffect(() => saveDraft(draftKey, input), [draftKey, input]); // also covers the clear on send and slash picks
   const [busy, setBusy] = useState(false);
   const [cmds, setCmds] = useState<Cmd[]>([]); // "/" menu; a failed lookup just leaves it empty
   useEffect(() => { let live = true; api<Cmd[]>(`/v1/profiles/${encodeURIComponent(session.profile)}/commands`).then((c) => live && setCmds(c), () => {}); return () => { live = false; }; }, [session.profile]);
@@ -60,7 +64,6 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const fail = (e: { status?: number; message?: string }) => { const c = chatErr(e); setErr(c.text); setFix(null); failed.current = c; };
   const [gen, setGen] = useState(0); // bump to reload the history
   const recover = (mayResend: boolean) => { resendOk.current = mayResend; setGen((n) => n + 1); }; // the load effect checks status and history
-  const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const wasBusy = useRef(false);
   const [wiki, setWiki] = useState(false);
@@ -107,7 +110,20 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     void poll(0);
     return () => { live = false; clearTimeout(t); };
   }, [base, gen]);
-  useEffect(() => { bottom.current?.scrollIntoView?.({ block: "end" }); }, [lines, busy]);
+  const list = useRef<HTMLDivElement>(null);
+  const stick = useRef(true), seen = useRef(0); // stick: the view sits at the bottom, so new content follows
+  const [away, setAway] = useState(false);
+  const toBottom = () => { const el = list.current; if (el) { el.scrollTop = el.scrollHeight; stick.current = true; setAway(false); } };
+  // Follow only near the bottom; always jump on the first load and when my own message is the last line.
+  useEffect(() => {
+    const first = seen.current === 0 && lines.length > 0;
+    seen.current = lines.length;
+    if (first || stick.current || lines[lines.length - 1]?.role === "user") toBottom();
+    else if (lines.length) setAway(true);
+  }, [lines, busy]);
+  const attach = useAttach({ base, files, uploading, setFiles, setUploading, onError: (m) => { setErr(m); setFix(null); } });
+  const [drag, setDrag] = useState(false);
+  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
   useLayoutEffect(() => { const t = box.current; if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; } }, [input]);
   useEffect(() => { if (wasBusy.current && !busy) box.current?.focus(); wasBusy.current = busy; }, [busy]); // a disabled textarea loses focus
 
@@ -177,7 +193,10 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   };
   const waiting = busy && lines[lines.length - 1]?.role !== "assistant";
   return (
-    <section className="chat" aria-label="대화">
+    <section className={drag ? "chat dropping" : "chat"} aria-label="대화"
+      onDragOver={(e) => { if (locked || !hasFiles(e)) return; e.preventDefault(); setDrag(true); }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false); }}
+      onDrop={(e) => { setDrag(false); if (locked || !e.dataTransfer.files.length) return; e.preventDefault(); void attach([...e.dataTransfer.files]); }}>
       <header className="chat-head">
         <h2>{session.name || session.lot || session.id}</h2>
         {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
@@ -191,21 +210,22 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         )}
       </header>
       {wiki && session.lot && <WikiDialog lot={session.lot} onClose={() => { setWiki(false); wikiBtn.current?.focus(); }} />}
-      <div className="lines" aria-busy={busy}>
+      <div className="lines" aria-busy={busy} ref={list} onScroll={(e) => { const n = nearBottom(e.currentTarget); stick.current = n; setAway(!n); }}>
         <div className="thread">
           {lines.map(line)}
           {waiting && <div className="typing" role="status" aria-label="응답 생성 중"><span /><span /><span /></div>}
-          <div ref={bottom} />
         </div>
       </div>
       <div className="chat-foot">
+        {away && <button type="button" className="sm to-bottom" aria-label="새 내용으로 이동" onClick={toBottom}>새 내용 ↓</button>}
         {remote && <p role="status" className="hint">답을 생성하고 있습니다. 끝나면 대화가 나타납니다</p>}
         {err && <p role="alert" className="alert">{err}{fix && <button type="button" className="sm" disabled={locked} onClick={() => recover(fix === "retry")}>{fix === "retry" ? "다시 시도" : "대화 다시 불러오기"}</button>}</p>}
         <AttachChips files={files} setFiles={setFiles} uploading={uploading} />
         <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
           {sm.length > 0 && <SlashMenu matches={sm} active={act} onPick={pick} />}
-          <AttachButton base={base} files={files} setFiles={setFiles} setUploading={setUploading} disabled={locked} onError={(m) => { setErr(m); setFix(null); }} />
-          <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => { setInput(e.target.value); setAct(0); }} placeholder="메시지 입력…" disabled={locked}
+          <AttachButton pick={(l) => void attach(l)} disabled={locked} />
+          <textarea ref={box} rows={1} aria-label="메시지" value={input} onChange={(e) => { setInput(e.target.value); setAct(0); }}
+            onPaste={(e) => { if (locked || !e.clipboardData.files.length) return; e.preventDefault(); void attach([...e.clipboardData.files]); }} placeholder="메시지 입력…" disabled={locked}
             role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-controls={SLASH_ID} aria-expanded={sm.length > 0} aria-activedescendant={sm.length ? `${SLASH_ID}-${act}` : undefined}
             onKeyDown={(e) => { if (sm.length && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               const k = e.key;

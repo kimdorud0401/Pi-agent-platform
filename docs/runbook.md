@@ -155,7 +155,7 @@ profiles/lot-status/
 - `piMcp`: `false`면 `--no-mcp`. `agent/mcp.json`의 서버에 연결하지 않는다. MCP 서버 선택(17장)이 정하는 도출값이라 직접 편집으로는 못 바꾼다(400).
 - `piExtensions`: `false`면 `--no-extensions`. `agent/extensions`, `settings.json`의 `extensions`·`packages`와 내장 확장을 끈다. 경로 차단(`-e <path-guard>`)은 명시 경로라 계속 로드된다. `piMcp`가 `true`면 `-e builtin:mcp`를 함께 넘긴다.
 - NFS에서 손으로 만든 프로파일은 이 필드가 없으면 모두 켜짐이다. **웹에서 만든 프로파일(런타임 1.5 이상)은 세 값이 `false`로 시작한다**(편집 화면 "Pi 1.5 자동 로드"에서 켠다. 켤 때마다 경고가 뜬다). Pi 1.5 미만 런타임 프로파일에는 `false`를 저장할 수 없다(422).
-- 실제 Pi 1.5.2에서 세 플래그를 모두 끄고 확인한 것: 시작, 스킬 목록, `/skill:<이름>`, `--fork`, 경로 차단이 모두 정상이고 `AGENTS.md`만 프롬프트에서 빠진다.
+- 실제 Pi 1.5.2에서 세 플래그를 모두 끄고 확인한 것: 시작, 스킬 목록, `/skill:<이름>`, 경로 차단이 모두 정상이고 `AGENTS.md`만 프롬프트에서 빠진다.
 - 런타임이 1.5 미만이면 NFS에서 손으로 적은 위 세 플래그도 Pi에 넘기지 않는다(옛 Pi가 모르는 옵션으로 거부할 수 있음).
 - `modelRefs`·`skills`·`mcpServers`·`mcpTools`·`piMcp`·`piMcpLocal`은 이후 화면이 쓰는 값이라 "profile.json 직접 편집"으로는 바꿀 수 없다(400).
 
@@ -235,9 +235,9 @@ node src/agent-server/main.ts
 
 관문 호스트에서(`gw` 계정, `NFS_ROOT`만 필요):
 ```sh
-NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject admin --profiles lot-status --admin --base
+NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject admin --profiles lot-status --admin
 ```
-키(`ak_...`)가 출력된다. 키 원문은 해시와 함께 `COOKIE_SECRET`으로 암호화(AES-256-GCM)해 저장되어 관리 화면 **인증키 → 보기**로 다시 볼 수 있다. `COOKIE_SECRET`이 없으면 해시만 남아 한 번만 나오고, `COOKIE_SECRET`을 바꾸면 기존 키의 원문은 볼 수 없게 된다(키는 계속 동작). `--base`는 기준 세션에 메시지를 보낼 수 있는 권한(`canWriteBaseSession`)이다. 이 명령에는 만료 옵션이 없다. 이 명령으로 만든 키도 원문을 저장하려면 관문과 같은 `COOKIE_SECRET`을 환경에 넣고 실행한다.
+키(`ak_...`)가 출력된다. 키 원문은 해시와 함께 `COOKIE_SECRET`으로 암호화(AES-256-GCM)해 저장되어 관리 화면 **인증키 → 보기**로 다시 볼 수 있다. `COOKIE_SECRET`이 없으면 해시만 남아 한 번만 나오고, `COOKIE_SECRET`을 바꾸면 기존 키의 원문은 볼 수 없게 된다(키는 계속 동작). 이 명령에는 만료 옵션이 없다. 예전 `--base` 옵션(기준 세션 권한)은 없어졌고, 주면 오류다. 이 명령으로 만든 키도 원문을 저장하려면 관문과 같은 `COOKIE_SECRET`을 환경에 넣고 실행한다.
 
 이후 키는 관리자 키로 `POST /v1/admin/keys`(발급), `GET /v1/admin/keys`(목록, 원문 저장 여부 `stored`), `GET /v1/admin/keys/<id>/key`(원문 보기, 없으면 404), `DELETE /v1/admin/keys/<id>`(폐기)를 쓴다. `POST /v1/admin/keys`는 본문에 `expiresAt`(ISO 시각)을 받는다. 이미 지난 `expiresAt`으로는 키를 발급할 수 없다(거부된다).
 
@@ -246,7 +246,7 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject admin --profiles lot
 ```sh
 GW=http://gateway:8080; KEY=ak_...
 
-# (1) 세션 생성. 기준 세션은 -d '{"profile":"lot-status","base":true,"lot":"L1"}' (base 권한 필요)
+# (1) 세션 생성. lot 작업이면 -d '{"profile":"lot-status","lot":"L1"}'
 curl -s -X POST $GW/v1/sessions -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   -d '{"profile":"lot-status","name":"test"}'            # -> {"id":"<ID>", ...}
 
@@ -256,10 +256,7 @@ curl -s -X POST $GW/v1/sessions/lot-status/<ID>/messages -H "Authorization: Bear
 curl -N -X POST $GW/v1/sessions/lot-status/<ID>/messages -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   -d '{"message":"현황 알려줘","stream":true}'            # -> data: {...} 줄들, 마지막이 {"type":"done",...}
 
-# (3) 복사 (기준 세션 -> 내 복사본)
-curl -s -X POST $GW/v1/sessions/lot-status/lot-L1/copy -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d '{"name":"mine"}'
-
-# 이름 바꾸기 (이름 없이 만든 세션은 첫 메시지 앞 40자가 이름이 된다. 기준 세션 제외)
+# 이름 바꾸기 (이름 없이 만든 세션은 첫 메시지 앞 40자가 이름이 된다)
 curl -s -X PUT $GW/v1/sessions/lot-status/<ID>/name -H "Authorization: Bearer $KEY" -H 'content-type: application/json' -d '{"name":"라인2 점검"}'
 
 # (4) 이력
@@ -269,9 +266,9 @@ curl -s $GW/v1/sessions/lot-status/<ID>/messages -H "Authorization: Bearer $KEY"
 curl -s -X PUT $GW/v1/sessions/lot-status/<ID>/model -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
   -d '{"model":"vllm-a/qwen"}'                           # -> 세션 meta ("model":"vllm-a/qwen")
 ```
-기준 세션 ID는 `lot-<lot ID>`. `<NFS>/agent/lots/<lot>/wiki/overview.md`(없으면 예전 `summary.md`)가 일반 파일로 있으면(심볼릭 링크는 붙이지 않는다) 그 lot 세션의 메시지마다 앞 16 KB가 `[lot 현황 요약]`으로 붙는다.
+세션은 모두 일반 세션이고 만든 사람(소유자)과 관리자만 보고 쓰고 지울 수 있다. lot을 주면 작업 폴더가 그 lot 폴더가 된다. **기준 세션과 세션 복사는 없어졌다.** 예전에 만든 기준 세션(`lot-<lot>`)·복사본은 `meta.json`에 `kind`(`base`/`copy`)·`source`가 남아 있어도 읽을 때 무시하고, 그 `owner`의 일반 세션으로 동작한다(목록·메시지·삭제는 소유자와 관리자만). 예전 기준 세션을 모두가 보던 일은 없다. 필요 없으면 관리자 화면에서 지운다. `users.json`·`keys.json`에 남은 `canWriteBaseSession`도 무시하고 API에 내보내지 않으며 다음에 쓸 때 사라진다. `<NFS>/agent/lots/<lot>/wiki/overview.md`(없으면 예전 `summary.md`)가 일반 파일로 있으면(심볼릭 링크는 붙이지 않는다) 그 lot 세션의 메시지마다 앞 16 KB가 `[lot 현황 요약]`으로 붙는다.
 
-**모델 바꾸기** (5): `model`은 그 프로파일의 `GET /v1/profiles` 항목 `models`(기본 모델이 첫째, 그 뒤 `models.json`의 모든 모델) 안에 있어야 한다. 목록 밖은 400 `model not allowed for this profile`, 런타임 1.5 미만 프로파일은 422(`models`에는 기본 모델 하나뿐), 쓸 수 없는 세션은 403(기준 세션은 `canWriteBaseSession` 필요). 실행 중인 Pi에는 RPC `set_model`로 바뀌고(진행 중인 턴이 끝난 뒤), 고른 모델은 같은 순서 안에서 세션 `meta.json`의 `model`에 기록되어 다음 기동 때 `--model`로 넘어간다(복사본도 물려받는다). 바로 뒤에 온 메시지도 새 모델로 간다. 실행 중인 Pi가 그 모델을 모르면(Pi가 뜬 뒤 프로파일에 더한 모델) 기록은 하고 그 Pi를 내린다. 다음 메시지가 새 모델로 다시 띄운다. 프로파일에도 없는 모델이면 502 `model switch failed`이고 아무것도 바뀌지 않는다. 기록에 실패하면(500) 그 Pi를 내려 다음 기동이 기록된 모델을 따르게 한다. 실험 P4-E4(실제 Pi 1.5.2): 다시 띄울 때는 세션 파일에 기록된 모델이 아니라 `--model`이 이긴다. 그래서 따로 맞추는 단계가 없다. 다시 띄워도 세션 파일에 `model_change` 줄이 더 생기지 않는다. 고른 모델이 나중에 프로파일에서 빠지거나 프로파일 런타임을 1.5 미만으로 내리면 그 세션은 기본 모델로 시작한다. `meta.json`의 값은 그대로 두고 따로 알리지 않는다. 생각 수준(thinking level)은 모델이 아니라 프로파일 단위다.
+**모델 바꾸기** (5): `model`은 그 프로파일의 `GET /v1/profiles` 항목 `models`(기본 모델이 첫째, 그 뒤 `models.json`의 모든 모델) 안에 있어야 한다. 목록 밖은 400 `model not allowed for this profile`, 런타임 1.5 미만 프로파일은 422(`models`에는 기본 모델 하나뿐), 남의 세션은 403. 실행 중인 Pi에는 RPC `set_model`로 바뀌고(진행 중인 턴이 끝난 뒤), 고른 모델은 같은 순서 안에서 세션 `meta.json`의 `model`에 기록되어 다음 기동 때 `--model`로 넘어간다. 바로 뒤에 온 메시지도 새 모델로 간다. 실행 중인 Pi가 그 모델을 모르면(Pi가 뜬 뒤 프로파일에 더한 모델) 기록은 하고 그 Pi를 내린다. 다음 메시지가 새 모델로 다시 띄운다. 프로파일에도 없는 모델이면 502 `model switch failed`이고 아무것도 바뀌지 않는다. 기록에 실패하면(500) 그 Pi를 내려 다음 기동이 기록된 모델을 따르게 한다. 실험 P4-E4(실제 Pi 1.5.2): 다시 띄울 때는 세션 파일에 기록된 모델이 아니라 `--model`이 이긴다. 그래서 따로 맞추는 단계가 없다. 다시 띄워도 세션 파일에 `model_change` 줄이 더 생기지 않는다. 고른 모델이 나중에 프로파일에서 빠지거나 프로파일 런타임을 1.5 미만으로 내리면 그 세션은 기본 모델로 시작한다. `meta.json`의 값은 그대로 두고 따로 알리지 않는다. 생각 수준(thinking level)은 모델이 아니라 프로파일 단위다.
 
 ## 7. 에이전트 서버 추가
 
@@ -350,7 +347,7 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 - 다른 사용자의 비밀번호도 관리자가 사용자 화면에서 설정한다(`PUT /v1/admin/users/<사번>/password {"password"}`). 비밀번호는 `users.json`에 scrypt 해시로만 저장되고 목록 API에는 `hasPassword`만 나온다.
 - 비밀번호 계정을 모두 지우면 다음 기동 때 `admin`/`pass00`이 다시 생긴다.
 
-**사용자·키 화면의 확인과 수정**: 사용자 화면에서 **관리자**를 켜거나 **정지**를 켤 때는 먼저 인라인 확인("예/아니오")이 뜬다(끄는 것은 바로 적용). 인증키 화면의 **고치기**로 키의 프로파일·관리자·기준 세션·만료일을 바꾼다(키 값과 대상은 그대로). API: `PUT /v1/admin/keys/<id> {"profiles"?,"admin"?,"canWriteBaseSession"?,"expiresAt"?}`(`expiresAt`은 ISO 날짜-시각, 발급·수정 모두 `2027-06-30T00:00:00Z` 형식이 아니면 400. `expiresAt: null`은 만료 제거, 지난 날짜는 키를 바로 만료시킴, 빈 본문 400, 없는 id 404).
+**사용자·키 화면의 확인과 수정**: 사용자 화면에서 **관리자**를 켜거나 **정지**를 켤 때는 먼저 인라인 확인("예/아니오")이 뜬다(끄는 것은 바로 적용). 인증키 화면의 **고치기**로 키의 프로파일·관리자·만료일을 바꾼다(키 값과 대상은 그대로). API: `PUT /v1/admin/keys/<id> {"profiles"?,"admin"?,"expiresAt"?}`(`expiresAt`은 ISO 날짜-시각, 발급·수정 모두 `2027-06-30T00:00:00Z` 형식이 아니면 400. `expiresAt: null`은 만료 제거, 지난 날짜는 키를 바로 만료시킴, 빈 본문 400, 없는 id 404).
 
 **감사 로그**: 관문이 감사 로그를 `audit/`에 남긴다: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공·실패·잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id). 본문·키·비밀번호는 기록하지 않는다. 파일은 `<NFS>/agent/audit/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`(날짜는 UTC, 관문마다 파일이 따로라 여러 대가 한 파일에 덧붙이지 않는다)이고 한 줄이 JSON 하나다. 90일이 지난 파일은 기동할 때와 하루마다 지운다. 로그인 실패·잠금(인증 없이 만들 수 있는 줄)은 관문 프로세스당 하루 64 MiB를 넘으면 그날은 더 쓰지 않고 로그에 한 번 알린다. 관리 변경 등 인증된 줄에는 한도가 없다. 쿠키는 맞지만 Origin이 틀려 403으로 막힌 요청은 기록되지 않는다. 기록에 실패해도 요청은 실패하지 않는다. 관리자 화면 **감사 로그** 탭(`GET /v1/admin/audit?from&to&subject&limit`, 기본 최근 7일·200건, 최대 92일·1000건)에서 본다. 인증 안 된 요청(401)은 기록하지 않는다.
 
@@ -366,7 +363,7 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 
 **채팅의 모델 선택**: 프로파일에 모델이 둘 이상이고(Pi 1.5 이상) 그 세션에 쓸 수 있으면 채팅 머리에 **모델** 선택 상자가 나온다(이름은 `/` 뒤, 전체 이름은 툴팁). 바꾸면 바로 저장되고 다음 메시지부터 그 모델로 간다. 응답 중과 저장 중에는 바꿀 수 없고, 저장 중에는 전송도 잠긴다. 실패하면 원래 값으로 돌아가고 오류를 보여 준다. 다른 세션에 갔다 와도 고른 값이 그대로 보인다.
 
-**사용자 권한**: 키로 처음 로그인한 사용자는 **권한 없이** 등록된다(키의 권한은 쓰지 않는다). 관리자가 화면의 사용자 관리에서 프로파일·관리자·기준 세션 쓰기·**채팅** 권한을 준다. 미리 등록해 두면 첫 로그인 때 그 권한으로 들어간다. Bearer(API) 호출은 1단계처럼 키의 권한을 쓴다.
+**사용자 권한**: 키로 처음 로그인한 사용자는 **권한 없이** 등록된다(키의 권한은 쓰지 않는다). 관리자가 화면의 사용자 관리에서 프로파일·관리자·**채팅** 권한을 준다. 미리 등록해 두면 첫 로그인 때 그 권한으로 들어간다. Bearer(API) 호출은 1단계처럼 키의 권한을 쓴다.
 
 **채팅 권한**(`chat`): 꺼진 사용자는 로그인은 되지만 채팅 화면이 "채팅 사용 권한이 없습니다"로 바뀌고, 쿠키로 부르는 `/v1/*`(관리자 API 제외)가 403 `chat not allowed`가 된다. 새로 등록되는 사용자는 꺼져 있고, 이 기능 전부터 있던 기록(필드 없음)은 켜진 것으로 본다. 관리자는 항상 켜져 있다. Bearer 키 호출(API·메신저·MCP)에는 적용되지 않는다.
 
@@ -388,14 +385,13 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
   ```json
   { "url": "https://<관문>/mcp", "headers": { "Authorization": "Bearer ak_…" } }
   ```
-- **도구 7개**. 세션 삭제와 관리자 기능은 MCP에 없으므로 REST나 화면을 쓴다.
+- **도구 6개**. 세션 삭제와 관리자 기능은 MCP에 없으므로 REST나 화면을 쓴다.
 
 | 도구 | 입력 | 결과 |
 |---|---|---|
 | `list_profiles` | 없음 | 쓸 수 있는 프로파일 목록 `profiles` |
-| `list_sessions` | `profile`, 선택 `lot` | 본인 세션과 기준 세션 목록 `sessions` |
-| `create_session` | `profile`, 선택 `lot`, `base`, `name` | 만든 세션 정보 |
-| `copy_session` | `profile`, `id`, 선택 `name` | 복사된 본인 세션 정보 |
+| `list_sessions` | `profile`, 선택 `lot` | 본인 세션 목록 `sessions`(관리자는 전체) |
+| `create_session` | `profile`, 선택 `lot`, `name` | 만든 세션 정보 |
 | `send_message` | `profile`, `id`, `message`, 선택 `timeoutSec`(1~3600) | 답변 `text`(끝날 때까지 기다린다) |
 | `get_history` | `profile`, `id` | 메시지 기록 `messages` |
 | `abort` | `profile`, `id` | 진행 중인 실행을 멈춘다. `{ ok: true }` |
@@ -481,7 +477,7 @@ NFS에는 `:z` 재표시가 되지 않는 경우가 많다. `CONTAINER_EXTRA_ARG
 - 수동 확인: `<runtime> ps -a --filter label=agent-server`
 
 ### 기존 세션
-4단계 이전에 만든 세션(`meta.json`에 `filesDir`가 없음)을 컨테이너 프로파일로 열면 422 `session predates container isolation; copy it first`이다. 복사해서 쓴다(복사본은 새 구조로 생긴다).
+4단계 이전에 만든 세션(`meta.json`에 `filesDir`가 없음)을 컨테이너 프로파일로 열면 422 `session predates container isolation; create a new session`이다. 세션 복사 기능은 없어졌으므로 새 세션을 만들어 쓴다(옛 세션은 관리자 화면에서 지운다).
 
 ### 접속 키 노출
 컨테이너 안 에이전트는 자기 프로파일의 `models.json` 키를 셸로 읽을 수 있다(모델 서버 접속에 필요하기 때문). 프로파일마다 다른 키를 써서 피해 범위를 그 프로파일로 줄인다.
@@ -786,7 +782,7 @@ NFS_ROOT=<NFS> GATEWAY_URL=http://<관문 주소>:<포트> BRIDGE_KEY=<인증키
 NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject messenger-bridge --profiles <프로파일,…>
 ```
 
-- `--base`와 `--admin`을 주지 않는다. 키는 기준 세션을 만들 권한(`canWriteBaseSession`)이 없다. 그래서 `/lot`은 기준 세션 `lot-<lot>`이 이미 있는 lot에서만 된다. 없으면 복사가 404, 기준 세션 만들기가 403이라 "기준 세션이 아직 없습니다. 관리자가 먼저 만들어야 합니다." 글이 가고, 대화방의 연결은 바뀌지 않는다. 기준 세션은 관리자 키나 외부 시스템이 미리 만든다.
+- `--admin`을 주지 않는다. `/lot <lot>`은 그 lot으로 새 일반 세션을 만들어 연결하므로 lot에 미리 만들어 둘 것이 없다.
 - `--profiles`에 없는 프로파일로 `/new`·`/lot`을 하면 관문이 403을 주고, "권한" 글이 간다.
 - 세션 소유자와 관문 감사 로그의 subject는 이 키의 subject(`messenger-bridge`) 하나다. 메신저 사용자, 대화방, 세션의 대응은 이 서비스 로그의 `"message"` 줄에만 남는다.
 - 키 원문은 해시와 함께 `COOKIE_SECRET`으로 암호화(AES-256-GCM)해 저장되어 관리 화면 **인증키 → 보기**로 다시 볼 수 있다. `COOKIE_SECRET`이 없으면 해시만 남아 한 번만 나오고, `COOKIE_SECRET`을 바꾸면 기존 키의 원문은 볼 수 없게 된다(키는 계속 동작).
@@ -809,7 +805,7 @@ node -e 'const c=require("crypto");const ts=String(Math.floor(Date.now()/1000));
 
 | 입력 | 동작 |
 |---|---|
-| `/lot <lot> [프로파일]` | lot의 기준 세션 복사본을 만들어 이 대화방에 연결한다. 프로파일을 생략하면 `DEFAULT_PROFILE`. **호출할 때마다 복사본이 하나 더 생긴다** |
+| `/lot <lot> [프로파일]` | lot으로 새 세션을 만들어 이 대화방에 연결한다(작업 폴더는 그 lot, 위키 개요가 붙는다). 프로파일을 생략하면 `DEFAULT_PROFILE`. **호출할 때마다 세션이 하나 더 생긴다** |
 | `/new [프로파일]` | lot 없는 새 세션을 만들어 연결한다. 호출할 때마다 세션이 하나 생긴다 |
 | `/stop` | 연결된 세션의 진행 중인 작업을 중단한다 |
 | `/where` | 연결된 프로파일·세션·lot을 보여준다 |
@@ -835,7 +831,7 @@ node -e 'const c=require("crypto");const ts=String(Math.floor(Date.now()/1000));
 - 관문이 내려가 있거나 시간이 넘으면 "잠시 뒤 다시" 글이 간다. 글에는 관문의 주소·포트·예외 원문이 들어가지 않는다.
 - seen 파일을 만든 뒤 처리 도중에 서비스가 죽으면 그 글은 처리되지 않는다. 같은 글을 재전송해도 seen 파일이 있어 무시된다. 사용자가 다시 보내야 한다. 코드로 막지 않았다.
 - SIGTERM/SIGINT를 받으면 처리 중인 답이 끝날 때까지 기다린 뒤 끝난다. 두 번째 신호는 기다리지 않고 바로 끝낸다.
-- 복사본 세션은 자동으로 지워지지 않는다. `/lot`을 할 때마다 하나씩 생기니 관리자 화면에서 정리한다.
+- 세션은 자동으로 지워지지 않는다. `/lot`·`/new`를 할 때마다 하나씩 생기니 관리자 화면에서 정리한다.
 - `ALLOWED_USERS` 밖의 사용자 글은 답 없이 200으로 끝난다. 이때 seen 파일은 만들지 않는다.
 - 로그: `"message"` 줄에 `user`, `conversation`, `profile`, `session`, `ms`가 남는다. 메시지 본문, 인증키, 비밀값, 관문 주소는 남지 않는다. 오류 줄에는 예외의 코드 이름(예: `ECONNREFUSED`)만 남는다.
 

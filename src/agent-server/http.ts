@@ -5,16 +5,15 @@ import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "copy" | "remove" | "setModel" | "rename">;
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename">;
 export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const createBody = {
-  type: "object", additionalProperties: false, required: ["kind"],
-  properties: { id: str, kind: { enum: ["base", "copy", "plain"] }, lot: str, name: str },
+  type: "object", additionalProperties: false,
+  properties: { id: str, lot: str, name: str },
 } as const;
 const modelBody = { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 1, maxLength: 264 } } } as const;
-const copyBody = { type: "object", additionalProperties: false, properties: { name: str } } as const;
 const nameBody = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 100 } } } as const;
 const messageBody = {
   type: "object", additionalProperties: false, required: ["message"],
@@ -68,7 +67,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.post<{ Params: { profile: string }; Body: any }>("/internal/sessions/:profile", { schema: { body: createBody } }, async (req) => {
     names(req.params);
     const owner = caller(req.headers);
-    return manager.create({ ...(req.body as { kind: "base" | "copy" | "plain" }), profile: req.params.profile, owner });
+    return manager.create({ ...(req.body as { id?: string; lot?: string; name?: string }), profile: req.params.profile, owner });
   });
   app.get<{ Params: P }>("/internal/sessions/:profile/:id", async (req) => { names(req.params); return manager.get(req.params.profile, req.params.id); });
   app.get<{ Params: P }>("/internal/sessions/:profile/:id/messages", async (req) => {
@@ -79,11 +78,6 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     names(req.params);
     await manager.abort(req.params.profile, req.params.id);
     return reply.code(204).send();
-  });
-  app.post<{ Params: P; Body: any }>("/internal/sessions/:profile/:id/copy", { schema: { body: copyBody } }, async (req) => {
-    names(req.params);
-    const owner = caller(req.headers);
-    return manager.copy(req.params.profile, req.params.id, owner, (req.body as { name?: string } | undefined)?.name);
   });
   app.put<{ Params: P; Body: { model: string } }>("/internal/sessions/:profile/:id/model", { schema: { body: modelBody } }, async (req) => {
     names(req.params);

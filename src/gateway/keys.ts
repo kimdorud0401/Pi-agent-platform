@@ -7,7 +7,7 @@ import type { Caller } from "../shared/types.ts";
 // enc: the key itself, AES-256-GCM under a key derived from the secret (COOKIE_SECRET), so admins can view it later.
 export type KeyRecord = {
   id: string; hash: string; enc?: string; subject: string; profiles: string[];
-  admin: boolean; canWriteBaseSession: boolean; expiresAt?: string; createdAt: string;
+  admin: boolean; expiresAt?: string; createdAt: string;
 };
 type KeyFile = { keys: KeyRecord[] };
 
@@ -50,7 +50,7 @@ export class KeyStore {
     }
   }
 
-  async issue(input: { subject: string; profiles: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string }): Promise<{ id: string; key: string }> {
+  async issue(input: { subject: string; profiles: string[]; admin?: boolean; expiresAt?: string }): Promise<{ id: string; key: string }> {
     if (input.expiresAt !== undefined && Number.isNaN(Date.parse(input.expiresAt))) {
       throw Object.assign(new Error("invalid expiresAt"), { statusCode: 400 });
     }
@@ -65,7 +65,7 @@ export class KeyStore {
     if (!Array.isArray(data.keys)) throw new Error("keys.json is corrupt: no keys array");
     data.keys.push({
       id, hash: sha256(key), enc: this.seal(key), subject: input.subject, profiles: input.profiles,
-      admin: input.admin ?? false, canWriteBaseSession: input.canWriteBaseSession ?? false,
+      admin: input.admin ?? false,
       expiresAt: input.expiresAt, createdAt: new Date().toISOString(),
     });
     await mkdir(dirname(this.file), { recursive: true });
@@ -84,11 +84,11 @@ export class KeyStore {
     // Invalid or empty expiresAt fails closed: Date.parse gives NaN, and NaN > now is false.
     if (rec.expiresAt !== undefined && !(Date.parse(rec.expiresAt) > now.getTime())) return null;
     if (!isStringArray(rec.profiles)) return null;
-    return { subject: rec.subject, profiles: [...rec.profiles], admin: rec.admin === true, canWriteBaseSession: rec.canWriteBaseSession === true };
+    return { subject: rec.subject, profiles: [...rec.profiles], admin: rec.admin === true };
   }
 
   async list(): Promise<(Omit<KeyRecord, "hash" | "enc"> & { stored: boolean })[]> {
-    return (await this.load()).map(({ hash: _hash, enc, profiles, ...rest }) => ({ ...rest, profiles: [...profiles], stored: typeof enc === "string" }));
+    return (await this.load()).map(({ hash: _hash, enc, profiles, canWriteBaseSession: _b, ...rest }: KeyRecord & { canWriteBaseSession?: unknown }) => ({ ...rest, profiles: [...profiles], stored: typeof enc === "string" }));
   }
 
   async revoke(id: string): Promise<boolean> {
@@ -102,8 +102,8 @@ export class KeyStore {
     return true;
   }
 
-  // Changes only profiles, admin, canWriteBaseSession and expiresAt (null removes the expiry; a past date expires the key at once).
-  async update(id: string, patch: { profiles?: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string | null }): Promise<(Omit<KeyRecord, "hash" | "enc"> & { stored: boolean }) | null> {
+  // Changes only profiles, admin and expiresAt (null removes the expiry; a past date expires the key at once).
+  async update(id: string, patch: { profiles?: string[]; admin?: boolean; expiresAt?: string | null }): Promise<(Omit<KeyRecord, "hash" | "enc"> & { stored: boolean }) | null> {
     if (typeof patch.expiresAt === "string" && Number.isNaN(Date.parse(patch.expiresAt))) throw Object.assign(new Error("invalid expiresAt"), { statusCode: 400 });
     // shortcut: same lost-update risk as issue(); fine for admin-only, low-rate writes.
     const data = await readJson<KeyFile>(this.file);
@@ -113,11 +113,11 @@ export class KeyStore {
     if (!rec) return null;
     if (patch.profiles !== undefined) rec.profiles = [...patch.profiles];
     if (patch.admin !== undefined) rec.admin = patch.admin;
-    if (patch.canWriteBaseSession !== undefined) rec.canWriteBaseSession = patch.canWriteBaseSession;
+    delete (rec as { canWriteBaseSession?: unknown }).canWriteBaseSession; // legacy field dropped on write
     if (patch.expiresAt === null) delete rec.expiresAt;
     else if (patch.expiresAt !== undefined) rec.expiresAt = patch.expiresAt;
     await writeJson(this.file, data);
-    const { hash: _h, enc, profiles, ...rest } = rec;
+    const { hash: _h, enc, profiles, canWriteBaseSession: _b, ...rest } = rec as KeyRecord & { canWriteBaseSession?: unknown };
     return { ...rest, profiles: [...profiles], stored: typeof enc === "string" };
   }
 

@@ -193,7 +193,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     })));
 
   v1.put<{ Params: { subject: string }; Body: UserPatch }>("/admin/users/:subject", opts({
-    body: { type: "object", additionalProperties: false, properties: { admin: { type: "boolean" }, profiles: { type: "array", items: str, maxItems: 200 }, canWriteBaseSession: { type: "boolean" }, disabled: { type: "boolean" }, chat: { type: "boolean" } } },
+    body: { type: "object", additionalProperties: false, properties: { admin: { type: "boolean" }, profiles: { type: "array", items: str, maxItems: 200 }, disabled: { type: "boolean" }, chat: { type: "boolean" } } },
   }), async (req) => {
     const subject = subjectOf(req, req.params.subject);
     if (subject === req.caller!.subject && (req.body.admin === false || req.body.disabled === true)) throw fail(400, "cannot remove your own admin access");

@@ -8,7 +8,7 @@ export type HandlerDeps = { gw: Gw; state: State; defaultProfile?: string; reply
 export type Handled = { text: string; profile?: string; session?: string };
 
 export const HELP = [
-  "/lot <lot> [프로파일] - 해당 lot의 기준 세션 복사본에 연결",
+  "/lot <lot> [프로파일] - 해당 lot으로 새 세션을 만들어 연결",
   "/new [프로파일] - 새 세션을 만들어 연결",
   "/stop - 진행 중인 작업 중단",
   "/where - 현재 연결 확인",
@@ -36,14 +36,7 @@ export function createHandler(d: HandlerDeps): (msg: IncomingMessage) => Promise
       return { text: "오류: lot 또는 프로파일 이름이 올바르지 않습니다." };
     }
     if (!profile) return { text: "오류: 프로파일을 지정해 주세요. 예: /lot <lot> <프로파일>" };
-    const copy = () => d.gw("POST", `/v1/sessions/${profile}/lot-${lotName}/copy`, {}, msgTimeout);
-    let r = await copy();
-    if (r.status === 404) {
-      const made = await d.gw("POST", "/v1/sessions", { profile, lot: lotName, base: true });
-      if (made.status === 403) return { text: "기준 세션이 아직 없습니다. 관리자가 먼저 만들어야 합니다." };
-      if (!ok(made)) return fail(made);
-      r = await copy();
-    }
+    const r = await d.gw("POST", "/v1/sessions", { profile, lot: lotName });
     if (!ok(r)) return fail(r);
     if (typeof r.body?.id !== "string") return fail({ status: 502, body: undefined }); // keep the old binding
     const session: string = r.body.id;

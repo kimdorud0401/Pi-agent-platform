@@ -25,5 +25,4 @@ export interface AgentHandle {
 }
 export interface AgentAdapter {
   start(spec: StartSpec): Promise<AgentHandle>;
-  fork(spec: StartSpec & { sourceFile: string }): Promise<void>; // creates the copy's session file in sessionDir
 }

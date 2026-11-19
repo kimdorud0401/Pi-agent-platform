@@ -20,13 +20,12 @@ const obj = (properties: object, required: string[] = []) => ({ type: "object", 
 const ref = { profile: str, id: str };
 const { message, timeoutSec } = schemas.message.properties;
 const out = (required: string[], properties: object = {}) => ({ type: "object", required, properties });
-const sessionOut = out(["id", "profile", "kind", "owner"]);
+const sessionOut = out(["id", "profile", "owner"]);
 
 export const TOOLS: ReadonlyArray<{ name: string; description: string; inputSchema: object; outputSchema: object }> = [
   { name: "list_profiles", description: "List the agent profiles you may use.", inputSchema: obj({}), outputSchema: out(["profiles"], { profiles: { type: "array" } }) },
-  { name: "list_sessions", description: "List the sessions of a profile you can see (your own and base sessions), optionally filtered by lot.", inputSchema: schemas.listQuery, outputSchema: out(["sessions"], { sessions: { type: "array" } }) },
-  { name: "create_session", description: "Create a session in a profile. base: true makes a shared base session and needs a lot and the base-session write permission.", inputSchema: schemas.create, outputSchema: sessionOut },
-  { name: "copy_session", description: "Copy a session (typically a base session) into your own copy, keeping its history.", inputSchema: obj({ ...ref, name: str }, ["profile", "id"]), outputSchema: sessionOut },
+  { name: "list_sessions", description: "List the sessions of a profile you can see (your own; admins see all), optionally filtered by lot.", inputSchema: schemas.listQuery, outputSchema: out(["sessions"], { sessions: { type: "array" } }) },
+  { name: "create_session", description: "Create a session in a profile. With lot, the session works in that lot folder and gets its wiki overview.", inputSchema: schemas.create, outputSchema: sessionOut },
   { name: "send_message", description: "Send a message and wait until the answer is complete. If the connection drops the run keeps going: check get_history before sending again. Use abort to stop a run.", inputSchema: obj({ ...ref, message, timeoutSec }, ["profile", "id", "message"]), outputSchema: out(["text"], { text: { type: "string" }, structured: {} }) },
   { name: "get_history", description: "Get the message history of a session.", inputSchema: obj(ref, ["profile", "id"]), outputSchema: out(["messages"], { messages: { type: "array" } }) },
   { name: "abort", description: "Stop the run in progress in a session.", inputSchema: obj(ref, ["profile", "id"]), outputSchema: out(["ok"]) },
@@ -54,7 +53,6 @@ const run = (ops: Ops, ctx: OpCtx, name: string, a: Args, onEvent?: (e: { type: 
     case "list_profiles": return ops.listProfiles(ctx);
     case "list_sessions": return ops.listSessions(ctx, a as any);
     case "create_session": return ops.createSession(ctx, a as any);
-    case "copy_session": return ops.copySession(ctx, a as any);
     case "send_message": return ops.sendMessage(ctx, a as any, onEvent);
     case "get_history": return ops.history(ctx, a as any);
     default: return ops.abort(ctx, a as any);

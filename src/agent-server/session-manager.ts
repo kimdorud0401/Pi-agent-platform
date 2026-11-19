@@ -9,7 +9,7 @@ import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { loadProfile, runtimeAtLeast15 } from "../shared/profile.ts";
 import type { Profile } from "../shared/profile.ts";
-import type { SessionKind, SessionMeta } from "../shared/types.ts";
+import type { SessionMeta } from "../shared/types.ts";
 import type { AgentAdapter, StartSpec, TurnUsage } from "./adapter.ts";
 import { appendUsage } from "./usage.ts";
 import type { UsageLine } from "./usage.ts";
@@ -119,7 +119,7 @@ export class SessionManager {
       if (!a) throw new Error(`no adapter for agent "${s.profile.agent}"`);
       return a;
     };
-    this.adapter = { start: (s) => pick(s).start(s), fork: (s) => pick(s).fork(s) };
+    this.adapter = { start: (s) => pick(s).start(s) };
   }
 
   get activeCount(): number {
@@ -311,7 +311,7 @@ export class SessionManager {
         this.cfg.log?.(`container profile ${profile.name}: missing ${(setup ? setup.missing : ["CONTAINER_RUNTIME", "CONTAINER_IMAGE", "CONTAINER_NETWORK"]).join(", ")}`);
         throw Object.assign(new Error("container runtime not configured"), { statusCode: 422 });
       }
-      if (meta.filesDir !== "pi") throw Object.assign(new Error("session predates container isolation; copy it first"), { statusCode: 422 });
+      if (meta.filesDir !== "pi") throw Object.assign(new Error("session predates container isolation; create a new session"), { statusCode: 422 });
     }
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
@@ -346,25 +346,17 @@ export class SessionManager {
     return spec;
   }
 
-  async create(input: { profile: string; id?: string; kind: SessionKind; owner: string; lot?: string; name?: string }): Promise<SessionMeta> {
+  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string }): Promise<SessionMeta> {
     this.notStopped();
     assertName("profile", input.profile);
     if (input.lot !== undefined) assertName("lot", input.lot);
-    let id = input.id ?? randomUUID();
-    if (input.kind === "base") {
-      if (!input.lot) throw Object.assign(new Error("base session needs a lot"), { statusCode: 400 });
-      id = `lot-${input.lot}`;
-    }
+    const id = input.id ?? randomUUID();
     assertName("session", id);
     await loadProfile(this.p, input.profile); // 404 / 422 for an unknown or unusable profile
-    const existing = await readJson<SessionMeta>(this.metaFile(input.profile, id));
-    if (existing) {
-      if (input.kind === "base") return existing;
-      throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
-    }
+    if (await readJson<SessionMeta>(this.metaFile(input.profile, id))) throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
     const now = new Date().toISOString();
     const meta: SessionMeta = {
-      id, profile: input.profile, kind: input.kind, owner: input.owner,
+      id, profile: input.profile, owner: input.owner,
       ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}),
       filesDir: "pi", createdAt: now, lastUsedAt: now,
     };
@@ -404,8 +396,8 @@ export class SessionManager {
       const r = await this.runnerOf(h).send(message, { ...opts, summaryFile, onUsage });
       try {
         // contextPct null (just compacted) clears the old value: a stale high percentage would keep warning.
-        // An unnamed session takes its first message as name; a base session keeps showing its lot.
-        const name = !meta.name && meta.kind !== "base" ? cleanName(message, AUTO_NAME_MAX) : "";
+        // An unnamed session takes its first message as name.
+        const name = !meta.name ? cleanName(message, AUTO_NAME_MAX) : "";
         await this.patchMeta(h, { lastUsedAt: new Date().toISOString(), ...(r.usage ? { contextPct: r.usage.contextPct ?? undefined } : {}), ...(name ? { name } : {}) });
       } catch {} // the answer exists; a failed bookkeeping write must not hide it
       return r;
@@ -469,42 +461,6 @@ export class SessionManager {
 
   abort(profile: string, id: string): Promise<void> {
     return this.use(profile, id, false, async (h) => { await h.runner?.abort(); });
-  }
-
-  copy(profile: string, id: string, owner: string, name?: string): Promise<SessionMeta> {
-    return this.use(profile, id, false, async (h) => {
-      return this.runnerOf(h).runBetweenTurns(() => this.doCopy(profile, id, owner, name)); // no turn in flight while forking
-    });
-  }
-
-  private async doCopy(profile: string, id: string, owner: string, name?: string): Promise<SessionMeta> {
-    const [src, prof] = await Promise.all([this.get(profile, id), loadProfile(this.p, profile)]);
-    const now = new Date().toISOString();
-    const meta: SessionMeta = {
-      id: randomUUID(), profile, kind: "copy", owner, source: id,
-      ...(src.lot ? { lot: src.lot } : {}), ...(name ? { name } : {}), ...(src.model ? { model: src.model } : {}), filesDir: "pi", createdAt: now, lastUsedAt: now,
-    };
-    const srcDir = piFilesDir(this.p.sessionDir(profile, id), src);
-    const dir = this.p.sessionDir(profile, meta.id);
-    const file = (await readdir(srcDir)).find((f) => f.endsWith(".jsonl"));
-    await mkdir(piFilesDir(dir, meta), { recursive: true });
-    try {
-      if (file) {
-        const spec = await this.specFor(prof, meta);
-        try {
-          // A legacy source folder also holds meta.json and lease files: mount only its .jsonl.
-          if (spec.container) spec.container.mounts.push({ path: src.filesDir === "pi" ? srcDir : path.join(srcDir, file), readOnly: true });
-          await this.adapter.fork({ ...spec, sourceFile: path.join(srcDir, file) });
-        } finally {
-          await rm(path.join(this.cfg.localRunDir, profile, meta.id), { recursive: true, force: true }).catch(() => {});
-        }
-      }
-      await writeJson(this.metaFile(profile, meta.id), meta);
-    } catch (e) {
-      await rm(dir, { recursive: true, force: true }).catch(() => {});
-      throw e;
-    }
-    return meta;
   }
 
   async remove(profile: string, id: string): Promise<void> {

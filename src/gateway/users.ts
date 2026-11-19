@@ -5,8 +5,8 @@ import { readJson, writeJson } from "../shared/json-file.ts";
 import type { Caller } from "../shared/types.ts";
 
 // chat: may use the chat page (cookie logins only). A record without the field predates it and counts as allowed.
-export type UserRecord = { admin: boolean; profiles: string[]; canWriteBaseSession: boolean; disabled: boolean; chat?: boolean; passwordHash?: string; createdAt: string; lastLoginAt?: string };
-export type UserPatch = Partial<Pick<UserRecord, "admin" | "profiles" | "canWriteBaseSession" | "disabled" | "chat">>;
+export type UserRecord = { admin: boolean; profiles: string[]; disabled: boolean; chat?: boolean; passwordHash?: string; createdAt: string; lastLoginAt?: string };
+export type UserPatch = Partial<Pick<UserRecord, "admin" | "profiles" | "disabled" | "chat">>;
 type UserMap = Record<string, UserRecord>;
 type UserFile = { users: UserMap };
 
@@ -18,10 +18,10 @@ const isUserFile = (v: unknown): v is UserFile => {
 // Own keys only, so a subject such as "constructor" cannot match Object.prototype.
 const own = (users: UserMap, subject: string): UserRecord | undefined => (Object.hasOwn(users, subject) ? users[subject] : undefined);
 // Only the permission fields are stored, so a caller passing a whole Caller cannot write subject, passwordHash or other keys.
-const PATCH_KEYS = ["admin", "profiles", "canWriteBaseSession", "disabled", "chat"] as const;
+const PATCH_KEYS = ["admin", "profiles", "disabled", "chat"] as const;
 const pick = (p: UserPatch): UserPatch => Object.fromEntries(PATCH_KEYS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]])) as UserPatch;
 const newRecord = (seed: UserPatch, now: string): UserRecord => ({
-  admin: false, profiles: [], canWriteBaseSession: false, disabled: false, chat: false, ...pick(seed), createdAt: now,
+  admin: false, profiles: [], disabled: false, chat: false, ...pick(seed), createdAt: now,
 });
 
 const SCRYPT_LEN = 32;
@@ -54,11 +54,11 @@ export class UserStore {
     const rec = own(await this.load(), subject);
     if (this.adminSubjects.has(subject)) {
       const profiles = rec && isStringArray(rec.profiles) ? [...rec.profiles] : [];
-      return { subject, profiles, admin: true, canWriteBaseSession: true, chat: true };
+      return { subject, profiles, admin: true, chat: true };
     }
     if (!rec || !isStringArray(rec.profiles) || rec.disabled !== false) return null;
     const admin = rec.admin === true;
-    return { subject, profiles: [...rec.profiles], admin, canWriteBaseSession: rec.canWriteBaseSession === true, chat: admin || rec.chat !== false };
+    return { subject, profiles: [...rec.profiles], admin, chat: admin || rec.chat !== false };
   }
 
   // For Bearer callers: only a record with disabled:true blocks (no record = phase-1 key user); ADMIN_SUBJECTS never.
@@ -78,7 +78,7 @@ export class UserStore {
   async list(): Promise<Array<{ subject: string } & Omit<UserRecord, "passwordHash"> & { fixedAdmin: boolean; hasPassword: boolean }>> {
     const users = structuredClone(await this.load());
     return Object.entries(users).map(([subject, rec]) => {
-      const { passwordHash, ...rest } = rec ?? ({} as UserRecord);
+      const { passwordHash, canWriteBaseSession: _b, ...rest } = (rec ?? {}) as UserRecord & { canWriteBaseSession?: unknown };
       return { subject, ...rest, fixedAdmin: this.adminSubjects.has(subject), hasPassword: typeof passwordHash === "string" };
     });
   }
@@ -113,7 +113,7 @@ export class UserStore {
   // Registers a missing user with no permissions, then applies patch.
   async put(subject: string, patch: UserPatch): Promise<UserRecord> {
     return this.mutate((users) => {
-      const rec = { ...(own(users, subject) ?? newRecord({}, new Date().toISOString())), ...pick(patch) };
+      const { canWriteBaseSession: _old, ...rec } = { ...(own(users, subject) ?? newRecord({}, new Date().toISOString())), ...pick(patch) } as UserRecord & { canWriteBaseSession?: unknown }; // legacy field dropped on write
       if (!isStringArray(rec.profiles)) throw Object.assign(new Error("invalid profiles"), { statusCode: 400 });
       users[subject] = rec;
       return rec;

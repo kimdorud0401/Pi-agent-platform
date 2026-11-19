@@ -204,7 +204,7 @@ class PiHandle implements AgentHandle {
     if (!r.success) throw Object.assign(new Error("model switch failed"), { statusCode: 502, internalDetail: String(r.error ?? "unknown error") });
   }
 
-  // Pi reports session-cumulative totals (a respawn or fork starts with the inherited ones): usage() returns deltas against `base`.
+  // Pi reports session-cumulative totals (a respawn starts with the inherited ones): usage() returns deltas against `base`.
   private base: Totals | null = null;
   private baseWarned = false;
   log?: (warning: string) => void;
@@ -254,8 +254,5 @@ export const piAdapter: AgentAdapter = {
     h.log = spec.log;
     await h.initUsage();
     return h as AgentHandle;
-  },
-  async fork(spec) {
-    await (await launch(spec, ["--fork", spec.sourceFile])).stop();
   },
 };

@@ -38,7 +38,7 @@ const isoDateTime = { type: "string", minLength: 1, maxLength: 200, pattern: "^\
 const issueSchema = {
   issue: {
     type: "object", additionalProperties: false, required: ["subject", "profiles"],
-    properties: { subject: { type: "string", minLength: 1, maxLength: 128, pattern: "^[^\\x00-\\x1f\\x7f]+$" }, profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: isoDateTime },
+    properties: { subject: { type: "string", minLength: 1, maxLength: 128, pattern: "^[^\\x00-\\x1f\\x7f]+$" }, profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, expiresAt: isoDateTime },
   },
 } as const;
 
@@ -201,7 +201,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         const c = await authenticate(req, reply);
         if (c) req.caller = c;
         if (!c) return reply;
-        try { return { subject: c.subject, admin: c.admin, profiles: c.profiles, canWriteBaseSession: c.canWriteBaseSession, chat: c.chat !== false, hasPassword: await cfg.users.hasPassword(c.subject) }; } catch { return reply.code(503).send({ error: "user store unavailable" }); }
+        try { return { subject: c.subject, admin: c.admin, profiles: c.profiles, chat: c.chat !== false, hasPassword: await cfg.users.hasPassword(c.subject) }; } catch { return reply.code(503).send({ error: "user store unavailable" }); }
       });
     }, { prefix: "/auth" });
   }
@@ -226,13 +226,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
-    v1.post<{ Body: { profile: string; lot?: string; base?: boolean; name?: string } }>("/sessions", { schema: { body: schemas.create } }, async (req, reply) => {
+    v1.post<{ Body: { profile: string; lot?: string; name?: string } }>("/sessions", { schema: { body: schemas.create } }, async (req, reply) => {
       const r = await ops.createSession(ctxOf(req), req.body);
-      return reply.code(r.status).send(r.body);
-    });
-
-    v1.post<Params & { Body: { name?: string } }>("/sessions/:profile/:id/copy", { schema: { body: schemas.copy } }, async (req, reply) => {
-      const r = await ops.copySession(ctxOf(req), { ...req.params, name: req.body?.name });
       return reply.code(r.status).send(r.body);
     });
 
@@ -306,7 +301,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     };
     registerAdmin(v1, cfg, p);
     registerWiki(v1, p);
-    v1.post<{ Body: { subject: string; profiles: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string } }>(
+    v1.post<{ Body: { subject: string; profiles: string[]; admin?: boolean; expiresAt?: string } }>(
       "/admin/keys", { schema: { body: issueSchema.issue }, preValidation: adminOnly }, async (req, reply) => {
         req.audit = { target: req.body.subject }; // schema-checked: no control characters
         return reply.code(201).send(await cfg.keys.issue(req.body));
@@ -319,8 +314,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       req.auditEvent = "key_reveal"; // a GET, but it hands out a secret: recorded with the key id only
       return reply.header("cache-control", "no-store").send({ key });
     });
-    v1.put<{ Params: { id: string }; Body: { profiles?: string[]; admin?: boolean; canWriteBaseSession?: boolean; expiresAt?: string | null } }>(
-      "/admin/keys/:id", { schema: { body: { type: "object", additionalProperties: false, minProperties: 1, properties: { profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, canWriteBaseSession: { type: "boolean" }, expiresAt: { ...isoDateTime, type: ["string", "null"] } } } }, preValidation: adminOnly }, async (req) => {
+    v1.put<{ Params: { id: string }; Body: { profiles?: string[]; admin?: boolean; expiresAt?: string | null } }>(
+      "/admin/keys/:id", { schema: { body: { type: "object", additionalProperties: false, minProperties: 1, properties: { profiles: { type: "array", items: str, maxItems: 200 }, admin: { type: "boolean" }, expiresAt: { ...isoDateTime, type: ["string", "null"] } } } }, preValidation: adminOnly }, async (req) => {
         const rec = await cfg.keys.update(req.params.id, req.body);
         if (!rec) throw fail(404, "key not found");
         req.audit = { target: req.params.id };

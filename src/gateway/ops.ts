@@ -15,8 +15,7 @@ import { liveServers, pickServer } from "./route.ts";
 export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 export const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 export const schemas = {
-  create: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str, base: { type: "boolean" }, name: str } },
-  copy: { type: "object", additionalProperties: false, properties: { name: str } },
+  create: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str, name: str } },
   message: {
     type: "object", additionalProperties: false, required: ["message"],
     properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, stream: { type: "boolean" }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
@@ -34,8 +33,7 @@ export type MessageArgs = SessionRef & { message: string; timeoutSec?: number };
 export type Ops = {
   listProfiles(ctx: OpCtx): Promise<OpResult>;
   listSessions(ctx: OpCtx, a: { profile: string; lot?: string }): Promise<OpResult>;
-  createSession(ctx: OpCtx, a: { profile: string; lot?: string; base?: boolean; name?: string }): Promise<OpResult>;
-  copySession(ctx: OpCtx, a: SessionRef & { name?: string }): Promise<OpResult>;
+  createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string }): Promise<OpResult>;
   history(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   abort(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   remove(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
@@ -103,9 +101,8 @@ function rawRequest(addr: string, token: string, subject: string, method: string
 const profileOk = (c: Caller, profile: string) => {
   if (!c.admin && !c.profiles.includes(profile)) throw fail(403, "profile not allowed");
 };
-const canSee = (c: Caller, m: SessionMeta) => m.kind === "base" || m.owner === c.subject || c.admin;
-const canWrite = (c: Caller, m: SessionMeta) => (m.kind === "base" ? c.canWriteBaseSession : m.owner === c.subject || c.admin);
-const canRemove = (c: Caller, m: SessionMeta) => c.admin || (m.kind !== "base" && m.owner === c.subject);
+// Owner and admins only; one rule for reading, writing and deleting.
+const canUse = (c: Caller, m: SessionMeta) => m.owner === c.subject || c.admin;
 // What a chat may switch to: the default first, then every models.json model; below Pi 1.5 only the default. Listing and allow-list share this.
 const chatModels = async (pr: Profile) =>
   runtimeAtLeast15(pr.runtimeVersion) ? [...new Set([pr.model, ...(await listModelRefs(pr.agentDir))])] : [pr.model];
@@ -174,7 +171,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
   }
 
   const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec }) => {
-    const c = await loadSession(ctx, profile, id, canWrite);
+    const c = await loadSession(ctx, profile, id, canUse);
     return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) });
   };
 
@@ -193,42 +190,33 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
       const r = await toResult(await dispatch(profile, null, c.subject, "GET", sUrl(profile)));
       if (r.status !== 200) return r;
       const all = r.body as SessionMeta[];
-      return { status: 200, body: all.filter((m) => (lot === undefined || m.lot === lot) && (c.admin || m.kind === "base" || m.owner === c.subject)) };
+      return { status: 200, body: all.filter((m) => (lot === undefined || m.lot === lot) && canUse(c, m)) };
     },
 
-    async createSession(ctx, { profile, lot, base, name }) {
+    async createSession(ctx, { profile, lot, name }) {
       checkNames(ctx, profile, undefined, lot);
       const c = ctx.caller;
       profileOk(c, profile);
-      if (base) {
-        if (!c.canWriteBaseSession) throw fail(403, "base session needs canWriteBaseSession");
-        if (!lot) throw fail(400, "base session needs a lot");
-      }
-      return toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { kind: base ? "base" : "plain", ...(lot ? { lot } : {}), ...(name ? { name } : {}) }));
-    },
-
-    async copySession(ctx, { profile, id, name }) {
-      const c = await loadSession(ctx, profile, id, canSee);
-      return toResult(await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/copy"), name ? { name } : {}));
+      return toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { ...(lot ? { lot } : {}), ...(name ? { name } : {}) }));
     },
 
     async history(ctx, { profile, id }) {
-      const c = await loadSession(ctx, profile, id, canSee);
+      const c = await loadSession(ctx, profile, id, canUse);
       return toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, "/messages")));
     },
 
     async abort(ctx, { profile, id }) {
-      const c = await loadSession(ctx, profile, id, canWrite);
+      const c = await loadSession(ctx, profile, id, canUse);
       return toResult(await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/abort")));
     },
 
     async remove(ctx, { profile, id }) {
-      const c = await loadSession(ctx, profile, id, canRemove);
+      const c = await loadSession(ctx, profile, id, canUse);
       return toResult(await dispatch(profile, id, c.subject, "DELETE", sUrl(profile, id)));
     },
 
     async setModel(ctx, { profile, id, model }) {
-      const c = await loadSession(ctx, profile, id, canWrite);
+      const c = await loadSession(ctx, profile, id, canUse);
       const pr = await loadProfile(p, profile);
       if (!runtimeAtLeast15(pr.runtimeVersion)) throw fail(422, PI15);
       if (!(await chatModels(pr)).includes(model)) throw fail(400, "model not allowed for this profile");
@@ -236,7 +224,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>): Ops 
     },
 
     async rename(ctx, { profile, id, name }) {
-      const c = await loadSession(ctx, profile, id, canWrite);
+      const c = await loadSession(ctx, profile, id, canUse);
       return toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/name"), { name }));
     },
 

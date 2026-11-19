@@ -798,3 +798,63 @@ test("죽은 앞 프로세스가 남긴 새 서버 파일은 갱신이 멈춘 �
   assert.ok(Date.now() - t0 >= 500, `waited ${Date.now() - t0} ms`); // two renew intervals (2 x 300 ms)
   assert.equal(JSON.parse(readFileSync(path.join(p.serversDir, "s1.json"), "utf8")).active, 0);
 });
+
+test("drain: 쉬는 세션은 바로 놓고, 진행 중인 답은 끝나기를 기다리고, 새 세션은 503", async () => {
+  const { mk, p, pids } = setup();
+  const m = mk("s1");
+  await m.start();
+  const idle = await m.create(plain()), busy = await m.create(plain()), fresh = await m.create(plain());
+  await m.send("p1", idle.id, "x");
+  const running = m.send("p1", busy.id, "__hang__").catch((e) => e);
+  await until(() => m.activeCount === 2);
+  let done = false;
+  const d = m.drain(10_000).then((r) => { done = true; return r; });
+  await until(() => !alive(pids[0]));
+  assert.equal(await readLease(leaseFile(p, idle.id)), null); // another server can take it now
+  assert.equal(JSON.parse(readFileSync(path.join(p.serversDir, "s1.json"), "utf8")).draining, true);
+  await assert.rejects(m.send("p1", fresh.id, "x"), (e: any) => e.statusCode === 503 && /draining/.test(e.message));
+  await assert.rejects(m.send("p1", idle.id, "again"), (e: any) => e.statusCode === 503);
+  assert.equal(done, false);
+  assert.notEqual(await readLease(leaseFile(p, busy.id)), null);
+  assert.ok(alive(pids[1]));
+  await m.abort("p1", busy.id); // the held session still takes requests; here it ends the answer
+  await running;
+  assert.equal(await d, true);
+  assert.equal(await readLease(leaseFile(p, busy.id)), null);
+  assert.equal(m.activeCount, 0);
+});
+
+test("drain: 답이 안 끝나면 제한 시간 뒤 false, 끊는 신호가 오면 바로 false", async () => {
+  const { mk } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  const running = m.send("p1", s.id, "__hang__").catch((e) => e);
+  await until(() => m.activeCount === 1);
+  assert.equal(await m.drain(200), false);
+  const t0 = Date.now();
+  assert.equal(await m.drain(10_000, sleep(100)), false);
+  assert.ok(Date.now() - t0 < 2000);
+  assert.equal(m.activeCount, 1);
+  await m.stop();
+  await running;
+});
+
+test("서버 파일에 저장소 시계와의 차이를 적고, 5초 넘게 다르면 경고", async () => {
+  const { mk, p } = setup();
+  const file = path.join(p.serversDir, "s1.json");
+  const m = mk("s1");
+  await m.start();
+  await until(() => typeof JSON.parse(readFileSync(file, "utf8")).clockSkewMs === "number");
+  assert.ok(Math.abs(JSON.parse(readFileSync(file, "utf8")).clockSkewMs) < 3000);
+  await m.stop();
+  const logs: string[] = [];
+  const real = Date.now;
+  Date.now = () => real() + 60_000; // this server's clock runs a minute ahead of the storage
+  try {
+    const m2 = mk("s1", { log: (w) => logs.push(w) });
+    await m2.start();
+    await m2.stop();
+  } finally { Date.now = real; }
+  assert.equal(logs.filter((w) => /clock differs from the storage clock by (5\d|6\d)\.\d s/.test(w)).length, 1, logs.join("\n"));
+});

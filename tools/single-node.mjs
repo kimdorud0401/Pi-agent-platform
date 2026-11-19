@@ -56,7 +56,7 @@ const wikiProfile = cfg.WIKI_PROFILE || "lot-wiki";
 const hasWiki = existsSync(path.join(nfs, "agent", "profiles", wikiProfile, "profile.json"));
 const services = [
   hasWiki ? { name: "log-structurer", script: "src/log-structurer/main.ts", env: { WIKI_PROFILE: wikiProfile } } : null,
-  { name: "agent-server", script: "src/agent-server/main.ts", env: { PORT: agentPort, ADVERTISE_ADDR: `127.0.0.1:${agentPort}` } },
+  { name: "agent-server", script: "src/agent-server/main.ts", env: { PORT: agentPort, ADVERTISE_ADDR: `127.0.0.1:${agentPort}`, DRAIN_SEC: base.DRAIN_SEC ?? "10" } }, // inside STOP_WAIT_MS
   { name: "gateway", script: "src/gateway/main.ts", env: { PORT: gwPort } },
   cfg.BRIDGE_KEY ? { name: "messenger-bridge", script: "src/messenger-bridge/main.ts", env: { PORT: bridgePort, GATEWAY_URL: `http://127.0.0.1:${gwPort}` } } : null,
 ].filter(Boolean);

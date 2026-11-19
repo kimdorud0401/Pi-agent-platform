@@ -198,14 +198,15 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     // Files past the live window but within 24 h: the server stopped reporting (crash, hang).
     const stale = (await listServers(p)).filter((s) => !live.some((l) => l.addr === s.addr) && now - Date.parse(s.updatedAt) <= STALE_MAX_MS)
       .map(({ addr, active, updatedAt }) => ({ addr, active, max: null, ok: false, stale: true, updatedAt }));
-    return [...await Promise.all(live.map(async ({ addr, active }) => {
+    return [...await Promise.all(live.map(async ({ addr, active, draining, clockSkewMs }) => {
+      const extra = { ...(draining === true ? { draining: true } : {}), ...(typeof clockSkewMs === "number" ? { clockSkewMs } : {}) };
       try {
         const r = await fetch(`http://${addr}/internal/health`, { headers: { "x-internal-token": cfg.internalToken }, signal: AbortSignal.timeout(2000), redirect: "error" });
         if (!r.ok) throw new Error(String(r.status));
         const body: any = await r.json();
-        return { addr, active, max: typeof body?.max === "number" ? body.max : null, ok: true };
+        return { addr, active, max: typeof body?.max === "number" ? body.max : null, ok: true, ...extra };
       } catch {
-        return { addr, active, max: null, ok: false };
+        return { addr, active, max: null, ok: false, ...extra };
       }
     })), ...stale];
   });

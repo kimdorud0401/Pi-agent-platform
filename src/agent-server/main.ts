@@ -23,11 +23,14 @@ const intEnv = (name: string, def: number, max = Number.MAX_SAFE_INTEGER): numbe
 };
 const maxActive = intEnv("MAX_ACTIVE", 50);
 const port = intEnv("PORT", 8081, 65535);
+// How long a stop waits for running answers; 0: stop at once. Keep the service manager's stop timeout above it.
+const drainSec = env.DRAIN_SEC === "0" ? 0 : intEnv("DRAIN_SEC", 60, 3600);
 let container;
 try { container = parseContainerEnv(env, env.ADVERTISE_ADDR!); } catch (e) { fail((e as Error).message); }
+// LOCAL_RUN_DIR defaults per port: two servers on one host must not empty each other's folder.
 const manager = new SessionManager({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
-  localRunDir: env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), "agent-run"), adapters: { pi: piAdapter },
+  localRunDir: env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), `agent-run-${port}`), adapters: { pi: piAdapter },
   container, log: (m) => app.log.warn(m),
 });
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });
@@ -46,10 +49,20 @@ if (keepDays) {
 }
 if (container && "missing" in container) app.log.info(`container profiles disabled: missing ${container.missing.join(", ")}`);
 
-let closing = false;
+let closing = false, draining = false;
+let cutDrain!: () => void;
+const cut = new Promise<void>((r) => { cutDrain = r; });
 const shutdown = async () => {
-  if (closing) process.exit(1); // second signal: give up waiting
+  if (draining) { draining = false; return cutDrain(); } // second signal while draining: stop waiting for running answers
+  if (closing) process.exit(1); // a further signal: give up waiting
   closing = true;
+  if (drainSec) {
+    draining = true;
+    app.log.info(`draining: no new sessions, waiting up to ${drainSec}s for running answers`);
+    const clean = await manager.drain(drainSec * 1000, cut);
+    draining = false;
+    app.log.info(clean ? "drained" : "drain ended with answers still running: they are stopped now");
+  }
   // close() refuses new requests but waits for running ones; stopping the manager ends those runs so close can finish.
   const closed = app.close();
   await manager.stop();

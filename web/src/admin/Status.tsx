@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { fmt } from "./time.ts";
 import { PageHeader } from "../ui.tsx";
+import { WikiDialog } from "../Wiki.tsx";
 
-type Lot = { lot: string; summaryUpdatedAt: string | null; entries: number | null; unprocessed: number | null; truncated?: boolean; backlogBytes: number | null };
+type Lot = { lot: string; pages: number | null; wikiUpdatedAt: string | null; unprocessed: number | null; backlogBytes: number | null };
 type Bridge = { conversations: number; seen: number; lastActivityAt: string | null };
 const size = (b: number | null) => b === null ? "알 수 없음" : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1024).toFixed(1)} KB`;
 
@@ -13,6 +14,9 @@ export function Status() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
+  const [wiki, setWiki] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null); // the table re-renders every 30 s, so focus is restored by hand
+  const closeWiki = () => { setWiki(null); opener.current?.focus(); };
   const load = useCallback(() => { if (running.current) return Promise.resolve(); running.current = true; setBusy(true); return Promise.all([
     api<Lot[]>("/v1/admin/lots").then((l) => { setLots(l); return ""; }, errText),
     api<Bridge>("/v1/admin/bridge").then((b) => { setBridge(b); return ""; }, errText),
@@ -30,11 +34,12 @@ export function Status() {
         <h3>로그 구조화 (lot)</h3>
         <div className="table-wrap">
           <table className="data">
-            <thead><tr><th>lot</th><th>요약 갱신</th><th className="num">항목 수</th><th className="num">미처리</th><th className="num">남은 로그</th></tr></thead>
+            <thead><tr><th>lot</th><th className="num">위키 페이지</th><th>마지막 반영</th><th className="num">미처리</th><th className="num">남은 로그</th></tr></thead>
             <tbody>
               {(lots ?? []).map((l) => <tr key={l.lot}>
-                <td>{l.lot}</td><td className="nowrap" title={l.summaryUpdatedAt ?? undefined}>{fmt(l.summaryUpdatedAt ?? undefined)}</td><td className="num">{l.entries === null ? "알 수 없음" : `${l.truncated ? "≥ " : ""}${l.entries}`}</td>
-                <td className="num">{l.unprocessed === null ? "알 수 없음" : l.unprocessed > 0 ? <span className="badge warn">{l.truncated ? "≥ " : ""}{l.unprocessed}</span> : l.unprocessed}</td><td className="num">{size(l.backlogBytes)}</td>
+                <td><button type="button" className="sm" onClick={(e) => { opener.current = e.currentTarget; setWiki(l.lot); }}>{l.lot}</button></td>
+                <td className="num">{l.pages === null ? "알 수 없음" : l.pages}</td><td className="nowrap" title={l.wikiUpdatedAt ?? undefined}>{fmt(l.wikiUpdatedAt ?? undefined)}</td>
+                <td className="num">{l.unprocessed === null ? "알 수 없음" : l.unprocessed > 0 ? <span className="badge warn">{l.unprocessed}</span> : l.unprocessed}</td><td className="num">{size(l.backlogBytes)}</td>
               </tr>)}
               {lots && !lots.length && <tr><td colSpan={5} className="none">lot이 없습니다</td></tr>}
               {!lots && <tr><td colSpan={5} className="none">불러오는 중…</td></tr>}
@@ -42,6 +47,7 @@ export function Status() {
           </table>
         </div>
       </section>
+      {wiki && <WikiDialog lot={wiki} onClose={closeWiki} />}
       <section className="card" aria-label="메신저 연결">
         <h3>메신저 연결</h3>
         {bridge

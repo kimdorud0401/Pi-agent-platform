@@ -85,6 +85,11 @@ function handle(c) {
     }
     case "get_messages":
       return ok("get_messages", { messages });
+    case "new_session": // like Pi 1.5.2: empty conversation, new session file, session totals start from zero
+      messages.length = 0;
+      file = undefined;
+      spent = 0;
+      return ok("new_session", { cancelled: false });
     case "get_last_assistant_text":
       {
       const reply = () => ok("get_last_assistant_text", lastText ? { text: lastText } : {});
@@ -107,21 +112,31 @@ function handle(c) {
       if (m === "__hang__") return void (hanging = true);
       // Lot wiki prompts (they carry "[로그 묶음]"): markers inside the log lines pick the behaviour; a normal chunk
       // appends its header line to overview.md in the cwd (the wiki folder), __wikiargs__ also dumps argv and the guard env to args.md.
+      // history.md gets "<conversation length> <pid>" per wiki prompt (1 = fresh conversation; same pid = same process).
+      // Markers: __wikihang__ hangs silently, __wikihangout__ streams some text then hangs, __wikifail__ errors without a message,
+      // __wiki503__ errors with "503: ...", __wikiempty__ stops with no text, __wikilength__ stops with stopReason "length".
       if (m.includes("[로그 묶음]")) {
+        fs.appendFileSync("history.md", `${messages.length} ${process.pid}\n`);
         if (m.includes("__wikihang__")) return void (hanging = true);
-        if (m.includes("__wikifail__")) {
+        if (m.includes("__wikihangout__")) {
+          out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "thinking" } });
+          return void (hanging = true);
+        }
+        const fail = m.includes("__wikifail__") ? {} : m.includes("__wiki503__") ? { errorMessage: '503: {"message":"overloaded"}' } : null;
+        if (fail) {
           lastText = undefined;
           spent++;
-          out({ type: "message_end", message: { role: "assistant", stopReason: "error" } });
+          out({ type: "message_end", message: { role: "assistant", stopReason: "error", ...fail } });
           return settle();
         }
         const head = m.split("\n").find((l) => l.startsWith("[로그 묶음]"));
         if (!fs.existsSync("overview.md")) fs.writeFileSync("overview.md", "# 개요\n\n");
         fs.appendFileSync("overview.md", `- ${head}\n`);
-        if (m.includes("__wikiargs__")) fs.writeFileSync("args.md", JSON.stringify({ argv, cwd: process.cwd(), allowed: process.env.AGENT_ALLOWED_ROOTS, write: process.env.AGENT_WRITE_ROOTS, agentDir: process.env.PI_CODING_AGENT_DIR }));
-        append({ role: "assistant", content: "wiki updated" });
-        lastText = "wiki updated";
-        out({ type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+        if (m.includes("__wikiargs__")) fs.writeFileSync("args.md", JSON.stringify({ argv, cwd: process.cwd(), allowed: process.env.AGENT_ALLOWED_ROOTS, write: process.env.AGENT_WRITE_ROOTS, agentDir: process.env.PI_CODING_AGENT_DIR, prompt: m }));
+        const text = m.includes("__wikiempty__") ? "" : "wiki updated";
+        append({ role: "assistant", content: text });
+        lastText = text || undefined;
+        out({ type: "message_end", message: { role: "assistant", stopReason: m.includes("__wikilength__") ? "length" : "stop" } });
         return settle();
       }
       if (m === "__late__") out({ type: "response", id: "stale", command: "x", success: true, error: "late failure", assistantMessageEvent: { type: "text_delta", delta: "LEAK" }, message: { role: "assistant", stopReason: "error" } });

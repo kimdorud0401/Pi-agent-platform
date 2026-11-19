@@ -4,7 +4,7 @@ import { paths } from "../shared/paths.ts";
 import { scanWiki } from "../shared/wiki.ts";
 import { loadState, newFile, newState, saveState } from "./store.ts";
 import { HEAD_BYTES, headHash, readChunk } from "./tail.ts";
-import { wikiDir, wikiPrompt, type Wiki, type WikiRun } from "./wiki.ts";
+import { WikiStall, wikiDir, wikiPrompt, type Wiki, type WikiRun } from "./wiki.ts";
 
 export type LotConfig = {
   nfsRoot: string; logRoot: string; chunkChars: number; encoding: string;
@@ -16,6 +16,9 @@ export type PassResult = { chunks: number; backlogBytes: number; failed: boolean
 export type LotWorker = { pass(): Promise<PassResult> };
 
 export const MAX_FAILURES = 3; // same chunk, consecutive passes: then it is logged 미처리 and skipped
+// A chunk stalled (model or Pi unavailable) this long and this often counts as failed again, so a chunk that always gets 5xx still ends.
+export const STALL_MAX_MS = 24 * 3_600_000;
+export const STALL_MAX_ATTEMPTS = 20;
 const MAX_PAGES = 200;
 const MAX_PAGE_BYTES = 64 * 1024;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -164,11 +167,22 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             const pages = (await scanWiki(wiki)).pages.map((x) => x.path);
             let error: unknown = null;
             try {
-              await run.send(wikiPrompt({ lot, file: name, system: deps.systemOf(name), chunk, pages }));
+              await run.send(wikiPrompt({ lot, file: name, logDir: logs, system: deps.systemOf(name), chunk, pages }));
             } catch (e) {
               error = e ?? new Error("wiki turn failed");
             }
             if (!deps.mayWrite()) return result(true); // 임대 상실·종료로 끊긴 차례는 실패로 세지 않는다
+            if (error instanceof WikiStall) {
+              // 모델·Pi를 쓸 수 없음: 묶음 탓이 아니므로 세지 않고 다음 확인에 다시. 같은 위치에서 너무 오래 멈추면 실패로 센다
+              f.stalledSince ??= cfg.now();
+              f.stalls = (f.stalls ?? 0) + 1;
+              if (f.stalls < STALL_MAX_ATTEMPTS || cfg.now() - f.stalledSince < STALL_MAX_MS) {
+                failed = true;
+                cfg.log({ lot, file: name, lines: [chunk.firstLine, last], stalls: f.stalls, msg: "stalled", error: errMsg(error) });
+                await saveState(out, state);
+                break outer;
+              }
+            }
             if (error !== null) {
               failed = true;
               f.failures = (f.failures ?? 0) + 1;
@@ -184,6 +198,8 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             f.offset = chunk.end;
             f.lines += chunk.lines.length;
             delete f.failures;
+            delete f.stalls;
+            delete f.stalledSince;
             await saveState(out, state);
             chunks++;
             did = true;

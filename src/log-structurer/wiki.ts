@@ -2,8 +2,9 @@ import { constants } from "node:fs";
 import { access, chmod, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentAdapter, StartSpec, TurnUsage } from "../agent-server/adapter.ts";
-import { piAdapter } from "../agent-server/pi-adapter.ts";
-import { SessionRunner } from "../agent-server/session-runner.ts";
+import { AgentStartError, piAdapter, type PiDetail } from "../agent-server/pi-adapter.ts";
+import { SessionRunner, TimeoutError } from "../agent-server/session-runner.ts";
+import type { AgentEvent } from "../shared/types.ts";
 import { appendUsage } from "../agent-server/usage.ts";
 import { paths } from "../shared/paths.ts";
 import { loadProfile, runtimeAtLeast15, type Profile } from "../shared/profile.ts";
@@ -14,11 +15,17 @@ export type WikiConfig = {
   log: (o: Record<string, unknown>) => void;
   adapter?: AgentAdapter; cliPathFor?: (p: Profile) => string; // test seams
 };
-// One Pi process per lot pass; send() resolves when the turn ended without error, else throws.
+// One Pi process per lot pass; send() resolves when the turn ended without error, throws WikiStall when the model or Pi
+// was unavailable (not the chunk's fault), and any other error for a failed turn.
 export type WikiRun = { send(prompt: string): Promise<void>; close(): Promise<void> };
 export type Wiki = { open(lot: string, signal?: AbortSignal): Promise<WikiRun> };
 
-export const WIKI_TOOLS = ["read", "ls", "grep", "find", "write", "edit"];
+export class WikiStall extends Error {}
+// Pi's errorMessage for an unreachable or overloaded model: "Connection error.: ...", "429: {...}", "5xx: {...}" (Pi 1.5.2, verified).
+export const unavailable = (msg: string | undefined) =>
+  !!msg && (/^(408|429|5\d\d)\b/.test(msg) || /connection error|timed? ?out|econnrefused|econnreset|enotfound|eai_again|socket hang up|fetch failed/i.test(msg));
+
+export const WIKI_TOOLS =["read", "ls", "grep", "find", "write", "edit"];
 const GUARD_PATH = path.resolve(import.meta.dirname, "../agent-server/path-guard.ts");
 const RUN_DIR_MARKER = ".lot-wiki-run-dir";
 const aborted = () => Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -65,12 +72,13 @@ const RULES = [
   "- 다 고치면 무엇을 고쳤는지 한 줄로 답한다.",
 ].join("\n");
 
-export function wikiPrompt(a: { lot: string; file: string; system: string | null; chunk: Chunk; pages: string[] }): string {
+export function wikiPrompt(a: { lot: string; file: string; logDir: string; system: string | null; chunk: Chunk; pages: string[] }): string {
   const { chunk } = a;
   const last = chunk.firstLine + chunk.lines.length - 1;
   return [
     "[위키 규칙]", RULES, "",
-    `[lot] ${a.lot}`, `[파일] ${a.file}`, `[시스템] ${a.system ?? "(판단 필요)"}`, "",
+    `[lot] ${a.lot}`, `[파일] ${a.file}`, `[시스템] ${a.system ?? "(판단 필요)"}`,
+    `[원본 로그 폴더] ${a.logDir} (읽기 전용. 앞뒤 줄이 더 필요하면 read로 여기서 읽는다)`, "",
     "[현재 위키 페이지]", a.pages.length ? a.pages.map((p) => `- ${p}`).join("\n") : "(없음)", "",
     `[로그 묶음] ${a.file} ${chunk.firstLine}-${last}줄`,
     chunk.lines.map((l, i) => `${chunk.firstLine + i}| ${l}`).join("\n"),
@@ -151,7 +159,24 @@ export function createWiki(cfg: WikiConfig): Wiki {
         usageQ = usageQ.then(() => appendUsage(p.usageDir, cfg.instanceId, line)).catch((e) => cfg.log({ lot, msg: "usage write failed", error: e?.message ?? String(e) }));
       };
       return {
-        send: async (prompt) => { await runner!.send(prompt, { timeoutSec: cfg.timeoutSec, subject: "log-structurer", onUsage }); },
+        // Every chunk starts a fresh conversation: the wiki is the memory, and a growing history would cost more per chunk and overflow the context.
+        send: async (prompt) => {
+          const r = runner!;
+          let output = false;
+          const onEvent = (e: AgentEvent) => { if ((e.type === "text" && e.delta) || e.type === "tool_start") output = true; };
+          try {
+            await r.newSession();
+            const res = await r.send(prompt, { timeoutSec: cfg.timeoutSec, subject: "log-structurer", onUsage, onEvent });
+            if (res.stopReason === "length") throw new Error("answer cut off (stopReason length)");
+          } catch (e) {
+            const d: PiDetail | undefined = (e as any)?.piDetail;
+            if (d?.stopReason === "stop" && d.emptyText) return; // finished with tool calls and no closing text: still a success
+            if (e instanceof AgentStartError || (e instanceof TimeoutError && !output) || (d?.stopReason === "error" && unavailable(d.errorMessage))) {
+              throw new WikiStall(d?.errorMessage ?? (e instanceof Error ? e.message : String(e)));
+            }
+            throw d?.errorMessage ? Object.assign(new Error(`${(e as Error).message}: ${d.errorMessage}`), { cause: e }) : e;
+          }
+        },
         close,
       };
     },

@@ -351,11 +351,25 @@ test("main.ts 환경변수와 프로파일 검사", async () => {
   const r2 = run({ ...req, CHUNK_CHARS: "abc" });
   assert.equal(r2.status, 1);
   assert.match(r2.stderr, /CHUNK_CHARS/);
-  assert.match(run(req).stderr, /WIKI_PROFILE: profile "lot-wiki" not found/);
+  const r3 = run({ ...req, WIKI_RUN_DIR: join(nfs, "run") }); // 키 사본이 NFS에 생기면 안 된다
+  assert.equal(r3.status, 1);
+  assert.match(r3.stderr, /WIKI_RUN_DIR must not be or lie inside NFS_ROOT/);
+  // 프로파일·런타임 문제는 기동을 막지 않는다: wiki unavailable을 남기고 계속 돈다
+  const live = async (want: RegExp) => {
+    const child = spawn(process.execPath, ["src/log-structurer/main.ts"], { env: { PATH: process.env.PATH!, ...req }, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    child.stdout!.on("data", (d) => (out += d));
+    child.stderr!.on("data", (d) => (out += d));
+    try {
+      await until(() => want.test(out), 8000);
+      assert.equal(child.exitCode, null);
+    } finally { child.kill("SIGKILL"); }
+  };
+  await live(/"msg":"wiki unavailable".*profile \\"lot-wiki\\" not found/);
   await writeProfile(nfs, "lot-wiki", "1.4.0");
-  assert.match(run(req).stderr, /needs Pi 1\.5/);
+  await live(/"msg":"wiki unavailable".*needs Pi 1\.5/);
   await writeProfile(nfs);
-  assert.match(run(req).stderr, /WIKI_PROFILE: Pi runtime not readable/); // 런타임이 없으면 기동 거부
+  await live(/"msg":"wiki unavailable".*Pi runtime not readable/);
   await writeProfile(nfs, "other");
   assert.equal(run({ ...req, WIKI_PROFILE: "other", WIKI_TIMEOUT_SEC: "0" }).status, 1);
   assert.equal(run({ ...req, WIKI_PROFILE: "other", LOG_ENCODING: "nope" }).status, 1);

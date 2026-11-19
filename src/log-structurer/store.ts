@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { readJson, writeJson } from "../shared/json-file.ts";
 
 // failures: consecutive failed wiki turns for the chunk at `offset`. Older state files also carry `through` and the seq counters; they are ignored.
-export type FileState = { offset: number; lines: number; size: number; mtimeMs: number; headLen: number; headHash: string; failures?: number; shrunkSize?: number; shrunkAt?: number };
+// stalls/stalledSince: attempts at `offset` that found the model or Pi unavailable (not counted in failures), since when.
+export type FileState = { offset: number; lines: number; size: number; mtimeMs: number; headLen: number; headHash: string; failures?: number; stalls?: number; stalledSince?: number; shrunkSize?: number; shrunkAt?: number };
 // unprocessed: chunks given up after repeated failures (admin screen). Keys of files are file names.
 export type LotState = { version: 1; lastChangeAt: number; unprocessed?: number; files: Record<string, FileState> };
 

@@ -6,7 +6,7 @@ import type { AgentEvent } from "../shared/types.ts";
 
 // subject: who sent the turn (usage lines); onUsage: the turn's usage, also for turns that failed after the model answered.
 export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; subject?: string; onUsage?: (u: TurnUsage) => void };
-export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage };
+export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; stopReason?: string }; // stopReason: lot wiki only, never sent to chat clients
 
 export class TimeoutError extends Error {
   statusCode = 504;
@@ -120,6 +120,19 @@ export class SessionRunner {
         if (h && this.handle === h) await this.release(); // the process may already be on the new model
         throw e;
       }
+    });
+  }
+
+  // Lot wiki: the next turn starts a fresh conversation. Without a running process there is nothing to reset;
+  // if the process cannot reset, it is dropped and the next turn starts a new one.
+  newSession(): Promise<void> {
+    return this.enqueue(async () => {
+      const h = this.handle;
+      if (!h) return;
+      try {
+        if (!h.newSession) throw new Error("no new_session");
+        await h.newSession();
+      } catch { await this.release(); }
     });
   }
 
@@ -319,7 +332,7 @@ export class SessionRunner {
     if (timedOut()) throw new TimeoutError("request timed out");
     let text = await h.send(body, emit);
     const schema = this.schema;
-    if (!schema) return { text };
+    if (!schema) return { text, ...(h.lastStop !== undefined ? { stopReason: h.lastStop } : {}) };
     const validate = validatorFor(schema);
     const check = (t: string) => {
       const j = extractJson(t);

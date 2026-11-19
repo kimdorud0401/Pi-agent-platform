@@ -34,12 +34,11 @@ const maxLots = intEnv("MAX_LOTS", 100);
 
 // A missing, invalid or pre-1.5 profile is a configuration error: stop here, like a bad number.
 try {
-  const p = paths(env.NFS_ROOT!, env.LOG_ROOT!);
-  const cli = piCliPath(p, await loadWikiProfile(p, profile));
-  await access(cli, constants.R_OK).catch(() => { throw new Error(`Pi runtime not readable: ${cli}`); });
-} catch (e) { fail(`WIKI_PROFILE: ${(e as Error).message}`); }
-try {
   assertLogRootSeparate(env.LOG_ROOT!, env.NFS_ROOT!, runDir);
+  // The run folder holds copies of auth.json/models.json: never on NFS.
+  const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
+  const rel = path.relative(fold(path.resolve(env.NFS_ROOT!)), fold(path.resolve(runDir)));
+  if (!rel.startsWith("..") && !path.isAbsolute(rel)) throw new Error("WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys");
   await prepareRunDir(runDir);
 } catch (e) { fail((e as Error).message); }
 
@@ -51,6 +50,12 @@ const svc = new Structurer({
 });
 try { await svc.start(); } catch (e) { fail(`start failed: ${(e as Error).message}`); }
 log({ msg: "log structurer started", profile });
+// A missing or broken profile/runtime is not a start failure: the admin screen fixes it and every scan retries (lots log "wiki unavailable").
+try {
+  const p = paths(env.NFS_ROOT!, env.LOG_ROOT!);
+  const cli = piCliPath(p, await loadWikiProfile(p, profile));
+  await access(cli, constants.R_OK).catch(() => { throw new Error(`Pi runtime not readable: ${cli}`); });
+} catch (e) { log({ msg: "wiki unavailable", profile, error: (e as Error).message }); }
 
 let closing = false;
 const shutdown = async () => {

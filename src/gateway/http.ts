@@ -213,7 +213,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   app.get("/healthz", async (req, reply) => {
     req.selfLog = true;
     try {
-      if ((await liveServers(p)).length) return { ok: true };
+      if ((await liveServers(p)).some((s) => s.draining !== true)) return { ok: true }; // a draining server takes nothing new
       return reply.code(503).send({ ok: false, reason: "no agent server" });
     } catch {
       return reply.code(503).send({ ok: false, reason: "storage unavailable" });

@@ -41,3 +41,23 @@ test("admin servers lists a stale row between 30 s and 24 h, ignores older", asy
   assert.ok(updatedAt);
   assert.equal((await e.call("GET", "/healthz")).status, 503);
 });
+
+test("내리는 중(draining)인 서버: 새 세션은 보내지 않고, 잡고 있는 세션은 그대로 보냄, healthz는 그것만 있으면 503", async () => {
+  const { pickServer } = await import("../../src/gateway/route.ts");
+  const e = await mkEnv();
+  const now = new Date().toISOString();
+  mkdirSync(e.p.serversDir, { recursive: true });
+  writeFileSync(path.join(e.p.serversDir, "a.json"), JSON.stringify({ addr: "h:1", active: 0, updatedAt: now, draining: true }));
+  assert.equal(await pickServer(e.p, "p1", null), null);
+  assert.equal((await e.call("GET", "/healthz")).status, 503);
+  writeFileSync(path.join(e.p.serversDir, "b.json"), JSON.stringify({ addr: "h:2", active: 9, updatedAt: now, clockSkewMs: -7000 }));
+  assert.equal(await pickServer(e.p, "p1", null), "h:2"); // busier, but the idle one is draining
+  assert.equal((await e.call("GET", "/healthz")).status, 200);
+  const dir = e.p.sessionDir("p1", "s1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "lease.json.1"), JSON.stringify({ owner: "h:1", addr: "h:1", expiresAt: Date.now() + 30_000 }));
+  assert.equal(await pickServer(e.p, "p1", "s1"), "h:1");
+  const rows = (await e.call("GET", "/v1/admin/servers", e.k.admin)).json as any[];
+  assert.equal(rows.find((r) => r.addr === "h:1").draining, true);
+  assert.equal(rows.find((r) => r.addr === "h:2").clockSkewMs, -7000);
+});

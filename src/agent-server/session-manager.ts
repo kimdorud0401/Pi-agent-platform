@@ -63,6 +63,7 @@ type Held = {
 };
 
 const RUN_DIR_MARKER = ".agent-run-dir";
+const CLOCK_WARN_MS = 5000;
 const MiB = 1024 * 1024;
 export const UPLOAD_MAX = 5 * MiB, UPLOAD_FILES = 20, UPLOAD_TOTAL = 50 * MiB;
 const status = (statusCode: number, m: string) => Object.assign(new Error(m), { statusCode });
@@ -138,6 +139,9 @@ export class SessionManager {
   private metaFile = (profile: string, id: string) => path.join(this.p.sessionDir(profile, id), "meta.json");
 
   private boot = randomUUID();
+  private draining = false;
+  private skewMs?: number;
+  private skewWarnAt = -Infinity;
   private wrote = false;
   private readServer = () => readJson<{ updatedAt?: string; host?: string; pid?: number; boot?: string }>(this.serverFile()).catch(() => null);
 
@@ -147,8 +151,33 @@ export class SessionManager {
     // Two starts at the same instant both pass assertNoTwin: the running check at least says so, every tick.
     const cur = this.wrote ? await this.readServer() : null;
     if (cur?.boot && cur.boot !== this.boot) this.cfg.log?.(`another agent server is writing the server file of ${this.cfg.serverId}: ADVERTISE_ADDR must be unique per server, stop one of them`);
-    await writeJson(this.serverFile(), { addr: this.cfg.addr, active: this.active, updatedAt: new Date().toISOString(), host: os.hostname(), pid: process.pid, boot: this.boot });
+    const t0 = Date.now();
+    await writeJson(this.serverFile(), {
+      addr: this.cfg.addr, active: this.active, updatedAt: new Date().toISOString(), host: os.hostname(), pid: process.pid, boot: this.boot,
+      ...(this.draining ? { draining: true } : {}), ...(this.skewMs !== undefined ? { clockSkewMs: this.skewMs } : {}),
+    });
     this.wrote = true;
+    // Leases compare clocks across servers. The file's mtime is the storage server's clock: our distance from it is published
+    // (the admin screen compares servers) and warned about. Never a reason to refuse work: the storage clock may be the wrong one.
+    const st = await stat(this.serverFile()).catch(() => null);
+    if (!st) return;
+    this.skewMs = Math.round((t0 + Date.now()) / 2 - st.mtimeMs);
+    if (Math.abs(this.skewMs) > CLOCK_WARN_MS && Date.now() - this.skewWarnAt >= 60_000) {
+      this.skewWarnAt = Date.now();
+      this.cfg.log?.(`clock differs from the storage clock by ${(this.skewMs / 1000).toFixed(1)} s: check time sync on this server and the storage server (leases compare clocks across servers)`);
+    }
+  }
+
+  // Deploy: take nothing new and let running answers finish. Resolves true once no session is held, false after maxMs or when `cut` settles.
+  async drain(maxMs: number, cut?: Promise<unknown>): Promise<boolean> {
+    this.draining = true;
+    await this.writeServer().catch(() => {}); // the gateway stops sending new sessions here
+    for (const h of [...this.held.values()]) if (h.ops === 0) void this.drop(h); // idle sessions go at once, another server takes them
+    const busy = () => this.held.size + this.acquiring.size + this.releasing.size > 0;
+    let stop = false;
+    void cut?.then(() => { stop = true; }, () => { stop = true; });
+    for (const end = Date.now() + maxMs; busy() && !stop && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
+    return !busy();
   }
 
   // Two servers under one ADVERTISE_ADDR would both own every lease (the owner name is the same). A fresh server file that keeps
@@ -264,6 +293,7 @@ export class SessionManager {
     const key = `${profile}/${id}`;
     const have = this.held.get(key);
     if (have) return Promise.resolve(have);
+    if (this.draining) throw Object.assign(new Error("server is draining"), { statusCode: 503 }); // the gateway tries another server
     let p = this.acquiring.get(key);
     if (!p) {
       p = this.doAcquire(key, profile, id).finally(() => this.acquiring.delete(key));
@@ -313,7 +343,7 @@ export class SessionManager {
       } finally {
         h.ops--;
         if (h.ops === 0) this.unreserve(h);
-        if (h.ops === 0 && !h.runner?.active) await this.drop(h); // awaited: the lease is back before the caller sees the result
+        if (h.ops === 0 && (!h.runner?.active || this.draining)) await this.drop(h); // awaited: the lease is back before the caller sees the result
       }
     }
   }

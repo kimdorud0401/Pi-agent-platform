@@ -15,6 +15,7 @@ import { leaveOk } from "./admin/unsaved.ts";
 import { Servers } from "./admin/Servers.tsx";
 import { Users } from "./admin/Users.tsx";
 import { Icon } from "./icons.tsx";
+import type { IconName } from "./icons.tsx";
 import { Sessions } from "./Sessions.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 import "./style.css";
@@ -23,6 +24,9 @@ export type Me = { subject: string; admin: boolean; profiles: string[]; canWrite
 
 const VIEWS = { chat: "채팅", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", skills: "스킬", mcp: "MCP", usage: "사용량", audit: "감사 로그" } as const;
 type View = keyof typeof VIEWS;
+// Left menu: chat first, then the admin views in groups (every VIEWS key appears once).
+const GROUPS: [string, View[]][] = [["사용자·접근", ["users", "keys", "audit"]], ["에이전트 설정", ["profiles", "models", "skills", "mcp"]], ["운영 현황", ["sessions", "servers", "status", "usage"]]];
+const ICON: Record<View, IconName> = { chat: "chat", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", skills: "skills", mcp: "mcp", usage: "usage", audit: "audit" };
 const fromHash = (admin: boolean): View => { const v = location.hash.slice(1); return Object.hasOwn(VIEWS, v) && (admin || v === "chat") ? (v as View) : "chat"; };
 
 export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
@@ -49,42 +53,54 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   }, [me.chat, view]);
   const logout = async () => { await api("/auth/logout", { method: "POST" }).catch(() => {}); onLogout(); };
   const pick = (s: SessionMeta | null) => { setSession(s); if (s) setNavOpen(false); };
-  const open = navOpen || !session;
   const chat = view === "chat" && !!profile;
+  const open = navOpen || (chat && !session); // phone drawer: the session list stays open while no session is chosen
+  const drawer = me.admin || chat; // admins get the left menu; others only the session list in chat
+  const navItem = (v: View) => <button key={v} className="nav-item" aria-current={view === v ? "page" : undefined} onClick={() => { setView(v); setNavOpen(false); }}><Icon name={ICON[v]} />{VIEWS[v]}</button>;
   return (
     <div className="app">
       <header className="top">
-        {chat && <button className="ghost icon navtoggle" aria-label="세션 목록" aria-expanded={open} aria-controls="side" onClick={() => setNavOpen(!open)}><Icon name="menu" /></button>}
+        {drawer && <button className="ghost icon navtoggle" aria-label={me.admin ? "메뉴" : "세션 목록"} aria-expanded={open} aria-controls="drawer" onClick={() => setNavOpen(!open)}><Icon name="menu" /></button>}
         <span className="brand"><Icon name="logo" />Agent Chat</span>
-        {me.admin && <span className="break" aria-hidden="true" />}
-        {me.admin && (
-          <nav className="tabs" aria-label="관리 메뉴">
-            {(Object.keys(VIEWS) as View[]).map((v) => <button key={v} aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}>{VIEWS[v]}</button>)}
-          </nav>
-        )}
         <span className="grow" />
         <span className="who" title={me.subject}>{me.subject}</span>
         {me.hasPassword && <button className="ghost sm" onClick={() => { setPw(!pw); setPwMsg(""); }}>비밀번호 변경</button>}
         <button className="ghost sm" onClick={logout}>로그아웃</button>
       </header>
-      {pw && <div className="page-msg"><Password onClose={(done) => { setPw(false); if (done) setPwMsg("비밀번호를 바꿨습니다"); }} /></div>}
-      {pwMsg && <p role="status" className="status page-msg">{pwMsg}</p>}
-      {err && <p role="alert" className="alert page-msg">{err}</p>}
-      {!me.chat && <p className="page-msg muted">채팅 사용 권한이 없습니다. 관리자에게 요청하세요.</p>}
-      {view === "chat" && profiles && !profiles.length && !err && <p className="page-msg muted">{me.admin ? "프로파일이 없습니다. 위의 ‘프로파일 관리’에서 새 프로파일을 만드세요." : "관리자에게 프로파일 권한을 요청하세요."}</p>}
-      {me.admin && view !== "chat" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
-      {chat && (
-        <div className="cols">
-          <aside id="side" className={open ? "side open" : "side"} aria-label="세션">
-            {profiles && profiles.length > 1
-              ? <select aria-label="프로파일" value={profile} onChange={(e) => { setProfile(e.target.value); setSession(null); }}>{profiles.map((n) => <option key={n}>{n}</option>)}</select>
-              : <h3>프로파일 · {profile}</h3>}
-            <Sessions profile={profile} canWriteBase={me.canWriteBaseSession} admin={me.admin} subject={me.subject} selected={session} onSelect={pick} />
-          </aside>
-          {open && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
-          <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} onMeta={setSession} canSend={session.kind !== "base" || me.canWriteBaseSession} /> : <p className="empty">세션을 선택하세요.</p>}</main>
+      <div className="cols">
+        {drawer && (
+          <div id="drawer" className={open ? "drawer open" : "drawer"}>
+            {me.admin && (
+              <nav className="nav" aria-label="관리 메뉴">
+                {navItem("chat")}
+                {GROUPS.map(([g, vs], i) => (
+                  <div key={g} className="nav-group" role="group" aria-labelledby={`nav-g${i}`}>
+                    <p className="nav-head" id={`nav-g${i}`}>{g}</p>
+                    {vs.map(navItem)}
+                  </div>))}
+              </nav>
+            )}
+            {chat && (
+              <aside className="side" aria-label="세션">
+                {profiles && profiles.length > 1
+                  ? <select aria-label="프로파일" value={profile} onChange={(e) => { setProfile(e.target.value); setSession(null); }}>{profiles.map((n) => <option key={n}>{n}</option>)}</select>
+                  : <h3>프로파일 · {profile}</h3>}
+                <Sessions profile={profile} canWriteBase={me.canWriteBaseSession} admin={me.admin} subject={me.subject} selected={session} onSelect={pick} />
+              </aside>
+            )}
+          </div>
+        )}
+        {drawer && open && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
+        <div className="content">
+          {pw && <div className="page-msg"><Password onClose={(done) => { setPw(false); if (done) setPwMsg("비밀번호를 바꿨습니다"); }} /></div>}
+          {pwMsg && <div className="page-msg"><p role="status" className="status">{pwMsg}</p></div>}
+          {err && <div className="page-msg"><p role="alert" className="alert">{err}</p></div>}
+          {!me.chat && <div className="page-msg"><p className="alert info">채팅 사용 권한이 없습니다. 관리자에게 요청하세요.</p></div>}
+          {view === "chat" && profiles && !profiles.length && !err && <div className="page-msg"><p className="alert info">{me.admin ? "프로파일이 없습니다. 메뉴의 ‘프로파일 관리’에서 새 프로파일을 만드세요." : "관리자에게 프로파일 권한을 요청하세요."}</p></div>}
+          {me.admin && view !== "chat" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
+          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} onMeta={setSession} canSend={session.kind !== "base" || me.canWriteBaseSession} /> : <p className="empty">세션을 선택하세요.</p>}</main>}
         </div>
-      )}
+      </div>
     </div>
   );
 }

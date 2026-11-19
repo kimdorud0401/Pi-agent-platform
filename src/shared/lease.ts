@@ -54,8 +54,10 @@ async function current(file: string): Promise<Current> {
   try {
     const l = await readJson<unknown>(gen(file, n));
     return { gen: n, lease: valid(l) ? l : "corrupt" };
-  } catch {
-    return { gen: n, lease: "corrupt" };
+  } catch (e) {
+    // Only unparsable content is corrupt. A read error (an NFS blip) is thrown: it says nothing about who holds the lease, and callers retry.
+    if (e instanceof SyntaxError) return { gen: n, lease: "corrupt" };
+    throw e;
   }
 }
 

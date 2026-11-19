@@ -1,3 +1,4 @@
+import { installCrashHandlers } from "../shared/crash-handlers.ts";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import os from "node:os";
@@ -8,6 +9,7 @@ import { Structurer } from "./service.ts";
 import { createWiki, loadWikiProfile, piCliPath, prepareRunDir } from "./wiki.ts";
 
 const env = process.env;
+installCrashHandlers("log-structurer");
 const fail = (msg: string): never => { console.error(msg); process.exit(1); };
 const missing = ["NFS_ROOT", "LOG_ROOT"].filter((k) => !env[k]);
 if (missing.length) fail(`missing required environment variables: ${missing.join(", ")}`);
@@ -64,5 +66,7 @@ const shutdown = async () => {
   await svc.stop();
   process.exit(0);
 };
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+// A failed stop must still end the process (the crash handlers would otherwise log the rejection and keep a half-stopped server).
+const onSignal = () => void shutdown().catch((e) => { console.error("shutdown failed:", e); process.exit(1); });
+process.on("SIGTERM", onSignal);
+process.on("SIGINT", onSignal);

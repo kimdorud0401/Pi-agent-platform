@@ -26,6 +26,7 @@ export type GatewayConfig = {
   instance?: string; // audit file name part, e.g. hostname-port
   _audit?: ReturnType<typeof createAudit>; // test seam
   _now?: () => number; // test seam: the clock of the login attempt limit
+  _streamIdleMs?: number; // test seam: how long a message stream may stay silent
   _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
 };
 

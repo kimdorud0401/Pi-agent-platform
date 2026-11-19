@@ -203,6 +203,19 @@ test("renewLease가 예외를 던져도 프로세스를 내림", async () => {
   await until(() => !alive(pids[0]));
 });
 
+test("갱신이 잠깐 예외를 던져도(NFS 순간 오류) 다시 성공하면 프로세스가 살아 있음", async () => {
+  let boom = 0;
+  const { mk, pids } = setup();
+  const m = mk("s1", { _renew: async (...a) => { if (boom-- > 0) throw new Error("EIO"); return renewLease(...a); } });
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "x");
+  boom = 2; // two failed renews (0.6 s) stay inside the 2 s fence
+  await sleep(1500);
+  assert.equal(m.activeCount, 1);
+  assert.ok(alive(pids[0]));
+});
+
 test("갱신이 멈춰 돌아오지 않으면 만료 전에 프로세스를 내림", async () => {
   let hang = false;
   const { mk, pids } = setup();
@@ -273,7 +286,7 @@ test("stop은 임대와 servers 파일을 지움", async () => {
 
 test("임대를 잃은 직후 시작하는 send가 임대 없는 프로세스를 남기지 않음", async () => {
   const { mk, pids } = setup();
-  const m = mk("s1", { renewMs: 5, _renew: async () => { throw new Error("EIO"); } });
+  const m = mk("s1", { renewMs: 5, _renew: async () => false });
   await m.start();
   const ids = await Promise.all(Array.from({ length: 8 }, () => m.create(plain())));
   await Promise.allSettled(ids.map((s) => m.send("p1", s.id, "x")));
@@ -762,4 +775,26 @@ test("usage 폴더에 쓸 수 없어도 응답은 성공하고 경고만", async
   await m._usageFlush();
   assert.equal(warnings.filter((w) => w.startsWith("usage write failed")).length, 1); // at most one warning a minute
   assert.equal((await m.get("p1", s.id)).contextPct, 12.3);
+});
+
+test("같은 serverId(ADVERTISE_ADDR)로 이미 도는 서버가 있으면 시작을 거부하고, 그 서버의 실행 폴더는 건드리지 않음", async () => {
+  const { mk, localRunDir } = setup();
+  const m1 = mk("s1");
+  await m1.start();
+  const s = await m1.create(plain());
+  await m1.send("p1", s.id, "x");
+  const before = readdirSync(path.join(localRunDir, "p1"));
+  await assert.rejects(mk("s1").start(), /ADVERTISE_ADDR must be unique/);
+  assert.deepEqual(readdirSync(path.join(localRunDir, "p1")), before);
+  assert.equal(m1.activeCount, 1);
+});
+
+test("죽은 앞 프로세스가 남긴 새 서버 파일은 갱신이 멈춘 것을 확인한 뒤 시작을 막지 않음", async () => {
+  const { mk, p } = setup();
+  mkdirSync(p.serversDir, { recursive: true });
+  writeFileSync(path.join(p.serversDir, "s1.json"), JSON.stringify({ addr: "s1:1", active: 3, updatedAt: new Date().toISOString(), boot: "old" }));
+  const t0 = Date.now();
+  await mk("s1").start();
+  assert.ok(Date.now() - t0 >= 500, `waited ${Date.now() - t0} ms`); // two renew intervals (2 x 300 ms)
+  assert.equal(JSON.parse(readFileSync(path.join(p.serversDir, "s1.json"), "utf8")).active, 0);
 });

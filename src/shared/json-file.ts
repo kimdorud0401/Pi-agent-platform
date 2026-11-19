@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 
 export async function readJson<T>(file: string): Promise<T | null> {
   let text: string;
@@ -28,4 +29,31 @@ export async function writeJson(file: string, value: unknown): Promise<void> {
     await unlink(tmp).catch(() => {});
     throw e;
   }
+}
+
+// One read-modify-write of `file` at a time: chained inside this process, a lock folder (`<file>.lock`, mkdir is atomic on NFS) across servers.
+// A lock older than staleMs is a crashed holder's and is removed; a holder that keeps it past waitMs makes the caller fail with 503.
+// shortcut: two servers removing the same stale lock at one instant can both take it (needs a crash first); a wrong clock by more than
+// staleMs frees a live lock. Move the store to a database if either matters.
+const chains = new Map<string, Promise<unknown>>();
+export function withLock<T>(file: string, fn: () => Promise<T>, opts: { waitMs?: number; staleMs?: number } = {}): Promise<T> {
+  const waitMs = opts.waitMs ?? 5000, staleMs = opts.staleMs ?? 30_000, lock = `${file}.lock`;
+  const run = async () => {
+    await mkdir(dirname(file), { recursive: true });
+    for (const t0 = Date.now(); ; ) {
+      try { await mkdir(lock); break; } catch (e: any) {
+        // Windows answers EPERM while the folder is being removed.
+        if (e?.code !== "EEXIST" && !(process.platform === "win32" && e?.code === "EPERM")) throw e;
+        const st = await stat(lock).catch(() => null);
+        if (st && Date.now() - st.mtimeMs > staleMs) { await rmdir(lock).catch(() => {}); continue; }
+        if (Date.now() - t0 > waitMs) throw Object.assign(new Error("store is busy, try again"), { statusCode: 503 });
+        await new Promise((r) => setTimeout(r, 20 + Math.random() * 40));
+      }
+    }
+    try { return await fn(); } finally { await rmdir(lock).catch(() => {}); }
+  };
+  const p = (chains.get(file) ?? Promise.resolve()).then(run, run);
+  const tail = p.catch(() => {}).finally(() => { if (chains.get(file) === tail) chains.delete(file); });
+  chains.set(file, tail);
+  return p;
 }

@@ -95,7 +95,10 @@ export async function toResult(up: Up): Promise<OpResult> {
   return { status: up.status, body: j };
 }
 
-function rawRequest(addr: string, token: string, subject: string, method: string, urlPath: string, body?: string): Promise<http.IncomingMessage> {
+// A message stream carries a ping every 15 s, so 60 s of silence means the agent server is gone (a host that lost power sends no reset).
+// Other requests may rightly stay silent (history and model wait behind a running turn): they only get TCP keepalive.
+const STREAM_IDLE_MS = 60_000, KEEPALIVE_MS = 15_000;
+function rawRequest(addr: string, token: string, subject: string, method: string, urlPath: string, body?: string, idleMs?: number): Promise<http.IncomingMessage> {
   const i = addr.lastIndexOf(":");
   return new Promise((resolve, reject) => {
     let r: http.ClientRequest;
@@ -112,6 +115,8 @@ function rawRequest(addr: string, token: string, subject: string, method: string
       return reject(Object.assign(e as Error, { internal: true })); // a bug on our side, not a connection failure
     }
     let sent = false;
+    r.setSocketKeepAlive(true, KEEPALIVE_MS);
+    if (idleMs) r.setTimeout(idleMs, () => r.destroy(Object.assign(new Error("agent server went silent"), { code: "ETIMEDOUT" })));
     r.on("finish", () => { sent = true; });
     r.on("error", (e) => reject(Object.assign(e, { retryable: !sent || NOT_DELIVERED.has((e as any).code) })));
     r.end(body);
@@ -142,7 +147,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
 
   // Sends to the owning server. A 409 with ownerAddr is followed once; any other 409 (e.g. a busy session) goes back as is. A connection failure or 503
   // excludes that server and tries another, 3 attempts in all.
-  async function dispatch(profile: string, id: string | null, subject: string, method: string, urlPath: string, body?: unknown): Promise<Up> {
+  async function dispatch(profile: string, id: string | null, subject: string, method: string, urlPath: string, body?: unknown, idleMs?: number): Promise<Up> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const exclude: string[] = [];
     let failures = 0, redirected = false;
@@ -151,7 +156,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
       if (!addr) throw fail(503, "no agent server available");
       let res: http.IncomingMessage | null = null;
       try {
-        res = await rawRequest(addr, cfg.internalToken, subject, method, urlPath, payload);
+        res = await rawRequest(addr, cfg.internalToken, subject, method, urlPath, payload, idleMs);
       } catch (e: any) {
         if (e?.internal) throw e; // our own bug (e.g. bad header value): 500, never a "server down" 503
         if (!e?.retryable) throw fail(502, "agent server connection lost"); // may have been received and be running
@@ -214,7 +219,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
     // Files go into the message text, never as a body field: an older agent server rejects unknown fields.
     if (files?.length) message += await attachText(profile, id, files);
     // noWait in the query, not the body: an agent server from before this flag ignores the query but rejects an unknown body field.
-    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) });
+    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS);
   };
 
   return {

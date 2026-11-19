@@ -1,3 +1,4 @@
+import { CROSS_SITE, crossSiteText } from "./login-error.ts";
 import { parseSse } from "./sse.ts";
 
 let onUnauthorized: () => void = () => {};
@@ -51,6 +52,6 @@ export async function sendStream(path: string, body: Record<string, unknown>, on
 export function errText(e: unknown): string {
   const x = e as { status?: number; message?: string };
   if (x.status === 503) return "잠시 후 다시 시도하세요 (503)";
-  if (x.status === 403) return "권한이 없습니다 (403)";
+  if (x.status === 403) return x.message === CROSS_SITE ? crossSiteText(globalThis.location?.origin ?? "") : "권한이 없습니다 (403)";
   return x.message ?? String(e);
 }

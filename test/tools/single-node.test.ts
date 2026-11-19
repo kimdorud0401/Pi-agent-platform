@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,7 +42,7 @@ test("단일 노드: 비밀값을 채우고 관문·에이전트 서버를 띄�
     assert.match(saved, /^COOKIE_SECRET=\S{40,}$/m);
     assert.ok(existsSync(path.join(l.root, "nfs", "agent", "servers")));
     assert.ok(existsSync(path.join(l.root, "run", "gateway.log")));
-    assert.match(l.out(), /log-structurer not started/);
+    assert.match(l.out(), /log-structurer not started \(profile "lot-wiki" not found/);
     assert.match(l.out(), /messenger-bridge not started/);
   } finally {
     l.child.send("stop");
@@ -50,6 +50,23 @@ test("단일 노드: 비밀값을 채우고 관문·에이전트 서버를 띄�
   assert.equal(await l.exited, 0);
   assert.equal(await status(`http://127.0.0.1:${gw}/auth/me`), 0);
   assert.equal(await status(`http://127.0.0.1:${agent}/internal/health`), 0);
+});
+
+test("단일 노드: WIKI_PROFILE 프로파일이 있으면 로그 구조화 서비스도 띄움", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const root = mkdtempSync(path.join(tmpdir(), "single-node-wiki-"));
+  dirs.push(root);
+  const prof = path.join(root, "nfs", "agent", "profiles", "my-wiki");
+  mkdirSync(path.join(prof, "agent"), { recursive: true });
+  writeFileSync(path.join(prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/m" }));
+  const l = launch(`NFS_ROOT=${path.join(root, "nfs")}\nWIKI_PROFILE=my-wiki\nWIKI_RUN_DIR=${path.join(root, "wiki-run")}\nGATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
+  try {
+    await until(async () => /\[log-structurer\] .*log structurer started/.test(l.out()));
+    assert.ok(!/log-structurer not started/.test(l.out()));
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
 });
 
 test("단일 노드: 서비스가 기동하자마자 죽으면(설정 오류) 전체를 멈추고 1로 끝남", async () => {

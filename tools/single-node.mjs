@@ -51,15 +51,17 @@ if (!existsSync(path.join(repo, "web", "dist", "index.html"))) console.log("[sta
 const publicUrl = cfg.PUBLIC_URL || `http://localhost:${gwPort}`;
 // The gateway refuses Secure cookies on an http PUBLIC_URL, so the default follows the scheme.
 const base = { ...process.env, ...cfg, NFS_ROOT: nfs, LOG_ROOT: logs, PUBLIC_URL: publicUrl, COOKIE_SECURE: cfg.COOKIE_SECURE || String(publicUrl.startsWith("https:")) };
+// The log structurer runs the wiki agent on the WIKI_PROFILE profile; without that profile it is not started.
+const wikiProfile = cfg.WIKI_PROFILE || "lot-wiki";
+const hasWiki = existsSync(path.join(nfs, "agent", "profiles", wikiProfile, "profile.json"));
 const services = [
-  cfg.MODEL_BASE_URL ? { name: "log-structurer", script: "src/log-structurer/main.ts", env: {} } : null,
+  hasWiki ? { name: "log-structurer", script: "src/log-structurer/main.ts", env: { WIKI_PROFILE: wikiProfile } } : null,
   { name: "agent-server", script: "src/agent-server/main.ts", env: { PORT: agentPort, ADVERTISE_ADDR: `127.0.0.1:${agentPort}` } },
   { name: "gateway", script: "src/gateway/main.ts", env: { PORT: gwPort } },
   cfg.BRIDGE_KEY ? { name: "messenger-bridge", script: "src/messenger-bridge/main.ts", env: { PORT: bridgePort, GATEWAY_URL: `http://127.0.0.1:${gwPort}` } } : null,
 ].filter(Boolean);
-for (const [key, name] of [["MODEL_BASE_URL", "log-structurer"], ["BRIDGE_KEY", "messenger-bridge"]]) {
-  if (!cfg[key]) console.log(`[start] ${name} not started (${key} is empty)`);
-}
+if (!hasWiki) console.log(`[start] log-structurer not started (profile "${wikiProfile}" not found under NFS_ROOT/agent/profiles; create it, then restart)`);
+if (!cfg.BRIDGE_KEY) console.log("[start] messenger-bridge not started (BRIDGE_KEY is empty)");
 
 const QUICK_EXIT_MS = 5000, RESTART_MS = 5000, STOP_WAIT_MS = 15000;
 let stopping = false;

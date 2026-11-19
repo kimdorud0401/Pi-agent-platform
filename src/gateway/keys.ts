@@ -1,7 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdir, stat } from "node:fs/promises";
-import { dirname } from "node:path";
-import { readJson, writeJson } from "../shared/json-file.ts";
+import { stat } from "node:fs/promises";
+import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import type { Caller } from "../shared/types.ts";
 
 // enc: the key itself, AES-256-GCM under a key derived from the secret (COOKIE_SECRET), so admins can view it later.
@@ -59,18 +58,18 @@ export class KeyStore {
     }
     const id = randomBytes(4).toString("hex");
     const key = `ak_${id}_${randomBytes(32).toString("base64url")}`;
-    // shortcut: read-modify-write without a lock, so two gateways issuing at the same
-    // moment can lose one update. Move to a database or a lock when admins issue keys concurrently.
-    const data = (await readJson<KeyFile>(this.file)) ?? { keys: [] };
-    if (!Array.isArray(data.keys)) throw new Error("keys.json is corrupt: no keys array");
-    data.keys.push({
-      id, hash: sha256(key), enc: this.seal(key), subject: input.subject, profiles: input.profiles,
-      admin: input.admin ?? false,
-      expiresAt: input.expiresAt, createdAt: new Date().toISOString(),
+    // withLock: two gateways (or the issue-key command) writing at the same moment no longer lose one update.
+    return withLock(this.file, async () => {
+      const data = (await readJson<KeyFile>(this.file)) ?? { keys: [] };
+      if (!Array.isArray(data.keys)) throw new Error("keys.json is corrupt: no keys array");
+      data.keys.push({
+        id, hash: sha256(key), enc: this.seal(key), subject: input.subject, profiles: input.profiles,
+        admin: input.admin ?? false,
+        expiresAt: input.expiresAt, createdAt: new Date().toISOString(),
+      });
+      await writeJson(this.file, data);
+      return { id, key };
     });
-    await mkdir(dirname(this.file), { recursive: true });
-    await writeJson(this.file, data);
-    return { id, key };
   }
 
   async verify(key: string, now = new Date()): Promise<Caller | null> {
@@ -91,34 +90,36 @@ export class KeyStore {
     return (await this.load()).map(({ hash: _hash, enc, profiles, canWriteBaseSession: _b, ...rest }: KeyRecord & { canWriteBaseSession?: unknown }) => ({ ...rest, profiles: [...profiles], stored: typeof enc === "string" }));
   }
 
-  async revoke(id: string): Promise<boolean> {
-    // shortcut: same lost-update risk as issue(); fine for admin-only, low-rate writes.
-    const data = await readJson<KeyFile>(this.file);
-    if (!data) return false;
-    if (!Array.isArray(data.keys)) throw new Error("keys.json is corrupt: no keys array");
-    const keys = data.keys.filter((r) => r.id !== id);
-    if (keys.length === data.keys.length) return false;
-    await writeJson(this.file, { keys });
-    return true;
+  revoke(id: string): Promise<boolean> {
+    return withLock(this.file, async () => {
+      const data = await readJson<KeyFile>(this.file);
+      if (!data) return false;
+      if (!Array.isArray(data.keys)) throw new Error("keys.json is corrupt: no keys array");
+      const keys = data.keys.filter((r) => r.id !== id);
+      if (keys.length === data.keys.length) return false;
+      await writeJson(this.file, { keys });
+      return true;
+    });
   }
 
   // Changes only profiles, admin and expiresAt (null removes the expiry; a past date expires the key at once).
   async update(id: string, patch: { profiles?: string[]; admin?: boolean; expiresAt?: string | null }): Promise<(Omit<KeyRecord, "hash" | "enc"> & { stored: boolean }) | null> {
     if (typeof patch.expiresAt === "string" && Number.isNaN(Date.parse(patch.expiresAt))) throw Object.assign(new Error("invalid expiresAt"), { statusCode: 400 });
-    // shortcut: same lost-update risk as issue(); fine for admin-only, low-rate writes.
-    const data = await readJson<KeyFile>(this.file);
-    if (!data) return null;
-    if (!Array.isArray(data.keys)) throw new Error("keys.json is corrupt: no keys array");
-    const rec = data.keys.find((r) => r.id === id);
-    if (!rec) return null;
-    if (patch.profiles !== undefined) rec.profiles = [...patch.profiles];
-    if (patch.admin !== undefined) rec.admin = patch.admin;
-    delete (rec as { canWriteBaseSession?: unknown }).canWriteBaseSession; // legacy field dropped on write
-    if (patch.expiresAt === null) delete rec.expiresAt;
-    else if (patch.expiresAt !== undefined) rec.expiresAt = patch.expiresAt;
-    await writeJson(this.file, data);
-    const { hash: _h, enc, profiles, canWriteBaseSession: _b, ...rest } = rec as KeyRecord & { canWriteBaseSession?: unknown };
-    return { ...rest, profiles: [...profiles], stored: typeof enc === "string" };
+    return withLock(this.file, async () => {
+      const data = await readJson<KeyFile>(this.file);
+      if (!data) return null;
+      if (!Array.isArray(data.keys)) throw new Error("keys.json is corrupt: no keys array");
+      const rec = data.keys.find((r) => r.id === id);
+      if (!rec) return null;
+      if (patch.profiles !== undefined) rec.profiles = [...patch.profiles];
+      if (patch.admin !== undefined) rec.admin = patch.admin;
+      delete (rec as { canWriteBaseSession?: unknown }).canWriteBaseSession; // legacy field dropped on write
+      if (patch.expiresAt === null) delete rec.expiresAt;
+      else if (patch.expiresAt !== undefined) rec.expiresAt = patch.expiresAt;
+      await writeJson(this.file, data);
+      const { hash: _h, enc, profiles, canWriteBaseSession: _b, ...rest } = rec as KeyRecord & { canWriteBaseSession?: unknown };
+      return { ...rest, profiles: [...profiles], stored: typeof enc === "string" };
+    });
   }
 
   // Re-read only when the file's mtime, size or inode changed (writeJson renames, so the inode

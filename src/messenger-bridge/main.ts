@@ -1,8 +1,10 @@
+import { installCrashHandlers } from "../shared/crash-handlers.ts";
 import { assertName } from "../shared/names.ts";
 import { createAdapter, type MessengerAdapter } from "./adapters/index.ts";
 import { buildBridge } from "./server.ts";
 
 const env = process.env;
+installCrashHandlers("messenger-bridge");
 const die = (msg: string): never => {
   console.error(msg);
   process.exit(1);

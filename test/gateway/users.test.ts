@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UserStore } from "../../src/gateway/users.ts";
@@ -242,4 +242,26 @@ test("chat: 새 사용자는 꺼짐, 필드 없는 옛 기록은 허용, 관리�
   assert.equal((await s.resolve("new1"))?.chat, true);
   await s.put("boss", { admin: true, chat: false });
   assert.equal((await s.resolve("boss"))?.chat, true);
+});
+
+test("로그인과 관리자 정지가 겹쳐도 정지가 사라지지 않음(다른 관문 인스턴스 포함)", async (t) => {
+  const f = await fresh(t);
+  const a = new UserStore(f, []), b = new UserStore(f, []);
+  await a.put("u1", { chat: true });
+  await Promise.all([...Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).recordLogin("u1")), b.put("u1", { disabled: true }), ...Array.from({ length: 20 }, () => a.recordLogin("u1"))]);
+  assert.equal(await a.resolve("u1"), null);
+  assert.equal((await a.list()).find((u) => u.subject === "u1")!.disabled, true);
+});
+
+test("쓰기가 막혀도 이미 있는 사용자의 로그인은 통과, 새 사용자는 실패", async (t) => {
+  const f = await fresh(t);
+  const s = new UserStore(f, []);
+  await s.recordLogin("u1");
+  const before = await readFile(f, "utf8");
+  await mkdir(f + ".lock"); // another gateway holds the lock for longer than the wait
+  const [known, fresh2] = await Promise.allSettled([s.recordLogin("u1"), s.recordLogin("u2")]);
+  assert.equal(known.status, "fulfilled");
+  assert.equal(fresh2.status, "rejected");
+  assert.equal((fresh2 as PromiseRejectedResult).reason.statusCode, 503);
+  assert.equal(await readFile(f, "utf8"), before);
 });

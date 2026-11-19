@@ -1,7 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { mkdir, stat } from "node:fs/promises";
-import { dirname } from "node:path";
-import { readJson, writeJson } from "../shared/json-file.ts";
+import { stat } from "node:fs/promises";
+import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import type { Caller } from "../shared/types.ts";
 
 // chat: may use the chat page (cookie logins only). A record without the field predates it and counts as allowed.
@@ -67,11 +66,14 @@ export class UserStore {
   }
 
   // seed applies only when the user is new; an existing user keeps their permissions.
+  // For a known user the write only stamps lastLoginAt: a failed write (NFS full, read-only, lock busy) must not block the login.
   async recordLogin(subject: string, seed: UserPatch = {}): Promise<void> {
-    await this.mutate((users) => {
+    const known = !!own(await this.load(), subject);
+    const write = this.mutate((users) => {
       const now = new Date().toISOString();
       users[subject] = { ...(own(users, subject) ?? newRecord(seed, now)), lastLoginAt: now };
     });
+    await (known ? write.catch(() => {}) : write);
   }
 
   // Never returns passwordHash, only whether one is set.
@@ -128,15 +130,15 @@ export class UserStore {
     });
   }
 
-  // shortcut: read-modify-write without a lock. Two writes at the same moment can lose one update: two admin
-  // edits, or a login (recordLogin rewrites the whole file) racing an admin put({disabled:true}), so the late
-  // write can undo a just-set disabled. Move to a database or a lock before either path goes concurrent.
-  private async mutate<R>(change: (users: UserMap) => R): Promise<R> {
-    const users = structuredClone(await this.load(true)); // fresh read, never the cache, so writes see the file as it is
-    const result = change(users);
-    await mkdir(dirname(this.file), { recursive: true });
-    await writeJson(this.file, { users });
-    return result;
+  // Read-modify-write under withLock: a login (recordLogin rewrites the whole file) can no longer undo an admin's put({disabled:true})
+  // made at the same moment, on this gateway or another.
+  private mutate<R>(change: (users: UserMap) => R): Promise<R> {
+    return withLock(this.file, async () => {
+      const users = structuredClone(await this.load(true)); // fresh read, never the cache, so writes see the file as it is
+      const result = change(users);
+      await writeJson(this.file, { users });
+      return result;
+    });
   }
 
   // Re-read only when the file's mtime, size or inode changed (writeJson renames, so the inode

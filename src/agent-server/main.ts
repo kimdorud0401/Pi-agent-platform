@@ -1,3 +1,4 @@
+import { installCrashHandlers } from "../shared/crash-handlers.ts";
 import os from "node:os";
 import path from "node:path";
 import { parseContainerEnv } from "./container.ts";
@@ -8,6 +9,7 @@ import { pruneUsage } from "./usage.ts";
 import { paths } from "../shared/paths.ts";
 
 const env = process.env;
+installCrashHandlers("agent-server");
 const fail = (msg: string): never => { console.error(msg); process.exit(1); };
 const missing = ["NFS_ROOT", "LOG_ROOT", "INTERNAL_TOKEN", "ADVERTISE_ADDR"].filter((k) => !env[k]);
 if (missing.length) fail(`missing required environment variables: ${missing.join(", ")}`);

@@ -80,3 +80,20 @@ test("onEvent에는 ownerAddr가 없고, onEvent가 던지면 502로 바뀌지 �
   assert.ok(seen.length > 0 && seen.every((ev) => !("ownerAddr" in ev)));
   await assert.rejects(ops.sendMessage(c, { profile: "p1", id, message: "x" }, () => { throw new Error("boom"); }), (err: any) => err.message === "boom" && err.statusCode === undefined);
 });
+
+test("메시지 스트림이 조용해지면(에이전트 서버가 신호 없이 사라짐) 502로 끝남", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  let silent: string | undefined;
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _streamIdleMs: 200, _pick: async () => silent } as any, e.p);
+  const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: () => {} };
+  const id = ((await ops.createSession(c, { profile: "p1" })).body as any).id;
+  const http = await import("node:http");
+  const srv = http.createServer((_req, res) => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": ping\n\n"); }); // then nothing
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    silent = `127.0.0.1:${(srv.address() as any).port}`;
+    const t0 = Date.now();
+    await assert.rejects(ops.sendMessage(c, { profile: "p1", id, message: "hi" }), (err: any) => err.statusCode === 502 && err.message === "agent server connection lost");
+    assert.ok(Date.now() - t0 < 3000);
+  } finally { srv.closeAllConnections(); srv.close(); }
+});

@@ -185,7 +185,7 @@ export class Structurer {
           if (!h.lost) h.lastOk = t0;
         } else this.lose(h);
       } catch {
-        this.lose(h);
+        // 예외(NFS 순간 오류)는 성공도 상실도 아니다: lastOk는 그대로, 다음 주기에 다시 하고 만료 전에는 fence가 끊는다
       }
     })();
     h.renewing = p;

@@ -1,3 +1,4 @@
+import { installCrashHandlers } from "../shared/crash-handlers.ts";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import os from "node:os";
@@ -8,6 +9,7 @@ import { Structurer } from "./service.ts";
 import { createWiki, loadWikiProfile, piCliPath, prepareRunDir } from "./wiki.ts";
 
 const env = process.env;
+installCrashHandlers("log-structurer");
 const fail = (msg: string): never => { console.error(msg); process.exit(1); };
 const missing = ["NFS_ROOT", "LOG_ROOT"].filter((k) => !env[k]);
 if (missing.length) fail(`missing required environment variables: ${missing.join(", ")}`);

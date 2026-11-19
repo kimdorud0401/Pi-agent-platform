@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { chmod, cp, lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
@@ -62,6 +63,7 @@ type Held = {
 };
 
 const RUN_DIR_MARKER = ".agent-run-dir";
+const pidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === "EPERM"; } };
 const MiB = 1024 * 1024;
 export const UPLOAD_MAX = 5 * MiB, UPLOAD_FILES = 20, UPLOAD_TOTAL = 50 * MiB;
 const status = (statusCode: number, m: string) => Object.assign(new Error(m), { statusCode });
@@ -136,10 +138,29 @@ export class SessionManager {
   private serverFile = () => path.join(this.p.serversDir, `${this.cfg.serverId.replaceAll(":", "_")}.json`);
   private metaFile = (profile: string, id: string) => path.join(this.p.sessionDir(profile, id), "meta.json");
 
+  private boot = randomUUID();
+  private wrote = false;
+  private readServer = () => readJson<{ updatedAt?: string; host?: string; pid?: number; boot?: string }>(this.serverFile()).catch(() => null);
+
   private async writeServer() {
     await this.cfg._beforeServerWrite?.();
     await mkdir(this.p.serversDir, { recursive: true });
-    await writeJson(this.serverFile(), { addr: this.cfg.addr, active: this.active, updatedAt: new Date().toISOString() });
+    // Two starts at the same instant both pass assertNoTwin: the running check at least says so, every tick.
+    const cur = this.wrote ? await this.readServer() : null;
+    if (cur?.boot && cur.boot !== this.boot) this.cfg.log?.(`another agent server is writing the server file of ${this.cfg.serverId}: ADVERTISE_ADDR must be unique per server, stop one of them`);
+    await writeJson(this.serverFile(), { addr: this.cfg.addr, active: this.active, updatedAt: new Date().toISOString(), host: os.hostname(), pid: process.pid, boot: this.boot });
+    this.wrote = true;
+  }
+
+  // Two servers under one ADVERTISE_ADDR would both own every lease (the owner name is the same). A fresh server file of another
+  // boot means a twin, unless its process is gone (our crashed predecessor on this host) or it stops changing (a predecessor elsewhere).
+  private async assertNoTwin() {
+    const a = await this.readServer();
+    if (!a || !(Date.now() - Date.parse(a.updatedAt ?? "") < this.ttl)) return; // missing, unreadable or stale
+    if (a.host === os.hostname() && typeof a.pid === "number" && a.pid !== process.pid && !pidAlive(a.pid)) return;
+    await new Promise((r) => setTimeout(r, this.renewMs * 2));
+    const b = await this.readServer();
+    if (b && b.updatedAt !== a.updatedAt) throw new Error(`another agent server is running as ${this.cfg.serverId}: ADVERTISE_ADDR must be unique per server`);
   }
 
   private notStopped() {
@@ -148,6 +169,7 @@ export class SessionManager {
 
   async start(): Promise<void> {
     assertLogRootSeparate(this.cfg.logRoot, this.cfg.nfsRoot, this.cfg.localRunDir);
+    await this.assertNoTwin(); // first: the cleanup below would remove a running twin's containers and run folders
     // Leftovers of a crashed run hold copies of models.json / auth.json: start from an empty, private folder.
     // A wrong LOCAL_RUN_DIR (`/`, a home folder) must never be emptied: only a folder we marked ourselves is cleared.
     const dir = this.cfg.localRunDir;
@@ -198,7 +220,7 @@ export class SessionManager {
           if (!h.lost) h.lastOk = t0;
         } else this.lost(h);
       } catch {
-        this.lost(h); // a throw is never success
+        // A throw (an NFS blip) is never success, but not a loss either: lastOk stays, the next tick retries and the fence drops the process before expiry.
       }
     })();
     h.renewing = p;

@@ -1,3 +1,4 @@
+import { installCrashHandlers } from "../shared/crash-handlers.ts";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +12,7 @@ import { KeyStore } from "./keys.ts";
 import { DEFAULT_ADMIN, UserStore } from "./users.ts";
 
 const env = process.env;
+installCrashHandlers("gateway");
 const die = (msg: string): never => {
   console.error(msg);
   process.exit(1);

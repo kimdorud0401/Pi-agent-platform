@@ -4,6 +4,7 @@ import { Icon } from "../icons.tsx";
 import { ProfilePicker } from "./ProfilePicker.tsx";
 import { Confirm } from "./Confirm.tsx";
 import { dayStr, endOfDayIso, expired, fmt } from "./time.ts";
+import { PageHeader } from "../ui.tsx";
 
 type Ed = { id: string; profiles: string[]; admin: boolean; base: boolean; expires: string; noExp: boolean; bad: boolean; ask: boolean };
 
@@ -76,7 +77,7 @@ ${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
   const stored = list.find((k) => k.id === shownId)?.stored;
   return (
     <>
-      <h2>인증키</h2>
+      <PageHeader title="인증키" />
       {err && <p role="alert" className="alert">{err}</p>}
       {knownErr && <p role="alert" className="alert">프로파일 목록: {knownErr}</p>}
       {issued && (
@@ -90,13 +91,16 @@ ${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
           {note && <p role="status" className="muted">{note}</p>}
         </div>
       )}
-      <form className="card form-row" onSubmit={issue} aria-label="새 키 발급">
+      <form className="card" onSubmit={issue} aria-label="새 키 발급">
+        <h3>새 키 발급</h3>
+        <div className="form-row">
         <input required aria-label="대상" placeholder="대상" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} />
         <ProfilePicker known={known} value={f.profiles} onChange={(profiles) => setF({ ...f, profiles })} />
         <label className="check"><input type="checkbox" checked={f.admin} onChange={(e) => setF({ ...f, admin: e.target.checked })} /> 관리자</label>
         <label className="check"><input type="checkbox" checked={f.base} onChange={(e) => setF({ ...f, base: e.target.checked })} /> 기준 세션</label>
         <label className="check">만료 <input type="date" min={dayStr(new Date())} value={f.expires} onChange={(e) => { setBadDate(e.target.validity.badInput); setF({ ...f, expires: e.target.value }); }} /></label>
         <button className="primary" disabled={busy}>발급</button>
+        </div>
       </form>
       <input type="search" aria-label="검색" placeholder="검색 (대상 또는 ID)" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="table-wrap">

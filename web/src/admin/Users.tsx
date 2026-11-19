@@ -3,6 +3,7 @@ import { api, errText } from "../api.ts";
 import { Confirm } from "./Confirm.tsx";
 import { ProfilePicker } from "./ProfilePicker.tsx";
 import { expired, fmt } from "./time.ts";
+import { PageHeader } from "../ui.tsx";
 
 type U = { subject: string; admin: boolean; profiles: string[]; canWriteBaseSession: boolean; disabled: boolean; chat?: boolean; createdAt: string; lastLoginAt?: string; fixedAdmin: boolean; hasPassword: boolean };
 type K = { id: string; subject: string; profiles: string[]; expiresAt?: string; createdAt: string };
@@ -40,16 +41,19 @@ export function Users({ me }: { me: { subject: string } }) {
   const shown = list.filter((u) => u.subject.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <>
-      <h2>사용자</h2>
+      <PageHeader title="사용자" />
       {defaultPw && <p role="alert" className="alert">기본 관리자 비밀번호(pass00)를 아직 쓰고 있습니다. admin 행의 비밀번호를 바꾸세요.</p>}
       {err && <p role="alert" className="alert">{err}</p>}
       {knownErr && <p role="alert" className="alert">프로파일 목록: {knownErr}</p>}
-      <form className="card form-row" aria-label="사용자 미리 등록" onSubmit={(e) => { e.preventDefault();
+      <form className="card" aria-label="사용자 미리 등록" onSubmit={(e) => { e.preventDefault();
         if (list.some((u) => u.subject === nu.subject)) { setErr("이미 등록된 사용자입니다 — 표에서 고치세요"); return; }
         run(async () => { await api(url(nu.subject), { method: "PUT", body: { profiles: nu.profiles } }); setNu({ subject: "", profiles: [] }); }); }}>
-        <input required aria-label="사번" placeholder="사번 (미리 등록)" value={nu.subject} onChange={(e) => setNu({ ...nu, subject: e.target.value })} />
-        <ProfilePicker known={known} value={nu.profiles} onChange={(profiles) => setNu({ ...nu, profiles })} />
-        <button className="primary">미리 등록</button>
+        <h3>사용자 미리 등록</h3>
+        <div className="form-row">
+          <input required aria-label="사번" placeholder="사번 (미리 등록)" value={nu.subject} onChange={(e) => setNu({ ...nu, subject: e.target.value })} />
+          <ProfilePicker known={known} value={nu.profiles} onChange={(profiles) => setNu({ ...nu, profiles })} />
+          <button className="primary">미리 등록</button>
+        </div>
       </form>
       <input type="search" aria-label="검색" placeholder="검색 (사번)" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="table-wrap">

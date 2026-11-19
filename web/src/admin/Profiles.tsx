@@ -8,6 +8,7 @@ import { ProfileSkills } from "./ProfileSkills.tsx";
 import { ProfileMcp } from "./ProfileMcp.tsx";
 import { ProfileSettings } from "./ProfileSettings.tsx";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
+import { PageHeader } from "../ui.tsx";
 
 type P = { name: string; valid: boolean; error?: string };
 type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean; keyNeedsReview?: boolean };
@@ -89,7 +90,7 @@ const toolsOf = (pj: unknown): ToolsForm => {
 // A flag is written when it is false or already in the file, so profiles that never had it stay byte-for-byte as they were.
 const flag = (o: Record<string, unknown>, k: string, v: boolean) => (v && !(k in o) ? {} : { [k]: v });
 
-const Unsaved = () => <span className="badge err" role="status">저장 안 됨</span>;
+const Unsaved = () => <span className="badge warn" role="status">저장 안 됨</span>;
 
 function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string; runtimes: string[]; onSaved: () => void; onDirty: (d: boolean) => void; onDeleted: () => void }) {
   const [json, setJson] = useState<string | null>(null);
@@ -353,7 +354,7 @@ export function Profiles() {
   };
   return (
     <>
-      <h2>프로파일</h2>
+      <PageHeader title="프로파일" />
       {err && <p role="alert" className="alert">{err}</p>}
       {note && <p role="status" className="status">{note}</p>}
       <div className="split">
@@ -373,12 +374,15 @@ export function Profiles() {
             <div className="editor">
               <NewProfile runtimes={runtimes} onCreated={created} />
               {list.length > 0 && (
-                <form className="card form-row" aria-label="프로파일 복사로 만들기" onSubmit={copy}>
+                <form className="card" aria-label="프로파일 복사로 만들기" onSubmit={copy}>
+                  <h3>복사로 만들기</h3>
+                  <div className="form-row">
                   <input required aria-label="새 이름" placeholder="새 이름" value={nf.name} onChange={(e) => setNf({ ...nf, name: e.target.value })} />
                   <select required aria-label="복사할 원본" value={nf.from} onChange={(e) => setNf({ ...nf, from: e.target.value })}>
                     <option value="">원본 선택</option>{list.map((p) => <option key={p.name}>{p.name}</option>)}
                   </select>
                   <button className="primary">복사로 만들기</button>
+                  </div>
                 </form>
               )}
             </div>

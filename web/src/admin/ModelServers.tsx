@@ -3,6 +3,7 @@ import { api, errText } from "../api.ts";
 import { APIS, emptyRow, formOf, toServerBody } from "./model-form.ts";
 import type { ModelRow, ServerForm, StoredServer } from "./model-form.ts";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
+import { PageHeader } from "../ui.tsx";
 
 type Fetched = { ok: boolean; status: number | null; ms: number; models?: string[]; error?: string };
 type SaveResult = { ok: true; rewritten: string[]; failed: { profile: string; error: string }[] };
@@ -117,7 +118,7 @@ function Editor({ stored, onSaved, onDeleted }: { stored: StoredServer | null; o
       <div><button type="button" className="sm" onClick={() => setF({ ...f, models: [...f.models, emptyRow()] })}>행 추가</button></div>
       <p className="muted">저장하면 이 서버를 쓰는 프로파일의 models.json을 다시 씁니다. 실행 중인 세션에는 다음 시작 때 반영됩니다.</p>
       <div className="actions">
-        {dirty && <span className="badge err" role="status">저장 안 됨</span>}
+        {dirty && <span className="badge warn" role="status">저장 안 됨</span>}
         {stored && (delAsk
           ? <span className="confirm">삭제할까요? <button type="button" className="danger sm" onClick={del}>예</button><button type="button" className="sm" onClick={() => setDelAsk(false)}>아니오</button></span>
           : <button type="button" className="danger" onClick={() => setDelAsk(true)}>서버 삭제</button>)}
@@ -139,8 +140,7 @@ export function ModelServers() {
   const stored = list?.find((s) => s.name === sel) ?? null;
   return (
     <>
-      <h2>모델 서버</h2>
-      <p className="muted">여기 등록한 서버의 모델을 프로파일 관리의 ‘사용할 모델’에서 고릅니다. 키와 헤더 값은 화면에 다시 보이지 않습니다.</p>
+      <PageHeader title="모델 서버" desc="여기 등록한 서버의 모델을 프로파일 관리의 ‘사용할 모델’에서 고릅니다. 키와 헤더 값은 화면에 다시 보이지 않습니다." />
       {err && <p role="alert" className="alert">{err}</p>}
       {note && <p role="status" className="status">{note}</p>}
       <div className="split">
@@ -151,7 +151,7 @@ export function ModelServers() {
               <button className="pick" aria-current={sel === s.name ? "true" : undefined} onClick={() => go(s.name)} title={s.usedBy.length ? `사용 중: ${s.usedBy.map((u) => `${u.profile} (${u.models.join(", ")})`).join("; ")}` : "쓰는 프로파일 없음"}>
                 <span className="name">{s.name}</span>
                 {s.usedBy.length > 0 && <span className="badge">사용 중 {s.usedBy.length}</span>}
-                {s.keyNeedsReview && <span className="badge err">키 확인</span>}
+                {s.keyNeedsReview && <span className="badge warn">키 확인</span>}
               </button>
             </li>))}
         </ul>

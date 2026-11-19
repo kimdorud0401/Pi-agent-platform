@@ -39,7 +39,7 @@ export function ProfileSkills({ base, pi15, replaceMode, onDirty }: { base: stri
         {!lib.some((s) => s.valid) && <p className="muted">보관함에 스킬이 없습니다. 스킬 탭에서 먼저 올리세요.</p>}
       </fieldset>
       {local.length > 0 && <p className="muted">프로파일 전용(손으로 둔 폴더): {local.join(", ")}</p>}
-      <div className="actions">{dirty && <span className="badge err" role="status">저장 안 됨</span>}<button type="button" className="primary" disabled={!pi15 && sel.length > 0} onClick={save}>스킬 저장</button></div>
+      <div className="actions">{dirty && <span className="badge warn" role="status">저장 안 됨</span>}<button type="button" className="primary" disabled={!pi15 && sel.length > 0} onClick={save}>스킬 저장</button></div>
     </section>
   );
 }

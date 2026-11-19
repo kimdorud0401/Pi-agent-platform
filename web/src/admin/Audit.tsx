@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { fmt } from "./time.ts";
+import { PageHeader } from "../ui.tsx";
 
 type E = { at: string; event: string; subject: string; method: string; route: string; status: number; target?: string; profile?: string; id?: string; lot?: string };
 const LABEL: Record<string, string> = { admin: "관리 변경", login: "로그인", login_failed: "로그인 실패", lockout: "로그인 잠금", password_change: "비밀번호 변경", password_change_failed: "비밀번호 변경 실패", key_reveal: "키 보기" };
@@ -23,17 +24,16 @@ export function Audit() {
   useEffect(() => { load(f); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-      <h2>감사 로그</h2>
-      <p className="muted">관리 변경, 로그인(성공·실패·잠금), 본인 비밀번호 변경, 인증키 보기를 기록합니다. 본문·키·비밀번호는 기록하지 않고 90일 보관합니다. 조회 날짜는 UTC 기준이고 시각은 이 PC의 시간대로 보입니다(마우스를 올리면 UTC).</p>
+      <PageHeader title="감사 로그" desc="관리 변경, 로그인(성공·실패·잠금), 본인 비밀번호 변경, 인증키 보기를 기록합니다. 본문·키·비밀번호는 기록하지 않고 90일 보관합니다. 조회 날짜는 UTC 기준이고 시각은 이 PC의 시간대로 보입니다(마우스를 올리면 UTC)." />
       {err && <p role="alert" className="alert">{err}</p>}
-      <form className="actions" onSubmit={(e) => { e.preventDefault(); load(f); }}>
+      <form className="toolbar" onSubmit={(e) => { e.preventDefault(); load(f); }}>
         <label className="check">시작일(UTC) <input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></label>
         <label className="check">종료일(UTC) <input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></label>
         <label className="check">사용자 <input value={f.subject} placeholder="사용자 또는 대상" onChange={(e) => setF({ ...f, subject: e.target.value })} /></label>
         <label className="check">건수 <select value={f.limit} onChange={(e) => setF({ ...f, limit: e.target.value })}>{["100", "200", "500", "1000"].map((n) => <option key={n}>{n}</option>)}</select></label>
         <button type="submit" disabled={busy || !f.from || !f.to}>{busy ? "조회 중…" : "조회"}</button>
       </form>
-      {more && <p className="muted">더 있습니다 — 기간을 줄이거나 사용자를 지정하세요</p>}
+      {more && <p className="alert info">더 있습니다 — 기간을 줄이거나 사용자를 지정하세요</p>}
       <div className="table-wrap">
         <table className="data">
           <thead><tr><th>시각</th><th>사용자</th><th>동작</th><th>대상</th><th>결과</th></tr></thead>

@@ -3,6 +3,7 @@ import { api, errText } from "../api.ts";
 import { Confirm } from "./Confirm.tsx";
 import { toSkillPayload } from "./skill-files.ts";
 import { fmt } from "./time.ts";
+import { PageHeader } from "../ui.tsx";
 
 export type Skill = { name: string; description: string; files: number; bytes: number; updatedAt: string; valid: boolean; error?: string; usedBy: string[] };
 type Detail = { name: string; description: string; files: { path: string; bytes: number }[]; skillMd: string };
@@ -47,12 +48,11 @@ export function Skills() {
 
   return (
     <>
-      <h2>스킬</h2>
-      <p className="muted">스킬 보관함입니다. 여기에 올린 스킬을 프로파일 화면의 “스킬”에서 골라 쓰게 합니다. 스킬에 든 스크립트는 셸 도구가 있는 프로파일에서만 실행됩니다. 관리자만 올릴 수 있으며 내용 검사(악성·비밀 값)는 하지 않습니다.</p>
+      <PageHeader title="스킬" desc="스킬 보관함입니다. 여기에 올린 스킬을 프로파일 화면의 “스킬”에서 골라 쓰게 합니다. 스킬에 든 스크립트는 셸 도구가 있는 프로파일에서만 실행됩니다. 관리자만 올릴 수 있으며 내용 검사(악성·비밀 값)는 하지 않습니다." />
       {err && <p role="alert" className="alert">{err}</p>}
       {msg && <p role="status" className="status">{msg}</p>}
-      <section className="editor" aria-label="스킬 올리기">
-        <h4>스킬 올리기 (폴더 이름 = 스킬 이름, 폴더 안에 SKILL.md)</h4>
+      <section className="card editor" aria-label="스킬 올리기">
+        <h3>스킬 올리기 (폴더 이름 = 스킬 이름, 폴더 안에 SKILL.md)</h3>
         <label className="field">스킬 폴더 선택<input type="file" {...{ webkitdirectory: "", directory: "" }} multiple onChange={(e) => { const t = e.target; read(t.files).finally(() => { t.value = ""; }); }} /></label>
         <label className="field">또는 파일 선택 (이름을 직접 입력)<input type="file" multiple onChange={(e) => { const t = e.target; read(t.files).finally(() => { t.value = ""; }); }} /></label>
         {noFolder && <label className="field">스킬 이름 (소문자·숫자·하이픈)<input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} /></label>}
@@ -61,15 +61,15 @@ export function Skills() {
       </section>
       <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>이름</th><th>설명</th><th>파일</th><th>크기</th><th>갱신</th><th>사용 프로파일</th><th></th></tr></thead>
+          <thead><tr><th>이름</th><th>설명</th><th className="num">파일</th><th className="num">크기</th><th>갱신</th><th>사용 프로파일</th><th><span className="sr-only">작업</span></th></tr></thead>
           <tbody>
             {(list ?? []).map((s) => (
               <tr key={s.name}>
                 <td className="mono">{s.name} {!s.valid && <span className="badge err" title={s.error}>오류</span>}</td>
                 <td>{s.valid ? s.description : <span className="muted">{s.error}</span>}</td>
-                <td>{s.files}</td><td>{kb(s.bytes)}</td><td>{fmt(s.updatedAt)}</td>
+                <td className="num">{s.files}</td><td className="num">{kb(s.bytes)}</td><td className="nowrap">{fmt(s.updatedAt)}</td>
                 <td>{s.usedBy.join(", ") || "-"}</td>
-                <td className="actions">
+                <td className="row-actions">
                   <button type="button" className="sm" onClick={() => show(s.name)}>보기</button>
                   {ask === s.name
                     ? <Confirm text="삭제할까요?" yes={() => del(s.name)} no={() => setAsk("")} />
@@ -81,8 +81,8 @@ export function Skills() {
         </table>
       </div>
       {view && (
-        <section className="editor" aria-label="스킬 내용">
-          <h4>{view.name}</h4>
+        <section className="card editor" aria-label="스킬 내용">
+          <h3>{view.name}</h3>
           <ul className="list">{view.files.map((f) => <li key={f.path}><span className="mono">{f.path}</span> <span className="muted">{kb(f.bytes)}</span></li>)}</ul>
           <label className="field">SKILL.md<textarea rows={12} readOnly value={view.skillMd} /></label>
         </section>)}

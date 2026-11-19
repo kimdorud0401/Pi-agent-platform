@@ -13,6 +13,7 @@ import { registerPiSettings } from "./pi-settings.ts";
 import { registerPrompts } from "./prompts.ts";
 import { localSkills, registerSkills } from "./skills.ts";
 import { localMcp, registerMcpRegistry } from "./mcp-registry.ts";
+import { registerLimits } from "./limits.ts";
 import type { GatewayConfig } from "./http.ts";
 import { checkRefs, loadModelServers, registerModelServers, syncProfileModels } from "./model-servers.ts";
 import { fromPiLiteral, piLiteral } from "./pi-literal.ts";
@@ -140,6 +141,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   registerPrompts(v1, helpers);
   registerSkills(v1, p, helpers);
   registerMcpRegistry(v1, p, helpers);
+  registerLimits(v1, p, helpers);
   const runtimeInstalled = (version: unknown) =>
     typeof version === "string" && /^[0-9A-Za-z._-]+$/.test(version) && version !== "." && version !== ".."
       ? stat(join(p.runtime("pi", version), PI_CLI)).then((s) => s.isFile(), () => false)

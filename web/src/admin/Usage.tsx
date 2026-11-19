@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errText } from "../api.ts";
 import { PageHeader } from "../ui.tsx";
 
@@ -42,6 +42,78 @@ export function Usage() {
           </tbody>
         </table>
       </div>
+      <Limits />
     </>
+  );
+}
+
+type L = { tokens?: number; cost?: number };
+type Doc = { userDefault?: L; users?: Record<string, L>; profiles?: Record<string, L> };
+type LRow = { kind: "user" | "profile"; key: string; tokens: string; cost: string };
+const toRow = (kind: LRow["kind"], key: string, l: L = {}): LRow => ({ kind, key, tokens: l.tokens?.toString() ?? "", cost: l.cost?.toString() ?? "" });
+// Empty inputs are left out; a row with no number at all means "no limit" and is not saved.
+const toL = (r: { tokens: string; cost: string }): L | null => {
+  const l: L = { ...(r.tokens.trim() ? { tokens: Number(r.tokens) } : {}), ...(r.cost.trim() ? { cost: Number(r.cost) } : {}) };
+  return Object.keys(l).length ? l : null;
+};
+
+function Limits() {
+  const [def, setDef] = useState(toRow("user", ""));
+  const [rows, setRows] = useState<LRow[]>([]);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const show = (d: Doc) => { setDef(toRow("user", "", d.userDefault)); setRows([...Object.entries(d.profiles ?? {}).map(([k, l]) => toRow("profile", k, l)), ...Object.entries(d.users ?? {}).map(([k, l]) => toRow("user", k, l))]); };
+  useEffect(() => { api<Doc>("/v1/admin/limits").then(show, (e) => setErr(errText(e))); }, []);
+  const set = (i: number, patch: Partial<LRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    const doc: Doc = {};
+    const d = toL(def);
+    if (d) doc.userDefault = d;
+    for (const r of rows) {
+      const l = toL(r);
+      if (!l || !r.key.trim()) continue;
+      const m = r.kind === "user" ? (doc.users ??= {}) : (doc.profiles ??= {});
+      m[r.key.trim()] = l;
+    }
+    setBusy(true); setMsg(""); setErr("");
+    api<Doc>("/v1/admin/limits", { method: "PUT", body: doc }).then((r) => { show(r); setMsg("저장했습니다"); }, (x) => setErr(errText(x))).finally(() => setBusy(false));
+  };
+  const num = (v: string, on: (v: string) => void, label: string, int: boolean) =>
+    <input type="number" min={int ? 1 : 0} step={int ? 1 : "any"} aria-label={label} placeholder="무제한" value={v} onChange={(e) => on(e.target.value)} />;
+  return (
+    <form className="card" aria-label="하루 한도" onSubmit={save}>
+      <h3>하루 한도</h3>
+      <p className="muted">UTC 기준 하루. 진행 중인 턴이 끝난 뒤 집계되므로 조금 넘을 수 있습니다. 토큰은 입력+출력, 비용은 USD입니다. 빈 칸은 무제한이고, 사용자별 행이 있으면 그 사용자에게는 기본 사용자 한도 대신 그 행만 씁니다.</p>
+      {err && <p role="alert" className="alert">{err}</p>}
+      <div className="form-row">
+        <span>기본 사용자 한도</span>
+        <label className="check">토큰 {num(def.tokens, (tokens) => setDef({ ...def, tokens }), "기본 사용자 토큰 한도", true)}</label>
+        <label className="check">비용(USD) {num(def.cost, (cost) => setDef({ ...def, cost }), "기본 사용자 비용 한도", false)}</label>
+      </div>
+      <div className="table-wrap">
+        <table className="data">
+          <thead><tr><th>종류</th><th>이름</th><th>토큰</th><th>비용(USD)</th><th><span className="sr-only">작업</span></th></tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>
+                <td><select aria-label="종류" value={r.kind} onChange={(e) => set(i, { kind: e.target.value as LRow["kind"] })}><option value="profile">프로파일</option><option value="user">사용자</option></select></td>
+                <td><input aria-label="이름" placeholder={r.kind === "user" ? "사번" : "프로파일 이름"} maxLength={200} value={r.key} onChange={(e) => set(i, { key: e.target.value })} /></td>
+                <td>{num(r.tokens, (tokens) => set(i, { tokens }), "토큰 한도", true)}</td>
+                <td>{num(r.cost, (cost) => set(i, { cost }), "비용 한도", false)}</td>
+                <td><button type="button" className="danger sm" onClick={() => setRows(rows.filter((_, j) => j !== i))}>삭제</button></td>
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={5} className="none">프로파일별·사용자별 한도가 없습니다</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <div className="actions">
+        <button type="button" onClick={() => setRows([...rows, toRow("profile", "")])}>행 추가</button>
+        <button className="primary" disabled={busy}>{busy ? "저장 중…" : "저장"}</button>
+        {msg && <span role="status" className="muted">{msg}</span>}
+      </div>
+    </form>
   );
 }

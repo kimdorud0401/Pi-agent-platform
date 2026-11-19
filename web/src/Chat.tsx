@@ -54,7 +54,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const locked = busy || remote;
   const pending = useRef<Sent | null>(null); // a send whose outcome is not known yet
   const known = useRef<Seen>({ users: 0, last: undefined }); // the server's user lines as last seen: the baseline a failed send is judged by
-  const unsynced = useRef(false); // a send failed and the server's history was not read since
+  const unsynced = useRef(true); // the server's history was not read since mount or since a failed send: a send reads it first (the baseline)
   const resendOk = useRef(false); // the next check may resend: the button only, never the automatic check
   const failed = useRef<ChatErr | null>(null);
   const fail = (e: { status?: number; message?: string }) => { const c = chatErr(e); setErr(c.text); setFix(null); failed.current = c; };
@@ -77,12 +77,12 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       setLines([...server, { role: "user", text: p.text }]);
       // shortcut: a send from another tab between this history read and the resend is not seen (no idempotency key); add one if double runs show up.
       if (again) void send(p);
-      else { pending.current = p; setErr("메시지가 전달되지 않았습니다"); setFix("retry"); }
+      else { pending.current = { ...p, ...known.current }; setErr("메시지가 전달되지 않았습니다"); setFix("retry"); }
       return;
     }
     setLines(server);
     if (p && v === "unsure") { setInput(p.message); setFiles(p.files); setErr("전송 여부를 확인할 수 없습니다. 대화를 확인한 뒤 필요하면 다시 보내세요"); }
-    else if (p) setErr("");
+    else if (p && server[server.length - 1]?.role !== "user") setErr(""); // a question left without an answer keeps the error
   };
   useEffect(() => {
     let live = true, t: ReturnType<typeof setTimeout> | undefined;
@@ -138,7 +138,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       catch (e) { setErr(errText(e)); setFix("reload"); setBusy(false); return; }
     }
     const p: Sent = { message, files: att, text, ...known.current };
-    pending.current = p; failed.current = null;
+    pending.current = null; failed.current = null; // judged only after it failed, never while it streams
     // a retry keeps the user line already shown
     if (again === undefined) { setInput(""); setFiles([]); setLines((l) => [...l, { role: "user", text }]); }
     try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}) }, onEvent); }
@@ -146,9 +146,8 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     setBusy(false);
     // Failures come from the catch or from an error event; both end here, after the stream settled.
     const f = failed.current as ChatErr | null; // set by fail(); TS cannot see that through the closure
-    if (!f) { known.current = { users: p.users + 1, last: text }; pending.current = null; }
-    else if (f.action === "check") { unsynced.current = true; recover(false); } // once, automatically; never a resend
-    else pending.current = null;
+    if (!f) known.current = { users: p.users + 1, last: text };
+    else if (f.action === "check") { pending.current = p; unsynced.current = true; recover(false); } // once, automatically; never a resend
     // The server names an unnamed session after its first message: fetch it so the list and header show it.
     if (!session.name) {
       api<SessionMeta[]>(`/v1/sessions?profile=${encodeURIComponent(session.profile)}`)
@@ -201,7 +200,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       </div>
       <div className="chat-foot">
         {remote && <p role="status" className="hint">답을 생성하고 있습니다. 끝나면 대화가 나타납니다</p>}
-        {err && <p role="alert" className="alert">{err}{fix && <button type="button" className="sm" disabled={locked} onClick={() => (fix === "retry" ? recover(true) : setGen((n) => n + 1))}>{fix === "retry" ? "다시 시도" : "대화 다시 불러오기"}</button>}</p>}
+        {err && <p role="alert" className="alert">{err}{fix && <button type="button" className="sm" disabled={locked} onClick={() => recover(fix === "retry")}>{fix === "retry" ? "다시 시도" : "대화 다시 불러오기"}</button>}</p>}
         <AttachChips files={files} setFiles={setFiles} uploading={uploading} />
         <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
           {sm.length > 0 && <SlashMenu matches={sm} active={act} onPick={pick} />}

@@ -312,7 +312,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <div class="kpi"><b>4가지</b><span>묻는 길: 웹 채팅, <a class="term" href="#g-36" data-term="REST API">REST API</a><a class="tg" href="#g-36" aria-label="REST API 용어 해설">용어</a>, <a class="term" href="#g-37" data-term="MCP">MCP</a><a class="tg" href="#g-37" aria-label="MCP 용어 해설">용어</a>, 사내 메신저</span></div>
 <div class="kpi"><b>50~100</b><span>동시에 진행되는 lot 수 <span class="bd dec">결정</span></span></div>
 <div class="kpi"><b>707개</b><span>자동 시험 (커밋 d018db5, 실패 0)</span></div>
-<div class="kpi"><b>12개</b><span>화면 탭: 채팅 + 관리 11개 (사용자·인증키·프로파일·모델 서버·세션·현황·서버·스킬·MCP·사용량·감사 로그)</span></div>
+<div class="kpi"><b>12개</b><span>왼쪽 메뉴: 채팅 + 관리 11개 (사용자·접근 / 에이전트 설정 / 운영 현황)</span></div>
 <div class="kpi"><b>2곳</b><span>사용자 자료를 기다리는 연결 자리: <a class="term" href="#g-39" data-term="SAML">SAML</a><a class="tg" href="#g-39" aria-label="SAML 용어 해설">용어</a>, 실제 메신저</span></div>
 </div>
 <figure class="fig" id="fig1"><div class="sc"><svg viewBox="0 0 960 430" style="min-width:820px" role="img" aria-labelledby="f1t f1d"><title id="f1t">핵심 요약 인포그래픽</title>
@@ -406,7 +406,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><b>현장 작업자·엔지니어</b></td><td>lot 현황, 이슈, 대응 방법을 빨리</td><td>웹 채팅, 사내 메신저</td><td>관리자가 준 <a class="term" href="#g-9" data-term="프로파일">프로파일</a><a class="tg" href="#g-9" aria-label="프로파일 용어 해설">용어</a> 권한(<code>users.json</code>)</td></tr>
 <tr><td><b>외부 시스템</b> (공정 제어 등)</td><td>상태 유효성·진행 판단과 근거, 정해진 형식의 답</td><td><a class="term" href="#g-36" data-term="REST API">REST API</a>, MCP</td><td>시스템용 <a class="term" href="#g-42" data-term="인증키">인증키</a>(관리자 권한 없이 발급)</td></tr>
 <tr><td><b>사내 AI 도구 이용자</b></td><td>자기 AI 도구 안에서 같은 기능</td><td>MCP</td><td>인증키</td></tr>
-<tr><td><b>플랫폼 관리자</b></td><td>사용자·키·프로파일 관리, 차단, 모델 서버·MCP·스킬 등록, 감사 로그·사용량 확인</td><td>웹 관리 화면(11개 관리 탭), 관리자 API</td><td>관리자 표시(<code>ADMIN_SUBJECTS</code> 또는 <code>users.json</code>, 처음에는 기본 계정 <code>admin</code>)</td></tr>
+<tr><td><b>플랫폼 관리자</b></td><td>사용자·키·프로파일 관리, 차단, 모델 서버·MCP·스킬 등록, 감사 로그·사용량 확인</td><td>웹 관리 화면(왼쪽 메뉴의 관리 화면 11개), 관리자 API</td><td>관리자 표시(<code>ADMIN_SUBJECTS</code> 또는 <code>users.json</code>, 처음에는 기본 계정 <code>admin</code>)</td></tr>
 <tr><td><b>운영자</b></td><td>설치, 확장, 업그레이드, 장애 대응</td><td>서버·NFS·<a class="term" href="#g-57" data-term="systemd">systemd</a><a class="tg" href="#g-57" aria-label="systemd 용어 해설">용어</a></td><td>서버 계정(ops, root)</td></tr>
 <tr><td><b>보안·감사 담당</b></td><td>누가 무엇을 읽고 했는지, 비밀이 새지 않는지</td><td><a class="term" href="#g-55" data-term="감사 로그">감사 로그</a><a class="tg" href="#g-55" aria-label="감사 로그 용어 해설">용어</a>, 세션 파일, 권한 점검표</td><td>운영 권한</td></tr>
 <tr><td><b>로그를 남기는 시스템들</b></td><td>바뀌는 것 없음. 기존처럼 폴더에 복사</td><td>NFS 폴더</td><td>— (우리는 읽기만)</td></tr>
@@ -573,69 +573,72 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <h3 id="s2-web">웹 채팅 화면</h3>
 <p>관문이 직접 내보내는 화면입니다. 외부 인터넷 자원을 하나도 쓰지 않습니다. 디자인은 Linear/Vercel 풍의 차분한 스타일로, 기본은 어두운 바탕이고 컴퓨터가 밝은 모드면 밝게 바뀝니다 <span class="bd dec2">결정 11-18</span>. 아래 그림은 실제 화면 코드(<code>web/src</code>)의 글자와 배치를 옮긴 와이어프레임입니다.</p>
 <figure class="fig" id="fig4"><div class="sc"><svg viewBox="0 0 960 560" style="min-width:860px" role="img" aria-labelledby="f4t f4d"><title id="f4t">웹 채팅 화면 와이어프레임</title>
-<desc id="f4d">위쪽 막대에 Agent Chat 로고와 관리 탭, 왼쪽에 프로파일 선택·lot 검색·내 세션 목록·새 세션 만들기, 오른쪽에 대화 제목과 배지, 모델 선택 칸, 컨텍스트 사용률 배지, 대화 내용, 도구 칩, 입력창과 전송 버튼이 있다. 번호 1에서 11까지 설명이 붙어 있다.</desc>
+<desc id="f4d">위쪽 막대에 Agent Chat 로고와 사번·비밀번호 변경·로그아웃, 왼쪽 첫 줄에 관리 메뉴(채팅과 세 묶음: 사용자·접근, 에이전트 설정, 운영 현황), 그 옆에 프로파일 선택·lot 검색·내 세션 목록(이름 바꾸기·삭제 버튼)·새 세션 만들기, 오른쪽에 대화 제목과 배지, 모델 선택 칸, 컨텍스트 사용률 배지, 대화 내용, 도구 칩, 입력창과 전송 버튼이 있다. 번호 1에서 11까지 설명이 붙어 있다.</desc>
 <rect class="bx" x="10" y="10" width="940" height="540" rx="12"/>
 <rect class="bxa" x="10" y="10" width="940" height="48" rx="12"/>
 <rect class="fa" x="28" y="24" width="20" height="20" rx="5"/><text x="58" y="40" class="tb">Agent Chat</text>
-<rect class="bx" x="158" y="20" width="34" height="28" rx="6"/><text x="175" y="39" text-anchor="middle" class="ts">채팅</text>
-<rect class="bx" x="195" y="20" width="46" height="28" rx="6"/><text x="218" y="39" text-anchor="middle" class="ts">사용자</text>
-<rect class="bx" x="244" y="20" width="46" height="28" rx="6"/><text x="267" y="39" text-anchor="middle" class="ts">인증키</text>
-<rect class="bx" x="293" y="20" width="82" height="28" rx="6"/><text x="334" y="39" text-anchor="middle" class="ts">프로파일 관리</text>
-<rect class="bx" x="378" y="20" width="58" height="28" rx="6"/><text x="407" y="39" text-anchor="middle" class="ts">모델 서버</text>
-<rect class="bx" x="439" y="20" width="34" height="28" rx="6"/><text x="456" y="39" text-anchor="middle" class="ts">세션</text>
-<rect class="bx" x="476" y="20" width="34" height="28" rx="6"/><text x="493" y="39" text-anchor="middle" class="ts">현황</text>
-<rect class="bx" x="513" y="20" width="34" height="28" rx="6"/><text x="530" y="39" text-anchor="middle" class="ts">서버</text>
-<rect class="bx" x="550" y="20" width="34" height="28" rx="6"/><text x="567" y="39" text-anchor="middle" class="ts">스킬</text>
-<rect class="bx" x="587" y="20" width="40" height="28" rx="6"/><text x="607" y="39" text-anchor="middle" class="ts">MCP</text>
-<rect class="bx" x="630" y="20" width="46" height="28" rx="6"/><text x="653" y="39" text-anchor="middle" class="ts">사용량</text>
-<rect class="bx" x="679" y="20" width="58" height="28" rx="6"/><text x="708" y="39" text-anchor="middle" class="ts">감사 로그</text>
-<text x="804" y="39" text-anchor="end" class="ts">E12345</text>
-<rect class="bx" x="812" y="20" width="76" height="28" rx="6"/><text x="850" y="39" text-anchor="middle" class="ts">로그아웃</text>
-<rect class="bx" x="10" y="58" width="270" height="492"/>
-<rect class="bxa" x="26" y="74" width="238" height="32" rx="6"/><text x="38" y="95" class="ts">lot-status</text><text x="250" y="95" text-anchor="end" class="ts">▾</text>
-<rect class="bx" x="26" y="114" width="238" height="32" rx="6"/><text x="38" y="135" class="ts">lot 검색</text>
-<g transform="translate(0,-112)">
-<text x="30" y="284" class="tb" style="font-size:13px">내 세션</text>
-<rect class="bxa" x="26" y="294" width="238" height="34" rx="6"/><text x="38" y="316" class="ts">mine</text><path class="ln" d="M240,310 h12 M243,310 v-2 h6 v2 M242,312 l1,9 h6 l1,-9"/>
-<rect class="bx" x="26" y="334" width="238" height="34" rx="6"/><text x="38" y="356" class="ts">test</text><path class="ln" d="M240,350 h12 M243,350 v-2 h6 v2 M242,352 l1,9 h6 l1,-9"/>
-</g>
-<rect class="bx" x="26" y="440" width="238" height="32" rx="6"/><text x="38" y="461" class="ts">lot (선택)</text>
-<rect class="fa" x="150" y="478" width="114" height="30" rx="6"/><text x="207" y="498" text-anchor="middle" class="ts tw" style="fill:var(--paper)">+ 새 세션</text>
-<rect class="bx" x="280" y="58" width="670" height="46"/>
-<text x="300" y="87" class="tb">mine</text><rect class="bx" x="350" y="72" width="52" height="20" rx="10"/><text x="376" y="86" text-anchor="middle" class="ts">L1</text>
+<text x="690" y="39" text-anchor="end" class="ts">E12345</text>
+<rect class="bx" x="700" y="20" width="96" height="28" rx="6"/><text x="748" y="39" text-anchor="middle" class="ts">비밀번호 변경</text>
+<rect class="bx" x="804" y="20" width="76" height="28" rx="6"/><text x="842" y="39" text-anchor="middle" class="ts">로그아웃</text>
+<rect class="bx" x="10" y="58" width="160" height="492"/>
+<rect class="bxa" x="20" y="70" width="140" height="26" rx="6"/><text x="32" y="88" class="ts tb">채팅</text>
+<text x="24" y="118" class="ts" style="font-size:11px;opacity:.7">사용자·접근</text>
+<rect class="bx" x="20" y="126" width="140" height="26" rx="6"/><text x="32" y="144" class="ts">사용자</text>
+<rect class="bx" x="20" y="156" width="140" height="26" rx="6"/><text x="32" y="174" class="ts">인증키</text>
+<rect class="bx" x="20" y="186" width="140" height="26" rx="6"/><text x="32" y="204" class="ts">감사 로그</text>
+<text x="24" y="236" class="ts" style="font-size:11px;opacity:.7">에이전트 설정</text>
+<rect class="bx" x="20" y="244" width="140" height="26" rx="6"/><text x="32" y="262" class="ts">프로파일 관리</text>
+<rect class="bx" x="20" y="274" width="140" height="26" rx="6"/><text x="32" y="292" class="ts">모델 서버</text>
+<rect class="bx" x="20" y="304" width="140" height="26" rx="6"/><text x="32" y="322" class="ts">스킬</text>
+<rect class="bx" x="20" y="334" width="140" height="26" rx="6"/><text x="32" y="352" class="ts">MCP</text>
+<text x="24" y="384" class="ts" style="font-size:11px;opacity:.7">운영 현황</text>
+<rect class="bx" x="20" y="392" width="140" height="26" rx="6"/><text x="32" y="410" class="ts">세션</text>
+<rect class="bx" x="20" y="422" width="140" height="26" rx="6"/><text x="32" y="440" class="ts">서버</text>
+<rect class="bx" x="20" y="452" width="140" height="26" rx="6"/><text x="32" y="470" class="ts">현황</text>
+<rect class="bx" x="20" y="482" width="140" height="26" rx="6"/><text x="32" y="500" class="ts">사용량</text>
+<rect class="bx" x="170" y="58" width="240" height="492"/>
+<rect class="bxa" x="184" y="74" width="212" height="32" rx="6"/><text x="196" y="95" class="ts">lot-status</text><text x="384" y="95" text-anchor="end" class="ts">▾</text>
+<rect class="bx" x="184" y="114" width="212" height="32" rx="6"/><text x="196" y="135" class="ts">lot 검색</text>
+<text x="188" y="172" class="tb" style="font-size:13px">내 세션</text>
+<rect class="bxa" x="184" y="182" width="212" height="34" rx="6"/><text x="196" y="204" class="ts">이 lot 이슈 요약해줘</text><path class="ln" d="M354,202 l8,-8 l3,3 l-8,8 h-3 z"/><path class="ln" d="M376,198 h12 M379,198 v-2 h6 v2 M378,200 l1,9 h6 l1,-9"/>
+<rect class="bx" x="184" y="222" width="212" height="34" rx="6"/><text x="196" y="244" class="ts">test</text><path class="ln" d="M354,242 l8,-8 l3,3 l-8,8 h-3 z"/><path class="ln" d="M376,238 h12 M379,238 v-2 h6 v2 M378,240 l1,9 h6 l1,-9"/>
+<rect class="bx" x="184" y="440" width="212" height="32" rx="6"/><text x="196" y="461" class="ts">lot (선택)</text>
+<rect class="fa" x="282" y="478" width="114" height="30" rx="6"/><text x="339" y="498" text-anchor="middle" class="ts tw" style="fill:var(--paper)">+ 새 세션</text>
+<rect class="bx" x="410" y="58" width="540" height="46"/>
+<text x="428" y="87" class="tb">이 lot 이슈 요약해줘</text><rect class="bx" x="584" y="72" width="40" height="20" rx="10"/><text x="604" y="86" text-anchor="middle" class="ts">L1</text>
 <rect class="bx" x="700" y="68" width="120" height="26" rx="6"/><text x="712" y="86" class="ts">model-a</text><text x="808" y="86" text-anchor="end" class="ts">▾</text>
 <rect class="bxg" x="828" y="70" width="96" height="22" rx="11"/><text x="876" y="86" text-anchor="middle" class="ts">컨텍스트 12%</text>
-<rect class="bxa" x="620" y="124" width="300" height="40" rx="10"/><text x="636" y="149" class="ts">이 lot 이슈 요약해줘</text>
-<rect class="bxg" x="300" y="182" width="130" height="26" rx="13"/><text x="365" y="200" text-anchor="middle" class="ts">grep 완료</text>
-<rect class="bxg" x="438" y="182" width="120" height="26" rx="13"/><text x="498" y="200" text-anchor="middle" class="ts">read 완료</text>
-<rect class="bx" x="300" y="222" width="560" height="150" rx="10"/>
-<text x="318" y="248" class="tb" style="font-size:13px">현재 단계: 가열 (09:14 전환)</text>
-<text x="318" y="274" class="ts">• 경고 1건: 온도 상한 초과 후 재시도</text>
-<text x="318" y="296" class="ts">  근거: /data/lot-logs/L1/eq-1.log 412~415줄</text>
-<text x="318" y="320" class="ts">• 미해결 에러 없음</text>
-<rect class="fl" x="318" y="336" width="200" height="8" rx="4"/><rect class="fl" x="318" y="352" width="140" height="8" rx="4"/>
-<circle class="fa" cx="316" cy="394" r="5"/><circle class="fa" cx="332" cy="394" r="5" opacity=".6"/><circle class="fa" cx="348" cy="394" r="5" opacity=".3"/>
-<rect class="bx" x="300" y="460" width="560" height="44" rx="10"/><text x="318" y="487" class="ts">메시지 입력…</text>
-<rect class="fa" x="870" y="462" width="40" height="40" rx="10"/><text x="890" y="488" text-anchor="middle" style="fill:var(--paper)">➤</text>
-<text x="300" y="526" class="ts">Enter 전송 · Shift+Enter 줄바꿈</text>
-<g class="num"><circle class="fp" cx="150" cy="16" r="11"/><text x="150" y="21" text-anchor="middle" class="ts tb" style="fill:var(--paper)">1</text></g>
-<circle class="fp" cx="270" cy="90" r="11"/><text x="270" y="95" text-anchor="middle" class="ts tb" style="fill:var(--paper)">2</text>
-<circle class="fp" cx="270" cy="130" r="11"/><text x="270" y="135" text-anchor="middle" class="ts tb" style="fill:var(--paper)">3</text>
-<circle class="fp" cx="270" cy="164" r="11"/><text x="270" y="169" text-anchor="middle" class="ts tb" style="fill:var(--paper)">4</text>
-<circle class="fp" cx="270" cy="199" r="11"/><text x="270" y="204" text-anchor="middle" class="ts tb" style="fill:var(--paper)">5</text>
-<circle class="fp" cx="270" cy="490" r="11"/><text x="270" y="495" text-anchor="middle" class="ts tb" style="fill:var(--paper)">6</text>
-<circle class="fp" cx="420" cy="82" r="11"/><text x="420" y="87" text-anchor="middle" class="ts tb" style="fill:var(--paper)">7</text>
-<circle class="fp" cx="575" cy="195" r="11"/><text x="575" y="200" text-anchor="middle" class="ts tb" style="fill:var(--paper)">8</text>
-<circle class="fp" cx="930" cy="482" r="11"/><text x="930" y="487" text-anchor="middle" class="ts tb" style="fill:var(--paper)">9</text>
-<circle class="fp" cx="688" cy="81" r="11"/><text x="688" y="86" text-anchor="middle" class="ts tb" style="fill:var(--paper)">10</text>
+<rect class="bxa" x="640" y="124" width="280" height="40" rx="10"/><text x="656" y="149" class="ts">이 lot 이슈 요약해줘</text>
+<rect class="bxg" x="428" y="182" width="120" height="26" rx="13"/><text x="488" y="200" text-anchor="middle" class="ts">grep 완료</text>
+<rect class="bxg" x="556" y="182" width="120" height="26" rx="13"/><text x="616" y="200" text-anchor="middle" class="ts">read 완료</text>
+<rect class="bx" x="428" y="222" width="440" height="150" rx="10"/>
+<text x="446" y="248" class="tb" style="font-size:13px">현재 단계: 가열 (09:14 전환)</text>
+<text x="446" y="274" class="ts">• 경고 1건: 온도 상한 초과 후 재시도</text>
+<text x="446" y="296" class="ts">  근거: /data/lot-logs/L1/eq-1.log 412~415줄</text>
+<text x="446" y="320" class="ts">• 미해결 에러 없음</text>
+<rect class="fl" x="446" y="336" width="200" height="8" rx="4"/><rect class="fl" x="446" y="352" width="140" height="8" rx="4"/>
+<circle class="fa" cx="444" cy="394" r="5"/><circle class="fa" cx="460" cy="394" r="5" opacity=".6"/><circle class="fa" cx="476" cy="394" r="5" opacity=".3"/>
+<rect class="bx" x="428" y="460" width="440" height="44" rx="10"/><text x="446" y="487" class="ts">메시지 입력…</text>
+<rect class="fa" x="876" y="462" width="40" height="40" rx="10"/><text x="896" y="488" text-anchor="middle" style="fill:var(--paper)">➤</text>
+<text x="428" y="526" class="ts">Enter 전송 · Shift+Enter 줄바꿈</text>
+<g class="num"><circle class="fp" cx="160" cy="83" r="11"/><text x="160" y="88" text-anchor="middle" class="ts tb" style="fill:var(--paper)">1</text></g>
+<circle class="fp" cx="400" cy="90" r="11"/><text x="400" y="95" text-anchor="middle" class="ts tb" style="fill:var(--paper)">2</text>
+<circle class="fp" cx="400" cy="130" r="11"/><text x="400" y="135" text-anchor="middle" class="ts tb" style="fill:var(--paper)">3</text>
+<circle class="fp" cx="270" cy="168" r="11"/><text x="270" y="173" text-anchor="middle" class="ts tb" style="fill:var(--paper)">4</text>
+<circle class="fp" cx="400" cy="199" r="11"/><text x="400" y="204" text-anchor="middle" class="ts tb" style="fill:var(--paper)">5</text>
+<circle class="fp" cx="400" cy="490" r="11"/><text x="400" y="495" text-anchor="middle" class="ts tb" style="fill:var(--paper)">6</text>
+<circle class="fp" cx="640" cy="82" r="11"/><text x="640" y="87" text-anchor="middle" class="ts tb" style="fill:var(--paper)">7</text>
+<circle class="fp" cx="690" cy="195" r="11"/><text x="690" y="200" text-anchor="middle" class="ts tb" style="fill:var(--paper)">8</text>
+<circle class="fp" cx="935" cy="482" r="11"/><text x="935" y="487" text-anchor="middle" class="ts tb" style="fill:var(--paper)">9</text>
+<circle class="fp" cx="688" cy="108" r="11"/><text x="688" y="113" text-anchor="middle" class="ts tb" style="fill:var(--paper)">10</text>
 <circle class="fp" cx="937" cy="110" r="11"/><text x="937" y="115" text-anchor="middle" class="ts tb" style="fill:var(--paper)">11</text>
-</svg></div><figcaption><b>그림 4.</b> 웹 채팅 화면(관리자로 로그인한 모습). 관리 탭 11개는 관리자에게만 보인다(폭이 1200px보다 좁으면 탭 줄이 두 줄로 접힌다). 휴대폰 폭에서는 왼쪽 세션 목록이 서랍처럼 접힌다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
+</svg></div><figcaption><b>그림 4.</b> 웹 채팅 화면(관리자로 로그인한 모습). 왼쪽 관리 메뉴는 관리자에게만 보인다(관리자가 아니면 세션 목록만 있다). 폭 721~1024px에서 채팅 중에는 메뉴가 위쪽 ☰ 버튼으로 여는 겹침 창이 되고, 휴대폰 폭(720px 이하)에서는 메뉴와 세션 목록이 서랍으로 접힌다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
 <div class="tbl"><table><caption>표 6. 화면 번호별 설명</caption><thead><tr><th class="c">번호</th><th>이름</th><th>하는 일</th></tr></thead><tbody>
-<tr><td class="c">1</td><td>관리 탭</td><td>관리자에게만 보인다. 11개 탭이 하는 일은 <a href="#s2-admin">다음 절</a>. 고른 탭은 주소 끝(<code>#users</code> 등)에 남아 새로고침해도 유지되고, 저장하지 않은 편집이 있으면 탭을 옮길 때 확인을 받는다</td></tr>
+<tr><td class="c">1</td><td>관리 메뉴</td><td>관리자에게만 보인다. 채팅 아래에 관리 화면 11개가 세 묶음(사용자·접근 / 에이전트 설정 / 운영 현황)으로 나뉜다. 각 화면이 하는 일은 <a href="#s2-admin">다음 절</a>. 고른 화면은 주소 끝(<code>#users</code> 등)에 남아 새로고침해도 유지되고, 저장하지 않은 편집이 있으면 다른 화면으로 옮길 때 확인을 받는다</td></tr>
 <tr><td class="c">2</td><td>프로파일 선택</td><td>내가 쓸 수 있는 프로파일만 나온다. 하나도 없으면 "관리자에게 프로파일 권한을 요청하세요."</td></tr>
 <tr><td class="c">3</td><td>lot 검색</td><td>세션 목록을 lot으로 걸러 본다</td></tr>
 <tr><td class="c">4</td><td>내 세션 목록</td><td>내가 만든 세션. lot 세션은 lot 배지가 붙는다. 관리자에게는 그 아래 "다른 사용자 세션" 구역이 소유자 배지와 함께 따로 보인다</td></tr>
-<tr><td class="c">5</td><td>세션 항목</td><td>이름을 누르면 그 세션이 열린다. 연필 버튼은 이름 바꾸기, 휴지통(삭제) 버튼은 "삭제할까요?" 확인 후</td></tr>
+<tr><td class="c">5</td><td>세션 항목</td><td>이름을 누르면 그 세션이 열린다. 연필(이름 바꾸기) 버튼을 누르면 이름 칸이 열리고 Enter나 저장으로 바꾼다(Esc는 취소, 100자까지). 이름 없이 만든 세션은 첫 메시지 앞 40자가 이름이 된다. 휴지통(삭제) 버튼은 "삭제할까요?" 확인 후</td></tr>
 <tr><td class="c">6</td><td>새 세션</td><td>lot을 적으면 lot 세션, 비우면 <a class="term" href="#g-8" data-term="일반 세션">일반 세션</a><a class="tg" href="#g-8" aria-label="일반 세션 용어 해설">용어</a>. lot 세션은 작업 폴더가 그 lot이 되고 위키 개요가 붙는다</td></tr>
 <tr><td class="c">7</td><td>대화 제목과 배지</td><td>세션 이름, lot 세션이면 lot 배지, 컨텍스트 사용률을 보여준다</td></tr>
 <tr><td class="c">8</td><td>도구 칩</td><td>에이전트가 쓴 도구를 "실행 중 / 완료 / 실패"로 보여준다. 답은 <a class="term" href="#g-49" data-term="마크다운">마크다운</a><a class="tg" href="#g-49" aria-label="마크다운 용어 해설">용어</a>으로 그리되 HTML은 그리지 않는다(<a class="term" href="#g-48" data-term="XSS">XSS</a><a class="tg" href="#g-48" aria-label="XSS 용어 해설">용어</a> 방지. 표·취소선·각주·자동 링크 지원, 이미지는 차단)</td></tr>
@@ -644,23 +647,23 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td class="c">11</td><td>컨텍스트 배지</td><td>마지막 답 기준의 <a class="term" href="#g-73" data-term="컨텍스트 사용률">컨텍스트 사용률</a><a class="tg" href="#g-73" aria-label="컨텍스트 사용률 용어 해설">용어</a>: 대화가 모델 입력 한도를 몇 % 채웠는지. 80% 이상이면 빨갛게 바뀌고 "곧 이전 대화가 요약됩니다"를 알린다. 값이 없으면(자동 요약 직후, 사용량을 못 읽은 경우) 숨는다 <span class="bd gray">개선 목록 D-8</span></td></tr>
 </tbody></table></div>
 <div class="co ex"><b>화면에 나오는 안내 문구</b>"(응답 실패)", "(중단됨)", "(이전 대화 요약됨)"이 대화 중에 보일 수 있습니다. 마지막 것은 대화가 길어져 에이전트가 앞부분을 자동으로 줄였다는 뜻입니다. 로그인 만료 시에는 로그인 화면으로 돌아갑니다.</div>
-<div class="co ex"><b>로그인 화면</b>기본은 아이디·비밀번호 칸이고, 아래 버튼으로 "인증키로 로그인"으로 바꿀 수 있습니다(<code>KEY_LOGIN=false</code>면 키 로그인 주소가 없어 실패합니다). 틀리면 "아이디 또는 비밀번호가 틀립니다", 정지된 계정은 "정지된 계정입니다", 5번 틀린 뒤에는 "시도가 너무 많습니다. 5분 뒤 다시 하세요"가 보입니다. 채팅 권한이 없는 사용자는 로그인 뒤 "채팅 사용 권한이 없습니다. 관리자에게 요청하세요."만 보며, 비밀번호가 있으면 위쪽의 "비밀번호 변경"은 쓸 수 있습니다.</div>
+<div class="co ex"><b>로그인 화면</b>기본은 아이디·비밀번호 칸이고, 아래 버튼으로 "인증키로 로그인"으로 바꿀 수 있습니다(<code>KEY_LOGIN=false</code>면 키 로그인 주소가 없어 실패합니다). 틀리면 "아이디 또는 비밀번호가 틀립니다", 정지된 계정은 "정지된 계정입니다", 브라우저 주소가 <code>PUBLIC_URL</code>과 다르면(예: 설정은 <code>localhost</code>인데 <code>127.0.0.1</code>로 접속) "접속 주소(…)가 서버 설정(PUBLIC_URL)과 달라 요청이 거절되었습니다. 설정된 주소로 접속하거나 PUBLIC_URL을 이 주소로 바꾸세요."(…에는 지금 접속한 주소가 들어간다), 5번 틀린 뒤에는 "시도가 너무 많습니다. 5분 뒤 다시 하세요"가 보입니다. 채팅 권한이 없는 사용자는 로그인 뒤 "채팅 사용 권한이 없습니다. 관리자에게 요청하세요."만 보며, 비밀번호가 있으면 위쪽의 "비밀번호 변경"은 쓸 수 있습니다.</div>
 
-<h3 id="s2-admin">관리 화면 12개 탭</h3>
-<p>관리자로 로그인하면 위쪽 막대에 채팅을 포함해 12개 탭이 나옵니다. 관리 탭은 모두 <code>/v1/admin/…</code> 주소만 쓰고, 관리자가 아니면 403입니다. 각 편집 구역은 따로 저장되고, 저장하지 않은 구역에는 표시가 붙습니다.</p>
-<div class="tbl"><table><caption>표 41. 관리 화면의 탭 (코드 <code>web/src/App.tsx</code>의 순서)</caption><thead><tr><th>탭</th><th>하는 일</th><th>근거 항목</th></tr></thead><tbody>
+<h3 id="s2-admin">관리 화면 (왼쪽 메뉴 12개)</h3>
+<p>관리자로 로그인하면 왼쪽 메뉴에 채팅과 관리 화면 11개가 세 묶음으로 나옵니다. 화면은 같은 머리글(제목·설명·주요 버튼)과 카드·표 모양을 씁니다. 관리 탭은 모두 <code>/v1/admin/…</code> 주소만 쓰고, 관리자가 아니면 403입니다. 각 편집 구역은 따로 저장되고, 저장하지 않은 구역에는 표시가 붙습니다.</p>
+<div class="tbl"><table><caption>표 41. 관리 화면 (왼쪽 메뉴 순서, 코드 <code>web/src/App.tsx</code>의 <code>GROUPS</code>)</caption><thead><tr><th>메뉴</th><th>하는 일</th><th>근거 항목</th></tr></thead><tbody>
 <tr><td>채팅</td><td>일반 사용자와 같은 채팅 화면(그림 4)</td><td>—</td></tr>
-<tr><td>사용자</td><td>검색, 미리 등록, 프로파일(목록에서 고르기, 없는 이름은 "없는 프로파일" 배지)·관리자·채팅·정지, 비밀번호 정하기, 사용자별 키 펼쳐 보기, "정지하고 키 모두 폐기", 삭제(남는 키 개수 경고). 본인 행의 관리자·정지·삭제는 잠김. 관리자 부여·정지는 한 번 더 확인</td><td>A-3, B-1, B-4, B-7, B-9, C-2</td></tr>
-<tr><td>인증키</td><td>발급(만료일은 날짜로), 목록(발급일, "만료" 배지, 검색), 원문 보기(암호화 사본이 있을 때), 고치기(프로파일·관리자·만료일), 폐기</td><td>B-2, B-3, C-9</td></tr>
-<tr><td>프로파일 관리</td><td>목록, 새로 만들기(모델 서버에서 고르기 또는 직접 입력)·복사·삭제(세션이 있으면 409), 그리고 한 프로파일의 편집 구역: 사용할 모델, 프로파일 전용 모델 설정과 연결 시험, 시스템 프롬프트(대체/덧붙이기), 도구·실행 설정(도구, 격리, Pi 버전, 자동 로드 세 가지), Pi 설정, 프롬프트 템플릿, 스킬, MCP 서버, 고급 <code>profile.json</code> 직접 편집</td><td>A-1, B-6, C-5, C-7, C-8, D-2~D-7, D-9</td></tr>
-<tr><td>모델 서버</td><td>사내 모델 서버 등록·수정·삭제(쓰이면 409), 서버별 모델 목록, "모델 목록 불러오기", 쓰는 프로파일 표시</td><td>D-3, D-4</td></tr>
-<tr><td>세션</td><td>프로파일별 전체 세션을 소유자·마지막 사용 시각 순으로 보고 골라 지우기</td><td>C-6</td></tr>
-<tr><td>현황</td><td>lot별 처리 상태(색인 줄 수, 미처리 구간 수 등)와 메신저 연결 현황</td><td>C-10</td></tr>
-<tr><td>서버</td><td>살아 있는 에이전트 서버의 주소, 활성 세션 수, 상한, 응답 여부</td><td>C-1</td></tr>
-<tr><td>스킬</td><td>스킬 보관함: 폴더 올리기(검사), 보기, 삭제(쓰이면 막힘)</td><td>D-6</td></tr>
-<tr><td>MCP</td><td>MCP 서버 등록부: 주소, 토큰, 설명, 노출 방식, 숨길 도구, "도구 불러오기"</td><td>D-5</td></tr>
-<tr><td>사용량</td><td>기간(UTC 날짜)과 기준(프로파일/사용자)을 골라 턴 수·입력·출력 토큰·비용(USD) 합계</td><td>D-8</td></tr>
-<tr><td>감사 로그</td><td>기간·사용자·건수(100~1000)로 감사 줄 조회: 시각·사용자·동작·대상·결과</td><td>C-11</td></tr>
+<tr><td>사용자·접근 › 사용자</td><td>검색, 미리 등록, 프로파일(목록에서 고르기, 없는 이름은 "없는 프로파일" 배지)·관리자·채팅·정지, 비밀번호 정하기, 사용자별 키 펼쳐 보기, "정지하고 키 모두 폐기", 삭제(남는 키 개수 경고). 본인 행의 관리자·정지·삭제는 잠김. 관리자 부여·정지는 한 번 더 확인</td><td>A-3, B-1, B-4, B-7, B-9, C-2</td></tr>
+<tr><td>사용자·접근 › 인증키</td><td>발급(만료일은 날짜로), 목록(발급일, "만료" 배지, 검색), 원문 보기(암호화 사본이 있을 때), 고치기(프로파일·관리자·만료일), 폐기</td><td>B-2, B-3, C-9</td></tr>
+<tr><td>사용자·접근 › 감사 로그</td><td>기간·사용자·건수(100~1000)로 감사 줄 조회: 시각·사용자·동작·대상·결과</td><td>C-11</td></tr>
+<tr><td>에이전트 설정 › 프로파일 관리</td><td>목록, 새로 만들기(모델 서버에서 고르기 또는 직접 입력)·복사·삭제(세션이 있으면 409), 그리고 한 프로파일의 편집 구역: 사용할 모델, 프로파일 전용 모델 설정과 연결 시험, 시스템 프롬프트(대체/덧붙이기), 도구·실행 설정(도구, 격리, Pi 버전, 자동 로드 세 가지), Pi 설정, 프롬프트 템플릿, 스킬, MCP 서버, 고급 <code>profile.json</code> 직접 편집</td><td>A-1, B-6, C-5, C-7, C-8, D-2~D-7, D-9</td></tr>
+<tr><td>에이전트 설정 › 모델 서버</td><td>사내 모델 서버 등록·수정·삭제(쓰이면 409), 서버별 모델 목록, "모델 목록 불러오기", 쓰는 프로파일 표시</td><td>D-3, D-4</td></tr>
+<tr><td>에이전트 설정 › 스킬</td><td>스킬 보관함: 폴더 올리기(검사), 보기, 삭제(쓰이면 막힘)</td><td>D-6</td></tr>
+<tr><td>에이전트 설정 › MCP</td><td>MCP 서버 등록부: 주소, 토큰, 설명, 노출 방식, 숨길 도구, "도구 불러오기"</td><td>D-5</td></tr>
+<tr><td>운영 현황 › 세션</td><td>프로파일별 전체 세션을 소유자·마지막 사용 시각 순으로 보고 골라 지우기</td><td>C-6</td></tr>
+<tr><td>운영 현황 › 서버</td><td>살아 있는 에이전트 서버의 주소, 활성 세션 수, 상한, 응답 여부</td><td>C-1</td></tr>
+<tr><td>운영 현황 › 현황</td><td>lot별 위키 쪽수·마지막 갱신 시각·미처리 구간 수·밀린 크기와 메신저 연결 현황. lot의 <b>위키</b> 버튼으로 그 lot 위키를 읽는다</td><td>C-10</td></tr>
+<tr><td>운영 현황 › 사용량</td><td>기간(UTC 날짜)과 기준(프로파일/사용자)을 골라 턴 수·입력·출력 토큰·비용(USD) 합계</td><td>D-8</td></tr>
 </tbody></table></div>
 <div class="co warn"><b>주의: 경고 띠</b>기본 관리자 <code>admin</code>의 비밀번호가 아직 <code>pass00</code>이면 관리 화면 위에 "기본 비밀번호를 바꾸세요" 띠가 뜹니다(<code>GET /v1/admin/warnings</code>). Pi 1.5 미만 프로파일에서는 1.5 전용 칸(자동 로드 끄기, 등록부 고르기, Pi 설정, 덧붙이기 방식, 템플릿, 스킬, MCP)이 잠기고 서버도 422 "이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다"로 거절합니다 <span class="bd gray">개선 목록 D-9</span>.</div>
 
@@ -921,7 +924,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 </svg></div><figcaption><b>그림 7.</b> 전체 구조도. 굵은 화살표는 요청이 흐르는 길, 점선은 공유 폴더 접근이다. 관문과 에이전트 서버 사이에는 NFS 파일 말고 다른 공유 저장소가 없다. 1.1판에서 더해진 등록부·감사 로그·사용량도 모두 NFS 파일이며 새 서비스는 없다. 관문 안의 관리 기능은 그림 29에 따로 그렸다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
 <figure class="fig" id="fig29"><div class="sc"><svg viewBox="0 0 1000 520" style="min-width:900px" role="img" aria-labelledby="f29t f29d"><title id="f29t">관문의 관리 기능과 파일</title>
 <desc id="f29d">관리자가 관문의 관리 API로 모델 서버 등록부, MCP 등록부, 스킬 보관함을 고치면 관문이 고른 프로파일의 파일로 퍼뜨린다. 로그인과 관리 변경은 감사 기록으로 audit 폴더에 쓰이고, 에이전트 서버가 턴마다 usage 폴더에 쓴 사용량을 관문이 읽어 합계를 낸다. 에이전트 서버는 세션을 시작할 때 프로파일의 agent 폴더를 복사해 Pi에 넘긴다.</desc>
-<rect class="bxp" x="20" y="40" width="180" height="60" rx="10"/><text x="110" y="66" text-anchor="middle" class="tb">관리자 (브라우저)</text><text x="110" y="86" text-anchor="middle" class="ts">관리 탭 11개</text>
+<rect class="bxp" x="20" y="40" width="180" height="60" rx="10"/><text x="110" y="66" text-anchor="middle" class="tb">관리자 (브라우저)</text><text x="110" y="86" text-anchor="middle" class="ts">관리 메뉴 11개</text>
 <rect class="zone" x="220" y="20" width="520" height="460" rx="14"/><text x="232" y="40" class="tb" style="fill:var(--acc-ink)">관문 (gateway)</text>
 <rect class="bxa" x="240" y="52" width="480" height="48" rx="8"/><text x="480" y="72" text-anchor="middle" class="ts tb">관리 API /v1/admin/…</text><text x="480" y="90" text-anchor="middle" class="ts">프로파일 편집: 모델 선택 · Pi 설정 · 템플릿 · 시스템 프롬프트 · 스킬 · MCP</text>
 <path class="lna" d="M200,72 L238,72" marker-end="url(#ara)"/>
@@ -1852,7 +1855,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <li>☐ 실제 NFS에서 <code>audit/</code>·<code>usage/</code>·<code>skill-library/</code> 권한 명령(문서에는 있음)</li>
 <li>☐ 컨테이너 격리 프로파일의 MCP 연결, MCP 리소스 도구</li>
 <li>☐ 관문 여러 대에서의 로그인 잠금·감사 로그, 등록부 동시 저장</li>
-<li>☐ 관리 탭 줄 바꿈(폭 721~1200px), 휴대폰 폭의 관리 화면</li>
+<li>☐ 폭 721~1024px의 메뉴 겹침 창, 휴대폰 폭의 관리 화면을 실제 기기에서</li>
 <li>☐ 사내 모델 서버가 스트리밍 응답에 사용량을 넣어 주는지</li>
 </ul></div>
 </div>

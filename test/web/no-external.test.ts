@@ -8,7 +8,12 @@ import { fileURLToPath } from "node:url";
 // WEB_DIST_DIR lets the check be pointed at a temp copy (to prove it can fail).
 const dist = process.env.WEB_DIST_DIR ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 // Strings that are never requested: XML namespaces and React error-help text, one library deprecation message (exact URL).
-const ALLOWED = /^https?:\/\/(?:(?:www\.w3\.org|reactjs\.org|react\.dev)(?:\/|$)|github\.com\/syntax-tree\/hast-util-to-jsx-runtime$)/;
+// Mermaid (lazy chunks) adds error-help links of its parsers and ELK's EMF namespace names; CSP connect-src 'self' backs this up.
+const ALLOWED = new RegExp([
+  String.raw`^https?:\/\/(?:(?:www\.w3\.org|reactjs\.org|react\.dev)(?:\/|$)|github\.com\/syntax-tree\/hast-util-to-jsx-runtime$)`,
+  String.raw`^https:\/\/(?:chevrotain\.io\/docs\/|langium\.org\/docs\/|rolldown\.rs\/in-depth\/|en\.wikipedia\.org\/wiki\/LL_parser|github\.com\/(?:mermaid-js\/mermaid\/(?:issues|releases\/tag\/)|chevrotain\/chevrotain\/issues|markedjs\/marked\.?$))`,
+  String.raw`^http:\/\/(?:www\.eclipse\.org\/(?:emf|elk)\/|\/org\/eclipse\/emf\/)`,
+].join("|"));
 const EXT = String.raw`(?:(?:https?|wss?):)?\/\/`;
 const REFS: [string, RegExp][] = [
   ["script src", new RegExp(String.raw`<script\b[^>]*\bsrc\s*=\s*["']?\s*${EXT}`, "i")],

@@ -32,7 +32,7 @@ export function Usage() {
         <button type="submit" disabled={busy || !f.from || !f.to}>{busy ? "조회 중…" : "조회"}</button>
       </form>
       {res?.truncated && <p className="alert info">일부만 집계했습니다 — 파일이 매우 크거나 이름이 5,000개를 넘었습니다(나머지는 "(기타)")</p>}
-      <div className="table-wrap">
+      <div className="table-wrap scroll">
         <table className="data">
           <thead><tr><th>{shownBy === "subject" ? "사용자" : "프로파일"}</th><th className="num">턴 수</th><th className="num">입력 토큰</th><th className="num">출력 토큰</th><th className="num">비용(USD)</th></tr></thead>
           <tbody>

@@ -34,7 +34,7 @@ export function Audit() {
         <button type="submit" disabled={busy || !f.from || !f.to}>{busy ? "조회 중…" : "조회"}</button>
       </form>
       {more && <p className="alert info">더 있습니다 — 기간을 줄이거나 사용자를 지정하세요</p>}
-      <div className="table-wrap">
+      <div className="table-wrap scroll">
         <table className="data">
           <thead><tr><th>시각</th><th>사용자</th><th>동작</th><th>대상</th><th>결과</th></tr></thead>
           <tbody>

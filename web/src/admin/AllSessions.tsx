@@ -57,7 +57,7 @@ export function AllSessions() {
               ? <span className="confirm">{picked.length}개를 지울까요? 되돌릴 수 없습니다.{bases > 0 && <span className="warn"> 기준 세션 {bases}개 포함: 그 lot의 사용자가 복사해 쓰는 원본입니다.</span>} <button className="danger sm" disabled={busy} onClick={remove}>예</button><button className="sm" disabled={busy} onClick={() => setAsk(false)}>아니오</button></span>
               : <button className="danger" disabled={!picked.length} onClick={() => setAsk(true)}>선택한 세션 삭제 ({picked.length})</button>}
           </div>
-          <div className="table-wrap">
+          <div className="table-wrap scroll">
             <table className="data">
               <thead><tr><th><span className="sr-only">선택</span></th><th>이름</th><th>종류</th><th>소유자</th><th>lot</th><th>만든 시각</th><th>마지막 사용</th></tr></thead>
               <tbody>

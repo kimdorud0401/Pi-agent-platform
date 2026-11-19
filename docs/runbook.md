@@ -328,7 +328,9 @@ ls <NFS>/agent/sessions/lot-status/<ID>/; cat <NFS>/agent/sessions/lot-status/<I
 ```sh
 npm run build:web      # web/ 의존성 설치 후 web/dist 생성
 ```
-웹 의존성(미러에 있어야 함): react 18.3.1, react-dom 18.3.1, react-markdown 10.1.0, remark-gfm 4.0.1(표·취소선·각주·자동 링크; 이미지는 계속 차단)과 그 하위 패키지 17개.
+웹 의존성(미러에 있어야 함): react 18.3.1, react-dom 18.3.1, react-markdown 10.1.0, remark-gfm 4.0.1(표·취소선·각주·자동 링크; 이미지는 계속 차단)과 그 하위 패키지 17개, mermaid 12.2.0과 그 하위 패키지(웹 패키지 합계 295개).
+
+**그림 블록**: 채팅 답과 위키 보기에서 ` ```svg ` 블록은 그림으로, ` ```mermaid ` 블록은 다이어그램으로 그린다. 둘 다 `data:` 이미지(`<img>`)로만 넣으므로 SVG 안의 스크립트는 돌지 않고 CSP도 그대로다. SVG는 256KB, Mermaid는 5만 자까지이고, 문법이 틀리거나 그리지 못하면 원래 코드 블록이 보인다. Mermaid는 `securityLevel: "strict"`로 그리고 라이브러리는 첫 Mermaid 블록이 나올 때 내려받는다. 에이전트가 이 형식으로 답하게 하려면 프로파일 시스템 프롬프트에 예를 들어 "흐름·순서는 ```mermaid 블록으로 그려라"를 넣는다.
 `web/dist`는 git에 없다. 코드를 갱신할 때마다 다시 빌드한다. 다른 곳에 두려면 `WEB_DIR`로 지정한다.
 
 **로그인 켜기**: `PUBLIC_URL`, `COOKIE_SECRET`(32바이트 이상), 필요하면 `ADMIN_SUBJECTS`를 정해 관문을 기동한다.
@@ -505,7 +507,7 @@ PI_CLI=<cli.js> node --test test/contract/container-pi.test.ts
 
 ## 14. 로그 구조화 서비스 (5단계)
 
-구조화 서비스(`src/log-structurer/main.ts`)는 `<LOG_ROOT>/<lot>/`의 로그 파일에서 늘어난 부분만 읽어, lot마다 Pi 에이전트를 띄워 `<NFS>/agent/lots/<lot>/wiki/`의 마크다운 위키를 쌓아 가며 고친다. 에이전트 서버는 위키의 `overview.md`를 lot 세션 메시지에 붙이고(프로파일의 `attachLotSummary`가 켜져 있을 때), 세부 내용은 위키의 다른 페이지를 읽는다. 사람은 관문 API(`GET /v1/lots/<lot>/wiki`)로 읽는다(웹 위키 보기 화면과 "현황" 탭의 새 열은 다음 웹 단계에서 붙는다). 요청을 받지 않으므로 HTTP 포트를 열지 않는다. 에이전트 서버와의 접점은 NFS의 lot 폴더뿐이다. 설계는 `docs/superpowers/specs/2026-11-19-lot-wiki-design.md`(처음 설계는 `2026-11-17-log-structuring-design.md`)를 본다.
+구조화 서비스(`src/log-structurer/main.ts`)는 `<LOG_ROOT>/<lot>/`의 로그 파일에서 늘어난 부분만 읽어, lot마다 Pi 에이전트를 띄워 `<NFS>/agent/lots/<lot>/wiki/`의 마크다운 위키를 쌓아 가며 고친다. 에이전트 서버는 위키의 `overview.md`를 lot 세션 메시지에 붙이고(프로파일의 `attachLotSummary`가 켜져 있을 때), 세부 내용은 위키의 다른 페이지를 읽는다. 사람은 관문 API(`GET /v1/lots/<lot>/wiki`)로 읽는다(웹에서는 "현황" 화면의 **위키** 버튼과 lot 세션 채팅의 위키 버튼으로 본다). 요청을 받지 않으므로 HTTP 포트를 열지 않는다. 에이전트 서버와의 접점은 NFS의 lot 폴더뿐이다. 설계는 `docs/superpowers/specs/2026-11-19-lot-wiki-design.md`(처음 설계는 `2026-11-17-log-structuring-design.md`)를 본다.
 
 ### 실행 방식
 

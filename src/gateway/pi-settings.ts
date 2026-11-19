@@ -9,7 +9,7 @@ type AgentFile = AdminHelpers["agentFile"];
 const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
-async function readSettings(dir: string, agentFile: AgentFile): Promise<{ file: string; data: Record<string, any> }> {
+export async function readSettings(dir: string, agentFile: AgentFile): Promise<{ file: string; data: Record<string, any> }> {
   const file = await agentFile(dir, "settings.json");
   let data: unknown;
   try { data = (await readJson<unknown>(file)) ?? {}; } catch (e) { if (e instanceof SyntaxError) throw fail(422, "settings.json is not valid JSON; fix it on NFS"); throw e; }

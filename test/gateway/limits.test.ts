@@ -32,8 +32,10 @@ test("사용자·프로파일 한도: 넘으면 scope, 어제 치 무시, 사용
   putLimits(p, { profiles: { p1: { tokens: 50 } } });
   assert.equal(await lim.check("bob", "p1"), "profile");
   assert.equal(await lim.check("bob", "p2"), null);
-  putLimits(p, { profiles: { p2: { tokens: 1 } } });
-  assert.equal(await lim.check("constructor", "constructor"), null); // own keys only
+  writeFileSync(path.join(p.usageDir, "2026-11-b.jsonl"), line("2026-11-19T02:00:00Z", "p1", "constructor", 5, 0, 0));
+  putLimits(p, { userDefault: { tokens: 5 }, users: {} });
+  const fresh = createLimiter(p, { now: () => T0, log: () => {} }); // the first limiter's usage is cached
+  assert.equal(await fresh.check("constructor", "p1"), "user"); // own keys only: Object.prototype.constructor is not a per-user entry
 });
 
 test("사용량은 60초 캐시: 그 안에는 새 줄을 못 보고, 지나면 다시 읽는다. 날짜가 바뀌면 바로 새로", async () => {

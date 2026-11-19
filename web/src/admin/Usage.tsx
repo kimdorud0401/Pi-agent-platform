@@ -64,7 +64,8 @@ function Limits() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const show = (d: Doc) => { setDef(toRow("user", "", d.userDefault)); setRows([...Object.entries(d.profiles ?? {}).map(([k, l]) => toRow("profile", k, l)), ...Object.entries(d.users ?? {}).map(([k, l]) => toRow("user", k, l))]); };
-  useEffect(() => { api<Doc>("/v1/admin/limits").then(show, (e) => setErr(errText(e))); }, []);
+  const [loaded, setLoaded] = useState(false); // PUT replaces the whole document: never save over a document we could not read
+  useEffect(() => { api<Doc>("/v1/admin/limits").then((d) => { show(d); setLoaded(true); }, (e) => setErr(errText(e))); }, []);
   const set = (i: number, patch: Partial<LRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const save = (e: FormEvent) => {
     e.preventDefault();
@@ -99,7 +100,7 @@ function Limits() {
             {rows.map((r, i) => (
               <tr key={i}>
                 <td><select aria-label="종류" value={r.kind} onChange={(e) => set(i, { kind: e.target.value as LRow["kind"] })}><option value="profile">프로파일</option><option value="user">사용자</option></select></td>
-                <td><input aria-label="이름" placeholder={r.kind === "user" ? "사번" : "프로파일 이름"} maxLength={200} value={r.key} onChange={(e) => set(i, { key: e.target.value })} /></td>
+                <td><input required aria-label="이름" placeholder={r.kind === "user" ? "사번" : "프로파일 이름"} maxLength={200} value={r.key} onChange={(e) => set(i, { key: e.target.value })} /></td>
                 <td>{num(r.tokens, (tokens) => set(i, { tokens }), "토큰 한도", true)}</td>
                 <td>{num(r.cost, (cost) => set(i, { cost }), "비용 한도", false)}</td>
                 <td><button type="button" className="danger sm" onClick={() => setRows(rows.filter((_, j) => j !== i))}>삭제</button></td>
@@ -111,7 +112,7 @@ function Limits() {
       </div>
       <div className="actions">
         <button type="button" onClick={() => setRows([...rows, toRow("profile", "")])}>행 추가</button>
-        <button className="primary" disabled={busy}>{busy ? "저장 중…" : "저장"}</button>
+        <button className="primary" disabled={busy || !loaded}>{busy ? "저장 중…" : "저장"}</button>
         {msg && <span role="status" className="muted">{msg}</span>}
       </div>
     </form>

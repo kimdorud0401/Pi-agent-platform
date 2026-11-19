@@ -22,7 +22,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const run = async (f: () => Promise<SessionMeta | void>) => {
     try { const s = await f(); reload(); if (s) onSelect(s); } catch (e) { setErr(errText(e)); }
   };
-  const create = () => run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(newLot ? { lot: newLot } : {}), } }).then((s) => { setNewLot(""); return s; }));
+  const create = () => run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(newLot ? { lot: newLot } : {}) } }).then((s) => { setNewLot(""); return s; }));
   const del = (s: SessionMeta) => run(async () => {
     await api(`/v1/sessions/${s.profile}/${s.id}`, { method: "DELETE" });
     setConfirmId("");
@@ -78,7 +78,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       )}
       <div className="new">
         <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" value={newLot} onChange={(e) => setNewLot(e.target.value)} />
-        <div className="new-row"><span />
+        <div className="new-row">
           <button className="primary" onClick={create}><Icon name="plus" />새 세션</button>
         </div>
       </div>

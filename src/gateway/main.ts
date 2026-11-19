@@ -24,9 +24,11 @@ const keyStore = () => new KeyStore(path.join(paths(env.NFS_ROOT!, env.LOG_ROOT 
 
 if (process.argv[2] === "issue-key") {
   need(["NFS_ROOT"]);
-  const { values } = parseArgs({ args: process.argv.slice(3), options: { subject: { type: "string" }, profiles: { type: "string" }, admin: { type: "boolean" } }, strict: true });
+  const usage = "usage: issue-key --subject <name> --profiles a,b [--admin]";
+  let values!: { subject?: string; profiles?: string; admin?: boolean };
+  try { values = parseArgs({ args: process.argv.slice(3), options: { subject: { type: "string" }, profiles: { type: "string" }, admin: { type: "boolean" } }, strict: true }).values; } catch { die(usage); }
   if (values.subject !== undefined && !validSubject(values.subject)) die("invalid subject: 1..128 characters, no control characters");
-  if (!values.subject || values.profiles === undefined) die("usage: issue-key --subject <name> --profiles a,b [--admin]");
+  if (!values.subject || values.profiles === undefined) die(usage);
   const { key } = await keyStore().issue({
     subject: values.subject!, profiles: values.profiles!.split(",").map((s) => s.trim()).filter(Boolean),
     admin: values.admin ?? false,

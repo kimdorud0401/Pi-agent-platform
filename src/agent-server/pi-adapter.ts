@@ -51,15 +51,15 @@ const ABORT_WAIT_MS = 10_000;
 const FORCED_RM_MS = 2000;
 const safe = (fn: () => void) => { try { fn(); } catch {} };
 
-async function spawnPi(spec: StartSpec, extra?: string[]) {
+async function spawnPi(spec: StartSpec) {
   const c = spec.container;
-  if (!c) return new JsonlProcess(process.execPath, [spec.cliPath, ...piArgs(spec, extra)], { cwd: spec.cwd, env: piEnv(spec) });
+  if (!c) return new JsonlProcess(process.execPath, [spec.cliPath, ...piArgs(spec)], { cwd: spec.cwd, env: piEnv(spec) });
   const config = c.config;
   const name = containerName(config, spec.profile.name, spec.sessionId);
   const warn = (w: string | undefined) => { if (w) c.log?.(w); };
   warn(await removeContainer(config, [name])); // a leftover of the same name would make `run` fail
   const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === "string"));
-  return new JsonlProcess(config.runtime[0], [...config.runtime.slice(1), ...containerArgs(spec, config, piEnv(spec), ["node", spec.cliPath, ...piArgs(spec, extra)])],
+  return new JsonlProcess(config.runtime[0], [...config.runtime.slice(1), ...containerArgs(spec, config, piEnv(spec), ["node", spec.cliPath, ...piArgs(spec)])],
     { cwd: process.cwd(), env, afterKill: async () => warn(await removeContainer(config, [name], FORCED_RM_MS)) });
 }
 
@@ -75,9 +75,9 @@ async function getState(proc: JsonlProcess) {
   }
 }
 
-async function launch(spec: StartSpec, extra?: string[]) {
+async function launch(spec: StartSpec) {
   try {
-    const proc = await spawnPi(spec, extra);
+    const proc = await spawnPi(spec);
     await getState(proc); // a bad model or broken install fails here, not on the first message
     return proc;
   } catch (e) {

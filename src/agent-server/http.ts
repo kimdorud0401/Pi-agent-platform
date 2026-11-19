@@ -11,7 +11,8 @@ export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: Fast
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const createBody = {
   type: "object", additionalProperties: false,
-  properties: { id: str, lot: str, name: str },
+  // kind: sent by gateways of the previous release; accepted and ignored. Remove after the next release.
+  properties: { id: str, kind: { enum: ["base", "copy", "plain"] }, lot: str, name: str },
 } as const;
 const modelBody = { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 1, maxLength: 264 } } } as const;
 const nameBody = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 100 } } } as const;
@@ -67,7 +68,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.post<{ Params: { profile: string }; Body: any }>("/internal/sessions/:profile", { schema: { body: createBody } }, async (req) => {
     names(req.params);
     const owner = caller(req.headers);
-    return manager.create({ ...(req.body as { id?: string; lot?: string; name?: string }), profile: req.params.profile, owner });
+    return manager.create({ ...(({ kind: _kind, ...b }) => b)(req.body as { id?: string; kind?: string; lot?: string; name?: string }), profile: req.params.profile, owner });
   });
   app.get<{ Params: P }>("/internal/sessions/:profile/:id", async (req) => { names(req.params); return manager.get(req.params.profile, req.params.id); });
   app.get<{ Params: P }>("/internal/sessions/:profile/:id/messages", async (req) => {

@@ -88,7 +88,7 @@ export function Users({ me }: { me: { subject: string } }) {
                 ? <span className="confirm">삭제할까요? <span className="warn">{uk.length ? `이 사용자의 키 ${uk.length}개는 남습니다 — ` : ""}삭제는 차단이 아닙니다(남은 키로 계속 쓰고 다시 로그인함). 막으려면 정지하고 키를 폐기하세요. 키 폐기만으로는 이미 로그인한 화면이 끊기지 않고, 정지는 바로 끊습니다.</span> <button className="danger sm" onClick={() => run(async () => { await api(url(u.subject), { method: "DELETE" }); setConfirm(""); })}>예</button><button className="sm" onClick={() => setConfirm("")}>아니오</button></span>
                 : <button className="danger sm" disabled={self} title={self ? SELF : undefined} onClick={() => setConfirm(u.subject)}>삭제</button>}</td>
             </tr>
-            {open === u.subject && uk.length > 0 && <tr><td colSpan={10}>
+            {open === u.subject && uk.length > 0 && <tr><td colSpan={9}>
               <table className="data">
                 <thead><tr><th>ID</th><th>프로파일</th><th>만료</th><th>발급일</th><th><span className="sr-only">작업</span></th></tr></thead>
                 <tbody>{uk.map((k) => <tr key={k.id}>
@@ -111,7 +111,7 @@ export function Users({ me }: { me: { subject: string } }) {
             </td></tr>}
             </Fragment>);
           })}
-            {!shown.length && <tr><td colSpan={10} className="none">{list.length ? "검색 결과가 없습니다" : "등록된 사용자가 없습니다"}</td></tr>}</tbody>
+            {!shown.length && <tr><td colSpan={9} className="none">{list.length ? "검색 결과가 없습니다" : "등록된 사용자가 없습니다"}</td></tr>}</tbody>
         </table>
       </div>
     </>

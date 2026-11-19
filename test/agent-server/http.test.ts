@@ -61,7 +61,9 @@ test("세션 생성, 메시지 전송, 이력 조회", async () => {
   assert.deepEqual(h.json(), { messages: [{ role: "user" }] });
   assert.equal((await post(app, "/internal/sessions/p1/s1/abort", undefined)).statusCode, 204);
   assert.equal((await post(app, "/internal/sessions/p1/s1/copy", {})).statusCode, 404); // no copy route any more
-  assert.equal((await post(app, "/internal/sessions/p1", { kind: "base", lot: "L1" })).statusCode, 400); // kind is not accepted
+  for (const kind of ["base", "copy", "plain"]) assert.equal((await post(app, "/internal/sessions/p1", { kind, lot: "L1" })).statusCode, 200); // old gateways still send kind: accepted, ignored
+  assert.ok(f.calls.filter((x) => x.m === "create").every((x) => !("kind" in x.args[0])));
+  assert.equal((await post(app, "/internal/sessions/p1", { kind: "weird" })).statusCode, 400);
   assert.equal((await app.inject({ method: "DELETE", url: "/internal/sessions/p1/s1", headers: H })).statusCode, 204);
   assert.deepEqual(f.calls.find((x) => x.m === "remove")!.args, ["p1", "s1"]);
 });

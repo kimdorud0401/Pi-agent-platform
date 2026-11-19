@@ -112,7 +112,7 @@ ${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
                 ? <span className="confirm">폐기할까요? <button className="danger sm" onClick={() => revoke(k.id)}>예</button><button className="sm" onClick={() => setConfirm("")}>아니오</button></span>
                 : <button className="danger sm" onClick={() => setConfirm(k.id)}>폐기</button>}</td>
             </tr>
-            {ed?.id === k.id && <tr><td colSpan={8}>
+            {ed?.id === k.id && <tr><td colSpan={7}>
               <div className="cell">
                 <ProfilePicker known={known} value={ed.profiles} onChange={(profiles) => setEd({ ...ed, profiles })} />
                 <label className="check"><input type="checkbox" checked={ed.admin} onChange={(e) => setEd({ ...ed, admin: e.target.checked, ask: false })} /> 관리자</label>
@@ -125,7 +125,7 @@ ${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
               </div>
             </td></tr>}
             </Fragment>))}
-            {!shown.length && <tr><td colSpan={8} className="none">{list.length ? "검색 결과가 없습니다" : "발급된 키가 없습니다"}</td></tr>}</tbody>
+            {!shown.length && <tr><td colSpan={7} className="none">{list.length ? "검색 결과가 없습니다" : "발급된 키가 없습니다"}</td></tr>}</tbody>
         </table>
       </div>
     </>

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
 import { PageHeader } from "../ui.tsx";
+import type { ServerRow as S } from "./server-warnings.ts";
 
-type S = { addr: string; active: number; max: number | null; ok: boolean };
 
 export function Servers() {
   const [list, setList] = useState<S[] | null>(null);
@@ -20,7 +20,7 @@ export function Servers() {
             {(list ?? []).map((s) => (
               <tr key={s.addr}>
                 <td className="mono">{s.addr}</td><td className="num">{s.active}</td><td className="num">{s.max ?? "-"}</td>
-                <td>{s.ok ? <span className="badge success">정상</span> : <span className="badge err">응답 없음</span>}</td>
+                <td>{s.stale ? <span className="badge err">중단됨</span> : s.ok ? <span className="badge success">정상</span> : <span className="badge err">응답 없음</span>}</td>
               </tr>))}
             {list && !list.length && <tr><td colSpan={4} className="none">살아 있는 에이전트 서버가 없습니다</td></tr>}
           </tbody>

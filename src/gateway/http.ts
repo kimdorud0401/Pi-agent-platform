@@ -8,6 +8,7 @@ import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
 import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
+import { liveServers } from "./route.ts";
 import { registerWiki } from "./wiki.ts";
 import type { KeyStore } from "./keys.ts";
 import { AGENT_CALL_HEADER, createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
@@ -205,6 +206,17 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       });
     }, { prefix: "/auth" });
   }
+
+  // Unauthenticated liveness for an external monitor: no addresses, no counts.
+  app.get("/healthz", async (req, reply) => {
+    req.selfLog = true;
+    try {
+      if ((await liveServers(p)).length) return { ok: true };
+      return reply.code(503).send({ ok: false, reason: "no agent server" });
+    } catch {
+      return reply.code(503).send({ ok: false, reason: "storage unavailable" });
+    }
+  });
 
   app.register(async (v1) => {
     v1.addHook("onRequest", async (req, reply) => {

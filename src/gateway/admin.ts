@@ -18,7 +18,7 @@ import { checkRefs, loadModelServers, registerModelServers, syncProfileModels } 
 import { fromPiLiteral, piLiteral } from "./pi-literal.ts";
 import { readHead, sameOrigin, scrubber } from "./probe.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
-import { liveServers } from "./route.ts";
+import { listServers, liveServers, STALE_MAX_MS } from "./route.ts";
 import { DEFAULT_ADMIN } from "./users.ts";
 import type { UserPatch } from "./users.ts";
 
@@ -180,8 +180,13 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   v1.get("/admin/warnings", opts(), async () => ({ defaultAdminPassword: await cfg.users.checkPassword(DEFAULT_ADMIN.id, DEFAULT_ADMIN.password) }));
 
   // Admin only: the addresses are internal.
-  v1.get("/admin/servers", opts(), async () =>
-    Promise.all((await liveServers(p)).map(async ({ addr, active }) => {
+  v1.get("/admin/servers", opts(), async () => {
+    const live = await liveServers(p);
+    const now = Date.now();
+    // Files past the live window but within 24 h: the server stopped reporting (crash, hang).
+    const stale = (await listServers(p)).filter((s) => !live.some((l) => l.addr === s.addr) && now - Date.parse(s.updatedAt) <= STALE_MAX_MS)
+      .map(({ addr, active, updatedAt }) => ({ addr, active, max: null, ok: false, stale: true, updatedAt }));
+    return [...await Promise.all(live.map(async ({ addr, active }) => {
       try {
         const r = await fetch(`http://${addr}/internal/health`, { headers: { "x-internal-token": cfg.internalToken }, signal: AbortSignal.timeout(2000), redirect: "error" });
         if (!r.ok) throw new Error(String(r.status));
@@ -190,7 +195,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       } catch {
         return { addr, active, max: null, ok: false };
       }
-    })));
+    })), ...stale];
+  });
 
   v1.put<{ Params: { subject: string }; Body: UserPatch }>("/admin/users/:subject", opts({
     body: { type: "object", additionalProperties: false, properties: { admin: { type: "boolean" }, profiles: { type: "array", items: str, maxItems: 200 }, disabled: { type: "boolean" }, chat: { type: "boolean" } } },

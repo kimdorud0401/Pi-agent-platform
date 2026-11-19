@@ -4,6 +4,7 @@ import { atLeast15, PI15, REPLACE_DROPS_SKILLS } from "./gate.ts";
 import { keyProblem, refsOf } from "./model-form.ts";
 import type { StoredServer } from "./model-form.ts";
 import { ProfilePrompts } from "./ProfilePrompts.tsx";
+import { ProfileExtensions } from "./ProfileExtensions.tsx";
 import { ProfileSkills } from "./ProfileSkills.tsx";
 import { ProfileMcp } from "./ProfileMcp.tsx";
 import { ProfileSettings } from "./ProfileSettings.tsx";
@@ -281,6 +282,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       <ProfileSkills base={base} pi15={pi15} replaceMode={mode === "replace" && sys.trim() !== ""} onDirty={setDSkl} />
       <ProfileMcp base={base} pi15={pi15} onDirty={setDMcp} onSaved={() => load("none")} />
       <ProfilePrompts base={base} pi15={pi15} onDirty={setDPrm} />
+      <ProfileExtensions base={base} />
       <details>
         <summary>고급: profile.json 직접 편집</summary>
         <label className="field">profile.json<textarea rows={14} spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} /></label>

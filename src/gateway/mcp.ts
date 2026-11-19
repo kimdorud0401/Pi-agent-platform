@@ -108,8 +108,9 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               };
               const ctx: OpCtx = { caller, audit: (x) => { audit = x as Record<string, string>; }, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined };
               // An agent that gave up on send_message (its MCP timeout, or its own turn aborted) never reads the answer: stop the callee's turn.
-              // noWait made this call the session's only work, so the abort hits this turn. People's calls keep running, as before.
-              // shortcut: a turn the callee had not started yet (process still starting) is not stopped; upgrade by passing a cancel to the agent server.
+              // noWait made this call the session's only work, so the abort normally hits this turn. People's calls keep running, as before.
+              // shortcut: ops.abort stops whatever runs: a turn not started yet (process still starting) is missed, and a disconnect in the
+              // milliseconds after the answer ended upstream could stop a person's queued turn that just began; upgrade by letting the agent server cancel only this turn.
               let gaveUp = false; // the cancel signal and the connection close usually both fire
               const gone = () => { if (closed || gaveUp) return; gaveUp = true; void ops.abort(ctx, a as { profile: string; id: string }).catch(() => {}); };
               if (ctx.agentCall && name === "send_message") { extra.signal.addEventListener("abort", gone, { once: true }); reply.raw.once("close", gone); }

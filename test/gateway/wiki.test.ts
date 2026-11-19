@@ -54,6 +54,8 @@ test("위키 목록: 제목은 첫 # 머리글, 없으면 파일 이름. .md 아
     { path: "index.md", title: "목차", bytes: Buffer.byteLength("앞줄\n# 목차  \n본문"), updatedAt: "2026-01-02T03:04:05.000Z" },
     { path: "issues/vacuum-leak.md", title: "vacuum-leak", bytes: Buffer.byteLength("제목 없음"), updatedAt: r.json.pages[1].updatedAt },
   ] });
+  writeFileSync(path.join(e.wiki, "overview.md"), "﻿# 개요\n본문"); // BOM으로 시작해도 첫 줄 머리글이 제목
+  assert.equal((await e.get("/v1/lots/L1/wiki")).json.pages.find((x: any) => x.path === "overview.md").title, "개요");
   assert.deepEqual((await e.get("/v1/lots/L9/wiki")).json, { pages: [] }); // 위키가 아직 없는 lot
   assert.equal((await e.get("/v1/lots/a..b/wiki")).status, 400);
   assert.equal((await e.get("/v1/lots/L1/wiki", null)).status, 401);

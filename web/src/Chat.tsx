@@ -5,6 +5,7 @@ import { sendsOnKey } from "./composer.ts";
 import { toChat } from "./history.ts";
 import type { Line } from "./history.ts";
 import { Icon } from "./icons.tsx";
+import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 
 type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string; contextPct?: number | null } | { type: "error"; message: string; status?: number };
@@ -33,6 +34,9 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const bottom = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const wasBusy = useRef(false);
+  const [wiki, setWiki] = useState(false);
+  const wikiBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => setWiki(false), [base]); // another session: close the viewer
   useEffect(() => {
     let live = true;
     setLines([]); setErr(""); setBusy(false);
@@ -96,12 +100,14 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         <h2>{session.name || session.lot || session.id}</h2>
         {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
         {typeof ctx === "number" && <span className={ctx >= 80 ? "badge err" : "badge"} title={ctx >= 80 ? "곧 이전 대화가 요약됩니다" : "모델 컨텍스트 창 사용량(Pi 추정)"}>컨텍스트 {ctx}%</span>}
+        {session.lot && <button type="button" className="sm wiki-btn" ref={wikiBtn} onClick={() => setWiki(true)}>위키</button>}
         {models.length > 1 && (
           <select className="model" aria-label="모델" title={shown} value={shown} disabled={busy || switching} onChange={(e) => void switchModel(e.target.value)}>
             {models.map((m) => <option key={m} value={m} title={m}>{m.slice(m.indexOf("/") + 1)}</option>)}
           </select>
         )}
       </header>
+      {wiki && session.lot && <WikiDialog lot={session.lot} onClose={() => { setWiki(false); wikiBtn.current?.focus(); }} />}
       <div className="lines" aria-busy={busy}>
         <div className="thread">
           {lines.map(line)}

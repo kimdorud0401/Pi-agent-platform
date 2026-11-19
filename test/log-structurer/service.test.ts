@@ -354,6 +354,8 @@ test("main.ts 환경변수와 프로파일 검사", async () => {
   assert.match(run(req).stderr, /WIKI_PROFILE: profile "lot-wiki" not found/);
   await writeProfile(nfs, "lot-wiki", "1.4.0");
   assert.match(run(req).stderr, /needs Pi 1\.5/);
+  await writeProfile(nfs);
+  assert.match(run(req).stderr, /WIKI_PROFILE: Pi runtime not readable/); // 런타임이 없으면 기동 거부
   await writeProfile(nfs, "other");
   assert.equal(run({ ...req, WIKI_PROFILE: "other", WIKI_TIMEOUT_SEC: "0" }).status, 1);
   assert.equal(run({ ...req, WIKI_PROFILE: "other", LOG_ENCODING: "nope" }).status, 1);

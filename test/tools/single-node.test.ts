@@ -59,6 +59,9 @@ test("단일 노드: WIKI_PROFILE 프로파일이 있으면 로그 구조화 서
   const prof = path.join(root, "nfs", "agent", "profiles", "my-wiki");
   mkdirSync(path.join(prof, "agent"), { recursive: true });
   writeFileSync(path.join(prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/m" }));
+  const cli = path.join(root, "nfs", "agent", "runtime", "pi", "1.5.2", "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle");
+  mkdirSync(cli, { recursive: true });
+  writeFileSync(path.join(cli, "cli.js"), ""); // the structurer only checks that the runtime is readable at start
   const l = launch(`NFS_ROOT=${path.join(root, "nfs")}\nWIKI_PROFILE=my-wiki\nWIKI_RUN_DIR=${path.join(root, "wiki-run")}\nGATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
   try {
     await until(async () => /\[log-structurer\] .*log structurer started/.test(l.out()));

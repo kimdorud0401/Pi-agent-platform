@@ -180,6 +180,16 @@ test("프로파일이 없거나 1.5 미만이면 세지 않고 다음 확인에 
   assert.deepEqual(await t.seen(), ["a.log 1-2줄"]);
 });
 
+test("Pi 런타임 파일이 없으면 세지 않음(설정 오류)", async () => {
+  const t = await mk({}, () => null, { cliPathFor: () => join(root, "no-such-runtime", "cli.js") });
+  await t.write("a.log", lines(1, 2));
+  const w = await t.open();
+  for (let i = 0; i < MAX_FAILURES + 1; i++) assert.equal((await w.pass()).failed, true);
+  assert.equal((await t.state()).files["a.log"].failures, undefined);
+  assert.equal((await t.state()).files["a.log"].offset, 0);
+  assert.ok(t.logs.some((l) => l.msg === "wiki unavailable"));
+});
+
 test("systems.json 판정과 기존 페이지 목록이 프롬프트에 들어감", async () => {
   const prompts: string[] = [];
   const t = await mk({}, (n) => (n === "eq.log" ? "EQ" : null));

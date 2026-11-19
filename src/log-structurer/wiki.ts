@@ -1,4 +1,5 @@
-import { chmod, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, chmod, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentAdapter, StartSpec, TurnUsage } from "../agent-server/adapter.ts";
 import { piAdapter } from "../agent-server/pi-adapter.ts";
@@ -23,6 +24,8 @@ const RUN_DIR_MARKER = ".lot-wiki-run-dir";
 const aborted = () => Object.assign(new Error("aborted"), { name: "AbortError" });
 
 export const wikiDir = (lotOut: string) => path.join(lotOut, "wiki");
+export const piCliPath = (p: ReturnType<typeof paths>, profile: Profile) =>
+  path.join(p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
 
 // The profile must exist, validate and run Pi 1.5+ (the D-2 flags that switch off shell, MCP and extensions are 1.5 options).
 export async function loadWikiProfile(p: ReturnType<typeof paths>, name: string): Promise<Profile> {
@@ -126,8 +129,9 @@ export function createWiki(cfg: WikiConfig): Wiki {
         const { responseSchema: _, ...rest } = profile;
         // Fixed tools whatever the profile says; no shell, MCP, extensions or context files.
         const run: Profile = { ...rest, tools: WIKI_TOOLS, piContextFiles: false, piExtensions: false, piMcp: false, mcpTools: [] };
-        const cliPath = cfg.cliPathFor?.(profile) ??
-          path.join(p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+        const cliPath = cfg.cliPathFor?.(profile) ?? piCliPath(p, profile);
+        // A missing or unreadable runtime is a setup error, not the chunk's: fail here, uncounted, instead of at Pi start.
+        await access(cliPath, constants.R_OK);
         const spec: StartSpec = {
           profile: run, cliPath, agentDir, sessionDir, sessionId: `wiki-${lot}`, cwd, guardPath: GUARD_PATH,
           allowedRoots: [cwd, p.lotLogs(lot), path.join(agentDir, "skills")], writeRoots: [cwd],

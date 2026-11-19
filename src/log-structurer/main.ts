@@ -1,9 +1,11 @@
+import { constants } from "node:fs";
+import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { assertLogRootSeparate } from "../agent-server/session-manager.ts";
 import { paths } from "../shared/paths.ts";
 import { Structurer } from "./service.ts";
-import { createWiki, loadWikiProfile, prepareRunDir } from "./wiki.ts";
+import { createWiki, loadWikiProfile, piCliPath, prepareRunDir } from "./wiki.ts";
 
 const env = process.env;
 const fail = (msg: string): never => { console.error(msg); process.exit(1); };
@@ -31,7 +33,11 @@ const idleScanMs = intEnv("IDLE_SCAN_SEC", 3600, 86_400 * 30) * 1000;
 const maxLots = intEnv("MAX_LOTS", 100);
 
 // A missing, invalid or pre-1.5 profile is a configuration error: stop here, like a bad number.
-try { await loadWikiProfile(paths(env.NFS_ROOT!, env.LOG_ROOT!), profile); } catch (e) { fail(`WIKI_PROFILE: ${(e as Error).message}`); }
+try {
+  const p = paths(env.NFS_ROOT!, env.LOG_ROOT!);
+  const cli = piCliPath(p, await loadWikiProfile(p, profile));
+  await access(cli, constants.R_OK).catch(() => { throw new Error(`Pi runtime not readable: ${cli}`); });
+} catch (e) { fail(`WIKI_PROFILE: ${(e as Error).message}`); }
 try {
   assertLogRootSeparate(env.LOG_ROOT!, env.NFS_ROOT!, runDir);
   await prepareRunDir(runDir);

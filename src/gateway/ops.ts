@@ -1,9 +1,10 @@
+import { lstat } from "node:fs/promises";
 import http from "node:http";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { readJson } from "../shared/json-file.ts";
-import { assertName } from "../shared/names.ts";
+import { assertName, ATTACH_MARK, uploadName } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import { listModelRefs } from "../shared/models.ts";
 import { listProfiles, loadProfile, PI15, runtimeAtLeast15 } from "../shared/profile.ts";
@@ -20,7 +21,15 @@ export const schemas = {
   create: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str, name: str } },
   message: {
     type: "object", additionalProperties: false, required: ["message"],
-    properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, stream: { type: "boolean" }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
+    properties: {
+      message: { type: "string", minLength: 1, maxLength: 1_000_000 }, stream: { type: "boolean" }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 },
+      files: { type: "array", maxItems: 10, items: { type: "string", minLength: 1, maxLength: 255 } },
+    },
+  },
+  // Same as the agent server's: 5 MiB as base64 is just under 7 MB.
+  upload: {
+    type: "object", additionalProperties: false, required: ["name", "content"],
+    properties: { name: { type: "string", minLength: 1, maxLength: 255 }, content: { type: "string", maxLength: 7_000_000 } },
   },
   model: { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 3, maxLength: 264 } } },
   name: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 100 } } },
@@ -37,7 +46,7 @@ export type OpResult = { status: number; body?: unknown };
 export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string }) => void; agentCall?: boolean };
 export const AGENT_CALL_HEADER = "x-agent-call";
 export type SessionRef = { profile: string; id: string };
-export type MessageArgs = SessionRef & { message: string; timeoutSec?: number };
+export type MessageArgs = SessionRef & { message: string; timeoutSec?: number; files?: string[] };
 export type FeedbackEntry = { at: string; subject: string; profile: string; id: string; rating: "up" | "down"; comment?: string; question?: string; answer?: string };
 export type Ops = {
   feedback(ctx: OpCtx, a: SessionRef & { rating: "up" | "down"; comment?: string; question?: string; answer?: string }): Promise<OpResult>;
@@ -49,6 +58,7 @@ export type Ops = {
   remove(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   setModel(ctx: OpCtx, a: SessionRef & { model: string }): Promise<OpResult>;
   rename(ctx: OpCtx, a: SessionRef & { name: string }): Promise<OpResult>;
+  upload(ctx: OpCtx, a: SessionRef & { name: string; content: string }): Promise<OpResult>;
   openMessage(ctx: OpCtx, a: MessageArgs): Promise<Up>;
   sendMessage(ctx: OpCtx, a: MessageArgs, onEvent?: (e: { type: string; [k: string]: unknown }) => void): Promise<OpResult>;
 };
@@ -183,11 +193,26 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
   }
 
   const fb = createAudit<FeedbackEntry>(p.feedbackDir, cfg.instance ?? "gw");
-  const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec }) => {
+  // The attached files' absolute paths for the prompt. Every name is cleaned again and must be a regular file in a real uploads folder.
+  // The path is the gateway's NFS_ROOT: it must be the same path on the agent servers (runbook ch.4).
+  const attachText = async (profile: string, id: string, files: string[]) => {
+    const dir = resolve(p.sessionDir(profile, id), "uploads");
+    const isDir = await lstat(dir).then((s) => s.isDirectory(), () => false);
+    const out = new Set<string>();
+    for (const f of files) {
+      const n = uploadName(f), file = join(dir, n);
+      if (!isDir || !(await lstat(file).then((s) => s.isFile(), () => false))) throw fail(400, `attached file not found: ${n}`);
+      out.add(file);
+    }
+    return `${ATTACH_MARK}${[...out].join("\n")}`;
+  };
+  const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec, files }) => {
     const c = await loadSession(ctx, profile, id, canUse);
     // The one place HTTP, SSE, MCP and the messenger all pass: a JSON answer, so scope reaches every caller through toResult.
     const scope = await limiter.check(c.subject, profile);
     if (scope) return { status: 429, type: "application/json", body: Readable.from([JSON.stringify({ error: "daily usage limit reached", scope })]) };
+    // Files go into the message text, never as a body field: an older agent server rejects unknown fields.
+    if (files?.length) message += await attachText(profile, id, files);
     // noWait in the query, not the body: an agent server from before this flag ignores the query but rejects an unknown body field.
     return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) });
   };
@@ -251,6 +276,11 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
     async rename(ctx, { profile, id, name }) {
       const c = await loadSession(ctx, profile, id, canUse);
       return toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/name"), { name }));
+    },
+
+    async upload(ctx, { profile, id, name, content }) {
+      const c = await loadSession(ctx, profile, id, canUse);
+      return toResult(await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/files"), { name, content }));
     },
 
     openMessage,

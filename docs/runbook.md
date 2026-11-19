@@ -46,7 +46,7 @@ NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신
 |---|---|---|
 | `runtime/` | ops | 관문, 에이전트 서버 |
 | `profiles/` | ops(폴백 그룹 방식에서는 `gw` 소유라 ops는 `sudo -u gw`/root로만), 관문(관리자 화면의 프로파일 생성·저장) | 관문, 에이전트 서버 |
-| `sessions/` | 에이전트 서버(보관 기간 정리도) | 관문, 에이전트 서버 |
+| `sessions/` (`<프로파일>/<id>/uploads/`: 첨부 파일) | 에이전트 서버(보관 기간 정리도, 첨부 파일 쓰기도) | 관문, 에이전트 서버. 첨부 파일은 그 세션의 Pi만 읽는다 |
 | `servers/` | 에이전트 서버 | 관문 |
 | `lots/` | 구조화 서비스(`wiki/`, `state.json`, `lease.json.<n>`. 예전 `summary.md`·`index.jsonl`) | 에이전트 서버 |
 | `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`, `limits.json`) | 관문 | 관문만 |
@@ -223,7 +223,7 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PORT=8080 node
 
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
-| `NFS_ROOT`, `LOG_ROOT`, `INTERNAL_TOKEN` | 예 | | 관문과 같은 값 |
+| `NFS_ROOT`, `LOG_ROOT`, `INTERNAL_TOKEN` | 예 | | 관문과 같은 값. `NFS_ROOT`는 같은 절대 경로여야 한다(관문이 첨부 파일의 절대 경로를 메시지에 적어 보낸다) |
 | `ADVERTISE_ADDR` | 예 | | 관문이 접속할 `host:port`. 서버 식별자로도 쓰이므로 서버마다 달라야 한다 |
 | `PORT` | 아니오 | 8081 | `ADVERTISE_ADDR`의 포트와 같게 한다 |
 | `MAX_ACTIVE` | 아니오 | 50 | 동시 활성 Pi 프로세스 상한. 정수가 아니면 기동 실패 |
@@ -391,6 +391,16 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PUBLIC_URL=htt
 - **키 폐기는 이미 발급된 로그인 쿠키를 끊지 않는다**(최대 `SESSION_HOURS`). 쿠키를 끊는 것은 정지다.
 - `ADMIN_SUBJECTS`에 있는 사번은 정지·관리자 해제가 적용되지 않는다. 막으려면 `ADMIN_SUBJECTS`에서 빼고 관문을 재기동한다.
 
+**파일 첨부**: 채팅 입력칸의 클립 버튼으로 텍스트 파일(로그, CSV, 설정 파일 등)을 세션에 올리고 다음 메시지에 붙인다. 화면이 고르는 즉시 `POST /v1/sessions/<프로파일>/<id>/files {name, content(base64)}`(본문 8 MiB까지)로 올리고, 전송할 때 메시지 본문에 `files: [<이름>, ...]`(10개까지)를 넣는다.
+- 위치: `<NFS>/agent/sessions/<프로파일>/<id>/uploads/<이름>`. 에이전트 서버(`agent` 계정)가 그 세션의 임대를 쥔 채 임시 파일 + 이름 바꾸기로 쓴다. `uploads`가 실제 폴더가 아니면(심볼릭 링크 등) 409.
+- 한도: 파일당 5 MiB(넘으면 413, 화면은 올리기 전에 막음), 세션당 20개·합계 50 MiB(413). 텍스트만 받는다(NUL 바이트가 있으면 415 `text files only`).
+- 이름: NFC 정규화 뒤 글자·숫자·`.`·`_`·`-` 밖의 문자는 `_`, 100자까지, 맨 앞 `.`은 `_`, 끝의 `.`은 지움, Windows 장치 이름(`con`, `nul`, `com1` …)은 앞에 `_`, 빈 이름은 `file`. 같은 이름은 덮어쓴다. 응답 `{name, bytes}`의 `name`이 실제 이름이다.
+- 메시지: 관문이 각 이름을 같은 규칙으로 다시 정리하고 그 세션의 `uploads/` 안 일반 파일인지 확인한 뒤(없으면 400 `attached file not found`) 메시지 끝에 `[첨부 파일]`과 절대 경로 줄을 붙여 보낸다. Pi는 `read` 도구로 그 경로를 읽는다(큰 파일은 Pi가 50 KB씩 나눠 읽는다). 대화 화면은 경로 대신 "첨부: 이름"으로 보여 준다. MCP `send_message`에는 첨부가 없다.
+- 읽기 범위: 그 세션의 Pi만 읽는다. 다른 세션의 `uploads/`는 경로 차단에 막힌다(컨테이너 세션은 읽기 전용으로 연결, 13장).
+- 보관: 세션과 함께 지워진다(직접 삭제, 보관 기간 정리). 파일 하나씩 지우거나 목록을 보는 API는 없다. 입력칸의 칩을 빼도 올린 파일은 남는다.
+- 감사 로그 event `upload`.
+- `NFS_ROOT`는 관문과 에이전트 서버에서 같은 절대 경로여야 한다(4장). 다르면 Pi가 받은 경로에 파일이 없다.
+
 **SAML**: 아직 연결되어 있지 않다. 지금은 사용자가 화면에서 API 키로 로그인한다(`KEY_LOGIN=true`). SAML을 붙인 뒤에는 `KEY_LOGIN=false`로 바꾼다.
 
 세션 탭의 "이름·lot 검색" 칸은 화면에서만 거른다(프로파일의 세션을 한 번 불러와 이름·lot·ID 부분 일치). 거른 뒤에도 선택한 세션은 유지되며, `GET /v1/sessions?lot=`은 MCP·메신저가 그대로 쓴다.
@@ -456,6 +466,7 @@ Node 22.19 이상의 `node`가 PATH에 있어야 하고, 셸 도구용 `bash`와
 | 경로 차단 extension 파일(`path-guard.ts`) | 읽기 전용 |
 | `LOCAL_RUN_DIR/<프로파일>/<세션>/agent` (프로파일 복사본) | 읽기·쓰기 |
 | `<세션 폴더>/pi` (Pi 세션 파일, 작업 폴더) | 읽기·쓰기 |
+| `<세션 폴더>/uploads` (첨부 파일, 11장. 기동할 때 없으면 만든다. 실제 폴더가 아니면 연결하지 않음) | 읽기 전용 |
 | 모든 세션: lot 산출물 폴더 전체(`<NFS>/agent/lots/`, 있을 때만) | 읽기 전용 |
 | 모든 세션: 원본 로그 폴더 전체(`LOG_ROOT`, 있을 때만) | 읽기 전용 |
 | 복사: 원본 세션의 Pi 파일 폴더(옛 구조면 그 `.jsonl` 하나) | 읽기 전용 |

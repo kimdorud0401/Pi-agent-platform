@@ -334,6 +334,9 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .slash-menu b { flex: none; font-weight: 600; }
 .slash-menu span { color: var(--text-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hint { margin-top: 6px; font-size: var(--fs-xs); color: var(--text-subtle); text-align: center; }
+.attach-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-2); padding: 0; list-style: none; }
+.attach-chips .badge { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; overflow-wrap: anywhere; }
+.attach-chips button { min-height: 0; padding: 0 4px; border: 0; background: transparent; line-height: 1; }
 
 /* Markdown */
 .md > :first-child, .md > .sr-only + * { margin-top: 0; }

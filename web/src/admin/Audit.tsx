@@ -4,7 +4,7 @@ import { fmt } from "./time.ts";
 import { PageHeader } from "../ui.tsx";
 
 type E = { at: string; event: string; subject: string; method: string; route: string; status: number; target?: string; profile?: string; id?: string; lot?: string };
-const LABEL: Record<string, string> = { admin: "관리 변경", login: "로그인", login_failed: "로그인 실패", lockout: "로그인 잠금", password_change: "비밀번호 변경", password_change_failed: "비밀번호 변경 실패", key_reveal: "키 보기" };
+const LABEL: Record<string, string> = { admin: "관리 변경", login: "로그인", login_failed: "로그인 실패", lockout: "로그인 잠금", password_change: "비밀번호 변경", password_change_failed: "비밀번호 변경 실패", key_reveal: "키 보기", upload: "파일 첨부" };
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 export function Audit() {

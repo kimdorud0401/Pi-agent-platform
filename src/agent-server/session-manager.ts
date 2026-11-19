@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
-import { assertName } from "../shared/names.ts";
+import { assertName, ATTACH_MARK, uploadName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { loadProfile, runtimeAtLeast15 } from "../shared/profile.ts";
 import type { Profile } from "../shared/profile.ts";
@@ -58,9 +58,15 @@ type Held = {
   lastOk: number; renewing?: Promise<void>; runner?: SessionRunner;
   ops: number; counted: boolean; reserving: boolean; lost: boolean; noRelease: boolean; dead: boolean; dropP?: Promise<void>;
   metaQ?: Promise<unknown>; // serializes meta.json read-modify-writes; never rejects
+  uploadQ?: Promise<unknown>; // serializes uploads, so two cannot both pass the limit check; never rejects
 };
 
 const RUN_DIR_MARKER = ".agent-run-dir";
+const MiB = 1024 * 1024;
+export const UPLOAD_MAX = 5 * MiB, UPLOAD_FILES = 20, UPLOAD_TOTAL = 50 * MiB;
+const status = (statusCode: number, m: string) => Object.assign(new Error(m), { statusCode });
+// The session's uploads folder: true a real folder, null missing, false anything else (a symlink, a file).
+const uploadsState = (dir: string) => lstat(dir).then((s) => s.isDirectory(), (e) => { if (e.code === "ENOENT") return null; throw e; });
 const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
 
 // Where Pi keeps its session files: "pi" sessions use <session>/pi, older ones the session folder itself.
@@ -320,6 +326,15 @@ export class SessionManager {
     const base = container ? piDir : sessionDir;
     let cwd = base;
     const allowedRoots = [base, path.join(agentDir, "skills")];
+    // A container sees only its mounts, fixed at start: the folder is made now so a later first upload shows up. Not a real folder: no mount.
+    const uploads = path.join(sessionDir, "uploads");
+    let mountUploads = false;
+    if (container) {
+      const st = await uploadsState(uploads);
+      if (st === null) await mkdir(uploads);
+      mountUploads = st !== false;
+      if (mountUploads) allowedRoots.push(uploads);
+    }
     if (meta.lot) {
       cwd = this.p.lotOut(meta.lot);
       await mkdir(cwd, { recursive: true });
@@ -338,6 +353,7 @@ export class SessionManager {
         { path: i >= 0 ? cliPath.slice(0, i) : path.dirname(cliPath), readOnly: true }, { path: GUARD_PATH, readOnly: true },
         { path: agentDir, readOnly: false }, { path: piDir, readOnly: false },
       ];
+      if (mountUploads) mounts.push({ path: uploads, readOnly: true });
       for (const dir of [this.p.lotsRoot, this.p.logRoot]) {
         if (await stat(dir).then((s) => s.isDirectory(), () => false)) mounts.push({ path: dir, readOnly: true });
       }
@@ -408,7 +424,7 @@ export class SessionManager {
       try {
         // contextPct null (just compacted) clears the old value: a stale high percentage would keep warning.
         // An unnamed session takes its first message as name.
-        const name = !meta.name ? cleanName(message, AUTO_NAME_MAX) : "";
+        const name = !meta.name ? cleanName(message.split(ATTACH_MARK)[0]!, AUTO_NAME_MAX) : ""; // never the attached files' paths
         await this.patchMeta(h, { lastUsedAt: new Date().toISOString(), ...(r.usage ? { contextPct: r.usage.contextPct ?? undefined } : {}), ...(name ? { name } : {}) });
       } catch {} // the answer exists; a failed bookkeeping write must not hide it
       return r;
@@ -464,6 +480,43 @@ export class SessionManager {
       if (!meta) throw new NotFoundError(`session "${id}" not found`);
       return meta;
     });
+  }
+
+  // Writes <session>/uploads/<name> (same name overwrites). Lease holder only, one upload at a time per session.
+  upload(profile: string, id: string, rawName: string, data: Buffer): Promise<{ name: string; bytes: number }> {
+    const name = uploadName(rawName);
+    if (data.length > UPLOAD_MAX) return Promise.reject(status(413, "file larger than 5 MiB"));
+    if (data.includes(0)) return Promise.reject(status(415, "text files only"));
+    return this.use(profile, id, false, (h) => {
+      const run = (h.uploadQ ?? Promise.resolve()).then(() => this.writeUpload(h, name, data));
+      h.uploadQ = run.catch(() => {});
+      return run;
+    });
+  }
+
+  private async writeUpload(h: Held, name: string, data: Buffer) {
+    const dir = path.join(this.p.sessionDir(h.profile, h.id), "uploads");
+    // shortcut: lstat and the write are not atomic (same limit as wiki.ts); only the agent user writes sessions/.
+    const st = await uploadsState(dir);
+    if (st === false) throw status(409, "uploads is not a folder");
+    if (st === null) await mkdir(dir);
+    let count = 0, total = 0;
+    for (const n of await readdir(dir)) {
+      if (n === name || n.startsWith(".")) continue; // the file being replaced and temp files do not count
+      const s = await lstat(path.join(dir, n)).catch(() => null);
+      if (s?.isFile()) { count++; total += s.size; }
+    }
+    if (count >= UPLOAD_FILES) throw status(413, `at most ${UPLOAD_FILES} files per session`);
+    if (total + data.length > UPLOAD_TOTAL) throw status(413, "at most 50 MiB of files per session");
+    const tmp = path.join(dir, `.${randomUUID()}.tmp`); // uploadName never starts with "."
+    try {
+      await writeFile(tmp, data, { flag: "wx" });
+      await rename(tmp, path.join(dir, name));
+    } catch (e) {
+      await rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
+    return { name, bytes: data.length };
   }
 
   history(profile: string, id: string, noWait = false): Promise<unknown[]> {

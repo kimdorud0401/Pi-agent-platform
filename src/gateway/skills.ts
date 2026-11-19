@@ -3,7 +3,7 @@ import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node
 import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
-import { assertName } from "../shared/names.ts";
+import { assertName, DEVICE_RE } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import type { AdminHelpers } from "./admin.ts";
 import { fanOut, profilesUsing } from "./profile-refs.ts";
@@ -11,7 +11,7 @@ import { fanOut, profilesUsing } from "./profile-refs.ts";
 type Paths = ReturnType<typeof paths>;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_FILES = 50, MAX_TOTAL = 2_097_152, MAX_FILE = 1_048_576, MAX_SKILLS = 200;
-const SEG_RE = /^[A-Za-z0-9._-]{1,100}$/, DEVICE_RE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+const SEG_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const bad = (m: string, statusCode = 400) => Object.assign(new Error(m), { statusCode });
 

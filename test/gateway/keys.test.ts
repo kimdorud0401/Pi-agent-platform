@@ -16,7 +16,7 @@ async function fresh(t: { after(fn: () => unknown): void }): Promise<string> {
 test("발급한 키는 검증됨", async (t) => {
   const s = new KeyStore(await fresh(t));
   const { key } = await s.issue({ subject: "sysA", profiles: ["p1"] });
-  assert.deepEqual(await s.verify(key), { subject: "sysA", profiles: ["p1"], admin: false, canWriteBaseSession: false });
+  assert.deepEqual(await s.verify(key), { subject: "sysA", profiles: ["p1"], admin: false });
 });
 
 test("파일에 키 원문이 없음", async (t) => {
@@ -79,7 +79,7 @@ test("다른 KeyStore가 발급한 키도 검증됨", async (t) => {
   const first = await a.issue({ subject: "s1", profiles: ["p1"] });
   assert.ok(await b.verify(first.key)); // B caches the file now
   const { key } = await a.issue({ subject: "s2", profiles: ["p2"] });
-  assert.deepEqual(await b.verify(key), { subject: "s2", profiles: ["p2"], admin: false, canWriteBaseSession: false });
+  assert.deepEqual(await b.verify(key), { subject: "s2", profiles: ["p2"], admin: false });
 });
 
 test("깨진 파일이면 verify가 예외", async (t) => {
@@ -239,11 +239,24 @@ test("update는 권한·만료만 바꾸고 키는 그대로 검증됨", async (
   const s = new KeyStore(f);
   const { id, key } = await s.issue({ subject: "sysA", profiles: ["p1"] });
   const hash = JSON.parse(await readFile(f, "utf8")).keys[0].hash;
-  const rec = await s.update(id, { profiles: ["p2", "p3"], admin: true, canWriteBaseSession: true });
+  const rec = await s.update(id, { profiles: ["p2", "p3"], admin: true });
   assert.deepEqual(rec?.profiles, ["p2", "p3"]);
   assert.equal("hash" in rec!, false);
-  assert.deepEqual(await s.verify(key), { subject: "sysA", profiles: ["p2", "p3"], admin: true, canWriteBaseSession: true });
+  assert.deepEqual(await s.verify(key), { subject: "sysA", profiles: ["p2", "p3"], admin: true });
   assert.equal(JSON.parse(await readFile(f, "utf8")).keys[0].hash, hash);
+});
+
+test("옛 canWriteBaseSession이 남은 기록도 읽히고, 목록·update에 나오지 않고 쓰기에서 사라짐", async (t) => {
+  const f = await fresh(t);
+  const s = new KeyStore(f);
+  const { id, key } = await s.issue({ subject: "sysA", profiles: ["p1"] });
+  const data = JSON.parse(await readFile(f, "utf8"));
+  data.keys[0].canWriteBaseSession = true;
+  await writeFile(f, JSON.stringify(data));
+  assert.deepEqual(await s.verify(key), { subject: "sysA", profiles: ["p1"], admin: false });
+  assert.equal("canWriteBaseSession" in (await s.list())[0], false);
+  assert.equal("canWriteBaseSession" in (await s.update(id, { admin: true }))!, false);
+  assert.equal("canWriteBaseSession" in JSON.parse(await readFile(f, "utf8")).keys[0], false);
 });
 
 test("update: 없는 id는 null, 잘못된 expiresAt 400, null이면 만료 제거, 과거 날짜면 즉시 만료", async (t) => {

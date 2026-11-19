@@ -54,7 +54,7 @@ test("비관리자는 모든 admin 라우트 403", async () => {
 
 test("사용자 put/list/delete, fixedAdmin", async () => {
   const e = await mk();
-  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/users/carol", { profiles: ["p1"], canWriteBaseSession: true })).status, 200);
+  assert.equal((await e.call(e.admin, "PUT", "/v1/admin/users/carol", { profiles: ["p1"] })).status, 200);
   assert.equal((await e.call(e.admin, "PUT", "/v1/admin/users/carol", { bogus: 1 })).status, 400);
   const list = (await e.call(e.admin, "GET", "/v1/admin/users")).json;
   assert.deepEqual(list.find((u: any) => u.subject === "carol").profiles, ["p1"]);

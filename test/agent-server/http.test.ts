@@ -12,7 +12,7 @@ import { paths } from "../../src/shared/paths.ts";
 const TOKEN = "secret-token";
 const H = { "x-internal-token": TOKEN, "x-caller-subject": "alice" };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const meta = { id: "s1", profile: "p1", kind: "plain", owner: "alice", createdAt: "t", lastUsedAt: "t" };
+const meta = { id: "s1", profile: "p1", owner: "alice", createdAt: "t", lastUsedAt: "t" };
 
 // Fake manager: records calls; `send` is scripted per test.
 function fake(send?: (...a: any[]) => Promise<any>) {
@@ -26,7 +26,6 @@ function fake(send?: (...a: any[]) => Promise<any>) {
     send: rec("send", send ?? (async () => ({ text: "hi" }))),
     history: rec("history", async () => [{ role: "user" }]),
     abort: rec("abort", async () => {}),
-    copy: rec("copy", async () => ({ ...meta, id: "s2", kind: "copy" })),
     remove: rec("remove", async () => {}),
   };
   return { manager, calls };
@@ -52,18 +51,17 @@ test("세션 생성, 메시지 전송, 이력 조회", async () => {
   const app = build(f);
   assert.deepEqual((await app.inject({ method: "GET", url: "/internal/health", headers: H })).json(), { active: 3, max: 50 });
   assert.equal((await app.inject({ method: "GET", url: "/internal/sessions/p1", headers: H })).json()[0].id, "s1");
-  const c = await post(app, "/internal/sessions/p1", { kind: "base", lot: "L1", name: "n" });
+  const c = await post(app, "/internal/sessions/p1", { lot: "L1", name: "n" });
   assert.equal(c.statusCode, 200);
-  assert.deepEqual(f.calls.find((x) => x.m === "create")!.args[0], { profile: "p1", kind: "base", lot: "L1", name: "n", owner: "alice" });
+  assert.deepEqual(f.calls.find((x) => x.m === "create")!.args[0], { profile: "p1", lot: "L1", name: "n", owner: "alice" });
   assert.equal((await app.inject({ method: "GET", url: "/internal/sessions/p1/s1", headers: H })).json().id, "s1");
   const m = await post(app, "/internal/sessions/p1/s1/messages", { message: "hello", timeoutSec: 5 });
   assert.equal(m.statusCode, 200);
   const h = await app.inject({ method: "GET", url: "/internal/sessions/p1/s1/messages", headers: H });
   assert.deepEqual(h.json(), { messages: [{ role: "user" }] });
   assert.equal((await post(app, "/internal/sessions/p1/s1/abort", undefined)).statusCode, 204);
-  const cp = await post(app, "/internal/sessions/p1/s1/copy", { name: "c" });
-  assert.equal(cp.json().id, "s2");
-  assert.deepEqual(f.calls.find((x) => x.m === "copy")!.args, ["p1", "s1", "alice", "c"]);
+  assert.equal((await post(app, "/internal/sessions/p1/s1/copy", {})).statusCode, 404); // no copy route any more
+  assert.equal((await post(app, "/internal/sessions/p1", { kind: "base", lot: "L1" })).statusCode, 400); // kind is not accepted
   assert.equal((await app.inject({ method: "DELETE", url: "/internal/sessions/p1/s1", headers: H })).statusCode, 204);
   assert.deepEqual(f.calls.find((x) => x.m === "remove")!.args, ["p1", "s1"]);
 });
@@ -168,12 +166,11 @@ test("이벤트 시작 뒤의 오류는 status가 있는 SSE error 이벤트", a
   assert.ok(!JSON.stringify(e).includes("boom"));
 });
 
-test("create/copy에 x-caller-subject가 없으면 400", async () => {
+test("create에 x-caller-subject가 없으면 400", async () => {
   const f = fake();
   const app = build(f);
   const h = { "x-internal-token": TOKEN };
-  assert.equal((await post(app, "/internal/sessions/p1", { kind: "plain" }, h)).statusCode, 400);
-  assert.equal((await post(app, "/internal/sessions/p1/s1/copy", {}, h)).statusCode, 400);
+  assert.equal((await post(app, "/internal/sessions/p1", {}, h)).statusCode, 400);
   assert.equal(f.calls.length, 0);
 });
 
@@ -191,7 +188,7 @@ test("통합: 실제 SessionManager와 fake-pi로 세션 생성 후 메시지", 
   const app = buildAgentServer(manager, TOKEN, { maxActive: 5 });
   try {
     await manager.start();
-    const c = await post(app, "/internal/sessions/p1", { kind: "plain" });
+    const c = await post(app, "/internal/sessions/p1", {});
     assert.equal(c.statusCode, 200);
     const id = c.json().id;
     const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "hello" });
@@ -216,10 +213,10 @@ test("통합: 실제 SessionManager와 fake-pi로 세션 생성 후 메시지", 
 
 test("x-caller-subject는 퍼센트 인코딩된 값을 풀어서 사용", async () => {
   const f = fake();
-  const r = await post(build(f), "/internal/sessions/p1", { kind: "plain" }, { "x-internal-token": TOKEN, "x-caller-subject": encodeURIComponent("홍길동") });
+  const r = await post(build(f), "/internal/sessions/p1", {}, { "x-internal-token": TOKEN, "x-caller-subject": encodeURIComponent("홍길동") });
   assert.equal(r.statusCode, 200);
   assert.equal(f.calls.find((x) => x.m === "create")!.args[0].owner, "홍길동");
-  const bad = await post(build(f), "/internal/sessions/p1", { kind: "plain" }, { "x-internal-token": TOKEN, "x-caller-subject": "%E0%A4%A" });
+  const bad = await post(build(f), "/internal/sessions/p1", {}, { "x-internal-token": TOKEN, "x-caller-subject": "%E0%A4%A" });
   assert.equal(bad.statusCode, 400);
 });
 
@@ -252,7 +249,7 @@ test("I4: 시작 실패의 stderr 끝부분은 로그에만 남고 응답 본문
   const app = buildAgentServer(manager, TOKEN, { logger: { level: "info", stream: { write: (s: string) => void lines.push(s) } } });
   try {
     await manager.start();
-    const id = (await post(app, "/internal/sessions/p1", { kind: "plain", id: "x-failstart" })).json().id;
+    const id = (await post(app, "/internal/sessions/p1", { id: "x-failstart" })).json().id;
     const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "hello" });
     assert.equal(r.statusCode, 502);
     assert.deepEqual(r.json(), { error: "agent failed to start" });
@@ -279,7 +276,7 @@ test("I5: cli.js가 없으면 502 'agent failed to start', 경로는 로그에�
   const app = buildAgentServer(manager, TOKEN, { logger: { level: "info", stream: { write: (s: string) => void lines.push(s) } } });
   try {
     await manager.start();
-    const id = (await post(app, "/internal/sessions/p1", { kind: "plain" })).json().id;
+    const id = (await post(app, "/internal/sessions/p1", {})).json().id;
     const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "hello" });
     assert.equal(r.statusCode, 502);
     assert.deepEqual(r.json(), { error: "agent failed to start" });

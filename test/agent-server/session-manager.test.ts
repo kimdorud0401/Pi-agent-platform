@@ -43,7 +43,7 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
     agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: opts.idleTimeoutSec ?? 600,
   }));
   const pids: number[] = [];
-  const ctl = { stopDelayMs: 0, stopping: false, events: [] as string[], forkGate: undefined as Promise<void> | undefined, graces: [] as (number | undefined)[] }; // test hook: slow down process stop
+  const ctl = { stopDelayMs: 0, stopping: false, events: [] as string[], graces: [] as (number | undefined)[] }; // test hook: slow down process stop
   const adapter: AgentAdapter = {
     start: async (s) => { const h = await piAdapter.start(s); pids.push((h as any).pid);
       const stop = h.stop.bind(h);
@@ -51,7 +51,6 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
       h.send = async (m, cb) => { ctl.events.push("send-started"); try { return await send(m, cb); } finally { ctl.events.push("send-finished"); } };
       h.stop = async (g?: number) => { ctl.stopping = true; ctl.graces.push(g); await sleep(ctl.stopDelayMs); return stop(g); };
       return h; },
-    fork: async (s) => { ctl.events.push("fork-called"); await ctl.forkGate; return piAdapter.fork(s); },
   };
   const mk = (serverId: string, over: Partial<ManagerConfig> = {}) => {
     const m = new SessionManager({
@@ -63,14 +62,14 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
   };
   return { p, mk, pids, ctl, nfsRoot, localRunDir, prof };
 }
-const plain = (owner = "u1") => ({ profile: "p1", kind: "plain" as const, owner });
+const plain = (owner = "u1") => ({ profile: "p1", owner });
 const leaseFile = (p: ReturnType<typeof paths>, id: string) => path.join(p.sessionDir("p1", id), "lease.json");
 
 test("lot 세션은 위키의 overview.md를 붙이고, 없으면 예전 summary.md", async () => {
   const { mk, p } = setup();
   const m = mk("s1");
   await m.start();
-  const s = await m.create({ profile: "p1", kind: "base", owner: "u1", lot: "L3" });
+  const s = await m.create({ profile: "p1", owner: "u1", lot: "L3" });
   mkdirSync(path.join(p.lotOut("L3"), "wiki"), { recursive: true });
   writeFileSync(path.join(p.lotOut("L3"), "summary.md"), "OLD-SUMMARY");
   assert.match((await m.send("p1", s.id, "a")).text, /^echo: \[lot 현황 요약\]\nOLD-SUMMARY\n\n\[요청\]\na$/);
@@ -91,22 +90,12 @@ test("세션 생성 후 목록에 보임", async () => {
   const a = await m.create({ ...plain(), name: "A" });
   await sleep(5);
   const b = await m.create(plain());
-  assert.equal(a.kind, "plain");
+  assert.equal(a.owner, "u1");
   assert.equal(a.name, "A");
   const list = await m.list("p1");
   assert.deepEqual(list.map((s) => s.id), [a.id, b.id]);
   assert.deepEqual(await m.get("p1", a.id), a);
   assert.deepEqual(await m.list("none"), []);
-});
-
-test("기준 세션 ID는 lot-<lot>이고 두 번 만들면 같은 것", async () => {
-  const { mk } = setup();
-  const m = mk("s1");
-  const a = await m.create({ profile: "p1", kind: "base", owner: "u1", lot: "L1" });
-  const b = await m.create({ profile: "p1", kind: "base", owner: "u2", lot: "L1" });
-  assert.equal(a.id, "lot-L1");
-  assert.deepEqual(b, a);
-  assert.equal((await m.list("p1")).length, 1);
 });
 
 test("send가 답을 돌려주고 lastUsedAt이 갱신됨", async () => {
@@ -128,7 +117,7 @@ test("프로파일 agent 폴더를 로컬로 복사해 쓰고 NFS 원본에는 �
   const m = mk("s1");
   await m.start();
   const before = tree(path.join(prof, "agent"));
-  const s = await m.create({ profile: "p1", kind: "base", owner: "u", lot: "L9" });
+  const s = await m.create({ profile: "p1", owner: "u", lot: "L9" });
   await m.send("p1", s.id, "x");
   const local = path.join(localRunDir, "p1", s.id, "agent");
   assert.equal(readFileSync(path.join(local, "marker.txt"), "utf8"), "marker");
@@ -228,68 +217,6 @@ test("갱신이 멈춰 돌아오지 않으면 만료 전에 프로세스를 내�
   await until(() => !alive(pids[0]));
 });
 
-test("copy는 kind copy, source, owner가 맞고 원본 파일 해시가 그대로", async () => {
-  const { mk, p } = setup();
-  const m = mk("s1");
-  await m.start();
-  const src = await m.create({ profile: "p1", kind: "base", owner: "u1", lot: "L2" });
-  await m.send("p1", src.id, "first");
-  const file = readdirSync(path.join(p.sessionDir("p1", src.id), "pi")).find((f) => f.endsWith(".jsonl"))!;
-  const full = path.join(p.sessionDir("p1", src.id), "pi", file);
-  const h = sha(full);
-  const c = await m.copy("p1", src.id, "u2", "mine");
-  assert.equal(c.kind, "copy");
-  assert.equal(c.source, src.id);
-  assert.equal(c.owner, "u2");
-  assert.equal(c.lot, "L2");
-  assert.equal(c.name, "mine");
-  assert.notEqual(c.id, src.id);
-  assert.equal(sha(full), h);
-  assert.equal((await m.get("p1", c.id)).id, c.id);
-  assert.ok(readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).some((f) => f.endsWith(".jsonl")));
-});
-
-test("복사본에서 대화해도 원본 history 길이가 그대로", async () => {
-  const { mk } = setup();
-  const m = mk("s1");
-  await m.start();
-  const src = await m.create(plain());
-  await m.send("p1", src.id, "first");
-  const n = (await m.history("p1", src.id)).length;
-  const c = await m.copy("p1", src.id, "u");
-  await m.send("p1", c.id, "second");
-  assert.ok((await m.history("p1", c.id)).length > n);
-  assert.equal((await m.history("p1", src.id)).length, n);
-});
-
-test("메시지가 없는 세션을 복사하면 빈 복사본이 생김", async () => {
-  const { mk, p, pids } = setup();
-  const m = mk("s1");
-  await m.start();
-  const src = await m.create(plain());
-  const c = await m.copy("p1", src.id, "u");
-  assert.equal(c.source, src.id);
-  assert.equal(readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).some((f) => f.endsWith(".jsonl")), false);
-  assert.equal(pids.length, 0);
-  assert.equal(m.activeCount, 0);
-  assert.equal(await readLease(leaseFile(p, src.id)), null); // lease taken only for the copy is given back
-  assert.equal((await m.send("p1", c.id, "hi")).text, "echo: hi");
-});
-
-test("복사본이 쉬어서 내려간 뒤 다시 보내도 원본 이력이 들어 있음", async () => {
-  const { mk } = setup({ idleTimeoutSec: 1 });
-  const m = mk("s1");
-  await m.start();
-  const src = await m.create(plain());
-  await m.send("p1", src.id, "original-msg");
-  const c = await m.copy("p1", src.id, "u");
-  await m.send("p1", c.id, "copy-msg");
-  await until(() => m.activeCount === 0, 6000);
-  await m.send("p1", c.id, "again");
-  const h = JSON.stringify(await m.history("p1", c.id));
-  assert.ok(h.includes("original-msg") && h.includes("copy-msg") && h.includes("again"));
-});
-
 test("remove 후 get은 404, 활성 프로세스도 남지 않음", async () => {
   const { mk, p, pids } = setup();
   const m = mk("s1");
@@ -316,8 +243,8 @@ test("이름에 ..이 있으면 400", async () => {
   const s = await m.create(plain());
   for (const call of [
     () => m.get("p1", ".."), () => m.get("../p1", s.id), () => m.send("p1", "a..b", "x"),
-    () => m.list("../x"), () => m.remove("p1", "../.."), () => m.copy("..", s.id, "u"),
-    () => m.create({ profile: "p1", kind: "base", owner: "u", lot: "../x" }),
+    () => m.list("../x"), () => m.remove("p1", "../.."),
+    () => m.create({ profile: "p1", owner: "u", lot: "../x" }),
   ]) {
     const e = await call().catch((x: any) => x);
     assert.equal(e.statusCode, 400);
@@ -385,19 +312,6 @@ test("서로 다른 세션의 첫 send가 동시에 오면 상한 1에서 하나
   assert.equal((await m.send("p1", okId, "again")).text, "echo: again");
 });
 
-test("복사가 진행 중인 turn과 겹쳐도 복사본 파일이 온전함", async () => {
-  const { mk, p } = setup();
-  const m = mk("s1");
-  await m.start();
-  const s = await m.create(plain());
-  await m.send("p1", s.id, "base");
-  const [, c] = await Promise.all([m.send("p1", s.id, "second"), m.copy("p1", s.id, "u")]);
-  const file = readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).find((f) => f.endsWith(".jsonl"))!;
-  const lines = readFileSync(path.join(p.sessionDir("p1", c.id), "pi", file), "utf8").split("\n").filter(Boolean);
-  assert.ok(lines.length === 2 || lines.length === 4);
-  for (const l of lines) JSON.parse(l);
-});
-
 test("host:port 서버 id는 servers 파일 이름에서 :를 _로 바꿈 (NTFS)", async () => {
   const { mk, p } = setup();
   const m = mk("h:8081");
@@ -417,32 +331,6 @@ test("stop 중 servers 파일 갱신이 겹쳐도 파일이 남지 않음", asyn
     await m.stop();
     assert.equal(existsSync(path.join(p.serversDir, "s1.json")), false);
   }
-});
-
-test("러너가 아직 없는 세션의 복사는 turn 사이에서만 실행됨(fork 중에는 send가 시작되지 않음)", async () => {
-  const { mk, p, ctl } = setup();
-  const m1 = mk("s1");
-  await m1.start();
-  const s = await m1.create(plain());
-  await m1.send("p1", s.id, "base");
-  await m1.stop(); // lease released, no runner anywhere
-  const m2 = mk("s2");
-  await m2.start();
-  ctl.events.length = 0;
-  let release!: () => void;
-  ctl.forkGate = new Promise<void>((r) => (release = r));
-  const copying = m2.copy("p1", s.id, "u");
-  const sending = m2.send("p1", s.id, "second");
-  await until(() => ctl.events.includes("fork-called"));
-  await sleep(600); // long enough for an unqueued send to spawn its process and start
-  assert.deepEqual(ctl.events, ["fork-called"], "no turn may start while the copy reads the session file");
-  release();
-  const [c] = await Promise.all([copying, sending]);
-  assert.deepEqual(ctl.events, ["fork-called", "send-started", "send-finished"]);
-  const file = readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).find((f) => f.endsWith(".jsonl"))!;
-  const lines = readFileSync(path.join(p.sessionDir("p1", c.id), "pi", file), "utf8").split("\n").filter(Boolean);
-  assert.equal(lines.length, 2);
-  for (const l of lines) JSON.parse(l);
 });
 
 test("프로세스가 내려가는 중인 세션에 보내도 가득 찬 서버에서 BusyError가 아님", async () => {
@@ -466,7 +354,7 @@ test("I1: stop() 뒤에는 모든 작업이 503 server is stopping", async () =>
   await m.stop();
   const ops: [string, () => Promise<unknown>][] = [
     ["send", () => m.send("p1", s.id, "x")], ["history", () => m.history("p1", s.id)], ["abort", () => m.abort("p1", s.id)],
-    ["copy", () => m.copy("p1", s.id, "u1")], ["remove", () => m.remove("p1", s.id)], ["create", () => m.create(plain())],
+    ["remove", () => m.remove("p1", s.id)], ["create", () => m.create(plain())],
     ["list", () => m.list("p1")], ["get", () => m.get("p1", s.id)],
   ];
   for (const [name, op] of ops) {
@@ -613,23 +501,19 @@ test("새 세션의 Pi 파일은 pi/ 아래에 생기고 meta에 filesDir가 적
   assert.equal(readdirSync(dir).some((f) => f.endsWith(".jsonl")), false);
 });
 
-test("filesDir 없는 기존 세션은 그대로 동작하고, 복사본은 새 구조", async () => {
+test("filesDir 없는 기존 세션(kind 필드가 남아 있어도)은 그대로 동작", async () => {
   const { mk, p } = setup();
   const m = mk("s1");
   await m.start();
   const id = "legacy1";
   const dir = p.sessionDir("p1", id);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id, profile: "p1", kind: "plain", owner: "u1", createdAt: "2026-01-01T00:00:00.000Z", lastUsedAt: "2026-01-01T00:00:00.000Z" }));
+  writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id, profile: "p1", kind: "base", owner: "u1", createdAt: "2026-01-01T00:00:00.000Z", lastUsedAt: "2026-01-01T00:00:00.000Z" }));
   writeFileSync(path.join(dir, `1_${id}.jsonl`), JSON.stringify({ role: "user", content: "old" }) + "\n");
   assert.ok(JSON.stringify(await m.history("p1", id)).includes("old"));
   await m.send("p1", id, "new");
   assert.equal(readdirSync(dir).filter((f) => f.endsWith(".jsonl")).length, 1);
   assert.equal(existsSync(path.join(dir, "pi")), false);
-  const c = await m.copy("p1", id, "u2");
-  assert.equal(c.filesDir, "pi");
-  assert.ok(JSON.stringify(await m.history("p1", c.id)).includes("old"));
-  assert.equal(readdirSync(path.join(p.sessionDir("p1", c.id), "pi")).filter((f) => f.endsWith(".jsonl")).length, 1);
 });
 
 test("느린 servers 파일 쓰기가 갱신 주기보다 길어도 동시에 하나만 진행됨, stop은 진행 중 쓰기를 기다림", async () => {
@@ -709,7 +593,7 @@ test("cleanName: 한 줄로 접고 제어문자를 지우고 글자 수(코드 �
   assert.equal(cleanName(" \n ", 40), "");
 });
 
-test("세션 이름: 첫 메시지로 자동 지정되고 다음 메시지·기준 세션은 바꾸지 않음, rename은 덮어씀", async () => {
+test("세션 이름: 첫 메시지로 자동 지정되고 다음 메시지는 바꾸지 않음, rename은 덮어씀", async () => {
   const { mk } = setup();
   const m = mk("s1");
   await m.start();
@@ -721,9 +605,9 @@ test("세션 이름: 첫 메시지로 자동 지정되고 다음 메시지·기�
   const named = await m.create({ ...plain(), name: "정한 이름" });
   await m.send("p1", named.id, "hello");
   assert.equal((await m.get("p1", named.id)).name, "정한 이름");
-  const b = await m.create({ profile: "p1", kind: "base", owner: "u1", lot: "L7" });
+  const b = await m.create({ profile: "p1", owner: "u1", lot: "L7" });
   await m.send("p1", b.id, "hello");
-  assert.equal((await m.get("p1", b.id)).name, undefined);
+  assert.equal((await m.get("p1", b.id)).name, "hello");
 
   const r = await m.rename("p1", s.id, "  새\n이름 ");
   assert.equal(r.name, "새 이름");
@@ -744,19 +628,6 @@ test("프로파일 models.json에서 빠진 모델은 기본 모델로 시작", 
   twoModels(prof, ["fake"]);
   assert.equal((await m.send("p1", s.id, "__model__")).text, "model: internal/fake");
   assert.equal((await m.get("p1", s.id)).model, "internal/m2"); // meta is left alone
-});
-
-test("복사본은 원본의 model을 물려받음", async () => {
-  const { mk, prof } = setup();
-  twoModels(prof);
-  const m = mk("s1");
-  await m.start();
-  const s = await m.create(plain());
-  await m.send("p1", s.id, "hi");
-  await m.setModel("p1", s.id, "internal/m2");
-  const c = await m.copy("p1", s.id, "u2");
-  assert.equal(c.model, "internal/m2");
-  assert.equal((await m.send("p1", c.id, "__model__")).text, "model: internal/m2");
 });
 
 test("set_model 실패 시 meta 불변 (프로파일에도 없는 모델)", async () => {

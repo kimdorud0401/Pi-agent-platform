@@ -9,7 +9,7 @@ async function setup() {
   const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users } as any, e.p);
   const ctx = (subject: string, extra: Partial<Caller> = {}) => {
     const audits: { profile: string; id?: string; lot?: string }[] = [];
-    const caller: Caller = { subject, profiles: ["p1"], admin: false, canWriteBaseSession: false, ...extra };
+    const caller: Caller = { subject, profiles: ["p1"], admin: false, ...extra };
     return { c: { caller, audit: (a: { profile: string; id?: string; lot?: string }) => { audits.push(a); } }, audits };
   };
   return { e, ops, ctx };

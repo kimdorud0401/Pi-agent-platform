@@ -188,11 +188,10 @@ test("start는 get_state 실패 시 거부", async () => {
   await assert.rejects(piAdapter.start(fakeSpec({ sessionId: "failstate" })), (e: any) => e instanceof AgentStartError && e.statusCode === 502 && e.message === "agent failed to start" && /bad model/.test(e.internalDetail));
 });
 
-test("start·fork는 cliPath가 없으면 502 AgentStartError, 경로는 메시지에 없음", async () => {
+test("start는 cliPath가 없으면 502 AgentStartError, 경로는 메시지에 없음", async () => {
   const missing = path.join(tmp(), "no", "cli.js");
   const ok = (e: any) => e instanceof AgentStartError && e.statusCode === 502 && e.message === "agent failed to start" && e.internalDetail.length > 0;
   await assert.rejects(piAdapter.start(mkSpec(missing)), ok);
-  await assert.rejects(piAdapter.fork({ ...mkSpec(missing), sourceFile: "x" }), ok);
 });
 
 test("프로세스가 요청 중 죽으면 send 거부, onExit 호출", async () => {
@@ -223,25 +222,6 @@ test("abort 후 settled가 안 오면 프로세스를 종료", { timeout: 20000 
   await exited;
   assert.ok(Date.now() - t0 < 15000);
   assert.ok((await p) instanceof Error);
-});
-
-test("fork는 복사본 폴더에 새 파일을 만들고 원본을 바꾸지 않음", async () => {
-  const base = fakeSpec();
-  const h = await piAdapter.start(base);
-  await h.send("one", () => {});
-  await h.stop();
-  const baseFile = path.join(base.sessionDir, jsonl(base.sessionDir)[0]);
-  const before = sha(baseFile);
-  const copyDir = path.join(base.cwd, "copy");
-  await piAdapter.fork({ ...base, sessionDir: copyDir, sessionId: "c1", sourceFile: baseFile });
-  assert.equal(sha(baseFile), before);
-  assert.equal(jsonl(base.sessionDir).length, 1);
-  assert.equal(jsonl(copyDir).length, 1);
-  assert.ok(jsonl(copyDir)[0].endsWith("_c1.jsonl"));
-});
-
-test("fork는 get_state 실패 시 거부", async () => {
-  await assert.rejects(piAdapter.fork({ ...fakeSpec({ sessionId: "failstate" }), sourceFile: "nope" }), (e: any) => e instanceof AgentStartError && /bad model/.test(e.internalDetail));
 });
 
 // ---- real Pi (needs PI_CLI) ----
@@ -301,23 +281,7 @@ test("실제 Pi: 실행 중 강제 종료 후 다시 띄워 대화 가능", { sk
   } finally { await m.close(); }
 });
 
-test("실제 Pi: fork한 복사본을 같은 ID로 다시 열면 원본 이력이 들어 있음", { skip, timeout: 30000 }, async () => {
-  const m = await startFakeModel();
-  const spec = await realSpec(m);
-  try {
-    const a = await piAdapter.start(spec);
-    await a.send("hello", () => {});
-    await a.stop();
-    const baseFile = path.join(spec.sessionDir, jsonl(spec.sessionDir)[0]);
-    const copy = { ...spec, sessionDir: path.join(spec.cwd, "copy"), sessionId: "copy-1" };
-    await piAdapter.fork({ ...copy, sourceFile: baseFile });
-    assert.equal(jsonl(copy.sessionDir).length, 1);
-    const c = await piAdapter.start(copy);
-    try { assert.equal((await c.history()).length, 2); } finally { await c.stop(); }
-  } finally { await m.close(); }
-});
-
-test("실제 Pi: 세 플래그를 끈 프로파일로 대화하고 fork한 복사본에 이력이 있음", { skip, timeout: 30000 }, async () => {
+test("실제 Pi: 세 플래그를 끈 프로파일로 대화함", { skip, timeout: 30000 }, async () => {
   const m = await startFakeModel();
   const base = await realSpec(m);
   const spec = { ...base, profile: { ...base.profile, piContextFiles: false, piMcp: false, piExtensions: false } };
@@ -325,12 +289,6 @@ test("실제 Pi: 세 플래그를 끈 프로파일로 대화하고 fork한 복�
     const a = await piAdapter.start(spec);
     assert.ok((await a.send("hello", () => {})).length > 0);
     await a.stop();
-    const baseFile = path.join(spec.sessionDir, jsonl(spec.sessionDir)[0]);
-    const copy = { ...spec, sessionDir: path.join(spec.cwd, "copy"), sessionId: "copy-2" };
-    await piAdapter.fork({ ...copy, sourceFile: baseFile });
-    assert.equal(jsonl(copy.sessionDir).length, 1);
-    const c = await piAdapter.start(copy);
-    try { assert.equal((await c.history()).length, 2); } finally { await c.stop(); }
   } finally { await m.close(); }
 });
 

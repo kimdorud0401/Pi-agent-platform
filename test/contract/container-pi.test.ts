@@ -54,7 +54,7 @@ async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host") {
   await m.start();
   const rt = (...args: string[]) => spawnSync(cfg.runtime[0], [...cfg.runtime.slice(1), ...args], { encoding: "utf8" }).stdout.trim();
   const sessionDir = async (lot?: string) => {
-    const s = await m.create({ profile: "p", kind: "plain", owner: "u1", ...(lot ? { lot } : {}) });
+    const s = await m.create({ profile: "p", owner: "u1", ...(lot ? { lot } : {}) });
     return { id: s.id, dir: p.sessionDir("p", s.id) };
   };
   // Queues one bash call and returns what the model got back as the tool result.

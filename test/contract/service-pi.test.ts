@@ -34,8 +34,7 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
   writeFileSync(path.join(p.profileDir("p"), "agent", "models.json"),
     JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   const keys = new KeyStore(path.join(p.authDir, "keys.json"));
-  const issue = async (subject: string, extra: object = {}) => (await keys.issue({ subject, profiles: ["p"], ...extra })).key;
-  const writer = await issue("wendy", { canWriteBaseSession: true });
+  const issue = async (subject: string) => (await keys.issue({ subject, profiles: ["p"] })).key;
   const alice = await issue("alice");
   const bob = await issue("bob");
 
@@ -71,36 +70,30 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
       r.end(data);
     });
 
-    // 1. base session: two non-stream messages, both answers in history
-    const base = await call("POST", "/v1/sessions", writer, { profile: "p", base: true, lot: "L1" });
-    assert.equal(base.status, 200, base.text);
-    const bid = base.json.id as string;
-    for (const msg of ["base one", "base two"]) {
-      const r = await call("POST", `/v1/sessions/p/${bid}/messages`, writer, { message: msg, stream: false });
+    // 1. lot session: two non-stream messages, both answers in history
+    const made = await call("POST", "/v1/sessions", alice, { profile: "p", lot: "L1" });
+    assert.equal(made.status, 200, made.text);
+    const cid = made.json.id as string;
+    for (const msg of ["msg one", "msg two"]) {
+      const r = await call("POST", `/v1/sessions/p/${cid}/messages`, alice, { message: msg, stream: false });
       assert.equal(r.status, 200, r.text);
       assert.match(r.json.text, /from the fake model/);
     }
-    const h1 = await call("GET", `/v1/sessions/p/${bid}/messages`, writer);
+    const h1 = await call("GET", `/v1/sessions/p/${cid}/messages`, alice);
     assert.equal(h1.status, 200, h1.text);
-    assert.ok(h1.text.includes("base one") && h1.text.includes("base two"));
+    assert.ok(h1.text.includes("msg one") && h1.text.includes("msg two"));
     assert.equal((h1.text.match(/from the fake model/g) ?? []).length, 2, "two assistant answers");
 
-    // 2. copy with a user key, stream to the copy; base history unchanged
-    const cp = await call("POST", `/v1/sessions/p/${bid}/copy`, alice, { name: "mine" });
-    assert.equal(cp.status, 200, cp.text);
-    const cid = cp.json.id as string;
-    const s = await call("POST", `/v1/sessions/p/${cid}/messages`, alice, { message: "copy only", stream: true });
+    // 2. stream a message to the same session
+    const s = await call("POST", `/v1/sessions/p/${cid}/messages`, alice, { message: "streamed", stream: true });
     assert.equal(s.status, 200, s.text);
     const ev = s.text.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
     assert.ok(ev.some((e) => e.type === "text"), "streamed text events");
     assert.equal(ev.at(-1).type, "done", s.text);
     assert.match(ev.at(-1).text, /from the fake model/);
-    const h2 = await call("GET", `/v1/sessions/p/${bid}/messages`, writer);
-    assert.equal(h2.text, h1.text, "base history unchanged");
-    assert.ok((await call("GET", `/v1/sessions/p/${cid}/messages`, alice)).text.includes("base one"), "copy carries base history");
+    assert.ok((await call("GET", `/v1/sessions/p/${cid}/messages`, alice)).text.includes("msg one"), "history kept across turns");
 
-    // 3. permissions
-    assert.equal((await call("POST", `/v1/sessions/p/${bid}/messages`, alice, { message: "no" })).status, 403);
+    // 3. permissions: another user cannot read it
     const other = await call("GET", `/v1/sessions/p/${cid}/messages`, bob);
     assert.equal(other.status, 403, other.text);
 
@@ -114,7 +107,7 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
     assert.ok(content.startsWith("[lot 현황 요약]"), content);
     assert.ok(content.includes("SUMMARY-BODY") && content.includes("after summary"));
 
-    // 5. owner deletes the copy; it leaves the list
+    // 5. owner deletes the session; it leaves the list
     assert.equal((await call("DELETE", `/v1/sessions/p/${cid}`, alice)).status, 204);
     const list = await call("GET", "/v1/sessions?profile=p", alice);
     assert.ok(!list.json.some((x: any) => x.id === cid), list.text);
@@ -122,7 +115,7 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
     // 5b. MCP: create -> message -> history, same stack and same real Pi
     const client = new Client({ name: "contract", version: "0.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${gwPort}/mcp`), { requestInit: { headers: { authorization: `Bearer ${alice}` } } }));
-    assert.equal((await client.listTools()).tools.length, 7); // the SDK client checks structuredContent against outputSchema only after listTools
+    assert.equal((await client.listTools()).tools.length, 6); // the SDK client checks structuredContent against outputSchema only after listTools
     const created: any = await client.callTool({ name: "create_session", arguments: { profile: "p" } });
     assert.notEqual(created.isError, true, JSON.stringify(created));
     assert.equal(created.structuredContent.owner, "alice");

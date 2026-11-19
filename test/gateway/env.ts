@@ -42,8 +42,7 @@ export async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?
   const keys = new KeyStore(path.join(p.authDir, "keys.json"));
   const issue = async (subject: string, extra: object = {}) => (await keys.issue({ subject, profiles: ["p1"], ...extra })).key;
   const k = {
-    admin: await issue("root", { profiles: ["p1", "p2"], admin: true, canWriteBaseSession: true }),
-    writer: await issue("wendy", { canWriteBaseSession: true }),
+    admin: await issue("root", { profiles: ["p1", "p2"], admin: true }),
     alice: await issue("alice"),
     bob: await issue("bob"),
   };

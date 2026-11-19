@@ -49,7 +49,7 @@ test("세션 생성 → 메시지 → 이력", async () => {
   const e = await mkEnv({ maxActive: [5, 5] });
   const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", name: "mine" });
   assert.equal(c.status, 200);
-  assert.equal(c.json.owner, "alice"); assert.equal(c.json.kind, "plain");
+  assert.equal(c.json.owner, "alice"); assert.ok(!("kind" in c.json));
   const m = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "hello", stream: false });
   assert.equal(m.status, 200);
   assert.deepEqual(m.json, { text: "echo: hello" });
@@ -90,53 +90,33 @@ test("stream이 아니면 JSON으로 text를 받고, 에이전트 오류는 502�
   assert.equal((await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "again" })).status, 200);
 });
 
-test("base 생성은 canWriteBaseSession 없으면 403", async () => {
+test("lot 세션은 일반 세션이고 base 필드는 400, 예전 base 세션은 소유자의 일반 세션으로 동작", async () => {
   const e = await mkEnv({ maxActive: [5] });
-  assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", base: true, lot: "L1" })).status, 403);
-  assert.equal((await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true })).status, 400);
-  const r = await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true, lot: "L1" });
+  const r = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", lot: "L1" });
   assert.equal(r.status, 200);
-  assert.equal(r.json.kind, "base");
+  assert.equal(r.json.lot, "L1");
+  assert.equal(r.json.owner, "alice");
+  assert.ok(!("kind" in r.json) && r.json.id !== "lot-L1");
+  assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", lot: "L1", base: true })).status, 400);
+  const dir = e.p.sessionDir("p1", "lot-L9");
+  mkdirSync(path.join(dir, "pi"), { recursive: true });
+  writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id: "lot-L9", profile: "p1", kind: "base", owner: "alice", lot: "L9", filesDir: "pi", createdAt: "2026-01-01T00:00:00.000Z", lastUsedAt: "2026-01-01T00:00:00.000Z" }));
+  assert.ok((await e.call("GET", "/v1/sessions?profile=p1", e.k.alice)).json.some((s: any) => s.id === "lot-L9"));
+  assert.deepEqual((await e.call("GET", "/v1/sessions?profile=p1", e.k.bob)).json, []);
+  assert.equal((await e.call("DELETE", "/v1/sessions/p1/lot-L9", e.k.bob)).status, 403);
+  assert.equal((await e.call("POST", "/v1/sessions/p1/lot-L9/copy", e.k.alice, {})).status, 404);
+  assert.equal((await e.call("DELETE", "/v1/sessions/p1/lot-L9", e.k.alice)).status, 204);
 });
 
-async function baseWithHistory(e: Awaited<ReturnType<typeof mkEnv>>) {
-  const b = await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true, lot: "L1" });
-  const m = await e.call("POST", `/v1/sessions/p1/${b.json.id}/messages`, e.k.writer, { message: "base-q" });
-  assert.equal(m.status, 200);
-  return b.json.id as string;
-}
-
-test("base에 메시지 전송은 canWriteBaseSession 없으면 403, 복사와 이력 조회는 됨", async () => {
-  const e = await mkEnv({ maxActive: [5] });
-  const id = await baseWithHistory(e);
-  assert.equal((await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.alice, { message: "no" })).status, 403);
-  assert.equal((await e.call("POST", `/v1/sessions/p1/${id}/abort`, e.k.alice)).status, 403);
-  assert.equal((await e.call("DELETE", `/v1/sessions/p1/${id}`, e.k.writer)).status, 403);
-  assert.equal((await e.call("GET", `/v1/sessions/p1/${id}/messages`, e.k.alice)).status, 200);
-  assert.equal((await e.call("POST", `/v1/sessions/p1/${id}/copy`, e.k.alice, {})).status, 200);
-  assert.ok((await e.call("GET", "/v1/sessions?profile=p1", e.k.alice)).json.some((s: any) => s.id === id));
-});
-
-test("남의 복사본은 목록에 없고 조회는 403", async () => {
+test("남의 세션은 목록에 없고 조회는 403", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
   assert.deepEqual((await e.call("GET", "/v1/sessions?profile=p1", e.k.bob)).json, []);
   assert.equal((await e.call("GET", `/v1/sessions/p1/${c.json.id}/messages`, e.k.bob)).status, 403);
   assert.equal((await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.bob, { message: "x" })).status, 403);
   assert.equal((await e.call("DELETE", `/v1/sessions/p1/${c.json.id}`, e.k.bob)).status, 403);
-  assert.equal((await e.call("POST", `/v1/sessions/p1/${c.json.id}/copy`, e.k.bob, {})).status, 403);
   assert.equal((await e.call("GET", `/v1/sessions/p1/${c.json.id}/messages`, e.k.admin)).status, 200);
   assert.equal((await e.call("GET", "/v1/sessions/p1/nope/messages", e.k.alice)).status, 404);
-});
-
-test("복사본은 만든 사람 소유이고 원본 이력을 담고 있음", async () => {
-  const e = await mkEnv({ maxActive: [5] });
-  const id = await baseWithHistory(e);
-  const cp = await e.call("POST", `/v1/sessions/p1/${id}/copy`, e.k.alice, { name: "mine" });
-  assert.equal(cp.status, 200);
-  assert.equal(cp.json.owner, "alice"); assert.equal(cp.json.kind, "copy"); assert.equal(cp.json.source, id);
-  const h = await e.call("GET", `/v1/sessions/p1/${cp.json.id}/messages`, e.k.alice);
-  assert.ok(JSON.stringify(h.json).includes("base-q"));
 });
 
 test("세션을 잡은 서버가 아닌 쪽으로 가도 409를 따라가 성공", async () => {
@@ -201,7 +181,7 @@ test("경로에 ..이 있으면 400", async () => {
   const urls: [string, string, unknown?][] = [
     ["GET", "/v1/sessions/p1/../messages"], ["GET", "/v1/sessions/p1/%2e%2e/messages"], ["GET", "/v1/sessions/%2e%2e/x/messages"],
     ["DELETE", "/v1/sessions/p1/..%2f..%2fp2"], ["GET", "/v1/sessions/..%2fp2/x/messages"], ["POST", "/v1/sessions/p1/%2e%2e/abort"],
-    ["POST", "/v1/sessions/p1/a..b/copy", {}], ["POST", "/v1/sessions/p1/%2e%2e/messages", { message: "x" }],
+    ["POST", "/v1/sessions/p1/%2e%2e/messages", { message: "x" }],
     ["GET", "/v1/sessions?profile=.."], ["GET", "/v1/sessions?profile=p1&lot=.."],
   ];
   for (const [m, u, b] of urls) {
@@ -211,7 +191,7 @@ test("경로에 ..이 있으면 400", async () => {
   for (const u of ["/v1/sessions/p1/%2e%2e/messages", `/v1/sessions/%2e%2e/${c.json.id}/messages`, "/v1/sessions?profile=.."]) {
     assert.equal((await e.call("GET", u, e.k.admin)).status, 400, u);
   }
-  for (const body of [{ profile: ".." }, { profile: "p1", lot: "..", base: true }, { profile: "p1", lot: "a..b" }]) {
+  for (const body of [{ profile: ".." }, { profile: "p1", lot: ".." }, { profile: "p1", lot: "a..b" }]) {
     assert.equal((await e.call("POST", "/v1/sessions", e.k.admin, body)).status, 400, JSON.stringify(body));
   }
   assert.equal(e.hitCount(), base, "no request reached an agent server");
@@ -268,11 +248,11 @@ test("issue-key 명령은 키를 한 번 출력하고 0으로 끝남", async () 
   const root = mkdtempSync(path.join(tmpdir(), "gw-cli-"));
   dirs.push(root);
   const main = path.resolve(import.meta.dirname, "../../src/gateway/main.ts");
-  const r = spawnSync(process.execPath, [main, "issue-key", "--subject", "boot", "--profiles", "a,b", "--admin", "--base"], { env: { ...process.env, NFS_ROOT: root, LOG_ROOT: root }, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [main, "issue-key", "--subject", "boot", "--profiles", "a,b", "--admin"], { env: { ...process.env, NFS_ROOT: root, LOG_ROOT: root }, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   const key = /ak_[0-9a-f]{8}_[A-Za-z0-9_-]{43}/.exec(r.stdout)![0];
   const caller = await new KeyStore(path.join(paths(root, root).authDir, "keys.json")).verify(key);
-  assert.deepEqual(caller, { subject: "boot", profiles: ["a", "b"], admin: true, canWriteBaseSession: true });
+  assert.deepEqual(caller, { subject: "boot", profiles: ["a", "b"], admin: true });
   const bad = spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH }, encoding: "utf8" });
   assert.notEqual(bad.status, 0);
 });
@@ -468,7 +448,7 @@ function twoModelP1(e: Awaited<ReturnType<typeof mkEnv>>) {
   writeFileSync(path.join(e.p.profileDir("p1"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: "x", apiKey: "SECRET-KEY-1", headers: { "X-Org": "SECRET-HDR" }, models: [{ id: "m2" }, { id: "fake" }] } } }));
 }
 
-test("모델 바꾸기: 허용 목록의 모델은 200이고 세션 meta에 남음, 목록 밖(내장 제공자 이름 포함)은 400, 남의 세션 403, 기준 세션은 canWriteBaseSession 필요", async () => {
+test("모델 바꾸기: 허용 목록의 모델은 200이고 세션 meta에 남음, 목록 밖(내장 제공자 이름 포함)은 400, 남의 세션 403", async () => {
   const e = await mkEnv({ maxActive: [5] });
   twoModelP1(e);
   const s = (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id;
@@ -481,13 +461,10 @@ test("모델 바꾸기: 허용 목록의 모델은 200이고 세션 meta에 남�
   assert.equal((await e.call("PUT", `/v1/sessions/p1/${s}/model`, e.k.alice, {})).status, 400);
   assert.equal((await put(e.k.bob, s, "internal/fake")).status, 403);
   assert.equal((await put(e.k.alice, "nope", "internal/fake")).status, 404);
-  const b = (await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true, lot: "L1" })).json.id;
-  assert.equal((await put(e.k.alice, b, "internal/m2")).status, 403);
-  assert.equal((await put(e.k.writer, b, "internal/m2")).status, 200);
   assert.equal((await e.call("GET", `/v1/sessions?profile=p1`, e.k.alice)).json.find((x: any) => x.id === s).model, "internal/m2"); // the refused calls changed nothing
 });
 
-test("세션 이름: 첫 메시지로 자동 지정, PUT …/name은 쓰기 권한(남의 세션 403, 기준 세션은 canWriteBaseSession), 빈 이름 400", async () => {
+test("세션 이름: 첫 메시지로 자동 지정, PUT …/name은 쓰기 권한(남의 세션 403), 빈 이름 400", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const s = (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id;
   const name = async () => (await e.call("GET", "/v1/sessions?profile=p1", e.k.alice)).json.find((x: any) => x.id === s).name;
@@ -502,9 +479,6 @@ test("세션 이름: 첫 메시지로 자동 지정, PUT …/name은 쓰기 권�
   assert.equal((await put(e.k.alice, s, { name: "  " })).status, 400);
   assert.equal((await put(e.k.bob, s, { name: "남의 것" })).status, 403);
   assert.equal((await put(e.k.alice, "nope", { name: "x" })).status, 404);
-  const b = (await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true, lot: "L1" })).json.id;
-  assert.equal((await put(e.k.alice, b, { name: "기준" })).status, 403);
-  assert.equal((await put(e.k.writer, b, { name: "기준" })).status, 200);
   assert.equal(await name(), "내 세션"); // the refused calls changed nothing
 });
 

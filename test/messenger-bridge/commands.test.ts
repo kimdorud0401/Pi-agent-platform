@@ -26,20 +26,15 @@ function mk(key = e.k.alice, over: Record<string, unknown> = {}, dir?: string, u
   return { h, state, calls, root };
 }
 const say = (h: ReturnType<typeof mk>["h"], text: string, conversation = "c1") => h({ id: randomUUID(), conversation, user: "u1", text });
-const base = (lot: string) => e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", lot, base: true });
-
-test("/lot은 복사본을 만들어 연결하고 글을 보내면 답이 옴", async () => {
-  await base("L1");
+test("/lot은 그 lot의 새 세션을 만들어 연결하고 글을 보내면 답이 옴", async () => {
   const { h, state } = mk();
   await say(h, "/lot L1");
   const b = await state.getBinding("c1");
   assert.equal(b?.profile, "p1");
   assert.equal(b?.lot, "L1");
-  assert.notEqual(b?.session, "lot-L1");
   const list = await e.call("GET", "/v1/sessions?profile=p1&lot=L1", e.k.alice);
   const s = list.json.find((x: any) => x.id === b!.session);
-  assert.equal(s.kind, "copy");
-  assert.equal(s.source, "lot-L1");
+  assert.ok(s && !("kind" in s));
   assert.equal(s.owner, "alice");
   const r = await say(h, "hello");
   assert.equal(r.text, "echo: hello");
@@ -47,7 +42,6 @@ test("/lot은 복사본을 만들어 연결하고 글을 보내면 답이 옴", 
 });
 
 test("재시작 뒤에도 같은 세션", async () => {
-  await base("L1");
   const a = mk();
   await say(a.h, "/lot L1");
   const id = (await a.state.getBinding("c1"))!.session;
@@ -57,7 +51,6 @@ test("재시작 뒤에도 같은 세션", async () => {
 });
 
 test("대화방마다 연결이 다름", async () => {
-  await base("L1");
   const { h, calls } = mk();
   await say(h, "/lot L1");
   const n = calls.length;
@@ -73,13 +66,12 @@ test("/lot에 프로파일을 주면 그 프로파일", async () => {
   assert.equal(b?.lot, "L2");
 });
 
-test("기준 세션이 없고 권한도 없으면 이유를 알리고 연결은 그대로", async () => {
+test("/lot에 권한 없는 프로파일을 주면 이유를 알리고 연결은 그대로", async () => {
   const { h, state } = mk();
   await say(h, "/new");
   const before = await state.getBinding("c1");
-  const r = await say(h, "/lot NOPE");
-  assert.match(r.text, /기준 세션/);
-  assert.match(r.text, /관리자/);
+  const r = await say(h, "/lot L1 p2");
+  assert.match(r.text, /권한/);
   assert.deepEqual(await state.getBinding("c1"), before);
 });
 
@@ -95,7 +87,6 @@ test("/new", async () => {
 });
 
 test("/where", async () => {
-  await base("L1");
   const { h, state } = mk();
   assert.match((await say(h, "/where")).text, /연결된 세션이 없습니다/);
   await say(h, "/lot L1");

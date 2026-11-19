@@ -106,9 +106,9 @@ async function viaManager(lot: string | undefined, target: (d: { p: ReturnType<t
     adapters: { pi: piAdapter }, cliPathFor: () => process.env.PI_CLI ?? "", leaseTtlMs: 5000, renewMs: 500 });
   await m.start();
   try {
-    const other = await m.create({ profile: "p", kind: "plain", owner: "u0" });
+    const other = await m.create({ profile: "p", owner: "u0" });
     writeFileSync(path.join(p.sessionDir("p", other.id), "pi", "o.txt"), MARKER);
-    const s = await m.create({ profile: "p", kind: "plain", owner: "u1", ...(lot ? { lot } : {}) });
+    const s = await m.create({ profile: "p", owner: "u1", ...(lot ? { lot } : {}) });
     const otherDir = path.join(p.sessionDir("p", other.id), "pi");
     const t = target({ p, other: path.join(otherDir, "o.txt"), otherDir });
     if (typeof t === "string") model.queueToolCall("read", { path: t }); else model.queueToolCall(t.tool, t.args);
@@ -161,7 +161,7 @@ test("실제 Pi: MCP 도구의 path 인자는 통과하고 read의 허용 밖 �
   await m.start();
   const toolOut = () => JSON.stringify((model.lastBody().messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => x.content));
   try {
-    const s = await m.create({ profile: "p", kind: "plain", owner: "u1" });
+    const s = await m.create({ profile: "p", owner: "u1" });
     const keys = path.join(p.authDir, "keys.json");
     model.queueToolCall("mcp__my_srv__read_file", { path: keys });
     await m.send("p", s.id, "go");

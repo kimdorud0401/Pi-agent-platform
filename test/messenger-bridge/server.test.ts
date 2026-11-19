@@ -9,7 +9,6 @@ import { mkEnv } from "../gateway/env.ts";
 import { fakeMessenger, mkBridge, post, SECRET, waitFor } from "./env.ts";
 
 const e = await mkEnv({ maxActive: [5] });
-await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", lot: "L1", base: true });
 const m = await fakeMessenger();
 const gatewayUrl = "http://127.0.0.1:" + e.port;
 const seenFile = (id: string) => join(e.nfsRoot, "agent/bridge/seen", fileKey(id));
@@ -21,7 +20,7 @@ const b = await mk();
 const msg = (id: string, text: string, extra: object = {}) => ({ id, conversation: "c1", user: "u1", text, ...extra });
 let seq = 0;
 const connect = async (bridge = b, conversation = "c1") => {
-  if (await createState(e.nfsRoot).getBinding(conversation)) return; // each /lot makes a new copy session; keep the agent slots free
+  if (await createState(e.nfsRoot).getBinding(conversation)) return; // each /lot makes a new session; keep the agent slots free
   const n = m.got.length;
   assert.equal((await post(bridge.port, { id: "lot-" + seq++, conversation, user: "u1", text: "/lot L1" })).status, 200);
   await waitFor(() => m.got.length > n);

@@ -45,15 +45,15 @@ const INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVe
 const errStatus = (r: any) => (r.isError ? Number(/^error (\d+):/.exec(r.content[0].text)?.[1]) : 200);
 const text = (r: any) => r.content[0].text as string;
 
-test("도구는 7개뿐", async () => {
+test("도구는 6개뿐", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const c = await mcpClient(e.port, e.k.alice);
   const { tools } = await c.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["abort", "copy_session", "create_session", "get_history", "list_profiles", "list_sessions", "send_message"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["abort", "create_session", "get_history", "list_profiles", "list_sessions", "send_message"]);
   for (const t of tools) { assert.equal(t.inputSchema.type, "object"); assert.ok(t.outputSchema, t.name); }
 });
 
-test("7개 도구 실행", async () => {
+test("6개 도구 실행", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const c = await mcpClient(e.port, e.k.alice);
   const lp: any = await c.callTool({ name: "list_profiles", arguments: {} });
@@ -61,7 +61,6 @@ test("7개 도구 실행", async () => {
   assert.equal(text(lp), JSON.stringify(lp.structuredContent));
   const cs: any = await c.callTool({ name: "create_session", arguments: { profile: "p1", name: "mine" } });
   assert.equal(cs.structuredContent.owner, "alice");
-  assert.equal(cs.structuredContent.kind, "plain");
   const id = cs.structuredContent.id;
   const sm: any = await c.callTool({ name: "send_message", arguments: { profile: "p1", id, message: "hello" } });
   assert.deepEqual(sm.structuredContent, { text: "echo: hello" });
@@ -72,13 +71,8 @@ test("7개 도구 실행", async () => {
   assert.deepEqual(ls.structuredContent.sessions.map((s: any) => s.id), [id]);
   const ab: any = await c.callTool({ name: "abort", arguments: { profile: "p1", id } });
   assert.deepEqual(ab.structuredContent, { ok: true });
-  const w = await mcpClient(e.port, e.k.writer);
-  const base: any = await w.callTool({ name: "create_session", arguments: { profile: "p1", base: true, lot: "L1" } });
-  assert.equal(base.structuredContent.kind, "base");
-  const cp: any = await c.callTool({ name: "copy_session", arguments: { profile: "p1", id: base.structuredContent.id } });
-  assert.equal(cp.structuredContent.kind, "copy");
-  assert.equal(cp.structuredContent.source, base.structuredContent.id);
-  assert.equal(cp.structuredContent.owner, "alice");
+  const lotS: any = await c.callTool({ name: "create_session", arguments: { profile: "p1", lot: "L1" } });
+  assert.equal(lotS.structuredContent.lot, "L1");
 });
 
 test("인증: 키 없음·틀린 키·정지된 subject는 401, keys.json 손상은 503", async () => {
@@ -116,7 +110,7 @@ test("권한 오류는 도구 오류", async () => {
   assert.equal(r.isError, true);
   assert.equal(text(r), "error 403: profile not allowed");
   assert.equal(r.structuredContent, undefined);
-  assert.equal(errStatus(await a.callTool({ name: "create_session", arguments: { profile: "p1", base: true, lot: "L1" } })), 403);
+  assert.equal(errStatus(await a.callTool({ name: "create_session", arguments: { profile: "p1", base: true } })), 400);
   const id = ((await a.callTool({ name: "create_session", arguments: { profile: "p1" } })) as any).structuredContent.id;
   const b = await mcpClient(e.port, e.k.bob);
   assert.equal(text(await b.callTool({ name: "get_history", arguments: { profile: "p1", id } })), "error 403: forbidden");
@@ -330,7 +324,7 @@ test("관문 두 대를 번갈아 써도 동작", async () => {
   const c = new Client({ name: "test", version: "0.0.0" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${e.port}/mcp`), { fetch: fetchAlt, requestInit: { headers: { authorization: "Bearer " + e.k.alice } } }));
   clients.push(c);
-  assert.equal((await c.listTools()).tools.length, 7);
+  assert.equal((await c.listTools()).tools.length, 6);
   const id = await mkSess(c);
   await c.callTool({ name: "send_message", arguments: { profile: "p1", id, message: "hi" } });
   assert.ok(JSON.stringify(((await c.callTool({ name: "get_history", arguments: { profile: "p1", id } })) as any).structuredContent).includes("echo: hi"));
@@ -340,23 +334,20 @@ test("관문 두 대를 번갈아 써도 동작", async () => {
 test("REST와 MCP의 권한 결과가 같음", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const A = (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id;
-  const B = (await e.call("POST", "/v1/sessions", e.k.writer, { profile: "p1", base: true, lot: "L1" })).json.id;
+  const B = (await e.call("POST", "/v1/sessions", e.k.bob, { profile: "p1" })).json.id;
   const mc: Record<string, Client> = {};
-  for (const w of ["admin", "writer", "alice", "bob"] as const) mc[w] = await mcpClient(e.port, e.k[w]);
+  for (const w of ["admin", "alice", "bob"] as const) mc[w] = await mcpClient(e.port, e.k[w]);
   const S = (id: string) => `/v1/sessions/p1/${id}`;
   const msg = { message: "x", stream: false };
   const rows: [string, string, object, string, string, unknown, number][] = [
     ["bob", "get_history", { profile: "p1", id: A }, "GET", S(A) + "/messages", undefined, 403],
     ["bob", "send_message", { profile: "p1", id: A, message: "x" }, "POST", S(A) + "/messages", msg, 403],
-    ["bob", "copy_session", { profile: "p1", id: A }, "POST", S(A) + "/copy", {}, 403],
     ["admin", "get_history", { profile: "p1", id: A }, "GET", S(A) + "/messages", undefined, 200],
     ["alice", "send_message", { profile: "p1", id: B, message: "x" }, "POST", S(B) + "/messages", msg, 403],
     ["alice", "abort", { profile: "p1", id: B }, "POST", S(B) + "/abort", undefined, 403],
-    ["alice", "get_history", { profile: "p1", id: B }, "GET", S(B) + "/messages", undefined, 200],
-    ["alice", "copy_session", { profile: "p1", id: B }, "POST", S(B) + "/copy", {}, 200],
+    ["alice", "get_history", { profile: "p1", id: B }, "GET", S(B) + "/messages", undefined, 403],
     ["alice", "create_session", { profile: "p2" }, "POST", "/v1/sessions", { profile: "p2" }, 403],
-    ["alice", "create_session", { profile: "p1", base: true, lot: "L1" }, "POST", "/v1/sessions", { profile: "p1", base: true, lot: "L1" }, 403],
-    ["writer", "create_session", { profile: "p1", base: true }, "POST", "/v1/sessions", { profile: "p1", base: true }, 400],
+    ["alice", "create_session", { profile: "p1", base: true }, "POST", "/v1/sessions", { profile: "p1", base: true }, 400],
     ["alice", "get_history", { profile: "p1", id: "nope" }, "GET", S("nope") + "/messages", undefined, 404],
     ["alice", "list_sessions", { profile: "p2" }, "GET", "/v1/sessions?profile=p2", undefined, 403],
   ];

@@ -74,11 +74,11 @@ test("secure=false면 Secure 없음", async () => {
 
 test("키 로그인은 키 권한을 쓰지 않음: 처음 로그인하면 권한 없이 등록, 이후 권한은 users.json이 정함", async () => {
   const e = await mk();
-  const key = (await e.keys.issue({ subject: "dave", profiles: ["p1"], admin: true, canWriteBaseSession: true })).key;
+  const key = (await e.keys.issue({ subject: "dave", profiles: ["p1"], admin: true })).key;
   const r = await e.call("POST", "/auth/key-login", O, { key });
   assert.equal(r.status, 204);
   const cookie = cookieOf(r);
-  assert.deepEqual((await e.call("GET", "/auth/me", { cookie })).json, { subject: "dave", admin: false, profiles: [], canWriteBaseSession: false, chat: false, hasPassword: false });
+  assert.deepEqual((await e.call("GET", "/auth/me", { cookie })).json, { subject: "dave", admin: false, profiles: [], chat: false, hasPassword: false });
   assert.equal((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
   await e.users.put("dave", { profiles: ["p1"], chat: true });
   assert.notEqual((await e.call("GET", "/v1/sessions?profile=p1", { cookie })).status, 403);
@@ -192,7 +192,7 @@ test("/auth/me, logout", async () => {
   const { cookie, key } = await login(e);
   const me = await e.call("GET", "/auth/me", { cookie });
   assert.equal(me.status, 200);
-  assert.deepEqual(me.json, { subject: "alice", admin: false, profiles: ["p1"], canWriteBaseSession: false, chat: true, hasPassword: false });
+  assert.deepEqual(me.json, { subject: "alice", admin: false, profiles: ["p1"], chat: true, hasPassword: false });
   assert.equal((await e.call("GET", "/auth/me", { authorization: `Bearer ${key}` })).status, 200);
   assert.equal((await e.call("GET", "/auth/me")).status, 401);
   assert.equal((await e.call("POST", "/auth/logout", {})).status, 403);

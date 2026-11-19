@@ -17,7 +17,7 @@ test("처음 로그인한 사용자는 권한 없이 등록", async (t) => {
   const f = await fresh(t);
   const s = new UserStore(f, []);
   await s.recordLogin("u1");
-  assert.deepEqual(await s.resolve("u1"), { subject: "u1", profiles: [], admin: false, canWriteBaseSession: false, chat: false });
+  assert.deepEqual(await s.resolve("u1"), { subject: "u1", profiles: [], admin: false, chat: false });
   const data = JSON.parse(await readFile(f, "utf8"));
   assert.equal(typeof data.users.u1.createdAt, "string");
   assert.equal(typeof data.users.u1.lastLoginAt, "string");
@@ -33,7 +33,7 @@ test("seed가 있으면 seed 권한으로 등록, 이미 있으면 seed 무시",
 
 test("disabled 사용자는 null", async (t) => {
   const s = new UserStore(await fresh(t), []);
-  await s.recordLogin("u4", { profiles: ["p1"], canWriteBaseSession: true });
+  await s.recordLogin("u4", { profiles: ["p1"] });
   assert.ok(await s.resolve("u4"));
   await s.put("u4", { disabled: true });
   assert.equal(await s.resolve("u4"), null);
@@ -47,19 +47,19 @@ test("없는 사용자는 null (파일이 없어도)", async (t) => {
 test("ADMIN_SUBJECTS는 기록 없이도, disabled여도 관리자", async (t) => {
   const f = await fresh(t);
   const s = new UserStore(f, ["boss"]);
-  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true, chat: true });
+  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, chat: true });
   await s.recordLogin("boss", { profiles: ["p1"] });
   await s.put("boss", { disabled: true });
-  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: ["p1"], admin: true, canWriteBaseSession: true, chat: true });
+  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: ["p1"], admin: true, chat: true });
 });
 
 test("ADMIN_SUBJECTS는 기록의 profiles가 잘못돼도, 기록이 null이어도 관리자", async (t) => {
   const f = await fresh(t);
   const s = new UserStore(f, ["boss"]);
   await writeFile(f, JSON.stringify({ users: { boss: { profiles: "p1", admin: false, canWriteBaseSession: false, disabled: true, createdAt: "x" } } }));
-  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true, chat: true });
+  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, chat: true });
   await writeFile(f, JSON.stringify({ users: { boss: null } }));
-  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, canWriteBaseSession: true, chat: true });
+  assert.deepEqual(await s.resolve("boss"), { subject: "boss", profiles: [], admin: true, chat: true });
 });
 
 test("기록이 null인 일반 사용자는 던지지 않고 null", async (t) => {
@@ -73,7 +73,7 @@ test("seed와 patch에 권한 네 필드 외 키(subject 등)는 저장되지 �
   const f = await fresh(t);
   const s = new UserStore(f, []);
   // A whole Caller-shaped object passed where a UserPatch is expected (not a literal, so no excess-property check).
-  const callerLike = { subject: "evil", profiles: ["p1"], admin: false, canWriteBaseSession: false, extra: 1 };
+  const callerLike = { subject: "evil", profiles: ["p1"], admin: false, extra: 1 };
   await s.recordLogin("u6", callerLike);
   await s.put("u6", { subject: "evil2", extra: 2 } as unknown as Parameters<UserStore["put"]>[1]);
   const data = JSON.parse(await readFile(f, "utf8"));
@@ -87,7 +87,7 @@ test("put의 undefined 값은 기존 권한을 지우지 않음", async (t) => {
   const s = new UserStore(await fresh(t), []);
   await s.put("u3", { profiles: ["p1"] });
   await s.put("u3", { profiles: undefined, admin: true });
-  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: true, canWriteBaseSession: false, chat: true });
+  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: true, chat: true });
 });
 
 test("기존 사용자를 다시 로그인시키면 lastLoginAt만 바뀌고 권한과 createdAt은 그대로", async (t) => {
@@ -114,10 +114,10 @@ test("put은 없는 사용자를 미리 등록하고 patch만 바꿈", async (t)
   assert.deepEqual(created.profiles, ["p1"]);
   assert.equal(created.admin, false);
   assert.equal(created.disabled, false);
-  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: false, canWriteBaseSession: false, chat: false });
+  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: false, chat: false });
   const updated = await s.put("u3", { admin: true });
   assert.equal(updated.createdAt, created.createdAt);
-  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: true, canWriteBaseSession: false, chat: true });
+  assert.deepEqual(await s.resolve("u3"), { subject: "u3", profiles: ["p1"], admin: true, chat: true });
 });
 
 test("put은 profiles가 문자열 배열이 아니면 400으로 거부하고 파일을 쓰지 않음", async (t) => {
@@ -215,10 +215,20 @@ test("ensureDefaultAdmin: 비밀번호 가진 계정이 없을 때만 admin/pass
   const s = new UserStore(await fresh(t), []);
   assert.equal(await s.ensureDefaultAdmin(), true);
   assert.equal(await s.checkPassword("admin", "pass00"), true);
-  assert.deepEqual(await s.resolve("admin"), { subject: "admin", profiles: [], admin: true, canWriteBaseSession: false, chat: true });
+  assert.deepEqual(await s.resolve("admin"), { subject: "admin", profiles: [], admin: true, chat: true });
   await s.setPassword("admin", "changed1");
   assert.equal(await s.ensureDefaultAdmin(), false);
   assert.equal(await s.checkPassword("admin", "changed1"), true);
+});
+
+test("옛 canWriteBaseSession이 남은 기록도 읽히고, 목록·put에 나오지 않고 쓰기에서 사라짐", async (t) => {
+  const f = await fresh(t);
+  await writeFile(f, JSON.stringify({ users: { old: { admin: false, profiles: ["p1"], canWriteBaseSession: true, disabled: false, createdAt: "x" } } }));
+  const s = new UserStore(f, []);
+  assert.deepEqual(await s.resolve("old"), { subject: "old", profiles: ["p1"], admin: false, chat: true });
+  assert.equal("canWriteBaseSession" in (await s.list())[0], false);
+  assert.equal("canWriteBaseSession" in (await s.put("old", { chat: false })), false);
+  assert.equal("canWriteBaseSession" in JSON.parse(await readFile(f, "utf8")).users.old, false);
 });
 
 test("chat: 새 사용자는 꺼짐, 필드 없는 옛 기록은 허용, 관리자는 항상 허용", async (t) => {

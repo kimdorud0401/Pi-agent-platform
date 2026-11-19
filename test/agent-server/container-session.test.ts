@@ -66,7 +66,7 @@ function setup(profile: object = PROFILE) {
   return { p, mk, cfg, state, logs, calls, runs, nfsRoot, localRunDir };
 }
 const mount = (c: string[], p: string) => c.flatMap((a, i) => (c[i - 1] === "-v" && (a === `${p}:${p}` || a === `${p}:${p}:ro`) ? [a] : []))[0];
-const mkSession = (m: SessionManager, profile = "p1", lot?: string) => m.create({ profile, kind: "plain", owner: "u1", ...(lot ? { lot } : {}) });
+const mkSession = (m: SessionManager, profile = "p1", lot?: string) => m.create({ profile, owner: "u1", ...(lot ? { lot } : {}) });
 const jsonls = (d: string) => (existsSync(d) ? readdirSync(d).filter((f) => f.endsWith(".jsonl")) : []);
 const pidOfState = (state: string, name: string) => JSON.parse(readFileSync(path.join(state, `${name}.json`), "utf8")).pid as number;
 
@@ -108,24 +108,6 @@ test("서버 환경변수가 명령에 없음", async () => {
   } finally {
     delete process.env.SECRET_Y;
   }
-});
-
-test("복사", async () => {
-  const { mk, p, runs } = setup();
-  const m = mk();
-  await m.start();
-  const s = await mkSession(m, "p1", "L1");
-  await m.send("p1", s.id, "first");
-  const orig = path.join(p.sessionDir("p1", s.id), "pi");
-  const before = sha(path.join(orig, jsonls(orig)[0]));
-  const c = await m.copy("p1", s.id, "u2");
-  const fork = runs()[1];
-  assert.ok(fork.includes("--fork"));
-  assert.equal(mount(fork, orig), `${orig}:${orig}:ro`);
-  const h = JSON.stringify(await m.history("p1", c.id));
-  assert.ok(h.includes("first"));
-  await m.send("p1", c.id, "second");
-  assert.equal(sha(path.join(orig, jsonls(orig)[0])), before);
 });
 
 test("모든 세션은 모든 lot의 산출물과 원본 로그를 읽기 전용으로 봄, 작업 폴더는 자기 lot", async () => {
@@ -271,30 +253,20 @@ test("설정이 없으면 422", async () => {
     assert.ok(logs.some((l) => l.includes(container ? "CONTAINER_IMAGE" : "CONTAINER_RUNTIME, CONTAINER_IMAGE, CONTAINER_NETWORK")), logs.join("|"));
     assert.equal(runs().length, 0);
     assert.equal(await readLease(path.join(p.sessionDir("p1", s.id), "lease.json")), null);
-    const files = path.join(p.sessionDir("p1", s.id), "pi");
-    writeFileSync(path.join(files, "1_x.jsonl"), '{"role":"user","content":"old"}\n');
-    await assert.rejects(m.copy("p1", s.id, "u2"), (e: any) => e.statusCode === 422 && e.message === "container runtime not configured");
   }
 });
 
-test("옛 구조 세션은 422, 복사본은 동작", async () => {
+test("옛 구조 세션은 컨테이너 프로파일에서 422", async () => {
   const { mk, p, runs } = setup();
   const m = mk();
   await m.start();
   const dir = p.sessionDir("p1", "old1");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id: "old1", profile: "p1", kind: "plain", owner: "u1", createdAt: "2026-01-01T00:00:00Z", lastUsedAt: "2026-01-01T00:00:00Z" }));
+  writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id: "old1", profile: "p1", kind: "copy", source: "x", owner: "u1", createdAt: "2026-01-01T00:00:00Z", lastUsedAt: "2026-01-01T00:00:00Z" }));
   writeFileSync(path.join(dir, "1_old1.jsonl"), '{"role":"user","content":"old"}\n');
-  const msg = "session predates container isolation; copy it first";
+  const msg = "session predates container isolation; create a new session";
   await assert.rejects(m.send("p1", "old1", "x"), (e: any) => e.statusCode === 422 && e.message === msg);
   await assert.rejects(m.history("p1", "old1"), (e: any) => e.statusCode === 422 && e.message === msg);
-  const c = await m.copy("p1", "old1", "u2");
-  assert.ok(JSON.stringify(await m.history("p1", c.id)).includes("old"));
-  assert.equal((await m.send("p1", c.id, "more")).text, "echo: more");
-  const forkRun = runs()[0];
-  const srcFile = path.join(dir, "1_old1.jsonl");
-  assert.equal(mount(forkRun, srcFile), `${srcFile}:${srcFile}:ro`);
-  assert.equal(mount(forkRun, dir), undefined);
 });
 
 test("account 프로파일은 런타임을 부르지 않음", async () => {

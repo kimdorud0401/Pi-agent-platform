@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
+import { serverWarnings } from "./server-warnings.ts";
+import type { ServerRow } from "./server-warnings.ts";
 import { fmt } from "./time.ts";
 import { PageHeader } from "../ui.tsx";
 import { WikiDialog } from "../Wiki.tsx";
@@ -11,6 +13,7 @@ const size = (b: number | null) => b === null ? "알 수 없음" : b >= 1048576 
 export function Status() {
   const [lots, setLots] = useState<Lot[] | null>(null);
   const [bridge, setBridge] = useState<Bridge | null>(null);
+  const [servers, setServers] = useState<ServerRow[] | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
@@ -20,7 +23,8 @@ export function Status() {
   const load = useCallback(() => { if (running.current) return Promise.resolve(); running.current = true; setBusy(true); return Promise.all([
     api<Lot[]>("/v1/admin/lots").then((l) => { setLots(l); return ""; }, errText),
     api<Bridge>("/v1/admin/bridge").then((b) => { setBridge(b); return ""; }, errText),
-  ]).then(([a, b]) => setErr(a || b)).finally(() => { running.current = false; setBusy(false); }); }, []);
+    api<ServerRow[]>("/v1/admin/servers").then((s) => { setServers(s); return ""; }, errText),
+  ]).then(([a, b, c]) => setErr(a || b || c)).finally(() => { running.current = false; setBusy(false); }); }, []);
   useEffect(() => {
     load();
     const t = setInterval(() => { if (!document.hidden) load(); }, 30000);
@@ -30,6 +34,14 @@ export function Status() {
     <>
       <PageHeader title="현황"><button disabled={busy} onClick={load}>새로고침</button></PageHeader>
       {err && <p role="alert" className="alert">{err}</p>}
+      <section className="card" aria-label="경고">
+        <h3>경고</h3>
+        {servers
+          ? serverWarnings(servers).length
+            ? <ul>{serverWarnings(servers).map((w) => <li key={w}><span className="badge warn">경고</span> {w}</li>)}</ul>
+            : <p className="muted">이상 없음</p>
+          : <p className="muted">불러오는 중…</p>}
+      </section>
       <section className="card" aria-label="로그 구조화 (lot)">
         <h3>로그 구조화 (lot)</h3>
         <div className="table-wrap">

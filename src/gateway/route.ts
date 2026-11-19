@@ -5,9 +5,10 @@ import { readLease } from "../shared/lease.ts";
 import type { paths } from "../shared/paths.ts";
 
 const FRESH_MS = 30_000;
+export const STALE_MAX_MS = 24 * 3600_000; // older files are leftovers, not outages
 
-// Registered agent servers whose file is fresh (servers/<id>.json, rewritten by each agent server).
-export async function liveServers(p: ReturnType<typeof paths>): Promise<{ addr: string; active: number }[]> {
+// Every registered agent server file (servers/<id>.json, rewritten by each agent server), fresh or not.
+export async function listServers(p: ReturnType<typeof paths>): Promise<{ addr: string; active: number; updatedAt: string }[]> {
   let files: string[];
   try {
     files = await readdir(p.serversDir);
@@ -15,10 +16,14 @@ export async function liveServers(p: ReturnType<typeof paths>): Promise<{ addr: 
     if (e.code === "ENOENT") return [];
     throw e;
   }
-  const now = Date.now();
   const all = await Promise.all(files.filter((f) => f.endsWith(".json")).map((f) => readJson<{ addr: string; active: number; updatedAt: string }>(join(p.serversDir, f)).catch(() => null)));
-  return all.filter((s): s is NonNullable<typeof s> =>
-    !!s && typeof s.addr === "string" && typeof s.active === "number" && now - Date.parse(s.updatedAt) <= FRESH_MS);
+  return all.filter((s): s is NonNullable<typeof s> => !!s && typeof s.addr === "string" && typeof s.active === "number");
+}
+
+// Registered agent servers whose file is fresh.
+export async function liveServers(p: ReturnType<typeof paths>): Promise<{ addr: string; active: number }[]> {
+  const now = Date.now();
+  return (await listServers(p)).filter((s) => now - Date.parse(s.updatedAt) <= FRESH_MS);
 }
 
 // The session's lease holder if it is a live registered server, else the least busy live server (ties by addr).

@@ -379,8 +379,10 @@ export class SessionManager {
     const own = meta.extraPaths ?? [];
     if (own.length && !profile.allowSessionPaths) throw Object.assign(new Error("this profile no longer takes session paths; create a new session"), { statusCode: 422 });
     if (meta.workspace && !profile.sessionWorkspace) throw Object.assign(new Error("this profile no longer takes a workspace; create a new session"), { statusCode: 422 });
-    // The workspace goes first so extra[0] is its real path, whatever the merge dedupes.
-    const extra = await this.resolveExtra(mergeExtraPaths(meta.workspace ? [{ path: meta.workspace, write: true }] : [], mergeExtraPaths(profile.extraPaths, own)));
+    // The workspace is resolved alone (it does not count toward the item cap) and goes first: extra[0] is its real path.
+    const [ws] = meta.workspace ? await this.resolveExtra([{ path: meta.workspace, write: true }]) : [];
+    const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+    const extra = [...(ws ? [ws] : []), ...(await this.resolveExtra(mergeExtraPaths(profile.extraPaths, own))).filter((x) => !ws || fold(x.path) !== fold(ws.path))];
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     await cp(profile.agentDir, agentDir, { recursive: true, force: true });

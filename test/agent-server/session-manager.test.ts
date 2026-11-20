@@ -1022,7 +1022,7 @@ test("extra paths: the app folder is forbidden (inside it, or a root containing 
   assert.throws(() => parseExtraRoots(path.dirname(appDir), extraForbidden(nfsRoot, "/unused-log", localRunDir)));
 });
 
-test("workspace: create 검사 - 옵션 꺼짐 400, lot 400, 상한 없음 422, 밖/없음/상대/금지 구역 4xx", async () => {
+test("workspace: create 검사 - 옵션 꺼짐 400, lot 400, 상한 없음 422, 밖/없음/상대 4xx", async () => {
   const { mk, roots, ext, A, nfsRoot, writeProfile } = extraSetup();
   const m = mk("s1", { extraPathRoots: roots }), none = mk("s2");
   await m.start();
@@ -1085,4 +1085,35 @@ test("extraPathInfo: workspace는 옵션과 상한에 따라", async () => {
   assert.equal((await off.extraPathInfo("p1")).workspace, false);
   writeProfile({});
   assert.equal((await on.extraPathInfo("p1")).workspace, false);
+});
+
+test("workspace: 프로파일 경로 8개와 함께여도 시작하고 cwd는 워크스페이스", async () => {
+  const { mk, specs, roots, ext, A, writeProfile } = extraSetup();
+  const many = Array.from({ length: 8 }, (_, i) => { const d = path.join(ext, `m${i}`); mkdirSync(d); return { path: d }; });
+  writeProfile({ sessionWorkspace: true, extraPaths: many });
+  const m = mk("s1", { extraPathRoots: roots });
+  await m.start();
+  await m.send("p1", (await m.create({ ...plain(), workspace: A })).id, "x");
+  assert.equal(specs[0]!.cwd, A);
+  assert.equal(specs[0]!.allowedRoots.filter((r) => r === A).length, 1);
+});
+
+test("workspace: 만든 뒤 폴더가 지워지면 시작 422, 실행 폴더를 만들지 않음", async () => {
+  const { mk, localRunDir, roots, A, writeProfile } = extraSetup();
+  writeProfile({ sessionWorkspace: true });
+  const m = mk("s1", { extraPathRoots: roots });
+  await m.start();
+  const s = await m.create({ ...plain(), workspace: A });
+  rmSync(A, { recursive: true });
+  await assert.rejects(m.send("p1", s.id, "x"), (e: any) => e.statusCode === 422);
+  assert.equal(existsSync(path.join(localRunDir, "p1", s.id)), false);
+});
+
+test("workspace: 허용 상한 안에 든 금지 구역(앱 폴더)은 거절", async () => {
+  const { mk, nfsRoot, localRunDir, writeProfile } = extraSetup();
+  const appDir = extraForbidden(nfsRoot, "/unused-log", localRunDir).find((f) => existsSync(path.join(f, "src", "agent-server", "path-guard.ts")))!;
+  writeProfile({ sessionWorkspace: true });
+  const m = mk("s1", { extraPathRoots: [path.dirname(appDir)] });
+  await m.start();
+  await assert.rejects(m.create({ ...plain(), workspace: path.join(appDir, "src") }), (e: any) => e.statusCode === 422);
 });

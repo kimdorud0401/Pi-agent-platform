@@ -140,7 +140,8 @@ function handle(c) {
           out({ type: "message_end", message: { role: "assistant", stopReason: "error", ...fail } });
           return settle();
         }
-        if (!has("__wikinoread__")) heads.forEach((h, i) => out({ type: "tool_execution_start", toolCallId: `r${i}`, toolName: "read", args: { path: h.file } }));
+        if (has("__wikinoargs__")) out({ type: "tool_execution_start", toolCallId: "r0", toolName: "read" }); // a Pi that sends no tool arguments
+        else if (!has("__wikinoread__")) heads.forEach((h, i) => out({ type: "tool_execution_start", toolCallId: `r${i}`, toolName: "read", args: { path: h.file } }));
         if (!fs.existsSync("overview.md")) fs.writeFileSync("overview.md", "# 개요\n\n");
         fs.appendFileSync("overview.md", heads.map((h) => `${h.left}\n`).join(""));
         if (has("__wikiargs__")) fs.writeFileSync("args.md", JSON.stringify({ argv, cwd: process.cwd(), allowed: process.env.AGENT_ALLOWED_ROOTS, write: process.env.AGENT_WRITE_ROOTS, agentDir: process.env.PI_CODING_AGENT_DIR, prompt: m, ranges: data }));

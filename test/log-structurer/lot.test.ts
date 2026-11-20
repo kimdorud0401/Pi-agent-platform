@@ -317,6 +317,14 @@ test("범위 파일을 읽지 않은 턴은 실패, 위치 유지", async () => 
   assert.ok(t.logs.some((l) => l.msg === "wiki turn failed" && l.error === "range not read"));
 });
 
+test("도구 이벤트에 인자가 없으면 읽었는지 판단하지 않고 성공, 경고만", async () => {
+  const t = await mk();
+  await t.write("a.log", "__wikinoargs__\n");
+  assert.equal((await (await t.open()).pass()).failed, false);
+  assert.equal((await t.state()).files["a.log"].offset, "__wikinoargs__\n".length);
+  assert.ok(t.logs.some((l) => l.msg === "range reads not checked: tool events carry no arguments"));
+});
+
 test("격리와 절반: 함께 실패하면 실패한 파일만 혼자, 몫을 반씩 줄이고, 혼자 3번이면 그 범위만 미처리", async () => {
   const t = await mk();
   await t.write("a.log", "__wikifail__\n" + lines(2, 40));

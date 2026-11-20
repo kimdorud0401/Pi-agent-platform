@@ -189,11 +189,12 @@ export function createWiki(cfg: WikiConfig): Wiki {
           let output = false;
           const t0 = Date.now();
           const tools: Record<string, number> = {};
-          let rangeCalls = 0, logDirCalls = 0, wikiCalls = 0;
+          let rangeCalls = 0, logDirCalls = 0, wikiCalls = 0, withArgs = 0;
           const onEvent = (e: AgentEvent) => {
             if ((e.type === "text" && e.delta) || e.type === "tool_start") output = true;
             if (e.type !== "tool_start") return;
             tools[e.name] = (tools[e.name] ?? 0) + 1;
+            if (e.args !== undefined) withArgs++;
             const a = e.args as { path?: unknown } | undefined;
             const target = path.resolve(cwd, typeof a?.path === "string" ? a.path : "."); // Pi's file tools default to cwd
             if (inside(target, rangeDir)) { if (e.name === "read" || e.name === "grep") rangeCalls++; }
@@ -217,7 +218,10 @@ export function createWiki(cfg: WikiConfig): Wiki {
           } finally {
             cfg.log({ lot, msg: "wiki turn", ms: Date.now() - t0, tools, rangeCalls, logDirCalls, wikiCalls, ...info });
           }
-          if (rangeCalls === 0) throw new Error("range not read"); // the agent never looked at the new lines: the offset must not move
+          // The agent never looked at the new lines: the offset must not move. Tool calls without arguments cannot be judged
+          // (a Pi that does not send them would otherwise fail every turn and drop the logs as 미처리): warn and go on.
+          if (rangeCalls === 0 && withArgs === 0 && Object.keys(tools).length > 0) cfg.log({ lot, msg: "range reads not checked: tool events carry no arguments" });
+          else if (rangeCalls === 0) throw new Error("range not read");
           return text;
         },
         close,

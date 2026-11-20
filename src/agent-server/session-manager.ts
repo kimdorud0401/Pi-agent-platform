@@ -430,7 +430,8 @@ export class SessionManager {
       }
       spec.container = { config: setup, mounts, log: this.cfg.log };
     }
-    if (extra.length) {
+    // Without these lines a session that is not tied to a lot has no way to know where lot data lives (its cwd is the session folder).
+    {
       const sys = path.join(agentDir, "SYSTEM.md"), append = path.join(agentDir, "APPEND_SYSTEM.md");
       const file = await stat(sys).then(() => sys, () => (runtimeAtLeast15(profile.runtimeVersion) ? append : null));
       if (file) {
@@ -439,10 +440,15 @@ export class SessionManager {
         await rm(file, { force: true }); // the run copy may hold a symlink to the NFS original: never write through it
         await writeFile(file, `${cur}
 
+[lot 자료]
+- ${path.join(this.p.lotsRoot, "<lot>")} (lot별 정제 결과. 위키는 그 아래 wiki 폴더. 읽기 전용)
+- ${path.join(this.p.logRoot, "<lot>")} (lot별 원본 로그. 읽기 전용)
+모든 lot을 읽을 수 있다. lot 목록은 위 폴더의 상위 폴더를 ls로 본다.
+${extra.length ? `
 [추가 경로]
 ${lines}
 쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.
-`);
+` : ""}`);
       }
     }
     return spec;

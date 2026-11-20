@@ -941,8 +941,12 @@ test("extra paths: 지시 줄은 실행 폴더의 SYSTEM.md 또는 APPEND_SYSTEM
   writeProfile({ extraPaths: [{ path: A, write: true }] });
   const m = mk("s1", { extraPathRoots: roots });
   await m.start();
-  const line = `\n\n[추가 경로]\n- ${A} (읽기와 쓰기)\n쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.\n`;
   await m.send("p1", (await m.create(plain())).id, "x");
+  const lots = path.join(path.dirname(path.dirname(prof)), "lots", "<lot>");
+  const got = readFileSync(path.join(specs[0]!.agentDir, "APPEND_SYSTEM.md"), "utf8");
+  assert.ok(got.startsWith(`\n\n[lot 자료]\n- ${lots} (lot별 정제 결과`), got); // 모든 세션에 lot 자료 위치를 알린다
+  const line = got;
+  assert.ok(line.endsWith(`\n[추가 경로]\n- ${A} (읽기와 쓰기)\n쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.\n`));
   assert.equal(readFileSync(path.join(specs[0]!.agentDir, "APPEND_SYSTEM.md"), "utf8"), line);
   assert.equal(existsSync(path.join(prof, "agent", "APPEND_SYSTEM.md")), false);
   writeFileSync(path.join(prof, "agent", "SYSTEM.md"), "base");

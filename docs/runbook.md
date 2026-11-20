@@ -620,7 +620,7 @@ sudo -u structurer ls <NFS>/agent/profiles                            # 거부�
 
 에이전트 서버 계정(`agent`)은 lot 산출물(`state.json`, `wiki/`, `lease.json.<n>`, 예전 `index.jsonl`·`summary.md`)을 **읽기만** 한다. 세션이 이 파일을 고치면 구조화 서비스가 그 값을 믿고 진행하기 때문이다. lot 폴더의 내용은 외부 로그에서 오므로, 그 안의 문장에 조종된 세션이 쓰기를 시도할 수 있다. 다만 에이전트 서버는 lot 세션을 시작할 때 `lots/<lot>/`가 없으면 만든다(`mkdir -p`). 그래서 `agent`는 `lots/` 폴더 자체에만 쓰기 권한을 가지고, 그 아래에서는 읽기만 한다.
 
-2026-11-18 사용자 결정: 에이전트 서버의 **모든 세션**(lot 세션과 lot 없는 일반 세션, `account`와 `container` 모두)은 `lots/` 전체(모든 lot의 산출물)와 `LOG_ROOT` 전체(모든 lot의 원본 로그)를 읽을 수 있다. 읽기 전용이며, 세션 폴더·다른 세션·`auth/`·`profiles/`는 여전히 읽을 수 없다. lot 세션의 작업 폴더는 자기 `lots/<lot>`다. 컨테이너는 `lots/`와 `LOG_ROOT`가 있을 때만 각각 `:ro`로 연결한다(없으면 건너뛴다. lot 세션은 시작할 때 `lots/<lot>`를 만들므로 그 경우 `lots/`도 생긴다).
+2026-11-18 사용자 결정: 에이전트 서버의 **모든 세션**(lot 세션과 lot 없는 일반 세션, `account`와 `container` 모두)은 `lots/` 전체(모든 lot의 산출물)와 `LOG_ROOT` 전체(모든 lot의 원본 로그)를 읽을 수 있다. 읽기 전용이며, 세션 폴더·다른 세션·`auth/`·`profiles/`는 여전히 읽을 수 없다. lot 세션의 작업 폴더는 자기 `lots/<lot>`다. lot 없는 세션은 작업 폴더가 세션 폴더라서 lot 자료의 위치를 알 수 없으므로, 세션을 시작할 때마다 실행 폴더의 `SYSTEM.md`(없으면 Pi 1.5 이상에서 `APPEND_SYSTEM.md`)에 `[lot 자료]` 줄로 두 폴더의 절대 경로를 적어 준다(Pi 1.4에서 `SYSTEM.md`가 없으면 적지 못한다). 컨테이너는 `lots/`와 `LOG_ROOT`가 있을 때만 각각 `:ro`로 연결한다(없으면 건너뛴다. lot 세션은 시작할 때 `lots/<lot>`를 만들므로 그 경우 `lots/`도 생긴다).
 
 새로 설치할 때 아래 명령을 모두 실행한다. 1장에서 `lots/`를 `ops` 소유, sticky(`1755`)로 만든 뒤다. `structurer` 계정을 먼저 만든다(서비스를 나중에 띄우더라도). 없는 계정이 들어 있으면 `setfacl`은 `agent` 항목까지 포함해 줄 전체를 적용하지 않는다.
 

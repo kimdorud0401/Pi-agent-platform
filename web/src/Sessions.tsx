@@ -102,9 +102,9 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
               <li key={i}><span>{x.path}</span> <span className="badge">{x.write ? "쓰기" : "읽기"}</span>
                 <button type="button" className="sm" aria-label={`추가 경로 ${x.path} 지우기`} onClick={() => setPaths(paths.filter((_, j) => j !== i))}>지우기</button></li>
             ))}</ul>}
+            <select aria-label="추가 경로 상위 폴더" value={root} onChange={(e) => setRoot(e.target.value)}>{xp.roots.map((r) => <option key={r}>{r}</option>)}</select>
+            <input aria-label="추가 경로 하위 경로" placeholder="하위 경로 (선택)" value={sub} onChange={(e) => setSub(e.target.value)} />
             <div className="new-row">
-              <select aria-label="추가 경로 상위 폴더" value={root} onChange={(e) => setRoot(e.target.value)}>{xp.roots.map((r) => <option key={r}>{r}</option>)}</select>
-              <input aria-label="추가 경로 하위 경로" placeholder="하위 경로 (선택)" value={sub} onChange={(e) => setSub(e.target.value)} />
               <label><input type="checkbox" checked={subW} onChange={(e) => setSubW(e.target.checked)} /> 쓰기</label>
               <button type="button" className="sm" disabled={paths.length >= MAX_EXTRA_PATHS} onClick={addPath}>경로 추가</button>
             </div>

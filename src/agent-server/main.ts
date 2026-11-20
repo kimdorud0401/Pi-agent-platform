@@ -4,7 +4,7 @@ import path from "node:path";
 import { parseContainerEnv } from "./container.ts";
 import { buildAgentServer } from "./http.ts";
 import { piAdapter } from "./pi-adapter.ts";
-import { SessionManager } from "./session-manager.ts";
+import { extraForbidden, SessionManager } from "./session-manager.ts";
 import { pruneUsage } from "./usage.ts";
 import { parseExtraRoots } from "../shared/extra-paths.ts";
 import { paths } from "../shared/paths.ts";
@@ -31,7 +31,7 @@ try { container = parseContainerEnv(env, env.ADVERTISE_ADDR!); } catch (e) { fai
 // LOCAL_RUN_DIR defaults per port: two servers on one host must not empty each other's folder.
 const localRunDir = env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), `agent-run-${port}`);
 let extraPathRoots: string[] = [];
-try { extraPathRoots = parseExtraRoots(env.EXTRA_PATH_ROOTS, [path.join(env.NFS_ROOT!, "agent"), env.LOG_ROOT!, localRunDir]); } catch (e) { fail((e as Error).message); }
+try { extraPathRoots = parseExtraRoots(env.EXTRA_PATH_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir)); } catch (e) { fail((e as Error).message); }
 const manager = new SessionManager({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
   localRunDir, extraPathRoots, adapters: { pi: piAdapter },

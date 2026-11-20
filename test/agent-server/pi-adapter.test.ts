@@ -411,3 +411,11 @@ test("piEnv: 컨테이너가 아닐 때만 AGENT_SHELL_CHECK", () => {
   assert.equal(piEnv(spec).AGENT_SHELL_CHECK, "1");
   assert.equal("AGENT_SHELL_CHECK" in piEnv({ ...spec, container: { config: {}, log: () => {} } as any }), false);
 });
+
+test("piEnv: a root containing the path separator is refused", () => {
+  const spec = fakeSpec();
+  const bad = `/a${path.delimiter}b`;
+  assert.throws(() => piEnv({ ...spec, allowedRoots: [bad] }), /path separator/);
+  assert.throws(() => piEnv({ ...spec, writeRoots: [bad] }), /path separator/);
+  assert.throws(() => piEnv({ ...spec, fileWriteRoots: [bad] }), /path separator/);
+});

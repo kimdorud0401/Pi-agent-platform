@@ -35,6 +35,8 @@ export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
 }
 
 export function piEnv(spec: StartSpec): Record<string, string> {
+  // The guard splits these lists on the separator, so a root holding it would become two roots; an NFS root or session folder with ":" on Linux fails here on purpose.
+  if ([...spec.allowedRoots, ...(spec.writeRoots ?? []), ...(spec.fileWriteRoots ?? [])].some((r) => r.includes(path.delimiter))) throw new Error("a root contains the path separator");
   const env: Record<string, string> = {
     PI_CODING_AGENT_DIR: spec.agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
     AGENT_ALLOWED_ROOTS: spec.allowedRoots.join(path.delimiter),

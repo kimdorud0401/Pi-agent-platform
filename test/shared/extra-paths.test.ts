@@ -66,3 +66,27 @@ test("win32: forbidden path in 8.3 short form still overlaps", async () => {
   await assert.rejects(resolveExtraPaths([{ path: path.join(forbidden, "x") }], [tmp], [short]), (e: any) => e.statusCode === 422);
   assert.throws(() => parseExtraRoots(path.join(forbidden, "x"), [short]));
 });
+
+// A legal folder name that contains the OS list separator (";" on win32, ":" on POSIX).
+const sepDir = path.join(roots, `x${path.delimiter}y`);
+const mkSepDir = () => { fs.mkdirSync(path.join(sepDir, "inner"), { recursive: true }); };
+
+test("resolveExtraPaths: real path containing the list separator is rejected", async () => {
+  const is422 = (e: any) => e.statusCode === 422;
+  mkSepDir();
+  await assert.rejects(resolveExtraPaths([{ path: sepDir }], [roots], [forbidden]), is422);
+  await assert.rejects(resolveExtraPaths([{ path: path.join(sepDir, "inner") }], [roots], [forbidden]), is422);
+  const link = path.join(roots, "seplink");
+  fs.symlinkSync(sepDir, link, "junction");
+  await assert.rejects(resolveExtraPaths([{ path: link }], [roots], [forbidden]), is422);
+});
+test("resolveExtraPaths: shape is checked first (relative path, no server path in the message)", async () => {
+  await assert.rejects(resolveExtraPaths([{ path: "." }], [roots], [forbidden]), (e: any) => e.statusCode === 422 && /^extra paths: /.test(e.message) && !e.message.includes(tmp));
+  await assert.rejects(resolveExtraPaths([{ path: "rel/x" }], [roots], [forbidden]), (e: any) => e.statusCode === 422);
+});
+test("parseExtraRoots: a root whose real path contains the separator (symlink) is rejected", () => {
+  mkSepDir();
+  const link = path.join(tmp, "rootlink");
+  fs.symlinkSync(sepDir, link, "junction");
+  assert.throws(() => parseExtraRoots(link, [forbidden]), /rootlink/);
+});

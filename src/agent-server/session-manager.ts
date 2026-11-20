@@ -73,6 +73,9 @@ const status = (statusCode: number, m: string) => Object.assign(new Error(m), { 
 // The session's uploads folder: true a real folder, null missing, false anything else (a symlink, a file).
 const uploadsState = (dir: string) => lstat(dir).then((s) => s.isDirectory(), (e) => { if (e.code === "ENOENT") return null; throw e; });
 const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
+// Folders an extra path may never touch; the install folder holds the guard every session loads.
+export const extraForbidden = (nfsRoot: string, logRoot: string, localRunDir: string): string[] =>
+  [path.join(nfsRoot, "agent"), logRoot, localRunDir, path.resolve(import.meta.dirname, "../..")];
 
 // Where Pi keeps its session files: "pi" sessions use <session>/pi, older ones the session folder itself.
 const piFilesDir = (sessionDir: string, meta: Pick<SessionMeta, "filesDir">) => (meta.filesDir === "pi" ? path.join(sessionDir, "pi") : sessionDir);
@@ -441,7 +444,7 @@ ${lines}
   }
 
   private resolveExtra(items: ExtraPath[]): Promise<ExtraPath[]> {
-    return items.length ? resolveExtraPaths(items, this.cfg.extraPathRoots, [path.join(this.cfg.nfsRoot, "agent"), this.cfg.logRoot, this.cfg.localRunDir]) : Promise.resolve([]);
+    return items.length ? resolveExtraPaths(items, this.cfg.extraPathRoots, extraForbidden(this.cfg.nfsRoot, this.cfg.logRoot, this.cfg.localRunDir)) : Promise.resolve([]);
   }
 
   async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean }> {

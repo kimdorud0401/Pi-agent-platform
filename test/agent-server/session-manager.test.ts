@@ -6,10 +6,11 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
-import { assertLogRootSeparate, BusyError, cleanName, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
+import { assertLogRootSeparate, BusyError, cleanName, extraForbidden, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { readLease, renewLease } from "../../src/shared/lease.ts";
 import { paths } from "../../src/shared/paths.ts";
+import { parseExtraRoots } from "../../src/shared/extra-paths.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const FAKE_PI = path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs");
@@ -994,4 +995,29 @@ test("extraPathInfo: 상한과 세션 경로 허용 여부", async () => {
   const on = mk("s1", { extraPathRoots: roots }), off = mk("s2");
   assert.deepEqual(await on.extraPathInfo("p1"), { roots, sessionPaths: true, container: false });
   assert.deepEqual(await off.extraPathInfo("p1"), { roots: [], sessionPaths: false, container: false });
+});
+
+test("extra paths: a folder whose real path holds the list separator is rejected at create and at start", async () => {
+  const { mk, roots, ext, A, writeProfile } = extraSetup();
+  const bad = path.join(ext, `x${path.delimiter}y`);
+  mkdirSync(bad);
+  writeProfile({ allowSessionPaths: true });
+  const m = mk("s1", { extraPathRoots: roots });
+  await m.start();
+  await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: bad, write: true }] }), (e: any) => e.statusCode >= 400 && e.statusCode < 500);
+  await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: "." }] }), (e: any) => e.statusCode >= 400 && e.statusCode < 500);
+  const s = await m.create({ ...plain(), extraPaths: [{ path: A }] });
+  writeProfile({ extraPaths: [{ path: bad, write: true }] });
+  await assert.rejects(m.send("p1", s.id, "x"), (e: any) => e.statusCode === 422);
+});
+
+test("extra paths: the app folder is forbidden (inside it, or a root containing it)", async () => {
+  const { mk, nfsRoot, localRunDir, writeProfile } = extraSetup();
+  const appDir = extraForbidden(nfsRoot, "/unused-log", localRunDir).find((f) => existsSync(path.join(f, "src", "agent-server", "path-guard.ts")))!;
+  assert.ok(appDir);
+  writeProfile({ allowSessionPaths: true });
+  const m = mk("s1", { extraPathRoots: [path.dirname(appDir)] });
+  await m.start();
+  await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: path.join(appDir, "src") }] }), (e: any) => e.statusCode === 422);
+  assert.throws(() => parseExtraRoots(path.dirname(appDir), extraForbidden(nfsRoot, "/unused-log", localRunDir)));
 });

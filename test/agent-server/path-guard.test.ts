@@ -358,6 +358,10 @@ test("shellPathProblem: POSIX 규칙은 어느 호스트에서나 platform=linux
     ["cat {/etc/passwd,x}", "/etc/passwd"], ["cat a,/etc/passwd", "/etc/passwd"], ["cat {..,}/x", ".."], // brace lists
   ];
   for (const [cmd, frag] of deny) assert.equal(shellPathProblem(cmd, "/work", roots, L), frag, cmd);
+  const W2 = "/home/u/work";
+  for (const [cmd, frag] of [["cat x,/../../usr/bin/x", "x,/../../usr/bin/x"], ["cat x{/../../usr/bin/x", "x{/../../usr/bin/x"], ["cat /../../usr/bin/x", "/../../usr/bin/x"]])
+    assert.equal(shellPathProblem(cmd, W2, [W2], L), frag, cmd);
+  for (const cmd of ["/usr/bin/env node x.js", "cmd 2>/dev/null"]) assert.equal(shellPathProblem(cmd, W2, [W2], L), null, cmd);
   // Single-quoted backslash is literal: stripping it must not make the path climb higher than the shell does.
   assert.equal(shellPathProblem("cat '.\\./../../usr/bin/x'", "/home/u/work", ["/home/u/work"], L), ".\\./../../usr/bin/x");
 });

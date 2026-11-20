@@ -51,14 +51,15 @@ export function shellPathProblem(command: string, cwd: string, roots: string[], 
   // Extra passes only add blocks (inside single quotes a backslash is literal). Known POSIX false positives: sed 's,/old,/new,' f; grep '\.\./' f.
   const texts = win ? [command] : [command, command.replace(/\\/g, "")];
   for (const src of texts.flatMap((t) => [t, t.replace(/["']/g, "")])) {
-    for (const frag of src.split(/[\s;|&<>()="'`,{}]+/)) {
+    // Splitting with and without ,{} (brace lists) means the second set can only add blocks.
+    for (const frag of [...src.split(/[\s;|&<>()="'`]+/), ...src.split(/[\s;|&<>()="'`,{}]+/)]) {
       if (frag.startsWith("~")) return frag;
       const abs = frag.startsWith("/") || (win && /^([a-z]:[\\/]|\\)/i.test(frag));
       if (!abs && !frag.split(/[\\/]/).includes("..")) continue;
       if (win && isReinterpreted(frag, platform)) return frag;
       const resolved = p.resolve(cwd, frag);
-      // Exemptions compare the resolved path, so /usr/../etc/passwd is not exempt.
-      if (!win && (["/dev/null", "/dev/stdout", "/dev/stderr"].includes(resolved) || /^\/(usr|bin|sbin|lib|lib64)(\/|$)/.test(resolved))) continue;
+      // A fragment with a .. segment is never exempt (it could climb to look like /usr/...); it must pass isAllowed.
+      if (!win && frag.startsWith("/") && !frag.split(/[\\/]/).includes("..") && (["/dev/null", "/dev/stdout", "/dev/stderr"].includes(resolved) || /^\/(usr|bin|sbin|lib|lib64)(\/|$)/.test(resolved))) continue;
       if (!isAllowed(resolved, cwd, roots)) return frag;
     }
   }

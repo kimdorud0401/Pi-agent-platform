@@ -6,13 +6,28 @@ export const MAX_EXTRA_PATHS = 8;
 
 const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 
-// Real path; a path that does not exist yet resolves its deepest existing ancestor and re-appends the tail.
+// Real path via the native realpath everywhere (the JS one keeps win32 8.3 short names); a path that does not exist yet
+// resolves its deepest existing ancestor and re-appends the tail.
 const resolveReal = (target: string): string => {
   let current = path.resolve(target);
   const tail: string[] = [];
   for (;;) {
     try {
-      return path.join(fs.realpathSync(current), ...tail.reverse());
+      return path.join(fs.realpathSync.native(current), ...tail.reverse());
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.join(current, ...tail.reverse());
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+};
+const resolveRealAsync = async (target: string): Promise<string> => {
+  let current = path.resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return path.join(await fs.promises.realpath(current), ...tail.reverse());
     } catch {
       const parent = path.dirname(current);
       if (parent === current) return path.join(current, ...tail.reverse());
@@ -26,8 +41,7 @@ const inside = (child: string, parent: string): boolean => {
   const rel = path.relative(fold(parent), fold(child));
   return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
 };
-const overlapsForbidden = (real: string, forbidden: string[]) =>
-  forbidden.some((f) => { const fr = resolveReal(f); return inside(real, fr) || inside(fr, real); });
+const overlaps = (real: string, forbiddenReal: string[]) => forbiddenReal.some((f) => inside(real, f) || inside(f, real));
 
 export function extraPathsShape(v: unknown): string | null {
   if (!Array.isArray(v)) return "must be an array";
@@ -58,7 +72,7 @@ export function parseExtraRoots(raw: string | undefined, forbidden: string[]): s
   const roots = (raw ?? "").split(path.delimiter).filter(Boolean);
   for (const r of roots) {
     if (!path.isAbsolute(r)) throw new Error(`EXTRA_PATH_ROOTS: "${r}" is not an absolute path`);
-    if (overlapsForbidden(resolveReal(r), forbidden)) throw new Error(`EXTRA_PATH_ROOTS: "${r}" overlaps a folder that must stay private`);
+    if (overlaps(resolveReal(r), forbidden.map(resolveReal))) throw new Error(`EXTRA_PATH_ROOTS: "${r}" overlaps a folder that must stay private`);
   }
   return roots;
 }
@@ -66,7 +80,10 @@ export function parseExtraRoots(raw: string | undefined, forbidden: string[]): s
 export async function resolveExtraPaths(items: ExtraPath[], roots: string[], forbidden: string[]): Promise<ExtraPath[]> {
   const fail = (why: string): never => { throw Object.assign(new Error(why), { statusCode: 422 }); };
   if (roots.length === 0) fail("extra paths are not enabled on this server");
-  const realRoots = roots.map(resolveReal);
+  const realRoots = await Promise.all(roots.map(resolveRealAsync));
+  const realForbidden = await Promise.all(forbidden.map(resolveRealAsync));
+  // One message for every unusable path, so a rejection does not reveal which server folders exist.
+  const unusable = (p: string) => fail(`extra path "${p}" is not an existing directory inside an allowed root`);
   const out: ExtraPath[] = [];
   for (const it of items) {
     let real: string;
@@ -74,10 +91,9 @@ export async function resolveExtraPaths(items: ExtraPath[], roots: string[], for
       real = await fs.promises.realpath(it.path);
       if (!(await fs.promises.stat(real)).isDirectory()) throw new Error();
     } catch {
-      return fail(`extra path "${it.path}" is not an existing directory`);
+      return unusable(it.path);
     }
-    if (!realRoots.some((r) => inside(real, r))) fail(`extra path "${it.path}" is not inside an allowed root`);
-    if (overlapsForbidden(real, forbidden)) fail(`extra path "${it.path}" is not allowed`);
+    if (!realRoots.some((r) => inside(real, r)) || overlaps(real, realForbidden)) unusable(it.path);
     out.push({ ...it, path: real });
   }
   return out;

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -41,4 +42,27 @@ test("resolveExtraPaths", async () => {
   await assert.rejects(resolveExtraPaths([{ path: tmp }], [roots], [forbidden]), is422); // outside the roots
   await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "a", "..", "..", "forbidden") }], [roots], [forbidden]), is422);
   await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "link") }], [roots], [forbidden]), is422); // junction into forbidden
+});
+
+test("resolveExtraPaths: boundaries", async () => {
+  const is422 = (e: any) => e.statusCode === 422;
+  fs.mkdirSync(path.join(roots, "ab"), { recursive: true });
+  await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "ab") }], [path.join(roots, "a")], [forbidden]), is422); // prefix confusion
+  await assert.rejects(resolveExtraPaths([{ path: tmp }], [tmp], [forbidden]), is422); // contains a forbidden path
+  // missing and existing outside paths give the same message
+  const msg = async (p: string) => (await resolveExtraPaths([{ path: p }], [roots], [forbidden]).catch((e) => e.message)).replace(p, "");
+  assert.equal(await msg(tmp), await msg(path.join(tmp, "nope")));
+  if (process.platform === "win32") {
+    const up = (p: string) => p.toUpperCase();
+    assert.equal(mergeExtraPaths([{ path: abs("a") }], [{ path: up(abs("a")), write: true }]).length, 1);
+    assert.equal((await resolveExtraPaths([{ path: up(path.join(roots, "a")) }], [roots], [forbidden])).length, 1);
+  }
+});
+
+test("win32: forbidden path in 8.3 short form still overlaps", async () => {
+  if (process.platform !== "win32") return;
+  const short = spawnSync("cmd", ["/d", "/s", "/c", `"for %I in (\"${forbidden}\") do @echo %~sI"`], { windowsVerbatimArguments: true }).stdout.toString().trim();
+  if (short.toLowerCase() === forbidden.toLowerCase()) return; // volume has no 8.3 names, nothing to compare
+  await assert.rejects(resolveExtraPaths([{ path: path.join(forbidden, "x") }], [tmp], [short]), (e: any) => e.statusCode === 422);
+  assert.throws(() => parseExtraRoots(path.join(forbidden, "x"), [short]));
 });

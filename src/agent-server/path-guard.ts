@@ -46,15 +46,20 @@ const escapesRoot = (glob: string) =>
 // Best-effort: first fragment of the command that points outside roots, or null. Variables and subshells are not followed.
 export function shellPathProblem(command: string, cwd: string, roots: string[], platform: string = process.platform): string | null {
   const win = platform === "win32";
-  for (const frag of command.split(/[\s;|&<>()="'`]+/)) {
-    if (frag.startsWith("~")) return frag;
-    const abs = frag.startsWith("/") || (win && /^([a-z]:[\\/]|\\)/i.test(frag));
-    if (!abs && !frag.split(/[\\/]/).includes("..")) continue;
-    if (win && isReinterpreted(frag, platform)) return frag;
-    const resolved = path.resolve(cwd, frag);
-    // Exemptions compare the resolved path, so /usr/../etc/passwd is not exempt.
-    if (!win && (["/dev/null", "/dev/stdout", "/dev/stderr"].includes(resolved) || /^\/(usr|bin|sbin|lib|lib64)(\/|$)/.test(resolved))) continue;
-    if (!isAllowed(resolved, cwd, roots)) return frag;
+  const p = win ? path.win32 : path.posix; // lexical work follows the target platform; only isAllowed touches the real filesystem
+  // POSIX shells drop backslash escapes (\/etc); a second pass without quotes catches joins like .""./x.
+  const text = win ? command : command.replace(/\\/g, "");
+  for (const src of [text, text.replace(/["']/g, "")]) {
+    for (const frag of src.split(/[\s;|&<>()="'`,{}]+/)) {
+      if (frag.startsWith("~")) return frag;
+      const abs = frag.startsWith("/") || (win && /^([a-z]:[\\/]|\\)/i.test(frag));
+      if (!abs && !frag.split(/[\\/]/).includes("..")) continue;
+      if (win && isReinterpreted(frag, platform)) return frag;
+      const resolved = p.resolve(cwd, frag);
+      // Exemptions compare the resolved path, so /usr/../etc/passwd is not exempt.
+      if (!win && (["/dev/null", "/dev/stdout", "/dev/stderr"].includes(resolved) || /^\/(usr|bin|sbin|lib|lib64)(\/|$)/.test(resolved))) continue;
+      if (!isAllowed(resolved, cwd, roots)) return frag;
+    }
   }
   return null;
 }

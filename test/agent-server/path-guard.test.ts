@@ -336,14 +336,28 @@ test("shellPathProblem: 명령 문자열 검사 표", () => {
     ["curl https://example.com/a/b", true],
   ];
   for (const [cmd, run] of pass) if (run) assert.equal(shellPathProblem(cmd, W, roots), null, cmd);
-  const deny: [string, boolean][] = [
-    [`cat ${O}/secret`, true], [`cat ../../${path.relative(path.dirname(path.dirname(W)), O)}/x`, true], ["cd .. && ls", true],
-    ["cat ~/.ssh/id_rsa", true], [`echo x > "${O}/f"`, true], ["cat /etc/passwd", posixOnly], ["ls /tmp", posixOnly],
-    ["cat /usr/../etc/passwd", posixOnly], ["cat /dev/null/../../etc/x", posixOnly], ["type C:\\Windows\\win.ini", winOnly],
-    ["cat /c/Windows/win.ini", winOnly], ["dir \\\\host\\share", winOnly],
+  const up = `../../${path.relative(path.dirname(path.dirname(W)), O)}/x`;
+  const deny: [string, string, boolean][] = [
+    [`cat ${O}/secret`, `${O}/secret`, true], [`cat ${up}`, up, true], ["cd .. && ls", "..", true],
+    ["cat ~/.ssh/id_rsa", "~/.ssh/id_rsa", true], [`echo x > "${O}/f"`, `${O}/f`, true],
+    ["type C:\\Windows\\win.ini", "C:\\Windows\\win.ini", winOnly], ["cat /c/Windows/win.ini", "/c/Windows/win.ini", winOnly],
+    ["dir \\\\host\\share", "\\\\host\\share", winOnly],
   ];
-  for (const [cmd, run] of deny) if (run) assert.notEqual(shellPathProblem(cmd, W, roots), null, cmd);
+  for (const [cmd, frag, run] of deny) if (run) assert.equal(shellPathProblem(cmd, W, roots), frag, cmd);
   assert.notEqual(shellPathProblem("/usr/bin/env x", W, roots, "win32"), null); // exemptions are non-win32 only
+});
+
+test("shellPathProblem: POSIX 규칙은 어느 호스트에서나 platform=linux로 시험", () => {
+  const roots = ["/work"], L = "linux";
+  for (const cmd of ["cmd 2>/dev/null", "/usr/bin/env node x.js", "cat /dev/stdout /bin/ls /lib64/x"]) assert.equal(shellPathProblem(cmd, "/work", roots, L), null, cmd);
+  const deny: [string, string][] = [
+    ["cat /etc/passwd", "/etc/passwd"], ["ls /tmp", "/tmp"], ["cat /usr/../etc/passwd", "/usr/../etc/passwd"],
+    ["cat /dev/null/../../etc/x", "/dev/null/../../etc/x"],
+    ["cat \\/etc/passwd", "/etc/passwd"], ["cat \\.\\./\\.\\./etc/passwd", "../../etc/passwd"], // backslash escapes
+    ["cat .\"\"./x", "../x"], ["cat .''./.''./x", "../../x"], // quote joins
+    ["cat {/etc/passwd,x}", "/etc/passwd"], ["cat a,/etc/passwd", "/etc/passwd"], ["cat {..,}/x", ".."], // brace lists
+  ];
+  for (const [cmd, frag] of deny) assert.equal(shellPathProblem(cmd, "/work", roots, L), frag, cmd);
 });
 
 test("shell 검사: 처리기", async () => {

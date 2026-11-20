@@ -139,9 +139,9 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
               <button type="button" className="sm" disabled={paths.length >= MAX_EXTRA_PATHS} onClick={addPath}>경로 추가</button>
             </div>
             {pathErr && <p role="alert" className="alert">{pathErr}</p>}
-            {isoWarn && <p className="alert">{isoWarn}</p>}
           </>
         )}
+        {isoWarn && <p className="alert">{isoWarn}</p>}
         <div className="new-row">
           <button className="primary" onClick={create}><Icon name="plus" />새 세션</button>
         </div>

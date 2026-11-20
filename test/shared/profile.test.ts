@@ -181,3 +181,15 @@ test("mcpTools: 형식에 안 맞으면 422", async () => {
   await assert422("m3", { ...ok, mcpTools: "codemode" }, "mcpTools");
   await assert422("m4", { ...ok, modelRefs: [""] }, "modelRefs");
 });
+
+test("extraPaths, allowSessionPaths: 기본값, 모양 검사, 그대로 실림", async () => {
+  await put("e1", ok);
+  const d = await loadProfile(P, "e1");
+  assert.deepEqual([d.extraPaths, d.allowSessionPaths], [[], false]);
+  const x = join(root, "x");
+  await put("e2", { ...ok, extraPaths: [{ path: x, write: true }], allowSessionPaths: true });
+  const g = await loadProfile(P, "e2");
+  assert.deepEqual([g.extraPaths, g.allowSessionPaths], [[{ path: x, write: true }], true]);
+  await assert422("e3", { ...ok, extraPaths: [{ path: "rel" }] }, "extraPaths");
+  await assert422("e4", { ...ok, allowSessionPaths: "yes" }, "allowSessionPaths");
+});

@@ -21,6 +21,7 @@ import type { SendOptions, SendResult } from "./session-runner.ts";
 
 export type ManagerConfig = {
   nfsRoot: string; logRoot: string; serverId: string; addr: string; maxActive: number; localRunDir: string;
+  extraPathRoots: string[];
   adapters: Record<string, AgentAdapter>; cliPathFor?: (profile: Profile) => string; leaseTtlMs?: number; renewMs?: number;
   container?: ContainerSetup; // from the environment; absent or incomplete: container profiles answer 422
   log?: (warning: string) => void; // operator-facing warnings

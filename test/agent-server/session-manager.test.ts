@@ -54,7 +54,7 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
   };
   const mk = (serverId: string, over: Partial<ManagerConfig> = {}) => {
     const m = new SessionManager({
-      nfsRoot, logRoot, serverId, addr: `${serverId}:1`, maxActive: 50, localRunDir,
+      nfsRoot, logRoot, serverId, addr: `${serverId}:1`, maxActive: 50, extraPathRoots: [], localRunDir,
       adapters: { pi: adapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300, ...over,
     });
     managers.push(m);

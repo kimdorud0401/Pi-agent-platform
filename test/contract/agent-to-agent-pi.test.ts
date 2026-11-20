@@ -38,7 +38,7 @@ async function stack(o: { maxActive?: number; bCallsBack?: boolean; mcpTimeoutSe
   const port = await freePort();
   const maxActive = o.maxActive ?? 10;
   const mgr = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "srv", addr: `127.0.0.1:${port}`, maxActive,
-    localRunDir: path.join(root, "local"), adapters: { pi: adapter }, cliPathFor: () => process.env.PI_CLI!, leaseTtlMs: 5000, renewMs: 500 });
+    extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: adapter }, cliPathFor: () => process.env.PI_CLI!, leaseTtlMs: 5000, renewMs: 500 });
   const app = buildAgentServer(mgr, TOKEN, { maxActive });
   await mgr.start();
   await app.listen({ port, host: "127.0.0.1" });

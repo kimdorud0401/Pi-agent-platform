@@ -51,7 +51,7 @@ export async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?
   for (const [i, maxActive] of (opts.maxActive ?? []).entries()) {
     const addr = `127.0.0.1:${ports[i]}`;
     const mgr = new SessionManager({
-      nfsRoot, logRoot, serverId: `srv${i}`, addr, maxActive, localRunDir: path.join(root, `local${i}`),
+      nfsRoot, logRoot, serverId: `srv${i}`, addr, maxActive, extraPathRoots: [], localRunDir: path.join(root, `local${i}`),
       adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
     });
     const app = buildAgentServer(mgr, TOKEN, { maxActive, ...(opts.pingMs ? { pingMs: opts.pingMs } : {}) });

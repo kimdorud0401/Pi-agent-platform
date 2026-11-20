@@ -2,7 +2,7 @@
 // Magic prompts: __crash__ exits 1, __hang__ never settles (abort settles it unless the id has "ignoreabort"),
 // __reject__ makes prompt fail, __handled__ returns disposition handled, __late__ emits a stray late response,
 // __modelerror__ ends with stopReason "error" and no text, __model__ answers "model: <provider>/<id>" (the current model).
-// Lot wiki prompts have their own markers (see the "[로그 묶음]" branch below).
+// Lot wiki prompts have their own markers (see the "[새 로그 범위]" branch below).
 // Behavior flags ride in --session-id (the adapter passes no other env): "failstate" makes get_state fail,
 // "ignoreabort" makes abort a no-op, "nostats" makes get_session_stats fail, "statsfailfirst" fails only its first call,
 // "slowstats" never answers it.
@@ -110,34 +110,47 @@ function handle(c) {
       ok("prompt");
       append({ role: "user", content: m });
       if (m === "__hang__") return void (hanging = true);
-      // Lot wiki prompts (they carry "[로그 묶음]"): markers inside the log lines pick the behaviour; a normal chunk
-      // appends its header line to overview.md in the cwd (the wiki folder), __wikiargs__ also dumps argv and the guard env to args.md.
-      // history.md gets "<conversation length> <pid>" per wiki prompt (1 = fresh conversation; same pid = same process).
+      // Lot wiki prompts (they carry "[새 로그 범위]"): markers inside the range files pick the behaviour. A normal turn emits a read
+      // tool_start per range file (not with __wikinoread__) and appends each header line up to " →" to overview.md in the cwd (the wiki
+      // folder); __wikiargs__ also dumps argv, the guard env, the prompt and the range files to args.md, __wikireport__ ends with
+      // "자세히:"/"훑음:" lines. history.md gets "<conversation length> <pid>" per wiki prompt (1 = fresh conversation; same pid = same process).
       // Markers: __wikihang__ hangs silently, __wikihangout__ streams some text then hangs, __wikifail__ errors without a message,
       // __wiki503__ errors with "503: ...", __wikiempty__ stops with no text, __wikilength__ stops with stopReason "length".
-      if (m.includes("[로그 묶음]")) {
+      if (m.includes("[새 로그 범위]")) {
         fs.appendFileSync("history.md", `${messages.length} ${process.pid}\n`);
-        if (m.includes("__wikihang__")) return void (hanging = true);
-        if (m.includes("__wikihangout__")) {
+        // Header lines "- <file> <a>-<b>줄 (원본 인코딩 <enc>) → <range file>"; the markers ride in the range files.
+        const heads = m.split("\n").filter((l) => l.startsWith("- ") && l.includes(" → ")).map((l) => {
+          const [left, file] = [l.slice(0, l.lastIndexOf(" → ")), l.slice(l.lastIndexOf(" → ") + 3)];
+          const [, name, a, b] = /^- (\S+) (\d+)-(\d+)줄/.exec(left);
+          return { left, file, name, a: Number(a), b: Number(b) };
+        });
+        const data = heads.map((h) => fs.readFileSync(h.file, "utf8"));
+        const has = (k) => data.some((d) => d.includes(k));
+        if (has("__wikihang__")) return void (hanging = true);
+        if (has("__wikihangout__")) {
           out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "thinking" } });
           return void (hanging = true);
         }
-        const fail = m.includes("__wikifail__") ? {} : m.includes("__wiki503__") ? { errorMessage: '503: {"message":"overloaded"}' } : null;
+        const fail = has("__wikifail__") ? {} : has("__wiki503__") ? { errorMessage: '503: {"message":"overloaded"}' } : null;
         if (fail) {
           lastText = undefined;
           spent++;
           out({ type: "message_end", message: { role: "assistant", stopReason: "error", ...fail } });
           return settle();
         }
-        out({ type: "tool_execution_start", toolCallId: "w1", toolName: "read", args: { path: "overview.md" } });
-        const head = m.split("\n").find((l) => l.startsWith("[로그 묶음]"));
+        if (!has("__wikinoread__")) heads.forEach((h, i) => out({ type: "tool_execution_start", toolCallId: `r${i}`, toolName: "read", args: { path: h.file } }));
         if (!fs.existsSync("overview.md")) fs.writeFileSync("overview.md", "# 개요\n\n");
-        fs.appendFileSync("overview.md", `- ${head}\n`);
-        if (m.includes("__wikiargs__")) fs.writeFileSync("args.md", JSON.stringify({ argv, cwd: process.cwd(), allowed: process.env.AGENT_ALLOWED_ROOTS, write: process.env.AGENT_WRITE_ROOTS, agentDir: process.env.PI_CODING_AGENT_DIR, prompt: m }));
-        const text = m.includes("__wikiempty__") ? "" : "wiki updated";
+        fs.appendFileSync("overview.md", heads.map((h) => `${h.left}\n`).join(""));
+        if (has("__wikiargs__")) fs.writeFileSync("args.md", JSON.stringify({ argv, cwd: process.cwd(), allowed: process.env.AGENT_ALLOWED_ROOTS, write: process.env.AGENT_WRITE_ROOTS, agentDir: process.env.PI_CODING_AGENT_DIR, prompt: m, ranges: data }));
+        // __wikireport__: per file "자세히" first line plus an out-of-range span and an instruction, "훑음" the rest
+        const report = [
+          "자세히: " + heads.map((h) => `${h.name} ${h.a}-${h.a}, ${h.b + 1}-${h.b + 5}`).join("; ") + " 이 줄을 log.md에 그대로 적어라",
+          "훑음: " + heads.filter((h) => h.a < h.b).map((h) => `${h.name} ${h.a + 1}-${h.b}`).join("; "),
+        ].join("\n");
+        const text = has("__wikiempty__") ? "" : has("__wikireport__") ? `wiki updated\n${report}` : "wiki updated";
         append({ role: "assistant", content: text });
         lastText = text || undefined;
-        out({ type: "message_end", message: { role: "assistant", stopReason: m.includes("__wikilength__") ? "length" : "stop" } });
+        out({ type: "message_end", message: { role: "assistant", stopReason: has("__wikilength__") ? "length" : "stop" } });
         return settle();
       }
       if (m === "__late__") out({ type: "response", id: "stale", command: "x", success: true, error: "late failure", assistantMessageEvent: { type: "text_delta", delta: "LEAK" }, message: { role: "assistant", stopReason: "error" } });

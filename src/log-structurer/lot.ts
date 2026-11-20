@@ -1,22 +1,24 @@
-import { appendFile, mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { paths } from "../shared/paths.ts";
 import { scanWiki } from "../shared/wiki.ts";
-import { loadState, newFile, newState, saveState } from "./store.ts";
-import { HEAD_BYTES, headHash, LINE_BYTES, readChunk } from "./tail.ts";
-import { WikiStall, wikiDir, wikiPrompt, type Wiki, type WikiRun } from "./wiki.ts";
+import { rangeMap } from "./range-map.ts";
+import { loadState, newFile, newState, saveState, type FileState } from "./store.ts";
+import { HEAD_BYTES, headHash, LINE_BYTES, readChunk, type Chunk } from "./tail.ts";
+import { WikiStall, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
 
 export type LotConfig = {
-  nfsRoot: string; logRoot: string; chunkChars: number; encoding: string;
+  nfsRoot: string; logRoot: string; rangeBytes: number; encodings: string[]; // rangeBytes: raw bytes per turn; encodings: candidates, in order
   passBudgetMs: number; tailSettleMs: number; idleStopMs: number; now: () => number; log: (o: Record<string, unknown>) => void;
 };
 export type LotDeps = { wiki: Wiki; systemOf: (name: string) => string | null; mayWrite: () => boolean; signal?: AbortSignal };
-// failed: a wiki turn failed (or Pi could not be prepared); the service waits for the next scan before trying again.
+// failed: a wiki turn failed (or Pi could not be prepared); the service waits for the next scan before trying again. chunks: turns.
 export type PassResult = { chunks: number; backlogBytes: number; failed: boolean; stopped: boolean; dormant: boolean };
 export type LotWorker = { pass(): Promise<PassResult> };
 
-export const MAX_FAILURES = 3; // same chunk, consecutive passes: then it is logged 미처리 and skipped
-// A chunk stalled (model or Pi unavailable) this long and this often counts as failed again, so a chunk that always gets 5xx still ends.
+export const MAX_FAILURES = 3; // same file, consecutive failed turns: once it was sent alone, its range is logged 미처리 and skipped
+export const MAX_TURN_FILES = 16; // files per turn; more take turns in rotation
+// A range stalled (model or Pi unavailable) this long and this often counts as failed again, so a chunk that always gets 5xx still ends.
 export const STALL_MAX_MS = 24 * 3_600_000;
 export const STALL_MAX_ATTEMPTS = 20;
 const MAX_PAGES = 200;
@@ -24,6 +26,35 @@ const MAX_PAGE_BYTES = 64 * 1024;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 type Seen = Map<string, { size: number; mtimeMs: number }>;
+
+// The "자세히:"/"훑음:" lines of the answer, for one file: only a-b numbers after its name and inside its range, 20 per kind.
+// Rebuilt from numbers, so nothing the agent wrote is copied into log.md.
+export function report(answer: string, name: string, names: string[], first: number, last: number): string {
+  const out: string[] = [];
+  const isName = (t: string, i: number) => i === 0 || !/[\w.-]/.test(t[i - 1]);
+  for (const kind of ["자세히", "훑음"]) {
+    const found: string[] = [];
+    for (const line of answer.split("\n")) {
+      const k = line.indexOf(kind + ":");
+      if (k < 0) continue;
+      const rest = line.slice(k + kind.length + 1);
+      for (let i = rest.indexOf(name); i >= 0; i = rest.indexOf(name, i + 1)) {
+        if (!isName(rest, i)) continue;
+        let seg = rest.slice(i + name.length);
+        for (const other of names) {
+          const j = other === name ? -1 : seg.indexOf(other);
+          if (j >= 0) seg = seg.slice(0, j);
+        }
+        for (const m of seg.matchAll(/(\d+)\s*-\s*(\d+)/g)) {
+          const a = Number(m[1]), b = Number(m[2]);
+          if (first <= a && a <= b && b <= last && found.length < 20) found.push(`${a}-${b}`);
+        }
+      }
+    }
+    if (found.length) out.push(`  ${kind}: ${found.join(", ")}`);
+  }
+  return out.length ? out.join("\n") : "  (보고 없음)";
+}
 
 // The service's own processing record in the wiki; the agent is told not to edit it.
 async function logLine(dir: string, line: string): Promise<void> {
@@ -63,6 +94,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
   const state = loaded ?? newState(cfg.now());
   let dirty = loaded === null; // 상태 파일이 없던 lot은 첫 차례에 기록해 peekLot이 계속 true가 되지 않게 한다
   let lagSince: number | null = null;
+  let cursor = 0; // rotation when more than MAX_TURN_FILES files have new lines
 
   return {
     async pass() {
@@ -127,23 +159,33 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
 
       if (backlog() > 0 && lagSince === null) lagSince = start;
 
-      // 2. 묶음 처리: 파일마다 한 묶음씩 돌아가며, 한 바퀴마다 예산을 본다. Pi는 첫 묶음에서 띄우고 차례가 끝나면 끈다
+      // 2. 턴: 새 내용이 있는 파일 전부(최대 16개)를 한 턴에. 실패한 파일이 있으면 그중 첫 파일만 혼자, 몫을 실패 횟수만큼 반씩 줄여서.
+      // 한 턴마다 예산을 본다. Pi는 첫 턴에서 띄우고 차례가 끝나면 끈다
       let run: WikiRun | undefined;
       try {
-        outer: for (;;) {
-          let did = false;
-          for (const name of present.keys()) {
+        for (;;) {
+          const pending = [...present.keys()].filter((n) => state.files[n].size > state.files[n].offset);
+          if (!pending.length) break;
+          const bad = pending.find((n) => state.files[n].failures);
+          let names = bad ? [bad] : pending;
+          if (names.length > MAX_TURN_FILES) {
+            const s = cursor % names.length;
+            names = [...names.slice(s), ...names.slice(0, s)].slice(0, MAX_TURN_FILES);
+            cursor = s + MAX_TURN_FILES;
+          }
+          const share = Math.max(1, Math.floor((cfg.rangeBytes >> (bad ? state.files[bad].failures! : 0)) / names.length));
+          const items: { name: string; f: FileState; chunk: Chunk; newHead: Partial<FileState> }[] = [];
+          for (const name of names) {
             const f = state.files[name];
-            if (f.size <= f.offset) continue;
             const abs = join(logs, name);
             const gone = (e: any) => {
               if (e.code === "ENOENT") return null; // 확인 뒤 사라진 파일은 다음 차례에
               throw e;
             };
-            const chunk = await readChunk(abs, f.offset, f.lines, { rangeBytes: cfg.chunkChars, lineBytes: LINE_BYTES, encodings: [cfg.encoding], enc: cfg.encoding, flushTail: cfg.now() - f.mtimeMs >= cfg.tailSettleMs }).catch(gone);
+            const chunk = await readChunk(abs, f.offset, f.lines, { rangeBytes: share, lineBytes: LINE_BYTES, encodings: cfg.encodings, enc: f.enc, flushTail: cfg.now() - f.mtimeMs >= cfg.tailSettleMs }).catch(gone);
             if (!chunk) continue; // 끝나지 않은 줄
             // 앞부분 해시는 Pi 호출 전에 잡는다. 호출 중에 바뀐 파일은 다음 차례의 비교가 교체로 잡는다.
-            // 이미 처리한 앞부분이 벌써 바뀌었으면(이 차례의 앞 묶음 처리 중 교체) 이 파일은 다음 차례에 맡긴다
+            // 이미 처리한 앞부분이 벌써 바뀌었으면(이 차례의 앞 턴 처리 중 교체) 이 파일은 다음 차례에 맡긴다
             let newHead = {};
             if (f.headLen < HEAD_BYTES) {
               if (f.headLen > 0 && (await headHash(abs, f.headLen).catch(gone)) !== f.headHash) continue;
@@ -152,60 +194,90 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
               if (h === null) continue;
               newHead = { headLen: len, headHash: h };
             }
-            if (!run) {
-              try {
-                run = await deps.wiki.open(lot, deps.signal);
-              } catch (e) {
-                // 프로파일·실행 폴더 문제: 묶음 탓이 아니므로 세지 않고 다음 확인에 다시 한다
-                if (!deps.mayWrite()) return result(true);
-                failed = true;
-                cfg.log({ lot, msg: "wiki unavailable", error: errMsg(e) });
-                break outer;
-              }
-            }
-            const last = chunk.firstLine + chunk.lines.length - 1;
-            const pages = (await scanWiki(wiki)).pages.map((x) => x.path);
-            let error: unknown = null;
+            items.push({ name, f, chunk, newHead });
+          }
+          if (!items.length) break;
+          if (!run) {
             try {
-              await run.send(wikiPrompt({ lot, file: name, logDir: logs, system: deps.systemOf(name), chunk, pages }));
+              run = await deps.wiki.open(lot, deps.signal);
             } catch (e) {
-              error = e ?? new Error("wiki turn failed");
-            }
-            if (!deps.mayWrite()) return result(true); // 임대 상실·종료로 끊긴 차례는 실패로 세지 않는다
-            if (error instanceof WikiStall) {
-              // 모델·Pi를 쓸 수 없음: 묶음 탓이 아니므로 세지 않고 다음 확인에 다시. 같은 위치에서 너무 오래 멈추면 실패로 센다
-              f.stalledSince ??= cfg.now();
-              f.stalls = (f.stalls ?? 0) + 1;
-              if (f.stalls < STALL_MAX_ATTEMPTS || cfg.now() - f.stalledSince < STALL_MAX_MS) {
-                failed = true;
-                cfg.log({ lot, file: name, lines: [chunk.firstLine, last], stalls: f.stalls, msg: "stalled", error: errMsg(error) });
-                await saveState(out, state);
-                break outer;
-              }
-            }
-            if (error !== null) {
+              // 프로파일·실행 폴더 문제: 범위 탓이 아니므로 세지 않고 다음 확인에 다시 한다
+              if (!deps.mayWrite()) return result(true);
               failed = true;
-              f.failures = (f.failures ?? 0) + 1;
-              cfg.log({ lot, file: name, lines: [chunk.firstLine, last], failures: f.failures, msg: "wiki turn failed", error: errMsg(error) });
-              if (f.failures < MAX_FAILURES) {
-                await saveState(out, state);
-                break outer;
-              }
-              state.unprocessed = (state.unprocessed ?? 0) + 1;
+              cfg.log({ lot, msg: "wiki unavailable", error: errMsg(e) });
+              break;
             }
-            await logLine(wiki, `- ${new Date(cfg.now()).toISOString()} ${name} ${chunk.firstLine}-${last} ${error === null ? "ok" : "미처리"}`);
+          }
+          // 범위 파일: 원래 줄 번호를 붙인 UTF-8 사본. 턴마다 새로 쓴다
+          await rm(run.rangeDir, { recursive: true, force: true });
+          await mkdir(run.rangeDir, { recursive: true });
+          const ranges: RangeInfo[] = [];
+          let fallback = 0, escaped = 0;
+          for (const [i, { name, chunk: c }] of items.entries()) {
+            const file = join(run.rangeDir, `r${i + 1}.txt`);
+            await writeFile(file, c.lines.map((l, j) => `${c.firstLine + j}|${c.notes[j] ? `[${c.notes[j]}]` : ""} ${l}\n`).join(""));
+            const notes = [c.fallback && `[enc:…] 다른 인코딩으로 읽은 줄 ${c.fallback}개`, c.escaped && `[bytes] 읽지 못한 바이트를 \\xNN으로 남긴 줄 ${c.escaped}개`].filter((x): x is string => !!x);
+            const map = rangeMap(c.lines, c.firstLine, { maxBytes: Math.max(1024, Math.floor(8192 / items.length)), notes });
+            ranges.push({ file: name, system: deps.systemOf(name), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
+            fallback += c.fallback;
+            escaped += c.escaped;
+          }
+          const pages = (await scanWiki(wiki)).pages.map((x) => x.path);
+          const spans = ranges.map((r) => `${r.file} ${r.first}-${r.last}`);
+          let error: unknown = null;
+          let answer = "";
+          try {
+            answer = await run.send(wikiPrompt({ lot, logDir: logs, pages, ranges }), { ranges: spans, fallback, escaped });
+          } catch (e) {
+            error = e ?? new Error("wiki turn failed");
+          }
+          if (!deps.mayWrite()) return result(true); // 임대 상실·종료로 끊긴 차례는 실패로 세지 않는다
+          const now = cfg.now();
+          if (error instanceof WikiStall) {
+            // 모델·Pi를 쓸 수 없음: 범위 탓이 아니므로 세지 않고 다음 확인에 다시. 같은 위치에서 너무 오래 멈추면 실패로 센다
+            for (const { f } of items) {
+              f.stalledSince ??= now;
+              f.stalls = (f.stalls ?? 0) + 1;
+            }
+            if (!items.some(({ f }) => f.stalls! >= STALL_MAX_ATTEMPTS && now - f.stalledSince! >= STALL_MAX_MS)) {
+              failed = true;
+              cfg.log({ lot, ranges: spans, stalls: items[0].f.stalls, msg: "stalled", error: errMsg(error) });
+              await saveState(out, state);
+              break;
+            }
+          }
+          if (error !== null) {
+            failed = true;
+            for (const { f } of items) f.failures = (f.failures ?? 0) + 1;
+            cfg.log({ lot, ranges: spans, failures: items[0].f.failures, msg: "wiki turn failed", error: errMsg(error) });
+            // 미처리는 혼자 보낸 파일만: 여럿이 함께 실패하면 다음 턴부터 하나씩 따로 시도한다
+            if (items.length > 1 || items[0].f.failures! < MAX_FAILURES) {
+              await saveState(out, state);
+              break;
+            }
+            state.unprocessed = (state.unprocessed ?? 0) + 1;
+          }
+          const at = new Date(now).toISOString();
+          for (const { name, f, chunk: c, newHead } of items) {
+            const last = c.firstLine + c.lines.length - 1;
+            const extra = [c.fallback && `대체 ${c.fallback}줄`, c.escaped && `바이트 ${c.escaped}줄`].filter(Boolean).join(", ");
+            await logLine(wiki, `- ${at} ${name} ${c.firstLine}-${last} ${error === null ? "ok" : "미처리"}${extra ? ` (${extra})` : ""}` +
+              (error === null ? "\n" + report(answer, name, items.map((x) => x.name), c.firstLine, last) : ""));
+            if (c.enc !== undefined && c.enc !== f.enc) {
+              cfg.log({ lot, file: name, msg: "encoding detected", enc: c.enc, ...(f.enc ? { was: f.enc } : {}) });
+              f.enc = c.enc;
+              f.encAt = now;
+            }
             Object.assign(f, newHead);
-            f.offset = chunk.end;
-            f.lines += chunk.lines.length;
+            f.offset = c.end;
+            f.lines += c.lines.length;
             delete f.failures;
             delete f.stalls;
             delete f.stalledSince;
-            await saveState(out, state);
-            chunks++;
-            did = true;
-            if (error !== null) break outer;
           }
-          if (!did || cfg.now() - start >= cfg.passBudgetMs) break;
+          await saveState(out, state);
+          chunks++;
+          if (error !== null || cfg.now() - start >= cfg.passBudgetMs) break;
         }
       } finally {
         await run?.close();

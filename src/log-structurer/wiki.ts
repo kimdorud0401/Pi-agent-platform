@@ -81,10 +81,12 @@ const RULES = [
 
 const STEPS = [
   "1) [범위 지도]로 읽을 곳을 정한다.",
-  "2) 범위 파일을 read(한 번에 300줄 이하)와 grep으로 골라 읽는다. 오류 주변과 처음 보는 틀을 먼저 읽는다.",
+  "2) 범위 파일을 read(한 번에 300줄 이하)와 grep으로 골라 읽는다. 오류 주변과 처음 보는 틀을 먼저 읽는다. [범위 지도]의 드문 줄은 조치·복구·정비 기록일 수 있으니 꼭 읽는다.",
   "3) 분류한다: 기존 이슈의 연속 / 새 이슈 / 정상 반복.",
   "4) 분석한다: 앞뒤 줄, 다른 파일의 같은 시각대, 더 오래된 줄은 원본 로그 폴더에서 grep/read로 본다. log.md의 예전 `훑음` 범위도 필요하면 본다.",
-  "5) 알아낸 것은 바로 페이지에 적는다(대화가 길어지면 앞부분이 요약되어 사라질 수 있다).",
+  "5) [파일 간 시간순 사건]과 원본 로그 폴더로 같은 시각대(앞뒤 5분)의 다른 파일 사건을 비교하고, 원인 후보를 이슈 페이지의 '연관' 항목에 근거(`파일:줄`)와 함께 적는다. 확인하지 못한 인과는 '추정'으로 적는다.",
+  "6) 이슈 상태(해결/미해결)를 적기 전에 그 뒤 줄에서 조치·복구 기록을 grep으로 찾아 확인한다(예: PASS|RESET|replace|resume|복구|재가동|교체|완료).",
+  "7) 알아낸 것은 바로 페이지에 적는다(대화가 길어지면 앞부분이 요약되어 사라질 수 있다).",
   "끝나면 마지막 답을 이 두 줄로 끝낸다(파일 이름 뒤에 줄 범위 a-b를 쉼표로, 파일 사이는 ;):",
   "자세히: a.log 120001-120450, 121900-122100; b.log 1-300",
   "훑음: a.log 120451-121899",
@@ -92,7 +94,7 @@ const STEPS = [
 
 export type RangeInfo = { file: string; system: string | null; first: number; last: number; enc?: string; path: string; map: string };
 
-export function wikiPrompt(a: { lot: string; logDir: string; pages: string[]; ranges: RangeInfo[] }): string {
+export function wikiPrompt(a: { lot: string; logDir: string; pages: string[]; ranges: RangeInfo[]; timeline?: string }): string {
   return [
     "[위키 규칙]", RULES, "",
     `[lot] ${a.lot}`,
@@ -101,6 +103,7 @@ export function wikiPrompt(a: { lot: string; logDir: string; pages: string[]; ra
     "[현재 위키 페이지]", a.pages.length ? a.pages.map((p) => `- ${p}`).join("\n") : "(없음)", "",
     "[새 로그 범위]", ...a.ranges.map((r) => `- ${r.file} ${r.first}-${r.last}줄 (원본 인코딩 ${r.enc ?? "ascii"}) → ${r.path}`), "",
     ...a.ranges.flatMap((r) => [`[범위 지도] ${r.file}`, r.map, ""]),
+    ...(a.timeline ? ["[파일 간 시간순 사건]", a.timeline, ""] : []),
     "[작업 순서]", STEPS,
   ].join("\n");
 }

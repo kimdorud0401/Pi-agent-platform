@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { rangeMap } from "../../src/log-structurer/range-map.ts";
+import { crossTimeline, rangeMap } from "../../src/log-structurer/range-map.ts";
 
 test("counts, range and notes", () => {
   const m = rangeMap(["a", "ERROR x", "warn y", "z"], 101, { notes: ["메모 하나"] });
@@ -51,4 +51,37 @@ test("R6 tags are stripped", () => {
   const m = rangeMap(["[enc:euc-kr] 오류 a 1", "[bytes] 오류 a 2"], 1);
   assert.match(m, /2회 \(줄 1~2\) 오류 a <N>/);
   assert.match(m, /1\| 오류 a 1/);
+});
+
+test("rare lines section: before distribution, 3x template excluded, capped", () => {
+  const m = rangeMap(["MAINT door seal O-ring replaced", "tick 1", "tick 2", "tick 3", "LEAK CHECK PASSED"], 7);
+  assert.match(m, /드문 줄 \(조치·복구·정비 기록일 수 있다\):\n7\| MAINT door seal O-ring replaced\n11\| LEAK CHECK PASSED/);
+  assert.doesNotMatch(m, /\d+\| tick/);
+  assert.ok(m.indexOf("드문 줄") < m.indexOf("분포:"));
+  const uniq = Array.from({ length: 100 }, (_, i) => `u${"x".repeat(i)}`);
+  assert.equal(rangeMap(uniq, 1).split("\n").filter((l) => /^\d+\| u/.test(l)).length, 30);
+  assert.ok(Buffer.byteLength(rangeMap(uniq, 1, { maxBytes: 300 })) <= 300);
+  assert.match(rangeMap(["[enc:cp949] RARE line"], 1), /1\| RARE line/);
+});
+
+test("crossTimeline: files interleaved by time, tags stripped", () => {
+  const t = crossTimeline([
+    { file: "eq1.log", lines: ["10:00:00 a ok 1", "10:00:01 a ok 2", "10:00:02 a ok 3", "10:05:30 INTERLOCK tripped"], firstLine: 10 },
+    { file: "eq2.log", lines: ["[bytes] 10:05:00 chiller stopped ERROR"], firstLine: 1 },
+  ]);
+  assert.equal(t, "10:05:00 eq2.log:1| 10:05:00 chiller stopped ERROR\n10:05:30 eq1.log:13| 10:05:30 INTERLOCK tripped");
+});
+
+test("crossTimeline: fewer than 2 files with candidates gives empty string", () => {
+  assert.equal(crossTimeline([{ file: "a", lines: ["10:00:00 ERROR"], firstLine: 1 }]), "");
+  assert.equal(crossTimeline([{ file: "a", lines: ["10:00:00 ERROR"], firstLine: 1 }, { file: "b", lines: ["no time ERROR"], firstLine: 1 }]), "");
+});
+
+test("crossTimeline: cut ends with a more line within maxBytes", () => {
+  const f = (file: string) => ({ file, firstLine: 1, lines: Array.from({ length: 10 }, (_, i) => `10:00:0${i} ERROR ${file}`) });
+  const t = crossTimeline([f("a"), f("b")], 150);
+  const rows = t.split("\n");
+  assert.match(rows.at(-1)!, /^…\(\d+줄 더\)$/);
+  assert.ok(Buffer.byteLength(t) + 1 <= 150);
+  assert.equal(Number(/\((\d+)줄/.exec(rows.at(-1)!)![1]) + rows.length - 1, 20);
 });

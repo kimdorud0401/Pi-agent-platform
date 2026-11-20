@@ -43,7 +43,7 @@ export function isReinterpreted(p: string, platform: string = process.platform):
 const escapesRoot = (glob: string) =>
   path.isAbsolute(glob) || glob.split(/[\\/]/).includes("..");
 
-// Best-effort: first fragment of the command that points outside roots, or null. Variables and subshells are not followed.
+// Best-effort: first fragment of the command that points outside roots, or null. Variables and subshells are not followed; dot segments with a glob char (.? can expand to ..) are blocked.
 export function shellPathProblem(command: string, cwd: string, roots: string[], platform: string = process.platform): string | null {
   const win = platform === "win32";
   const p = win ? path.win32 : path.posix; // lexical work follows the target platform; only isAllowed touches the real filesystem
@@ -54,6 +54,7 @@ export function shellPathProblem(command: string, cwd: string, roots: string[], 
     // Splitting with and without ,{} (brace lists) means the second set can only add blocks.
     for (const frag of [...src.split(/[\s;|&<>()="'`]+/), ...src.split(/[\s;|&<>()="'`,{}]+/)]) {
       if (frag.startsWith("~")) return frag;
+      if (frag.split(win ? /[\\/]/ : "/").some((s) => s.startsWith(".") && /[*?[]/.test(s))) return frag;
       const abs = frag.startsWith("/") || (win && /^([a-z]:[\\/]|\\)/i.test(frag));
       if (!abs && !frag.split(/[\\/]/).includes("..")) continue;
       if (win && isReinterpreted(frag, platform)) return frag;

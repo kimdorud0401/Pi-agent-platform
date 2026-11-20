@@ -364,6 +364,12 @@ test("shellPathProblem: POSIX 규칙은 어느 호스트에서나 platform=linux
   for (const cmd of ["/usr/bin/env node x.js", "cmd 2>/dev/null"]) assert.equal(shellPathProblem(cmd, W2, [W2], L), null, cmd);
   // Single-quoted backslash is literal: stripping it must not make the path climb higher than the shell does.
   assert.equal(shellPathProblem("cat '.\\./../../usr/bin/x'", "/home/u/work", ["/home/u/work"], L), ".\\./../../usr/bin/x");
+  // Dot segments with a glob char can expand to .. (dash, bash < 5.2); ordinary globs pass.
+  for (const [cmd, frag] of [["cat /usr/bin/.?/.?/etc/passwd", "/usr/bin/.?/.?/etc/passwd"], ["cat /usr/bin/.[.]/.[.]/etc/passwd", "/usr/bin/.[.]/.[.]/etc/passwd"],
+    ["cat .?/.?/.?/etc/passwd", ".?/.?/.?/etc/passwd"], ["ls .*", ".*"]])
+    assert.equal(shellPathProblem(cmd, W2, [W2], L), frag, cmd);
+  for (const cmd of ["ls *.txt", "cat src/*.ts", "cat file?.log", "cat .gitignore", "ls ./sub"]) assert.equal(shellPathProblem(cmd, W2, [W2], L), null, cmd);
+  assert.equal(shellPathProblem("cat .?/x", mk(), [mk()]), ".?/x");
 });
 
 test("shell 검사: 처리기", async () => {

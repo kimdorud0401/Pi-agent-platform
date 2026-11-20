@@ -956,6 +956,38 @@ test("extra paths: 지시 줄은 실행 폴더의 SYSTEM.md 또는 APPEND_SYSTEM
   assert.equal(existsSync(path.join(specs[2]!.agentDir, "APPEND_SYSTEM.md")), false);
 });
 
+test("extra paths: 세션 경로 허용이 꺼지면 그 세션만 422, 경로 없는 세션은 계속 동작", async () => {
+  const { mk, roots, A, writeProfile } = extraSetup();
+  writeProfile({ allowSessionPaths: true });
+  const m1 = mk("s1", { extraPathRoots: roots }), m2 = mk("s2", { extraPathRoots: roots });
+  for (const m of [m1, m2]) await m.start();
+  const own = await m1.create({ ...plain(), extraPaths: [{ path: A }] }), none = await m1.create(plain());
+  await m1.send("p1", own.id, "one");
+  await m1.send("p1", none.id, "one");
+  assert.equal(await m1.drain(5000), true);
+  writeProfile({ allowSessionPaths: false });
+  await assert.rejects(m2.send("p1", own.id, "two"), (e: any) => e.statusCode === 422 && /no longer takes session paths/.test(e.message));
+  assert.equal((await m2.send("p1", none.id, "two")).text, "echo: two");
+});
+
+test("extra paths: 실행 폴더의 SYSTEM.md를 못 읽으면 시작하지 않음", async () => {
+  const { mk, prof, specs, roots, A, writeProfile } = extraSetup();
+  writeProfile({ extraPaths: [{ path: A }] });
+  mkdirSync(path.join(prof, "agent", "SYSTEM.md")); // readFile fails with EISDIR on every platform
+  const m = mk("s1", { extraPathRoots: roots });
+  await m.start();
+  await assert.rejects(m.send("p1", (await m.create(plain())).id, "x"));
+  assert.equal(specs.length, 0);
+});
+
+test("extraPathInfo: 정지 뒤에는 거절", async () => {
+  const { mk } = extraSetup();
+  const m = mk("s1");
+  await m.start();
+  await m.stop();
+  await assert.rejects(m.extraPathInfo("p1"), (e: any) => e.statusCode === 503);
+});
+
 test("extraPathInfo: 상한과 세션 경로 허용 여부", async () => {
   const { mk, roots, writeProfile } = extraSetup();
   writeProfile({ allowSessionPaths: true });

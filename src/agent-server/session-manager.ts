@@ -372,6 +372,10 @@ export class SessionManager {
       }
       if (meta.filesDir !== "pi") throw Object.assign(new Error("session predates container isolation; create a new session"), { statusCode: 422 });
     }
+    // Checked before any copying; also at every start: a session handed over to another server meets that server's roots.
+    const own = meta.extraPaths ?? [];
+    if (own.length && !profile.allowSessionPaths) throw Object.assign(new Error("this profile no longer takes session paths; create a new session"), { statusCode: 422 });
+    const extra = await this.resolveExtra(mergeExtraPaths(profile.extraPaths, own));
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     await cp(profile.agentDir, agentDir, { recursive: true, force: true });
@@ -399,8 +403,6 @@ export class SessionManager {
       path.join(this.p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
     // A chosen model that was removed from the profile falls back to the default; meta keeps the choice.
     const model = meta.model && runtimeAtLeast15(profile.runtimeVersion) && (await listModelRefs(profile.agentDir)).includes(meta.model) ? meta.model : undefined;
-    // Checked at every start: a session handed over to another server meets that server's roots.
-    const extra = await this.resolveExtra(mergeExtraPaths(profile.extraPaths, meta.extraPaths ?? []));
     allowedRoots.push(...extra.map((x) => x.path));
     const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(model ? { model } : {}), ...(this.cfg.log ? { log: this.cfg.log } : {}) };
     if (container && setup && !("missing" in setup)) {
@@ -421,11 +423,11 @@ export class SessionManager {
       spec.container = { config: setup, mounts, log: this.cfg.log };
     }
     if (extra.length) {
-      const own = path.join(agentDir, "SYSTEM.md"), append = path.join(agentDir, "APPEND_SYSTEM.md");
-      const file = await stat(own).then(() => own, () => (runtimeAtLeast15(profile.runtimeVersion) ? append : null));
+      const sys = path.join(agentDir, "SYSTEM.md"), append = path.join(agentDir, "APPEND_SYSTEM.md");
+      const file = await stat(sys).then(() => sys, () => (runtimeAtLeast15(profile.runtimeVersion) ? append : null));
       if (file) {
         const lines = extra.map((x) => `- ${x.path} (${x.write ? "읽기와 쓰기" : "읽기 전용"})`).join("\n");
-        const cur = await readFile(file, "utf8").catch(() => "");
+        const cur = await readFile(file, "utf8").catch((e) => { if (e?.code === "ENOENT") return ""; throw e; });
         await rm(file, { force: true }); // the run copy may hold a symlink to the NFS original: never write through it
         await writeFile(file, `${cur}
 
@@ -443,6 +445,7 @@ ${lines}
   }
 
   async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean }> {
+    this.notStopped();
     assertName("profile", profile);
     const pr = await loadProfile(this.p, profile);
     const roots = this.cfg.extraPathRoots;

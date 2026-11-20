@@ -86,7 +86,7 @@ test("piEnv는 서버 환경변수를 물려주지 않음", () => {
   assert.equal(env.PI_TELEMETRY, "0");
   assert.equal(env.PI_SKIP_VERSION_CHECK, "1");
   assert.equal(env.AGENT_ALLOWED_ROOTS, spec.allowedRoots.join(path.delimiter));
-  const allowed = new Set(["PI_CODING_AGENT_DIR", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "PATH", "AGENT_ALLOWED_ROOTS", "SystemRoot", "USERPROFILE", "TEMP", "TMP"]);
+  const allowed = new Set(["PI_CODING_AGENT_DIR", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "PATH", "AGENT_ALLOWED_ROOTS", "AGENT_SHELL_CHECK", "SystemRoot", "USERPROFILE", "TEMP", "TMP"]);
   assert.deepEqual(Object.keys(env).filter((k) => !allowed.has(k)), []);
   assert.equal(piEnv({ ...spec, writeRoots: ["/w1", "/w2"] }).AGENT_WRITE_ROOTS, ["/w1", "/w2"].join(path.delimiter));
   assert.equal(piEnv({ ...spec, writeRoots: [] }).AGENT_WRITE_ROOTS, path.delimiter); // 빈 목록도 넘긴다(가드가 모두 거부)
@@ -404,4 +404,10 @@ test("M9: get_session_stats가 답하지 않으면 시작과 usage가 제한 시
     assert.equal(await h.usage!(), null);
     assert.ok(Date.now() - t0 < 5000);
   } finally { _stats.ms = old; await h.stop(); }
+});
+
+test("piEnv: 컨테이너가 아닐 때만 AGENT_SHELL_CHECK", () => {
+  const spec = fakeSpec();
+  assert.equal(piEnv(spec).AGENT_SHELL_CHECK, "1");
+  assert.equal("AGENT_SHELL_CHECK" in piEnv({ ...spec, container: { config: {}, log: () => {} } as any }), false);
 });

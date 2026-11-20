@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import guard, { isAllowed, isReinterpreted } from "../../src/agent-server/path-guard.ts";
+import guard, { isAllowed, isReinterpreted, shellPathProblem } from "../../src/agent-server/path-guard.ts";
 
 const BLOCK = { block: true, reason: "path outside allowed roots" };
 
@@ -321,4 +321,52 @@ test("AGENT_WRITE_ROOTS가 없으면 지금과 같음", async () => {
     assert.equal(await loadHandler()({ toolName: "other", input: {} }, {}), undefined);
     assert.equal(await loadHandler()({ toolName: "write", input: { path: path.join(root, "a.md") } }, {}), undefined);
   });
+});
+
+const winOnly = process.platform === "win32", posixOnly = !winOnly;
+const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), "shell-check-"));
+
+test("shellPathProblem: 명령 문자열 검사 표", () => {
+  const W = path.join(mk(), "work"), X = mk(), O = mk();
+  fs.mkdirSync(W);
+  const roots = [W, X];
+  const pass: [string, boolean][] = [
+    ["ls -la", true], ["cat notes.txt | grep x > out.txt", true], ["cat ./sub/a.txt", true], [`cat ${X}/a.txt`, true],
+    [`cp a.txt "${X}/b.txt"`, true], [`tool --out=${X}/r.json`, true], ["cmd 2>/dev/null", posixOnly], ["/usr/bin/env node x.js", posixOnly],
+    ["curl https://example.com/a/b", true],
+  ];
+  for (const [cmd, run] of pass) if (run) assert.equal(shellPathProblem(cmd, W, roots), null, cmd);
+  const deny: [string, boolean][] = [
+    [`cat ${O}/secret`, true], [`cat ../../${path.relative(path.dirname(path.dirname(W)), O)}/x`, true], ["cd .. && ls", true],
+    ["cat ~/.ssh/id_rsa", true], [`echo x > "${O}/f"`, true], ["cat /etc/passwd", posixOnly], ["ls /tmp", posixOnly],
+    ["cat /usr/../etc/passwd", posixOnly], ["cat /dev/null/../../etc/x", posixOnly], ["type C:\\Windows\\win.ini", winOnly],
+    ["cat /c/Windows/win.ini", winOnly], ["dir \\\\host\\share", winOnly],
+  ];
+  for (const [cmd, run] of deny) if (run) assert.notEqual(shellPathProblem(cmd, W, roots), null, cmd);
+  assert.notEqual(shellPathProblem("/usr/bin/env x", W, roots, "win32"), null); // exemptions are non-win32 only
+});
+
+test("shell 검사: 처리기", async () => {
+  const W = mk(), O = mk();
+  const c = { cwd: W };
+  const before = process.env.AGENT_SHELL_CHECK;
+  try {
+    await withEnv(W, async () => {
+      const h = loadHandler();
+      delete process.env.AGENT_SHELL_CHECK;
+      assert.equal(await h({ toolName: "bash", input: { command: `cat ${O}/s` } }, c), undefined);
+      process.env.AGENT_SHELL_CHECK = "1";
+      const r = await h({ toolName: "bash", input: { command: `cat ${O}/s` } }, c);
+      assert.equal(r?.block, true);
+      assert.match(r.reason, /^path outside allowed roots: /);
+      assert.ok(r.reason.includes(`${O}/s`));
+      assert.equal((await h({ toolName: "powershell", input: { command: `cat ${O}/s` } }, c))?.block, true);
+      assert.equal((await h({ toolName: "bash", input: { cmd: "ls" } }, c))?.block, true);
+      assert.equal(await h({ toolName: "bash", input: { command: "ls" } }, c), undefined);
+      assert.equal(await h({ toolName: "mcp__x__y", input: { command: `cat ${O}/s` } }, c), undefined);
+    });
+  } finally {
+    if (before === undefined) delete process.env.AGENT_SHELL_CHECK;
+    else process.env.AGENT_SHELL_CHECK = before;
+  }
 });

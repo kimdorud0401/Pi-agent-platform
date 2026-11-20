@@ -1,6 +1,6 @@
 // Pi extension: blocks file-tool calls whose paths fall outside AGENT_ALLOWED_ROOTS (and, when set, writes outside AGENT_WRITE_ROOTS).
 // Loaded by Pi itself (pi -e <this file>), so it may import only node: built-ins.
-// Known limit: the bash tool cannot be confined by this guard; Task 3's rule covers it.
+// The shell is only string-checked (AGENT_SHELL_CHECK=1, non-container sessions); a container confines it by mounts instead.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -43,6 +43,22 @@ export function isReinterpreted(p: string, platform: string = process.platform):
 const escapesRoot = (glob: string) =>
   path.isAbsolute(glob) || glob.split(/[\\/]/).includes("..");
 
+// Best-effort: first fragment of the command that points outside roots, or null. Variables and subshells are not followed.
+export function shellPathProblem(command: string, cwd: string, roots: string[], platform: string = process.platform): string | null {
+  const win = platform === "win32";
+  for (const frag of command.split(/[\s;|&<>()="'`]+/)) {
+    if (frag.startsWith("~")) return frag;
+    const abs = frag.startsWith("/") || (win && /^([a-z]:[\\/]|\\)/i.test(frag));
+    if (!abs && !frag.split(/[\\/]/).includes("..")) continue;
+    if (win && isReinterpreted(frag, platform)) return frag;
+    const resolved = path.resolve(cwd, frag);
+    // Exemptions compare the resolved path, so /usr/../etc/passwd is not exempt.
+    if (!win && (["/dev/null", "/dev/stdout", "/dev/stderr"].includes(resolved) || /^\/(usr|bin|sbin|lib|lib64)(\/|$)/.test(resolved))) continue;
+    if (!isAllowed(resolved, cwd, roots)) return frag;
+  }
+  return null;
+}
+
 export default function (pi: any): void {
   pi.on("tool_call", async (event: any, ctx?: any) => {
     const input = event.input ?? {};
@@ -65,6 +81,13 @@ export default function (pi: any): void {
     // Hand-written stdio servers in agent/mcp.json are skipped too: they are trusted NFS config and run only when piMcpLocal is on.
     if (typeof event.toolName === "string" && event.toolName.startsWith("mcp__")) return undefined;
     const roots = (process.env.AGENT_ALLOWED_ROOTS ?? "").split(path.delimiter).filter(Boolean);
+    // Non-container sessions: the shell has no mount confinement, so check the command text (fail closed if the field is missing).
+    if (process.env.AGENT_SHELL_CHECK === "1") {
+      if (typeof input.command === "string") {
+        const frag = shellPathProblem(input.command, cwd, roots);
+        if (frag !== null) return { block: true, reason: `path outside allowed roots: ${frag}` };
+      } else if (event.toolName === "bash" || event.toolName === "powershell") return DENY;
+    }
 
     // Tools without a path argument pass through; known file tools default to cwd.
     let target: string | undefined;

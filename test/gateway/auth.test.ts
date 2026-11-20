@@ -57,6 +57,14 @@ async function login(e: Awaited<ReturnType<typeof mk>>, subject = "alice") {
   return { r, key, cookie: cookieOf(r) };
 }
 
+test("PUBLIC_URL에 주소 여러 개: 적힌 주소는 모두 통과, 그 밖은 403", async () => {
+  const e = await mk({ publicUrl: `${ORIGIN}, https://chat2.example.com:8443/` });
+  const key = (await e.keys.issue({ subject: "alice", profiles: ["p1"] })).key;
+  for (const origin of [ORIGIN, "https://chat2.example.com:8443"]) assert.equal((await e.call("POST", "/auth/key-login", { origin }, { key })).status, 204, origin);
+  for (const origin of ["https://chat2.example.com", "https://evil.example"]) assert.equal((await e.call("POST", "/auth/key-login", { origin }, { key })).status, 403, origin);
+  assert.equal((await e.call("POST", "/auth/key-login", {}, { key })).status, 403); // Origin 없음
+});
+
 test("키 로그인 → 쿠키로 /v1/profiles", async () => {
   const e = await mk();
   const { r, cookie } = await login(e);

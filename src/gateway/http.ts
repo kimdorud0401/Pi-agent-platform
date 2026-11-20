@@ -99,7 +99,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const ops = createOps(cfg, p, (m) => app.log.warn(m));
   type Params = { Params: { profile: string; id: string } };
 
-  const originOk = (req: FastifyRequest) => req.headers.origin === new URL(cfg.login!.publicUrl).origin;
+  // PUBLIC_URL may list several addresses (comma-separated): the same gateway behind more than one proxy name.
+  const origins = new Set((cfg.login?.publicUrl ?? "").split(",").filter((s) => s.trim()).map((s) => new URL(s.trim()).origin));
+  const originOk = (req: FastifyRequest) => origins.has(req.headers.origin ?? "");
   // Authorization header wins and never falls back to the cookie; bearerOnly never reads the cookie at all.
   // Sends the error reply itself and returns null.
   async function authenticate(req: FastifyRequest, reply: FastifyReply, bearerOnly = false): Promise<Caller | null> {

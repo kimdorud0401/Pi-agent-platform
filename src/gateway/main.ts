@@ -48,10 +48,12 @@ let login: GatewayConfig["login"];
 if (env.COOKIE_SECRET) {
   if (Buffer.byteLength(env.COOKIE_SECRET) < 32) die("COOKIE_SECRET must be at least 32 bytes");
   const publicUrl = env.PUBLIC_URL ?? die("PUBLIC_URL is required when COOKIE_SECRET is set");
-  try { if (!/^https?:$/.test(new URL(publicUrl).protocol)) throw 0; } catch { die(`invalid PUBLIC_URL (need http:// or https://): ${publicUrl}`); }
+  const urls = publicUrl.split(",").map((s) => s.trim()).filter(Boolean); // several addresses: comma-separated
+  if (!urls.length) die("PUBLIC_URL is empty");
+  for (const u of urls) try { if (!/^https?:$/.test(new URL(u).protocol)) throw 0; } catch { die(`invalid PUBLIC_URL (need http:// or https://): ${u}`); }
   const secure = env.COOKIE_SECURE !== "false";
   // Browsers drop a Secure cookie on a non-localhost http page, so login would loop with no error shown.
-  if (secure && new URL(publicUrl).protocol === "http:") die(`PUBLIC_URL is http:// but cookies are Secure: use an https PUBLIC_URL, or set COOKIE_SECURE=false for local development only (${publicUrl})`);
+  if (secure && urls.some((u) => new URL(u).protocol === "http:")) die(`PUBLIC_URL is http:// but cookies are Secure: use an https PUBLIC_URL, or set COOKIE_SECURE=false for local development only (${publicUrl})`);
   login = { secret: env.COOKIE_SECRET, publicUrl, ttlMs: sessionHours * 3_600_000, secure, keyLogin: env.KEY_LOGIN !== "false" };
 }
 const adminSubjects = (env.ADMIN_SUBJECTS ?? "").split(",").map((s) => s.trim()).filter(Boolean);

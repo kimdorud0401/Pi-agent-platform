@@ -50,7 +50,7 @@ if (!existsSync(path.join(repo, "web", "dist", "index.html"))) console.log("[sta
 // Settings shared by all services; each service then gets its own PORT.
 const publicUrl = cfg.PUBLIC_URL || `http://localhost:${gwPort}`;
 // The gateway refuses Secure cookies on an http PUBLIC_URL, so the default follows the scheme.
-const base = { ...process.env, ...cfg, NFS_ROOT: nfs, LOG_ROOT: logs, PUBLIC_URL: publicUrl, COOKIE_SECURE: cfg.COOKIE_SECURE || String(publicUrl.startsWith("https:")) };
+const base = { ...process.env, ...cfg, NFS_ROOT: nfs, LOG_ROOT: logs, PUBLIC_URL: publicUrl, COOKIE_SECURE: cfg.COOKIE_SECURE || String(publicUrl.split(",").every((u) => u.trim().startsWith("https:"))) };
 // The log structurer runs the wiki agent on the WIKI_PROFILE profile; without that profile it is not started.
 const wikiProfile = cfg.WIKI_PROFILE || "lot-wiki";
 const hasWiki = existsSync(path.join(nfs, "agent", "profiles", wikiProfile, "profile.json"));

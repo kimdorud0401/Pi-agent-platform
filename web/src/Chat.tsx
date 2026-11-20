@@ -194,10 +194,10 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     if (l.role === "tool") {
       const [cls, word] = toolState(l.text);
       return (
-        <div key={i} className={`tool ${cls}`}>
-          <span className="chip"><span className="dot" aria-hidden="true" />{l.text.split(" ")[0]}{word && <span>· {word}</span>}</span>
+        <details key={i} open className={`tool ${cls}`}>
+          <summary><span className="dot" aria-hidden="true" />{l.text.split(" ")[0]}{word && <span>· {word}</span>}</summary>
           {l.cmd && <pre>{l.cmd}</pre>}
-        </div>
+        </details>
       );
     }
     if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}<MsgMeta line={l} />{i === lastUser && !locked && !err &&<button type="button" className="sm msg-act" title="글을 입력창에 가져와 고친 뒤 새 메시지로 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => edit(l.text)}>고쳐 보내기</button>}</div>;

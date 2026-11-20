@@ -240,7 +240,12 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
-    v1.post<{ Body: { profile: string; lot?: string; name?: string; extraPaths?: { path: string; write?: boolean }[] } }>("/sessions", { schema: { body: schemas.create } }, async (req, reply) => {
+    // Before the schema: its type coercion would turn a number or array workspace into a string and pass it on.
+    const noCoerce = async (req: FastifyRequest) => {
+      const w = (req.body as { workspace?: unknown } | undefined)?.workspace;
+      if (w !== undefined && typeof w !== "string") throw fail(400, "workspace must be a string");
+    };
+    v1.post<{ Body: { profile: string; lot?: string; name?: string; workspace?: string; extraPaths?: { path: string; write?: boolean }[] } }>("/sessions", { schema: { body: schemas.create }, preValidation: noCoerce }, async (req, reply) => {
       const r = await ops.createSession(ctxOf(req), req.body);
       if (Array.isArray(req.audit?.extraWrite)) req.auditEvent = "session_paths"; // set only for a created session with write paths
       return reply.code(r.status).send(r.body);

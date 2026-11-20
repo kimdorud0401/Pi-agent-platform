@@ -19,13 +19,13 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const [root, setRoot] = useState(""), [sub, setSub] = useState(""), [subW, setSubW] = useState(false), [pathErr, setPathErr] = useState("");
   useEffect(() => {
     let live = true;
-    setPaths([]); setSub(""); setSubW(false); setPathErr(""); setXp(null); setRoot(""); setWsSub(""); setWsErr("");
-    api<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(profile)}`).then((x) => { if (live) { setXp(x); setRoot(x.roots[0] ?? ""); setWsRoot(x.roots[0] ?? ""); } }, () => { if (live) setXp(null); });
+    setPaths([]); setSub(""); setSubW(false); setPathErr(""); setXp(null); setRoot(""); setWsRoot(""); setWsSub(""); setWsErr("");
+    api<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(profile)}`).then((x) => { if (live) { setXp(x); setRoot(x.roots[0] ?? ""); } }, () => { if (live) setXp(null); });
     return () => { live = false; };
   }, [profile]);
   const [wsRoot, setWsRoot] = useState(""), [wsSub, setWsSub] = useState(""), [wsErr, setWsErr] = useState("");
   const wsOn = !!xp?.workspace && xp.roots.length > 0;
-  const hasWs = wsOn && wsSub.trim() !== "";
+  const hasWs = wsOn && wsRoot !== "";
   const isoWarn = xp ? softIsolationWarning(xp.container, hasWs ? [{ path: wsRoot, write: true }, ...paths] : paths, false) : "";
   const addPath = () => {
     const full = joinUnder(root, sub);
@@ -44,10 +44,10 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     try { const s = await f(); reload(); if (s) onSelect(s); } catch (e) { setErr(errText(e)); }
   };
   const create = () => {
-    const ws = hasWs ? joinUnder(wsRoot, wsSub.trim()) : undefined;
+    const ws = hasWs ? joinUnder(wsRoot, wsSub.trim()) : undefined; // empty sub path = the root itself
     if (ws === null) { setWsErr("하위 경로는 상대 경로여야 하고 ..를 쓸 수 없습니다"); return; }
     setWsErr("");
-    return run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(ws ? { workspace: ws } : newLot ? { lot: newLot } : {}), ...(paths.length ? { extraPaths: paths } : {}) } }).then((s) => { setNewLot(""); setPaths([]); setWsSub(""); return s; }));
+    return run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(ws ? { workspace: ws } : newLot ? { lot: newLot } : {}), ...(paths.length ? { extraPaths: paths } : {}) } }).then((s) => { setNewLot(""); setPaths([]); setWsRoot(""); setWsSub(""); return s; }));
   };
   const createIn = (workspace: string) => run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, workspace } }));
   const del = (s: SessionMeta) => run(async () => {
@@ -121,8 +121,8 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
         <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" disabled={hasWs} value={newLot} onChange={(e) => setNewLot(e.target.value)} />
         {wsOn && (
           <>
-            <select aria-label="작업 폴더 상위 폴더" value={wsRoot} onChange={(e) => setWsRoot(e.target.value)}>{xp!.roots.map((r) => <option key={r}>{r}</option>)}</select>
-            <input aria-label="작업 폴더 하위 경로" placeholder="작업 폴더 하위 경로 (선택)" value={wsSub} onChange={(e) => setWsSub(e.target.value)} />
+            <select aria-label="작업 폴더 상위 폴더" value={wsRoot} onChange={(e) => setWsRoot(e.target.value)}><option value="">작업 폴더 없음</option>{xp!.roots.map((r) => <option key={r}>{r}</option>)}</select>
+            <input aria-label="작업 폴더 하위 경로" placeholder="작업 폴더 하위 경로 (선택)" disabled={!hasWs} value={wsSub} onChange={(e) => setWsSub(e.target.value)} />
             {wsErr && <p role="alert" className="alert">{wsErr}</p>}
           </>
         )}

@@ -112,7 +112,7 @@ test("tool 이벤트가 변환되고 onEvent 예외는 실행을 멈추지 않�
     const ev: AgentEvent[] = [];
     const text = await h.send("__tool__", (e) => { ev.push(e); throw new Error("listener boom"); });
     assert.ok(text.length > 0);
-    assert.deepEqual(ev.filter((e) => e.type.startsWith("tool_")), [{ type: "tool_start", name: "read" }, { type: "tool_end", name: "read", ok: true }]);
+    assert.deepEqual(ev.filter((e) => e.type.startsWith("tool_")), [{ type: "tool_start", name: "read", args: {} }, { type: "tool_end", name: "read", ok: true }]);
   } finally { await h.stop(); }
 });
 

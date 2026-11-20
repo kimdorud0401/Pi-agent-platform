@@ -130,7 +130,7 @@ class PiHandle implements AgentHandle {
     const off = this.proc.onEvent((ev) => {
       if (ev.type === "response") return; // late answer to an earlier timed-out request
       if (ev.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") emit({ type: "text", delta: String(ev.assistantMessageEvent.delta ?? "") });
-      else if (ev.type === "tool_execution_start") emit({ type: "tool_start", name: ev.toolName });
+      else if (ev.type === "tool_execution_start") emit({ type: "tool_start", name: ev.toolName, ...(ev.args === undefined ? {} : { args: ev.args }) });
       else if (ev.type === "tool_execution_end") emit({ type: "tool_end", name: ev.toolName, ok: !ev.isError });
       else if (ev.type === "message_end" && ev.message?.role === "assistant") {
         lastStop = ev.message.stopReason ?? "";

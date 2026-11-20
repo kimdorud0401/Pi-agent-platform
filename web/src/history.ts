@@ -1,4 +1,4 @@
-export type Line = { role: "user" | "assistant" | "tool"; text: string; at?: number; usage?: { input: number; output: number } };
+export type Line = { role: "user" | "assistant" | "tool"; text: string; cmd?: string; at?: number; usage?: { input: number; output: number } };
 
 // Strings must match src/agent-server/session-runner.ts (the lot summary prepended to each prompt).
 const SUMMARY_HEAD = "[lot 현황 요약]\n", REQUEST_MARK = "\n\n[요청]\n";
@@ -22,6 +22,15 @@ export function showAttach(t: string): string {
 export function splitAttach(t: string): { message: string; files: string[] } {
   const m = /\n\n첨부: ([^\n]*)$/.exec(t);
   return m ? { message: t.slice(0, m.index), files: m[1]!.split(", ") } : { message: t, files: [] };
+}
+
+// What a tool call ran, as one string: the shell command itself, or the arguments as JSON.
+export function toolCmd(args: unknown): string | undefined {
+  if (args === undefined || args === null) return undefined;
+  const c = (args as { command?: unknown }).command;
+  if (typeof c === "string") return c;
+  const j = JSON.stringify(args);
+  return j === "{}" ? undefined : j;
 }
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -63,7 +72,8 @@ export function toChat(history: unknown[]): Line[] {
         if (p?.type === "text" && typeof p.text === "string") text += p.text;
         else if (p?.type === "toolCall" && typeof p.name === "string") {
           add(text); text = "";
-          out.push({ role: "tool", text: p.arguments === undefined ? p.name : `${p.name} ${JSON.stringify(p.arguments)}` });
+          const cmd = toolCmd(p.arguments);
+          out.push({ role: "tool", text: p.name, ...(cmd === undefined ? {} : { cmd }) });
         }
       }
       add(text);

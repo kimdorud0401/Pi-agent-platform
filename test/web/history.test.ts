@@ -25,7 +25,7 @@ test("real-pi form: text parts joined, tool calls become tool lines, thinking an
   assert.deepEqual(toChat(h), [
     { role: "user", text: "summarize" },
     { role: "assistant", text: "Let me look." },
-    { role: "tool", text: 'grep {"pattern":"ERROR"}' },
+    { role: "tool", text: "grep", cmd: '{"pattern":"ERROR"}' },
     { role: "assistant", text: "done" },
   ]);
 });
@@ -74,4 +74,12 @@ test("toChat: timestamp와 usage는 숫자일 때만 읽고, 턴 합계는 마�
     { role: "user", text: "q2" },
     { role: "assistant", text: "a2" },
   ]);
+});
+
+test("toolCmd: 셸 명령은 그대로, 다른 인자는 JSON, 빈 인자는 없음", async () => {
+  const { toolCmd } = await import("../../web/src/history.ts");
+  assert.equal(toolCmd({ command: "ls -la /tmp" }), "ls -la /tmp");
+  assert.equal(toolCmd({ path: "a.txt" }), '{"path":"a.txt"}');
+  assert.equal(toolCmd({}), undefined);
+  assert.equal(toolCmd(undefined), undefined);
 });

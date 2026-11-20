@@ -4,7 +4,7 @@ import { api, errText, sendStream, unauthorized } from "./api.ts";
 import { sendsOnKey, slashMatches } from "./composer.ts";
 import type { Cmd } from "./composer.ts";
 import { SlashMenu, SLASH_ID } from "./SlashMenu.tsx";
-import { attachNote, splitAttach, toChat } from "./history.ts";
+import { attachNote, splitAttach, toChat, toolCmd } from "./history.ts";
 import { MsgMeta } from "./MsgMeta.tsx";
 import { AttachButton, AttachChips, useAttach } from "./Attach.tsx";
 import { nearBottom } from "./scroll.ts";
@@ -20,7 +20,7 @@ import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 
-type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
+type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string; args?: unknown } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
 
 // Marker lines written by history.ts; shown as small notes instead of assistant prose (true = failure).
 const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false };
@@ -135,7 +135,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       const last = l[l.length - 1];
       return last?.role === "assistant" ? [...l.slice(0, -1), { ...last, text: last.text + e.delta }] : [...l, { role: "assistant", text: e.delta }];
     });
-    else if (e.type === "tool_start") setLines((l) => [...l, { role: "tool", text: `${e.name} ...` }]);
+    else if (e.type === "tool_start") { const cmd = toolCmd(e.args); setLines((l) => [...l, { role: "tool", text: `${e.name} ...`, ...(cmd === undefined ? {} : { cmd }) }]); }
     else if (e.type === "tool_end") setLines((l) => {
       const i = l.map((x) => x.text).lastIndexOf(`${e.name} ...`);
       return i < 0 ? l : l.map((x, j) => (j === i ? { ...x, text: `${e.name} ${e.ok ? "완료" : "실패"}` } : x));
@@ -194,10 +194,10 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     if (l.role === "tool") {
       const [cls, word] = toolState(l.text);
       return (
-        <details key={i} className={`tool ${cls}`}>
-          <summary><span className="dot" aria-hidden="true" />{l.text.split(" ")[0]}{word && <span>· {word}</span>}</summary>
-          <pre>{l.text}</pre>
-        </details>
+        <div key={i} className={`tool ${cls}`}>
+          <span className="chip"><span className="dot" aria-hidden="true" />{l.text.split(" ")[0]}{word && <span>· {word}</span>}</span>
+          {l.cmd && <pre>{l.cmd}</pre>}
+        </div>
       );
     }
     if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}<MsgMeta line={l} />{i === lastUser && !locked && !err &&<button type="button" className="sm msg-act" title="글을 입력창에 가져와 고친 뒤 새 메시지로 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => edit(l.text)}>고쳐 보내기</button>}</div>;

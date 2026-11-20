@@ -165,20 +165,19 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: v
 fieldset:disabled label { color: var(--text-muted); }
 label:has(> input:disabled) { color: var(--text-muted); }
 legend { padding: 0; margin-bottom: var(--s-2); font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
-/* details (not the chat tool chips) = collapsible section */
-details:not(.tool) > summary {
+details > summary {
   display: flex; align-items: center; gap: var(--s-2); min-height: var(--control-h); margin: 0 calc(-1 * var(--s-2)); padding: var(--s-1) var(--s-2);
   border-radius: var(--r); list-style: none; font-size: var(--fs-base); font-weight: 600; cursor: pointer;
 }
-details:not(.tool) > summary::-webkit-details-marker { display: none; }
-details:not(.tool) > summary::before {
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before {
   content: ""; width: 6px; height: 6px; flex: none; margin: 0 3px; border-right: 1.5px solid var(--text-muted); border-bottom: 1.5px solid var(--text-muted);
   transform: rotate(-45deg); transition: transform .15s;
 }
-details:not(.tool)[open] > summary::before { transform: rotate(45deg); }
-details:not(.tool) > summary:hover { background: var(--hover); }
-details:not(.tool) > summary:focus-visible { outline-offset: 0; }
-details:not(.tool) > * + * { margin-top: var(--s-3); }
+details[open] > summary::before { transform: rotate(45deg); }
+details > summary:hover { background: var(--hover); }
+details > summary:focus-visible { outline-offset: 0; }
+details > * + * { margin-top: var(--s-3); }
 
 /* Badges: soft pills. Variants: neutral (default), accent, success, warn, err (danger) */
 .badge {
@@ -295,19 +294,17 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .msg.note { align-self: flex-start; font-size: var(--fs-xs); color: var(--text-muted); padding: 2px var(--s-2); border: 1px dashed var(--border-strong); border-radius: var(--r-full); }
 .msg.note.bad { color: var(--danger); border-color: var(--danger); border-style: solid; }
 .tool { align-self: flex-start; max-width: 100%; }
-.tool summary {
+.tool .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 var(--s-2); list-style: none;
   border: 1px solid var(--border); border-radius: var(--r-full); background: var(--surface);
-  font: 500 var(--fs-xs)/1 var(--mono); color: var(--text-muted); cursor: pointer;
+  font: 500 var(--fs-xs)/1 var(--mono); color: var(--text-muted);
 }
-.tool summary::-webkit-details-marker { display: none; }
-.tool summary:hover { border-color: var(--border-strong); color: var(--text); }
 .tool .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-subtle); }
 .tool.run .dot { background: var(--accent-text); animation: pulse 1s ease-in-out infinite; }
 .tool.ok .dot { background: var(--success); }
-.tool.fail summary { color: var(--danger); border-color: var(--danger); }
+.tool.fail .chip { color: var(--danger); border-color: var(--danger); }
 .tool.fail .dot { background: var(--danger); }
-.tool pre { margin: 6px 0 0; padding: var(--s-2) var(--s-3); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); }
+.tool pre { max-height: 40vh; overflow: auto; margin: 6px 0 0; padding: var(--s-2) var(--s-3); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); }
 .typing { display: inline-flex; gap: 4px; padding: var(--s-2) 0; }
 .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-subtle); animation: pulse 1.2s ease-in-out infinite; }
 .typing span:nth-child(2) { animation-delay: .15s; }

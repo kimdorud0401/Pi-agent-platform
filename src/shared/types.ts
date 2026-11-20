@@ -11,7 +11,7 @@ export type SessionMeta = {
 };
 export type AgentEvent =
   | { type: "text"; delta: string }
-  | { type: "tool_start"; name: string }
+  | { type: "tool_start"; name: string; args?: unknown }
   | { type: "tool_end"; name: string; ok: boolean }
   | { type: "done"; text: string; contextPct?: number | null }
   | { type: "error"; message: string };

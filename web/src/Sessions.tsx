@@ -3,8 +3,9 @@ import { api, errText } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import { MAX_EXTRA_PATHS, joinUnder, softIsolationWarning, withPath, type ExtraPath } from "./extra-paths.ts";
 import { matchSession } from "./session-filter.ts";
+import { groupByWorkspace, workspacePath } from "./workspaces.ts";
 
-export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; extraPaths?: ExtraPath[]; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
+export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; workspace?: string; extraPaths?: ExtraPath[]; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
 
 const label = (s: SessionMeta) => s.name || s.lot || s.id.slice(0, 8);
 
@@ -13,16 +14,19 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const [list, setList] = useState<SessionMeta[]>([]);
   const [err, setErr] = useState("");
   const [newLot, setNewLot] = useState("");
-  const [xp, setXp] = useState<{ roots: string[]; sessionPaths: boolean; container: boolean } | null>(null);
+  const [xp, setXp] = useState<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean } | null>(null);
   const [paths, setPaths] = useState<ExtraPath[]>([]);
   const [root, setRoot] = useState(""), [sub, setSub] = useState(""), [subW, setSubW] = useState(false), [pathErr, setPathErr] = useState("");
   useEffect(() => {
     let live = true;
-    setPaths([]); setSub(""); setSubW(false); setPathErr(""); setXp(null); setRoot("");
-    api<{ roots: string[]; sessionPaths: boolean; container: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(profile)}`).then((x) => { if (live) { setXp(x); setRoot(x.roots[0] ?? ""); } }, () => { if (live) setXp(null); });
+    setPaths([]); setSub(""); setSubW(false); setPathErr(""); setXp(null); setRoot(""); setWsRoot(""); setWsSub(""); setWsErr("");
+    api<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(profile)}`).then((x) => { if (live) { setXp(x); setRoot(x.roots[0] ?? ""); } }, () => { if (live) setXp(null); });
     return () => { live = false; };
   }, [profile]);
-  const isoWarn = xp ? softIsolationWarning(xp.container, paths, false) : "";
+  const [wsRoot, setWsRoot] = useState(""), [wsSub, setWsSub] = useState(""), [wsErr, setWsErr] = useState("");
+  const wsOn = !!xp?.workspace && xp.roots.length > 0;
+  const hasWs = wsOn && wsRoot !== "";
+  const isoWarn = xp ? softIsolationWarning(xp.container, hasWs ? [{ path: wsRoot, write: true }, ...paths] : paths, false) : "";
   const addPath = () => {
     const full = joinUnder(root, sub);
     if (full === null) { setPathErr("하위 경로는 상대 경로여야 하고 ..를 쓸 수 없습니다"); return; }
@@ -39,7 +43,13 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const run = async (f: () => Promise<SessionMeta | void>) => {
     try { const s = await f(); reload(); if (s) onSelect(s); } catch (e) { setErr(errText(e)); }
   };
-  const create = () => run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(newLot ? { lot: newLot } : {}), ...(paths.length ? { extraPaths: paths } : {}) } }).then((s) => { setNewLot(""); setPaths([]); return s; }));
+  const create = () => {
+    const ws = hasWs ? workspacePath(wsRoot, wsSub) : undefined;
+    if (ws === null) { setWsErr("하위 경로는 상대 경로여야 하고 ..를 쓸 수 없습니다"); return; }
+    setWsErr("");
+    return run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(ws ? { workspace: ws } : newLot ? { lot: newLot } : {}), ...(paths.length ? { extraPaths: paths } : {}) } }).then((s) => { setNewLot(""); setPaths([]); setWsRoot(""); setWsSub(""); return s; }));
+  };
+  const createIn = (workspace: string) => run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, workspace } }));
   const del = (s: SessionMeta) => run(async () => {
     await api(`/v1/sessions/${s.profile}/${s.id}`, { method: "DELETE" });
     setConfirmId("");
@@ -52,10 +62,10 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     setEditId("");
     if (selected?.id === s.id) return m;
   });
-  const item = (s: SessionMeta) => {
+  const item = (s: SessionMeta, nested = false) => {
     const sel = selected?.id === s.id;
     if (editId === s.id) return (
-      <li key={s.id} className={sel ? "sel" : ""}>
+      <li key={s.id} className={(sel ? "sel" : "") + (nested ? " in" : "")}>
         <input className="rename" aria-label="세션 이름" maxLength={100} autoFocus value={editName} onChange={(e) => setEditName(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && editName.trim()) void rename(s); else if (e.key === "Escape") setEditId(""); }} />
         <button className="sm" disabled={!editName.trim()} onClick={() => void rename(s)}>저장</button>
@@ -63,7 +73,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       </li>
     );
     return (
-      <li key={s.id} className={sel ? "sel" : ""}>
+      <li key={s.id} className={(sel ? "sel" : "") + (nested ? " in" : "")}>
         <button className="pick" aria-current={sel ? "true" : undefined} onClick={() => onSelect(s)}>
           <span className="name">{label(s)}</span>
           {s.lot && s.lot !== label(s) && <span className="badge">{s.lot}</span>}
@@ -78,24 +88,44 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       </li>
     );
   };
+  const rows = (l: SessionMeta[], canAdd: boolean) => {
+    const { loose, groups } = groupByWorkspace(l);
+    return [
+      ...loose.map((s) => item(s)),
+      ...groups.flatMap((g) => [
+        <li key={"ws:" + g.path} className="ws">
+          <span className="name" title={g.path}>{g.name}</span>
+          {canAdd && xp?.workspace && <button type="button" className="ghost icon" title={`${g.path}에 새 세션`} aria-label={`${g.path}에 새 세션`} onClick={() => void createIn(g.path)}><Icon name="plus" /></button>}
+        </li>,
+        ...g.sessions.map((s) => item(s, true)),
+      ]),
+    ];
+  };
   const shown = matchSession(list, q);
   const mine = shown.filter((s) => s.owner === subject), others = shown.filter((s) => s.owner !== subject);
   return (
     <>
-      <input type="search" aria-label="이름·lot 검색" placeholder="이름·lot 검색" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input type="search" aria-label="이름·lot·작업 폴더 검색" placeholder="이름·lot·작업 폴더 검색" value={q} onChange={(e) => setQ(e.target.value)} />
       {err && <p role="alert" className="alert">{err}</p>}
       <section aria-labelledby="h-mine">
         <h3 id="h-mine">내 세션</h3>
-        <ul className="list">{mine.map((s) => item(s))}{!mine.length && <li className="none">없음</li>}</ul>
+        <ul className="list">{rows(mine, true)}{!mine.length && <li className="none">없음</li>}</ul>
       </section>
       {others.length > 0 && (
         <section aria-labelledby="h-others">
           <h3 id="h-others">다른 사용자 세션</h3>
-          <ul className="list">{others.map((s) => item(s))}</ul>
+          <ul className="list">{rows(others, false)}</ul>
         </section>
       )}
       <div className="new">
-        <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" value={newLot} onChange={(e) => setNewLot(e.target.value)} />
+        <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" disabled={hasWs} title={hasWs ? "작업 폴더 세션은 lot에 묶을 수 없습니다" : undefined} value={newLot} onChange={(e) => setNewLot(e.target.value)} />
+        {wsOn && (
+          <>
+            <select aria-label="작업 폴더 상위 폴더" value={wsRoot} onChange={(e) => { setWsRoot(e.target.value); setWsErr(""); }}><option value="">작업 폴더 없음</option>{xp!.roots.map((r) => <option key={r}>{r}</option>)}</select>
+            <input aria-label="작업 폴더 하위 경로" placeholder="작업 폴더 하위 경로 (선택)" disabled={!hasWs} value={wsSub} onChange={(e) => { setWsSub(e.target.value); setWsErr(""); }} />
+            {wsErr && <p role="alert" className="alert">{wsErr}</p>}
+          </>
+        )}
         {xp?.sessionPaths && xp.roots.length > 0 && (
           <>
             {paths.length > 0 && <ul className="list">{paths.map((x, i) => (
@@ -109,9 +139,9 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
               <button type="button" className="sm" disabled={paths.length >= MAX_EXTRA_PATHS} onClick={addPath}>경로 추가</button>
             </div>
             {pathErr && <p role="alert" className="alert">{pathErr}</p>}
-            {isoWarn && <p className="alert">{isoWarn}</p>}
           </>
         )}
+        {isoWarn && <p className="alert">{isoWarn}</p>}
         <div className="new-row">
           <button className="primary" onClick={create}><Icon name="plus" />새 세션</button>
         </div>

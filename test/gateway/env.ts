@@ -101,7 +101,7 @@ export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" |
         const body = JSON.parse(raw || "{}");
         hits.bodies.push(body);
         if (body.extraPaths?.some((x: { path: string }) => x.path === "/data/nope")) return void res.writeHead(422, { "content-type": "application/json" }).end(JSON.stringify({ error: "path not allowed" }));
-        return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(hits.reply ?? { id: "s1", owner: "alice", ...(body.extraPaths ? { extraPaths: body.extraPaths } : {}) }));
+        return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(hits.reply ?? { id: "s1", owner: "alice", ...(body.extraPaths ? { extraPaths: body.extraPaths } : {}), ...(body.workspace ? { workspace: body.workspace } : {}) }));
       }
       if (mode === "reset") return req.socket.destroy();
       if (mode === "sse-many") { // 400 one-char deltas in one burst

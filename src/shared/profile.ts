@@ -41,6 +41,7 @@ export type Profile = {
   mcpTools: string[];
   extraPaths: ExtraPath[];
   allowSessionPaths: boolean;
+  sessionWorkspace: boolean;
   agentDir: string;
 };
 
@@ -125,6 +126,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   const shapeError = extraPathsShape(extraPaths);
   if (shapeError) return fail(`profile "${name}": extraPaths ${shapeError}`);
   if (raw.allowSessionPaths !== undefined && typeof raw.allowSessionPaths !== "boolean") return fail(`profile "${name}": allowSessionPaths must be a boolean`);
+  if (raw.sessionWorkspace !== undefined && typeof raw.sessionWorkspace !== "boolean") return fail(`profile "${name}": sessionWorkspace must be a boolean`);
 
   return {
     name,
@@ -143,6 +145,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     mcpTools: mcpTools as string[],
     extraPaths: extraPaths as ExtraPath[],
     allowSessionPaths: raw.allowSessionPaths ?? false,
+    sessionWorkspace: raw.sessionWorkspace ?? false,
     agentDir: join(dir, "agent"),
   };
 }

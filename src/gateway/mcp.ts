@@ -21,8 +21,8 @@ const ref = { profile: str, id: str };
 const { message, timeoutSec } = schemas.message.properties;
 const out = (required: string[], properties: object = {}) => ({ type: "object", required, properties });
 const sessionOut = out(["id", "profile", "owner"]);
-// Same as the HTTP create schema but without extraPaths: MCP sessions never get extra paths (their writes would go unaudited).
-const { extraPaths: _noExtraPaths, ...createProps } = schemas.create.properties;
+// Same as the HTTP create schema but without extraPaths and workspace: MCP sessions never get either (their writes would go unaudited).
+const { extraPaths: _noExtraPaths, workspace: _noWorkspace, ...createProps } = schemas.create.properties;
 const createSession = { ...schemas.create, properties: createProps };
 
 export const TOOLS: ReadonlyArray<{ name: string; description: string; inputSchema: object; outputSchema: object }> = [

@@ -192,4 +192,6 @@ test("extraPaths, allowSessionPaths: 기본값, 모양 검사, 그대로 실림"
   assert.deepEqual([g.extraPaths, g.allowSessionPaths], [[{ path: x, write: true }], true]);
   await assert422("e3", { ...ok, extraPaths: [{ path: "rel" }] }, "extraPaths");
   await assert422("e4", { ...ok, allowSessionPaths: "yes" }, "allowSessionPaths");
+  await assert422("e5", { ...ok, sessionWorkspace: "yes" }, "sessionWorkspace");
+  assert.equal(d.sessionWorkspace, false);
 });

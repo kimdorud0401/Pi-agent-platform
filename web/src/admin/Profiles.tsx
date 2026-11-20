@@ -83,10 +83,10 @@ function RuntimeWarning({ version }: { version: string }) {
 
 
 const RO = ["read", "grep", "find", "ls"], RW = ["bash", "powershell", "write", "edit"];
-type ToolsForm = { iso: string; tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string; ctx: boolean; mcp: boolean; ext: boolean; paths: ExtraPath[]; allowSp: boolean };
+type ToolsForm = { iso: string; tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string; ctx: boolean; mcp: boolean; ext: boolean; paths: ExtraPath[]; allowSp: boolean; ws: boolean };
 const toolsOf = (pj: unknown): ToolsForm => {
   const o = (pj && typeof pj === "object" ? pj : {}) as Record<string, unknown>;
-  return { iso: typeof o.isolation === "string" ? o.isolation : "account", tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "", ctx: o.piContextFiles !== false, mcp: o.piMcp !== false, ext: o.piExtensions !== false, paths: Array.isArray(o.extraPaths) ? o.extraPaths.filter((x): x is ExtraPath => !!x && typeof x.path === "string") : [], allowSp: o.allowSessionPaths === true };
+  return { iso: typeof o.isolation === "string" ? o.isolation : "account", tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "", ctx: o.piContextFiles !== false, mcp: o.piMcp !== false, ext: o.piExtensions !== false, paths: Array.isArray(o.extraPaths) ? o.extraPaths.filter((x): x is ExtraPath => !!x && typeof x.path === "string") : [], allowSp: o.allowSessionPaths === true, ws: o.sessionWorkspace === true };
 };
 
 // A flag is written when it is false or already in the file, so profiles that never had it stay byte-for-byte as they were.
@@ -186,7 +186,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
     return save(`${base}/models`, { refs, default: pick.def }, () => load("pick"));
   };
   const pi15 = atLeast15(runtime.version);
-  const isoWarn = softIsolationWarning(tf.iso === "container", tf.paths, tf.allowSp);
+  const isoWarn = softIsolationWarning(tf.iso === "container", tf.paths, tf.allowSp || tf.ws);
   const needShell = tf.tools.some((t) => !RO.includes(t));
   const saveTools = (e: React.FormEvent) => {
     e.preventDefault();
@@ -197,7 +197,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
     // Merge into the server's current profile.json (not an editor baseline), so other fields such as model are never reverted.
     return latestJson().then((o) => {
       if (!o) { setErr("profile.json을 읽을 수 없습니다"); return; }
-      return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: needShell && tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv, ...flag(o, "piContextFiles", tf.ctx), ...flag(o, "piExtensions", tf.ext), ...(tf.paths.length || "extraPaths" in o ? { extraPaths: tf.paths } : {}), ...(tf.allowSp || "allowSessionPaths" in o ? { allowSessionPaths: tf.allowSp } : {}) } }, () => { setWarn(""); load("tools"); });
+      return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: needShell && tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv, ...flag(o, "piContextFiles", tf.ctx), ...flag(o, "piExtensions", tf.ext), ...(tf.paths.length || "extraPaths" in o ? { extraPaths: tf.paths } : {}), ...(tf.allowSp || "allowSessionPaths" in o ? { allowSessionPaths: tf.allowSp } : {}), ...(tf.ws || "sessionWorkspace" in o ? { sessionWorkspace: tf.ws } : {}) } }, () => { setWarn(""); load("tools"); });
     }, (e) => { setErr(errText(e)); });
   };
   const flip = (t: string, on: boolean) => setTf({ ...tf, tools: on ? [...tf.tools, t] : tf.tools.filter((x) => x !== t) });
@@ -278,6 +278,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
             <button type="button" className="sm" disabled={!np.trim() || tf.paths.length >= MAX_EXTRA_PATHS} onClick={() => { setTf({ ...tf, paths: withPath(tf.paths, { path: np.trim(), ...(npw ? { write: true } : {}) }) }); setNp(""); setNpw(false); }}>경로 추가</button>
           </div>
           <label><input type="checkbox" checked={tf.allowSp} onChange={(e) => setTf({ ...tf, allowSp: e.target.checked })} /> 세션에서 경로 추가 허용</label>
+          <label><input type="checkbox" checked={tf.ws} onChange={(e) => setTf({ ...tf, ws: e.target.checked })} /> 세션이 작업 폴더를 정함 (워크스페이스)</label>
           {isoWarn && <p className="alert">{isoWarn}</p>}
         </fieldset>
         <label className="field">유휴 종료 시간 (초)<input type="number" min={1} value={tf.idle} onChange={(e) => setTf({ ...tf, idle: e.target.value })} /></label>

@@ -22,6 +22,7 @@ export const schemas = {
     type: "object", additionalProperties: false, required: ["profile"],
     properties: {
       profile: str, lot: str, name: str,
+      workspace: { type: "string", minLength: 1, maxLength: 1024 },
       extraPaths: {
         type: "array", maxItems: 8,
         items: { type: "object", additionalProperties: false, required: ["path"], properties: { path: { type: "string", minLength: 1, maxLength: 1024 }, write: { type: "boolean" } } },
@@ -61,7 +62,7 @@ export type Ops = {
   feedback(ctx: OpCtx, a: SessionRef & { rating: "up" | "down"; comment?: string; question?: string; answer?: string }): Promise<OpResult>;
   listProfiles(ctx: OpCtx): Promise<OpResult>;
   listSessions(ctx: OpCtx, a: { profile: string; lot?: string }): Promise<OpResult>;
-  createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string; extraPaths?: { path: string; write?: boolean }[] }): Promise<OpResult>;
+  createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string; workspace?: string; extraPaths?: { path: string; write?: boolean }[] }): Promise<OpResult>;
   extraPaths(ctx: OpCtx, a: { profile: string }): Promise<OpResult>;
   history(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   status(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
@@ -259,15 +260,19 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
       return { status: 200, body: all.filter((m) => (lot === undefined || m.lot === lot) && canUse(c, m)) };
     },
 
-    async createSession(ctx, { profile, lot, name, extraPaths }) {
+    async createSession(ctx, { profile, lot, name, workspace, extraPaths }) {
       checkNames(ctx, profile, undefined, lot);
       const c = ctx.caller;
       profileOk(c, profile);
-      const r = await toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { ...(lot ? { lot } : {}), ...(name ? { name } : {}), ...(extraPaths?.length ? { extraPaths } : {}) }));
+      const r = await toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { ...(lot ? { lot } : {}), ...(name ? { name } : {}), ...(workspace ? { workspace } : {}), ...(extraPaths?.length ? { extraPaths } : {}) }));
       // ctx.audit replaces the entry, so the name and lot checked above are passed again.
-      const made = r.status >= 200 && r.status < 300 ? (r.body as { id?: unknown; extraPaths?: unknown } | undefined) : undefined;
+      const made = r.status >= 200 && r.status < 300 ? (r.body as { id?: unknown; workspace?: unknown; extraPaths?: unknown } | undefined) : undefined;
       const sent = made?.extraPaths;
-      const extraWrite = Array.isArray(sent) ? (sent as { path: string; write?: boolean }[]).filter((x) => x.write === true).map((x) => x.path) : [];
+      // The workspace is audited from the response: that is the path the agent server actually set.
+      const extraWrite = [...new Set([
+        ...(typeof made?.workspace === "string" ? [made.workspace] : []),
+        ...(Array.isArray(sent) ? (sent as { path: string; write?: boolean }[]).filter((x) => x.write === true).map((x) => x.path) : []),
+      ])];
       if (extraWrite.length) ctx.audit({ profile, ...(lot !== undefined ? { lot } : {}), ...(typeof made?.id === "string" ? { id: made.id } : {}), extraWrite });
       return r;
     },

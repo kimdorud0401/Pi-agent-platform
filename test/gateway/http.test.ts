@@ -546,6 +546,22 @@ test("POST /v1/sessions의 extraPaths는 그대로 전달, 모양이 틀리면 4
   assert.equal((await e.call("GET", "/v1/extra-paths?profile=p2", e.k.alice)).status, 403);
 });
 
+test("POST /v1/sessions의 workspace는 1~1024자 문자열만 받아 그대로 전달, 성공하면 session_paths 감사", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const f = await fakeAgent("extra");
+  announce(e, f.addr);
+  for (const workspace of [1, "", "a".repeat(1025)]) {
+    assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", workspace })).status, 400, String(workspace).slice(0, 10));
+  }
+  assert.equal(f.hits.n, 0, "rejected bodies never reached the agent server");
+  const ok = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", workspace: "/data/work/a" });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(f.hits.bodies, [{ workspace: "/data/work/a" }]);
+  assert.equal(ok.json.workspace, "/data/work/a");
+  const l = await e.auditLines();
+  assert.deepEqual(l.map((x) => [x.event, x.id, x.extraWrite]), [["session_paths", "s1", ["/data/work/a"]]]);
+});
+
 test("쓰기 경로가 있는 세션 생성은 session_paths 감사 줄 하나(id·경로 포함), 읽기 전용·없음·실패는 기록 없음", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const f = await fakeAgent("extra");

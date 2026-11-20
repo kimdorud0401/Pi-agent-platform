@@ -6,6 +6,7 @@ export type SessionMeta = {
   filesDir?: "pi"; // "pi": Pi files live in <session>/pi; absent: legacy sessions keep them in the session folder
   model?: string; // provider/id chosen in chat; absent: the profile default
   extraPaths?: ExtraPath[];
+  workspace?: string; // as sent; the real path is resolved at every start
   contextPct?: number; // context window use after the last turn (Pi's estimate); absent: unknown
   createdAt: string; lastUsedAt: string;
 };

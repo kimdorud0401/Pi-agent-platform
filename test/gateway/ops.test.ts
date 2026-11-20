@@ -113,6 +113,33 @@ test("세션 생성은 extraPaths를 에이전트 서버에 넘기고, 쓰기 �
   assert.deepEqual(audits.at(-1), { profile: "p1", lot: "L1", id: "s1", extraWrite: ["/data/work/a"] });
 });
 
+test("세션 생성의 workspace는 에이전트 서버에 넘기고, 감사 extraWrite에서는 응답의 workspace가 맨 앞, 같은 경로는 한 번", async () => {
+  const e = await mkEnv();
+  const f = await fakeAgent("extra");
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const audits: any[] = [];
+  const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: (a: any) => { audits.push(a); } } as any;
+  const extraPaths = [{ path: "/data/work/a", write: true }, { path: "/data/work/b", write: true }];
+  const r = await ops.createSession(c, { profile: "p1", workspace: "/data/work/a", extraPaths });
+  assert.equal(r.status, 200);
+  assert.deepEqual(f.hits.bodies, [{ workspace: "/data/work/a", extraPaths }]);
+  assert.deepEqual(audits.at(-1), { profile: "p1", id: "s1", extraWrite: ["/data/work/a", "/data/work/b"] });
+  f.hits.reply = { id: "s9", owner: "alice", workspace: "/data/work/r", extraPaths: [{ path: "/data/work/s", write: true }] };
+  await ops.createSession(c, { profile: "p1", workspace: "/data/work/a", extraPaths: [{ path: "/data/work/x", write: true }] });
+  assert.deepEqual(audits.at(-1), { profile: "p1", id: "s9", extraWrite: ["/data/work/r", "/data/work/s"] }, "audit takes the workspace from the response, not the request");
+});
+
+test("에이전트 서버가 4xx를 주면 workspace도 감사 extraWrite에 없음", async () => {
+  const e = await mkEnv();
+  const f = await fakeAgent("extra");
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const audits: any[] = [];
+  const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: (a: any) => { audits.push(a); } } as any;
+  const r = await ops.createSession(c, { profile: "p1", workspace: "/data/work/a", extraPaths: [{ path: "/data/nope", write: true }] });
+  assert.equal(r.status, 422);
+  assert.deepEqual(audits, [{ profile: "p1" }]);
+});
+
 test("읽기 전용 extraPaths만 있으면 감사 항목에 extraWrite가 없음", async () => {
   const e = await mkEnv();
   const f = await fakeAgent("extra");

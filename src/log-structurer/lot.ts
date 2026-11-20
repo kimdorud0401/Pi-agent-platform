@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { paths } from "../shared/paths.ts";
 import { scanWiki } from "../shared/wiki.ts";
 import { loadState, newFile, newState, saveState } from "./store.ts";
-import { HEAD_BYTES, headHash, readChunk } from "./tail.ts";
+import { HEAD_BYTES, headHash, LINE_BYTES, readChunk } from "./tail.ts";
 import { WikiStall, wikiDir, wikiPrompt, type Wiki, type WikiRun } from "./wiki.ts";
 
 export type LotConfig = {
@@ -140,7 +140,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
               if (e.code === "ENOENT") return null; // 확인 뒤 사라진 파일은 다음 차례에
               throw e;
             };
-            const chunk = await readChunk(abs, f.offset, f.lines, { chunkChars: cfg.chunkChars, encoding: cfg.encoding, flushTail: cfg.now() - f.mtimeMs >= cfg.tailSettleMs }).catch(gone);
+            const chunk = await readChunk(abs, f.offset, f.lines, { rangeBytes: cfg.chunkChars, lineBytes: LINE_BYTES, encodings: [cfg.encoding], enc: cfg.encoding, flushTail: cfg.now() - f.mtimeMs >= cfg.tailSettleMs }).catch(gone);
             if (!chunk) continue; // 끝나지 않은 줄
             // 앞부분 해시는 Pi 호출 전에 잡는다. 호출 중에 바뀐 파일은 다음 차례의 비교가 교체로 잡는다.
             // 이미 처리한 앞부분이 벌써 바뀌었으면(이 차례의 앞 묶음 처리 중 교체) 이 파일은 다음 차례에 맡긴다

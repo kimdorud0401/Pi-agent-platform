@@ -32,7 +32,8 @@ const logMB = list(logDir).reduce((s, f) => s + statSync(f).size, 0) / 1048576;
 const turns = { turns: 0, tools: 0, rangeCalls: 0, logDirCalls: 0, wikiCalls: 0 };
 for (const l of jsonLines(serviceLog)) if (l.msg === "wiki turn") {
   turns.turns++;
-  for (const k of ["tools", "rangeCalls", "logDirCalls", "wikiCalls"]) turns[k] += l[k] || 0;
+  for (const k of ["rangeCalls", "logDirCalls", "wikiCalls"]) turns[k] += l[k] || 0;
+  for (const n of Object.values(l.tools ?? {})) turns.tools += Number(n) || 0; // per-tool counts, e.g. { read: 10, grep: 4 }
 }
 console.log(JSON.stringify({
   issuePages: pages.length, issueList: pages.map(rel).sort(),

@@ -19,9 +19,9 @@ test("wiki-check.mjs summarizes a temp wiki", () => {
     ].map((u) => JSON.stringify(u)).join("\n") + "\n");
     const svc = join(d, "svc.log");
     writeFileSync(svc, [
-      JSON.stringify({ msg: "wiki turn", tools: 3, rangeCalls: 1, logDirCalls: 1, wikiCalls: 1 }),
+      JSON.stringify({ msg: "wiki turn", tools: { read: 2, grep: 1 }, rangeCalls: 1, logDirCalls: 1, wikiCalls: 1 }),
       "not json",
-      JSON.stringify({ msg: "wiki turn", tools: 2, rangeCalls: 1, logDirCalls: 0, wikiCalls: 1 }),
+      JSON.stringify({ msg: "wiki turn", tools: { write: 2 }, rangeCalls: 1, logDirCalls: 0, wikiCalls: 1 }),
     ].join("\n"));
     const r = JSON.parse(execFileSync(process.execPath, ["tools/bench/wiki-check.mjs", wiki, logs, usage, svc], { encoding: "utf8" }));
     assert.equal(r.issuePages, 1);

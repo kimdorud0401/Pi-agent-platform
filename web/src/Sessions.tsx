@@ -3,7 +3,7 @@ import { api, errText } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import { MAX_EXTRA_PATHS, joinUnder, softIsolationWarning, withPath, type ExtraPath } from "./extra-paths.ts";
 import { matchSession } from "./session-filter.ts";
-import { groupByWorkspace } from "./workspaces.ts";
+import { groupByWorkspace, workspacePath } from "./workspaces.ts";
 
 export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; workspace?: string; extraPaths?: ExtraPath[]; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
 
@@ -44,7 +44,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     try { const s = await f(); reload(); if (s) onSelect(s); } catch (e) { setErr(errText(e)); }
   };
   const create = () => {
-    const ws = hasWs ? joinUnder(wsRoot, wsSub.trim()) : undefined; // empty sub path = the root itself
+    const ws = hasWs ? workspacePath(wsRoot, wsSub) : undefined;
     if (ws === null) { setWsErr("하위 경로는 상대 경로여야 하고 ..를 쓸 수 없습니다"); return; }
     setWsErr("");
     return run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(ws ? { workspace: ws } : newLot ? { lot: newLot } : {}), ...(paths.length ? { extraPaths: paths } : {}) } }).then((s) => { setNewLot(""); setPaths([]); setWsRoot(""); setWsSub(""); return s; }));
@@ -95,7 +95,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       ...groups.flatMap((g) => [
         <li key={"ws:" + g.path} className="ws">
           <span className="name" title={g.path}>{g.name}</span>
-          {canAdd && xp?.workspace && <button type="button" className="ghost icon" title={`${g.name}에 새 세션`} aria-label={`${g.name}에 새 세션`} onClick={() => void createIn(g.path)}><Icon name="plus" /></button>}
+          {canAdd && xp?.workspace && <button type="button" className="ghost icon" title={`${g.path}에 새 세션`} aria-label={`${g.path}에 새 세션`} onClick={() => void createIn(g.path)}><Icon name="plus" /></button>}
         </li>,
         ...g.sessions.map((s) => item(s, true)),
       ]),
@@ -118,11 +118,11 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
         </section>
       )}
       <div className="new">
-        <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" disabled={hasWs} value={newLot} onChange={(e) => setNewLot(e.target.value)} />
+        <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" disabled={hasWs} title={hasWs ? "작업 폴더 세션은 lot에 묶을 수 없습니다" : undefined} value={newLot} onChange={(e) => setNewLot(e.target.value)} />
         {wsOn && (
           <>
-            <select aria-label="작업 폴더 상위 폴더" value={wsRoot} onChange={(e) => setWsRoot(e.target.value)}><option value="">작업 폴더 없음</option>{xp!.roots.map((r) => <option key={r}>{r}</option>)}</select>
-            <input aria-label="작업 폴더 하위 경로" placeholder="작업 폴더 하위 경로 (선택)" disabled={!hasWs} value={wsSub} onChange={(e) => setWsSub(e.target.value)} />
+            <select aria-label="작업 폴더 상위 폴더" value={wsRoot} onChange={(e) => { setWsRoot(e.target.value); setWsErr(""); }}><option value="">작업 폴더 없음</option>{xp!.roots.map((r) => <option key={r}>{r}</option>)}</select>
+            <input aria-label="작업 폴더 하위 경로" placeholder="작업 폴더 하위 경로 (선택)" disabled={!hasWs} value={wsSub} onChange={(e) => { setWsSub(e.target.value); setWsErr(""); }} />
             {wsErr && <p role="alert" className="alert">{wsErr}</p>}
           </>
         )}

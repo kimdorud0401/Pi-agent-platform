@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
-import { MAX_EXTRA_PATHS, softIsolationWarning, type ExtraPath } from "../extra-paths.ts";
+import { MAX_EXTRA_PATHS, softIsolationWarning, withPath, type ExtraPath } from "../extra-paths.ts";
 import { atLeast15, PI15, REPLACE_DROPS_SKILLS } from "./gate.ts";
 import { keyProblem, refsOf } from "./model-form.ts";
 import type { StoredServer } from "./model-form.ts";
@@ -103,9 +103,14 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [keyReview, setKeyReview] = useState(false);
   const [runtime, setRuntime] = useState<{ ok: boolean; version: string }>({ ok: true, version: "" });
   const [tf, setTf] = useState<ToolsForm>(toolsOf(null));
-  const [xp, setXp] = useState<{ roots: string[]; container: boolean } | null>(null);
+  const [xp, setXp] = useState<{ roots: string[] } | null>(null);
   const [np, setNp] = useState(""), [npw, setNpw] = useState(false);
-  useEffect(() => { api<{ roots: string[]; container: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(name)}`).then(setXp, () => setXp(null)); }, [name]);
+  useEffect(() => {
+    let live = true;
+    setXp(null);
+    api<{ roots: string[] }>(`/v1/extra-paths?profile=${encodeURIComponent(name)}`).then((x) => { if (live) setXp(x); }, () => { if (live) setXp(null); });
+    return () => { live = false; };
+  }, [name]);
   const [pick, setPick] = useState<Pick>({ sel: {}, def: "" });
   const [own, setOwn] = useState<string[]>([]); // "프로파일 전용 설정" models (hand-made providers)
   const [servers, setServers] = useState<StoredServer[]>([]);
@@ -181,6 +186,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
     return save(`${base}/models`, { refs, default: pick.def }, () => load("pick"));
   };
   const pi15 = atLeast15(runtime.version);
+  const isoWarn = softIsolationWarning(tf.iso === "container", tf.paths, tf.allowSp);
   const needShell = tf.tools.some((t) => !RO.includes(t));
   const saveTools = (e: React.FormEvent) => {
     e.preventDefault();
@@ -269,10 +275,10 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
           <div className="actions">
             <input aria-label="추가할 경로 (절대 경로)" placeholder="/data/work/eq1" value={np} onChange={(e) => setNp(e.target.value)} />
             <label><input type="checkbox" checked={npw} onChange={(e) => setNpw(e.target.checked)} /> 쓰기</label>
-            <button type="button" className="sm" disabled={!np.trim() || tf.paths.length >= MAX_EXTRA_PATHS} onClick={() => { setTf({ ...tf, paths: [...tf.paths, { path: np.trim(), ...(npw ? { write: true } : {}) }] }); setNp(""); setNpw(false); }}>경로 추가</button>
+            <button type="button" className="sm" disabled={!np.trim() || tf.paths.length >= MAX_EXTRA_PATHS} onClick={() => { setTf({ ...tf, paths: withPath(tf.paths, { path: np.trim(), ...(npw ? { write: true } : {}) }) }); setNp(""); setNpw(false); }}>경로 추가</button>
           </div>
           <label><input type="checkbox" checked={tf.allowSp} onChange={(e) => setTf({ ...tf, allowSp: e.target.checked })} /> 세션에서 경로 추가 허용</label>
-          {xp && softIsolationWarning(xp.container, tf.paths, tf.allowSp) && <p className="alert">{softIsolationWarning(xp.container, tf.paths, tf.allowSp)}</p>}
+          {isoWarn && <p className="alert">{isoWarn}</p>}
         </fieldset>
         <label className="field">유휴 종료 시간 (초)<input type="number" min={1} value={tf.idle} onChange={(e) => setTf({ ...tf, idle: e.target.value })} /></label>
         <label className="field">런타임 버전<select value={tf.rv} onChange={(e) => setTf({ ...tf, rv: e.target.value })}>{[...new Set([...runtimes, tf.rv])].filter(Boolean).map((v) => <option key={v}>{v}</option>)}</select></label>

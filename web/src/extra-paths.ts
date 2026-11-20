@@ -2,9 +2,16 @@ export type ExtraPath = { path: string; write?: boolean };
 export const MAX_EXTRA_PATHS = 8;
 
 export function joinUnder(root: string, sub: string): string | null {
-  if (sub.startsWith("/") || sub.startsWith("\\") || sub.split(/[\/]/).includes("..")) return null;
-  const parts = sub.split(/[\/]/).filter(Boolean);
-  return [root.replace(/\/+$/, ""), ...parts].join("/");
+  const parts = sub.split(/[\\/]/);
+  if (/^[\\/]/.test(sub) || /^[A-Za-z]:/.test(sub) || parts.includes("..")) return null;
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  return [root.replace(/[\\/]+$/, ""), ...parts.filter(Boolean)].join(sep);
+}
+
+// Adds a path; a duplicate is not added twice, but a read-only entry becomes write if the new one is write.
+export function withPath(list: ExtraPath[], p: ExtraPath): ExtraPath[] {
+  if (!list.some((x) => x.path === p.path)) return [...list, p];
+  return p.write ? list.map((x) => (x.path === p.path ? { ...x, write: true } : x)) : list;
 }
 
 export function softIsolationWarning(container: boolean, paths: ExtraPath[], allowSessionPaths: boolean): string {

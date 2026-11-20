@@ -18,7 +18,16 @@ import { liveServers, pickServer } from "./route.ts";
 export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 export const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 export const schemas = {
-  create: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str, name: str } },
+  create: {
+    type: "object", additionalProperties: false, required: ["profile"],
+    properties: {
+      profile: str, lot: str, name: str,
+      extraPaths: {
+        type: "array", maxItems: 8,
+        items: { type: "object", additionalProperties: false, required: ["path"], properties: { path: { type: "string", minLength: 1, maxLength: 1024 }, write: { type: "boolean" } } },
+      },
+    },
+  },
   message: {
     type: "object", additionalProperties: false, required: ["message"],
     properties: {
@@ -43,7 +52,7 @@ export const schemas = {
 export type Up = { status: number; type: string; body: AsyncIterable<Buffer | string> };
 export type OpResult = { status: number; body?: unknown };
 // agentCall: the request carries AGENT_CALL_HEADER (a Pi session calling through MCP); its messages and history reads never queue.
-export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string }) => void; agentCall?: boolean };
+export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string; extraWrite?: string[] }) => void; agentCall?: boolean };
 export const AGENT_CALL_HEADER = "x-agent-call";
 export type SessionRef = { profile: string; id: string };
 export type MessageArgs = SessionRef & { message: string; timeoutSec?: number; files?: string[] };
@@ -52,7 +61,8 @@ export type Ops = {
   feedback(ctx: OpCtx, a: SessionRef & { rating: "up" | "down"; comment?: string; question?: string; answer?: string }): Promise<OpResult>;
   listProfiles(ctx: OpCtx): Promise<OpResult>;
   listSessions(ctx: OpCtx, a: { profile: string; lot?: string }): Promise<OpResult>;
-  createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string }): Promise<OpResult>;
+  createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string; extraPaths?: { path: string; write?: boolean }[] }): Promise<OpResult>;
+  extraPaths(ctx: OpCtx, a: { profile: string }): Promise<OpResult>;
   history(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   status(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   abort(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
@@ -249,11 +259,23 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
       return { status: 200, body: all.filter((m) => (lot === undefined || m.lot === lot) && canUse(c, m)) };
     },
 
-    async createSession(ctx, { profile, lot, name }) {
+    async createSession(ctx, { profile, lot, name, extraPaths }) {
       checkNames(ctx, profile, undefined, lot);
       const c = ctx.caller;
       profileOk(c, profile);
-      return toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { ...(lot ? { lot } : {}), ...(name ? { name } : {}) }));
+      const r = await toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { ...(lot ? { lot } : {}), ...(name ? { name } : {}), ...(extraPaths?.length ? { extraPaths } : {}) }));
+      // ctx.audit replaces the entry, so the name and lot checked above are passed again.
+      const sent = r.status >= 200 && r.status < 300 ? (r.body as { extraPaths?: unknown } | undefined)?.extraPaths : undefined;
+      const extraWrite = Array.isArray(sent) ? (sent as { path: string; write?: boolean }[]).filter((x) => x.write === true).map((x) => x.path) : [];
+      if (extraWrite.length) ctx.audit({ profile, ...(lot !== undefined ? { lot } : {}), extraWrite });
+      return r;
+    },
+
+    async extraPaths(ctx, { profile }) {
+      checkNames(ctx, profile);
+      const c = ctx.caller;
+      profileOk(c, profile);
+      return toResult(await dispatch(profile, null, c.subject, "GET", `/internal/extra-paths/${profile}`));
     },
 
     async history(ctx, { profile, id }) {

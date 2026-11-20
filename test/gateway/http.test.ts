@@ -527,3 +527,21 @@ test("모델을 바꾼 뒤 메시지를 보내면 fake-pi가 그 모델로 시�
   assert.equal(m.status, 200);
   assert.equal(m.json.text, "model: internal/m2");
 });
+
+test("POST /v1/sessions의 extraPaths는 그대로 전달, 모양이 틀리면 400으로 에이전트 서버에 닿지 않음; GET /v1/extra-paths는 권한을 봄", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const f = await fakeAgent("extra");
+  announce(e, f.addr);
+  const extraPaths = [{ path: "/data/work/a", write: true }];
+  const ok = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", extraPaths });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(f.hits.bodies, [{ extraPaths }]);
+  assert.deepEqual(ok.json.extraPaths, extraPaths);
+  const before = f.hits.n;
+  assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", extraPaths: [{ path: "/x", extra: 1 }] })).status, 400);
+  assert.equal(f.hits.n, before, "rejected body never reached the agent server");
+  const g = await e.call("GET", "/v1/extra-paths?profile=p1", e.k.alice);
+  assert.equal(g.status, 200);
+  assert.deepEqual(g.json, { roots: ["/data/work"], sessionPaths: true, container: false });
+  assert.equal((await e.call("GET", "/v1/extra-paths?profile=p2", e.k.alice)).status, 403);
+});

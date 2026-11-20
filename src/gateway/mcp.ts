@@ -13,7 +13,7 @@ export type McpDeps = {
   ops: Ops;
   authenticate: (req: FastifyRequest, reply: FastifyReply, bearerOnly?: boolean) => Promise<Caller | null>;
   logLine: (req: FastifyRequest, status: number) => void;
-  logTool: (subject: string, tool: string, audit: Record<string, string>, status: number, ms: number) => void;
+  logTool: (subject: string, tool: string, audit: Record<string, string | string[]>, status: number, ms: number) => void;
 };
 
 const obj = (properties: object, required: string[] = []) => ({ type: "object", additionalProperties: false, required, properties });
@@ -90,7 +90,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
           if (!validate) throw new McpError(ErrorCode.InvalidParams, "unknown tool");
           started = true;
           const t0 = Date.now();
-          let audit: Record<string, string> = {};
+          let audit: Record<string, string | string[]> = {};
           let status = 500;
           try {
             const a = request.params.arguments ?? {};
@@ -106,7 +106,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                 if (e.type === "text" && typeof e.delta === "string") { buf = (buf + e.delta).slice(-2000); if (Date.now() - last >= 250) flush(); }
                 else if (e.type === "tool_start") { flush(); notify("tool: " + String(e.name)); }
               };
-              const ctx: OpCtx = { caller, audit: (x) => { audit = x as Record<string, string>; }, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined };
+              const ctx: OpCtx = { caller, audit: (x) => { audit = x as Record<string, string | string[]>; }, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined };
               // An agent that gave up on send_message (its MCP timeout, or its own turn aborted) never reads the answer: stop the callee's turn.
               // noWait made this call the session's only work, so the abort normally hits this turn. People's calls keep running, as before.
               // shortcut: ops.abort stops whatever runs: a turn not started yet (process still starting) is missed, and a disconnect in the

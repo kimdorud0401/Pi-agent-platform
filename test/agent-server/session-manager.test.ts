@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import type { AgentAdapter } from "../../src/agent-server/adapter.ts";
+import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { assertLogRootSeparate, BusyError, cleanName, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
@@ -43,9 +43,10 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
     agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: opts.idleTimeoutSec ?? 600,
   }));
   const pids: number[] = [];
+  const specs: StartSpec[] = [];
   const ctl = { stopDelayMs: 0, stopping: false, events: [] as string[], graces: [] as (number | undefined)[] }; // test hook: slow down process stop
   const adapter: AgentAdapter = {
-    start: async (s) => { const h = await piAdapter.start(s); pids.push((h as any).pid);
+    start: async (s) => { specs.push(s); const h = await piAdapter.start(s); pids.push((h as any).pid);
       const stop = h.stop.bind(h);
       const send = h.send.bind(h);
       h.send = async (m, cb) => { ctl.events.push("send-started"); try { return await send(m, cb); } finally { ctl.events.push("send-finished"); } };
@@ -60,7 +61,7 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
     managers.push(m);
     return m;
   };
-  return { p, mk, pids, ctl, nfsRoot, localRunDir, prof };
+  return { p, mk, pids, specs, ctl, nfsRoot, localRunDir, prof };
 }
 const plain = (owner = "u1") => ({ profile: "p1", owner });
 const leaseFile = (p: ReturnType<typeof paths>, id: string) => path.join(p.sessionDir("p1", id), "lease.json");
@@ -810,6 +811,8 @@ test("drain: 쉬는 세션은 바로 놓고, 진행 중인 답은 끝나기를 �
   let done = false;
   const d = m.drain(10_000).then((r) => { done = true; return r; });
   await until(() => !alive(pids[0]));
+  // drain() does not await the drop: the process is gone a moment before the lease is released
+  for (const t = Date.now(); (await readLease(leaseFile(p, idle.id))) !== null && Date.now() - t < 5000; ) await sleep(25);
   assert.equal(await readLease(leaseFile(p, idle.id)), null); // another server can take it now
   assert.equal(JSON.parse(readFileSync(path.join(p.serversDir, "s1.json"), "utf8")).draining, true);
   await assert.rejects(m.send("p1", fresh.id, "x"), (e: any) => e.statusCode === 503 && /draining/.test(e.message));
@@ -870,4 +873,93 @@ test("drain 뒤 같은 세션의 다음 메시지는 다른 서버가 이어받�
   assert.equal(await readLease(leaseFile(p, s.id)), null);
   assert.equal((await m2.send("p1", s.id, "two")).text, "echo: two");
   assert.equal((await readLease(leaseFile(p, s.id)))!.owner, "s2");
+});
+
+// Extra paths: folders under their own temp root, outside the fake NFS, log and run folders.
+function extraSetup(profileExtra: object = {}) {
+  const s = setup();
+  const ext = mkdtempSync(path.join(tmpdir(), "sm-extra-"));
+  dirs.push(ext);
+  const [A, B] = ["a", "b"].map((n) => { mkdirSync(path.join(ext, n)); return realpathSync.native(path.join(ext, n)); });
+  const writeProfile = (extra: object) => writeFileSync(path.join(s.prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", ...extra }));
+  writeProfile(profileExtra);
+  return { ...s, ext, A, B, roots: [ext], writeProfile };
+}
+
+test("extra paths: create는 허용 안 된 프로필 400, 상한 밖 422, 통과하면 입력 그대로 meta에 남김", async () => {
+  const { mk, p, roots, A, B, ext, writeProfile } = extraSetup();
+  const m = mk("s1", { extraPathRoots: roots });
+  await m.start();
+  await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: A }] }), (e: any) => e.statusCode === 400 && /does not take session paths/.test(e.message));
+  writeProfile({ allowSessionPaths: true });
+  await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: path.join(ext, "..") }] }), (e: any) => e.statusCode === 422);
+  const s = await m.create({ ...plain(), extraPaths: [{ path: A, write: true }, { path: B }] });
+  assert.deepEqual(JSON.parse(readFileSync(path.join(p.sessionDir("p1", s.id), "meta.json"), "utf8")).extraPaths, [{ path: A, write: true }, { path: B }]);
+  assert.equal("extraPaths" in (await m.create({ ...plain(), extraPaths: [] })), false);
+});
+
+test("extra paths: specFor가 프로필과 세션 경로를 합쳐 allowedRoots와 fileWriteRoots에 넣음", async () => {
+  const { mk, specs, roots, A, B, writeProfile } = extraSetup();
+  writeProfile({ extraPaths: [{ path: A }], allowSessionPaths: true });
+  const m = mk("s1", { extraPathRoots: roots });
+  await m.start();
+  const s = await m.create({ ...plain(), extraPaths: [{ path: A, write: true }, { path: B }] });
+  await m.send("p1", s.id, "x");
+  const spec = specs[0]!;
+  assert.ok(spec.allowedRoots.includes(A) && spec.allowedRoots.includes(B));
+  assert.deepEqual(spec.fileWriteRoots, [path.dirname(spec.sessionDir), A]);
+});
+
+test("extra paths: 상한이 빈 관리자는 그 프로필만 422", async () => {
+  const { mk, p, A } = extraSetup({ extraPaths: [] });
+  mkdirSync(path.join(p.profileDir("p2"), "agent"), { recursive: true });
+  writeFileSync(path.join(p.profileDir("p2"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", extraPaths: [{ path: A }] }));
+  const m = mk("s1");
+  await m.start();
+  const a = await m.create({ profile: "p2", owner: "u1" }), b = await m.create(plain());
+  await assert.rejects(m.send("p2", a.id, "x"), (e: any) => e.statusCode === 422);
+  assert.equal((await m.send("p1", b.id, "x")).text, "echo: x");
+});
+
+test("extra paths: drain 뒤 이어받는 서버에도 같은 경로, 상한이 비면 422", async () => {
+  const { mk, specs, roots, A, writeProfile } = extraSetup();
+  writeProfile({ allowSessionPaths: true });
+  const m1 = mk("s1", { extraPathRoots: roots }), m2 = mk("s2", { extraPathRoots: roots }), m3 = mk("s3");
+  for (const m of [m1, m2, m3]) await m.start();
+  const s = await m1.create({ ...plain(), extraPaths: [{ path: A }] });
+  await m1.send("p1", s.id, "one");
+  assert.equal(await m1.drain(5000), true);
+  await m2.send("p1", s.id, "two");
+  assert.ok(specs[1]!.allowedRoots.includes(A));
+  assert.equal(await m2.drain(5000), true);
+  await assert.rejects(m3.send("p1", s.id, "three"), (e: any) => e.statusCode === 422);
+});
+
+test("extra paths: 지시 줄은 실행 폴더의 SYSTEM.md 또는 APPEND_SYSTEM.md에만 붙고 NFS 원본은 그대로", async () => {
+  const { mk, prof, specs, roots, A, writeProfile } = extraSetup();
+  writeProfile({ extraPaths: [{ path: A, write: true }] });
+  const m = mk("s1", { extraPathRoots: roots });
+  await m.start();
+  const line = `\n\n[추가 경로]\n- ${A} (읽기와 쓰기)\n쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.\n`;
+  await m.send("p1", (await m.create(plain())).id, "x");
+  assert.equal(readFileSync(path.join(specs[0]!.agentDir, "APPEND_SYSTEM.md"), "utf8"), line);
+  assert.equal(existsSync(path.join(prof, "agent", "APPEND_SYSTEM.md")), false);
+  writeFileSync(path.join(prof, "agent", "SYSTEM.md"), "base");
+  await m.send("p1", (await m.create(plain())).id, "x");
+  assert.equal(readFileSync(path.join(specs[1]!.agentDir, "SYSTEM.md"), "utf8"), `base${line}`);
+  assert.equal(existsSync(path.join(specs[1]!.agentDir, "APPEND_SYSTEM.md")), false);
+  assert.equal(readFileSync(path.join(prof, "agent", "SYSTEM.md"), "utf8"), "base");
+  // Pi 1.4: no SYSTEM.md, no append file
+  rmSync(path.join(prof, "agent", "SYSTEM.md"));
+  writeProfile({ runtimeVersion: "1.4.0", extraPaths: [{ path: A }] });
+  await m.send("p1", (await m.create(plain())).id, "x");
+  assert.equal(existsSync(path.join(specs[2]!.agentDir, "APPEND_SYSTEM.md")), false);
+});
+
+test("extraPathInfo: 상한과 세션 경로 허용 여부", async () => {
+  const { mk, roots, writeProfile } = extraSetup();
+  writeProfile({ allowSessionPaths: true });
+  const on = mk("s1", { extraPathRoots: roots }), off = mk("s2");
+  assert.deepEqual(await on.extraPathInfo("p1"), { roots, sessionPaths: true, container: false });
+  assert.deepEqual(await off.extraPathInfo("p1"), { roots: [], sessionPaths: false, container: false });
 });

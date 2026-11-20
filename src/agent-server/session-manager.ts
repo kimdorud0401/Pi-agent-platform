@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
+import { mergeExtraPaths, resolveExtraPaths } from "../shared/extra-paths.ts";
+import type { ExtraPath } from "../shared/extra-paths.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
 import { assertName, ATTACH_MARK, uploadName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
@@ -397,7 +399,10 @@ export class SessionManager {
       path.join(this.p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
     // A chosen model that was removed from the profile falls back to the default; meta keeps the choice.
     const model = meta.model && runtimeAtLeast15(profile.runtimeVersion) && (await listModelRefs(profile.agentDir)).includes(meta.model) ? meta.model : undefined;
-    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base], guardPath: GUARD_PATH, ...(model ? { model } : {}), ...(this.cfg.log ? { log: this.cfg.log } : {}) };
+    // Checked at every start: a session handed over to another server meets that server's roots.
+    const extra = await this.resolveExtra(mergeExtraPaths(profile.extraPaths, meta.extraPaths ?? []));
+    allowedRoots.push(...extra.map((x) => x.path));
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(model ? { model } : {}), ...(this.cfg.log ? { log: this.cfg.log } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
       const mounts: Mount[] = [
@@ -408,9 +413,40 @@ export class SessionManager {
       for (const dir of [this.p.lotsRoot, this.p.logRoot]) {
         if (await stat(dir).then((s) => s.isDirectory(), () => false)) mounts.push({ path: dir, readOnly: true });
       }
+      for (const x of extra) {
+        const had = mounts.find((m) => m.path === x.path);
+        if (!had) mounts.push({ path: x.path, readOnly: !x.write });
+        else if (x.write) had.readOnly = false;
+      }
       spec.container = { config: setup, mounts, log: this.cfg.log };
     }
+    if (extra.length) {
+      const own = path.join(agentDir, "SYSTEM.md"), append = path.join(agentDir, "APPEND_SYSTEM.md");
+      const file = await stat(own).then(() => own, () => (runtimeAtLeast15(profile.runtimeVersion) ? append : null));
+      if (file) {
+        const lines = extra.map((x) => `- ${x.path} (${x.write ? "읽기와 쓰기" : "읽기 전용"})`).join("\n");
+        const cur = await readFile(file, "utf8").catch(() => "");
+        await rm(file, { force: true }); // the run copy may hold a symlink to the NFS original: never write through it
+        await writeFile(file, `${cur}
+
+[추가 경로]
+${lines}
+쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.
+`);
+      }
+    }
     return spec;
+  }
+
+  private resolveExtra(items: ExtraPath[]): Promise<ExtraPath[]> {
+    return items.length ? resolveExtraPaths(items, this.cfg.extraPathRoots, [path.join(this.cfg.nfsRoot, "agent"), this.cfg.logRoot, this.cfg.localRunDir]) : Promise.resolve([]);
+  }
+
+  async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean }> {
+    assertName("profile", profile);
+    const pr = await loadProfile(this.p, profile);
+    const roots = this.cfg.extraPathRoots;
+    return { roots, sessionPaths: roots.length > 0 && pr.allowSessionPaths, container: pr.isolation === "container" };
   }
 
   // Idle processes only: a turn holds ops > 0 via use(). The drop is not awaited; a request that arrives meanwhile waits on `releasing`.
@@ -424,18 +460,23 @@ export class SessionManager {
     return { restarted, busy };
   }
 
-  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string }): Promise<SessionMeta> {
+  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[] }): Promise<SessionMeta> {
     this.notStopped();
     assertName("profile", input.profile);
     if (input.lot !== undefined) assertName("lot", input.lot);
     const id = input.id ?? randomUUID();
     assertName("session", id);
-    await loadProfile(this.p, input.profile); // 404 / 422 for an unknown or unusable profile
+    const profile = await loadProfile(this.p, input.profile); // 404 / 422 for an unknown or unusable profile
+    const extra = input.extraPaths ?? [];
+    if (extra.length) {
+      if (!profile.allowSessionPaths) throw Object.assign(new Error("this profile does not take session paths"), { statusCode: 400 });
+      await this.resolveExtra(extra); // checked now for a fast error; the session meta keeps the paths as sent
+    }
     if (await readJson<SessionMeta>(this.metaFile(input.profile, id))) throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
     const now = new Date().toISOString();
     const meta: SessionMeta = {
       id, profile: input.profile, owner: input.owner,
-      ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}),
+      ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}), ...(extra.length ? { extraPaths: extra } : {}),
       filesDir: "pi", createdAt: now, lastUsedAt: now,
     };
     await mkdir(piFilesDir(this.p.sessionDir(input.profile, id), meta), { recursive: true });

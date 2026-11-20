@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -288,4 +288,25 @@ test("container 프로파일은 allowShell 경고를 내지 않음", async () =>
   const s = await mkSession(m);
   await m.send("p1", s.id, "hi");
   assert.equal(logs.length, 0);
+});
+
+test("추가 경로: 읽기 전용은 :ro, 쓰기는 쓰기 마운트, 이미 마운트된 경로는 한 번만(읽기 전용이면 쓰기로 올림)", async () => {
+  const ext = mkdtempSync(path.join(tmpdir(), "cs-extra-"));
+  dirs.push(ext);
+  const [A, B] = ["a", "b"].map((n) => { mkdirSync(path.join(ext, n)); return realpathSync.native(path.join(ext, n)); });
+  const rt = realpathSync.native(path.dirname(FAKE_PI)); // already mounted read-only as the runtime folder
+  const { mk, runs } = setup({ ...PROFILE, extraPaths: [{ path: A }, { path: B, write: true }, { path: rt }] });
+  const m = mk({ extraPathRoots: [ext, path.dirname(rt)] });
+  await m.start();
+  await m.send("p1", (await mkSession(m)).id, "hi");
+  const c = runs()[0];
+  assert.equal(mount(c, A), `${A}:${A}:ro`);
+  assert.equal(mount(c, B), `${B}:${B}`);
+  assert.equal(c.filter((a) => a === `${rt}:${rt}:ro`).length, 1);
+  const w = setup({ ...PROFILE, extraPaths: [{ path: rt, write: true }] });
+  const m2 = w.mk({ extraPathRoots: [path.dirname(rt)] });
+  await m2.start();
+  await m2.send("p1", (await mkSession(m2)).id, "hi");
+  const vs = w.runs()[0].flatMap((a, i, all) => (all[i - 1] === "-v" && a.startsWith(`${rt}:`) ? [a] : []));
+  assert.deepEqual(vs, [`${rt}:${rt}`]);
 });

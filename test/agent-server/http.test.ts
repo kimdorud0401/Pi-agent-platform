@@ -23,6 +23,7 @@ function fake(send?: (...a: any[]) => Promise<any>) {
     list: rec("list", async () => [meta]),
     create: rec("create", async (i: any) => ({ ...meta, ...i })),
     get: rec("get", async () => meta),
+    extraPathInfo: rec("extraPathInfo", async () => ({ roots: ["/r"], sessionPaths: true, container: false })),
     running: () => false,
     send: rec("send", send ?? (async () => ({ text: "hi" }))),
     history: rec("history", async () => [{ role: "user" }]),
@@ -349,4 +350,18 @@ test("메시지: x-caller-subject를 send에 넘기고(없으면 '-'), done 이�
   const b = await post(app, "/internal/sessions/p1/s1/messages", { message: "x" }, { "x-internal-token": TOKEN });
   assert.deepEqual(sse(b.body).at(-1), { type: "done", text: "hi", contextPct: null, usage: { input: 1, output: 1 } });
   assert.deepEqual(f.calls.filter((c) => c.m === "send").map((c) => c.args[3].subject), ["홍길동", "-"]);
+});
+
+test("추가 경로: 생성 본문 검사와 조회 경로", async () => {
+  const f = fake();
+  const app = build(f);
+  const url = "/internal/sessions/p1";
+  assert.equal((await post(app, url, { extraPaths: [{ path: "/a", write: true }] })).statusCode, 200);
+  assert.deepEqual(f.calls.find((c) => c.m === "create")!.args[0].extraPaths, [{ path: "/a", write: true }]);
+  for (const bad of [Array(9).fill({ path: "/a" }), [{ path: "" }], [{ path: "/a", x: 1 }], [{ write: true }]]) {
+    assert.equal((await post(app, url, { extraPaths: bad })).statusCode, 400);
+  }
+  const r = await app.inject({ method: "GET", url: "/internal/extra-paths/p1", headers: H });
+  assert.deepEqual(r.json(), { roots: ["/r"], sessionPaths: true, container: false });
+  assert.equal((await app.inject({ method: "GET", url: "/internal/extra-paths/..%2Fx", headers: H })).statusCode, 400);
 });

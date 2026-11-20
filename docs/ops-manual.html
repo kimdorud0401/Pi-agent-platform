@@ -1454,7 +1454,7 @@ Start-ScheduledTask -TaskName agent-agent-server   # 다시 시작</code></pre><
 <div class="tbl"><table><thead><tr><th>서비스</th><th>강제 종료의 결과</th><th>다시 띄우면</th></tr></thead><tbody>
 <tr><td>에이전트 서버</td><td>진행 중인 답은 끊긴다(호출자는 오류를 받는다). Pi 자식은 함수가 함께 끝낸다. 임대는 반환되지 않고 <code>servers\127.0.0.1_8081.json</code>도 남는다</td><td>같은 <code>ADVERTISE_ADDR</code>로 뜨므로 남은 임대를 바로 다시 잡는다. 정지 4초 뒤 같은 세션 메시지가 0.3초 만에 답했다(확인됨)</td></tr>
 <tr><td>관문</td><td>진행 중인 요청이 끊긴다. 상태가 없어 다른 영향은 없다</td><td>바로 정상</td></tr>
-<tr><td>구조화 서비스</td><td>lot 임대가 남는다. 끝나지 않은 묶음은 읽은 위치가 저장되지 않아 다음 차례에 다시 보낸다(9장)</td><td>남은 임대가 만료(최대 30초)된 뒤 다시 맡는다. 측정: 새 로그 줄이 23~29초 뒤 반영됨(<code>INSTANCE_ID</code>를 고정해도 같았다)</td></tr>
+<tr><td>구조화 서비스</td><td>lot 임대가 남는다. 끝나지 않은 턴의 범위은 읽은 위치가 저장되지 않아 다음 차례에 다시 보낸다(9장)</td><td>남은 임대가 만료(최대 30초)된 뒤 다시 맡는다. 측정: 새 로그 줄이 23~29초 뒤 반영됨(<code>INSTANCE_ID</code>를 고정해도 같았다)</td></tr>
 <tr><td>메신저 연결</td><td>처리 중이던 글의 답이 사라진다. 그 글은 이미 "받음"으로 기록되어 다시 보내도 무시된다(10.5절)</td><td>사용자가 새 글로 다시 묻는다</td></tr>
 </tbody></table></div>
 <ul><li>설정을 바꾼 뒤에는 그 서비스만 끄고 켠다. 사용자가 적은 시간에 한다.</li><li>정지 확인: <code>Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='cmd.exe'" | Where-Object { $_.CommandLine -like "*$ROOT*" }</code>가 비어 있어야 한다(넷 다 끈 경우).</li></ul>

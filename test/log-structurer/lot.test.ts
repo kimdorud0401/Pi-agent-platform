@@ -296,6 +296,18 @@ test("두 파일 한 턴: 보고는 넘긴 범위 안 숫자만 다시 조립해
   assert.deepEqual(await u.logAll(), ["a.log 1-2 ok", "  (보고 없음)"]);
 });
 
+test("한 턴은 16개 파일까지, 넘으면 돌아가며", async () => {
+  const t = await mk({ rangeBytes: 16, passBudgetMs: 0 }); // 파일마다 1바이트 몫: 첫 줄만
+  const names = Array.from({ length: 17 }, (_, i) => `f${String(i).padStart(2, "0")}.log`);
+  for (const n of names) await t.write(n, "x\ny\n");
+  const w = await t.open();
+  await w.pass();
+  assert.equal((await t.seen()).length, 16);
+  assert.ok(!(await t.seen()).some((x) => x.startsWith("f16.log")));
+  await w.pass();
+  assert.ok((await t.seen()).includes("f16.log 1-1줄"));
+});
+
 test("범위 파일을 읽지 않은 턴은 실패, 위치 유지", async () => {
   const t = await mk();
   await t.write("a.log", "__wikinoread__\n");

@@ -119,7 +119,9 @@ function handle(c) {
       if (m.includes("[새 로그 범위]")) {
         fs.appendFileSync("history.md", `${messages.length} ${process.pid}\n`);
         // Header lines "- <file> <a>-<b>줄 (원본 인코딩 <enc>) → <range file>"; the markers ride in the range files.
-        const heads = m.split("\n").filter((l) => l.startsWith("- ") && l.includes(" → ")).map((l) => {
+        const all = m.split("\n");
+        const from = all.indexOf("[새 로그 범위]") + 1;
+        const heads = all.slice(from, all.indexOf("", from)).map((l) => {
           const [left, file] = [l.slice(0, l.lastIndexOf(" → ")), l.slice(l.lastIndexOf(" → ") + 3)];
           const [, name, a, b] = /^- (\S+) (\d+)-(\d+)줄/.exec(left);
           return { left, file, name, a: Number(a), b: Number(b) };

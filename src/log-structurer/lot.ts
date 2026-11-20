@@ -2,7 +2,7 @@ import { appendFile, mkdir, readdir, rm, stat, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import { paths } from "../shared/paths.ts";
 import { scanWiki } from "../shared/wiki.ts";
-import { rangeMap } from "./range-map.ts";
+import { crossTimeline, rangeMap } from "./range-map.ts";
 import { loadState, newFile, newState, saveState, type FileState } from "./store.ts";
 import { HEAD_BYTES, headHash, LINE_BYTES, readChunk, type Chunk } from "./tail.ts";
 import { WikiStall, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
@@ -222,12 +222,13 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             fallback += c.fallback;
             escaped += c.escaped;
           }
+          const timeline = crossTimeline(items.map(({ name, chunk: c }) => ({ file: name, lines: c.lines, firstLine: c.firstLine })));
           const pages = (await scanWiki(wiki)).pages.map((x) => x.path);
           const spans = ranges.map((r) => `${r.file} ${r.first}-${r.last}`);
           let error: unknown = null;
           let answer = "";
           try {
-            answer = await run.send(wikiPrompt({ lot, logDir: logs, pages, ranges }), { ranges: spans, fallback, escaped });
+            answer = await run.send(wikiPrompt({ lot, logDir: logs, pages, ranges, timeline }), { ranges: spans, fallback, escaped });
           } catch (e) {
             error = e ?? new Error("wiki turn failed");
           }

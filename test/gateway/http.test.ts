@@ -545,3 +545,17 @@ test("POST /v1/sessions의 extraPaths는 그대로 전달, 모양이 틀리면 4
   assert.deepEqual(g.json, { roots: ["/data/work"], sessionPaths: true, container: false });
   assert.equal((await e.call("GET", "/v1/extra-paths?profile=p2", e.k.alice)).status, 403);
 });
+
+test("쓰기 경로가 있는 세션 생성은 session_paths 감사 줄 하나(id·경로 포함), 읽기 전용·없음·실패는 기록 없음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const f = await fakeAgent("extra");
+  announce(e, f.addr);
+  const w = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", extraPaths: [{ path: "/data/work/a", write: true }] });
+  assert.equal(w.status, 200);
+  const l = await e.auditLines();
+  assert.deepEqual(l.map((x) => [x.event, x.profile, x.id, x.extraWrite, x.status, x.route]), [["session_paths", "p1", "s1", ["/data/work/a"], 200, "/v1/sessions"]]);
+  assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", extraPaths: [{ path: "/data/work/b" }] })).status, 200);
+  assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).status, 200);
+  assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", extraPaths: [{ path: "/data/nope", write: true }] })).status, 422);
+  assert.equal((await e.auditLines()).length, 1, "only the write-path create was recorded");
+});

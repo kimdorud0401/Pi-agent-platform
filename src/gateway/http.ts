@@ -82,7 +82,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     const event = req.auditEvent ?? (req.caller && req.method !== "GET" && req.method !== "HEAD" && route.startsWith("/v1/admin/") ? "admin" : null);
     if (!event) return;
     const a = req.audit ?? {}, sub = req.caller?.subject ?? a.subject ?? "-";
-    audit.record({ event, subject: sub, method: req.method, route, status, ...(a.target ? { target: a.target } : {}), ...(a.profile ? { profile: a.profile } : {}), ...(a.id ? { id: a.id } : {}), ...(a.lot ? { lot: a.lot } : {}) });
+    audit.record({ event, subject: sub, method: req.method, route, status, ...(a.target ? { target: a.target } : {}), ...(a.profile ? { profile: a.profile } : {}), ...(a.id ? { id: a.id } : {}), ...(a.lot ? { lot: a.lot } : {}), ...(Array.isArray(a.extraWrite) ? { extraWrite: a.extraWrite } : {}) });
   };
   const logTool = (subject: string, tool: string, audit: Record<string, string | string[]>, status: number, ms: number) =>
     app.log.info({ subject, ...audit, tool, method: "POST", route: "mcp", status, ms }, "request");
@@ -242,6 +242,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
 
     v1.post<{ Body: { profile: string; lot?: string; name?: string; extraPaths?: { path: string; write?: boolean }[] } }>("/sessions", { schema: { body: schemas.create } }, async (req, reply) => {
       const r = await ops.createSession(ctxOf(req), req.body);
+      if (Array.isArray(req.audit?.extraWrite)) req.auditEvent = "session_paths"; // set only for a created session with write paths
       return reply.code(r.status).send(r.body);
     });
 

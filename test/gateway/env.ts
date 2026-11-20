@@ -97,11 +97,11 @@ export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" |
     req.setEncoding("utf8").on("data", (c) => (raw += c));
     req.on("end", () => {
       if (mode === "extra") { // echoes the session's extraPaths; GET answers the extra-paths roots
-        res.writeHead(200, { "content-type": "application/json" });
-        if (req.method === "GET") return void res.end(JSON.stringify({ roots: ["/data/work"], sessionPaths: true, container: false }));
+        if (req.method === "GET") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ roots: ["/data/work"], sessionPaths: true, container: false }));
         const body = JSON.parse(raw || "{}");
         hits.bodies.push(body);
-        return void res.end(JSON.stringify({ id: "s1", owner: "alice", ...(body.extraPaths ? { extraPaths: body.extraPaths } : {}) }));
+        if (body.extraPaths?.some((x: { path: string }) => x.path === "/data/nope")) return void res.writeHead(422, { "content-type": "application/json" }).end(JSON.stringify({ error: "path not allowed" }));
+        return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "s1", owner: "alice", ...(body.extraPaths ? { extraPaths: body.extraPaths } : {}) }));
       }
       if (mode === "reset") return req.socket.destroy();
       if (mode === "sse-many") { // 400 one-char deltas in one burst

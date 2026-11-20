@@ -110,7 +110,7 @@ test("세션 생성은 extraPaths를 에이전트 서버에 넘기고, 쓰기 �
   const r = await ops.createSession(c, { profile: "p1", lot: "L1", extraPaths });
   assert.equal(r.status, 200);
   assert.deepEqual(f.hits.bodies, [{ lot: "L1", extraPaths }]);
-  assert.deepEqual(audits.at(-1), { profile: "p1", lot: "L1", extraWrite: ["/data/work/a"] });
+  assert.deepEqual(audits.at(-1), { profile: "p1", lot: "L1", id: "s1", extraWrite: ["/data/work/a"] });
 });
 
 test("읽기 전용 extraPaths만 있으면 감사 항목에 extraWrite가 없음", async () => {

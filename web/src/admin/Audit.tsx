@@ -3,8 +3,8 @@ import { api, errText } from "../api.ts";
 import { fmt } from "./time.ts";
 import { PageHeader } from "../ui.tsx";
 
-type E = { at: string; event: string; subject: string; method: string; route: string; status: number; target?: string; profile?: string; id?: string; lot?: string };
-const LABEL: Record<string, string> = { admin: "관리 변경", login: "로그인", login_failed: "로그인 실패", lockout: "로그인 잠금", password_change: "비밀번호 변경", password_change_failed: "비밀번호 변경 실패", key_reveal: "키 보기", upload: "파일 첨부" };
+type E = { at: string; event: string; subject: string; method: string; route: string; status: number; target?: string; profile?: string; id?: string; lot?: string; extraWrite?: string[] };
+const LABEL: Record<string, string> = { admin: "관리 변경", login: "로그인", login_failed: "로그인 실패", lockout: "로그인 잠금", password_change: "비밀번호 변경", password_change_failed: "비밀번호 변경 실패", key_reveal: "키 보기", upload: "파일 첨부", session_paths: "세션 쓰기 경로" };
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 export function Audit() {
@@ -42,7 +42,7 @@ export function Audit() {
               <tr key={i}>
                 <td title={`UTC ${e.at}`}>{fmt(e.at)}</td><td>{e.subject}</td>
                 <td>{LABEL[e.event] ?? e.event} <span className="mono">{e.method} {e.route}</span></td>
-                <td className="mono">{[e.target, e.profile, e.id, e.lot].filter(Boolean).join(" ") || "-"}</td>
+                <td className="mono">{[e.target, e.profile, e.id, e.lot, e.extraWrite?.join(", ")].filter(Boolean).join(" ") || "-"}</td>
                 <td><span className={e.status >= 400 ? "badge err" : "badge"}>{e.status}</span></td>
               </tr>))}
             {list && !list.length && <tr><td colSpan={5} className="none">기록이 없습니다</td></tr>}

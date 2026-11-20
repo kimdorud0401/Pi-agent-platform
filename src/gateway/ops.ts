@@ -265,9 +265,10 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
       profileOk(c, profile);
       const r = await toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { ...(lot ? { lot } : {}), ...(name ? { name } : {}), ...(extraPaths?.length ? { extraPaths } : {}) }));
       // ctx.audit replaces the entry, so the name and lot checked above are passed again.
-      const sent = r.status >= 200 && r.status < 300 ? (r.body as { extraPaths?: unknown } | undefined)?.extraPaths : undefined;
+      const made = r.status >= 200 && r.status < 300 ? (r.body as { id?: unknown; extraPaths?: unknown } | undefined) : undefined;
+      const sent = made?.extraPaths;
       const extraWrite = Array.isArray(sent) ? (sent as { path: string; write?: boolean }[]).filter((x) => x.write === true).map((x) => x.path) : [];
-      if (extraWrite.length) ctx.audit({ profile, ...(lot !== undefined ? { lot } : {}), extraWrite });
+      if (extraWrite.length) ctx.audit({ profile, ...(lot !== undefined ? { lot } : {}), ...(typeof made?.id === "string" ? { id: made.id } : {}), extraWrite });
       return r;
     },
 

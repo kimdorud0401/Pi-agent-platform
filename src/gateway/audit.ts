@@ -1,7 +1,7 @@
 import { appendFile, lstat, mkdir, open, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
-export type AuditEntry = { at: string; event: string; subject: string; method: string; route: string; status: number; target?: string; profile?: string; id?: string; lot?: string };
+export type AuditEntry = { at: string; event: string; subject: string; method: string; route: string; status: number; target?: string; profile?: string; id?: string; lot?: string; extraWrite?: string[] };
 
 const NAME = /^(\d{4}-\d{2}-\d{2})-[A-Za-z0-9._-]{1,80}\.jsonl$/;
 const READ_CAP = 16 * 1024 * 1024;

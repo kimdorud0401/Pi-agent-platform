@@ -559,3 +559,14 @@ test("쓰기 경로가 있는 세션 생성은 session_paths 감사 줄 하나(i
   assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", extraPaths: [{ path: "/data/nope", write: true }] })).status, 422);
   assert.equal((await e.auditLines()).length, 1, "only the write-path create was recorded");
 });
+
+test("감사의 extraWrite는 요청이 아니라 응답 meta의 쓰기 경로에서 옴", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const f = await fakeAgent("extra");
+  announce(e, f.addr);
+  f.hits.reply = { id: "s9", owner: "alice", extraPaths: [{ path: "/data/work/r", write: true }, { path: "/data/work/s" }] };
+  const r = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", extraPaths: [{ path: "/data/work/a", write: true }, { path: "/data/work/b", write: true }] });
+  assert.equal(r.status, 200);
+  const l = await e.auditLines();
+  assert.deepEqual(l.map((x) => [x.event, x.id, x.extraWrite]), [["session_paths", "s9", ["/data/work/r"]]]);
+});

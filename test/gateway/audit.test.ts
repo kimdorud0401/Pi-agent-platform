@@ -155,3 +155,12 @@ test("기록 실패는 요청을 실패시키지 않음", async () => {
     assert.equal(logs.length, 1);
   } finally { await gw.close(); }
 });
+
+test("감사 항목의 배열 값(extraWrite)도 원소마다 200자로 잘림", async () => {
+  const dir = tmp();
+  const a = createAudit(dir, "gw");
+  a.record({ event: "session_paths", subject: "alice", method: "POST", route: "/v1/sessions", status: 200, extraWrite: ["/" + "a".repeat(300), "/b"] });
+  await a.flush();
+  const [e] = (await readAudit(dir, { from: "2000-01-01", to: "2999-12-31", limit: 10 })).entries;
+  assert.deepEqual(e.extraWrite, ["/" + "a".repeat(199), "/b"]);
+});

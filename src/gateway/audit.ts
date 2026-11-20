@@ -22,7 +22,7 @@ export function createAudit<E extends object = AuditEntry>(dir: string, instance
     record(e: Omit<E, "at">): void {
       const t = now(), d = day(t);
       const clean: Record<string, unknown> = { at: new Date(t).toISOString() };
-      for (const [k, v] of Object.entries(e)) if (v !== undefined) clean[k] = typeof v === "string" ? cut(v) : v;
+      for (const [k, v] of Object.entries(e)) if (v !== undefined) clean[k] = typeof v === "string" ? cut(v) : Array.isArray(v) ? v.map((x) => (typeof x === "string" ? cut(x) : x)) : v;
       const line = JSON.stringify(clean) + "\n";
       if (FLOODABLE.has((e as { event?: string }).event ?? "")) {
         const used = written.get(d) ?? 0;

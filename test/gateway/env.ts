@@ -89,7 +89,7 @@ export const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWi
 export const OWNER_SECRET = "10.9.8.7:4321";
 // A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
 export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" | "sse-owner" | "bad-sse" | "sse-tools" | "sse-many" | "sse-slow" | "sse-stopped" | "extra", ownerAddr?: string) {
-  const hits = { n: 0, done: 0, urls: [] as string[], bodies: [] as unknown[] };
+  const hits = { n: 0, done: 0, urls: [] as string[], bodies: [] as unknown[], reply: undefined as unknown };
   const srv = http.createServer((req, res) => {
     hits.n++;
     hits.urls.push(req.url ?? "");
@@ -101,7 +101,7 @@ export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" |
         const body = JSON.parse(raw || "{}");
         hits.bodies.push(body);
         if (body.extraPaths?.some((x: { path: string }) => x.path === "/data/nope")) return void res.writeHead(422, { "content-type": "application/json" }).end(JSON.stringify({ error: "path not allowed" }));
-        return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "s1", owner: "alice", ...(body.extraPaths ? { extraPaths: body.extraPaths } : {}) }));
+        return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(hits.reply ?? { id: "s1", owner: "alice", ...(body.extraPaths ? { extraPaths: body.extraPaths } : {}) }));
       }
       if (mode === "reset") return req.socket.destroy();
       if (mode === "sse-many") { // 400 one-char deltas in one burst

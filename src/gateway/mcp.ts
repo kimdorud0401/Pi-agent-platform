@@ -21,11 +21,14 @@ const ref = { profile: str, id: str };
 const { message, timeoutSec } = schemas.message.properties;
 const out = (required: string[], properties: object = {}) => ({ type: "object", required, properties });
 const sessionOut = out(["id", "profile", "owner"]);
+// Same as the HTTP create schema but without extraPaths: MCP sessions never get extra paths (their writes would go unaudited).
+const { extraPaths: _noExtraPaths, ...createProps } = schemas.create.properties;
+const createSession = { ...schemas.create, properties: createProps };
 
 export const TOOLS: ReadonlyArray<{ name: string; description: string; inputSchema: object; outputSchema: object }> = [
   { name: "list_profiles", description: "List the agent profiles you may use.", inputSchema: obj({}), outputSchema: out(["profiles"], { profiles: { type: "array" } }) },
   { name: "list_sessions", description: "List the sessions of a profile you can see (your own; admins see all), optionally filtered by lot.", inputSchema: schemas.listQuery, outputSchema: out(["sessions"], { sessions: { type: "array" } }) },
-  { name: "create_session", description: "Create a session in a profile. With lot, the session works in that lot folder and gets its wiki overview.", inputSchema: schemas.create, outputSchema: sessionOut },
+  { name: "create_session", description: "Create a session in a profile. With lot, the session works in that lot folder and gets its wiki overview.", inputSchema: createSession, outputSchema: sessionOut },
   { name: "send_message", description: "Send a message and wait until the answer is complete. If the connection drops the run keeps going (for an agent's call, marked X-Agent-Call, it is stopped instead): check get_history before sending again. Use abort to stop a run. An agent's call to a busy session fails at once with 409.", inputSchema: obj({ ...ref, message, timeoutSec }, ["profile", "id", "message"]), outputSchema: out(["text"], { text: { type: "string" }, structured: {} }) },
   { name: "get_history", description: "Get the message history of a session.", inputSchema: obj(ref, ["profile", "id"]), outputSchema: out(["messages"], { messages: { type: "array" } }) },
   { name: "abort", description: "Stop the run in progress in a session.", inputSchema: obj(ref, ["profile", "id"]), outputSchema: out(["ok"]) },
@@ -52,7 +55,7 @@ const run = (ops: Ops, ctx: OpCtx, name: string, a: Args, onEvent?: (e: { type: 
   switch (name) {
     case "list_profiles": return ops.listProfiles(ctx);
     case "list_sessions": return ops.listSessions(ctx, a as any);
-    case "create_session": return ops.createSession(ctx, a as any);
+    case "create_session": return ops.createSession(ctx, { profile: a.profile, lot: a.lot, name: a.name });
     case "send_message": return ops.sendMessage(ctx, a as any, onEvent);
     case "get_history": return ops.history(ctx, a as any);
     default: return ops.abort(ctx, a as any);

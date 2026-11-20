@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
-import guard, { isAllowed, isReinterpreted } from "../../src/agent-server/path-guard.ts";
+import { after, test } from "node:test";
+import guard, { isAllowed, isReinterpreted, shellPathProblem } from "../../src/agent-server/path-guard.ts";
 
 const BLOCK = { block: true, reason: "path outside allowed roots" };
 
@@ -321,4 +321,86 @@ test("AGENT_WRITE_ROOTS가 없으면 지금과 같음", async () => {
     assert.equal(await loadHandler()({ toolName: "other", input: {} }, {}), undefined);
     assert.equal(await loadHandler()({ toolName: "write", input: { path: path.join(root, "a.md") } }, {}), undefined);
   });
+});
+
+const winOnly = process.platform === "win32", posixOnly = !winOnly;
+const made: string[] = [];
+const mk = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "shell-check-")); made.push(d); return d; };
+after(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
+
+test("shellPathProblem: 명령 문자열 검사 표", () => {
+  const W = path.join(mk(), "work"), X = mk(), O = mk();
+  fs.mkdirSync(W);
+  const roots = [W, X];
+  const pass: [string, boolean][] = [
+    ["ls -la", true], ["cat notes.txt | grep x > out.txt", true], ["cat ./sub/a.txt", true], [`cat ${X}/a.txt`, true],
+    [`cp a.txt "${X}/b.txt"`, true], [`tool --out=${X}/r.json`, true], ["cmd 2>/dev/null", posixOnly], ["/usr/bin/env node x.js", posixOnly],
+    ["curl https://example.com/a/b", true],
+  ];
+  for (const [cmd, run] of pass) if (run) assert.equal(shellPathProblem(cmd, W, roots), null, cmd);
+  const up = `../../${path.relative(path.dirname(path.dirname(W)), O)}/x`;
+  const deny: [string, string, boolean][] = [
+    [`cat ${O}/secret`, `${O}/secret`, true], [`cat ${up}`, up, true], ["cd .. && ls", "..", true],
+    ["cat ~/.ssh/id_rsa", "~/.ssh/id_rsa", true], [`echo x > "${O}/f"`, `${O}/f`, true],
+    ["type C:\\Windows\\win.ini", "C:\\Windows\\win.ini", winOnly], ["cat /c/Windows/win.ini", "/c/Windows/win.ini", winOnly],
+    ["dir \\\\host\\share", "\\\\host\\share", winOnly],
+  ];
+  for (const [cmd, frag, run] of deny) if (run) assert.equal(shellPathProblem(cmd, W, roots), frag, cmd);
+  assert.notEqual(shellPathProblem("/usr/bin/env x", W, roots, "win32"), null); // exemptions are non-win32 only
+});
+
+test("shellPathProblem: POSIX 규칙은 어느 호스트에서나 platform=linux로 시험", () => {
+  const roots = ["/work"], L = "linux";
+  for (const cmd of ["cmd 2>/dev/null", "/usr/bin/env node x.js", "cat /dev/stdout /bin/ls /lib64/x"]) assert.equal(shellPathProblem(cmd, "/work", roots, L), null, cmd);
+  const deny: [string, string][] = [
+    ["cat /etc/passwd", "/etc/passwd"], ["ls /tmp", "/tmp"], ["cat /usr/../etc/passwd", "/usr/../etc/passwd"],
+    ["cat /dev/null/../../etc/x", "/dev/null/../../etc/x"],
+    ["cat \\/etc/passwd", "/etc/passwd"], ["cat \\.\\./\\.\\./etc/passwd", "../../etc/passwd"], // backslash escapes
+    ["cat .\"\"./x", "../x"], ["cat .''./.''./x", "../../x"], // quote joins
+    ["cat {/etc/passwd,x}", "/etc/passwd"], ["cat a,/etc/passwd", "/etc/passwd"], ["cat {..,}/x", ".."], // brace lists
+  ];
+  for (const [cmd, frag] of deny) assert.equal(shellPathProblem(cmd, "/work", roots, L), frag, cmd);
+  const W2 = "/home/u/work";
+  for (const [cmd, frag] of [["cat x,/../../usr/bin/x", "x,/../../usr/bin/x"], ["cat x{/../../usr/bin/x", "x{/../../usr/bin/x"], ["cat /../../usr/bin/x", "/../../usr/bin/x"]])
+    assert.equal(shellPathProblem(cmd, W2, [W2], L), frag, cmd);
+  for (const cmd of ["/usr/bin/env node x.js", "cmd 2>/dev/null"]) assert.equal(shellPathProblem(cmd, W2, [W2], L), null, cmd);
+  // Single-quoted backslash is literal: stripping it must not make the path climb higher than the shell does.
+  assert.equal(shellPathProblem("cat '.\\./../../usr/bin/x'", "/home/u/work", ["/home/u/work"], L), ".\\./../../usr/bin/x");
+  // Only dot segments that can expand to .. are blocked (dash, bash < 5.2); other globs pass.
+  const segs: [string, boolean][] = [[".*", false], [".?", false], [".[.]", false], [".[!a]", false], [".[^a]", false], ["..*", false], [".*?", false],
+    [".[[:punct:]]", false], [".[--0]", false], [".**", false], ["..?", false],
+    [".env*", true], [".*foo", true], [".items[]", true], [".[0]", true], [".a?", true], [".git", true], ["*.ts", true], ["...", true]];
+  for (const [seg, ok] of segs) for (const cmd of [`cat ${seg}`, `cat a/${seg}/b`])
+    assert.equal(shellPathProblem(cmd, W2, [W2], L) === null, ok, cmd);
+  for (const cmd of ["jq '.[0]' f", "jq '.items[]' f", "jq '.a?' f", "cat .env*", "sed 's/.*foo/bar/' f"]) assert.equal(shellPathProblem(cmd, W2, [W2], L), null, cmd);
+  for (const [cmd, frag] of [["cat /usr/bin/.?/.?/etc/passwd", "/usr/bin/.?/.?/etc/passwd"], ["cat /usr/bin/.[.]/.[.]/etc/passwd", "/usr/bin/.[.]/.[.]/etc/passwd"],
+    ["cat .?/.?/.?/etc/passwd", ".?/.?/.?/etc/passwd"], ["ls .*", ".*"]])
+    assert.equal(shellPathProblem(cmd, W2, [W2], L), frag, cmd);
+  for (const cmd of ["ls *.txt", "cat src/*.ts", "cat file?.log", "cat .gitignore", "ls ./sub"]) assert.equal(shellPathProblem(cmd, W2, [W2], L), null, cmd);
+  assert.equal(shellPathProblem("cat .?/x", mk(), [mk()]), ".?/x");
+});
+
+test("shell 검사: 처리기", async () => {
+  const W = mk(), O = mk();
+  const c = { cwd: W };
+  const before = process.env.AGENT_SHELL_CHECK;
+  try {
+    await withEnv(W, async () => {
+      const h = loadHandler();
+      delete process.env.AGENT_SHELL_CHECK;
+      assert.equal(await h({ toolName: "bash", input: { command: `cat ${O}/s` } }, c), undefined);
+      process.env.AGENT_SHELL_CHECK = "1";
+      const r = await h({ toolName: "bash", input: { command: `cat ${O}/s` } }, c);
+      assert.equal(r?.block, true);
+      assert.match(r.reason, /^path outside allowed roots: /);
+      assert.ok(r.reason.includes(`${O}/s`));
+      assert.equal((await h({ toolName: "powershell", input: { command: `cat ${O}/s` } }, c))?.block, true);
+      assert.equal((await h({ toolName: "bash", input: { cmd: "ls" } }, c))?.block, true);
+      assert.equal(await h({ toolName: "bash", input: { command: "ls" } }, c), undefined);
+      assert.equal(await h({ toolName: "mcp__x__y", input: { command: `cat ${O}/s` } }, c), undefined);
+    });
+  } finally {
+    if (before === undefined) delete process.env.AGENT_SHELL_CHECK;
+    else process.env.AGENT_SHELL_CHECK = before;
+  }
 });

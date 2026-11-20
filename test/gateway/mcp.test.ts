@@ -375,3 +375,16 @@ test("REST와 MCP의 권한 결과가 같음", async () => {
     assert.equal(mcp, want, `${w} ${tool}`);
   }
 });
+
+test("MCP create_session은 extraPaths를 받지 않음(400, 서버에 닿지 않음), 보통 생성은 그대로 됨", async () => {
+  const e = await mkEnv();
+  const f = await fakeAgent("extra");
+  announce(e, f.addr);
+  const c = await mcpClient(e.port, e.k.alice);
+  const before = f.hits.n;
+  assert.equal(errStatus(await c.callTool({ name: "create_session", arguments: { profile: "p1", extraPaths: [{ path: "/data/work/a", write: true }] } })), 400);
+  assert.equal(f.hits.n, before, "rejected call never reached the agent server");
+  const ok: any = await c.callTool({ name: "create_session", arguments: { profile: "p1", lot: "L1" } });
+  assert.equal(ok.structuredContent.id, "s1");
+  assert.deepEqual(f.hits.bodies.at(-1), { lot: "L1" });
+});

@@ -47,7 +47,7 @@ async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host") {
     JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   const logs: string[] = [];
   const m = new SessionManager({
-    nfsRoot, logRoot, serverId, addr: "s:1", maxActive: 10, localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
+    nfsRoot, logRoot, serverId, addr: "s:1", maxActive: 10, extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
     cliPathFor: () => process.env.PI_CLI!, container: cfg, leaseTtlMs: 5000, renewMs: 300, log: (w) => logs.push(w),
   });
   managers.push(m);

@@ -23,6 +23,7 @@ function fake(send?: (...a: any[]) => Promise<any>) {
     list: rec("list", async () => [meta]),
     create: rec("create", async (i: any) => ({ ...meta, ...i })),
     get: rec("get", async () => meta),
+    extraPathInfo: rec("extraPathInfo", async () => ({ roots: ["/r"], sessionPaths: true, container: false })),
     running: () => false,
     send: rec("send", send ?? (async () => ({ text: "hi" }))),
     history: rec("history", async () => [{ role: "user" }]),
@@ -199,7 +200,7 @@ test("통합: 실제 SessionManager와 fake-pi로 세션 생성 후 메시지", 
   writeFileSync(path.join(prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: 600 }));
   const manager = new SessionManager({
     nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
-    localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
+    extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
     cliPathFor: () => path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs"), leaseTtlMs: 3000, renewMs: 300,
   });
   const app = buildAgentServer(manager, TOKEN, { maxActive: 5 });
@@ -259,7 +260,7 @@ test("I4: 시작 실패의 stderr 끝부분은 로그에만 남고 응답 본문
   writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
   const manager = new SessionManager({
     nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
-    localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
+    extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
     cliPathFor: () => path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs"), leaseTtlMs: 3000, renewMs: 300,
   });
   const lines: string[] = [];
@@ -287,7 +288,7 @@ test("I5: cli.js가 없으면 502 'agent failed to start', 경로는 로그에�
   const missing = path.join(root, "no-such-runtime", "cli.js");
   const manager = new SessionManager({
     nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
-    localRunDir: path.join(root, "local"), adapters: { pi: piAdapter }, cliPathFor: () => missing, leaseTtlMs: 3000, renewMs: 300,
+    extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter }, cliPathFor: () => missing, leaseTtlMs: 3000, renewMs: 300,
   });
   const lines: string[] = [];
   const app = buildAgentServer(manager, TOKEN, { logger: { level: "info", stream: { write: (s: string) => void lines.push(s) } } });
@@ -349,4 +350,18 @@ test("메시지: x-caller-subject를 send에 넘기고(없으면 '-'), done 이�
   const b = await post(app, "/internal/sessions/p1/s1/messages", { message: "x" }, { "x-internal-token": TOKEN });
   assert.deepEqual(sse(b.body).at(-1), { type: "done", text: "hi", contextPct: null, usage: { input: 1, output: 1 } });
   assert.deepEqual(f.calls.filter((c) => c.m === "send").map((c) => c.args[3].subject), ["홍길동", "-"]);
+});
+
+test("추가 경로: 생성 본문 검사와 조회 경로", async () => {
+  const f = fake();
+  const app = build(f);
+  const url = "/internal/sessions/p1";
+  assert.equal((await post(app, url, { extraPaths: [{ path: "/a", write: true }] })).statusCode, 200);
+  assert.deepEqual(f.calls.find((c) => c.m === "create")!.args[0].extraPaths, [{ path: "/a", write: true }]);
+  for (const bad of [Array(9).fill({ path: "/a" }), [{ path: "" }], [{ path: "/a", x: 1 }], [{ write: true }]]) {
+    assert.equal((await post(app, url, { extraPaths: bad })).statusCode, 400);
+  }
+  const r = await app.inject({ method: "GET", url: "/internal/extra-paths/p1", headers: H });
+  assert.deepEqual(r.json(), { roots: ["/r"], sessionPaths: true, container: false });
+  assert.equal((await app.inject({ method: "GET", url: "/internal/extra-paths/..%2Fx", headers: H })).statusCode, 400);
 });

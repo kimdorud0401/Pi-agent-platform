@@ -25,7 +25,7 @@ async function setup() {
   const p = paths(nfsRoot, logRoot);
   mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
   writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
-  const m = new SessionManager({ nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 5, localRunDir: path.join(root, "local"), adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300 });
+  const m = new SessionManager({ nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300 });
   managers.push(m);
   await m.start();
   const s = await m.create({ profile: "p1", owner: "u1" });
@@ -119,7 +119,7 @@ test("container 세션: uploads를 읽기 전용으로 mount하고 허용 경로
   writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", isolation: "container", tools: ["read"] }));
   const roots: string[][] = [];
   const container = { runtime: [process.execPath, path.resolve(import.meta.dirname, "../fixtures/fake-runtime.mjs"), state], image: "test-image", network: "n", user: "1000:1000", memory: "1g", pids: 256, extraArgs: [], serverTag: "abcd1234" };
-  const m = new SessionManager({ nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 5, localRunDir: path.join(root, "local"), cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300, container,
+  const m = new SessionManager({ nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"), cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300, container,
     adapters: { pi: { ...piAdapter, start: async (s) => { roots.push(s.allowedRoots); return piAdapter.start(s); } } } });
   managers.push(m);
   await m.start();

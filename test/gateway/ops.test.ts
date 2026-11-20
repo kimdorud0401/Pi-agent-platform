@@ -97,3 +97,38 @@ test("메시지 스트림이 조용해지면(에이전트 서버가 신호 없�
     assert.ok(Date.now() - t0 < 3000);
   } finally { srv.closeAllConnections(); srv.close(); }
 });
+
+test("세션 생성은 extraPaths를 에이전트 서버에 넘기고, 쓰기 경로는 감사 항목에 extraWrite로 남김", async () => {
+  const e = await mkEnv();
+  const f = await fakeAgent("extra");
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const { c, audits } = ((subject: string) => {
+    const out: any[] = [];
+    return { c: { caller: { subject, profiles: ["p1"], admin: false }, audit: (a: any) => { out.push(a); } } as any, audits: out };
+  })("alice");
+  const extraPaths = [{ path: "/data/work/a", write: true }, { path: "/data/work/b" }];
+  const r = await ops.createSession(c, { profile: "p1", lot: "L1", extraPaths });
+  assert.equal(r.status, 200);
+  assert.deepEqual(f.hits.bodies, [{ lot: "L1", extraPaths }]);
+  assert.deepEqual(audits.at(-1), { profile: "p1", lot: "L1", id: "s1", extraWrite: ["/data/work/a"] });
+});
+
+test("읽기 전용 extraPaths만 있으면 감사 항목에 extraWrite가 없음", async () => {
+  const e = await mkEnv();
+  const f = await fakeAgent("extra");
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const audits: any[] = [];
+  const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: (a: any) => { audits.push(a); } } as any;
+  const r = await ops.createSession(c, { profile: "p1", extraPaths: [{ path: "/data/work/b" }] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(audits, [{ profile: "p1" }]);
+});
+
+test("extraPaths 연산: 권한 있는 프로파일은 서버 답을 그대로, 없는 프로파일은 403", async () => {
+  const e = await mkEnv();
+  const f = await fakeAgent("extra");
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: () => {} } as any;
+  assert.deepEqual(await ops.extraPaths(c, { profile: "p1" }), { status: 200, body: { roots: ["/data/work"], sessionPaths: true, container: false } });
+  await assert.rejects(ops.extraPaths(c, { profile: "p2" }), (err: any) => err.statusCode === 403);
+});

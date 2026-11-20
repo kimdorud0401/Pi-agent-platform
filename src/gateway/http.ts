@@ -31,7 +31,7 @@ export type GatewayConfig = {
 };
 
 declare module "fastify" {
-  interface FastifyRequest { caller: Caller | null; t0: number; audit: Record<string, string> | null; selfLog: boolean; auditEvent: string | null }
+  interface FastifyRequest { caller: Caller | null; t0: number; audit: Record<string, string | string[]> | null; selfLog: boolean; auditEvent: string | null }
 }
 
 const WEB_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -82,9 +82,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     const event = req.auditEvent ?? (req.caller && req.method !== "GET" && req.method !== "HEAD" && route.startsWith("/v1/admin/") ? "admin" : null);
     if (!event) return;
     const a = req.audit ?? {}, sub = req.caller?.subject ?? a.subject ?? "-";
-    audit.record({ event, subject: sub, method: req.method, route, status, ...(a.target ? { target: a.target } : {}), ...(a.profile ? { profile: a.profile } : {}), ...(a.id ? { id: a.id } : {}), ...(a.lot ? { lot: a.lot } : {}) });
+    audit.record({ event, subject: sub, method: req.method, route, status, ...(a.target ? { target: a.target } : {}), ...(a.profile ? { profile: a.profile } : {}), ...(a.id ? { id: a.id } : {}), ...(a.lot ? { lot: a.lot } : {}), ...(Array.isArray(a.extraWrite) ? { extraWrite: a.extraWrite } : {}) });
   };
-  const logTool = (subject: string, tool: string, audit: Record<string, string>, status: number, ms: number) =>
+  const logTool = (subject: string, tool: string, audit: Record<string, string | string[]>, status: number, ms: number) =>
     app.log.info({ subject, ...audit, tool, method: "POST", route: "mcp", status, ms }, "request");
   app.addHook("onRequest", async (req) => { req.t0 = Date.now(); });
   // onResponse also fires for hijacked replies; a handler that writes its own lines sets selfLog.
@@ -240,8 +240,14 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
-    v1.post<{ Body: { profile: string; lot?: string; name?: string } }>("/sessions", { schema: { body: schemas.create } }, async (req, reply) => {
+    v1.post<{ Body: { profile: string; lot?: string; name?: string; extraPaths?: { path: string; write?: boolean }[] } }>("/sessions", { schema: { body: schemas.create } }, async (req, reply) => {
       const r = await ops.createSession(ctxOf(req), req.body);
+      if (Array.isArray(req.audit?.extraWrite)) req.auditEvent = "session_paths"; // set only for a created session with write paths
+      return reply.code(r.status).send(r.body);
+    });
+
+    v1.get<{ Querystring: { profile: string } }>("/extra-paths", { schema: { querystring: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str } } } }, async (req, reply) => {
+      const r = await ops.extraPaths(ctxOf(req), req.query);
       return reply.code(r.status).send(r.body);
     });
 

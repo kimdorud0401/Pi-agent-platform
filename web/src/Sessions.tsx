@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "./api.ts";
 import { Icon } from "./icons.tsx";
+import { MAX_EXTRA_PATHS, joinUnder, softIsolationWarning, withPath, type ExtraPath } from "./extra-paths.ts";
 import { matchSession } from "./session-filter.ts";
 
-export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
+export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; extraPaths?: ExtraPath[]; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
 
 const label = (s: SessionMeta) => s.name || s.lot || s.id.slice(0, 8);
 
@@ -12,6 +13,21 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const [list, setList] = useState<SessionMeta[]>([]);
   const [err, setErr] = useState("");
   const [newLot, setNewLot] = useState("");
+  const [xp, setXp] = useState<{ roots: string[]; sessionPaths: boolean; container: boolean } | null>(null);
+  const [paths, setPaths] = useState<ExtraPath[]>([]);
+  const [root, setRoot] = useState(""), [sub, setSub] = useState(""), [subW, setSubW] = useState(false), [pathErr, setPathErr] = useState("");
+  useEffect(() => {
+    let live = true;
+    setPaths([]); setSub(""); setSubW(false); setPathErr(""); setXp(null); setRoot("");
+    api<{ roots: string[]; sessionPaths: boolean; container: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(profile)}`).then((x) => { if (live) { setXp(x); setRoot(x.roots[0] ?? ""); } }, () => { if (live) setXp(null); });
+    return () => { live = false; };
+  }, [profile]);
+  const isoWarn = xp ? softIsolationWarning(xp.container, paths, false) : "";
+  const addPath = () => {
+    const full = joinUnder(root, sub);
+    if (full === null) { setPathErr("하위 경로는 상대 경로여야 하고 ..를 쓸 수 없습니다"); return; }
+    setPathErr(""); setPaths(withPath(paths, { path: full, ...(subW ? { write: true } : {}) })); setSub(""); setSubW(false);
+  };
   const [confirmId, setConfirmId] = useState("");
   const [editId, setEditId] = useState("");
   const [editName, setEditName] = useState("");
@@ -23,7 +39,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const run = async (f: () => Promise<SessionMeta | void>) => {
     try { const s = await f(); reload(); if (s) onSelect(s); } catch (e) { setErr(errText(e)); }
   };
-  const create = () => run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(newLot ? { lot: newLot } : {}) } }).then((s) => { setNewLot(""); return s; }));
+  const create = () => run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(newLot ? { lot: newLot } : {}), ...(paths.length ? { extraPaths: paths } : {}) } }).then((s) => { setNewLot(""); setPaths([]); return s; }));
   const del = (s: SessionMeta) => run(async () => {
     await api(`/v1/sessions/${s.profile}/${s.id}`, { method: "DELETE" });
     setConfirmId("");
@@ -80,6 +96,22 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       )}
       <div className="new">
         <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" value={newLot} onChange={(e) => setNewLot(e.target.value)} />
+        {xp?.sessionPaths && xp.roots.length > 0 && (
+          <>
+            {paths.length > 0 && <ul className="list">{paths.map((x, i) => (
+              <li key={i}><span>{x.path}</span> <span className="badge">{x.write ? "쓰기" : "읽기"}</span>
+                <button type="button" className="sm" aria-label={`추가 경로 ${x.path} 지우기`} onClick={() => setPaths(paths.filter((_, j) => j !== i))}>지우기</button></li>
+            ))}</ul>}
+            <select aria-label="추가 경로 상위 폴더" value={root} onChange={(e) => setRoot(e.target.value)}>{xp.roots.map((r) => <option key={r}>{r}</option>)}</select>
+            <input aria-label="추가 경로 하위 경로" placeholder="하위 경로 (선택)" value={sub} onChange={(e) => setSub(e.target.value)} />
+            <div className="new-row">
+              <label><input type="checkbox" checked={subW} onChange={(e) => setSubW(e.target.checked)} /> 쓰기</label>
+              <button type="button" className="sm" disabled={paths.length >= MAX_EXTRA_PATHS} onClick={addPath}>경로 추가</button>
+            </div>
+            {pathErr && <p role="alert" className="alert">{pathErr}</p>}
+            {isoWarn && <p className="alert">{isoWarn}</p>}
+          </>
+        )}
         <div className="new-row">
           <button className="primary" onClick={create}><Icon name="plus" />새 세션</button>
         </div>

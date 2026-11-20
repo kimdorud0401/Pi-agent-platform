@@ -253,8 +253,12 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .list .ghost { color: var(--text-subtle); }
 .list > li .confirm { padding: 0 var(--s-1); }
 .list > li .rename { flex: 1; min-width: 0; }
-.new { display: grid; gap: var(--s-2); padding-top: var(--s-3); border-top: 1px solid var(--border); margin-top: auto; }
+.new { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); padding-top: var(--s-3); border-top: 1px solid var(--border); margin-top: auto; }
 .new-row { display: flex; gap: var(--s-2); align-items: center; justify-content: flex-end; }
+.new select { min-width: 0; max-width: 100%; }
+.new .list > li > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.new .list > li > :not(:first-child) { flex: none; }
+.new-row label { white-space: nowrap; }
 
 /* Chat */
 .chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }

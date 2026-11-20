@@ -2,6 +2,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readJson } from "./json-file.ts";
 import { assertName } from "./names.ts";
+import { type ExtraPath, extraPathsShape } from "./extra-paths.ts";
 import { paths } from "./paths.ts";
 
 export class ProfileError extends Error {
@@ -38,6 +39,8 @@ export type Profile = {
   piMcp: boolean;
   piExtensions: boolean;
   mcpTools: string[];
+  extraPaths: ExtraPath[];
+  allowSessionPaths: boolean;
   agentDir: string;
 };
 
@@ -118,6 +121,10 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
       return fail(`profile "${name}": ${k} must be an array of non-empty strings`);
     }
   }
+  const extraPaths: unknown = raw.extraPaths ?? [];
+  const shapeError = extraPathsShape(extraPaths);
+  if (shapeError) return fail(`profile "${name}": extraPaths ${shapeError}`);
+  if (raw.allowSessionPaths !== undefined && typeof raw.allowSessionPaths !== "boolean") return fail(`profile "${name}": allowSessionPaths must be a boolean`);
 
   return {
     name,
@@ -134,6 +141,8 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     piMcp: raw.piMcp ?? true,
     piExtensions: raw.piExtensions ?? true,
     mcpTools: mcpTools as string[],
+    extraPaths: extraPaths as ExtraPath[],
+    allowSessionPaths: raw.allowSessionPaths ?? false,
     agentDir: join(dir, "agent"),
   };
 }

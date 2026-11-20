@@ -4,8 +4,9 @@ import path from "node:path";
 import { parseContainerEnv } from "./container.ts";
 import { buildAgentServer } from "./http.ts";
 import { piAdapter } from "./pi-adapter.ts";
-import { SessionManager } from "./session-manager.ts";
+import { extraForbidden, SessionManager } from "./session-manager.ts";
 import { pruneUsage } from "./usage.ts";
+import { parseExtraRoots } from "../shared/extra-paths.ts";
 import { paths } from "../shared/paths.ts";
 
 const env = process.env;
@@ -28,9 +29,12 @@ const drainSec = env.DRAIN_SEC === "0" ? 0 : intEnv("DRAIN_SEC", 60, 3600);
 let container;
 try { container = parseContainerEnv(env, env.ADVERTISE_ADDR!); } catch (e) { fail((e as Error).message); }
 // LOCAL_RUN_DIR defaults per port: two servers on one host must not empty each other's folder.
+const localRunDir = env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), `agent-run-${port}`);
+let extraPathRoots: string[] = [];
+try { extraPathRoots = parseExtraRoots(env.EXTRA_PATH_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir)); } catch (e) { fail((e as Error).message); }
 const manager = new SessionManager({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
-  localRunDir: env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), `agent-run-${port}`), adapters: { pi: piAdapter },
+  localRunDir, extraPathRoots, adapters: { pi: piAdapter },
   container, log: (m) => app.log.warn(m),
 });
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });

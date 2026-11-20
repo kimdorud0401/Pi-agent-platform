@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -54,7 +54,7 @@ function setup(profile: object = PROFILE) {
   const logs: string[] = [];
   const mk = (over: Partial<ManagerConfig> = {}, container: ContainerSetup | null = cfg) => {
     const m = new SessionManager({
-      nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, localRunDir, adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI,
+      nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [], localRunDir, adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI,
       leaseTtlMs: 3000, renewMs: 300, log: (w) => logs.push(w), ...(container ? { container } : {}), ...over,
     });
     managers.push(m);
@@ -288,4 +288,29 @@ test("container 프로파일은 allowShell 경고를 내지 않음", async () =>
   const s = await mkSession(m);
   await m.send("p1", s.id, "hi");
   assert.equal(logs.length, 0);
+});
+
+test("추가 경로: 읽기 전용은 :ro, 쓰기는 쓰기 마운트, 이미 마운트된 경로는 한 번만(읽기 전용이면 쓰기로 올림)", async () => {
+  const ext = mkdtempSync(path.join(tmpdir(), "cs-extra-"));
+  dirs.push(ext);
+  const [A, B] = ["a", "b"].map((n) => { mkdirSync(path.join(ext, n)); return realpathSync.native(path.join(ext, n)); });
+  // A copy of the fake CLI in a temp folder (the repo folder is forbidden); its folder is already mounted read-only as the runtime folder.
+  mkdirSync(path.join(ext, "rt"));
+  const cli = path.join(ext, "rt", "fake-pi.mjs");
+  copyFileSync(FAKE_PI, cli);
+  const rt = realpathSync.native(path.dirname(cli));
+  const { mk, runs } = setup({ ...PROFILE, extraPaths: [{ path: A }, { path: B, write: true }, { path: rt }] });
+  const m = mk({ extraPathRoots: [ext], cliPathFor: () => cli });
+  await m.start();
+  await m.send("p1", (await mkSession(m)).id, "hi");
+  const c = runs()[0];
+  assert.equal(mount(c, A), `${A}:${A}:ro`);
+  assert.equal(mount(c, B), `${B}:${B}`);
+  assert.equal(c.filter((a) => a === `${rt}:${rt}:ro`).length, 1);
+  const w = setup({ ...PROFILE, extraPaths: [{ path: rt, write: true }] });
+  const m2 = w.mk({ extraPathRoots: [ext], cliPathFor: () => cli });
+  await m2.start();
+  await m2.send("p1", (await mkSession(m2)).id, "hi");
+  const vs = w.runs()[0].flatMap((a, i, all) => (all[i - 1] === "-v" && a.startsWith(`${rt}:`) ? [a] : []));
+  assert.deepEqual(vs, [`${rt}:${rt}`]);
 });

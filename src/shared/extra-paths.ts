@@ -1,0 +1,107 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export type ExtraPath = { path: string; write?: boolean };
+export const MAX_EXTRA_PATHS = 8;
+
+const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+
+// Real path via the native realpath everywhere (the JS one keeps win32 8.3 short names); a path that does not exist yet
+// resolves its deepest existing ancestor and re-appends the tail.
+const resolveReal = (target: string): string => {
+  let current = path.resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...tail.reverse());
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.join(current, ...tail.reverse());
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+};
+const resolveRealAsync = async (target: string): Promise<string> => {
+  let current = path.resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return path.join(await fs.promises.realpath(current), ...tail.reverse());
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.join(current, ...tail.reverse());
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+};
+
+const inside = (child: string, parent: string): boolean => {
+  const rel = path.relative(fold(parent), fold(child));
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+};
+const overlaps = (real: string, forbiddenReal: string[]) => forbiddenReal.some((f) => inside(real, f) || inside(f, real));
+
+export function extraPathsShape(v: unknown): string | null {
+  if (!Array.isArray(v)) return "must be an array";
+  if (v.length > MAX_EXTRA_PATHS) return `must have at most ${MAX_EXTRA_PATHS} items`;
+  for (const it of v) {
+    if (typeof it !== "object" || it === null || Array.isArray(it)) return "items must be objects";
+    if (Object.keys(it).some((k) => k !== "path" && k !== "write")) return "items may only have path and write";
+    if (it.write !== undefined && typeof it.write !== "boolean") return "write must be a boolean";
+    const p = it.path;
+    if (typeof p !== "string" || p.length > 1024 || !path.isAbsolute(p) || p.includes("\0") || p.includes(path.delimiter)) {
+      return "path must be an absolute path of at most 1024 characters without NUL or the path list separator";
+    }
+  }
+  return null;
+}
+
+export function mergeExtraPaths(a: ExtraPath[], b: ExtraPath[]): ExtraPath[] {
+  const out = new Map<string, ExtraPath>();
+  for (const it of [...a, ...b]) {
+    const key = fold(path.resolve(it.path));
+    const prev = out.get(key);
+    out.set(key, prev ? { ...prev, ...(it.write || prev.write ? { write: true } : {}) } : it);
+  }
+  return [...out.values()];
+}
+
+export function parseExtraRoots(raw: string | undefined, forbidden: string[]): string[] {
+  const roots = (raw ?? "").split(path.delimiter).filter(Boolean);
+  for (const r of roots) {
+    if (!path.isAbsolute(r)) throw new Error(`EXTRA_PATH_ROOTS: "${r}" is not an absolute path`);
+    const real = resolveReal(r);
+    // A symlinked root may lead to a folder whose name holds the separator; the guard would split it into two roots.
+    if (real.includes(path.delimiter) || real.includes("\0")) throw new Error(`EXTRA_PATH_ROOTS: "${r}" resolves to a path containing the path list separator`);
+    if (overlaps(real, forbidden.map(resolveReal))) throw new Error(`EXTRA_PATH_ROOTS: "${r}" overlaps a folder that must stay private`);
+  }
+  return roots;
+}
+
+export async function resolveExtraPaths(items: ExtraPath[], roots: string[], forbidden: string[]): Promise<ExtraPath[]> {
+  const fail = (why: string): never => { throw Object.assign(new Error(why), { statusCode: 422 }); };
+  if (roots.length === 0) fail("extra paths are not enabled on this server");
+  const bad = extraPathsShape(items);
+  if (bad) fail(`extra paths: ${bad}`);
+  const realRoots = await Promise.all(roots.map(resolveRealAsync));
+  const realForbidden = await Promise.all(forbidden.map(resolveRealAsync));
+  // One message for every unusable path, so a rejection does not reveal which server folders exist.
+  const unusable = (p: string) => fail(`extra path "${p}" is not an existing directory inside an allowed root`);
+  const out: ExtraPath[] = [];
+  for (const it of items) {
+    let real: string;
+    try {
+      real = await fs.promises.realpath(it.path);
+      if (!(await fs.promises.stat(real)).isDirectory()) throw new Error();
+    } catch {
+      return unusable(it.path);
+    }
+    // The guard splits its root lists on the separator, so a real path holding it would turn into two roots.
+    if (real.includes(path.delimiter) || real.includes("\0")) unusable(it.path);
+    if (!realRoots.some((r) => inside(real, r)) || overlaps(real, realForbidden)) unusable(it.path);
+    out.push({ ...it, path: real });
+  }
+  return out;
+}

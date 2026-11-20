@@ -1,0 +1,20 @@
+export type ExtraPath = { path: string; write?: boolean };
+export const MAX_EXTRA_PATHS = 8;
+
+export function joinUnder(root: string, sub: string): string | null {
+  const parts = sub.split(/[\\/]/);
+  if (/^[\\/]/.test(sub) || /^[A-Za-z]:/.test(sub) || parts.includes("..")) return null;
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  return [root.replace(/[\\/]+$/, ""), ...parts.filter(Boolean)].join(sep);
+}
+
+// Adds a path; a duplicate is not added twice, but a read-only entry becomes write if the new one is write.
+export function withPath(list: ExtraPath[], p: ExtraPath): ExtraPath[] {
+  if (!list.some((x) => x.path === p.path)) return [...list, p];
+  return p.write ? list.map((x) => (x.path === p.path ? { ...x, write: true } : x)) : list;
+}
+
+export function softIsolationWarning(container: boolean, paths: ExtraPath[], allowSessionPaths: boolean): string {
+  if (container || !(allowSessionPaths || paths.some((p) => p.write))) return "";
+  return "이 프로파일은 컨테이너가 아니어서 명령 실행이 격리되지 않습니다. 서버 계정이 닿는 곳은 어디든 고칠 수 있습니다. 명령에 적힌 경로만 검사합니다.";
+}

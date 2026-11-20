@@ -210,7 +210,7 @@ profiles/lot-status/
 | `LOG_ROOT` | 예 | | 원본 로그 경로 |
 | `INTERNAL_TOKEN` | 예 | | 관문과 에이전트 서버가 공유하는 비밀값 |
 | `PORT` | 아니오 | 8080 | |
-| `PUBLIC_URL` | `COOKIE_SECRET`을 쓰면 예 | | 사용자가 브라우저로 여는 주소. 브라우저 주소창의 origin(스킴·호스트·포트)과 **정확히 같아야** 한다(다르면 모든 POST가 403 `cross-site request`이고, 로그인 화면에는 "접속 주소(…)가 서버 설정(PUBLIC_URL)과 달라 요청이 거절되었습니다…"가 나온다. "정지된 계정입니다"는 `account disabled`일 때만 나온다). 운영에서는 `https://`(TLS는 앞단 프록시에서 끝내도 된다). `http://`이면 `COOKIE_SECURE=false`가 없을 때 기동 실패 |
+| `PUBLIC_URL` | `COOKIE_SECRET`을 쓰면 예 | | 사용자가 브라우저로 여는 주소. 접속 주소가 여럿이면(프록시 이름이 둘 이상, 내부·외부 주소) 쉼표로 나눠 모두 적는다(예: `https://agent.example,https://agent.corp:8443`). 검사를 끄는 값은 없다(쿠키 로그인의 다른 사이트 요청 방어다). 브라우저 주소창의 origin(스킴·호스트·포트)이 그중 하나와 **정확히 같아야** 한다(다르면 모든 POST가 403 `cross-site request`이고, 로그인 화면에는 "접속 주소(…)가 서버 설정(PUBLIC_URL)과 달라 요청이 거절되었습니다…"가 나온다. "정지된 계정입니다"는 `account disabled`일 때만 나온다). 운영에서는 `https://`(TLS는 앞단 프록시에서 끝내도 된다). `http://`이면 `COOKIE_SECURE=false`가 없을 때 기동 실패 |
 | `COOKIE_SECRET` | 아니오 | | 로그인 쿠키 서명 비밀값이자 인증키 원문 암호화 키. 32바이트 이상. 없으면 쿠키 로그인과 `/auth`가 꺼지고 새 키는 해시만 남는다. 바꾸면 기존 키 원문은 화면에서 볼 수 없다(키는 계속 동작). 관문이 여러 대면 모두 같은 값 |
 | `ADMIN_SUBJECTS` | 아니오 | | 관리자로 둘 사번 목록(쉼표로 구분) |
 | `SESSION_HOURS` | 아니오 | 8 | 로그인 유지 시간(시간). 0 이하면 기동 실패 |

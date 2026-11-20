@@ -591,7 +591,7 @@ tr '\0' '\n' &lt; /proc/$PID/environ | grep '^CONTAINER_EXTRA_ARGS='   # 예: CO
 <h3 id="s6-3">6.3 앞단 프록시와 TLS</h3>
 <p>관문은 TLS를 직접 하지 않는다(HTTP만). 운영에서는 앞단 프록시에서 TLS를 끝내고 <code>PUBLIC_URL=https://&lt;외부 주소&gt;</code>로 둔다. <code>COOKIE_SECURE</code>는 기본(true) 그대로 둔다.</p>
 <p>필수 조건(코드 기준):</p>
-<ul><li>브라우저가 보는 origin(스킴·호스트·포트)이 <code>PUBLIC_URL</code>의 origin과 같아야 한다. 프록시는 <code>Origin</code> 헤더를 바꾸거나 지우지 않는다.</li><li>스트림 응답(<code>/v1/.../messages</code>의 <code>stream:true</code>, <code>/mcp</code>)은 SSE다. 프록시가 <strong>버퍼링하지 않게</strong> 하고, 읽기 시간 제한을 가장 긴 실행(<code>timeoutSec</code> 최대 3600초, 기본 600초)보다 길게 둔다. 에이전트 서버는 15초마다 <code>: ping</code> 줄을 보내므로 유휴 제한은 15초보다 길면 된다.</li><li>요청 본문 상한: 관문 1,100,000바이트(메시지 최대 1,000,000자). 프록시 상한도 그 이상으로.</li></ul>
+<ul><li>브라우저가 보는 origin(스킴·호스트·포트)이 <code>PUBLIC_URL</code>의 origin과 같아야 한다. 접속 주소가 여럿이면 <code>PUBLIC_URL</code>에 쉼표로 나눠 모두 적는다(검사를 끄는 값은 없다). 프록시는 <code>Origin</code> 헤더를 바꾸거나 지우지 않는다.</li><li>스트림 응답(<code>/v1/.../messages</code>의 <code>stream:true</code>, <code>/mcp</code>)은 SSE다. 프록시가 <strong>버퍼링하지 않게</strong> 하고, 읽기 시간 제한을 가장 긴 실행(<code>timeoutSec</code> 최대 3600초, 기본 600초)보다 길게 둔다. 에이전트 서버는 15초마다 <code>: ping</code> 줄을 보내므로 유휴 제한은 15초보다 길면 된다.</li><li>요청 본문 상한: 관문 1,100,000바이트(메시지 최대 1,000,000자). 프록시 상한도 그 이상으로.</li></ul>
 <details><summary>nginx 예시 (예시, 사내 표준에 맞게 고친다)</summary>
 <div class="code"><div class="code-title">nginx</div><button type="button" class="copy" aria-label="명령 복사">복사</button><pre><code>server {
     listen 443 ssl;

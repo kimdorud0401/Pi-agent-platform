@@ -378,7 +378,9 @@ export class SessionManager {
     // Checked before any copying; also at every start: a session handed over to another server meets that server's roots.
     const own = meta.extraPaths ?? [];
     if (own.length && !profile.allowSessionPaths) throw Object.assign(new Error("this profile no longer takes session paths; create a new session"), { statusCode: 422 });
-    const extra = await this.resolveExtra(mergeExtraPaths(profile.extraPaths, own));
+    if (meta.workspace && !profile.sessionWorkspace) throw Object.assign(new Error("this profile no longer takes a workspace; create a new session"), { statusCode: 422 });
+    // The workspace goes first so extra[0] is its real path, whatever the merge dedupes.
+    const extra = await this.resolveExtra(mergeExtraPaths(meta.workspace ? [{ path: meta.workspace, write: true }] : [], mergeExtraPaths(profile.extraPaths, own)));
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     await cp(profile.agentDir, agentDir, { recursive: true, force: true });
@@ -399,6 +401,7 @@ export class SessionManager {
       cwd = this.p.lotOut(meta.lot);
       await mkdir(cwd, { recursive: true });
     }
+    if (meta.workspace) cwd = extra[0]!.path;
     // Every session reads all lots' output and raw logs (user decision 2026-11-18); a lot session's cwd lies inside lotsRoot.
     allowedRoots.push(this.p.lotsRoot, this.p.logRoot);
     if (!container || cwd !== base) allowedRoots.unshift(cwd); // a container session without a lot already has cwd in the list
@@ -406,7 +409,7 @@ export class SessionManager {
       path.join(this.p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
     // A chosen model that was removed from the profile falls back to the default; meta keeps the choice.
     const model = meta.model && runtimeAtLeast15(profile.runtimeVersion) && (await listModelRefs(profile.agentDir)).includes(meta.model) ? meta.model : undefined;
-    allowedRoots.push(...extra.map((x) => x.path));
+    allowedRoots.push(...extra.slice(meta.workspace ? 1 : 0).map((x) => x.path)); // the workspace is already in the list as cwd
     const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(model ? { model } : {}), ...(this.cfg.log ? { log: this.cfg.log } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
@@ -447,12 +450,12 @@ ${lines}
     return items.length ? resolveExtraPaths(items, this.cfg.extraPathRoots, extraForbidden(this.cfg.nfsRoot, this.cfg.logRoot, this.cfg.localRunDir)) : Promise.resolve([]);
   }
 
-  async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean }> {
+  async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean }> {
     this.notStopped();
     assertName("profile", profile);
     const pr = await loadProfile(this.p, profile);
     const roots = this.cfg.extraPathRoots;
-    return { roots, sessionPaths: roots.length > 0 && pr.allowSessionPaths, container: pr.isolation === "container" };
+    return { roots, sessionPaths: roots.length > 0 && pr.allowSessionPaths, container: pr.isolation === "container", workspace: roots.length > 0 && pr.sessionWorkspace };
   }
 
   // Idle processes only: a turn holds ops > 0 via use(). The drop is not awaited; a request that arrives meanwhile waits on `releasing`.
@@ -466,7 +469,7 @@ ${lines}
     return { restarted, busy };
   }
 
-  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[] }): Promise<SessionMeta> {
+  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[]; workspace?: string }): Promise<SessionMeta> {
     this.notStopped();
     assertName("profile", input.profile);
     if (input.lot !== undefined) assertName("lot", input.lot);
@@ -478,11 +481,16 @@ ${lines}
       if (!profile.allowSessionPaths) throw Object.assign(new Error("this profile does not take session paths"), { statusCode: 400 });
       await this.resolveExtra(extra); // checked now for a fast error; the session meta keeps the paths as sent
     }
+    if (input.workspace) {
+      if (!profile.sessionWorkspace) throw Object.assign(new Error("this profile does not take a workspace"), { statusCode: 400 });
+      if (input.lot) throw Object.assign(new Error("a workspace session cannot have a lot"), { statusCode: 400 });
+      await this.resolveExtra([{ path: input.workspace, write: true }]); // fast error; the meta keeps the value as sent
+    }
     if (await readJson<SessionMeta>(this.metaFile(input.profile, id))) throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
     const now = new Date().toISOString();
     const meta: SessionMeta = {
       id, profile: input.profile, owner: input.owner,
-      ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}), ...(extra.length ? { extraPaths: extra } : {}),
+      ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}), ...(extra.length ? { extraPaths: extra } : {}), ...(input.workspace ? { workspace: input.workspace } : {}),
       filesDir: "pi", createdAt: now, lastUsedAt: now,
     };
     await mkdir(piFilesDir(this.p.sessionDir(input.profile, id), meta), { recursive: true });

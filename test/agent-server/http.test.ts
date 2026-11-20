@@ -23,7 +23,7 @@ function fake(send?: (...a: any[]) => Promise<any>) {
     list: rec("list", async () => [meta]),
     create: rec("create", async (i: any) => ({ ...meta, ...i })),
     get: rec("get", async () => meta),
-    extraPathInfo: rec("extraPathInfo", async () => ({ roots: ["/r"], sessionPaths: true, container: false })),
+    extraPathInfo: rec("extraPathInfo", async () => ({ roots: ["/r"], sessionPaths: true, container: false, workspace: false })),
     running: () => false,
     send: rec("send", send ?? (async () => ({ text: "hi" }))),
     history: rec("history", async () => [{ role: "user" }]),
@@ -362,6 +362,15 @@ test("추가 경로: 생성 본문 검사와 조회 경로", async () => {
     assert.equal((await post(app, url, { extraPaths: bad })).statusCode, 400);
   }
   const r = await app.inject({ method: "GET", url: "/internal/extra-paths/p1", headers: H });
-  assert.deepEqual(r.json(), { roots: ["/r"], sessionPaths: true, container: false });
+  assert.deepEqual(r.json(), { roots: ["/r"], sessionPaths: true, container: false, workspace: false });
   assert.equal((await app.inject({ method: "GET", url: "/internal/extra-paths/..%2Fx", headers: H })).statusCode, 400);
+});
+
+test("workspace: 생성 본문의 workspace는 create에 닿고, 문자열이 아니면 400", async () => {
+  const f = fake();
+  const app = build(f);
+  const url = "/internal/sessions/p1";
+  assert.equal((await post(app, url, { workspace: "/w/a" })).statusCode, 200);
+  assert.equal(f.calls.find((c) => c.m === "create")!.args[0].workspace, "/w/a");
+  for (const bad of [{}, "", "x".repeat(1025)]) assert.equal((await post(app, url, { workspace: bad })).statusCode, 400);
 });

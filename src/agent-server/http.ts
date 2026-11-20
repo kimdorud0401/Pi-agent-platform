@@ -16,7 +16,7 @@ const extraPathsBody = {
 const createBody = {
   type: "object", additionalProperties: false,
   // kind: sent by gateways of the previous release; accepted and ignored. Remove after the next release.
-  properties: { id: str, kind: { enum: ["base", "copy", "plain"] }, lot: str, name: str, extraPaths: extraPathsBody },
+  properties: { id: str, kind: { enum: ["base", "copy", "plain"] }, lot: str, name: str, extraPaths: extraPathsBody, workspace: { type: "string", minLength: 1, maxLength: 1024 } },
 } as const;
 const modelBody = { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 1, maxLength: 264 } } } as const;
 const nameBody = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 100 } } } as const;
@@ -80,7 +80,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.post<{ Params: { profile: string }; Body: any }>("/internal/sessions/:profile", { schema: { body: createBody } }, async (req) => {
     names(req.params);
     const owner = caller(req.headers);
-    return manager.create({ ...(({ kind: _kind, ...b }) => b)(req.body as { id?: string; kind?: string; lot?: string; name?: string; extraPaths?: { path: string; write?: boolean }[] }), profile: req.params.profile, owner });
+    return manager.create({ ...(({ kind: _kind, ...b }) => b)(req.body as { id?: string; kind?: string; lot?: string; name?: string; extraPaths?: { path: string; write?: boolean }[]; workspace?: string }), profile: req.params.profile, owner });
   });
   app.get<{ Params: { profile: string } }>("/internal/extra-paths/:profile", async (req) => { names(req.params); return manager.extraPathInfo(req.params.profile); });
   app.get<{ Params: P }>("/internal/sessions/:profile/:id", async (req) => {

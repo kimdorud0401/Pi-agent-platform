@@ -314,3 +314,19 @@ test("추가 경로: 읽기 전용은 :ro, 쓰기는 쓰기 마운트, 이미 �
   const vs = w.runs()[0].flatMap((a, i, all) => (all[i - 1] === "-v" && a.startsWith(`${rt}:`) ? [a] : []));
   assert.deepEqual(vs, [`${rt}:${rt}`]);
 });
+
+test("워크스페이스: 쓰기 마운트 한 번, cwd가 그 경로", async () => {
+  const ext = mkdtempSync(path.join(tmpdir(), "cs-ws-"));
+  dirs.push(ext);
+  mkdirSync(path.join(ext, "w"));
+  const W = realpathSync.native(path.join(ext, "w"));
+  const { mk, runs } = setup({ ...PROFILE, sessionWorkspace: true, extraPaths: [{ path: W }] });
+  const m = mk({ extraPathRoots: [ext] });
+  await m.start();
+  const s = await m.create({ profile: "p1", owner: "u1", workspace: W });
+  await m.send("p1", s.id, "hi");
+  const c = runs()[0];
+  assert.equal(c.filter((a) => a.startsWith(`${W}:`)).length, 1);
+  assert.equal(mount(c, W), `${W}:${W}`);
+  assert.equal(c[c.indexOf("-w") + 1], W);
+});

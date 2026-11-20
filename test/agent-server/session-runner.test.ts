@@ -76,7 +76,7 @@ class FakeAgent implements AgentAdapter {
 
 const mkProfile = (over: Partial<Profile> = {}): Profile => ({
   name: "p", agent: "pi", runtimeVersion: "1", model: "m", tools: ["read"], isolation: "account",
-  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, idleTimeoutSec: 600, agentDir: "a", ...over,
+  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, sessionWorkspace: false, idleTimeoutSec: 600, agentDir: "a", ...over,
 });
 const spec = (profile: Profile): StartSpec => ({
   profile, cliPath: "c", agentDir: "a", sessionDir: "s", sessionId: "s1", cwd: ".", allowedRoots: [], guardPath: "g",

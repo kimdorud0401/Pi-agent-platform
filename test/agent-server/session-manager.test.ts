@@ -993,8 +993,8 @@ test("extraPathInfo: 상한과 세션 경로 허용 여부", async () => {
   const { mk, roots, writeProfile } = extraSetup();
   writeProfile({ allowSessionPaths: true });
   const on = mk("s1", { extraPathRoots: roots }), off = mk("s2");
-  assert.deepEqual(await on.extraPathInfo("p1"), { roots, sessionPaths: true, container: false });
-  assert.deepEqual(await off.extraPathInfo("p1"), { roots: [], sessionPaths: false, container: false });
+  assert.deepEqual(await on.extraPathInfo("p1"), { roots, sessionPaths: true, container: false, workspace: false });
+  assert.deepEqual(await off.extraPathInfo("p1"), { roots: [], sessionPaths: false, container: false, workspace: false });
 });
 
 test("extra paths: a folder whose real path holds the list separator is rejected at create and at start", async () => {
@@ -1020,4 +1020,69 @@ test("extra paths: the app folder is forbidden (inside it, or a root containing 
   await m.start();
   await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: path.join(appDir, "src") }] }), (e: any) => e.statusCode === 422);
   assert.throws(() => parseExtraRoots(path.dirname(appDir), extraForbidden(nfsRoot, "/unused-log", localRunDir)));
+});
+
+test("workspace: create 검사 - 옵션 꺼짐 400, lot 400, 상한 없음 422, 밖/없음/상대/금지 구역 4xx", async () => {
+  const { mk, roots, ext, A, nfsRoot, writeProfile } = extraSetup();
+  const m = mk("s1", { extraPathRoots: roots }), none = mk("s2");
+  await m.start();
+  await none.start();
+  await assert.rejects(m.create({ ...plain(), workspace: A }), (e: any) => e.statusCode === 400 && /does not take a workspace/.test(e.message));
+  writeProfile({ sessionWorkspace: true });
+  await assert.rejects(m.create({ ...plain(), lot: "L1", workspace: A }), (e: any) => e.statusCode === 400 && /cannot have a lot/.test(e.message));
+  await assert.rejects(none.create({ ...plain(), workspace: A }), (e: any) => e.statusCode === 422 && /not enabled/.test(e.message));
+  for (const bad of [path.join(ext, ".."), path.join(ext, "nope"), "rel", nfsRoot]) {
+    await assert.rejects(m.create({ ...plain(), workspace: bad }), (e: any) => e.statusCode >= 400 && e.statusCode < 500);
+  }
+});
+
+test("workspace: cwd와 허용 경로, meta는 보낸 그대로, 없는 세션은 그대로", async () => {
+  const { mk, p, specs, roots, A, writeProfile } = extraSetup();
+  const m = mk("s1", { extraPathRoots: roots });
+  await m.start();
+  const before = await m.create(plain());
+  await m.send("p1", before.id, "x");
+  writeProfile({ sessionWorkspace: true });
+  const after = await m.create(plain());
+  await m.send("p1", after.id, "x");
+  const strip = (s: (typeof specs)[number], id: string) => JSON.stringify([s.cwd, s.allowedRoots, s.fileWriteRoots]).split(id).join("ID");
+  assert.equal(strip(specs[1]!, after.id), strip(specs[0]!, before.id));
+  const w = await m.create({ ...plain(), workspace: A });
+  assert.equal(JSON.parse(readFileSync(path.join(p.sessionDir("p1", w.id), "meta.json"), "utf8")).workspace, A);
+  await m.send("p1", w.id, "x");
+  const spec = specs[2]!, dir = path.dirname(spec.sessionDir);
+  assert.equal(spec.cwd, realpathSync.native(A));
+  assert.ok(spec.allowedRoots.includes(A) && spec.allowedRoots.includes(dir));
+  assert.ok(spec.fileWriteRoots!.includes(A) && spec.fileWriteRoots!.includes(dir));
+});
+
+test("workspace: 프로파일 읽기 경로와 같으면 allowedRoots에 한 번, 쓰기로 올림", async () => {
+  const { mk, specs, roots, A, writeProfile } = extraSetup();
+  writeProfile({ sessionWorkspace: true, extraPaths: [{ path: A }] });
+  const m = mk("s1", { extraPathRoots: roots });
+  await m.start();
+  await m.send("p1", (await m.create({ ...plain(), workspace: A })).id, "x");
+  assert.equal(specs[0]!.allowedRoots.filter((r) => r === A).length, 1);
+  assert.ok(specs[0]!.fileWriteRoots!.includes(A));
+});
+
+test("workspace: 옵션이 꺼지면 시작 422, 실행 폴더를 만들지 않음", async () => {
+  const { mk, localRunDir, roots, A, writeProfile } = extraSetup();
+  writeProfile({ sessionWorkspace: true });
+  const m = mk("s1", { extraPathRoots: roots });
+  await m.start();
+  const s = await m.create({ ...plain(), workspace: A });
+  writeProfile({ sessionWorkspace: false });
+  await assert.rejects(m.send("p1", s.id, "x"), (e: any) => e.statusCode === 422 && /no longer takes a workspace/.test(e.message));
+  assert.equal(existsSync(path.join(localRunDir, "p1", s.id)), false);
+});
+
+test("extraPathInfo: workspace는 옵션과 상한에 따라", async () => {
+  const { mk, roots, writeProfile } = extraSetup();
+  writeProfile({ sessionWorkspace: true });
+  const on = mk("s1", { extraPathRoots: roots }), off = mk("s2");
+  assert.equal((await on.extraPathInfo("p1")).workspace, true);
+  assert.equal((await off.extraPathInfo("p1")).workspace, false);
+  writeProfile({});
+  assert.equal((await on.extraPathInfo("p1")).workspace, false);
 });

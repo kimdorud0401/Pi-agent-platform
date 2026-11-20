@@ -48,8 +48,9 @@ export function shellPathProblem(command: string, cwd: string, roots: string[], 
   const win = platform === "win32";
   const p = win ? path.win32 : path.posix; // lexical work follows the target platform; only isAllowed touches the real filesystem
   // POSIX shells drop backslash escapes (\/etc); a second pass without quotes catches joins like .""./x.
-  const text = win ? command : command.replace(/\\/g, "");
-  for (const src of [text, text.replace(/["']/g, "")]) {
+  // Extra passes only add blocks (inside single quotes a backslash is literal). Known POSIX false positives: sed 's,/old,/new,' f; grep '\.\./' f.
+  const texts = win ? [command] : [command, command.replace(/\\/g, "")];
+  for (const src of texts.flatMap((t) => [t, t.replace(/["']/g, "")])) {
     for (const frag of src.split(/[\s;|&<>()="'`,{}]+/)) {
       if (frag.startsWith("~")) return frag;
       const abs = frag.startsWith("/") || (win && /^([a-z]:[\\/]|\\)/i.test(frag));

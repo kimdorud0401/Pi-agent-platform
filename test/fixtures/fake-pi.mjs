@@ -129,6 +129,7 @@ function handle(c) {
           out({ type: "message_end", message: { role: "assistant", stopReason: "error", ...fail } });
           return settle();
         }
+        out({ type: "tool_execution_start", toolCallId: "w1", toolName: "read", args: { path: "overview.md" } });
         const head = m.split("\n").find((l) => l.startsWith("[로그 묶음]"));
         if (!fs.existsSync("overview.md")) fs.writeFileSync("overview.md", "# 개요\n\n");
         fs.appendFileSync("overview.md", `- ${head}\n`);

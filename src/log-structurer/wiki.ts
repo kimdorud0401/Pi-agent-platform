@@ -28,6 +28,11 @@ export const unavailable = (msg: string | undefined) =>
 export const WIKI_TOOLS = ["read", "ls", "grep", "find", "write", "edit"];
 const GUARD_PATH = path.resolve(import.meta.dirname, "../agent-server/path-guard.ts");
 const RUN_DIR_MARKER = ".lot-wiki-run-dir";
+const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
+const inside = (target: string, root: string) => {
+  const rel = path.relative(fold(root), fold(target));
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+};
 const aborted = () => Object.assign(new Error("aborted"), { name: "AbortError" });
 
 export const wikiDir = (lotOut: string) => path.join(lotOut, "wiki");
@@ -112,6 +117,8 @@ export function createWiki(cfg: WikiConfig): Wiki {
     async open(lot, signal) {
       await acquire(signal);
       const runDir = path.join(cfg.runDir, lot);
+      const cwd = wikiDir(p.lotOut(lot));
+      const logDir = p.lotLogs(lot);
       let usageQ: Promise<void> = Promise.resolve();
       let runner: SessionRunner | undefined;
       let onAbort: (() => void) | undefined;
@@ -129,7 +136,6 @@ export function createWiki(cfg: WikiConfig): Wiki {
         const profile = await loadWikiProfile(p, cfg.profile); // read at every pass, like a chat start: admin edits apply
         const agentDir = path.join(runDir, "agent");
         const sessionDir = path.join(runDir, "session"); // no session survives the pass: the wiki is the memory
-        const cwd = wikiDir(p.lotOut(lot));
         await rm(runDir, { recursive: true, force: true });
         await mkdir(sessionDir, { recursive: true, mode: 0o700 });
         await cp(profile.agentDir, agentDir, { recursive: true, force: true });
@@ -142,7 +148,7 @@ export function createWiki(cfg: WikiConfig): Wiki {
         await access(cliPath, constants.R_OK);
         const spec: StartSpec = {
           profile: run, cliPath, agentDir, sessionDir, sessionId: `wiki-${lot}`, cwd, guardPath: GUARD_PATH,
-          allowedRoots: [cwd, p.lotLogs(lot), path.join(agentDir, "skills")], writeRoots: [cwd],
+          allowedRoots: [cwd, logDir, path.join(agentDir, "skills")], writeRoots: [cwd],
           log: (w) => cfg.log({ lot, msg: w }),
         };
         runner = new SessionRunner(adapter, async () => spec, { onIdle: () => {} });
@@ -163,7 +169,18 @@ export function createWiki(cfg: WikiConfig): Wiki {
         send: async (prompt) => {
           const r = runner!;
           let output = false;
-          const onEvent = (e: AgentEvent) => { if ((e.type === "text" && e.delta) || e.type === "tool_start") output = true; };
+          const t0 = Date.now();
+          const tools: Record<string, number> = {};
+          let rangeCalls = 0, logDirCalls = 0, wikiCalls = 0;
+          const onEvent = (e: AgentEvent) => {
+            if ((e.type === "text" && e.delta) || e.type === "tool_start") output = true;
+            if (e.type !== "tool_start") return;
+            tools[e.name] = (tools[e.name] ?? 0) + 1;
+            const a = e.args as { path?: unknown } | undefined;
+            const target = path.resolve(cwd, typeof a?.path === "string" ? a.path : "."); // Pi's file tools default to cwd
+            if (inside(target, logDir)) logDirCalls++;
+            else if (inside(target, cwd)) wikiCalls++;
+          };
           try {
             await r.newSession();
             const res = await r.send(prompt, { timeoutSec: cfg.timeoutSec, subject: "log-structurer", onUsage, onEvent });
@@ -175,6 +192,8 @@ export function createWiki(cfg: WikiConfig): Wiki {
               throw new WikiStall(d?.errorMessage ?? (e instanceof Error ? e.message : String(e)));
             }
             throw d?.errorMessage ? Object.assign(new Error(`${(e as Error).message}: ${d.errorMessage}`), { cause: e }) : e;
+          } finally {
+            cfg.log({ lot, msg: "wiki turn", ms: Date.now() - t0, tools, rangeCalls, logDirCalls, wikiCalls });
           }
         },
         close,

@@ -27,3 +27,8 @@ test("일치하는 것이 없으면 빈 배열, 원래 목록은 바뀌지 않�
   assert.deepEqual(matchSession(list, "zzz"), []);
   assert.equal(list.length, 3);
 });
+
+test("작업 폴더에 부분 일치해도 남는다", () => {
+  const l = [{ id: "a1", workspace: "D:/Work/Alpha" }, { id: "b2" }];
+  assert.deepEqual(matchSession(l, "alpha").map((s) => s.id), ["a1"]);
+});

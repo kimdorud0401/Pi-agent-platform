@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { assertLogRootSeparate } from "../agent-server/session-manager.ts";
 import { paths } from "../shared/paths.ts";
+import { encodingName, isUtf16 } from "./decode.ts";
 import { Structurer } from "./service.ts";
 import { createWiki, loadWikiProfile, piCliPath, prepareRunDir } from "./wiki.ts";
 
@@ -20,16 +21,25 @@ const intEnv = (name: string, def: number, max = Number.MAX_SAFE_INTEGER): numbe
   if (!Number.isInteger(n) || n < 1 || n > max) fail(`${name} must be an integer between 1 and ${max}, got "${raw}"`);
   return n;
 };
-const encoding = env.LOG_ENCODING || "utf-8";
-try { new TextDecoder(encoding); } catch { fail(`LOG_ENCODING is not a supported encoding: "${encoding}"`); }
-const scanMs = intEnv("SCAN_INTERVAL_SEC", 60, 86_400) * 1000;
 const log = (o: Record<string, unknown>) => console.log(JSON.stringify({ time: new Date().toISOString(), ...o }));
+// Candidates in order, LOG_ENCODING first. UTF-16 is found by BOM or NUL bytes, never listed.
+const encodings: string[] = [];
+for (const raw of [env.LOG_ENCODING ?? "", ...(env.LOG_ENCODINGS || "utf-8,euc-kr").split(",")]) {
+  if (!raw.trim()) continue;
+  let e = "";
+  try { e = encodingName(raw); } catch { fail(`LOG_ENCODINGS/LOG_ENCODING: not a supported encoding: "${raw}"`); }
+  if (isUtf16(e)) fail(`LOG_ENCODINGS/LOG_ENCODING: "${raw}" is detected by BOM or NUL bytes; do not list it`);
+  if (!encodings.includes(e)) encodings.push(e);
+}
+const scanMs = intEnv("SCAN_INTERVAL_SEC", 60, 86_400) * 1000;
 const profile = env.WIKI_PROFILE || "lot-wiki";
 const runDir = env.WIKI_RUN_DIR || path.join(os.tmpdir(), "lot-wiki-run");
 const instanceId = env.INSTANCE_ID || `${os.hostname()}-${process.pid}`;
-const timeoutSec = intEnv("WIKI_TIMEOUT_SEC", 600, 86_400);
+const timeoutSec = intEnv("WIKI_TIMEOUT_SEC", 1800, 86_400);
 const maxConcurrent = intEnv("WIKI_MAX_CONCURRENT", 2, 100);
-const chunkChars = intEnv("CHUNK_CHARS", 24_000);
+const rangeBytes = intEnv("RANGE_BYTES", 2 * 1024 * 1024, 16 * 1024 * 1024);
+if (rangeBytes < 1024 * 1024) fail(`RANGE_BYTES must be an integer between 1048576 (1 MiB) and 16777216 (16 MiB), got "${env.RANGE_BYTES}"`);
+if (env.CHUNK_CHARS) log({ msg: "CHUNK_CHARS is no longer used; the range per turn is RANGE_BYTES" });
 const idleStopMs = intEnv("IDLE_STOP_DAYS", 7, 36_500) * 86_400_000;
 const idleScanMs = intEnv("IDLE_SCAN_SEC", 3600, 86_400 * 30) * 1000;
 const maxLots = intEnv("MAX_LOTS", 100);
@@ -47,7 +57,7 @@ try {
 // The Pi limit is per process: every lot shares this one wiki runner.
 const wiki = createWiki({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, profile, runDir, timeoutSec, maxConcurrent, instanceId, log });
 const svc = new Structurer({
-  nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, chunkChars, encoding, passBudgetMs: scanMs, tailSettleMs: scanMs * 5, idleStopMs, now: Date.now, log,
+  nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, rangeBytes, encodings, passBudgetMs: scanMs, tailSettleMs: scanMs * 5, idleStopMs, now: Date.now, log,
   instanceId, wiki, scanMs, idleScanMs, leaseTtlMs: 30_000, renewMs: 10_000, maxLots,
 });
 try { await svc.start(); } catch (e) { fail(`start failed: ${(e as Error).message}`); }

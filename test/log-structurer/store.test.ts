@@ -18,7 +18,7 @@ const fresh = async () => {
 test("상태 왕복", async () => {
   const dir = await fresh();
   assert.equal(await loadState(dir), null);
-  const s = { ...newState(1000), unprocessed: 2, files: { "a.log": { ...newFile(), offset: 10, lines: 2, failures: 1 } } };
+  const s = { ...newState(1000), unprocessed: 2, files: { "a.log": { ...newFile(), offset: 10, lines: 2, failures: 1, enc: "euc-kr", encAt: 5 } } };
   await saveState(dir, s);
   assert.deepEqual(await loadState(dir), s);
 

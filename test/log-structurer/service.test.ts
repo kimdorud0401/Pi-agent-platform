@@ -48,7 +48,7 @@ async function env() {
       open: async (lot, signal) => {
         const r = await real.open(lot, signal);
         runs++;
-        return { send: async (p) => { sends++; await gate.wait; await r.send(p); }, close: r.close };
+        return { rangeDir: r.rangeDir, send: async (p, i) => { sends++; await gate.wait; return r.send(p, i); }, close: r.close };
       },
     };
   };
@@ -65,7 +65,7 @@ async function env() {
   const offset = async (lot: string, name = "a.log") => (await loadState(out(lot)))?.files[name]?.offset ?? 0;
   const mk = (id: string, o: Partial<ServiceConfig> = {}) => {
     const s = new Structurer({
-      nfsRoot, logRoot, chunkChars: 200, encoding: "utf-8", passBudgetMs: 60_000, tailSettleMs: 300_000, idleStopMs: 7 * DAY,
+      nfsRoot, logRoot, rangeBytes: 200, encodings: ["utf-8", "euc-kr"], passBudgetMs: 60_000, tailSettleMs: 300_000, idleStopMs: 7 * DAY,
       now: () => clock.t, log: (x) => void logs.push(x), instanceId: id, wiki: wikiFor(id), scanMs: 3_600_000, idleScanMs: 1000, leaseTtlMs: 600, renewMs: 200, maxLots: 100,
       ...o,
     });
@@ -348,9 +348,11 @@ test("main.ts 환경변수와 프로파일 검사", async () => {
   assert.match(r.stderr, /NFS_ROOT, LOG_ROOT/);
   const nfs = join(root, "main-env", "nfs");
   const req = { NFS_ROOT: nfs, LOG_ROOT: join(root, "main-env", "logs"), WIKI_RUN_DIR: join(root, "main-env", "run") };
-  const r2 = run({ ...req, CHUNK_CHARS: "abc" });
-  assert.equal(r2.status, 1);
-  assert.match(r2.stderr, /CHUNK_CHARS/);
+  for (const [k, v] of [["RANGE_BYTES", "abc"], ["RANGE_BYTES", "1000"], ["LOG_ENCODINGS", "utf-8,cp949"], ["LOG_ENCODING", "utf-16le"]]) {
+    const r2 = run({ ...req, [k]: v });
+    assert.equal(r2.status, 1, `${k}=${v}`);
+    assert.match(r2.stderr, new RegExp(k), `${k}=${v}`);
+  }
   const r3 = run({ ...req, WIKI_RUN_DIR: join(nfs, "run") }); // 키 사본이 NFS에 생기면 안 된다
   assert.equal(r3.status, 1);
   assert.match(r3.stderr, /WIKI_RUN_DIR must not be or lie inside NFS_ROOT/);

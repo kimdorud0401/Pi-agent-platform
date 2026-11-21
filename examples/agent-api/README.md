@@ -33,10 +33,49 @@ import { agentClient } from "./client.ts";
 
 const api = agentClient({ url: process.env.AGENT_URL!, key: process.env.AGENT_KEY! });
 const session = await api.createSession("my-profile");
-const answer = await api.send(session, "안녕?");               // 답 전체
-await api.send(session, "이어서", (e) => { if (e.type === "text") process.stdout.write(e.delta); }); // 오는 대로
+const reply = await api.send(session, "안녕?");               // reply.text가 답 전체
+await api.send(session, { message: "이어서", timeoutSec: 600 }, (e) => { if (e.type === "text") process.stdout.write(e.delta); }); // 오는 대로
 await api.deleteSession(session);
 ```
+
+## 메시지 JSON 형식
+
+`POST /v1/sessions/<프로파일>/<세션>/messages`. 타입은 `client.ts`의 `MessageRequest`, `MessageReply`, `AgentEvent`, `ErrorBody`다.
+
+요청:
+
+```json
+{ "message": "L7 lot의 현재 이슈를 요약해줘", "timeoutSec": 600, "files": ["a.png"], "stream": true }
+```
+
+| 칸 | 필수 | 뜻 |
+|---|---|---|
+| `message` | 예 | 질문. 1~1,000,000자 |
+| `timeoutSec` | 아니오 | 1~3600 |
+| `files` | 아니오 | 세션에 미리 올린 첨부 파일 이름, 10개까지 |
+| `stream` | 아니오 | `true`면 아래 사건 스트림, 아니면 답 JSON 하나 |
+
+이 밖의 칸을 넣으면 400이다.
+
+답(스트림의 마지막 `done` 사건에 실려 오는 칸):
+
+```json
+{ "text": "…", "structured": { }, "contextPct": 12, "usage": { "input": 5300, "output": 240 } }
+```
+
+`stream`을 끄면 응답 본문에는 `text`와 `structured`만 온다(`contextPct`, `usage` 없음). `structured`는 프로파일에 `responseSchema`가 있을 때만 온다. 정해진 JSON 모양의 답이 필요하면 프로파일에 그 스키마를 넣고 `api.send<내타입>(…)`으로 받는다.
+
+스트림(`stream: true`, `text/event-stream`): `data: <JSON>` 한 줄이 사건 하나이고, `done`이나 `error`가 마지막이다.
+
+```
+data: {"type":"text","delta":"안"}
+data: {"type":"tool_start","name":"read","args":{"path":"wiki/overview.md"}}
+data: {"type":"tool_end","name":"read","ok":true}
+data: {"type":"done","text":"안녕","contextPct":12,"usage":{"input":5300,"output":240}}
+data: {"type":"error","message":"…","status":503}
+```
+
+HTTP 오류 본문은 `{ "error": "…" }`다.
 
 실패는 `ApiError`(`status`, `message`)로 던진다. 401은 키가 틀리거나 만료·정지, 403은 그 프로파일 권한 없음, 503은 동시 실행 한도 초과나 서버 없음이다.
 

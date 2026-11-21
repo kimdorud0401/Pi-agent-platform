@@ -2,12 +2,30 @@
 // 키는 서버 쪽 코드에서만 쓴다. 브라우저 화면 코드에 넣으면 사용자에게 노출되고, 다른 주소의 브라우저 호출은 CORS가 없어 막힌다.
 
 export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; createdAt: string; lastUsedAt: string };
+
+// ---- 메시지 JSON 형식 (POST /v1/sessions/<프로파일>/<세션>/messages) ----
+/** 요청 본문. 이 밖의 칸은 서버가 400으로 거절한다. */
+export type MessageRequest = {
+  message: string;      // 1~1,000,000자
+  timeoutSec?: number;  // 1~3600. 이 시간 안에 답이 끝나지 않으면 실패
+  files?: string[];     // 세션에 미리 올린 첨부 파일 이름, 10개까지
+};
+/** 답. 스트림에서는 마지막 done 사건에 실려 온다. stream을 끄면 응답 본문이 이 모양인데 text와 structured만 온다. */
+export type MessageReply<T = unknown> = {
+  text: string;                               // 답 전체
+  structured?: T;                             // 프로파일에 responseSchema가 있을 때만: 그 스키마에 맞춘 JSON
+  contextPct?: number | null;                 // 모델 문맥 사용률(%)
+  usage?: { input: number; output: number };  // 이 차례에 쓴 토큰
+};
+/** 스트림 사건: `data: <JSON>` 한 줄이 사건 하나. done이나 error가 마지막이다. */
 export type AgentEvent =
   | { type: "text"; delta: string }
   | { type: "tool_start"; name: string; args?: unknown }
   | { type: "tool_end"; name: string; ok: boolean }
-  | { type: "done"; text: string; contextPct?: number | null }
+  | ({ type: "done" } & MessageReply)
   | { type: "error"; message: string; status?: number };
+/** HTTP 오류 본문 */
+export type ErrorBody = { error: string };
 
 export class ApiError extends Error {
   status: number;
@@ -23,7 +41,7 @@ export function agentClient(o: { url: string; key: string }) {
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     if (!res.ok) {
-      const j = await res.json().catch(() => null) as { error?: string } | null;
+      const j = await res.json().catch(() => null) as Partial<ErrorBody> | null;
       throw new ApiError(res.status, j?.error ?? `HTTP ${res.status}`);
     }
     return res;
@@ -40,12 +58,13 @@ export function agentClient(o: { url: string; key: string }) {
     createSession: (profile: string, opt: { lot?: string; name?: string } = {}) => json<Session>("POST", "/v1/sessions", { profile, ...opt }),
     deleteSession: async (s: { profile: string; id: string }) => { await call("DELETE", at(s)); },
     /**
-     * 메시지를 보내고 답 전체를 돌려준다. onEvent를 주면 글자·도구 호출이 오는 대로 받는다.
+     * 메시지(문자열 또는 MessageRequest)를 보내고 MessageReply를 돌려준다. onEvent를 주면 글자·도구 호출이 오는 대로 받는다.
      * 항상 스트림으로 받는다: 한 번에 받는 방식은 답이 300초를 넘으면 fetch가 먼저 끊는다.
      */
-    async send(s: { profile: string; id: string }, message: string, onEvent?: (e: AgentEvent) => void): Promise<string> {
-      const res = await call("POST", `${at(s)}/messages`, { message, stream: true });
-      let done: string | undefined;
+    async send<T = unknown>(s: { profile: string; id: string }, msg: string | MessageRequest, onEvent?: (e: AgentEvent) => void): Promise<MessageReply<T>> {
+      const req: MessageRequest = typeof msg === "string" ? { message: msg } : msg;
+      const res = await call("POST", `${at(s)}/messages`, { ...req, stream: true });
+      let done: MessageReply<T> | undefined;
       const handle = (block: string) => {
         for (const line of block.split("\n")) {
           if (!line.startsWith("data:")) continue;
@@ -53,7 +72,7 @@ export function agentClient(o: { url: string; key: string }) {
           try { e = JSON.parse(line.slice(5).trimStart()); } catch { continue; }
           onEvent?.(e);
           if (e.type === "error") throw new ApiError(e.status ?? 502, e.message);
-          if (e.type === "done") done = e.text;
+          if (e.type === "done") { const { type: _, ...reply } = e; done = reply as MessageReply<T>; }
         }
       };
       let buf = "";

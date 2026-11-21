@@ -22,6 +22,10 @@ export class AgentStartError extends Error {
   }
 }
 
+export const CODE_TOOL_PATH = path.resolve(import.meta.dirname, "code-tool.ts");
+// Title of the extension_ui_request the code_at extension raises; code-tool.ts repeats it (it imports nothing).
+export const CODE_AT_TITLE = "agent-server:code_at";
+
 export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   const pr = spec.profile;
   // The D-2 flags are Pi 1.5 options: a hand-edited profile below 1.5 never passes them (an older Pi may reject them).
@@ -29,9 +33,9 @@ export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   // Pi's --no-extensions also drops the built-in MCP/codemode/tool-search extensions: load them explicitly (the path guard always loads).
   const builtin = !v15 || pr.piExtensions || !pr.piMcp ? [] : ["builtin:mcp", ...(pr.mcpTools.includes("codemode") ? ["builtin:codemode"] : []), ...(pr.mcpTools.includes("tool_search") ? ["builtin:tool-search"] : [])];
   return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
-    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
+    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
     ...(!v15 || pr.piContextFiles ? [] : ["--no-context-files"]), ...(!v15 || pr.piExtensions ? [] : ["--no-extensions"]),
-    ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...extra];
+    ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...(spec.codeAt ? ["-e", spec.codeAt.toolPath] : []), ...extra];
 }
 
 export function piEnv(spec: StartSpec): Record<string, string> {
@@ -94,6 +98,7 @@ class PiHandle implements AgentHandle {
   private proc: JsonlProcess;
   private running = 0;
   private runSettled = false;
+  private abortAsked = false; // abort() was called during the current send
   private exited = false;
   private userExitCbs: (() => void)[] = [];
   // Waiters of in-flight send/abort calls; each removes itself, so nothing accumulates on the process.
@@ -101,15 +106,53 @@ class PiHandle implements AgentHandle {
 
   lastStop?: string; // stopReason of the last assistant message of the latest send
 
-  constructor(proc: JsonlProcess) {
+  // code_at calls in flight (controller -> request id); an entry leaves the map exactly when its one response is written or dropped.
+  private codeCalls = new Map<AbortController, unknown>();
+
+  constructor(proc: JsonlProcess, codeAt?: StartSpec["codeAt"]) {
     this.proc = proc;
     this.pid = proc.pid;
+    if (codeAt) proc.onEvent((ev) => {
+      if (ev.type !== "extension_ui_request" || ev.method !== "input" || ev.title !== CODE_AT_TITLE) return;
+      void this.answerCodeAt(codeAt.handle, ev.id, ev.placeholder);
+    });
     // The only onExit registration on the process (JsonlProcess cannot unsubscribe).
     proc.onExit(() => {
       this.exited = true;
+      this.abortCodeCalls(false);
       for (const w of [...this.exitWaiters]) safe(w);
       for (const cb of this.userExitCbs.splice(0)) safe(cb);
     });
+  }
+
+  private reply(id: unknown, value: object) { safe(() => this.proc.write({ type: "extension_ui_response", id, value: JSON.stringify(value) })); }
+
+  // Aborts every pending call; answer: also tells Pi "cancelled" now, so a handle that ignores its signal cannot leave Pi waiting.
+  private abortCodeCalls(answer: boolean) {
+    for (const [ctl, id] of [...this.codeCalls]) {
+      this.codeCalls.delete(ctl); // answered: a late result of handle is dropped
+      ctl.abort();
+      if (answer) this.reply(id, { ok: false, error: "cancelled" });
+    }
+  }
+
+  private async answerCodeAt(handle: NonNullable<StartSpec["codeAt"]>["handle"], id: unknown, placeholder: unknown) {
+    let value: object;
+    const ctl = new AbortController();
+    this.codeCalls.set(ctl, id);
+    try {
+      let args: any;
+      try { args = JSON.parse(String(placeholder)); } catch {}
+      if (args === null || typeof args !== "object" || Array.isArray(args)) value = { ok: false, error: "bad request" };
+      else {
+        const text = await handle(args, ctl.signal);
+        value = typeof text === "string" ? { ok: true, text } : { ok: false, error: "repository not available" };
+      }
+    } catch (e) {
+      // Only an Error carries text meant for the session; anything else gets the fixed phrase.
+      value = { ok: false, error: e instanceof Error ? e.message : "repository not available" };
+    }
+    if (this.codeCalls.delete(ctl)) this.reply(id, value);
   }
 
   // test-only: callbacks registered on the underlying process
@@ -120,6 +163,7 @@ class PiHandle implements AgentHandle {
     const emit = (e: AgentEvent) => safe(() => onEvent(e));
     let lastStop: string | undefined, lastError: string | undefined;
     this.lastStop = undefined;
+    this.abortAsked = false;
     let settle!: () => void, fail!: (e: Error) => void;
     const settled = new Promise<void>((res, rej) => { settle = res; fail = rej; });
     settled.catch(() => {}); // may reject while we are still awaiting the prompt response
@@ -152,7 +196,7 @@ class PiHandle implements AgentHandle {
       // lastStop undefined means no assistant message ended in this run, so `text` would be an older answer.
       this.lastStop = lastStop;
       if (lastStop === undefined || lastStop === "error" || lastStop === "aborted" || !text) {
-        const err = new ModelError(lastStop === "aborted" ? "run aborted" : "model returned no answer");
+        const err = new ModelError(lastStop === "aborted" || (lastStop === "error" && this.abortAsked) ? "run aborted" : "model returned no answer");
         // For the lot wiki's failure handling only; non-enumerable so no log or response ever carries it.
         Object.defineProperty(err, "piDetail", { value: { stopReason: lastStop, errorMessage: lastError, emptyText: !text } satisfies PiDetail });
         throw err;
@@ -170,14 +214,19 @@ class PiHandle implements AgentHandle {
   }
 
   async abort(): Promise<void> {
-    if (this.exited) return;
+    if (this.exited) return this.abortCodeCalls(false);
+    this.abortAsked = true;
     let wake!: () => void;
     const woken = new Promise<boolean>((r) => (wake = () => r(true)));
     const off = this.proc.onEvent((ev) => ev.type === "agent_settled" && wake());
     this.exitWaiters.add(wake);
     let timer: NodeJS.Timeout | undefined;
     try {
-      await this.proc.request({ type: "abort" }).catch(() => {});
+      // request() writes at once: Pi reads abort first, then the cancelled answers, so the run ends aborted (the other order lets it start another model call).
+      // Pi reports an abort that hits its model call as stopReason "error" ("This operation was aborted") about half the time, so send() also checks abortAsked.
+      const aborted = this.proc.request({ type: "abort" }).catch(() => {});
+      this.abortCodeCalls(true);
+      await aborted;
       if (this.running === 0 || this.runSettled) return; // nothing left to settle
       const timedOut = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), ABORT_WAIT_MS)));
       if (!(await Promise.race([woken, timedOut]))) await this.proc.stop(0); // Pi ignored abort: force kill
@@ -254,7 +303,7 @@ export const _stats = { ms: 2000 };
 
 export const piAdapter: AgentAdapter = {
   async start(spec) {
-    const h = new PiHandle(await launch(spec));
+    const h = new PiHandle(await launch(spec), spec.codeAt);
     h.log = spec.log;
     await h.initUsage();
     return h as AgentHandle;

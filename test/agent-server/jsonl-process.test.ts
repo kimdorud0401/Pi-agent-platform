@@ -246,3 +246,13 @@ test("afterKill은 클라이언트 종료를 기다리지 않고, 끝나지 않�
     process.kill(p.pid);
   }
 });
+
+test("write는 응답을 기다리지 않고 한 줄을 자식 stdin에 씀, 끝난 프로세스에는 조용함", async () => {
+  const p = spawnNode(OUT + "function on(m){out({type:'echo',m})}" + READER);
+  const got = collect(p);
+  p.write({ type: "x", n: 1 });
+  while (!got.length) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(got[0], { type: "echo", m: { type: "x", n: 1 } });
+  await p.stop();
+  assert.doesNotThrow(() => p.write({ type: "late" }));
+});

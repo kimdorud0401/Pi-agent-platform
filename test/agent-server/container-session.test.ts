@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
 import { containerName, hash8 } from "../../src/agent-server/container.ts";
 import type { ContainerSetup } from "../../src/agent-server/container.ts";
-import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { CODE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { createGeneration, readLease } from "../../src/shared/lease.ts";
@@ -329,4 +329,16 @@ test("워크스페이스: 쓰기 마운트 한 번, cwd가 그 경로", async ()
   assert.equal(c.filter((a) => a.startsWith(`${W}:`)).length, 1);
   assert.equal(mount(c, W), `${W}:${W}`);
   assert.equal(c[c.indexOf("-w") + 1], W);
+});
+
+test("code_at: 컨테이너 세션은 at 폴더와 도구 확장을 읽기 전용으로 붙이고 repo.git은 붙이지 않는다", async () => {
+  const { mk, runs } = setup({ ...PROFILE, codeRepos: ["r1"] });
+  const at = mkdtempSync(path.join(tmpdir(), "cs-code-")); dirs.push(at);
+  const m = mk({ codeRepos: { names: async () => ["r1"], atDir: () => path.join(at, "r1", "at"), warm() {}, resolve: async () => { throw new Error("x"); } } });
+  await m.start();
+  await m.send("p1", (await mkSession(m)).id, "hi");
+  const c = runs()[0];
+  assert.equal(mount(c, path.join(at, "r1", "at")), `${path.join(at, "r1", "at")}:${path.join(at, "r1", "at")}:ro`);
+  assert.equal(mount(c, CODE_TOOL_PATH), `${CODE_TOOL_PATH}:${CODE_TOOL_PATH}:ro`);
+  assert.ok(!c.some((a) => a.includes("repo.git")));
 });

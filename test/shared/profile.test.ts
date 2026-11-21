@@ -195,3 +195,14 @@ test("extraPaths, allowSessionPaths: 기본값, 모양 검사, 그대로 실림"
   await assert422("e5", { ...ok, sessionWorkspace: "yes" }, "sessionWorkspace");
   assert.equal(d.sessionWorkspace, false);
 });
+
+test("codeRepos: 기본값 [], 올바른 이름 통과, 잘못된 모양은 422", async () => {
+  await put("c0", ok);
+  assert.deepEqual((await loadProfile(P, "c0")).codeRepos, []);
+  await put("c1", { ...ok, codeRepos: ["r1", "r2"] });
+  assert.deepEqual((await loadProfile(P, "c1")).codeRepos, ["r1", "r2"]);
+  const many = Array.from({ length: 21 }, (_, i) => `r${i}`);
+  for (const [i, bad] of [{ a: 1 }, ["r1", 5], ["../x"], ["r1", "r1"], many].entries()) await assert422(`c${i + 2}`, { ...ok, codeRepos: bad }, "codeRepos");
+  await put("c8", { ...ok, codeRepos: many.slice(0, 20) });
+  assert.equal((await loadProfile(P, "c8")).codeRepos.length, 20);
+});

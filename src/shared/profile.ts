@@ -42,6 +42,7 @@ export type Profile = {
   extraPaths: ExtraPath[];
   allowSessionPaths: boolean;
   sessionWorkspace: boolean;
+  codeRepos: string[]; // names from the server's CODE_REPOS_FILE
   agentDir: string;
 };
 
@@ -52,6 +53,7 @@ const MCP_TOOL_RE = /^(codemode|tool_search|mcp__[A-Za-z0-9_]{1,64}__\*)$/;
 const fail = (reason: string): never => {
   throw new ProfileError(422, reason);
 };
+const NAME_OK = (n: string) => { try { assertName("repository", n); return true; } catch { return false; } };
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 
 export async function loadProfile(p: ReturnType<typeof paths>, name: string): Promise<Profile> {
@@ -127,6 +129,10 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   if (shapeError) return fail(`profile "${name}": extraPaths ${shapeError}`);
   if (raw.allowSessionPaths !== undefined && typeof raw.allowSessionPaths !== "boolean") return fail(`profile "${name}": allowSessionPaths must be a boolean`);
   if (raw.sessionWorkspace !== undefined && typeof raw.sessionWorkspace !== "boolean") return fail(`profile "${name}": sessionWorkspace must be a boolean`);
+  const codeRepos: unknown = raw.codeRepos ?? [];
+  if (!Array.isArray(codeRepos) || codeRepos.length > 20 || new Set(codeRepos).size !== codeRepos.length || !codeRepos.every((n) => typeof n === "string" && NAME_OK(n))) {
+    return fail(`profile "${name}": codeRepos must be an array (max 20, no duplicates) of repository names`);
+  }
 
   return {
     name,
@@ -146,6 +152,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     extraPaths: extraPaths as ExtraPath[],
     allowSessionPaths: raw.allowSessionPaths ?? false,
     sessionWorkspace: raw.sessionWorkspace ?? false,
+    codeRepos: codeRepos as string[],
     agentDir: join(dir, "agent"),
   };
 }

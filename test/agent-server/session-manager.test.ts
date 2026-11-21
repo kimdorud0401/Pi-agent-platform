@@ -209,14 +209,20 @@ test("renewLease가 예외를 던져도 프로세스를 내림", async () => {
 });
 
 test("갱신이 잠깐 예외를 던져도(NFS 순간 오류) 다시 성공하면 프로세스가 살아 있음", async () => {
-  let boom = 0;
+  // A long ttl puts the fence far away (55 s), so a stalled machine cannot make it fire; the test counts renew attempts instead of sleeping a fixed time.
+  let boom = 0, failed = 0, okAfter = 0;
   const { mk, pids } = setup();
-  const m = mk("s1", { _renew: async (...a) => { if (boom-- > 0) throw new Error("EIO"); return renewLease(...a); } });
+  const m = mk("s1", { leaseTtlMs: 60_000, _renew: async (...a) => {
+    if (boom-- > 0) { failed++; throw new Error("EIO"); }
+    if (failed >= 2) okAfter++;
+    return renewLease(...a);
+  } });
   await m.start();
   const s = await m.create(plain());
   await m.send("p1", s.id, "x");
-  boom = 2; // two failed renews (0.6 s) stay inside the 2 s fence
-  await sleep(1500);
+  boom = 2; // two failed renews, then renews succeed again
+  await until(() => okAfter >= 2, 10_000); // two successes after the failures: the fence has run in between
+  assert.equal(failed, 2);
   assert.equal(m.activeCount, 1);
   assert.ok(alive(pids[0]));
 });

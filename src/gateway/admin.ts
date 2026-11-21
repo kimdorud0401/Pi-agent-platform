@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { readJson, writeJson } from "../shared/json-file.ts";
+import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, PI15, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
-import { parseLibrary, type RawCategory } from "../shared/library.ts";
+import { MAX_BYTES, parseLibrary, type RawCategory } from "../shared/library.ts";
 import { readAudit } from "./audit.ts";
 import type { FeedbackEntry } from "./ops.ts";
 import { readUsage } from "./usage.ts";
-import { wikiStats } from "./wiki.ts";
+import { nameOk, realDir, wikiStats } from "./wiki.ts";
 import { registerPiSettings } from "./pi-settings.ts";
 import { registerPrompts } from "./prompts.ts";
 import { localSkills, registerSkills } from "./skills.ts";
@@ -376,7 +376,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   // Source folders are never read here; "source" leaves the gateway only on this admin route.
   const libraryStatus = async (c: RawCategory) => {
     const lot = c.name === "lot", root = lot ? p.lotsRoot : join(p.libraryRoot, c.name);
-    const dirs = await readdir(root, { withFileTypes: true }).then((l) => l.filter((d) => d.isDirectory()).map((d) => d.name).sort().slice(0, 500), (e) => (missing(e) || e?.code === "ENOTDIR" ? [] : null));
+    // Same folders as the public items list: real output folder, directories only, valid names.
+    const dirs = !lot && !(await realDir(root)) ? [] : await readdir(root, { withFileTypes: true }).then((l) => l.filter((d) => d.isDirectory() && nameOk(d.name)).map((d) => d.name).sort().slice(0, 500), (e) => (missing(e) || e?.code === "ENOTDIR" ? [] : null));
     let pages: number | null = 0, newest = 0, unprocessed = 0, withState = 0;
     for (const n of dirs ?? []) {
       const w = await wikiStats(join(root, n));
@@ -392,7 +393,9 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     let categories: RawCategory[] = [], error: string | null = null;
     try {
       const f = p.libraryFile;
-      if ((await stat(f).catch((e) => { if (!missing(e)) throw unreadable(e, "library.json"); return null; }))) categories = parseLibrary(await readFile(f, "utf8"));
+      const st = await stat(f).catch((e) => { if (!missing(e)) throw unreadable(e, "library.json"); return null; });
+      if (st && st.size > MAX_BYTES) throw new Error("library.json: file is larger than 1 MiB"); // same text as parseLibrary, nothing read
+      if (st) categories = parseLibrary(await readFile(f, "utf8"));
     } catch (e: any) { if (e?.statusCode) throw e; categories = []; error = e instanceof Error && e.message.startsWith("library.json:") ? e.message : "library.json: unreadable"; }
     const rest = categories.filter((c) => c.name !== "lot");
     const status = await Promise.all([categories.find((c) => c.name === "lot") ?? { name: "lot" }, ...rest].map(libraryStatus));
@@ -405,8 +408,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     let categories: RawCategory[];
     try { categories = parseLibrary(JSON.stringify(req.body.categories)); } catch (e: any) { throw fail(400, e.message); } // the message names the item and the rule, never a path
     req.audit = { target: categories.map((c) => c.name).join(",") }; // names only: not paths or guide text
-    await mkdir(dirname(p.libraryFile), { recursive: true });
-    await writeJson(p.libraryFile, categories);
+    await withLock(p.libraryFile, () => writeJson(p.libraryFile, categories)); // withLock creates the folder; two admins saving at once no longer interleave
     return { categories };
   });
 

@@ -13,7 +13,8 @@ export type Category = {
 };
 export const MAX_CATEGORIES = 50, MAX_DESCRIPTION = 200, MAX_GUIDE = 4000;
 const LOT_DESCRIPTION = "생산 lot 로그";
-const MAX_BYTES = 1 << 20, MAX_PROFILES = 50;
+export const MAX_BYTES = 1 << 20;
+const MAX_PROFILES = 50;
 // Controls (and NEL, LS, PS) would break a line of the system prompt; the guide is free text, so it may keep tab, LF and CR.
 const badChar = (t: string, allowWs: boolean) => [...t].some((ch) => { const c = ch.codePointAt(0)!; return (c < 32 && !(allowWs && (c === 9 || c === 10 || c === 13))) || c === 127 || (!allowWs && (c === 0x85 || c === 0x2028 || c === 0x2029)); });
 const KEYS = new Set(["name", "source", "description", "wiki", "guide", "profiles"]);

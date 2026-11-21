@@ -192,3 +192,58 @@ test("PUT: agent 폴더가 없어도 만들고, 감사 기록에는 카테고리
   const text = JSON.stringify(lines);
   assert.ok(!text.includes("비밀") && !text.includes(e.root));
 });
+
+test("카테고리 출력 폴더가 심볼릭 링크면 항목 [], 위키 목록 [], 본문 404", async (t) => {
+  const e = await mkEnv();
+  lib(e, [cat(e, "one", { wiki: true, guide: "g" })]);
+  const outside = path.join(e.root, "outside");
+  mkdirSync(path.join(outside, "a", "wiki"), { recursive: true });
+  writeFileSync(path.join(outside, "a", "wiki", "index.md"), "# SECRET");
+  mkdirSync(e.p.libraryRoot, { recursive: true });
+  try { symlinkSync(outside, path.join(e.p.libraryRoot, "one"), process.platform === "win32" ? "junction" : "dir"); } catch { return t.skip("symlink를 만들 수 없는 환경"); }
+  assert.deepEqual((await e.call("GET", "/v1/library/one/items", e.k.alice)).json, { items: [] });
+  assert.deepEqual((await e.call("GET", "/v1/library/one/a/wiki", e.k.alice)).json, { pages: [] });
+  const r = await e.call("GET", "/v1/library/one/a/wiki/index.md", e.k.alice);
+  assert.deepEqual([r.status, r.json], [404, { error: "page not found" }]);
+  assert.deepEqual((await e.call("GET", "/v1/admin/library", e.k.admin)).json.status[1].items, 0);
+});
+
+test("GET /v1/admin/library: 1 MiB 넘는 파일은 읽지 않고 같은 모양 오류", async () => {
+  const e = await mkEnv();
+  mkdirSync(path.dirname(e.p.libraryFile), { recursive: true });
+  writeFileSync(e.p.libraryFile, " ".repeat(1024 * 1024 + 1));
+  const r = (await e.call("GET", "/v1/admin/library", e.k.admin)).json;
+  assert.deepEqual([r.categories, r.error], [[], "library.json: file is larger than 1 MiB"]);
+});
+
+test("PUT /v1/admin/library: 동시에 두 번 저장해도 둘 다 200이고 파일은 둘 중 하나", async () => {
+  const e = await mkEnv();
+  const a = [cat(e, "aa")], b = [cat(e, "bb"), cat(e, "cc")];
+  const rs = await Promise.all([a, b, a, b].map((categories) => e.call("PUT", "/v1/admin/library", e.k.admin, { categories })));
+  assert.deepEqual(rs.map((r) => r.status), [200, 200, 200, 200]);
+  const saved = JSON.parse(raw(e));
+  assert.ok([a, b].some((x) => JSON.stringify(x) === JSON.stringify(saved)));
+});
+
+test("PUT /v1/admin/library: 비관리자는 403이고 파일은 그대로", async () => {
+  const e = await mkEnv();
+  const good = [cat(e, "one")];
+  lib(e, good);
+  const before = raw(e);
+  const r = await e.call("PUT", "/v1/admin/library", e.k.alice, { categories: [cat(e, "evil")] });
+  assert.deepEqual([r.status, r.json], [403, { error: "admin only" }]);
+  assert.equal(raw(e), before);
+});
+
+test("상태의 items는 공개 /items와 같은 폴더만 센다: 이름 검사, 폴더만", async () => {
+  const e = await mkEnv();
+  lib(e, [cat(e, "one", { wiki: true, guide: "g" })]);
+  const out = path.join(e.p.libraryRoot, "one");
+  mkdirSync(path.join(out, "good"), { recursive: true });
+  mkdirSync(path.join(out, "bad name"), { recursive: true }); // space: fails the name check
+  writeFileSync(path.join(out, "file"), "x");
+  const pub = (await e.call("GET", "/v1/library/one/items", e.k.alice)).json.items;
+  const st = (await e.call("GET", "/v1/admin/library", e.k.admin)).json.status.find((s: any) => s.category === "one");
+  assert.deepEqual(pub.map((i: any) => i.name), ["good"]);
+  assert.equal(st.items, 1);
+});

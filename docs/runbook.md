@@ -53,8 +53,8 @@
 | umask | 프로그램이 새 파일을 만들 때 빼는 권한. 예: `027`이면 그 밖의 계정에게는 아무 권한도 주지 않습니다 |
 | sticky 비트 | 폴더에 걸면 그 안의 항목을 만든 사람만 지우거나 이름을 바꿀 수 있게 하는 표시(`chmod 1755`의 `1`) |
 | 환경 변수 | 프로그램을 시작할 때 넘기는 이름과 값. 예: `PORT=8080`. 이 문서의 모든 설정은 환경 변수로 줍니다 |
-| 인증 키 | 관문에 로그인하거나 API를 부를 때 쓰는 비밀 문자열(`ak_`로 시작). `Authorization: Bearer <키>` 헤더로 보냅니다. 관리 화면의 메뉴 이름과 로그인 단추는 붙여서 "인증키"라고 씁니다 |
-| Bearer 호출 | 인증 키를 헤더에 넣어 부르는 API 호출(쿠키 로그인과 다릅니다) |
+| 인증키 | 관문에 로그인하거나 API를 부를 때 쓰는 비밀 문자열(`ak_`로 시작). `Authorization: Bearer <키>` 헤더로 보냅니다. 관리 화면의 메뉴 이름과 로그인 단추는 붙여서 "인증키"라고 씁니다 |
+| Bearer 호출 | 인증키를 헤더에 넣어 부르는 API 호출(쿠키 로그인과 다릅니다) |
 | 쿠키 로그인 | 웹 화면에서 로그인하면 브라우저에 저장되는 로그인 표시 |
 | 사번(subject) | 사용자를 가리키는 이름. 감사 로그와 사용량에 이 이름이 남습니다 |
 | 관리자 | 관리 화면을 쓸 수 있는 사용자 |
@@ -73,7 +73,7 @@
 | 로그 구조화 서비스 | 원본 로그의 늘어난 부분을 읽어 위키를 쌓는 프로그램(`src/log-structurer/main.ts`, 14장). 표나 짧은 문장에서는 줄여서 "구조화 서비스"라고도 씁니다 |
 | 메신저 연결 | 사내 메신저와 관문을 잇는 별도 프로그램(`src/messenger-bridge/main.ts`, 15장) |
 | 웹훅 | 어떤 일이 생겼을 때 한 프로그램이 다른 프로그램의 주소로 보내 주는 HTTP 요청 |
-| 실행기 | 한 대에서 모든 서비스를 띄우는 `start.sh`/`start.bat`과 그것이 부르는 `tools/single-node.mjs`(16장) |
+| 단일 노드 실행, 실행기 | 한 대에서 모든 서비스를 띄우는 `start.sh`/`start.bat`과 그것이 부르는 `tools/single-node.mjs`(16장) |
 | 위키 | lot(또는 라이브러리 항목)마다 만드는 마크다운 문서 묶음(`wiki/` 폴더). `index.md`(목차), `overview.md`(요약) 등이 있습니다 |
 | 위키 프로파일 | 로그 구조화 서비스가 위키를 쓸 때 쓰는 프로파일(기본 이름 `lot-wiki`) |
 | 자료 라이브러리 | lot 말고도 다른 자료 폴더를 등록해 세션이 읽게 하는 기능(21장) |
@@ -122,7 +122,7 @@
 | `<프로파일>`, `<이름>` | 프로파일 이름. 예시에서는 `lot-status`를 씁니다 |
 | `<ID>`, `<id>` | 세션 id. 세션을 만들 때 응답의 `id` |
 | `<lot>` | lot 이름 |
-| `<키>`, `ak_...` | 관문이 발급한 인증 키 |
+| `<키>`, `ak_...` | 관문이 발급한 인증키 |
 | `<사번>` | 사용자 이름 |
 | `<관문>`, `<관문 주소>`, `http://gateway:8080` | 관문의 주소와 포트 |
 | `<서버>` | 에이전트 서버의 `host:port` |
@@ -238,7 +238,7 @@
     mkdir -p <NFS>/agent/bridge && chown <메신저 계정> <NFS>/agent/bridge
     setfacl -R -m u:gw:rX <NFS>/agent/bridge && setfacl -R -d -m u:gw:rX <NFS>/agent/bridge
     ```
-    `<메신저 계정>`은 메신저 연결을 실행하는 계정입니다. 관문은 관리 API `GET /v1/admin/bridge`로 파일 수만 셉니다. 이 명령은 실제 Linux NFS에서 확인하지 않았습니다.
+    `<메신저 계정>`은 메신저 연결을 실행하는 계정입니다. 관문은 관리 API `GET /v1/admin/bridge`로 파일 수만 셉니다. 관문 계정에 읽기가 없으면 그 API가 503 `bridge folder is not readable by the gateway account`로 답합니다(메신저 동작에는 영향이 없습니다). 이 명령은 실제 Linux NFS에서 확인하지 않았습니다.
 
 11. NFSv4로 마운트했다면 3단계의 `setfacl` 대신 아래를 실행합니다.
     ```sh
@@ -322,7 +322,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 - 프로파일 쓰기는 `gw`와 ops만 가집니다. 관리 화면에서 `profile.json`의 `allowShellWithoutContainer`(컨테이너 없이 셸 허용, 3장)를 켤 수 있으므로, 관리자 권한은 이것까지 맡길 수 있는 사람에게만 줍니다.
 - `lots/`에 `wiki/`, `state.json`, `lease.json.<n>`을 쓰는 `structurer` 계정에는 쓰기 권한이 필요하고, `agent`는 읽기만 합니다. 권한 설정은 14장 "계정과 권한"에 있습니다.
 
-주의: 에이전트 서버 호스트에는 `auth/`를 마운트하지 않습니다. 세션이 인증 키와 비밀번호 해시를 읽을 수 있게 됩니다. NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 떼어 내거나, `agent` 계정이 들어갈 수 없게 700으로 막습니다. 에이전트 서버 코드는 이 경로를 읽지 않습니다.
+주의: 에이전트 서버 호스트에는 `auth/`를 마운트하지 않습니다. 세션이 인증키와 비밀번호 해시를 읽을 수 있게 됩니다. NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 떼어 내거나, `agent` 계정이 들어갈 수 없게 700으로 막습니다. 에이전트 서버 코드는 이 경로를 읽지 않습니다.
 
 - 원본 로그 폴더(`LOG_ROOT`, 예: `/data/lot-logs`)는 에이전트 서버에 읽기 전용으로 마운트합니다. 다른 시스템이 `<LOG_ROOT>/<lot>/`로 복사해 넣습니다.
 - `LOG_ROOT`는 절대 경로여야 하고 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`(에이전트 서버의 로컬 실행 폴더, 4장)과 겹치면 안 됩니다. 같거나, 그 안에 있거나, 그것을 품으면(심볼릭 링크를 풀어 실제 경로로 비교) 에이전트 서버가 시작을 거부합니다. 모든 세션이 `LOG_ROOT` 전체를 읽기 때문입니다. 예를 들어 `LOG_ROOT=/data`에 `NFS_ROOT=/data/nfs`이면 `auth/`와 다른 세션 폴더가 읽힙니다.
@@ -638,7 +638,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 모델 연결 시험: `POST /v1/admin/profiles/<이름>/model-test`(위 "잘 됐는지 확인하는 방법").
 - 설치된 Pi 버전 목록: `GET /v1/admin/runtimes`.
 
-## 4. 환경변수와 실행
+## 4. 환경 변수와 실행
 
 ### 이 장에서 하는 일
 
@@ -722,11 +722,11 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `INTERNAL_TOKEN` | 예 | | 관문과 에이전트 서버가 함께 쓰는 비밀값 |
 | `PORT` | 아니오 | 8080 | 1~65535 정수 |
 | `PUBLIC_URL` | `COOKIE_SECRET`을 쓰면 예 | | 사용자가 브라우저로 여는 주소. 접속 주소가 여럿이면(프록시 이름이 둘 이상, 내부·외부 주소) 쉼표로 나눠 모두 적습니다(예: `https://agent.example,https://agent.corp:8443`). 검사를 끄는 값은 없습니다(쿠키 로그인을 다른 사이트의 요청에서 지키는 장치입니다). 브라우저 주소창의 origin이 그중 하나와 **정확히 같아야** 합니다. 다르면 쿠키로 로그인한 상태의 모든 POST가 403 `cross-site request`이고, 로그인 화면에 "접속 주소(…)가 서버 설정(PUBLIC_URL)과 달라 요청이 거절되었습니다…"가 나옵니다("정지된 계정입니다"는 `account disabled`일 때만 나옵니다). 운영에서는 `https://`를 씁니다(TLS는 앞단 프록시에서 끝내도 됩니다). `http://`이면 `COOKIE_SECURE=false`가 없을 때 시작에 실패합니다 |
-| `COOKIE_SECRET` | 아니오 | | 로그인 쿠키 서명 비밀값이자 인증 키 원문의 암호화 키. 32바이트 이상. 없으면 쿠키 로그인과 `/auth`가 꺼지고 새 키는 해시만 남습니다. 바꾸면 기존 키의 원문을 화면에서 볼 수 없습니다(키는 계속 동작). 관문이 여러 대면 모두 같은 값을 씁니다 |
+| `COOKIE_SECRET` | 아니오 | | 로그인 쿠키 서명 비밀값이자 인증키 원문의 암호화 키. 32바이트 이상. 없으면 쿠키 로그인과 `/auth`가 꺼지고 새 키는 해시만 남습니다. 바꾸면 기존 키의 원문을 화면에서 볼 수 없습니다(키는 계속 동작). 관문이 여러 대면 모두 같은 값을 씁니다 |
 | `ADMIN_SUBJECTS` | 아니오 | | 관리자로 둘 사번 목록(쉼표로 구분) |
 | `SESSION_HOURS` | 아니오 | 8 | 로그인 유지 시간(시간). 0 이하이거나 숫자가 아니면 시작 실패 |
 | `COOKIE_SECURE` | 아니오 | true | `false`는 로컬 개발(http)에서만 씁니다. 브라우저는 localhost가 아닌 http 페이지에서 `Secure` 쿠키를 저장하지 않으므로, http `PUBLIC_URL`과 함께 켜 두면 시작을 거부합니다 |
-| `KEY_LOGIN` | 아니오 | true | 화면에서 인증 키로 로그인을 허용합니다. SAML을 붙인 뒤 `false`로 바꿉니다 |
+| `KEY_LOGIN` | 아니오 | true | 화면에서 인증키로 로그인을 허용합니다. SAML을 붙인 뒤 `false`로 바꿉니다 |
 | `WEB_DIR` | 아니오 | `<저장소>/web/dist`(있을 때) | 화면 파일 폴더. 지정했는데 `index.html`이 없으면 시작 실패 |
 
 ### 참고: 에이전트 서버 환경 변수 (`agent` 계정, 서버마다)
@@ -755,11 +755,11 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 ### 이 장에서 하는 일
 
-처음 관리자로 쓸 인증 키를 명령으로 발급합니다. 이 키로 API를 부르거나 웹 화면에 로그인할 수 있습니다.
+처음 관리자로 쓸 인증키를 명령으로 발급합니다. 이 키로 API를 부르거나 웹 화면에 로그인할 수 있습니다.
 
 ### 언제 필요한가
 
-웹 로그인을 쓰지 않고 API만 쓸 때, 또는 인증 키로 첫 관리자 로그인을 할 때 필요합니다.
+웹 로그인을 쓰지 않고 API만 쓸 때, 또는 인증키로 첫 관리자 로그인을 할 때 필요합니다.
 웹 로그인을 켜면 기본 관리자 계정 `admin`이 생기므로(11장) 이 장은 건너뛰어도 됩니다.
 
 ### 준비물
@@ -814,11 +814,12 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
 ### 언제 필요한가
 
 설치를 마친 뒤 한 번 합니다. 프로그램에서 API를 쓰는 사람이 요청 모양을 볼 때도 씁니다. 웹 화면만 쓸 거라면 건너뛰어도 됩니다.
+프로그램(TypeScript·브라우저 코드)에서 API를 부르는 방법과 예제 세 가지(`examples/agent-api`, `examples/mcp-client`, `examples/web-client`)는 `docs/examples-guide.md`에 있습니다.
 
 ### 준비물
 
 - 떠 있는 관문과 에이전트 서버(4장), 프로파일(3장, 예시는 `lot-status`).
-- 인증 키(5장).
+- 인증키(5장).
 
 ### 순서
 
@@ -957,7 +958,7 @@ SIGTERM을 받으면 에이전트 서버는 바로 꺼지지 않고 다음 순�
 - 여러 대를 배포할 때는 **한 대씩** 내리고, 새 프로세스가 뜬 것을 관리 화면 **서버**에서 확인한 뒤 다음 대로 넘어갑니다. 한 대뿐이면 내려가 있는 동안 요청은 503입니다.
 - 비우기는 종료 신호가 **서버 프로세스에만** 갈 때 의미가 있습니다. systemd는 `KillMode=mixed`를 씁니다(`control-group`은 Pi에도 같은 순간 신호를 보내 답이 끊깁니다). 터미널의 Ctrl+C도 Pi까지 함께 받습니다. 다른 관리 도구를 쓰면 종료 제한 시간을 확인합니다(예: `docker stop`은 기본 10초 뒤 강제 종료).
 - Windows에서는 프로세스가 종료 신호를 받지 못하고 바로 끝나므로 이 동작이 없습니다.
-- 한 대 실행 도구(`start.sh`)는 `DRAIN_SEC` 기본값을 10초로 둡니다(16장).
+- 단일 노드 실행 도구(`start.sh`)는 `DRAIN_SEC` 기본값을 10초로 둡니다(16장).
 
 ### 참고: 시계 차이 감시
 
@@ -1187,7 +1188,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 3. 비밀번호를 가진 계정이 하나도 없으면 관문이 기본 관리자 계정 **`admin` / `pass00`**을 만들고 로그에 한 줄(`created default admin account "admin" with the default password; change it on the users page`)을 남깁니다.
 
-4. 브라우저로 `PUBLIC_URL`을 열고 `admin` / `pass00`으로 로그인합니다. 인증 키로 들어가려면 로그인 화면의 "인증키로 로그인"을 누르고 5장의 키를 넣습니다. `ADMIN_SUBJECTS`에 있는 사번의 키면 관리자로 들어갑니다. 그 사번의 키는 5장과 같은 명령으로 발급합니다.
+4. 브라우저로 `PUBLIC_URL`을 열고 `admin` / `pass00`으로 로그인합니다. 인증키로 들어가려면 로그인 화면의 "인증키로 로그인"을 누르고 5장의 키를 넣습니다. `ADMIN_SUBJECTS`에 있는 사번의 키면 관리자로 들어갑니다. 그 사번의 키는 5장과 같은 명령으로 발급합니다.
    ```sh
    NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject <사번> --profiles <프로파일,...> --admin
    ```
@@ -1231,7 +1232,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 ### 참고: 로그인과 비밀번호
 
-- `COOKIE_SECRET`을 바꾸면 모든 사용자의 로그인이 풀리고, 이미 저장된 인증 키의 원문은 **인증키** 화면의 **보기**로 볼 수 없게 됩니다(키는 계속 동작). 관문이 여러 대면 모두 같은 값을 씁니다.
+- `COOKIE_SECRET`을 바꾸면 모든 사용자의 로그인이 풀리고, 이미 저장된 인증키의 원문은 **인증키** 화면의 **보기**로 볼 수 없게 됩니다(키는 계속 동작). 관문이 여러 대면 모두 같은 값을 씁니다.
 - 사용자 정보는 `auth/users.json`에 저장됩니다. `keys.json`과 같은 폴더이므로 권한도 같습니다(`gw` 계정만, 700).
 - 로그인이 켜진 관문의 로그인 첫 화면은 아이디·비밀번호입니다. "인증키로 로그인"을 누르면 키 입력으로 바뀝니다.
 - 같은 아이디가 5번 연속 틀리면 5분간 429로 잠깁니다. 횟수는 관문 프로세스마다 셉니다(관문이 여러 대면 따로 셉니다).
@@ -1265,7 +1266,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 ### 참고: 감사 로그
 
-- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증 키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로(event `session_paths`, 19장).
+- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로(event `session_paths`, 19장).
 - 본문, 키, 비밀번호는 기록하지 않습니다.
 - 파일은 `<NFS>/agent/audit/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`입니다(날짜는 UTC, 관문마다 파일이 따로라 여러 대가 한 파일에 덧붙이지 않습니다). 한 줄이 JSON 하나입니다.
 - 90일이 지난 파일은 시작할 때와 하루마다 지웁니다.
@@ -1300,7 +1301,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 - 관리 화면 **사용량** 아래 **하루 한도** 카드(`GET|PUT /v1/admin/limits`, PUT은 문서 전체를 바꿉니다)에서 UTC 하루 기준 토큰(입력+출력)과 비용(USD) 한도를 정합니다.
 - 저장 위치는 `<NFS>/agent/auth/limits.json`입니다. 모양: `{ "userDefault": L, "users": { 사번: L }, "profiles": { 이름: L } }`, `L = { "tokens"?: 1~1e12 정수, "cost"?: 0 초과 1e6 이하 }`(각 표 2000개 이하).
-- 파일이 없거나 비어 있으면 무제한입니다. 사용자별 값이 있으면 그 사용자에게는 `userDefault` 대신 그 값만 씁니다.
+- 파일이 없거나 비어 있으면 무제한입니다. 손으로 고친 파일이 JSON이 아니면 한도 화면과 `GET /v1/admin/limits`가 422 `limits.json is not valid JSON; fix it on NFS`로 답합니다. 사용자별 값이 있으면 그 사용자에게는 `userDefault` 대신 그 값만 씁니다.
 - 메시지를 보낼 때(웹 채팅, API, SSE, MCP `send_message`, 메신저 모두) 오늘 그 사용자 또는 그 프로파일의 합계가 한도 이상이면 에이전트 서버로 보내지 않고 429 `{"error":"daily usage limit reached","scope":"user"|"profile"}`로 거절합니다.
 - 한계: 무른 한도입니다. 사용량은 턴이 끝난 뒤 기록되고 관문이 60초마다 다시 읽으므로, 진행 중인 턴과 동시에 시작한 턴만큼 넘을 수 있습니다. 모델 서버가 사용량을 주지 않으면 토큰 한도가, 단가가 없으면 비용 한도가 걸리지 않습니다.
 - 로그 구조화 서비스는 관문을 거치지 않아 대상이 아닙니다. 메신저는 `BRIDGE_KEY`의 사용자 하나로 합산됩니다. 에이전트끼리의 호출(17장)은 호출 키의 사용자와 대상 프로파일로 합산되므로 프로파일 한도가 꼬리를 무는 비용을 막습니다.
@@ -1343,10 +1344,11 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 - 보관: 세션과 함께 지워집니다(직접 삭제, 보관 기간 정리). 파일 하나씩 지우거나 목록을 보는 API는 없습니다. 입력칸의 칩을 빼도 올린 파일은 남습니다.
 - 감사 로그 event `upload`.
 - `NFS_ROOT`는 관문과 에이전트 서버에서 같은 절대 경로여야 합니다(4장). 다르면 Pi가 받은 경로에 파일이 없습니다.
+- 앞단 프록시: 올리는 요청의 본문은 파일(5 MiB)을 base64로 바꾼 것이라 최대 8 MiB입니다. 프록시의 본문 상한이 이보다 작으면 올리기가 프록시에서 413으로 끝납니다. nginx라면 `client_max_body_size 9m;`처럼 올립니다(기본은 1m입니다. 운영 매뉴얼 6.3절).
 
 ### 참고: SAML
 
-SAML(회사 통합 로그인)은 아직 연결되어 있지 않습니다. 지금은 사용자가 아이디·비밀번호나 인증 키로 로그인합니다(`KEY_LOGIN=true`). SAML을 붙인 뒤에는 `KEY_LOGIN=false`로 바꿉니다.
+SAML(회사 통합 로그인)은 아직 연결되어 있지 않습니다. 지금은 사용자가 아이디·비밀번호나 인증키로 로그인합니다(`KEY_LOGIN=true`). SAML을 붙인 뒤에는 `KEY_LOGIN=false`로 바꿉니다.
 
 ### 참고: 로컬 개발
 
@@ -1367,7 +1369,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 ### 준비물
 
 - 관문이 시작될 때 사내 npm 미러에 `@modelcontextprotocol/sdk@1.32.2`와 그 하위 패키지(express, hono 등)가 있어 `npm ci`가 되었어야 합니다(2장). 미러에 준비할 서로 다른 패키지는 SDK를 포함해 79개입니다. lock 파일의 항목으로는 82개인데, `content-type@2.1.0`이 네 곳에 중첩되어 있기 때문입니다. `ajv`·`zod` 등 몇 개는 다른 이유로도 lock에 있어 이 수에 들지 않습니다.
-- 그 클라이언트에 줄 인증 키(5장). 관리자 권한은 주지 않고 필요한 프로파일만 줍니다.
+- 그 클라이언트에 줄 인증키(5장). 관리자 권한은 주지 않고 필요한 프로파일만 줍니다.
 
 ### 순서
 
@@ -1411,12 +1413,12 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 ### 참고: 동작 규칙
 
 - **주소**: `<관문>/mcp`. streamable HTTP 방식이고 POST만 받습니다(GET, DELETE는 405).
-- **인증**: `Authorization: Bearer <인증 키>`만 받습니다(쿠키 로그인 불가). 권한은 REST의 Bearer 호출과 같고, 정지된 사번은 401입니다.
+- **인증**: `Authorization: Bearer <인증키>`만 받습니다(쿠키 로그인 불가). 권한은 REST의 Bearer 호출과 같고, 정지된 사번은 401입니다.
 - **오류**: 도구 오류(`isError`)로 오며, 글이 `error <상태>: <이유>`로 시작합니다.
 - **긴 응답**: `send_message`는 답이 끝날 때까지 기다립니다. `resetTimeoutOnProgress`(진행 알림이 오면 시간 제한을 다시 세는 설정)만으로는 부족합니다. 진행 알림은 글 조각과 도구 시작 때만 나가므로, 도구 하나가 60초 넘게 조용히 돌면 클라이언트가 먼저 시간 초과됩니다. 진행 알림은 클라이언트가 `progressToken`을 보낼 때만 오며, 250 ms마다 묶어 보냅니다. 알림 글은 미리보기라 쌓인 글의 마지막 2,000자만 담고 그 앞의 글은 알림에서 빠집니다. 답 전체는 결과에 그대로 옵니다.
 - **연결이 끊겨도 작업은 계속됩니다.** 다시 보내기 전에 `get_history`로 확인합니다. 클라이언트 쪽 취소는 서버 작업을 멈추지 않습니다. 멈추려면 `abort` 도구를 씁니다. 예외: 다른 에이전트가 부른 호출(헤더 `X-Agent-Call`)은 연결이 끊기면 관문이 불린 세션의 턴을 중단합니다(17장).
 - **여러 대**: MCP 세션을 쓰지 않으므로 로드밸런서에 고정(sticky) 설정이 필요 없습니다. 어느 관문이든 어떤 요청이든 처리합니다.
-- **기록**: 도구 호출마다 관문의 요청 로그(표준 출력의 JSON 줄)에 한 줄이 남습니다: `route: "mcp"`, `tool`, 그리고 있으면 `profile`·`id`·`lot`. 메시지 본문과 인증 키는 남지 않습니다. 감사 로그 파일(`audit/`)에는 쓰지 않습니다. MCP로 만든 세션은 추가 경로와 워크스페이스를 받을 수 없으므로(19장) 감사할 쓰기 경로가 생기지 않습니다.
+- **기록**: 도구 호출마다 관문의 요청 로그(표준 출력의 JSON 줄)에 한 줄이 남습니다: `route: "mcp"`, `tool`, 그리고 있으면 `profile`·`id`·`lot`. 메시지 본문과 인증키는 남지 않습니다. 감사 로그 파일(`audit/`)에는 쓰지 않습니다. MCP로 만든 세션은 추가 경로와 워크스페이스를 받을 수 없으므로(19장) 감사할 쓰기 경로가 생기지 않습니다.
 
 ## 13. 컨테이너 격리
 
@@ -1919,7 +1921,7 @@ systemctl start agent-log-structurer
 
 턴마다 `wiki turn`이 나옵니다: `ms`, `tools`(도구 이름별 호출 수), `rangeCalls`(범위 파일을 `read`/`grep`한 수, 0이면 실패), `logDirCalls`(원본 로그 폴더), `wikiCalls`(위키 폴더), `ranges`(`a.log 1-300` 목록), `fallback`·`escaped`(다른 인코딩으로 읽은 줄 수·`\xNN`으로 남긴 줄 수).
 
-그 밖의 로그 메시지: `wiki turn failed`(`ranges`, `failures`: 연속 실패 수, `error`: 이유. 예: `range not read`), `stalled`(`ranges`, `stalls`: 같은 위치에서 멈춘 횟수, `error`: 이유. 세지 않음), `encoding detected`, `CHUNK_CHARS is no longer used…`(시작 때 한 번), `wiki unavailable`, `wiki check`, `usage write failed`, `file replaced`, `lease lost`, `lot failed`와 `pass failed`(그 lot만 다시 시도), `tick failed`(확인 한 번이 실패, 다음 주기에 다시), `LOG_ROOT not found`, `invalid lot name, skipped`, `lots left for other instances`, `systems.json error, keeping previous rules`.
+그 밖의 로그 메시지: `wiki turn failed`(`ranges`, `failures`: 연속 실패 수, `error`: 이유. 예: `range not read`), `stalled`(`ranges`, `stalls`: 같은 위치에서 멈춘 횟수, `error`: 이유. 세지 않음), `encoding detected`, `CHUNK_CHARS is no longer used…`(시작 때 한 번), `wiki unavailable`, `wiki check`, `usage write failed`, `file replaced`, `lease lost`, `lot failed`와 `pass failed`(그 lot만 다시 시도), `tick failed`(확인 한 번이 실패, 다음 주기에 다시), `LOG_ROOT not found`, `invalid lot name, skipped`, `range reads not checked: tool events carry no arguments`(도구 사건에 인자가 없어 범위를 읽었는지 확인하지 못함), `lots left for other instances`, `systems.json error, keeping previous rules`.
 
 서비스 로그에는 로그 원문, 모델 응답 본문, 키가 남지 않습니다(파일 이름, lot, 줄 번호, 수치만).
 
@@ -1928,7 +1930,7 @@ systemctl start agent-log-structurer
 ### 이 장에서 하는 일
 
 메신저 연결 서비스(`src/messenger-bridge/main.ts`)를 띄워 사내 메신저의 대화방에서 에이전트에게 묻게 합니다.
-이 서비스는 관문과 별도 프로세스입니다. 메신저의 글을 서명된 웹훅(메신저가 보내 주는 HTTP 요청)으로 받아 관문 REST로 에이전트에게 묻고, 답을 대화방에 돌려줍니다. 서비스는 인증 키 하나로 관문에 붙는 REST 이용자일 뿐이라 관문 쪽 설정은 바뀌지 않습니다.
+이 서비스는 관문과 별도 프로세스입니다. 메신저의 글을 서명된 웹훅(메신저가 보내 주는 HTTP 요청)으로 받아 관문 REST로 에이전트에게 묻고, 답을 대화방에 돌려줍니다. 서비스는 인증키 하나로 관문에 붙는 REST 이용자일 뿐이라 관문 쪽 설정은 바뀌지 않습니다.
 설계는 `docs/superpowers/specs/2026-11-18-phase6-messenger-design.md`에 있습니다.
 
 ### 언제 필요한가
@@ -1937,7 +1939,7 @@ systemctl start agent-log-structurer
 
 ### 준비물
 
-- 관문 주소(`GATEWAY_URL`), 메신저 연결용 인증 키(`BRIDGE_KEY`, 아래 1단계).
+- 관문 주소(`GATEWAY_URL`), 메신저 연결용 인증키(`BRIDGE_KEY`, 아래 1단계).
 - 메신저와 함께 쓸 32바이트 이상의 서명 비밀값(`BRIDGE_WEBHOOK_SECRET`)과 답을 받을 메신저 쪽 주소(`BRIDGE_REPLY_URL`).
 - 상태 파일을 둘 `<NFS>/agent/bridge/` 폴더와 그 서비스 계정의 쓰기 권한(1장 10단계).
 
@@ -1999,7 +2001,7 @@ systemctl start agent-log-structurer
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
 | `GATEWAY_URL` | 예 | | 관문 주소. `http://` 또는 `https://` |
-| `BRIDGE_KEY` | 예 | | 관문 인증 키(위 1단계) |
+| `BRIDGE_KEY` | 예 | | 관문 인증키(위 1단계) |
 | `NFS_ROOT` | 예 | | 상태 파일 위치(`<NFS_ROOT>/agent/bridge/`). 서비스 계정에 쓰기 권한이 있어야 합니다 |
 | `PORT` | 아니오 | 8083 | 1~65535 정수 |
 | `BRIDGE_ADAPTER` | 아니오 | `webhook` | 연결부 이름. 지금은 `webhook`만 있습니다. 빈 값으로 두면 기본값이 아니라 시작 거부입니다 |
@@ -2053,9 +2055,9 @@ systemctl start agent-log-structurer
 - 같은 대화방의 글은 서비스 한 대(프로세스) 안에서 도착 순서대로 하나씩 처리됩니다(`/new` 직후 질문을 보내도 연결이 먼저 만들어집니다). 다른 대화방은 동시에 처리됩니다.
 - 답은 세션 작업이 끝난 뒤 한꺼번에 옵니다. 관문 호출은 `REPLY_TIMEOUT_SEC`(+30초)까지 기다립니다. 긴 답은 `MAX_REPLY_CHARS` 단위로 나눠 차례로 보냅니다.
 - 답 보내기가 실패하면 다시 시도하지 않습니다. 로그(`send failed`)에만 남기고 남은 조각은 버립니다. 서비스는 죽지 않습니다.
-- 세션은 자동으로 지워지지 않습니다. `/lot`·`/new`를 할 때마다 하나씩 생기니 관리 화면에서 정리합니다.
+- 세션은 `SESSION_RETENTION_DAYS`(4장)를 켜지 않으면 자동으로 지워지지 않습니다. `/lot`·`/new`를 할 때마다 하나씩 생기니 관리 화면에서 정리하거나 그 변수를 켭니다.
 - `ALLOWED_USERS` 밖의 사용자 글은 답 없이 200으로 끝납니다. 이때 seen 파일은 만들지 않습니다.
-- 로그: `"message"` 줄에 `user`, `conversation`, `profile`, `session`, `ms`가 남습니다. 메시지 본문, 인증 키, 비밀값, 관문 주소는 남지 않습니다. 오류 줄에는 예외의 코드 이름(예: `ECONNREFUSED`)만 남습니다.
+- 로그: `"message"` 줄에 `user`, `conversation`, `profile`, `session`, `ms`가 남습니다. 메시지 본문, 인증키, 비밀값, 관문 주소는 남지 않습니다. 오류 줄에는 예외의 코드 이름(예: `ECONNREFUSED`)만 남습니다.
 
 ### 참고: 연결부 추가
 
@@ -2296,7 +2298,7 @@ systemctl start agent-log-structurer
 3. `auth/`는 관리자가 저장하지 않는 때에 복사합니다(두 관리자가 동시에 저장하면 한쪽이 사라질 수 있는 파일입니다, 17장).
 4. NFS 밖 비밀값과 환경 변수(아래 표)를 따로 보관합니다.
 
-주의: 접속 키는 NFS 파일(`auth/`, `profiles/`)에도 있습니다. 백업본도 원본과 같은 권한(1장)으로 지킵니다. 백업본을 누구나 읽을 수 있는 곳에 두면 모델 서버 키와 인증 키가 샙니다.
+주의: 접속 키는 NFS 파일(`auth/`, `profiles/`)에도 있습니다. 백업본도 원본과 같은 권한(1장)으로 지킵니다. 백업본을 누구나 읽을 수 있는 곳에 두면 모델 서버 키와 인증키가 샙니다.
 
 ### 순서: 복구
 
@@ -2361,7 +2363,7 @@ systemctl start agent-log-structurer
 | 이름 | 쓰는 곳 | 잃거나 바뀌면 |
 |---|---|---|
 | `INTERNAL_TOKEN` | 관문과 에이전트 서버(같은 값) | 둘이 서로 거절합니다. 새 값을 양쪽에 넣고 다시 시작합니다 |
-| `COOKIE_SECRET` | 관문(32바이트 이상) | 로그인 쿠키가 모두 무효가 되어 다시 로그인해야 합니다. 인증 키는 `keys.json`에 해시로 남아 그대로 동작하지만, 암호화해 둔 원문은 풀 수 없어 관리 화면에서 키 원문을 볼 수 없습니다 |
+| `COOKIE_SECRET` | 관문(32바이트 이상) | 로그인 쿠키가 모두 무효가 되어 다시 로그인해야 합니다. 인증키는 `keys.json`에 해시로 남아 그대로 동작하지만, 암호화해 둔 원문은 풀 수 없어 관리 화면에서 키 원문을 볼 수 없습니다 |
 | `BRIDGE_KEY` | 메신저 연결(관문이 발급한 키 원문) | 메신저가 관문에 인증하지 못합니다. 원문을 잃었으면 새 키를 발급해 넣습니다 |
 | `BRIDGE_WEBHOOK_SECRET` | 메신저 연결과 메신저(같은 값) | 서명이 맞지 않아 웹훅이 401이 됩니다. 새 값을 양쪽에 넣습니다 |
 | `CONTAINER_*` | 에이전트 서버(`CONTAINER_RUNTIME`, `CONTAINER_IMAGE`, `CONTAINER_NETWORK`, `CONTAINER_USER`, `CONTAINER_MEMORY`, `CONTAINER_PIDS`, `CONTAINER_EXTRA_ARGS`) | 비밀은 아니지만 설정 값이라 함께 적어 둡니다(13장) |
@@ -2401,7 +2403,7 @@ systemctl start agent-log-structurer
    ```sh
    EXTRA_PATH_ROOTS=/data/work:/data/eq
    ```
-   한 대 실행(`start.sh`, 16장)에서는 기본 데이터 폴더가 서버 설치 폴더 안에 있으므로, 루트는 설치 폴더 밖에 둡니다(안에 두면 시작 실패).
+   단일 노드 실행(`start.sh`, 16장)에서는 기본 데이터 폴더가 서버 설치 폴더 안에 있으므로, 루트는 설치 폴더 밖에 둡니다(안에 두면 시작 실패).
 2. 모든 에이전트 서버에 같은 값을 줍니다. 값이 다르면 다른 서버로 넘어간 세션은 그 서버에서 422로 거절됩니다.
 3. 에이전트 서버를 다시 시작합니다. `EXTRA_PATH_ROOTS`는 시작할 때만 읽습니다. 값이 잘못되면(상대 경로, 금지 구역과 겹침, 실제 위치에 경로 구분자 문자가 있음) 서버는 이유를 로그에 남기고 시작 중에 끝납니다.
 4. 프로파일의 `profile.json`에 `extraPaths`를 적거나, 관리 화면의 프로파일 설정에서 경로를 더합니다. 세션에서도 붙이려면 `"allowSessionPaths": true`를 켭니다(화면 "세션에서 경로 추가 허용").
@@ -2559,7 +2561,7 @@ systemctl start agent-log-structurer
 - `time`(시간대가 붙은 ISO 8601 시각)을 함께 주면 **그 시각에 배포 브랜치 맨 앞에 있던 커밋**의 코드를 받습니다.
 - 받은 폴더는 `read`·`grep`·`find`·`ls`로 읽습니다.
 - 서비스는 git 인증 정보를 읽거나 저장하지 않고, 세션에는 git 명령을 열어 주지 않습니다.
-- 설계는 `docs/superpowers/specs/2026-11-21-code-at-design.md`에 있습니다.
+- 설계는 `docs/superpowers/specs/2026-11-21-code-at-design.md`에, 켜기 전과 운영 중에 조심할 것과 확인한 범위는 `docs/code-at-cautions.md`에 있습니다.
 
 ### 언제 필요한가
 
@@ -2743,7 +2745,7 @@ lot 밖의 자료를 에이전트에게 읽히고 싶을 때만 씁니다. 쓰�
 - 그 프로파일의 새 세션에서 자료에 대해 물으면 에이전트가 원본 폴더를 읽습니다.
 - 위키를 켠 카테고리는 항목 폴더에 로그 파일을 넣은 뒤 `agent/library/<카테고리>/<항목>/`에 `state.json`과 `wiki/`가 생깁니다.
 - 관리 화면 **현황**의 "라이브러리 카테고리" 표에 항목 수와 페이지가 나옵니다.
-- 확인한 것: Ubuntu 24.04(WSL2, root가 아닌 사용자, 실제 Pi 1.5.0, 로컬 디스크)에서, 위키를 켠 카테고리의 항목 폴더에 넣은 로그 파일이 `agent/library/<카테고리>/<항목>/` 아래에 `state.json`을 만들었습니다. rootless podman 컨테이너 세션에서 프로파일이 볼 수 있는 카테고리는 읽을 수 있고 쓸 수 없으며, 다른 프로파일로 제한한 카테고리는 보이지 않았습니다. `agent/registry`를 쓸 수 없게 하면 저장이 500 `library registry is not writable`이었습니다.
+- 확인한 것: Ubuntu 24.04(WSL2, root가 아닌 사용자, 실제 Pi 1.5.0, 로컬 디스크)에서, 위키를 켠 카테고리의 항목 폴더에 넣은 로그 파일이 `agent/library/<카테고리>/<항목>/` 아래에 `state.json`을 만들었습니다. rootless podman 컨테이너 세션에서 프로파일이 볼 수 있는 카테고리는 읽을 수 있고 쓸 수 없으며, 다른 프로파일로 제한한 카테고리는 보이지 않았습니다. `agent/registry`를 쓸 수 없게 하면 저장이 500 `library registry is not writable`이었습니다. 실제 Pi 1.5.0으로 카테고리 위키 실행을 돌렸을 때(`test/contract/wiki-pi.test.ts`, `PI_CLI`가 있을 때만) 위키 에이전트는 자기 항목의 위키에만 썼고, 다른 항목·lot·다른 카테고리·등록부·인증 파일은 읽기와 쓰기 모두 `path outside allowed roots`로 막혔습니다.
 
 ### 안 될 때
 

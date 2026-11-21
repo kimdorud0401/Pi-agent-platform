@@ -1,4 +1,4 @@
-# 인증 키로 API 호출하기
+# 인증키로 API 호출하기
 
 처음이라면 [예제 설명서](../../docs/examples-guide.md)부터 읽는다.
 
@@ -20,10 +20,10 @@ $env:AGENT_URL = "http://localhost:8080"; $env:AGENT_KEY = "<키>"
 node examples/agent-api/chat.ts "안녕?"
 ```
 
-| 환경변수 | 뜻 |
+| 환경 변수 | 뜻 |
 |---|---|
 | `AGENT_URL` | 관문 주소 |
-| `AGENT_KEY` | 인증 키 |
+| `AGENT_KEY` | 인증키 |
 | `AGENT_PROFILE` | 프로파일 이름. 비우면 키로 쓸 수 있는 첫 프로파일 |
 | `AGENT_LOT` | 주면 그 lot에 묶인 세션을 만든다 |
 | `KEEP` | `1`이면 끝나도 세션을 지우지 않는다 |

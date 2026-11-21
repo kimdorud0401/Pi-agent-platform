@@ -572,40 +572,47 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 
 <h3 id="s2-web">웹 채팅 화면</h3>
 <p>관문이 직접 내보내는 화면입니다. 외부 인터넷 자원을 하나도 쓰지 않습니다. 디자인은 Linear/Vercel 풍의 차분한 스타일로, 기본은 어두운 바탕이고 컴퓨터가 밝은 모드면 밝게 바뀝니다 <span class="bd dec2">결정 11-18</span>. 아래 그림은 실제 화면 코드(<code>web/src</code>)의 글자와 배치를 옮긴 와이어프레임입니다.</p>
-<figure class="fig" id="fig4"><div class="sc"><svg viewBox="0 0 960 560" style="min-width:860px" role="img" aria-labelledby="f4t f4d"><title id="f4t">웹 채팅 화면 와이어프레임</title>
-<desc id="f4d">위쪽 막대에 Agent Chat 로고와 사번·비밀번호 변경·로그아웃, 왼쪽 첫 줄에 관리 메뉴(채팅과 세 묶음: 사용자·접근, 에이전트 설정, 운영 현황), 그 옆에 프로파일 선택·lot 검색·내 세션 목록(이름 바꾸기·삭제 버튼)·새 세션 만들기, 오른쪽에 대화 제목과 배지, 모델 선택 칸, 컨텍스트 사용률 배지, 대화 내용, 도구 칩, 입력창과 전송 버튼이 있다. 번호 1에서 11까지 설명이 붙어 있다.</desc>
-<rect class="bx" x="10" y="10" width="940" height="540" rx="12"/>
+<figure class="fig" id="fig4"><div class="sc"><svg viewBox="0 0 960 680" style="min-width:860px" role="img" aria-labelledby="f4t f4d"><title id="f4t">웹 채팅 화면 와이어프레임 (관리자)</title>
+<desc id="f4d">위쪽 막대에 Agent Chat 로고와 사번·비밀번호 변경·로그아웃이 있다. 왼쪽 메뉴는 두 칸이다. 초록 칸은 채팅 권한이 있는 모든 사용자가 보는 채팅과 라이브러리, 보라 칸은 관리자만 보는 세 묶음이다: 사용자·접근(사용자, 인증키, 감사 로그), 에이전트 설정(프로파일 관리, 모델 서버, 스킬, MCP, 라이브러리), 운영 현황(세션, 서버, 현황, 사용량, 답 평가). 그 옆에 프로파일 선택, 이름·lot·작업 폴더 검색, 내 세션 목록(작업 폴더 이름 아래 묶인 세션 포함, 이름 바꾸기·삭제 버튼), 새 세션 만들기가 있고, 오른쪽에 대화 제목과 배지, 모델 선택 칸, 컨텍스트 사용률 배지, 대화 내용, 도구 칩, 답 아래의 좋은 답·아쉬운 답 단추, 파일 첨부 단추와 입력창, 전송 버튼이 있다. 번호 1에서 11까지 설명이 붙어 있다.</desc>
+<rect class="bx" x="10" y="10" width="940" height="660" rx="12"/>
 <rect class="bxa" x="10" y="10" width="940" height="48" rx="12"/>
 <rect class="fa" x="28" y="24" width="20" height="20" rx="5"/><text x="58" y="40" class="tb">Agent Chat</text>
 <text x="690" y="39" text-anchor="end" class="ts">E12345</text>
 <rect class="bx" x="700" y="20" width="96" height="28" rx="6"/><text x="748" y="39" text-anchor="middle" class="ts">비밀번호 변경</text>
 <rect class="bx" x="804" y="20" width="76" height="28" rx="6"/><text x="842" y="39" text-anchor="middle" class="ts">로그아웃</text>
-<rect class="bx" x="10" y="58" width="160" height="492"/>
-<rect class="bxa" x="20" y="70" width="140" height="26" rx="6"/><text x="32" y="88" class="ts tb">채팅</text>
-<text x="24" y="118" class="ts" style="font-size:11px;opacity:.7">사용자·접근</text>
-<rect class="bx" x="20" y="126" width="140" height="26" rx="6"/><text x="32" y="144" class="ts">사용자</text>
-<rect class="bx" x="20" y="156" width="140" height="26" rx="6"/><text x="32" y="174" class="ts">인증키</text>
-<rect class="bx" x="20" y="186" width="140" height="26" rx="6"/><text x="32" y="204" class="ts">감사 로그</text>
-<text x="24" y="236" class="ts" style="font-size:11px;opacity:.7">에이전트 설정</text>
-<rect class="bx" x="20" y="244" width="140" height="26" rx="6"/><text x="32" y="262" class="ts">프로파일 관리</text>
-<rect class="bx" x="20" y="274" width="140" height="26" rx="6"/><text x="32" y="292" class="ts">모델 서버</text>
-<rect class="bx" x="20" y="304" width="140" height="26" rx="6"/><text x="32" y="322" class="ts">스킬</text>
-<rect class="bx" x="20" y="334" width="140" height="26" rx="6"/><text x="32" y="352" class="ts">MCP</text>
-<text x="24" y="384" class="ts" style="font-size:11px;opacity:.7">운영 현황</text>
-<rect class="bx" x="20" y="392" width="140" height="26" rx="6"/><text x="32" y="410" class="ts">세션</text>
-<rect class="bx" x="20" y="422" width="140" height="26" rx="6"/><text x="32" y="440" class="ts">서버</text>
-<rect class="bx" x="20" y="452" width="140" height="26" rx="6"/><text x="32" y="470" class="ts">현황</text>
-<rect class="bx" x="20" y="482" width="140" height="26" rx="6"/><text x="32" y="500" class="ts">사용량</text>
-<rect class="bx" x="170" y="58" width="240" height="492"/>
+<rect class="bx" x="10" y="58" width="160" height="612"/>
+<rect class="bxg" x="16" y="66" width="148" height="86" rx="8"/><text x="24" y="80" class="ts" style="font-size:11px;font-weight:700;fill:var(--grn)">모든 채팅 사용자</text>
+<rect class="bxa" x="22" y="88" width="136" height="26" rx="6"/><text x="34" y="106" class="ts tb">채팅</text>
+<rect class="bx" x="22" y="118" width="136" height="26" rx="6"/><text x="34" y="136" class="ts">라이브러리</text>
+<rect class="bxp" x="16" y="160" width="148" height="486" rx="8"/><text x="24" y="176" class="ts" style="font-size:11px;font-weight:700;fill:var(--pur)">관리자만</text>
+<text x="24" y="196" class="ts" style="font-size:11px;opacity:.7">사용자·접근</text>
+<rect class="bx" x="22" y="204" width="136" height="26" rx="6"/><text x="34" y="222" class="ts">사용자</text>
+<rect class="bx" x="22" y="234" width="136" height="26" rx="6"/><text x="34" y="252" class="ts">인증키</text>
+<rect class="bx" x="22" y="264" width="136" height="26" rx="6"/><text x="34" y="282" class="ts">감사 로그</text>
+<text x="24" y="310" class="ts" style="font-size:11px;opacity:.7">에이전트 설정</text>
+<rect class="bx" x="22" y="318" width="136" height="26" rx="6"/><text x="34" y="336" class="ts">프로파일 관리</text>
+<rect class="bx" x="22" y="348" width="136" height="26" rx="6"/><text x="34" y="366" class="ts">모델 서버</text>
+<rect class="bx" x="22" y="378" width="136" height="26" rx="6"/><text x="34" y="396" class="ts">스킬</text>
+<rect class="bx" x="22" y="408" width="136" height="26" rx="6"/><text x="34" y="426" class="ts">MCP</text>
+<rect class="bx" x="22" y="438" width="136" height="26" rx="6"/><text x="34" y="456" class="ts">라이브러리</text>
+<text x="24" y="484" class="ts" style="font-size:11px;opacity:.7">운영 현황</text>
+<rect class="bx" x="22" y="492" width="136" height="26" rx="6"/><text x="34" y="510" class="ts">세션</text>
+<rect class="bx" x="22" y="522" width="136" height="26" rx="6"/><text x="34" y="540" class="ts">서버</text>
+<rect class="bx" x="22" y="552" width="136" height="26" rx="6"/><text x="34" y="570" class="ts">현황</text>
+<rect class="bx" x="22" y="582" width="136" height="26" rx="6"/><text x="34" y="600" class="ts">사용량</text>
+<rect class="bx" x="22" y="612" width="136" height="26" rx="6"/><text x="34" y="630" class="ts">답 평가</text>
+<rect class="bx" x="170" y="58" width="240" height="612"/>
 <rect class="bxa" x="184" y="74" width="212" height="32" rx="6"/><text x="196" y="95" class="ts">lot-status</text><text x="384" y="95" text-anchor="end" class="ts">▾</text>
-<rect class="bx" x="184" y="114" width="212" height="32" rx="6"/><text x="196" y="135" class="ts">lot 검색</text>
+<rect class="bx" x="184" y="114" width="212" height="32" rx="6"/><text x="196" y="135" class="ts">이름·lot·작업 폴더 검색</text>
 <text x="188" y="172" class="tb" style="font-size:13px">내 세션</text>
 <rect class="bxa" x="184" y="182" width="212" height="34" rx="6"/><text x="196" y="204" class="ts">이 lot 이슈 요약해줘</text><path class="ln" d="M354,202 l8,-8 l3,3 l-8,8 h-3 z"/><path class="ln" d="M376,198 h12 M379,198 v-2 h6 v2 M378,200 l1,9 h6 l1,-9"/>
 <rect class="bx" x="184" y="222" width="212" height="34" rx="6"/><text x="196" y="244" class="ts">test</text><path class="ln" d="M354,242 l8,-8 l3,3 l-8,8 h-3 z"/><path class="ln" d="M376,238 h12 M379,238 v-2 h6 v2 M378,240 l1,9 h6 l1,-9"/>
-<rect class="bx" x="184" y="440" width="212" height="32" rx="6"/><text x="196" y="461" class="ts">lot (선택)</text>
-<rect class="fa" x="282" y="478" width="114" height="30" rx="6"/><text x="339" y="498" text-anchor="middle" class="ts tw" style="fill:var(--paper)">+ 새 세션</text>
+<text x="196" y="282" class="ts tb">repo-a</text><path class="ln" d="M384,272 v12 M378,278 h12"/>
+<rect class="bx" x="196" y="292" width="200" height="34" rx="6"/><text x="208" y="314" class="ts">빌드 오류 보기</text><path class="ln" d="M354,312 l8,-8 l3,3 l-8,8 h-3 z"/><path class="ln" d="M376,308 h12 M379,308 v-2 h6 v2 M378,310 l1,9 h6 l1,-9"/>
+<rect class="bx" x="184" y="560" width="212" height="32" rx="6"/><text x="196" y="581" class="ts">lot (선택)</text>
+<rect class="fa" x="282" y="598" width="114" height="30" rx="6"/><text x="339" y="618" text-anchor="middle" class="ts tw" style="fill:var(--paper)">+ 새 세션</text>
 <rect class="bx" x="410" y="58" width="540" height="46"/>
-<text x="428" y="87" class="tb">이 lot 이슈 요약해줘</text><rect class="bx" x="584" y="72" width="40" height="20" rx="10"/><text x="604" y="86" text-anchor="middle" class="ts">L1</text>
+<text x="428" y="87" class="tb">이 lot 이슈 요약해줘</text><rect class="bx" x="594" y="72" width="40" height="20" rx="10"/><text x="614" y="86" text-anchor="middle" class="ts">L1</text>
 <rect class="bx" x="700" y="68" width="120" height="26" rx="6"/><text x="712" y="86" class="ts">model-a</text><text x="808" y="86" text-anchor="end" class="ts">▾</text>
 <rect class="bxg" x="828" y="70" width="96" height="22" rx="11"/><text x="876" y="86" text-anchor="middle" class="ts">컨텍스트 12%</text>
 <rect class="bxa" x="640" y="124" width="280" height="40" rx="10"/><text x="656" y="149" class="ts">이 lot 이슈 요약해줘</text>
@@ -618,26 +625,28 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <text x="446" y="320" class="ts">• 미해결 에러 없음</text>
 <rect class="fl" x="446" y="336" width="200" height="8" rx="4"/><rect class="fl" x="446" y="352" width="140" height="8" rx="4"/>
 <circle class="fa" cx="444" cy="394" r="5"/><circle class="fa" cx="460" cy="394" r="5" opacity=".6"/><circle class="fa" cx="476" cy="394" r="5" opacity=".3"/>
-<rect class="bx" x="428" y="460" width="440" height="44" rx="10"/><text x="446" y="487" class="ts">메시지 입력…</text>
-<rect class="fa" x="876" y="462" width="40" height="40" rx="10"/><text x="896" y="488" text-anchor="middle" style="fill:var(--paper)">➤</text>
-<text x="428" y="526" class="ts">Enter 전송 · Shift+Enter 줄바꿈</text>
-<g class="num"><circle class="fp" cx="160" cy="83" r="11"/><text x="160" y="88" text-anchor="middle" class="ts tb" style="fill:var(--paper)">1</text></g>
+<rect class="bx" x="802" y="380" width="30" height="26" rx="6"/><path class="ln" transform="translate(809,385)" d="M5 7.5v6M5 7.5l2.5-5c1 0 1.5.7 1.5 1.5v2.5h3.5a1 1 0 0 1 1 1.2l-.8 3.8a1 1 0 0 1-1 .8H5"/>
+<rect class="bx" x="838" y="380" width="30" height="26" rx="6"/><path class="ln" transform="translate(845,385)" d="M5 8.5v-6M5 8.5l2.5 5c1 0 1.5-.7 1.5-1.5V9.5h3.5a1 1 0 0 0 1-1.2l-.8-3.8a1 1 0 0 0-1-.8H5"/>
+<rect class="bx" x="428" y="580" width="40" height="44" rx="10"/><path class="ln" transform="translate(440,594)" d="M10.5 5 6 9.5a1.06 1.06 0 0 0 1.5 1.5L12 6.5a2.12 2.12 0 0 0-3-3L4.5 8a3.18 3.18 0 0 0 4.5 4.5L13 8.5"/>
+<rect class="bx" x="476" y="580" width="392" height="44" rx="10"/><text x="494" y="607" class="ts">메시지 입력…</text>
+<rect class="fa" x="876" y="582" width="40" height="40" rx="10"/><text x="896" y="608" text-anchor="middle" style="fill:var(--paper)">➤</text>
+<text x="428" y="648" class="ts">Enter 전송 · Shift+Enter 줄바꿈</text>
+<g class="num"><circle class="fp" cx="150" cy="77" r="11"/><text x="150" y="82" text-anchor="middle" class="ts tb" style="fill:var(--paper)">1</text></g>
 <circle class="fp" cx="400" cy="90" r="11"/><text x="400" y="95" text-anchor="middle" class="ts tb" style="fill:var(--paper)">2</text>
 <circle class="fp" cx="400" cy="130" r="11"/><text x="400" y="135" text-anchor="middle" class="ts tb" style="fill:var(--paper)">3</text>
 <circle class="fp" cx="270" cy="168" r="11"/><text x="270" y="173" text-anchor="middle" class="ts tb" style="fill:var(--paper)">4</text>
 <circle class="fp" cx="400" cy="199" r="11"/><text x="400" y="204" text-anchor="middle" class="ts tb" style="fill:var(--paper)">5</text>
-<circle class="fp" cx="400" cy="490" r="11"/><text x="400" y="495" text-anchor="middle" class="ts tb" style="fill:var(--paper)">6</text>
-<circle class="fp" cx="640" cy="82" r="11"/><text x="640" y="87" text-anchor="middle" class="ts tb" style="fill:var(--paper)">7</text>
+<circle class="fp" cx="400" cy="610" r="11"/><text x="400" y="615" text-anchor="middle" class="ts tb" style="fill:var(--paper)">6</text>
+<circle class="fp" cx="650" cy="82" r="11"/><text x="650" y="87" text-anchor="middle" class="ts tb" style="fill:var(--paper)">7</text>
 <circle class="fp" cx="690" cy="195" r="11"/><text x="690" y="200" text-anchor="middle" class="ts tb" style="fill:var(--paper)">8</text>
-<circle class="fp" cx="935" cy="482" r="11"/><text x="935" y="487" text-anchor="middle" class="ts tb" style="fill:var(--paper)">9</text>
-<circle class="fp" cx="688" cy="108" r="11"/><text x="688" y="113" text-anchor="middle" class="ts tb" style="fill:var(--paper)">10</text>
+<circle class="fp" cx="935" cy="602" r="11"/><text x="935" y="607" text-anchor="middle" class="ts tb" style="fill:var(--paper)">9</text>
+<circle class="fp" cx="688" cy="111" r="11"/><text x="688" y="116" text-anchor="middle" class="ts tb" style="fill:var(--paper)">10</text>
 <circle class="fp" cx="937" cy="110" r="11"/><text x="937" y="115" text-anchor="middle" class="ts tb" style="fill:var(--paper)">11</text>
-</svg></div><figcaption><b>그림 4.</b> 웹 채팅 화면(관리자로 로그인한 모습). 왼쪽 메뉴의 관리 화면들은 관리자에게만 보이고, 채팅 권한이 있는 일반 사용자는 "채팅"과 "라이브러리"만 본다. 폭 721~1024px에서 채팅 중에는 메뉴가 위쪽 ☰ 버튼으로 여는 겹침 창이 되고, 휴대폰 폭(720px 이하)에서는 메뉴와 세션 목록이 서랍으로 접힌다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
-<div class="co key"><b>그림에 없는 것: 메뉴</b> 그림 4의 메뉴에는 세 항목이 없다. 채팅 바로 아래의 "라이브러리"(채팅 권한이 있는 모든 사용자), "에이전트 설정" 묶음의 "라이브러리", "운영 현황" 묶음의 "답 평가"이다. 그래서 그림에는 관리 화면 13개 중 11개만 보이고, 지금 왼쪽 메뉴는 채팅·라이브러리와 관리 화면 13개(사용자·접근 3, 에이전트 설정 5, 운영 현황 5)이다(표 41). 그림의 입력창 줄에는 파일 첨부(클립) 단추도 없고, 답마다 붙는 좋아요·싫어요 단추와 세션 목록의 작업 폴더별 묶음도 없다. 그림은 고치지 않았고 글로만 설명한다.</div>
+</svg></div><figcaption><b>그림 4.</b> 웹 채팅 화면(관리자로 로그인한 모습). 왼쪽 메뉴의 초록 칸(채팅·라이브러리)은 채팅 권한이 있는 모든 사용자에게 보이고, 보라 칸의 관리 화면 13개(사용자·접근 3, 에이전트 설정 5, 운영 현황 5)는 관리자에게만 보인다. 순서는 코드 <code>web/src/App.tsx</code>의 <code>GROUPS</code> 그대로다(표 41). "라이브러리"가 두 번 나오는데, 위쪽은 자료를 읽는 화면이고 에이전트 설정 안의 것은 카테고리를 등록하는 관리 화면이다. 세션 목록에서 작업 폴더 세션은 폴더 이름(그림의 repo-a) 아래에 묶이고 ＋ 단추로 그 폴더에 새 세션을 만든다. 답 아래의 두 단추는 "좋은 답"·"아쉬운 답" 평가이고, 입력창 왼쪽의 클립은 "파일 첨부"다. 폭 721~1024px에서 채팅 중에는 메뉴가 위쪽 ☰ 버튼으로 여는 겹침 창이 되고, 휴대폰 폭(720px 이하)에서는 메뉴와 세션 목록이 서랍으로 접힌다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
 <div class="tbl"><table><caption>표 6. 화면 번호별 설명</caption><thead><tr><th class="c">번호</th><th>이름</th><th>하는 일</th></tr></thead><tbody>
 <tr><td class="c">1</td><td>관리 메뉴</td><td>채팅과 그 아래의 "라이브러리"는 관리자이거나 채팅 권한이 있는 모든 사용자에게 보이고, 관리 화면 13개는 관리자에게만 보인다. 관리 화면이 세 묶음(사용자·접근 / 에이전트 설정 / 운영 현황)으로 나뉜다. 각 화면이 하는 일은 <a href="#s2-admin">다음 절</a>. 고른 화면은 주소 끝(<code>#users</code> 등)에 남아 새로고침해도 유지되고, 저장하지 않은 편집이 있으면 다른 화면으로 옮길 때 확인을 받는다</td></tr>
 <tr><td class="c">2</td><td>프로파일 선택</td><td>내가 쓸 수 있는 프로파일만 나온다. 하나도 없으면 "관리자에게 프로파일 권한을 요청하세요."</td></tr>
-<tr><td class="c">3</td><td>lot 검색</td><td>세션 목록을 lot으로 걸러 본다</td></tr>
+<tr><td class="c">3</td><td>세션 검색</td><td>세션 목록을 이름·lot·작업 폴더로 걸러 본다</td></tr>
 <tr><td class="c">4</td><td>내 세션 목록</td><td>내가 만든 세션. lot 세션은 lot 배지가 붙는다. 관리자에게는 그 아래 "다른 사용자 세션" 구역이 소유자 배지와 함께 따로 보인다</td></tr>
 <tr><td class="c">5</td><td>세션 항목</td><td>이름을 누르면 그 세션이 열린다. 연필(이름 바꾸기) 버튼을 누르면 이름 칸이 열리고 Enter나 저장으로 바꾼다(Esc는 취소, 100자까지). 이름 없이 만든 세션은 첫 메시지 앞 40자가 이름이 된다. 휴지통(삭제) 버튼은 "삭제할까요?" 확인 후</td></tr>
 <tr><td class="c">6</td><td>새 세션</td><td>lot을 적으면 lot 세션, 비우면 <a class="term" href="#g-8" data-term="일반 세션">일반 세션</a><a class="tg" href="#g-8" aria-label="일반 세션 용어 해설">용어</a>. lot 세션은 작업 폴더가 그 lot이 되고 위키 개요가 붙는다</td></tr>
@@ -913,39 +922,57 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <div class="co ana"><b>비유</b>은행 창구를 떠올리면 쉽습니다. <b>관문</b>은 신분증을 확인하는 안내 데스크, <b>에이전트 서버</b>는 상담 창구들, <b>세션</b>은 고객별 상담 기록철, <b>NFS</b>는 모든 창구가 함께 쓰는 기록 보관실입니다. 기록철이 보관실에 있으니 어느 창구에서든 이어서 상담할 수 있고, 한 기록철은 한 번에 한 창구만 들고 있습니다(임대).</div>
 
 <h3 id="s3-arch">전체 구조도</h3>
-<figure class="fig" id="fig7"><div class="sc"><svg viewBox="0 0 1000 700" style="min-width:900px" role="img" aria-labelledby="f7t f7d"><title id="f7t">전체 시스템 구조도</title>
-<desc id="f7d">위에서 아래로 이용자(브라우저, API와 MCP 이용자, 사내 메신저), 앞단 TLS 프록시, 관문 여러 대(등록부와 감사 로그 포함), 메신저 연결 서비스, 에이전트 서버 여러 대와 세션별 Pi 프로세스 또는 컨테이너, 사내 모델 서버 두 노드, 외부 MCP 서버, 로그 구조화 서비스, 그리고 맨 아래 공유 NFS(등록부, 감사, 사용량, 스킬 보관함 폴더 포함)와 원본 로그 폴더가 있다.</desc>
-<text x="20" y="26" class="th">이용자</text>
+<figure class="fig" id="fig7"><div class="sc"><svg viewBox="0 0 1000 972" style="min-width:900px" role="img" aria-labelledby="f7t f7d"><title id="f7t">전체 시스템 구조도</title>
+<desc id="f7d">위에서 아래로 이용자(브라우저, API와 MCP 이용자, 사내 메신저), 앞단 TLS 프록시, 관문 여러 대, 메신저 연결 서비스, 에이전트 서버 여러 대(세션별 Pi 프로세스 또는 컨테이너와 code_at 처리), 오른쪽에 사내 모델 서버 두 노드, 외부 MCP 서버, 로그 구조화 서비스, 에이전트 서버만 접속하는 사내 git 서버가 있다. 그 아래 공유 NFS에는 등록부 registry/library.json(관문이 씀), 답 평가 feedback/(관문이 씀), sessions/, code의 repo.git과 커밋별 at 폴더(에이전트 서버가 씀, 세션은 at만 읽음), lots와 library의 위키(구조화 서비스가 쓰고 세션과 관문이 읽음)가 상자로 있고 나머지 폴더는 한 줄로 적혀 있다. 맨 아래 NFS 밖에는 각 시스템이 복사해 넣는 원본 로그 LOG_ROOT와 LIBRARY_ROOTS 안의 카테고리 원본이 있고, 구조화 서비스와 세션이 읽기만 한다.</desc>
+<text x="20" y="26" class="th">이용자</text><text x="980" y="26" text-anchor="end" class="ts">굵은 화살표 = 요청 · 실선 = 서비스 간 호출 · 점선 = NFS 파일</text>
 <rect class="bxa" x="20" y="40" width="200" height="60" rx="10"/><text x="120" y="66" text-anchor="middle" class="tb">사람 (브라우저)</text><text x="120" y="86" text-anchor="middle" class="ts">웹 채팅 · 로그인 쿠키</text>
-<rect class="bxc" x="240" y="40" width="220" height="60" rx="10"/><text x="350" y="66" text-anchor="middle" class="tb">외부 시스템 · AI 도구</text><text x="350" y="86" text-anchor="middle" class="ts">REST / MCP · 인증키</text>
-<rect class="bxg" x="700" y="40" width="200" height="60" rx="10"/><text x="800" y="66" text-anchor="middle" class="tb">사내 메신저</text><text x="800" y="86" text-anchor="middle" class="ts">서명된 웹훅</text>
-<rect class="bx" x="20" y="130" width="440" height="40" rx="8"/><text x="240" y="155" text-anchor="middle" class="ts">앞단 프록시 (TLS 종료, https 공개 주소) · 로드밸런서 고정 설정 불필요</text>
-<path class="ln" d="M120,100 L120,128" marker-end="url(#ar)"/><path class="ln" d="M350,100 L350,128" marker-end="url(#ar)"/>
-<rect class="bxa" x="20" y="200" width="440" height="80" rx="12"/><text x="240" y="228" text-anchor="middle" class="th">관문 (gateway) × N · 포트 8080</text><text x="240" y="250" text-anchor="middle" class="ts">인증 · 권한 · 담당 서버로 전달 · /v1 · /auth · /mcp · 화면</text><text x="240" y="268" text-anchor="middle" class="ts">등록부 · 감사 로그 · 사용량 읽기 · 계정 gw · 상태 없음</text>
-<path class="ln" d="M240,170 L240,198" marker-end="url(#ar)"/>
-<rect class="bxg" x="560" y="200" width="300" height="80" rx="12"/><text x="710" y="228" text-anchor="middle" class="th">메신저 연결 · 포트 8083</text><text x="710" y="250" text-anchor="middle" class="ts">서명 확인 · 중복 차단 · 대화방↔세션</text><text x="710" y="268" text-anchor="middle" class="ts">계정 bridge · 인증키 하나로 관문 이용</text>
-<path class="ln" d="M800,100 L760,198" marker-end="url(#ar)"/>
-<path class="ln" d="M560,240 L462,240" marker-end="url(#ar)"/><text x="512" y="232" text-anchor="middle" class="ts">REST</text>
-<rect class="bxa" x="20" y="320" width="440" height="150" rx="12"/><text x="240" y="346" text-anchor="middle" class="th">에이전트 서버 × N · 포트 8081</text><text x="240" y="366" text-anchor="middle" class="ts">임대 · 기동·종료 · 대기열 · 복사 · 모델 전환 · 사용량 · 계정 agent</text>
-<rect class="bx" x="40" y="382" width="120" height="70" rx="8"/><text x="100" y="408" text-anchor="middle" class="ts tb">Pi 프로세스</text><text x="100" y="426" text-anchor="middle" class="ts">세션 A</text><text x="100" y="442" text-anchor="middle" class="ts">(계정 격리)</text>
-<rect class="bx" x="180" y="382" width="120" height="70" rx="8"/><text x="240" y="408" text-anchor="middle" class="ts tb">Pi 프로세스</text><text x="240" y="426" text-anchor="middle" class="ts">세션 B</text><text x="240" y="442" text-anchor="middle" class="ts">(계정 격리)</text>
-<rect class="bxo" x="320" y="382" width="120" height="70" rx="8"/><text x="380" y="408" text-anchor="middle" class="ts tb">컨테이너 안 Pi</text><text x="380" y="426" text-anchor="middle" class="ts">세션 C</text><text x="380" y="442" text-anchor="middle" class="ts">(셸 허용)</text>
-<path class="lna" d="M240,280 L240,318" marker-end="url(#ara)"/><text x="330" y="304" class="ts">내부 HTTP + 공유 비밀값</text>
-<rect class="bxo" x="560" y="320" width="200" height="70" rx="12"/><text x="660" y="346" text-anchor="middle" class="tb">모델 노드 1 (H100×4)</text><text x="660" y="366" text-anchor="middle" class="ts">DeepSeek V4 Flash 0731</text><text x="660" y="382" text-anchor="middle" class="ts">에이전트 세션용</text>
-<rect class="bxo" x="780" y="320" width="200" height="70" rx="12"/><text x="880" y="346" text-anchor="middle" class="tb">모델 노드 2 (H100×4)</text><text x="880" y="366" text-anchor="middle" class="ts">Qwen3.8 27B</text><text x="880" y="382" text-anchor="middle" class="ts">로그 구조화용</text>
-<rect class="bxp" x="560" y="410" width="200" height="60" rx="12"/><text x="660" y="436" text-anchor="middle" class="tb">이력·조치경험 MCP</text><text x="660" y="455" text-anchor="middle" class="ts">(기존 사내 서버, MCP 화면에 등록)</text>
-<path class="ln" d="M460,400 L558,360" marker-end="url(#ar)"/><text x="494" y="410" text-anchor="middle" class="ts halo" style="font-size:10px">OpenAI 호환</text>
-<path class="ln" d="M460,430 L558,440" marker-end="url(#ar)"/>
-<rect class="bxy" x="780" y="410" width="200" height="60" rx="12"/><text x="880" y="436" text-anchor="middle" class="tb">로그 구조화 × N</text><text x="880" y="455" text-anchor="middle" class="ts">포트 없음 · 계정 structurer</text>
-<path class="ln" d="M880,410 L880,392" marker-end="url(#ar)"/>
-<rect class="bx" x="20" y="540" width="960" height="80" rx="12"/><text x="500" y="566" text-anchor="middle" class="th">공유 NFS: &lt;NFS&gt;/agent/</text><text x="500" y="588" text-anchor="middle" class="ts">runtime · profiles · sessions · servers · auth(관문만: 키·사용자·모델 서버·MCP 등록부) · lots · systems.json · bridge</text><text x="500" y="608" text-anchor="middle" class="ts">audit(관문) · usage(에이전트 서버가 쓰고 관문이 읽음) · skill-library(관문) · 데이터베이스 대신 파일</text>
-<rect class="bxy" x="620" y="640" width="360" height="50" rx="10"/><text x="800" y="662" text-anchor="middle" class="tb">원본 로그 &lt;LOG_ROOT&gt;/&lt;lot&gt;/</text><text x="800" y="680" text-anchor="middle" class="ts">다른 시스템이 복사해 넣음 · 우리는 읽기만</text>
-<rect class="bx" x="20" y="640" width="280" height="50" rx="10"/><text x="160" y="670" text-anchor="middle" class="ts">각 시스템 (장비·검사 등 수십 개)</text>
-<path class="ln" d="M300,665 L618,665" marker-end="url(#ar)"/><text x="460" y="657" text-anchor="middle" class="ts">로그 복사</text>
-<path class="ln dsh" d="M30,280 L30,538"/><path class="ln dsh" d="M200,470 L200,538"/><path class="ln dsh" d="M710,280 L710,300 L530,300 L530,538"/><path class="ln dsh" d="M880,470 L880,538"/><path class="ln dsh" d="M420,470 L420,538"/>
-<text x="560" y="528" class="ts">점선 = NFS 파일 읽기·쓰기</text>
-</svg></div><figcaption><b>그림 7.</b> 전체 구조도. 굵은 화살표는 요청이 흐르는 길, 점선은 공유 저장소 접근이다. 관문과 에이전트 서버 사이에는 NFS 파일 말고 다른 공유 저장소가 없다. 1.1판에서 더해진 등록부·감사 로그·사용량도 모두 NFS 파일이며 새 서비스는 없다. 관문 안의 관리 기능은 그림 29에 따로 그렸다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
-<div class="co key"><b>그림에 없는 것: 코드 저장소와 자료 라이브러리</b> 그림 7에는 세 가지가 없다. 첫째, <code>code_at</code>(에이전트 서버가 git 서버에서 저장소를 받아 <code>agent/code/</code>에 풀어 주는 길). 둘째, 자료 라이브러리(관문이 읽고 쓰는 <code>agent/registry/</code>, 구조화 서비스가 쓰는 <code>agent/library/</code>, 그리고 <code>LIBRARY_ROOTS</code> 안의 카테고리 원본 폴더. 그림은 구조화 서비스의 입력을 <code>LOG_ROOT</code> 하나만 그렸다). 셋째, 답 평가 파일(<code>feedback/</code>, 관문이 씀). 모두 새 서비스가 아니라 기존 서비스가 NFS 파일로 하는 일이며 3장 구성 요소 카드에 설명했다. 그림은 고치지 않았다.</div>
+<rect class="bxc" x="240" y="40" width="210" height="60" rx="10"/><text x="345" y="66" text-anchor="middle" class="tb">외부 시스템 · AI 도구</text><text x="345" y="86" text-anchor="middle" class="ts">REST / MCP · 인증키</text>
+<rect class="bxg" x="740" y="40" width="200" height="60" rx="10"/><text x="840" y="66" text-anchor="middle" class="tb">사내 메신저</text><text x="840" y="86" text-anchor="middle" class="ts">서명된 웹훅</text>
+<path class="lna" d="M120,100 L120,128" marker-end="url(#ara)"/><text x="128" y="119" class="ts">https</text><path class="lna" d="M345,100 L345,128" marker-end="url(#ara)"/><text x="353" y="119" class="ts">https</text>
+<rect class="bx" x="20" y="130" width="430" height="40" rx="8"/><text x="235" y="155" text-anchor="middle" class="ts">앞단 프록시 (TLS 종료) · 로드밸런서 고정 설정 불필요</text>
+<path class="lna" d="M235,170 L235,198" marker-end="url(#ara)"/><text x="243" y="189" class="ts">요청</text>
+<rect class="bxa" x="20" y="200" width="430" height="80" rx="12"/><text x="235" y="228" text-anchor="middle" class="th">관문 (gateway) × N · 포트 8080</text><text x="235" y="250" text-anchor="middle" class="ts">인증 · 권한 · 담당 서버로 전달 · /v1 · /auth · /mcp · 화면</text><text x="235" y="268" text-anchor="middle" class="ts">등록부 · 감사 로그 · 답 평가 · 라이브러리 화면 · 계정 gw</text>
+<rect class="bxg" x="540" y="200" width="300" height="80" rx="12"/><text x="690" y="228" text-anchor="middle" class="th">메신저 연결 · 포트 8083</text><text x="690" y="250" text-anchor="middle" class="ts">서명 확인 · 중복 차단 · 대화방↔세션</text><text x="690" y="268" text-anchor="middle" class="ts">계정 bridge · 상태는 NFS의 bridge/</text>
+<path class="lna" d="M840,100 L780,198" marker-end="url(#ara)"/><text x="818" y="152" class="ts">웹훅</text>
+<path class="lna" d="M540,240 L452,240" marker-end="url(#ara)"/><text x="496" y="232" text-anchor="middle" class="ts">REST</text>
+<path class="lna" d="M235,280 L235,318" marker-end="url(#ara)"/><text x="245" y="304" class="ts">내부 HTTP + 공유 비밀값</text>
+<rect class="bxa" x="52" y="320" width="398" height="260" rx="12"/><text x="251" y="346" text-anchor="middle" class="th">에이전트 서버 × N · 포트 8081</text><text x="251" y="366" text-anchor="middle" class="ts">임대 · Pi 기동 · 대기열 · 모델 전환 · 사용량 · 계정 agent</text>
+<rect class="bx" x="68" y="382" width="112" height="70" rx="8"/><text x="124" y="408" text-anchor="middle" class="ts tb">Pi 프로세스</text><text x="124" y="426" text-anchor="middle" class="ts">세션 A</text><text x="124" y="442" text-anchor="middle" class="ts">(계정 격리)</text>
+<rect class="bx" x="192" y="382" width="112" height="70" rx="8"/><text x="248" y="408" text-anchor="middle" class="ts tb">Pi 프로세스</text><text x="248" y="426" text-anchor="middle" class="ts">세션 B</text><text x="248" y="442" text-anchor="middle" class="ts">(계정 격리)</text>
+<rect class="bxo" x="316" y="382" width="112" height="70" rx="8"/><text x="372" y="408" text-anchor="middle" class="ts tb">컨테이너 안 Pi</text><text x="372" y="426" text-anchor="middle" class="ts">세션 C</text><text x="372" y="442" text-anchor="middle" class="ts">(셸 허용)</text>
+<path class="ln" d="M248,452 L248,474" marker-end="url(#ar)"/><text x="256" y="468" class="ts">code_at 요청</text>
+<rect class="bx" x="68" y="476" width="360" height="76" rx="8"/><text x="248" y="498" text-anchor="middle" class="ts tb">code_at 처리</text><text x="248" y="518" text-anchor="middle" class="ts">저장소 받기 · 커밋 폴더 풀기</text><text x="248" y="538" text-anchor="middle" class="ts">서버 계정의 git 인증 · 세션에는 git 없음</text>
+<rect class="bxo" x="540" y="320" width="200" height="70" rx="12"/><text x="640" y="346" text-anchor="middle" class="tb">모델 노드 1 (H100×4)</text><text x="640" y="366" text-anchor="middle" class="ts">DeepSeek V4 Flash 0731</text><text x="640" y="382" text-anchor="middle" class="ts">에이전트 세션용</text>
+<rect class="bxo" x="760" y="320" width="180" height="70" rx="12"/><text x="850" y="346" text-anchor="middle" class="tb">모델 노드 2 (H100×4)</text><text x="850" y="366" text-anchor="middle" class="ts">Qwen3.8 27B</text><text x="850" y="382" text-anchor="middle" class="ts">로그 구조화용</text>
+<rect class="bxp" x="540" y="420" width="200" height="60" rx="12"/><text x="640" y="446" text-anchor="middle" class="tb">이력·조치경험 MCP</text><text x="640" y="465" text-anchor="middle" class="ts">사내 서버 · MCP 화면에 등록</text>
+<rect class="bxy" x="760" y="420" width="180" height="60" rx="12"/><text x="850" y="446" text-anchor="middle" class="tb">로그 구조화 × N</text><text x="850" y="465" text-anchor="middle" class="ts">계정 structurer</text>
+<rect class="bx" x="540" y="510" width="200" height="60" rx="12"/><text x="640" y="536" text-anchor="middle" class="tb">사내 git 서버 (외부)</text><text x="640" y="555" text-anchor="middle" class="ts">에이전트 서버만 접속</text>
+<path class="ln" d="M450,355 L538,355" marker-end="url(#ar)"/><text x="494" y="347" text-anchor="middle" class="ts">OpenAI 호환</text>
+<path class="ln" d="M450,450 L538,450" marker-end="url(#ar)"/><text x="494" y="442" text-anchor="middle" class="ts">MCP 도구</text>
+<path class="ln" d="M428,540 L538,540" marker-end="url(#ar)"/><text x="494" y="532" text-anchor="middle" class="ts">git fetch</text>
+<path class="ln" d="M850,420 L850,392" marker-end="url(#ar)"/><text x="858" y="411" class="ts">위키 에이전트</text>
+<path class="ln dsh" d="M400,580 L400,706" marker-end="url(#ar)"/><text x="394" y="640" text-anchor="end" class="ts">세션 파일</text>
+<path class="ln dsh" d="M420,580 V624 H590 V706" marker-end="url(#ar)"/><text x="430" y="642" class="ts">커밋 폴더 만들기</text>
+<path class="ln dsh" d="M440,580 V600 H780 V706" marker-end="url(#ar)"/><path class="ln dsh" d="M680,600 V706" marker-end="url(#ar)"/><text x="452" y="594" class="ts">세션: 읽기 전용</text>
+<path class="ln dsh" d="M900,480 L900,706" marker-end="url(#ar)"/><text x="892" y="540" text-anchor="end" class="ts">위키 쓰기</text>
+<path class="ln dsh" d="M940,450 H962 V928 H882" marker-end="url(#ar)"/><text x="922" y="920" text-anchor="middle" class="ts">원본 읽기</text>
+<rect class="bx" x="20" y="650" width="930" height="216" rx="12"/><text x="52" y="680" class="th">공유 NFS: &lt;NFS&gt;/agent/</text>
+<text x="52" y="852" class="ts">그 밖: runtime · profiles · servers · auth(관문만) · audit · usage · skill-library · systems.json · bridge</text>
+<rect class="bxr" x="52" y="708" width="140" height="80" rx="8"/><text x="122" y="728" text-anchor="middle" class="ts tb">등록부</text><text x="122" y="746" text-anchor="middle" class="ts">registry/</text><text x="122" y="762" text-anchor="middle" class="ts">library.json</text><text x="122" y="780" text-anchor="middle" class="ts">관문 씀 · 모두 읽음</text>
+<rect class="bxr" x="204" y="708" width="130" height="80" rx="8"/><text x="269" y="728" text-anchor="middle" class="ts tb">답 평가</text><text x="269" y="746" text-anchor="middle" class="ts">feedback/</text><text x="269" y="762" text-anchor="middle" class="ts">관문 씀</text>
+<rect class="bxa" x="346" y="708" width="160" height="80" rx="8"/><text x="426" y="728" text-anchor="middle" class="ts tb">세션</text><text x="426" y="746" text-anchor="middle" class="ts">sessions/&lt;p&gt;/&lt;id&gt;/</text><text x="426" y="762" text-anchor="middle" class="ts">pi/ 대화 파일</text>
+<rect class="bxa" x="518" y="708" width="196" height="80" rx="8"/><text x="616" y="728" text-anchor="middle" class="ts tb">코드 저장소</text><text x="616" y="746" text-anchor="middle" class="ts">code/&lt;repo&gt;/repo.git</text><text x="616" y="762" text-anchor="middle" class="ts">code/&lt;repo&gt;/at/&lt;커밋&gt;/</text><text x="616" y="780" text-anchor="middle" class="ts">에이전트 서버 씀</text>
+<rect class="bxy" x="726" y="708" width="208" height="80" rx="8"/><text x="830" y="728" text-anchor="middle" class="ts tb">위키 (lot · 카테고리)</text><text x="830" y="746" text-anchor="middle" class="ts">lots/&lt;lot&gt;/wiki/</text><text x="830" y="762" text-anchor="middle" class="ts">library/&lt;카테고리&gt;/</text><text x="830" y="778" text-anchor="middle" class="ts">&lt;항목&gt;/wiki/</text>
+<path class="ln dsh" d="M36,280 V830 H860"/>
+<path class="ln dsh" d="M122,830 V790" marker-end="url(#ar)"/><text x="128" y="816" class="ts">등록부 저장</text>
+<path class="ln dsh" d="M269,830 V790" marker-end="url(#ar)"/><text x="275" y="816" class="ts">답 평가</text>
+<path class="ln dsh" d="M860,788 V828" marker-end="url(#ar)"/><text x="854" y="816" text-anchor="end" class="ts">위키 읽기 (관문)</text>
+<rect class="bx" x="52" y="906" width="200" height="44" rx="8"/><text x="152" y="932" text-anchor="middle" class="ts">각 시스템 (장비·검사 등)</text>
+<path class="ln" d="M252,928 L344,928" marker-end="url(#ar)"/><text x="298" y="920" text-anchor="middle" class="ts">로그 복사</text>
+<rect class="zone" x="330" y="882" width="550" height="78" rx="10"/><text x="342" y="898" class="ts">NFS 밖 원본 · 구조화 서비스와 세션이 읽기만</text>
+<rect class="bxy" x="346" y="906" width="250" height="44" rx="8"/><text x="471" y="924" text-anchor="middle" class="ts tb">원본 로그 &lt;LOG_ROOT&gt;/&lt;lot&gt;/</text><text x="471" y="942" text-anchor="middle" class="ts">다른 시스템이 복사해 넣음</text>
+<rect class="bxy" x="612" y="906" width="252" height="44" rx="8"/><text x="738" y="924" text-anchor="middle" class="ts tb">카테고리 원본 source/&lt;항목&gt;/</text><text x="738" y="942" text-anchor="middle" class="ts">서버마다 LIBRARY_ROOTS 안</text>
+</svg></div><figcaption><b>그림 7.</b> 전체 구조도. 굵은 화살표는 요청이 흐르는 길, 가는 실선은 서비스 사이의 호출, 점선은 공유 저장소(NFS) 파일 읽기·쓰기다. 관문과 에이전트 서버 사이에는 NFS 파일 말고 다른 공유 저장소가 없다(데이터베이스 대신 파일). 등록부·감사 로그·답 평가·사용량·코드 저장소·자료 라이브러리도 모두 기존 서비스가 NFS 파일로 하는 일이라 새 서비스는 없다(구조화 서비스는 포트가 없다). 코드: 세션이 <code>code_at</code> 도구를 부르면 에이전트 서버가 서버 계정의 git 인증으로 git 서버에서 받아 와 커밋마다 <code>code/&lt;repo&gt;/at/&lt;커밋&gt;/</code>을 만들고, 세션은 그 폴더만 읽는다(<code>repo.git</code>은 못 읽음). git 서버를 부르는 것은 에이전트 서버뿐이다. 자료 라이브러리: 등록부 <code>registry/library.json</code>은 관문의 관리 화면이 쓰고(운영자가 손으로 고쳐도 된다) 관문·구조화 서비스·에이전트 서버가 읽는다. 구조화 서비스는 위키를 켠 카테고리마다 각 서버의 <code>LIBRARY_ROOTS</code> 안에 있는 원본을 읽어 항목마다 <code>library/&lt;카테고리&gt;/&lt;항목&gt;/wiki/</code>를 쓰고, 관문은 원본은 읽지 않고 이 위키와 <code>lots/</code>만 읽어 화면에 보여 준다. 관문 안의 관리 기능은 그림 29에 따로 그렸다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
 <figure class="fig" id="fig29"><div class="sc"><svg viewBox="0 0 1000 520" style="min-width:900px" role="img" aria-labelledby="f29t f29d"><title id="f29t">관문의 관리 기능과 파일</title>
 <desc id="f29d">관리자가 관문의 관리 API로 모델 서버 등록부, MCP 등록부, 스킬 보관함을 고치면 관문이 고른 프로파일의 파일로 퍼뜨린다. 로그인과 관리 변경은 감사 기록으로 audit 폴더에 쓰이고, 에이전트 서버가 턴마다 usage 폴더에 쓴 사용량을 관문이 읽어 합계를 낸다. 에이전트 서버는 세션을 시작할 때 프로파일의 agent 폴더를 복사해 Pi에 넘긴다.</desc>
 <rect class="bxp" x="20" y="40" width="180" height="60" rx="10"/><text x="110" y="66" text-anchor="middle" class="tb">관리자 (브라우저)</text><text x="110" y="86" text-anchor="middle" class="ts">관리 메뉴 13개</text>
@@ -1428,34 +1455,40 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 </tbody></table></div>
 <div class="co warn"><b>"알고 받아들이는 것"</b>컨테이너 안 에이전트는 셸로 자기 프로파일의 <code>models.json</code>(모델 키)을 읽을 수 있습니다. 모델 서버에 접속하려면 어차피 그 키가 프로세스에 있어야 하기 때문입니다. 프로파일마다 다른 키를 쓰면 피해 범위가 그 프로파일로 줄어듭니다. 키를 환경 변수로 넘기지 않고 파일에 값 그대로 적는 이유는, 에이전트에게 <code>PATH</code> 등 최소한의 값만 넘기기 때문입니다 <span class="bd dec2">결정 11-18</span>.</div>
 <p>추가 경로는 관리자가 프로파일(허용된 경우 세션)에 열어 주는 폴더다. <code>extraPaths</code>에 읽기 전용 또는 쓰기로 적는다. 컨테이너 프로파일에서는 그 폴더만 컨테이너에 마운트되므로 셸 명령도 다른 곳에 닿지 못한다. 비컨테이너 프로파일에서는 파일 도구만 그 경로로 제한되고, 셸은 서비스 계정 권한으로 돌며 명령 문자열만 검사한다. lot 결과와 원본 로그가 있는 폴더는 금지 구역이라 이 기능으로 쓰기 가능하게 열 수 없다.</p>
-<figure class="fig" id="fig19"><div class="sc"><svg viewBox="0 0 960 420" style="min-width:860px" role="img" aria-labelledby="f19t f19d"><title id="f19t">컨테이너 연결(마운트) 그림</title>
-<desc id="f19d">왼쪽 호스트의 폴더들 중 Pi 런타임, 경로 차단 파일, lots 전체, LOG_ROOT 전체, 원본 세션 파일은 읽기 전용으로, 로컬 프로파일 사본과 세션의 pi 폴더는 읽기 쓰기로 컨테이너에 같은 경로로 연결되고, 세션 폴더 자체, 다른 세션, auth, servers, 서버 환경변수는 연결되지 않는다.</desc>
-<rect class="bx" x="20" y="20" width="400" height="380" rx="14"/><text x="220" y="46" text-anchor="middle" class="th">호스트 (에이전트 서버)</text>
-<rect class="bx" x="560" y="20" width="380" height="300" rx="14" style="stroke:var(--org);stroke-width:2.4"/><text x="750" y="46" text-anchor="middle" class="th">세션 컨테이너</text>
-<g>
-<rect class="bxp" x="40" y="64" width="360" height="30" rx="6"/><text x="50" y="84" class="ts">runtime/pi/&lt;버전&gt; (Pi 프로그램)</text>
-<rect class="bxp" x="40" y="100" width="360" height="30" rx="6"/><text x="50" y="120" class="ts">경로 차단 확장 파일</text>
-<rect class="bxy" x="40" y="136" width="360" height="30" rx="6"/><text x="50" y="156" class="ts">&lt;NFS&gt;/agent/lots/ 전체 (있을 때만)</text>
-<rect class="bxy" x="40" y="172" width="360" height="30" rx="6"/><text x="50" y="192" class="ts">&lt;LOG_ROOT&gt; 전체 (있을 때만)</text>
-<rect class="bxc" x="40" y="208" width="360" height="30" rx="6"/><text x="50" y="228" class="ts">[복사 때] 원본 세션의 Pi 파일 폴더</text>
-<rect class="bxa" x="40" y="244" width="360" height="30" rx="6"/><text x="50" y="264" class="ts">LOCAL_RUN_DIR/&lt;p&gt;/&lt;세션&gt;/agent (프로파일 사본)</text>
-<rect class="bxa" x="40" y="280" width="360" height="30" rx="6"/><text x="50" y="300" class="ts">&lt;세션 폴더&gt;/pi (대화 파일, 작업 폴더)</text>
-<rect class="bxr" x="40" y="324" width="360" height="66" rx="6"/><text x="50" y="344" class="ts">연결 안 함: 세션 폴더 자체(meta.json, lease.json.N),</text><text x="50" y="362" class="ts">다른 세션, auth/, servers/, profiles/ 원본,</text><text x="50" y="380" class="ts">서버의 비밀 환경변수</text>
-</g>
-<g class="ts">
-<path class="ln" d="M400,79 L578,79" marker-end="url(#ar)"/><text x="590" y="84">읽기 전용 (:ro)</text>
-<path class="ln" d="M400,115 L578,115" marker-end="url(#ar)"/><text x="590" y="120">읽기 전용</text>
-<path class="ln" d="M400,151 L578,151" marker-end="url(#ar)"/><text x="590" y="156">읽기 전용</text>
-<path class="ln" d="M400,187 L578,187" marker-end="url(#ar)"/><text x="590" y="192">읽기 전용</text>
-<path class="ln" d="M400,223 L578,223" marker-end="url(#ar)"/><text x="590" y="228">읽기 전용</text>
-<path class="lna" d="M400,259 L578,259" marker-end="url(#ara)"/><text x="590" y="264" style="fill:var(--acc-ink);font-weight:700">읽기·쓰기 (Pi가 auth.json 등을 씀)</text>
-<path class="lna" d="M400,295 L578,295" marker-end="url(#ara)"/><text x="590" y="300" style="fill:var(--acc-ink);font-weight:700">읽기·쓰기 (유일한 NFS 쓰기 자리)</text>
-<path class="lnr dsh" d="M400,357 L470,357"/><path class="lnr" d="M478,349 l16,16 M494,349 l-16,16"/>
-</g>
-<text x="560" y="350" class="ts">모든 연결은 호스트와 같은 절대 경로. 루트는 읽기 전용, /tmp만 임시.</text>
-<text x="560" y="370" class="ts">HOME=/tmp, --user = 서버 계정 uid:gid (NFS 파일 소유자 일치)</text>
-<text x="560" y="390" class="ts">이름: agent-&lt;서버 해시8&gt;-&lt;프로파일&gt;-&lt;세션 해시8&gt;</text>
-</svg></div><figcaption><b>그림 19.</b> 컨테이너 연결. 세션 폴더 전체가 아니라 그 안의 <code>pi/</code>만 쓰기로 연결하는 것이 핵심이다. 세션 폴더의 <code>meta.json</code>이나 임대 파일을 셸로 고칠 수 있으면 남의 세션이 되거나 관문이 내부 비밀값을 엉뚱한 주소로 보내게 만들 수 있기 때문이다. <b>그림이 낡은 곳</b>: "[복사 때] 원본 세션의 Pi 파일 폴더"는 세션 복사 기능이 없어져 연결되지 않는다. 그림에 없는 연결은 세션의 <code>uploads/</code>(첨부 파일, 읽기 전용), 프로파일이 볼 수 있는 자료 라이브러리 카테고리의 원본 폴더와 결과 폴더(읽기 전용), <code>code_at</code>을 켠 세션의 도구 확장 파일(<code>code-tool.ts</code>)과 <code>agent/code/&lt;이름&gt;/at/</code>(읽기 전용), 추가 경로·워크스페이스(경로마다 <code>write</code>대로)이다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
+<figure class="fig" id="fig19"><div class="sc"><svg viewBox="0 0 960 660" style="min-width:860px" role="img" aria-labelledby="f19t f19d"><title id="f19t">세션 컨테이너에 연결(마운트)하는 것</title>
+<desc id="f19d">왼쪽 호스트의 폴더와 파일이 화살표로 오른쪽 세션 컨테이너에 같은 절대 경로로 연결된다. 읽기 전용: Pi 프로그램 폴더, 경로 차단 확장 path-guard.ts, 저장소를 허용한 세션의 code-tool.ts, 세션의 uploads, lots 전체, LOG_ROOT 전체, 허용 저장소마다 code의 at 폴더, 보이는 자료 라이브러리 카테고리의 원본과 결과 폴더. 읽기·쓰기: 로컬 프로파일 사본과 세션의 pi 폴더. 추가 경로는 write 값대로, 워크스페이스는 쓰기. 세션 폴더 자체, 다른 세션, auth, servers, profiles 원본, repo.git, registry, 제한된 카테고리, 서버의 비밀 환경 변수는 연결하지 않는다. 컨테이너 쪽 아래에는 읽기 전용 루트, tmpfs /tmp, 권한 모두 버림, 서버 계정 uid:gid, 지정 망, 메모리·프로세스 수 제한 같은 실행 설정이 있다.</desc>
+<rect class="bx" x="20" y="20" width="410" height="626" rx="14"/><text x="225" y="46" text-anchor="middle" class="th">호스트 (에이전트 서버)</text>
+<rect class="bx" x="540" y="20" width="400" height="626" rx="14" style="stroke:var(--org);stroke-width:2.4"/><text x="740" y="46" text-anchor="middle" class="th">세션 컨테이너</text><text x="740" y="66" text-anchor="middle" class="ts">-v 호스트 경로:같은 경로[:ro]</text>
+<text x="36" y="76" class="ts" style="font-size:11px;font-weight:700;fill:var(--pur)">Pi 프로그램</text>
+<rect class="bxp" x="36" y="82" width="378" height="28" rx="6"/><text x="46" y="100" class="ts">runtime/pi/&lt;버전&gt;/ (Pi 프로그램)</text>
+<rect class="bxp" x="36" y="116" width="378" height="28" rx="6"/><text x="46" y="134" class="ts">path-guard.ts (경로 차단 확장)</text>
+<rect class="bxp" x="36" y="150" width="378" height="28" rx="6"/><text x="46" y="168" class="ts">code-tool.ts (code_at 확장, 저장소 허용 때만)</text>
+<text x="36" y="198" class="ts" style="font-size:11px;font-weight:700;fill:var(--acc-ink)">이 세션</text>
+<rect class="bxa" x="36" y="206" width="378" height="28" rx="6"/><text x="46" y="224" class="ts">LOCAL_RUN_DIR/&lt;p&gt;/&lt;세션&gt;/agent (프로파일 사본)</text>
+<rect class="bxa" x="36" y="240" width="378" height="28" rx="6"/><text x="46" y="258" class="ts">&lt;세션 폴더&gt;/pi (대화 파일)</text>
+<rect class="bxa" x="36" y="274" width="378" height="28" rx="6"/><text x="46" y="292" class="ts">&lt;세션 폴더&gt;/uploads (첨부 파일)</text>
+<text x="36" y="322" class="ts" style="font-size:11px;font-weight:700;fill:var(--yel)">함께 읽는 자료</text>
+<rect class="bxy" x="36" y="330" width="378" height="28" rx="6"/><text x="46" y="348" class="ts">&lt;NFS&gt;/agent/lots/ 전체 (있을 때)</text>
+<rect class="bxy" x="36" y="364" width="378" height="28" rx="6"/><text x="46" y="382" class="ts">&lt;LOG_ROOT&gt; 전체 (있을 때)</text>
+<rect class="bxy" x="36" y="398" width="378" height="28" rx="6"/><text x="46" y="416" class="ts">agent/code/&lt;repo&gt;/at/ (허용 저장소마다)</text>
+<rect class="bxy" x="36" y="432" width="378" height="28" rx="6"/><text x="46" y="450" class="ts">카테고리 원본 · agent/library/&lt;카테고리&gt;/</text>
+<text x="36" y="480" class="ts" style="font-size:11px;font-weight:700;fill:var(--grn)">열어 준 경로</text>
+<rect class="bxg" x="36" y="488" width="378" height="28" rx="6"/><text x="46" y="506" class="ts">추가 경로 · 워크스페이스</text>
+<rect class="bxr" x="36" y="532" width="378" height="100" rx="6"/><text x="46" y="552" class="ts tb" style="fill:var(--red)">연결하지 않는 것</text><text x="46" y="570" class="ts">세션 폴더 자체 (meta.json · lease.json.N)</text><text x="46" y="586" class="ts">다른 세션 · auth/ · servers/ · profiles/ 원본</text><text x="46" y="602" class="ts">code/&lt;repo&gt;/repo.git · registry/</text><text x="46" y="618" class="ts">제한된 카테고리 · 서버의 비밀 환경 변수</text>
+<path class="ln" d="M414,96 L538,96" marker-end="url(#ar)"/><text x="556" y="100" class="ts">읽기 전용</text>
+<path class="ln" d="M414,130 L538,130" marker-end="url(#ar)"/><text x="556" y="134" class="ts">읽기 전용</text>
+<path class="ln" d="M414,164 L538,164" marker-end="url(#ar)"/><text x="556" y="168" class="ts">읽기 전용</text>
+<path class="lna" d="M414,220 L538,220" marker-end="url(#ara)"/><text x="556" y="224" class="ts" style="fill:var(--acc-ink);font-weight:700">읽기·쓰기 (Pi가 설정 파일을 씀)</text>
+<path class="lna" d="M414,254 L538,254" marker-end="url(#ara)"/><text x="556" y="258" class="ts" style="fill:var(--acc-ink);font-weight:700">읽기·쓰기 (대화 기록)</text>
+<path class="ln" d="M414,288 L538,288" marker-end="url(#ar)"/><text x="556" y="292" class="ts">읽기 전용 (폴더일 때)</text>
+<path class="ln" d="M414,344 L538,344" marker-end="url(#ar)"/><text x="556" y="348" class="ts">읽기 전용</text>
+<path class="ln" d="M414,378 L538,378" marker-end="url(#ar)"/><text x="556" y="382" class="ts">읽기 전용</text>
+<path class="ln" d="M414,412 L538,412" marker-end="url(#ar)"/><text x="556" y="416" class="ts">읽기 전용 (repo.git 없이)</text>
+<path class="ln" d="M414,446 L538,446" marker-end="url(#ar)"/><text x="556" y="450" class="ts">읽기 전용 (보이는 카테고리만)</text>
+<path class="lna" d="M414,502 L538,502" marker-end="url(#ara)"/><text x="556" y="506" class="ts" style="fill:var(--acc-ink);font-weight:700">추가 경로는 write대로, 워크스페이스는 쓰기</text>
+<text x="448" y="564" class="ts">연결 안 함</text><path class="lnr dsh" d="M414,582 L470,582"/><path class="lnr" d="M478,574 l16,16 M494,574 l-16,16"/>
+<rect class="bx" x="556" y="532" width="368" height="100" rx="8"/><text x="568" y="552" class="ts tb">실행 설정 (container.ts)</text><text x="568" y="570" class="ts">루트 --read-only · /tmp만 --tmpfs · HOME=/tmp</text><text x="568" y="586" class="ts">--cap-drop ALL · no-new-privileges</text><text x="568" y="602" class="ts">--user 서버 계정 uid:gid · --network 지정 망</text><text x="568" y="618" class="ts">--memory 1g · --pids-limit 256 (기본값) · --rm</text>
+</svg></div><figcaption><b>그림 19.</b> 컨테이너 연결(<code>session-manager.ts</code>의 <code>specFor</code>가 만드는 목록). 모든 연결은 호스트와 같은 절대 경로라 Pi가 보는 경로가 컨테이너 밖과 같다. 쓰기로 연결하는 것은 로컬 프로파일 사본, 세션 폴더 안의 <code>pi/</code>, 그리고 쓰기로 열어 준 추가 경로와 워크스페이스뿐이다. 세션 폴더 전체를 연결하지 않는 것이 핵심이다. <code>meta.json</code>이나 임대 파일을 셸로 고칠 수 있으면 남의 세션이 되거나 관문이 내부 비밀값을 엉뚱한 주소로 보내게 만들 수 있기 때문이다. 코드는 저장소의 <code>at/</code>만 붙여 나중에 생긴 커밋 폴더도 보이고, <code>repo.git</code>은 붙이지 않는다. 자료 라이브러리는 그 프로파일에 보이는 카테고리의 원본 폴더와 <code>agent/library/&lt;카테고리&gt;/</code>만 붙인다. 컨테이너 이름은 <code>agent-&lt;서버 해시8&gt;-&lt;프로파일&gt;-&lt;세션 해시8&gt;</code>, 메모리와 프로세스 수는 <code>CONTAINER_MEMORY</code>·<code>CONTAINER_PIDS</code>로 바꾼다. 세션 복사 기능은 없어져 원본 세션의 폴더를 붙이는 일도 없다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
 <div class="tbl"><table><caption>표 28. 컨테이너가 남지 않게 하는 장치</caption><thead><tr><th>상황</th><th>서버가 하는 일</th></tr></thead><tbody>
 <tr><td>평소 종료</td><td>표준입력을 닫으면 Pi가 끝나고 컨테이너도 지워진다(<code>--rm</code>, <code>--init</code>)</td></tr>
 <tr><td>임대 상실·중단 무시</td><td>실행 프로세스를 죽이면서 이름으로 <code>rm -f</code>(2초 한도). 실패하면 경고 로그 → 운영자가 직접 지움</td></tr>

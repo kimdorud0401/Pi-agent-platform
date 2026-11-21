@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
@@ -387,9 +387,9 @@ export class SessionManager {
     if (own.length && !profile.allowSessionPaths) throw Object.assign(new Error("this profile no longer takes session paths; create a new session"), { statusCode: 422 });
     if (meta.workspace && !profile.sessionWorkspace) throw Object.assign(new Error("this profile no longer takes a workspace; create a new session"), { statusCode: 422 });
     // The workspace is resolved alone (it does not count toward the item cap) and goes first: extra[0] is its real path.
-    const [ws] = meta.workspace ? await this.resolveExtra([{ path: meta.workspace, write: true }]) : [];
+    const [ws] = meta.workspace ? await this.resolveExtra([{ path: meta.workspace, write: true }], profile.name) : [];
     const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
-    const extra = [...(ws ? [ws] : []), ...(await this.resolveExtra(mergeExtraPaths(profile.extraPaths, own))).filter((x) => !ws || fold(x.path) !== fold(ws.path))];
+    const extra = [...(ws ? [ws] : []), ...(await this.resolveExtra(mergeExtraPaths(profile.extraPaths, own), profile.name)).filter((x) => !ws || fold(x.path) !== fold(ws.path))];
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     await cp(profile.agentDir, agentDir, { recursive: true, force: true });
@@ -445,7 +445,15 @@ export class SessionManager {
     }
     allowedRoots.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]));
     // A stopped wiki that left folders behind stays readable and is marked as not updated.
-    const hasItems = (d: string) => readdir(d, { withFileTypes: true }).then((l) => l.some((e) => e.isDirectory()), () => false);
+    // opendir stops at the first directory: a category may hold tens of thousands of entries.
+    const hasItems = async (d: string) => {
+      let dir;
+      try {
+        dir = await opendir(d);
+        for await (const e of dir) if (e.isDirectory()) return true;
+      } catch { /* unreadable counts as none */ } finally { await dir?.close().catch(() => {}); }
+      return false;
+    };
     let libBlock = "";
     if (libCats.length) {
       if (!runtimeAtLeast15(profile.runtimeVersion) && !(await stat(path.join(agentDir, "SYSTEM.md")).then(() => true, () => false))) {
@@ -530,11 +538,20 @@ ${lines}
     return spec;
   }
 
-  private async resolveExtra(items: ExtraPath[]): Promise<ExtraPath[]> {
+  private async resolveExtra(items: ExtraPath[], profile: string): Promise<ExtraPath[]> {
     if (!items.length) return [];
     // Registered library sources are read through the library only, and the registry can change, so they are read per call.
-    const forbidden = [...extraForbidden(this.cfg.nfsRoot, this.cfg.logRoot, this.cfg.localRunDir), ...(this.cfg.library ? await this.cfg.library.sources() : [])];
-    return resolveExtraPaths(items, this.cfg.extraPathRoots, forbidden);
+    const base = extraForbidden(this.cfg.nfsRoot, this.cfg.logRoot, this.cfg.localRunDir);
+    const sources = this.cfg.library ? await this.cfg.library.sources() : [];
+    try {
+      return await resolveExtraPaths(items, this.cfg.extraPathRoots, [...base, ...sources]);
+    } catch (e: any) {
+      // The caller sees the same refusal either way; the admin log says when a library source was the reason (no path value).
+      if (sources.length && e?.statusCode === 422 && await resolveExtraPaths(items, this.cfg.extraPathRoots, base).then(() => true, () => false)) {
+        this.cfg.log?.(`profile ${profile}: an extra path overlaps a library source`);
+      }
+      throw e;
+    }
   }
 
   async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean }> {
@@ -566,12 +583,12 @@ ${lines}
     const extra = input.extraPaths ?? [];
     if (extra.length) {
       if (!profile.allowSessionPaths) throw Object.assign(new Error("this profile does not take session paths"), { statusCode: 400 });
-      await this.resolveExtra(extra); // checked now for a fast error; the session meta keeps the paths as sent
+      await this.resolveExtra(extra, input.profile); // checked now for a fast error; the session meta keeps the paths as sent
     }
     if (input.workspace) {
       if (!profile.sessionWorkspace) throw Object.assign(new Error("this profile does not take a workspace"), { statusCode: 400 });
       if (input.lot) throw Object.assign(new Error("a workspace session cannot have a lot"), { statusCode: 400 });
-      await this.resolveExtra([{ path: input.workspace, write: true }]); // fast error; the meta keeps the value as sent
+      await this.resolveExtra([{ path: input.workspace, write: true }], input.profile); // fast error; the meta keeps the value as sent
     }
     if (await readJson<SessionMeta>(this.metaFile(input.profile, id))) throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
     const now = new Date().toISOString();

@@ -78,12 +78,13 @@ export function parseLibrary(text: string): RawCategory[] {
 export type LibraryConfig = { nfsRoot: string; logRoot: string; roots: string[]; forbidden: string[]; log: (m: string) => void };
 export type Library = {
   categories(): Promise<Category[]>;           // builtin lot first; re-reads the file; keeps the last good content on a bad read (logs once per change)
-  sources(): Promise<string[]>;                // sourceRoot of every non-builtin category in the file (shape-valid), for the extra-path forbidden set
+  sources(): Promise<string[]>;                // throws 503 while the file has never been read in this process; sourceRoot of every non-builtin category in the file (shape-valid), for the extra-path forbidden set
 };
 
 export function createLibrary(cfg: LibraryConfig): Library {
   const p = paths(cfg.nfsRoot, cfg.logRoot);
   let lastGood: RawCategory[] = [];
+  let everRead = false; // a clean parse (or a missing file) has happened in this process
   const logged = new Map<string, string>(); // key -> last message, so an unchanged problem is logged once
   const logOnce = (key: string, msg: string) => { if (logged.get(key) !== msg) { logged.set(key, msg); cfg.log(msg); } };
 
@@ -100,6 +101,7 @@ export function createLibrary(cfg: LibraryConfig): Library {
         if (e?.code === "ENOENT") text = "[]"; else if (e?.code) throw new Error(`read failed (${e.code})`); else throw e;
       }
       const v = parseLibrary(text);
+      everRead = true;
       if (my > readSeq) { readSeq = my; lastGood = v; }
       logged.delete("file");
     } catch (e: any) { logOnce("file", `library file unreadable, keeping last good: ${e.message}`); }
@@ -130,7 +132,12 @@ export function createLibrary(cfg: LibraryConfig): Library {
       done = { seq: my, out: kept };
       return kept;
     },
-    sources: async () => (await read(++seq)).filter((c) => c.name !== "lot").map((c) => c.source!),
+    sources: async () => {
+      const raw = await read(++seq);
+      // Without any good read the forbidden set would be empty and a restricted source could be attached; fail closed.
+      if (!everRead) throw Object.assign(new Error("library registry is not readable"), { statusCode: 503 });
+      return raw.filter((c) => c.name !== "lot").map((c) => c.source!);
+    },
   };
 }
 

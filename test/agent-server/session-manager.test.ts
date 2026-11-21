@@ -10,6 +10,7 @@ import { CODE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts"
 import { assertLogRootSeparate, BusyError, cleanName, extraForbidden, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { readLease, renewLease } from "../../src/shared/lease.ts";
+import { createLibrary } from "../../src/shared/library.ts";
 import type { Category } from "../../src/shared/library.ts";
 import { paths } from "../../src/shared/paths.ts";
 import { parseExtraRoots } from "../../src/shared/extra-paths.ts";
@@ -1388,4 +1389,53 @@ test("library: 등록된 source(또는 그 하위)는 추가 경로와 워크스
   // a profile path that sits on a source is refused at start
   writeProfile({ allowSessionPaths: true, extraPaths: [{ path: sub }] });
   await assert.rejects(m.send("p1", ok.id, "x"), is422);
+});
+
+// Library with the real registry reader on temp folders.
+function realLibSetup(profileExtra: object = { allowSessionPaths: true, sessionWorkspace: true }) {
+  const s = libSetup(profileExtra);
+  const logs: string[] = [];
+  const file = paths(s.nfsRoot, s.p.logRoot).libraryFile;
+  mkdirSync(path.dirname(file), { recursive: true });
+  const registry = (v: string | object) => writeFileSync(file, typeof v === "string" ? v : JSON.stringify(v));
+  const library = () => createLibrary({ nfsRoot: s.nfsRoot, logRoot: s.p.logRoot, roots: [s.ext], forbidden: [], log: (m) => logs.push(m) });
+  return { ...s, logs, registry, library };
+}
+
+test("library: 시작부터 레지스트리를 못 읽으면 추가 경로·워크스페이스가 있는 세션은 503, 없는 세션은 시작된다", async () => {
+  const { mk, specs, A, B, registry, library, writeProfile } = realLibSetup();
+  registry("{ nope");
+  const m = mk("s1", { extraPathRoots: [path.dirname(A)], library: library() });
+  await m.start();
+  const is503 = (e: any) => e.statusCode === 503 && e.message === "library registry is not readable";
+  await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: B }] }), is503);
+  await assert.rejects(m.create({ ...plain(), workspace: B }), is503);
+  assert.equal((await m.send("p1", (await m.create(plain())).id, "x")).text, "echo: x");
+  writeProfile({ allowSessionPaths: true, extraPaths: [{ path: B }] }); // a profile path is refused at start too
+  await assert.rejects(m.send("p1", (await m.create(plain())).id, "x"), is503);
+  assert.equal(specs.length, 1);
+});
+
+test("library: 라이브러리 source와 겹치는 추가 경로는 같은 422로 거절되고 log 한 줄(경로 값 없음)", async () => {
+  const { mk, A, ext, registry, library, logs, writeProfile } = realLibSetup();
+  const parent = path.join(ext, "p"), inner = path.join(parent, "src");
+  mkdirSync(inner, { recursive: true });
+  const cases: [string, string][] = [["안", path.join(A, "sub")], ["같음", A], ["포함", parent]];
+  mkdirSync(path.join(A, "sub"));
+  if (process.platform !== "win32") { symlinkSync(A, path.join(ext, "toA")); cases.push(["심볼릭 링크", path.join(ext, "toA")]); }
+  const is422 = (e: any) => e.statusCode === 422 && /^extra path ".*" is not an existing directory inside an allowed root$/.test(e.message);
+  for (const [label, p] of cases) {
+    registry([{ name: "sc", source: label === "포함" ? inner : A, description: "d" }]);
+    const m = mk(`s-${label}`, { extraPathRoots: [ext], library: library(), log: (w) => logs.push(w) });
+    await m.start();
+    logs.length = 0;
+    await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: p }] }), is422, label);
+    assert.deepEqual(logs, ["profile p1: an extra path overlaps a library source"], label);
+    // an admin-written profile path that contains the source is refused at start with the same line
+    writeProfile({ allowSessionPaths: true, extraPaths: [{ path: p }] });
+    logs.length = 0;
+    await assert.rejects(m.send("p1", (await m.create(plain())).id, "x"), is422, label);
+    assert.deepEqual(logs, ["profile p1: an extra path overlaps a library source"], label);
+    writeProfile({ allowSessionPaths: true, sessionWorkspace: true });
+  }
 });

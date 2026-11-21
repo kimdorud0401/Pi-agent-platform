@@ -99,7 +99,8 @@ export async function resolveExtraPaths(items: ExtraPath[], roots: string[], for
       return unusable(it.path);
     }
     // The guard splits its root lists on the separator, so a real path holding it would turn into two roots.
-    if (real.includes(path.delimiter) || real.includes("\0")) unusable(it.path);
+    // Paths go into the system prompt line by line, so a control character (a newline in a folder name) would inject a line.
+    if (real.includes(path.delimiter) || /[\x00-\x1f\x7f]/.test(real)) unusable(it.path);
     if (!realRoots.some((r) => inside(real, r)) || overlaps(real, realForbidden)) unusable(it.path);
     out.push({ ...it, path: real });
   }

@@ -146,11 +146,18 @@ test("틀린 JSON으로 바뀌면 직전 목록을 유지하고 한 번만 기�
   assert.equal((await lib.sources()).length, 1);
 });
 
-test("시작부터 틀리면 내장만, 기록 한 줄", async () => {
+test("시작부터 틀리면 내장만, 기록 한 줄, sources()는 503으로 거절, 고치면 둘 다 동작, 다시 깨지면 직전 내용", async () => {
   write("{ nope");
   const { lib, logs } = make();
   assert.deepEqual((await lib.categories()).map((c) => c.name), ["lot"]);
   assert.equal(logs.length, 1);
+  await assert.rejects(lib.sources(), (e: any) => e.statusCode === 503 && e.message === "library registry is not readable");
+  write([item({ name: "ok" })]);
+  assert.deepEqual((await lib.categories()).map((c) => c.name), ["lot", "ok"]);
+  assert.deepEqual(await lib.sources(), [src("a")]);
+  write("{ nope");
+  assert.deepEqual(await lib.sources(), [src("a")]);
+  assert.equal((await lib.categories()).length, 2);
 });
 
 test("visibleTo", () => {

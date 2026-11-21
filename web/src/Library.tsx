@@ -18,7 +18,7 @@ export function Library() {
   const cat = cats?.find((c) => c.name === sel);
   const needsItems = !!cat && (cat.wiki || cat.kind === "code");
   useEffect(() => {
-    setItems(null);
+    setItems(null); setErr(""); // an items error belongs to the category that failed
     if (!cat || !needsItems) return;
     let live = true;
     api<{ items: Item[] }>(`/v1/library/${encodeURIComponent(cat.name)}/items`).then((r) => { if (live) { setErr(""); setItems(r.items); } }, (e) => { if (live) { setErr(errText(e)); setItems([]); } });

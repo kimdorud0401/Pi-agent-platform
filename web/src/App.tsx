@@ -14,6 +14,7 @@ import { McpServers } from "./admin/McpServers.tsx";
 import { Library as LibraryAdmin } from "./admin/Library.tsx";
 import { Library } from "./Library.tsx";
 import { Profiles } from "./admin/Profiles.tsx";
+import { showMenu } from "./library.ts";
 import { leaveOk } from "./admin/unsaved.ts";
 import { Servers } from "./admin/Servers.tsx";
 import { Users } from "./admin/Users.tsx";
@@ -67,7 +68,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const chat = view === "chat" && !!profile;
   const navFloat = chat && mid; // mid width chat: the menu becomes an overlay so the conversation keeps room
   const open = navOpen || (chat && !session && phone); // phone drawer: the session list stays open while no session is chosen
-  const drawer = me.admin || chat; // everyone with chat gets the menu (chat, library); admins get the rest
+  const drawer = showMenu(me); // every chat user keeps the menu in every view (chat, library, even with no profile); admins get the rest
   // A pick that hides the drawer moves focus to its toggle instead of dropping it to the page.
   const refocus = () => setTimeout(() => toggle.current?.focus()); // after render: the toggle may only now be shown
   const pick = (s: SessionMeta | null) => { setSession(s); if (s) { setNavOpen(false); if (phone) refocus(); } };

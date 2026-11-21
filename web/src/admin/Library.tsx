@@ -3,7 +3,7 @@ import { api, errText } from "../api.ts";
 import { Confirm } from "./Confirm.tsx";
 import { setUnsaved } from "./unsaved.ts";
 import { PageHeader } from "../ui.tsx";
-import { LOT, MAX_CATEGORIES, MAX_DESCRIPTION, MAX_GUIDE, checkRows, newlyWikiOn, rawBody, rowsOf } from "../library.ts";
+import { MAX_CATEGORIES, MAX_DESCRIPTION, MAX_GUIDE, checkRows, newlyWikiOn, rawBody, rowsOf } from "../library.ts";
 import type { RawCategory, Row } from "../library.ts";
 
 const WIKI_ON = "위키를 켜면 이 카테고리에 쌓여 있는 자료 전체를 정제합니다. 모델 사용량이 한꺼번에 들 수 있습니다.";
@@ -34,7 +34,7 @@ export function Library() {
   useEffect(() => { if (focusName) nameInput.current?.focus(); }, [focusName]);
 
   const row = rows[sel] as Row | undefined;
-  const lot = row?.name === LOT;
+  const lot = !!row?.lot; // the built-in row by identity: a new row typed "lot" is an ordinary row
   const set = (p: Partial<Row>) => { setRows(rows.map((r, i) => i === sel ? { ...r, ...p } : r)); setNote(""); setAskSave(false); };
   const add = () => { setRows([...rows, { name: "", source: "", description: "", wiki: false, guide: "", profiles: "", fresh: true }]); setSel(rows.length); setAskDel(false); setAskSave(false); setNote(""); setFocusName((n) => n + 1); };
   const remove = () => { setRows(rows.filter((_, i) => i !== sel)); setSel(0); setAskDel(false); setAskSave(false); setNote(""); addBtn.current?.focus(); };
@@ -66,7 +66,7 @@ export function Library() {
             <thead><tr><th>이름</th><th>자료 위치</th><th>설명</th><th>위키</th></tr></thead>
             <tbody>{rows.map((r, i) => <tr key={i}>
               <td><button type="button" className="sm" aria-current={i === sel ? "true" : undefined} onClick={() => { setSel(i); setAskDel(false); }}>{r.name.trim() || "(이름 없음)"}</button>{i === sel && <> <span className="badge">편집 중</span></>}</td>
-              <td className="mono">{r.name === LOT ? "내장" : r.source}</td>
+              <td className="mono">{r.lot ? "내장" : r.source}</td>
               <td>{r.description}</td>
               <td>{r.wiki ? "켜짐" : "꺼짐"}</td>
             </tr>)}</tbody>

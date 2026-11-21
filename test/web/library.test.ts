@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkRows, deletedNames, newlyWikiOn, parseProfiles, rawBody, rowsOf, wikiTitle, wikiUrl } from "../../web/src/library.ts";
+import { checkRows, newlyWikiOn, parseProfiles, rawBody, rowsOf, showMenu, wikiTitle, wikiUrl } from "../../web/src/library.ts";
+import type { Row } from "../../web/src/library.ts";
 
 test("wikiUrl: lot도 새 라이브러리 주소를 쓴다", () => {
   assert.equal(wikiUrl("lot", "L1"), "/v1/library/lot/L1/wiki");
@@ -71,7 +72,7 @@ test("checkRows: 자료 위치와 설명이 비면 알린다", () => {
   assert.match(checkRows(rows), /설명/);
 });
 
-test("newlyWikiOn과 deletedNames", () => {
+test("newlyWikiOn", () => {
   const saved = [{ name: "a", source: "/a", description: "d" }, { name: "b", source: "/b", description: "d", wiki: true, guide: "g" }];
   const rows = rowsOf(saved);
   assert.deepEqual(newlyWikiOn(saved, rows), []);
@@ -79,7 +80,6 @@ test("newlyWikiOn과 deletedNames", () => {
   rows.push({ ...rows[1], name: "c" }); // new, on
   rows[0].wiki = false; // lot on -> off: not newly on
   assert.deepEqual(newlyWikiOn(saved, rows), ["a", "c"]);
-  assert.deepEqual(deletedNames(saved, rows.filter((r) => r.name !== "b")), ["b"]);
 });
 
 test("newlyWikiOn: 저장된 lot에 항목이 없으면 기본 켜짐으로 본다", () => {
@@ -90,4 +90,45 @@ test("newlyWikiOn: 저장된 lot에 항목이 없으면 기본 켜짐으로 본�
   const saved = [{ name: "lot", wiki: false }];
   const r2 = rowsOf(saved); r2[0].wiki = true;
   assert.deepEqual(newlyWikiOn(saved, r2), ["lot"]);
+});
+
+const fresh = (name: string, extra: object = {}) => ({ name, source: "/s", description: "d", wiki: false, guide: "", profiles: "", fresh: true, ...extra });
+
+test("rowsOf: 빈 목록이면 내장 lot 행 하나뿐", () => {
+  const r = rowsOf([]);
+  assert.equal(r.length, 1);
+  assert.deepEqual([r[0].name, r[0].lot], ["lot", true]);
+  assert.equal(rowsOf([{ name: "a", source: "/a", description: "d" }])[1].lot, undefined);
+});
+
+test("새 행 이름이 lot이어도 내장이 아니고, 저장 전 검사가 중복을 알린다", () => {
+  const rows: Row[] = [...rowsOf([]), fresh("lot")];
+  assert.equal(rows[1].lot, undefined);
+  assert.match(checkRows(rows), /중복/);
+});
+
+test("새 행 이름이 lots면 보통 카테고리로 PUT 본문에 들어간다", () => {
+  assert.deepEqual(rawBody([...rowsOf([]), fresh("lots")]), [{ name: "lots", source: "/s", description: "d", wiki: false }]);
+});
+
+test("내장 lot 행은 source와 profiles를 보내지 않는다", () => {
+  const rows = rowsOf([]);
+  Object.assign(rows[0], { source: "/x", profiles: "p", description: "설명" });
+  assert.deepEqual(rawBody(rows), [{ name: "lot", description: "설명" }]);
+});
+
+test("checkRows: 위키를 켰는데 지침이 비면 알린다, 내장 lot은 예외", () => {
+  const rows = [...rowsOf([]), fresh("a", { wiki: true, guide: "  " })];
+  assert.equal(checkRows(rows), "위키를 켜려면 정리 지침이 필요합니다 (a)");
+  rows[1].guide = "g";
+  assert.equal(checkRows(rows), "");
+  rows[1].wiki = false; rows[1].guide = "";
+  assert.equal(checkRows(rows), ""); // wiki off needs no guide; lot (wiki on, empty guide) passes
+});
+
+test("showMenu: 관리자는 어느 화면이든, 채팅 권한자는 프로파일이 없어도 보인다", () => {
+  assert.equal(showMenu({ admin: true, chat: true }), true);
+  assert.equal(showMenu({ admin: true, chat: false }), true);
+  assert.equal(showMenu({ admin: false, chat: true }), true);
+  assert.equal(showMenu({ admin: false, chat: false }), false);
 });

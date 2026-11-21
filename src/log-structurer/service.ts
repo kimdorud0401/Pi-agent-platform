@@ -30,7 +30,8 @@ export class Structurer {
   private cfg: ServiceConfig;
 
   constructor(cfg: ServiceConfig) {
-    this.cfg = cfg;
+    const c = cfg.collection;
+    this.cfg = c ? { ...cfg, log: (o) => cfg.log({ collection: c.name, ...o }) } : cfg; // every log line says which collection it is about
     this.p = paths(cfg.nfsRoot, cfg.logRoot);
   }
 
@@ -41,7 +42,7 @@ export class Structurer {
   }
 
   async start(): Promise<void> {
-    this.systemOf = await loadSystems(this.p.systemsFile); // 틀리면 기동 실패
+    if (!this.cfg.collection) this.systemOf = await loadSystems(this.p.systemsFile); // 틀리면 기동 실패. systems.json is the lot's: a collection does not use it
     const margin = this.margin;
     const scan = setInterval(() => void this.tick(), this.cfg.scanMs);
     const renew = setInterval(() => { for (const h of this.held_.values()) this.renew(h); }, this.cfg.renewMs);
@@ -81,7 +82,7 @@ export class Structurer {
   private async doTick(): Promise<void> {
     try {
       try {
-        this.systemOf = await loadSystems(this.p.systemsFile);
+        if (!this.cfg.collection) this.systemOf = await loadSystems(this.p.systemsFile);
       } catch (e) {
         this.cfg.log({ msg: "systems.json error, keeping previous rules", error: errMsg(e) });
       }
@@ -90,7 +91,7 @@ export class Structurer {
         names = (await readdir(this.cfg.collection?.sourceRoot ?? this.cfg.logRoot, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort();
       } catch (e: any) {
         if (e.code !== "ENOENT") throw e;
-        this.cfg.log({ msg: "LOG_ROOT not found" });
+        this.cfg.log({ msg: this.cfg.collection ? "collection source not found" : "LOG_ROOT not found" });
       }
       let remaining = 0;
       for (const lot of names) {

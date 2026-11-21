@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
@@ -199,4 +200,39 @@ test("guide가 있는 카테고리: 공통 규칙 + [정리 지침], lot 전용 
   assert.deepEqual(steps.map((l) => l[0]), ["1", "2", "3", "4"]);
   assert.ok(!text.includes("분류한다") && !text.includes("이슈 상태(해결/미해결)") && !text.includes("'연관' 항목"));
   assert.ok(steps[2].startsWith("3) 분석한다:") && steps[3].startsWith("4) 알아낸 것은"));
+});
+
+const handle = () => ({ send: async () => "ok", abort: async () => {}, history: async () => [], stop: async () => {}, onExit: () => {}, usage: async () => ({ inputTokens: 1, outputTokens: 2, cost: 0, contextPct: null }) });
+
+test("collection: 실행 폴더가 같은 이름의 lot과 겹치지 않음 (실행기 하나 공유)", async () => {
+  const nfs = join(root, "k", "nfs"), run = join(root, "k", "run");
+  await writeProfile(nfs);
+  const w = fakeWiki(nfs, join(root, "k", "logs"), run, { adapter: { start: async () => handle() } });
+  const lot = await w.open("kc");
+  const col = await w.open("kc", undefined, { name: "kc", sourceRoot: join(root, "k", "A"), outRoot: join(root, "k", "B") });
+  assert.ok(existsSync(join(run, "kc", "agent")) && existsSync(join(run, "@kc", "kc", "agent")));
+  await col.close();
+  assert.ok(existsSync(join(run, "kc", "agent")), "lot run folder survives the collection close");
+  await lot.close();
+  await assert.rejects(w.open("x", undefined, { name: "../bad", sourceRoot: "/a", outRoot: "/b" }), /invalid collection name/);
+});
+
+test("collection: 세션 id와 사용량 줄에 collection 이름, 없으면 그대로", async () => {
+  const nfs = join(root, "u", "nfs");
+  await writeProfile(nfs);
+  const specs: StartSpec[] = [];
+  const logs: Record<string, unknown>[] = [];
+  const w = fakeWiki(nfs, join(root, "u", "logs"), join(root, "u", "run"), { adapter: { start: async (s) => (specs.push(s), handle()) }, log: (o) => void logs.push(o) });
+  for (const where of [undefined, { name: "c", sourceRoot: join(root, "u", "A"), outRoot: join(root, "u", "B") }]) {
+    const r = await w.open("X", undefined, where);
+    await r.send("hi", {}).catch(() => {}); // no range read: the turn fails, usage is still written
+    await r.close();
+  }
+  assert.deepEqual(specs.map((s) => s.sessionId), ["wiki-X", "wiki-c-X"]);
+  const dir = join(nfs, "agent", "usage");
+  const lines = (await Promise.all((await readdir(dir)).map((n) => readFile(join(dir, n), "utf8")))).join("").split(String.fromCharCode(10)).filter(Boolean).map((l) => JSON.parse(l));
+  assert.equal(lines.length, 2);
+  assert.ok(!("collection" in lines[0]) && lines[0].sessionId === "wiki-X");
+  assert.equal(lines[1].collection, "c");
+  assert.ok(logs.some((o) => o.collection === "c") && logs.filter((o) => o.lot === "X" && !("collection" in o)).length > 0);
 });

@@ -6,6 +6,7 @@ import { AgentStartError, piAdapter, type PiDetail } from "../agent-server/pi-ad
 import { SessionRunner, TimeoutError } from "../agent-server/session-runner.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import { appendUsage } from "../agent-server/usage.ts";
+import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import type { Collection } from "./lot.ts";
 import { loadProfile, runtimeAtLeast15, type Profile } from "../shared/profile.ts";
@@ -152,8 +153,11 @@ export function createWiki(cfg: WikiConfig): Wiki {
 
   return {
     async open(lot, signal, where) {
+      if (where) assertName("collection", where.name);
       await acquire(signal);
-      const runDir = where ? path.join(cfg.runDir, where.name, lot) : path.join(cfg.runDir, lot); // own folder: a same-named lot item must not clear it
+      const runDir = where ? path.join(cfg.runDir, "@" + where.name, lot) : path.join(cfg.runDir, lot); // "@" cannot start a lot name, so a lot named like the collection never shares the folder
+      const tag = where ? { collection: where.name } : {};
+      const sessionId = where ? `wiki-${where.name}-${lot}` : `wiki-${lot}`;
       const dirs = itemDirs(p, lot, where);
       const cwd = wikiDir(dirs.out);
       const logDir = dirs.logs;
@@ -187,9 +191,9 @@ export function createWiki(cfg: WikiConfig): Wiki {
         // A missing or unreadable runtime is a setup error, not the chunk's: fail here, uncounted, instead of at Pi start.
         await access(cliPath, constants.R_OK);
         const spec: StartSpec = {
-          profile: run, cliPath, agentDir, sessionDir, sessionId: `wiki-${lot}`, cwd, guardPath: GUARD_PATH,
+          profile: run, cliPath, agentDir, sessionDir, sessionId, cwd, guardPath: GUARD_PATH,
           allowedRoots: [cwd, logDir, path.join(agentDir, "skills"), rangeDir], writeRoots: [cwd],
-          log: (w) => cfg.log({ lot, msg: w }),
+          log: (w) => cfg.log({ lot, ...tag, msg: w }),
         };
         runner = new SessionRunner(adapter, async () => spec, { onIdle: () => {} });
         const r = runner;
@@ -201,8 +205,8 @@ export function createWiki(cfg: WikiConfig): Wiki {
         throw e;
       }
       const onUsage = (u: TurnUsage) => {
-        const line = { at: new Date().toISOString(), profile: cfg.profile, sessionId: `wiki-${lot}`, subject: "log-structurer", ...u };
-        usageQ = usageQ.then(() => appendUsage(p.usageDir, cfg.instanceId, line)).catch((e) => cfg.log({ lot, msg: "usage write failed", error: e?.message ?? String(e) }));
+        const line = { at: new Date().toISOString(), profile: cfg.profile, sessionId, ...tag, subject: "log-structurer", ...u };
+        usageQ = usageQ.then(() => appendUsage(p.usageDir, cfg.instanceId, line)).catch((e) => cfg.log({ lot, ...tag, msg: "usage write failed", error: e?.message ?? String(e) }));
       };
       return {
         rangeDir,
@@ -239,11 +243,11 @@ export function createWiki(cfg: WikiConfig): Wiki {
               throw d?.errorMessage ? Object.assign(new Error(`${(e as Error).message}: ${d.errorMessage}`), { cause: e }) : e;
             }
           } finally {
-            cfg.log({ lot, msg: "wiki turn", ms: Date.now() - t0, tools, rangeCalls, logDirCalls, wikiCalls, ...info });
+            cfg.log({ lot, ...tag, msg: "wiki turn", ms: Date.now() - t0, tools, rangeCalls, logDirCalls, wikiCalls, ...info });
           }
           // The agent never looked at the new lines: the offset must not move. Tool calls without arguments cannot be judged
           // (a Pi that does not send them would otherwise fail every turn and drop the logs as 미처리): warn and go on.
-          if (rangeCalls === 0 && withArgs === 0 && Object.keys(tools).length > 0) cfg.log({ lot, msg: "range reads not checked: tool events carry no arguments" });
+          if (rangeCalls === 0 && withArgs === 0 && Object.keys(tools).length > 0) cfg.log({ lot, ...tag, msg: "range reads not checked: tool events carry no arguments" });
           else if (rangeCalls === 0) throw new Error("range not read");
           return text;
         },

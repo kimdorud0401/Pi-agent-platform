@@ -3,6 +3,7 @@ import { after, test } from "node:test";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
 import { prepareRunDir } from "../../src/log-structurer/wiki.ts";
 import { fakeWiki, writeProfile } from "./wiki-env.ts";
 
@@ -38,4 +39,24 @@ test("실행 폴더: 표시 없는 비지 않은 폴더는 비우지 않음, 표
   await prepareRunDir(d);
   assert.deepEqual(await readdir(d), [".lot-wiki-run-dir"]);
   await assert.rejects(prepareRunDir("relative/dir"), /absolute/);
+});
+
+test("where: 작업 폴더는 항목의 wiki, 읽기는 그 원본과 자기 위키, 쓰기는 위키만 (where 없으면 lot 자리)", async () => {
+  const nfs = join(root, "w", "nfs"), logs = join(root, "w", "logs"), A = join(root, "w", "A"), B = join(root, "w", "B");
+  await writeProfile(nfs);
+  const specs: StartSpec[] = [];
+  const adapter: AgentAdapter = { start: async (spec) => (specs.push(spec), { send: async () => "ok", abort: async () => {}, history: async () => [], stop: async () => {}, onExit: () => {} }) };
+  const w = fakeWiki(nfs, logs, join(root, "w", "run"), { adapter });
+  for (const where of [{ name: "c", sourceRoot: A, outRoot: B }, undefined]) {
+    const r = await w.open("item1", undefined, where);
+    await r.send("hi").catch(() => {});
+    await r.close();
+  }
+  const [c, l] = specs;
+  assert.equal(c.cwd, join(B, "item1", "wiki"));
+  assert.ok(c.allowedRoots.includes(join(A, "item1")));
+  assert.ok(!c.allowedRoots.includes(join(logs, "item1")));
+  assert.deepEqual(c.writeRoots, [c.cwd]);
+  assert.equal(l.cwd, join(nfs, "agent", "lots", "item1", "wiki"));
+  assert.ok(l.allowedRoots.includes(join(logs, "item1")));
 });

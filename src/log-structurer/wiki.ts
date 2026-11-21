@@ -7,6 +7,7 @@ import { SessionRunner, TimeoutError } from "../agent-server/session-runner.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import { appendUsage } from "../agent-server/usage.ts";
 import { paths } from "../shared/paths.ts";
+import type { Collection } from "./lot.ts";
 import { loadProfile, runtimeAtLeast15, type Profile } from "../shared/profile.ts";
 
 export type WikiConfig = {
@@ -19,7 +20,7 @@ export type WikiConfig = {
 // for a failed turn ("range not read" included). rangeDir: where the service writes this turn's range files (read-only to Pi).
 // info: extra fields for the "wiki turn" log line.
 export type WikiRun = { rangeDir: string; send(prompt: string, info?: Record<string, unknown>): Promise<string>; close(): Promise<void> };
-export type Wiki = { open(lot: string, signal?: AbortSignal): Promise<WikiRun> };
+export type Wiki = { open(lot: string, signal?: AbortSignal, where?: Collection): Promise<WikiRun> };
 
 export class WikiStall extends Error {}
 // Pi's errorMessage for an unreachable or overloaded model: "Connection error.: ...", "429: {...}", "5xx: {...}" (Pi 1.5.2, verified).
@@ -37,6 +38,9 @@ const inside = (target: string, root: string) => {
 const aborted = () => Object.assign(new Error("aborted"), { name: "AbortError" });
 
 export const wikiDir = (lotOut: string) => path.join(lotOut, "wiki");
+// Where an item's output and source folders are: the collection's roots, or today's lot paths when none is given.
+export const itemDirs = (p: ReturnType<typeof paths>, item: string, where?: Collection) =>
+  where ? { out: path.join(where.outRoot, item), logs: path.join(where.sourceRoot, item) } : { out: p.lotOut(item), logs: p.lotLogs(item) };
 export const piCliPath = (p: ReturnType<typeof paths>, profile: Profile) =>
   path.join(p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
 
@@ -132,11 +136,12 @@ export function createWiki(cfg: WikiConfig): Wiki {
   };
 
   return {
-    async open(lot, signal) {
+    async open(lot, signal, where) {
       await acquire(signal);
-      const runDir = path.join(cfg.runDir, lot);
-      const cwd = wikiDir(p.lotOut(lot));
-      const logDir = p.lotLogs(lot);
+      const runDir = where ? path.join(cfg.runDir, where.name, lot) : path.join(cfg.runDir, lot); // own folder: a same-named lot item must not clear it
+      const dirs = itemDirs(p, lot, where);
+      const cwd = wikiDir(dirs.out);
+      const logDir = dirs.logs;
       const rangeDir = path.join(runDir, "range"); // not runDir itself: agent/ holds the auth.json copy
       let usageQ: Promise<void> = Promise.resolve();
       let runner: SessionRunner | undefined;

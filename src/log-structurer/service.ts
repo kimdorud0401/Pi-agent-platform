@@ -4,7 +4,7 @@ import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { openLot, peekLot, type LotConfig, type LotWorker } from "./lot.ts";
-import type { Wiki } from "./wiki.ts";
+import { itemDirs, type Wiki } from "./wiki.ts";
 import { loadSystems } from "./store.ts";
 
 export type ServiceConfig = LotConfig & { instanceId: string; wiki: Wiki; scanMs: number; idleScanMs: number; leaseTtlMs: number; renewMs: number; maxLots: number };
@@ -33,6 +33,8 @@ export class Structurer {
     this.cfg = cfg;
     this.p = paths(cfg.nfsRoot, cfg.logRoot);
   }
+
+  private outOf = (item: string) => itemDirs(this.p, item, this.cfg.collection).out;
 
   get held(): string[] {
     return [...this.held_.keys()];
@@ -85,7 +87,7 @@ export class Structurer {
       }
       let names: string[] = [];
       try {
-        names = (await readdir(this.cfg.logRoot, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+        names = (await readdir(this.cfg.collection?.sourceRoot ?? this.cfg.logRoot, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort();
       } catch (e: any) {
         if (e.code !== "ENOENT") throw e;
         this.cfg.log({ msg: "LOG_ROOT not found" });
@@ -109,7 +111,7 @@ export class Structurer {
         }
         try {
           if ((this.deferUntil.get(lot) ?? 0) > this.cfg.now()) continue;
-          const file = join(this.p.lotOut(lot), "lease.json");
+          const file = join(this.outOf(lot), "lease.json");
           if (await readLease(file)) continue; // 남이 맡음
           if (!(await peekLot(this.cfg, lot))) {
             this.deferUntil.set(lot, this.cfg.now() + this.cfg.idleScanMs);
@@ -119,7 +121,7 @@ export class Structurer {
             remaining++;
             continue;
           }
-          await mkdir(this.p.lotOut(lot), { recursive: true });
+          await mkdir(this.outOf(lot), { recursive: true });
           const t0 = Date.now();
           if (!(await acquireLease(file, this.cfg.instanceId, this.cfg.instanceId, this.cfg.leaseTtlMs))) continue;
           const h: Held = { lot, file, lastOk: t0, lost: false, dead: false, abort: new AbortController() };

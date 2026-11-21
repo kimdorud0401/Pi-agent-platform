@@ -155,9 +155,10 @@ test("컨테이너: 임대를 잃으면 컨테이너가 사라짐", T, async () 
   // Another server takes the next generation (as after an expiry); our next renew then returns false and the lost path runs.
   const top = Math.max(...readdirSync(s.dir).map((f) => Number(/^lease\.json\.(\d+)$/.exec(f)?.[1] ?? 0)));
   assert.ok(await createGeneration(path.join(s.dir, "lease.json"), top + 1, { owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
-  const t = Date.now();
-  while (rt("ps", "-q", "--filter", `name=${name}`) !== "" && Date.now() - t < 10_000) await sleep(100);
-  const took = Date.now() - t;
+  // Monotonic clock: WSL2 steps the wall clock forward by ~3 s every ~35 s, which this measurement must not count.
+  const t = performance.now();
+  while (rt("ps", "-q", "--filter", `name=${name}`) !== "" && performance.now() - t < 10_000) await sleep(100);
+  const took = Math.round(performance.now() - t);
   assert.equal(rt("ps", "-q", "--filter", `name=${name}`), "");
   console.log(`# container gone ${took} ms after the takeover`);
   assert.ok(took < 4000, `${took} ms`); // the default fence leaves about 4 s before the lease expires

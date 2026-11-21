@@ -5,11 +5,14 @@ import { scanWiki } from "../shared/wiki.ts";
 import { crossTimeline, rangeMap } from "./range-map.ts";
 import { loadState, newFile, newState, saveState, type FileState } from "./store.ts";
 import { HEAD_BYTES, headHash, LINE_BYTES, readChunk, type Chunk } from "./tail.ts";
-import { WikiStall, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
+import { WikiStall, itemDirs, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
 
+// A group of items (lot: one folder per lot) with its own source and output parents; absent = the lot paths.
+export type Collection = { name: string; sourceRoot: string; outRoot: string; description?: string; guide?: string };
 export type LotConfig = {
   nfsRoot: string; logRoot: string; rangeBytes: number; encodings: string[]; // rangeBytes: raw bytes per turn; encodings: candidates, in order
   passBudgetMs: number; tailSettleMs: number; idleStopMs: number; now: () => number; log: (o: Record<string, unknown>) => void;
+  collection?: Collection;
 };
 export type LotDeps = { wiki: Wiki; systemOf: (name: string) => string | null; mayWrite: () => boolean; signal?: AbortSignal };
 // failed: a wiki turn failed (or Pi could not be prepared); the service waits for the next scan before trying again. chunks: turns.
@@ -85,9 +88,7 @@ async function listFiles(dir: string): Promise<Seen> {
 }
 
 export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promise<LotWorker> {
-  const p = paths(cfg.nfsRoot, cfg.logRoot);
-  const out = p.lotOut(lot);
-  const logs = p.lotLogs(lot);
+  const { out, logs } = itemDirs(paths(cfg.nfsRoot, cfg.logRoot), lot, cfg.collection);
   const wiki = wikiDir(out);
   await mkdir(wiki, { recursive: true });
   const loaded = await loadState(out);
@@ -199,7 +200,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           if (!items.length) break;
           if (!run) {
             try {
-              run = await deps.wiki.open(lot, deps.signal);
+              run = await deps.wiki.open(lot, deps.signal, cfg.collection);
             } catch (e) {
               // 프로파일·실행 폴더 문제: 범위 탓이 아니므로 세지 않고 다음 확인에 다시 한다
               if (!deps.mayWrite()) return result(true);
@@ -218,7 +219,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             await writeFile(file, c.lines.map((l, j) => `${c.firstLine + j}|${c.notes[j] ? `[${c.notes[j]}]` : ""} ${l}\n`).join(""));
             const notes = [c.fallback && `[enc:…] 다른 인코딩으로 읽은 줄 ${c.fallback}개`, c.escaped && `[bytes] 읽지 못한 바이트를 \\xNN으로 남긴 줄 ${c.escaped}개`].filter((x): x is string => !!x);
             const map = rangeMap(c.lines, c.firstLine, { maxBytes: Math.max(1024, Math.floor(8192 / items.length)), notes });
-            ranges.push({ file: name, system: deps.systemOf(name), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
+            ranges.push({ file: name, system: cfg.collection ? null : deps.systemOf(name), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
             fallback += c.fallback;
             escaped += c.escaped;
           }
@@ -228,7 +229,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           let error: unknown = null;
           let answer = "";
           try {
-            answer = await run.send(wikiPrompt({ lot, logDir: logs, pages, ranges, timeline }), { ranges: spans, fallback, escaped });
+            answer = await run.send(wikiPrompt({ lot, logDir: logs, pages, ranges, timeline, collection: cfg.collection }), { ranges: spans, fallback, escaped });
           } catch (e) {
             error = e ?? new Error("wiki turn failed");
           }
@@ -308,11 +309,11 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
 
 // 읽기 전용. 할 일이 있으면 true
 export async function peekLot(cfg: LotConfig, lot: string): Promise<boolean> {
-  const p = paths(cfg.nfsRoot, cfg.logRoot);
-  const state = await loadState(p.lotOut(lot));
+  const { out, logs } = itemDirs(paths(cfg.nfsRoot, cfg.logRoot), lot, cfg.collection);
+  const state = await loadState(out);
   if (state === null) return true;
   if (cfg.now() - state.lastChangeAt < cfg.idleStopMs) return true;
-  for (const [name, st] of await listFiles(p.lotLogs(lot))) {
+  for (const [name, st] of await listFiles(logs)) {
     const f = state.files[name];
     if (!f || st.size !== f.size || st.mtimeMs !== f.mtimeMs || st.size > f.offset) return true;
   }

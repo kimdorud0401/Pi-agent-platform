@@ -404,3 +404,61 @@ test("main.ts는 스스로 끝나지 않고, 종료 신호에 임대를 반환",
     child.kill("SIGKILL");
   }
 });
+
+test("collection: 원본·결과 위치를 설정으로 받고 lot 자리에는 아무것도 만들지 않음", async () => {
+  const e = await env();
+  const A = join(e.base, "srcA"), B = join(e.base, "outB");
+  await mkdir(join(A, "item1"), { recursive: true });
+  await writeFile(join(A, "item1", "x.log"), e.text(5));
+  const wheres: unknown[] = [];
+  const real = fakeWiki(e.nfsRoot, e.logRoot, join(e.base, "run-C"));
+  const wiki: Wiki = { open: (item, signal, where) => (wheres.push(where), real.open(item, signal, where)) };
+  const collection = { name: "server-check", sourceRoot: A, outRoot: B };
+  const s = await e.svc("C", { collection, wiki });
+  await s.tick();
+  await s.idle();
+  assert.ok(await loadState(join(B, "item1")));
+  assert.ok(existsSync(join(B, "item1", "lease.json.1")));
+  assert.deepEqual(wheres[0], collection);
+  assert.ok(existsSync(join(B, "item1", "wiki", "log.md")));
+  assert.equal(existsSync(e.logRoot), false);
+  assert.equal(existsSync(join(e.nfsRoot, "agent", "lots")), false);
+});
+
+test("collection: 같은 이름의 항목이 lot과 따로 처리됨", async () => {
+  const e = await env();
+  const A = join(e.base, "srcA"), B = join(e.base, "outB");
+  await e.write("X", "a.log", e.text(5));
+  await mkdir(join(A, "X"), { recursive: true });
+  await writeFile(join(A, "X", "a.log"), e.text(5));
+  const lot = await e.svc("L");
+  const col = await e.svc("K", { collection: { name: "c", sourceRoot: A, outRoot: B }, wiki: fakeWiki(e.nfsRoot, e.logRoot, join(e.base, "run-K")) });
+  await lot.tick(); await col.tick(); await lot.idle(); await col.idle();
+  for (const dir of [e.out("X"), join(B, "X")]) {
+    assert.ok(await loadState(dir));
+    assert.ok(existsSync(join(dir, "wiki", "log.md")));
+    assert.ok(existsSync(join(dir, "lease.json.1")));
+  }
+  assert.notEqual(e.out("X"), join(B, "X"));
+});
+
+test("collection: 로그 줄에 collection 이름, 원본이 없으면 그 메시지, systems.json은 쓰지 않음", async () => {
+  const e = await env();
+  const A = join(e.base, "srcA"), B = join(e.base, "outB");
+  await mkdir(join(A, "item1"), { recursive: true });
+  await writeFile(join(A, "item1", "x.log"), e.text(5));
+  await mkdir(join(e.nfsRoot, "agent"), { recursive: true });
+  await writeFile(e.systemsFile, "{ broken"); // a lot structurer would fail to start on this
+  const real = fakeWiki(e.nfsRoot, e.logRoot, join(e.base, "run-S"));
+  const seen: string[] = [];
+  const wiki: Wiki = { open: async (item, signal, where) => { const r = await real.open(item, signal, where); return { ...r, send: (p, i) => (seen.push(p), r.send(p, i)) }; } };
+  const s = await e.svc("S", { collection: { name: "c1", sourceRoot: A, outRoot: B, guide: "g" }, wiki });
+  await s.tick(); await s.idle();
+  assert.ok(seen.length > 0 && seen.every((p) => !p.includes("[시스템]")));
+  assert.ok(e.logs.filter((l) => l.lot === "item1").every((l) => l.collection === "c1"));
+  const t = await e.svc("T", { collection: { name: "c2", sourceRoot: join(e.base, "nope"), outRoot: B } });
+  await t.tick();
+  const miss = e.logs.find((l) => l.msg === "collection source not found");
+  assert.deepEqual(miss, { collection: "c2", msg: "collection source not found" });
+  assert.ok(!e.logs.some((l) => l.msg === "LOG_ROOT not found"));
+});

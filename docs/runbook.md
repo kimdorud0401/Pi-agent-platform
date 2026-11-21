@@ -12,7 +12,7 @@
 
 ```sh
 # 첫 줄의 중괄호 확장은 bash 문법이다(sh/dash에서는 폴더 이름이 그대로 만들어진다)
-mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,skill-library,feedback}
+mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,skill-library,feedback}
 chown -R ops:agentsvc <NFS>/agent/runtime                         # agentsvc: gw와 agent 계정만 든 그룹
 chmod -R u+rwX,g+rX,o-rwx  <NFS>/agent/runtime                    # runtime: gw·agent는 읽기만, 그 밖의 계정은 접근 불가
 chown -R ops <NFS>/agent/profiles
@@ -21,6 +21,7 @@ setfacl -R -d -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/profiles     # �
 chmod -R o-rwx <NFS>/agent/profiles                                  # 그 밖의 계정은 접근 불가
 chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers
 chown ops:ops <NFS>/agent/lots && chmod 1755 <NFS>/agent/lots      # agent 소유로 두지 않는다. ACL은 14장 "계정과 권한"
+chown ops:ops <NFS>/agent/library && chmod 1755 <NFS>/agent/library   # 자료 라이브러리(21장). lots/와 같은 방식. 쓰지 않아도 만들어 둔다
 chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 chown gw:gw        <NFS>/agent/audit && chmod 700 <NFS>/agent/audit   # 감사 로그: 관문만 읽고 쓴다
 chown gw:gw        <NFS>/agent/feedback && chmod 700 <NFS>/agent/feedback   # 답 평가: 관문만 읽고 쓴다
@@ -49,6 +50,8 @@ NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신
 | `sessions/` (`<프로파일>/<id>/uploads/`: 첨부 파일) | 에이전트 서버(보관 기간 정리도, 첨부 파일 쓰기도) | 관문, 에이전트 서버. 첨부 파일은 그 세션의 Pi만 읽는다 |
 | `servers/` | 에이전트 서버 | 관문 |
 | `lots/` | 구조화 서비스(`wiki/`, `state.json`, `lease.json.<n>`. 예전 `summary.md`·`index.jsonl`) | 에이전트 서버 |
+| `library/` (`<카테고리>/<항목>/`: `lots/`와 같은 구조. 21장) | 구조화 서비스(에이전트 서버는 세션을 시작할 때 `<카테고리>/` 폴더만 만든다) | 에이전트 서버 |
+| `library.json` (자료 라이브러리 등록부. 21장) | ops(손으로. 2단계 전까지 관리 화면이 없다) | 구조화 서비스, 에이전트 서버 |
 | `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`, `limits.json`) | 관문 | 관문만 |
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
@@ -236,6 +239,7 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PORT=8080 node
 | `SESSION_RETENTION_DAYS` | 아니오 | 끔 | 정수 1~3650. 마지막 사용(`lastUsedAt`)이 이 일수보다 오래된 세션을 기동 시와 24시간마다 지운다(권장 90). 이 서버가 쓰는 중이거나 다른 서버가 쥔 세션은 건너뛴다. 수동 정리는 세션 탭에서 한다. **켜기 전에 세션 탭에서 대상을 확인한다.** 지운 세션은 되돌릴 수 없다 |
 | `LOCAL_RUN_DIR` | 아니오 | OS 임시 폴더/agent-run-<PORT> | 서버 로컬 디스크. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생긴다. 기본값에 포트가 붙으므로 한 호스트에 에이전트 서버를 둘 띄워도 서로의 폴더를 지우지 않는다(직접 지정할 때는 서버마다 다르게). 이전 버전의 기본 폴더 `agent-run`은 더 쓰지 않으니 업그레이드 뒤 지운다(접속 키 복사본이 남아 있을 수 있다). **이 서비스 전용 폴더**여야 하고 절대 경로여야 한다: 기동할 때마다 `.agent-run-dir` 표식이 있는 폴더의 내용만 지우고 권한 700으로 쓴다(없거나 빈 폴더는 첫 기동에 표식을 만든다). 표식 없는 비어 있지 않은 폴더는 지우지 않고 기동을 거부한다 |
 | `EXTRA_PATH_ROOTS` | 아니오 | 끔 | 세션에 붙일 수 있는 추가 경로의 루트 목록. 절대 경로를 OS 경로 구분자(Linux는 `:`)로 잇는다. 비우면 기능이 꺼진다(추가 경로가 있는 프로파일·세션은 시작할 때 422). 상대 경로이거나 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 서버 설치 폴더)과 겹치거나 실제 위치에 구분자 문자가 있으면 기동 실패. 모든 에이전트 서버가 같은 값이어야 한다(19장) |
+| `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 `source`가 있을 수 있는 루트 목록(21장). `EXTRA_PATH_ROOTS`와 같은 형식과 검사(절대 경로, OS 경로 구분자로 잇는다. 금지 구역과 겹치면 기동 실패). 비우면 등록부의 카테고리를 쓰지 않고 내장 `lot`만 있다. 구조화 서비스와 모든 에이전트 서버에 같은 값을 준다 |
 | `CODE_REPOS_FILE` | 아니오 | 끔 | 코드 저장소 목록 JSON 파일의 경로(20장). 비우면 기능이 꺼지고 지금과 똑같이 동작한다. 있는데 파일을 읽을 수 없거나 모양이 틀리거나 `git`이 실행되지 않으면 기동 실패 |
 | `CODE_FETCH_SEC` | 아니오 | 300 | 마지막으로 받아 온 뒤 이 초가 지나면 다음 요청이 다시 받아 온다. 1~86400 |
 | `CODE_KEEP_DAYS` | 아니오 | 30 | 마지막 요청 뒤 이 일수가 지난 커밋 폴더를 정리한다. 1~3650 |
@@ -564,7 +568,7 @@ PI_CLI=<cli.js> node --test test/contract/container-pi.test.ts
 
 ## 14. 로그 구조화 서비스 (5단계)
 
-구조화 서비스(`src/log-structurer/main.ts`)는 `<LOG_ROOT>/<lot>/`의 로그 파일에서 늘어난 부분만 읽어, lot마다 Pi 에이전트를 띄워 `<NFS>/agent/lots/<lot>/wiki/`의 마크다운 위키를 쌓아 가며 고친다. 에이전트 서버는 위키의 `overview.md`를 lot 세션 메시지에 붙이고(프로파일의 `attachLotSummary`가 켜져 있을 때), 세부 내용은 위키의 다른 페이지를 읽는다. 사람은 관문 API(`GET /v1/lots/<lot>/wiki`)로 읽는다(웹에서는 "현황" 화면의 **위키** 버튼과 lot 세션 채팅의 위키 버튼으로 본다). 요청을 받지 않으므로 HTTP 포트를 열지 않는다. 에이전트 서버와의 접점은 NFS의 lot 폴더뿐이다. 설계는 `docs/superpowers/specs/2026-11-19-lot-wiki-design.md`(처음 설계는 `2026-11-17-log-structuring-design.md`)를 본다.
+구조화 서비스(`src/log-structurer/main.ts`)는 `<LOG_ROOT>/<lot>/`의 로그 파일에서 늘어난 부분만 읽어, lot마다 Pi 에이전트를 띄워 `<NFS>/agent/lots/<lot>/wiki/`의 마크다운 위키를 쌓아 가며 고친다. 에이전트 서버는 위키의 `overview.md`를 lot 세션 메시지에 붙이고(프로파일의 `attachLotSummary`가 켜져 있을 때), 세부 내용은 위키의 다른 페이지를 읽는다. 사람은 관문 API(`GET /v1/lots/<lot>/wiki`)로 읽는다(웹에서는 "현황" 화면의 **위키** 버튼과 lot 세션 채팅의 위키 버튼으로 본다). 요청을 받지 않으므로 HTTP 포트를 열지 않는다. 에이전트 서버와의 접점은 NFS의 lot 폴더뿐이다. 설계는 `docs/superpowers/specs/2026-11-19-lot-wiki-design.md`(처음 설계는 `2026-11-17-log-structuring-design.md`)를 본다. lot 말고 등록한 카테고리(자료 라이브러리)도 위키를 켜면 카테고리마다 같은 방식으로 돈다(21장).
 
 ### 실행 방식
 
@@ -605,6 +609,7 @@ lot 폴더의 나머지 파일:
 
 - `<LOG_ROOT>`: 읽기 전용으로 마운트한다. 서비스는 여기에 아무것도 쓰지 않는다.
 - `<NFS>/agent/lots/`: 쓰기(위키 페이지는 `structurer` 계정으로 도는 Pi가 쓴다).
+- `<NFS>/agent/library/`: 쓰기(`lots/`와 같다. 자료 라이브러리 카테고리의 위키. 21장). `<NFS>/agent/library.json`: 읽기. 등록한 `source` 폴더: 읽기.
 - `<NFS>/agent/systems.json`: 읽기.
 - `<NFS>/agent/profiles/<WIKI_PROFILE>/`와 `<NFS>/agent/runtime/pi/`: 읽기. `profiles/` 자체는 지나가기(`x`)만.
 - `<NFS>/agent/usage/`: 쓰기(월별 사용량 파일 `<월>-<INSTANCE_ID>.jsonl`).
@@ -629,7 +634,7 @@ sudo -u structurer ls <NFS>/agent/profiles                            # 거부�
 
 에이전트 서버 계정(`agent`)은 lot 산출물(`state.json`, `wiki/`, `lease.json.<n>`, 예전 `index.jsonl`·`summary.md`)을 **읽기만** 한다. 세션이 이 파일을 고치면 구조화 서비스가 그 값을 믿고 진행하기 때문이다. lot 폴더의 내용은 외부 로그에서 오므로, 그 안의 문장에 조종된 세션이 쓰기를 시도할 수 있다. 다만 에이전트 서버는 lot 세션을 시작할 때 `lots/<lot>/`가 없으면 만든다(`mkdir -p`). 그래서 `agent`는 `lots/` 폴더 자체에만 쓰기 권한을 가지고, 그 아래에서는 읽기만 한다.
 
-2026-11-18 사용자 결정: 에이전트 서버의 **모든 세션**(lot 세션과 lot 없는 일반 세션, `account`와 `container` 모두)은 `lots/` 전체(모든 lot의 산출물)와 `LOG_ROOT` 전체(모든 lot의 원본 로그)를 읽을 수 있다. 읽기 전용이며, 세션 폴더·다른 세션·`auth/`·`profiles/`는 여전히 읽을 수 없다. lot 세션의 작업 폴더는 자기 `lots/<lot>`다. lot 없는 세션은 작업 폴더가 세션 폴더라서 lot 자료의 위치를 알 수 없으므로, 세션을 시작할 때마다 실행 폴더의 `SYSTEM.md`(없으면 Pi 1.5 이상에서 `APPEND_SYSTEM.md`)에 `[lot 자료]` 줄로 두 폴더의 절대 경로를 적어 준다(Pi 1.4에서 `SYSTEM.md`가 없으면 적지 못한다). 컨테이너는 `lots/`와 `LOG_ROOT`가 있을 때만 각각 `:ro`로 연결한다(없으면 건너뛴다. lot 세션은 시작할 때 `lots/<lot>`를 만들므로 그 경우 `lots/`도 생긴다).
+2026-11-18 사용자 결정: 에이전트 서버의 **모든 세션**(lot 세션과 lot 없는 일반 세션, `account`와 `container` 모두)은 `lots/` 전체(모든 lot의 산출물)와 `LOG_ROOT` 전체(모든 lot의 원본 로그)를 읽을 수 있다. 읽기 전용이며, 세션 폴더·다른 세션·`auth/`·`profiles/`는 여전히 읽을 수 없다. lot 세션의 작업 폴더는 자기 `lots/<lot>`다. lot 없는 세션은 작업 폴더가 세션 폴더라서 lot 자료의 위치를 알 수 없으므로, 세션을 시작할 때마다 실행 폴더의 `SYSTEM.md`(없으면 Pi 1.5 이상에서 `APPEND_SYSTEM.md`)에 `[lot 자료]` 줄로 두 폴더의 절대 경로를 적어 준다(Pi 1.4에서 `SYSTEM.md`가 없으면 적지 못한다). 컨테이너는 `lots/`와 `LOG_ROOT`가 있을 때만 각각 `:ro`로 연결한다(없으면 건너뛴다. lot 세션은 시작할 때 `lots/<lot>`를 만들므로 그 경우 `lots/`도 생긴다). 등록한 라이브러리 카테고리 가운데 그 프로파일이 볼 수 있는 것의 원본과 결과 폴더도 같은 방식으로(읽기 전용) 읽고 `[자료 라이브러리]` 묶음을 받는다(21장).
 
 새로 설치할 때 아래 명령을 모두 실행한다. 1장에서 `lots/`를 `ops` 소유, sticky(`1755`)로 만든 뒤다. `structurer` 계정을 먼저 만든다(서비스를 나중에 띄우더라도). 없는 계정이 들어 있으면 `setfacl`은 `agent` 항목까지 포함해 줄 전체를 적용하지 않는다.
 
@@ -702,6 +707,7 @@ find <NFS>/agent/lots -mindepth 1 -type d -exec nfs4_setfacl -a A:fd:structurer@
 | `IDLE_SCAN_SEC` | 아니오 | 3600 | 감시를 멈춘 lot을 다시 확인하는 주기(초). 1~2592000 |
 | `RANGE_BYTES` | 아니오 | 2097152 (2 MiB) | 한 턴에 넘기는 원본 바이트 합. 파일마다 `RANGE_BYTES / 파일 수`(첫 줄은 항상). 1048576~16777216. 예전 `CHUNK_CHARS`는 더 읽지 않는다(값이 있으면 경고 로그 한 줄) |
 | `MAX_LOTS` | 아니오 | 100 | 이 서비스 한 대가 맡는 lot 수 상한 |
+| `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 `source`가 있을 수 있는 루트 목록(21장). 에이전트 서버와 같은 형식·검사·값. 비우면 내장 `lot`만 정제한다. 등록부는 `SCAN_INTERVAL_SEC`마다 다시 읽는다. `MAX_LOTS`는 카테고리마다 따로 센다 |
 | `LOG_ENCODINGS` | 아니오 | `utf-8,euc-kr` | 인코딩 후보(쉼표, 순서대로). `euc-kr`은 CP949(확장 한글 `똠`·`뷁` 포함)로 읽는다. UTF-16은 BOM이나 0x00 비율로 따로 잡으므로 적지 않는다(적으면 기동 거부). 지원하지 않는 이름이면 기동하지 않는다. **한국어 로그에는 `shift_jis`·`gb18030`·`windows-1252`를 넣지 않는다**: EUC-KR 한글 바이트를 실패 없이 엉뚱한 글자로 읽어 버려 감지와 줄별 대체가 속는다 |
 | `LOG_ENCODING` | 아니오 | | 있으면 `LOG_ENCODINGS` 맨 앞에 넣는다(예전 설정 호환) |
 
@@ -757,7 +763,7 @@ NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs WIKI_PROFILE=lot-wiki npm run start:log-s
 - 임대 상실·종료로 끊긴 턴은 어느 쪽으로도 세지 않는다.
 - 그래서 모델 서버가 오래 꺼져 있어도 로그를 건너뛰지 않는다. 다시 켜지면 멈춘 범위부터 이어 간다(24시간·20번을 넘긴 뒤에는 위의 실패 규칙으로 미처리로 넘어갈 수 있다).
 - 위키 프로파일을 읽을 수 없거나(없음, `profile.json` 형식 오류, Pi 1.5 미만) 런타임 파일(`cli.js`)을 읽을 수 없거나 실행 폴더를 준비하지 못하면 `wiki unavailable`을 남기고 세지 않은 채 다음 주기에 다시 한다. 기동도 막지 않는다(기동할 때 한 번 `wiki unavailable` 로그). 관리 화면에서 고치면 다음 확인 주기에 이어진다.
-- 턴마다 토큰·비용을 `usage/`에 한 줄 남긴다(프로파일 `WIKI_PROFILE`, 사용자 `log-structurer`, 세션 `wiki-<lot>`). 관리 화면 사용량 탭에 그대로 보인다.
+- 턴마다 토큰·비용을 `usage/`에 한 줄 남긴다(프로파일 `WIKI_PROFILE`, 사용자 `log-structurer`, 세션 `wiki-<lot>`). 관리 화면 사용량 탭에 그대로 보인다. 등록한 카테고리의 줄은 세션 `wiki-<카테고리>-<항목>`이고 `collection` 필드가 붙는다(21장).
 
 ### 로그 읽는 법
 
@@ -979,6 +985,7 @@ start.bat             # Windows (cmd 또는 탐색기에서 더블클릭)
 | `skill-library/` | 스킬 보관함 |
 | `systems.json` | 구조화 서비스의 시스템 목록(14장). 없으면 건너뛴다 |
 | `lots/` | 구조화 결과(`wiki/`, `state.json`) |
+| `library.json`, `library/` | 자료 라이브러리의 등록부(손으로 쓴 파일이라 복원할 수 없다)와 카테고리별 구조화 결과(`<카테고리>/<항목>/wiki/`, `state.json`). 쓰지 않으면 없다(21장) |
 | `bridge/` | 메신저 연결 상태(`conversations/`, `seen/`). 메신저를 쓸 때만 있다 |
 | `audit/`, `usage/`, `feedback/` | 감사 로그, 사용량(하루 한도 계산에 쓰임), 답 평가 |
 | `runtime/pi-packages/`, `runtime/mcp/`, `runtime/skill-deps/` | 확장·MCP·스킬이 쓰는 공용 설치 폴더(`docs/guide-*.md`). 폐쇄망이라 다시 받기 어려우면 `runtime/`을 통째로 백업한다 |
@@ -1048,6 +1055,7 @@ start.bat             # Windows (cmd 또는 탐색기에서 더블클릭)
 ### 금지 구역
 다음은 루트로도, 추가 경로로도 열 수 없다.
 - `<NFS>/agent/` 전체: 프로파일, 세션, 인증, 감사, 사용량, 서버 등록, 실행 폴더, 스킬 보관함, lot 출력 폴더(`lots/`)
+- 등록한 자료 라이브러리 카테고리의 `source`(21장). 그 안이나 그것을 품은 경로도 마찬가지다. `LIBRARY_ROOTS`가 없는 서버도 막는다
 - `LOG_ROOT`(원본 로그 폴더)
 - `LOCAL_RUN_DIR`(실행 폴더)
 - 에이전트 서버의 설치 폴더(서버 코드와 모든 세션이 읽어 들이는 경로 검사 파일이 있는 폴더)
@@ -1236,3 +1244,140 @@ start.bat             # Windows (cmd 또는 탐색기에서 더블클릭)
 - **서버가 끝날 때**: 서버 프로세스가 끝나면 실행 중인 git 자식 프로세스도 함께 죽인다(남지 않는다).
 - **abort**: 사용자가 답을 멈추면 에이전트 서버가 Pi에 중단을 보내고 기다리던 `code_at` 호출에 `cancelled`로 답한다. 같은 변경으로, 중단 때문에 Pi가 모델 호출을 오류로 끝낸 경우도 이제 모든 세션에서 `run aborted`로 보고된다(예전에는 `model returned no answer`).
 - **확인한 것과 못 한 것**: 실제 Pi 1.5.0과 임시 git 원본으로 도구 호출, 오류, 중단, 폴더 읽기, `repo.git` 차단, 링크 차단을 시험했다(`test/contract/code-tool-pi.test.ts`, `PI_CLI`가 있을 때만). 이 기능은 개발 기계(윈도우)에서만 시험했다. **리눅스와 여러 서버가 NFS를 함께 쓰는 경우의 동작은 시험하지 않았고, 컨테이너 세션이 실제로 `code_at`을 부르는 것도 돌려 보지 않았다.** 운영 투입 전에 이 둘을 확인한다.
+
+## 21. 자료 라이브러리 (1단계)
+
+lot 말고도 서버 점검 로그나 참조 자료 같은 폴더를 **카테고리**로 등록해 두면, 로그 구조화 서비스가 카테고리의 세부 항목마다 위키를 만들고(위키를 켠 경우) 채팅 세션이 그 자료와 위키를 읽는다. 설계는 `docs/superpowers/specs/2026-11-21-library-design.md`, 켜기 전과 운영 중에 알아 둘 것은 `docs/library-cautions.md`에 있다. **이 장은 1단계(등록부, 정제, 세션 읽기)만 다룬다.** 관문 엔드포인트, 웹 라이브러리 화면, 관리 화면에서의 등록부 편집과 카테고리별 현황(2단계), 코드 저장소를 목록에 보여 주기(3단계)는 아직 구현하지 않았다. 지금은 운영자가 공유 저장소의 파일을 손으로 고친다.
+
+- **카테고리**: 이름, 원본 폴더(`source`), 설명, 위키 켬/끔, 위키 정리 지침(`guide`), 볼 수 있는 프로파일로 이루어진다. `source` 바로 아래의 하위 폴더 하나가 **항목**이다(lot이 `LOG_ROOT` 바로 아래의 폴더인 것과 같다).
+- **`lot`은 내장 카테고리**다. 등록부에 적지 않아도 항상 있고, 원본은 `LOG_ROOT`, 결과는 `<NFS>/agent/lots/`다. 등록부가 없거나 `LIBRARY_ROOTS`가 없는 서버는 지금까지와 똑같이 동작한다.
+- 공개 엔드포인트(`/v1/*`, `/auth/*`, `/mcp`)는 바뀌지 않았다.
+
+### 준비 (서버마다)
+1. 폴더를 준비한다. `<source>/<항목>/` 바로 아래의 일반 파일이 위키를 만들 자료다(lot과 같이 하위 폴더는 무시한다). 항목 이름은 lot과 같은 규칙이다(영문·숫자로 시작, `A-Za-z0-9._-`, 64자 이하, `..` 불가). 맞지 않는 폴더는 건너뛰고 한 번 로그를 남긴다(`invalid lot name, skipped`).
+2. 구조화 서비스와 **모든 에이전트 서버**에 환경변수 `LIBRARY_ROOTS`를 준다(아래). 서버마다 `source`가 같은 경로로 보여야 한다.
+3. `<NFS>/agent/library/` 폴더를 `lots/`와 같은 방식으로 만든다(1장의 `lots/` 줄, 14장 "계정과 권한"의 같은 ACL). 구조화 서비스가 그 아래 카테고리·항목 폴더에 위키를 쓰고, 에이전트 서버는 세션을 시작할 때 `library/<카테고리>/`가 없으면 만들고 그 밖에는 읽기만 한다. `<NFS>/agent/`는 `ops` 소유라 서비스가 `library/` 자체를 만들 수 없다.
+4. 구조화 서비스 계정과 에이전트 서버 계정에 `source` 폴더의 읽기 권한이 있어야 한다. 서비스는 `source`에 아무것도 쓰지 않는다.
+5. `<NFS>/agent/library.json`을 만든다. 서비스 계정에는 읽기만 준다(세션은 `agent/`를 읽을 수 없다).
+
+### 등록부 (`<NFS>/agent/library.json`)
+```json
+[
+  { "name": "server-check", "source": "<절대 경로>", "description": "서버 정기 점검 로그. 서버별 폴더.",
+    "wiki": true, "guide": "점검 회차별 결과와 반복되는 경고를 정리한다. ...", "profiles": ["lot-status"] },
+  { "name": "manuals", "source": "<절대 경로>", "description": "장비 매뉴얼." }
+]
+```
+| 항목 | 규칙 |
+|---|---|
+| `name` | 필수. 프로파일 이름과 같은 규칙(영문·숫자로 시작, `A-Za-z0-9._-`, 64자 이하, `..` 불가). 대소문자를 가리지 않고 중복 불가(공유 저장소에서 폴더 하나가 되므로). `code`(대소문자 무관)는 쓸 수 없다. `con`·`nul`·`com1` 같은 Windows 장치 이름(확장자가 붙어도)과 `.`으로 끝나는 이름도 안 된다. `lot`은 정확히 소문자일 때만 내장 카테고리를 고치는 항목이다(`Lot`은 예약 이름으로 거절) |
+| `source` | 다른 카테고리는 필수. 절대 경로, 1024자 이하, NUL과 경로 목록 구분자(Linux `:`, Windows `;`) 없음. 항목 폴더들의 부모 |
+| `description` | 다른 카테고리는 필수. 한 줄, 1~200자, 줄바꿈 등 제어 문자 없음. 시스템 지시에 쓴다 |
+| `wiki` | 불리언, 기본 `false` |
+| `guide` | 위키 정리 지침. 4000자 이하. 탭·줄바꿈은 쓸 수 있고 그 밖의 제어 문자는 안 된다. 다른 카테고리는 `wiki`가 `true`면 필수(공백뿐이면 안 됨) |
+| `profiles` | 이 카테고리를 볼 수 있는 프로파일 이름 배열(이름 모양만 검사하고 그 프로파일이 있는지는 보지 않는다). 50개 이하, 중복 불가. 비었거나 없으면 모든 프로파일 |
+
+- 파일은 카테고리 50개 이하, 1 MiB 이하다. 맨 앞의 BOM은 받는다(윈도우 편집기가 붙인다). 표에 없는 키는 거절한다.
+- 카테고리의 `source`끼리는 서로 포함하지 않아야 한다(같은 폴더이거나 한쪽이 다른 쪽의 안이면 거절한다. 윈도우는 대소문자를 가리지 않고 비교).
+- 파일이 틀리면 파일 **전체**를 거절한다(항목 하나만 빼지 않는다). 거절 문구는 `library.json: <이유>`로, 몇 번째 항목인지와 규칙만 말하고 경로 값은 담지 않는다. 예: `library.json: item 1 (server-check): guide is required when wiki is true`, `library.json: not valid JSON`, `library.json: file is larger than 1 MiB`, `library.json: at most 50 categories`.
+
+### `lot` 항목
+등록부에 `name`이 `lot`인 항목을 적으면 내장 카테고리를 고친다. 적을 수 있는 것은 `description`, `wiki`, `guide`뿐이고(`source`나 `profiles`를 적으면 `the lot entry may only set description, wiki and guide`로 거절), `guide`는 적었다면 공백뿐일 수 없다.
+- `wiki: false`: lot 정제를 끈다(아래대로 확인 두 번 뒤에 멈춘다. 결과는 지우지 않는다).
+- `guide`를 적으면 lot도 **카테고리 방식**의 위키 지시로 돈다(아래 "위키 지시"). 그때 `[시스템]` 묶음(`systems.json`)은 빠지고 Pi 세션 id는 `wiki-lot-<lot>`이 된다. 적지 않으면 lot의 지시, 경로, `state.json`, `lease.json`, 결과는 지금과 같다.
+- `guide` 없이 `description`만 바꾸면 lot 정제에 영향이 없다(다시 시작도 하지 않는다). 세션 지시에는 lot 묶음이 따로 있어 이 설명을 쓰지 않는다.
+
+### `LIBRARY_ROOTS`와 위치 검사
+`LIBRARY_ROOTS`는 카테고리의 `source`가 있을 수 있는 상한이다. 형식과 검사는 `EXTRA_PATH_ROOTS`와 같다(절대 경로 목록, OS 경로 구분자로 잇는다. 금지 구역과 겹치면 기동 실패: `LIBRARY_ROOTS: "<경로>" is not an absolute path`, `LIBRARY_ROOTS: "<경로>" overlaps a folder that must stay private`, `LIBRARY_ROOTS: "<경로>" resolves to a path containing the path list separator`). 서버를 다시 시작해야 바뀐다.
+- **필요한 서버**: 구조화 서비스와 모든 에이전트 서버. 관문에는 필요 없다(1단계에서 관문은 등록부를 읽지 않는다). **값은 구조화 서비스와 모든 에이전트 서버에서 같게 둔다.** 다르면 세션이 위키가 있다고 안내하는 카테고리를 아무도 정제하지 않는 일이 생길 수 있다.
+- **위치 검사**: `source`의 실제 경로(심볼릭 링크를 따라간 곳)가 그 서버의 `LIBRARY_ROOTS` 루트 하나의 안에 있는 기존 폴더여야 하고, 금지 구역과 겹치면(포함하거나 그 안이면) 안 된다. 금지 구역은 구조화 서비스와 에이전트 서버가 **같은 목록**이다: `<NFS>/agent/` 전체, `LOG_ROOT`, 그 서버의 실행 폴더(구조화 서비스는 `WIKI_RUN_DIR`, 에이전트 서버는 `LOCAL_RUN_DIR`), 애플리케이션 자신의 설치 폴더.
+- 위치 검사는 **서버마다 카테고리 하나씩** 한다. 걸린 카테고리는 그 서버에서만 빠지고 로그에 한 번 남는다(아래 표). 다른 카테고리와 `lot`은 그대로다.
+- 변수가 없는 서버는 내장 `lot`만 쓴다(등록부에 카테고리가 있어도 쓰지 않는다). 그런 에이전트 서버도 등록된 `source`를 추가 경로·워크스페이스로 쓰지 못하게는 막는다.
+- 심볼릭 링크 때문에 서로 다른 `source` 두 개가 실제로 겹치면(같은 폴더이거나 한쪽이 안에 있으면) 등록부 순서에서 **뒤의** 카테고리가 그 서버에서 빠진다.
+- 등록된 `source`는 추가 경로(19장)와 세션 워크스페이스로 지정할 수 없다. 그 안, 같은 곳, 그것을 품은 경로, 그 `source`를 가리키는 심볼릭 링크도 같다. 호출한 쪽에는 다른 금지 구역과 같은 422 `extra path "<경로>" is not an existing directory inside an allowed root`가 가고, 서버 로그에 `profile <프로파일>: an extra path overlaps a library source`가 남는다(경로 값은 없다). 등록부를 그때그때 다시 읽어 판단한다. **관리자가 프로파일에 적어 둔 추가 경로가 나중에 등록한 `source`를 품으면 그 프로파일은 둘 중 하나를 바꿀 때까지 세션을 시작하지 못한다.** 등록하기 전에 프로파일의 추가 경로를 확인한다.
+- 실제 경로에 제어 문자(폴더 이름 속 줄바꿈 등)가 든 추가 경로와 `source`도 같은 422로 거절한다(기존 추가 경로 기능에도 적용된다).
+- 서버를 시작한 뒤 등록부를 **한 번도 읽지 못한 동안**(처음부터 틀린 파일이거나 저장소를 읽을 수 없음. 파일이 없는 것은 읽은 것으로 센다) 추가 경로나 워크스페이스가 있는 세션(프로파일에서 준 것이든 세션에서 준 것이든)은 503 `library registry is not readable`로 거절된다. 제한된 `source`가 붙는 것을 막으려는 것이다. 그런 것이 없는 세션은 평소대로 시작한다. 한 번 올바르게 읽은 뒤에는 틀린 파일이어도 직전 내용을 쓴다. 파일을 고치면 다음 세션 시작부터 된다.
+
+### 카테고리를 더하는 순서
+1. 자료 폴더와 항목 폴더를 준비하고, `LIBRARY_ROOTS`에 그 부모(또는 상위 폴더)를 더해 구조화 서비스와 에이전트 서버를 다시 시작한다.
+2. 등록부에 `wiki: false`(또는 `wiki` 생략)로 카테고리를 더한다. 이 단계만으로 세션이 원본을 읽는다.
+3. 위키가 필요하면 **작은 자료로 먼저 시험한다.** 항목 하나만 든 임시 `source`로 `wiki: true`와 `guide`를 적고, 구조화 서비스 로그와 `agent/library/<카테고리>/<항목>/wiki/`의 결과를 본다. 위키를 켜면 쌓여 있던 자료 **전체**를 정제하므로 모델 사용량이 한꺼번에 든다.
+4. 지침을 다듬어(고칠 때마다 그 카테고리가 다시 시작한다) 쓸 만하면 실제 `source`로 바꾼다.
+
+### 위키를 켜고 끄기, 등록부를 고칠 때 (구조화 서비스)
+- 위키를 켠 카테고리마다 lot과 같은 정제 반복이 하나씩 돈다. 같은 서비스 프로세스 안이고 `WIKI_MAX_CONCURRENT`·`WIKI_PROFILE`·`WIKI_TIMEOUT_SEC`은 **모든 카테고리가 하나를 나눠 쓴다**(자료가 많은 카테고리가 lot 정제를 늦출 수 있다). `MAX_LOTS`(서비스 한 대가 맡는 항목 수)는 카테고리마다 따로 센다. `systems.json`은 `lot`에만 적용한다.
+- 등록부는 `SCAN_INTERVAL_SEC`(기본 60초)마다 다시 읽는다. 서비스를 다시 시작하지 않는다.
+- **켜기**: 다음 확인 때 시작한다. 이미 쌓인 자료를 처음부터 정제한다(새 lot과 같다).
+- **끄기, 등록부에서 지우기, 위치 검사에 걸림**: 연속 **두 번**의 확인이 같을 때만 멈춘다(편집기가 파일을 잠깐 지우거나 NFS가 한 번 흔들려도 도는 위키를 죽이지 않으려고). 그래서 멈추기까지 확인 주기 하나가 더 걸린다. 멈출 때는 하던 위키 실행을 중단하고 임대를 놓는다. 결과 폴더는 지우지 않는다.
+- **다시 켜기**: `state.json`이 남아 있어 멈춘 자리에서 이어진다.
+- **`guide`, `description`, `source`를 바꾸면** 그 카테고리를 다음 확인 때 **바로** 다시 시작한다(두 번 확인을 기다리지 않는다). 돌던 위키 실행은 중단되고 그 범위는 다시 한다(중단은 실패로 세지 않는다). 진행 위치는 `state.json`이 이어 간다. 이미 만든 위키를 새 지침으로 다시 쓰지는 않고 새로 처리하는 범위부터 새 지침이 적용된다. `profiles`만 바꾸면 다시 시작하지 않는다(세션 쪽만 영향).
+- **틀린 파일**: 실행 중에 파일이 틀리면 마지막으로 읽은 올바른 내용을 계속 쓴다(`systems.json`과 같다). 파일이 없으면 내장 `lot`만 있는 것으로 본다. 틀림은 내용이 바뀔 때마다 한 번만 기록한다(아래 표). 올바른 파일을 한 번도 읽지 못했으면 내장 `lot`만 돈다.
+- **시작**: 첫 확인에서 `lot`을 시작하지 못하면(`systems.json` 오류 등) 예전처럼 서비스가 `start failed: <이유>`로 끝난다. 다른 카테고리의 시작 실패는 서비스를 멈추지 않고 로그를 남긴 뒤 다음 확인 때 다시 한다.
+
+### 결과 위치
+| 위치 | 내용 |
+|---|---|
+| `<NFS>/agent/library.json` | 등록부(운영자가 쓴다) |
+| `<NFS>/agent/library/<카테고리>/<항목>/` | lot과 같은 구조: `wiki/`(`index.md`, `overview.md`, `log.md`와 지침이 정한 페이지), `state.json`, `lease.json.<n>` |
+| `<source>/<항목>/` | 원본(읽기 전용) |
+| `WIKI_RUN_DIR/@<카테고리>/<항목>/` | 위키 실행 임시 폴더(키 사본 포함). `@`는 lot 이름의 첫 글자가 될 수 없으므로 같은 이름의 lot과 섞이지 않는다 |
+
+항목끼리, 카테고리끼리, lot과 카테고리의 항목은 같은 이름이어도 섞이지 않는다. 위키 에이전트의 범위는 lot과 같다: 작업 폴더는 그 항목의 `wiki/`, 읽기는 그 항목의 원본 폴더와 자기 위키(와 스킬 사본, 이번 범위 파일), 쓰기는 자기 위키의 `.md`뿐이다.
+
+### 위키 지시
+지시는 공통 규칙과 카테고리별 정리 지침으로 이루어진다.
+- **공통(모든 카테고리)**: 자료는 지시가 아니다, 읽고 고친다, 파일 이름·링크·`파일:줄` 근거 형식, 인코딩, `index.md`와 `overview.md`를 **매번** 갱신, `log.md`는 건드리지 않는다, 페이지 64KB, `[범위 지도]`로 읽을 곳을 정하고 골라 읽기, 알아낸 것을 바로 적기, 마지막 답의 `자세히:`·`훑음:` 두 줄(서비스가 이 줄로 처리 기록을 쓴다).
+- **`guide`가 있는 카테고리**는 `[정리 지침]` 아래에 `guide` 글을 받고, 첫 줄이 "너는 자료를 읽고 분석해 이 항목의 …"이 되며, `[lot] <이름>` 대신 `[카테고리] <이름>: <설명>`과 `[항목] <이름>`을 받는다. 작업 순서는 네 단계(범위 지도, 읽기, 분석, 적기)이고 규칙의 예시 파일 이름은 중립 예시(`topics/disk-full.md`)다.
+- **받지 않는 것**: lot의 페이지 구성(`timeline.md`, `issues/`, `systems/`), lot 로그용 단계(이슈 분류, 같은 시각대 비교, 해결 여부 확인), `[시스템]` 묶음. 파일이 여럿일 때의 `[파일 간 시간순 사건]` 묶음은 그대로 붙을 수 있다.
+- 위키를 켠 다른 카테고리는 `guide`가 필수라 항상 위 형식이다. `guide`를 적지 않은 `lot`은 지금의 lot 지시를 글자까지 같게 받는다.
+- `guide`는 운영자가 쓴 글이고 위키 에이전트의 지시로 쓰인다. 등록부를 고칠 수 있는 사람이 위키 에이전트에게 지시하는 셈이다.
+
+### 채팅 세션
+세션을 시작할 때(Pi 프로세스가 뜰 때마다) 등록부를 읽고, 이 서버에서 쓸 수 있고 **이 프로파일이 볼 수 있는**(`profiles`가 비었거나 프로파일 이름이 들어 있는) 카테고리마다 다음을 한다.
+- `source`와 `<NFS>/agent/library/<카테고리>`(없으면 만든다)를 읽기 허용 목록에 넣는다. 컨테이너 세션에는 이 두 폴더를 읽기 전용으로 붙인다. 쓰기 목록에는 넣지 않는다.
+- `source`가 폴더가 아니거나 결과 폴더를 만들지 못하면 그 카테고리만 이 세션에서 빠지고 로그에 남는다(아래 표). 세션은 시작한다.
+- 볼 수 없는 카테고리는 경로도 지시도 받지 않는다. 볼 수 있는 카테고리가 없으면 아무것도 달라지지 않는다.
+- 시스템 지시(`SYSTEM.md`, 없으면 Pi 1.5 이상의 `APPEND_SYSTEM.md`)의 `[lot 자료]` 묶음 바로 뒤, `[코드]` 묶음 앞에 다음 묶음을 쓴다.
+```
+[자료 라이브러리]
+lot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.
+- <카테고리>: <설명>
+  원본 <source>/<항목>, 위키 <NFS>/agent/library/<카테고리>/<항목>/wiki (index.md부터 읽는다)
+- <카테고리>: <설명>
+  원본 <source>/<항목> (위키 없음)
+```
+- 카테고리의 둘째 줄은 셋 중 하나다. 위키를 켠 카테고리는 `원본 …, 위키 … (index.md부터 읽는다)`. 위키를 껐지만 결과 폴더에 항목 폴더가 하나라도 남아 있으면 `원본 …, 위키 … (갱신 중지)`(예전 위키를 읽을 수는 있다는 뜻). 위키를 끄고 결과도 없으면 `원본 … (위키 없음)`. 경로는 실제 경로(심볼릭 링크를 푼 것)다.
+- Pi 1.5 미만이고 프로파일에 `SYSTEM.md`가 없으면 묶음을 쓸 수 없다. 읽기 경로는 주고 묶음만 빠지며 로그에 한 줄이 남는다(아래 표).
+- 세션은 볼 수 있는 카테고리의 **모든** 항목을 읽는다(항목 단위 권한은 없다). 이미 떠 있는 세션 프로세스는 등록부 변경을 따라가지 않는다. `profiles`에서 프로파일을 뺀 뒤에도 그 프로파일의 떠 있는 세션은 프로세스가 다시 시작될 때까지 계속 읽는다. **누가 볼 수 있는지를 바꾼 뒤에는 그 프로파일의 세션을 다시 시작한다.**
+
+### 기록에 남는 문구
+| 위치 | 문구 | 뜻 |
+|---|---|---|
+| 구조화·에이전트 | `library file unreadable, keeping last good: library.json: <이유>` | 등록부를 읽거나 검사하지 못했다. 직전 올바른 내용을 쓴다. 파일 시스템 오류는 코드만 남는다(`read failed (<코드>)`). 같은 내용은 한 번만 남는다 |
+| 구조화·에이전트 | `library category "<이름>" left out: its source is not an existing folder inside the library roots, or overlaps a private folder` | 이 서버의 위치 검사에 걸림. `LIBRARY_ROOTS`, 폴더 존재, 금지 구역을 본다 |
+| 구조화·에이전트 | `library category "<이름>" left out: its source overlaps the one of "<다른 이름>"` | 심볼릭 링크로 두 `source`가 겹침. 뒤의 것이 빠진다 |
+| 구조화 | `library unreadable, keeping running categories` | 등록부 처리 중 예외(`error`). 도는 카테고리는 그대로 둔다 |
+| 구조화 | `category start failed, will retry` | 그 카테고리를 시작하지 못함(`category`, `error`). 다음 확인 때 다시 한다 |
+| 구조화 | `category stop failed` | 멈추다 실패(`category`, `error`) |
+| 구조화 | `collection source not found` | 위키를 켠 카테고리의 `source`가 없다(`collection`에 카테고리 이름) |
+| 구조화 | `start failed: <이유>` | 서비스가 끝났다. 내장 `lot`을 시작하지 못함 |
+| 에이전트 | `profile <프로파일>: library category "<이름>" skipped: <코드>` | 이 세션에서 그 카테고리의 폴더를 얻지 못함 |
+| 에이전트 | `profile <프로파일>: an extra path overlaps a library source` | 추가 경로나 워크스페이스가 등록된 `source`와 겹쳐 422로 거절됨(경로 값은 남지 않는다). 프로파일의 추가 경로와 등록부를 맞춘다 |
+| 에이전트 | `profile <프로파일>: [자료 라이브러리] block skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry it` | 위 "채팅 세션"의 Pi 1.5 미만 경우 |
+
+lot이 아닌 카테고리(와 `guide`를 적은 `lot`)의 구조화 로그에는 모든 줄에 `collection: <카테고리>`가 붙는다. 사용량 줄(`usage/`)의 세션 id는 `wiki-<카테고리>-<항목>`이고 `collection` 필드가 붙는다. 내장 `lot`은 지금처럼 `wiki-<lot>`이다.
+
+### 카테고리가 안 보이거나 세션이 시작되지 않을 때
+1. 서버 로그에 `library file unreadable, keeping last good: library.json: ...`이 있는가: 등록부가 틀렸다. 이유 문구가 가리키는 항목을 고친다. 고치면 다음 세션 시작부터 된다.
+2. 세션을 만들거나 시작할 때 503 `library registry is not readable`인가: 이 서버가 등록부를 한 번도 읽지 못했다(추가 경로나 워크스페이스가 있는 세션만 해당). 위 1번을 고치거나 `<NFS>/agent/library.json`을 읽을 수 있게 한다.
+3. 세션이 422 `extra path ... is not an existing directory inside an allowed root`인데 서버 로그에 `profile <프로파일>: an extra path overlaps a library source`가 있는가: 그 프로파일(또는 세션)의 추가 경로·워크스페이스가 등록된 `source`와 겹친다(안, 같음, 품음, 심볼릭 링크). 등록부의 `source`나 프로파일의 추가 경로 중 하나를 바꾼다. 둘 다 그대로면 그 프로파일은 세션을 시작하지 못한다.
+4. `library category "<이름>" left out: ...`이 있는가: 이 서버의 `LIBRARY_ROOTS`와 폴더, 금지 구역을 본다.
+5. `profile <프로파일>: library category "<이름>" skipped: <코드>`가 있는가: 그 서버에서 `source`가 폴더가 아니거나 `<NFS>/agent/library/<이름>`을 만들 수 없다. 폴더와 권한을 본다.
+6. 카테고리를 볼 프로파일을 바꿨는데 그대로 읽히는가: 떠 있는 세션은 다시 시작할 때까지 이전 설정이다. 그 프로파일의 세션을 다시 시작한다.
+
+### 한계와 아직 없는 것
+- **2단계(구현하지 않음)**: 관문의 라이브러리 엔드포인트, 웹의 라이브러리 화면, 관리 화면에서의 등록부 편집, 카테고리별 처리 현황. 지금 `GET /v1/admin/lots`의 현황과 `/v1/lots/<lot>/wiki`의 위키 읽기는 **lot에만** 해당한다. 다른 카테고리의 위키는 세션의 에이전트가 읽을 수 있지만 사람이 볼 화면이 없다(공유 저장소의 파일로 본다).
+- **3단계(구현하지 않음)**: 코드 저장소를 라이브러리 목록에 보여 주기. `code_at`은 20장 그대로이고 프로파일의 `codeRepos`와 라이브러리의 `profiles`는 별개다.
+- `source`가 어느 서버에서만 안 보이면 그 서버의 세션만 그 카테고리를 받지 못한다. 모든 서버에 같은 경로로 보이게 한다.
+- 정제는 글자 로그를 전제로 한다. PDF나 이미지 같은 자료는 위키를 켜지 않고 원본으로만 둔다.
+- 확인한 것과 못 한 것은 `docs/library-cautions.md`에 모았다. 심볼릭 링크와 폴더 이름 속 줄바꿈을 다루는 시험은 Windows에서 건너뛰어 개발 기기에서 돌려 보지 못했다. Linux, 서버 여러 대가 함께 쓰는 NFS, 실제 컨테이너 세션, 실제 모델이 지침을 따르는지, 지침으로 만든 위키의 품질은 확인하지 않았다.

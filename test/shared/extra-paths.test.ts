@@ -80,6 +80,15 @@ test("resolveExtraPaths: real path containing the list separator is rejected", a
   fs.symlinkSync(sepDir, link, "junction");
   await assert.rejects(resolveExtraPaths([{ path: link }], [roots], [forbidden]), is422);
 });
+test("resolveExtraPaths: 실제 경로에 줄바꿈 같은 제어 문자가 있으면 거절 (win32는 그런 이름을 못 만든다)", { skip: process.platform === "win32" }, async () => {
+  const nl = path.join(roots, "a\nb");
+  fs.mkdirSync(nl);
+  const link = path.join(roots, "nllink");
+  fs.symlinkSync(nl, link);
+  const sameMsg = (e: any) => e.statusCode === 422 && /is not an existing directory inside an allowed root/.test(e.message);
+  await assert.rejects(resolveExtraPaths([{ path: nl }], [roots], [forbidden]), sameMsg);
+  await assert.rejects(resolveExtraPaths([{ path: link }], [roots], [forbidden]), sameMsg);
+});
 test("resolveExtraPaths: shape is checked first (relative path, no server path in the message)", async () => {
   await assert.rejects(resolveExtraPaths([{ path: "." }], [roots], [forbidden]), (e: any) => e.statusCode === 422 && /^extra paths: /.test(e.message) && !e.message.includes(tmp));
   await assert.rejects(resolveExtraPaths([{ path: "rel/x" }], [roots], [forbidden]), (e: any) => e.statusCode === 422);
@@ -89,4 +98,10 @@ test("parseExtraRoots: a root whose real path contains the separator (symlink) i
   const link = path.join(tmp, "rootlink");
   fs.symlinkSync(sepDir, link, "junction");
   assert.throws(() => parseExtraRoots(link, [forbidden]), /rootlink/);
+});
+
+test("parseExtraRoots: the error names the variable it was given (default EXTRA_PATH_ROOTS)", () => {
+  assert.throws(() => parseExtraRoots("rel", [forbidden]), /^Error: EXTRA_PATH_ROOTS: /);
+  assert.throws(() => parseExtraRoots("rel", [forbidden], "LIBRARY_ROOTS"), /^Error: LIBRARY_ROOTS: /);
+  assert.throws(() => parseExtraRoots(path.join(forbidden, "x"), [forbidden], "LIBRARY_ROOTS"), /^Error: LIBRARY_ROOTS: .*private/);
 });

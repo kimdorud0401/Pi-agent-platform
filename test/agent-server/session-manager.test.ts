@@ -10,6 +10,8 @@ import { CODE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts"
 import { assertLogRootSeparate, BusyError, cleanName, extraForbidden, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { readLease, renewLease } from "../../src/shared/lease.ts";
+import { createLibrary } from "../../src/shared/library.ts";
+import type { Category } from "../../src/shared/library.ts";
 import { paths } from "../../src/shared/paths.ts";
 import { parseExtraRoots } from "../../src/shared/extra-paths.ts";
 
@@ -1266,4 +1268,174 @@ test("code_at: Pi 1.5 미만이고 SYSTEM.md가 없으면 코드 기능을 주�
   assert.ok(!sp.allowedRoots.includes(fake.atDir("r1")));
   assert.equal(logs.filter((l) => l.includes("code repositories skipped")).length, 1, String(logs));
   assert.equal(existsSync(fake.atDir("r1")), false);
+});
+
+// Library: a fake registry stands in for src/shared/library.ts.
+function libSetup(profileExtra: object = {}) {
+  const s = codeSetup(profileExtra);
+  const out = (n: string) => path.join(s.nfsRoot, "agent", "library", n);
+  const cat = (name: string, sourceRoot: string, over: Partial<Category> = {}): Category =>
+    ({ name, description: `${name} 설명.`, wiki: false, profiles: [], builtin: false, sourceRoot, outRoot: out(name), ...over });
+  const lot: Category = { name: "lot", description: "생산 lot 로그", wiki: true, profiles: [], builtin: true, sourceRoot: s.p.logRoot, outRoot: s.p.lotsRoot };
+  const lib = (cats: Category[], sources: string[] = []) => ({ categories: async () => [lot, ...cats], sources: async () => sources });
+  return { ...s, out, cat, lib, sysOf: (sp: StartSpec) => readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8") };
+}
+
+test("library: 볼 수 있는 카테고리만 읽기 경로·결과 폴더·[자료 라이브러리] 묶음으로 열린다", async () => {
+  const { mk, specs, A, B, ext, cat, lib, out, sysOf, logs } = libSetup();
+  const C = path.join(ext, "c"); mkdirSync(C);
+  const m = mk("s1", { library: lib([cat("sc", A, { wiki: true, description: "서버 정기 점검 로그. 서버별 폴더." }), cat("manuals", B, { description: "장비 매뉴얼." }), cat("secret", C, { profiles: ["other"] })]), log: (w) => logs.push(w) });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const sp = specs[0]!, sys = sysOf(sp);
+  for (const r of [A, out("sc"), B, out("manuals")]) assert.ok(sp.allowedRoots.includes(r), r);
+  assert.ok(!sp.allowedRoots.includes(C) && !sp.allowedRoots.includes(out("secret")));
+  assert.ok(![A, B, out("sc"), out("manuals")].some((r) => sp.fileWriteRoots!.includes(r)));
+  assert.ok(statSync(out("sc")).isDirectory() && statSync(out("manuals")).isDirectory());
+  assert.equal(existsSync(out("secret")), false);
+  const block = `\n[자료 라이브러리]\nlot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.
+- sc: 서버 정기 점검 로그. 서버별 폴더.
+  원본 ${path.join(A, "<항목>")}, 위키 ${path.join(out("sc"), "<항목>", "wiki")} (index.md부터 읽는다)
+- manuals: 장비 매뉴얼.
+  원본 ${path.join(B, "<항목>")} (위키 없음)
+`;
+  assert.ok(sys.includes(block), sys);
+  assert.ok(sys.indexOf("[자료 라이브러리]") > sys.indexOf("[lot 자료]") && !sys.includes("secret"));
+  assert.equal(logs.length, 0, String(logs));
+});
+
+test("library: [코드]와 [추가 경로] 묶음은 [자료 라이브러리] 뒤에 온다", async () => {
+  const { mk, specs, A, B, ext, cat, lib, sysOf, fake, writeProfile } = libSetup();
+  writeProfile({ codeRepos: ["r1"], extraPaths: [{ path: B }] });
+  const m = mk("s1", { library: lib([cat("sc", A)]), codeRepos: fake as any, extraPathRoots: [ext] });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const sys = sysOf(specs[0]!);
+  const at = (t: string) => sys.indexOf(t);
+  assert.ok(at("[lot 자료]") < at("[자료 라이브러리]") && at("[자료 라이브러리]") < at("[코드]") && at("[코드]") < at("[추가 경로]"), sys);
+});
+
+test("library: 위키를 껐지만 결과 폴더에 항목 폴더가 있으면 (갱신 중지), 없으면 (위키 없음)", async () => {
+  const { mk, specs, A, B, cat, lib, out, sysOf } = libSetup();
+  mkdirSync(path.join(out("old"), "item1", "wiki"), { recursive: true });
+  mkdirSync(out("fresh"), { recursive: true });
+  writeFileSync(path.join(out("fresh"), "stray.txt"), "x"); // a file is not an item folder
+  const m = mk("s1", { library: lib([cat("old", A), cat("fresh", B)]) });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const sys = sysOf(specs[0]!);
+  assert.ok(sys.includes(`  원본 ${path.join(A, "<항목>")}, 위키 ${path.join(out("old"), "<항목>", "wiki")} (갱신 중지)\n`), sys);
+  assert.ok(sys.includes(`  원본 ${path.join(B, "<항목>")} (위키 없음)\n`), sys);
+});
+
+test("library: 없는 source나 못 만드는 결과 폴더는 그 카테고리만 빠지고 log 한 줄, 세션은 시작된다", async () => {
+  const { mk, specs, A, B, ext, cat, lib, out, sysOf, logs } = libSetup();
+  const blocker = path.join(ext, "file"); writeFileSync(blocker, "x");
+  const m = mk("s1", { library: lib([cat("nosrc", path.join(ext, "nowhere")), cat("noout", A, { outRoot: path.join(blocker, "out") }), cat("ok", B)]), log: (w) => logs.push(w) });
+  await m.start();
+  assert.equal((await m.send("p1", (await m.create(plain())).id, "x")).text, "echo: x");
+  const sp = specs[0]!, sys = sysOf(sp);
+  assert.ok(sp.allowedRoots.includes(B) && sp.allowedRoots.includes(out("ok")));
+  assert.ok(!sp.allowedRoots.includes(A) && !sp.allowedRoots.includes(path.join(ext, "nowhere")));
+  assert.ok(sys.includes("- ok:") && !sys.includes("nosrc") && !sys.includes("noout"));
+  assert.equal(logs.filter((l) => l.includes("nosrc")).length, 1, String(logs));
+  assert.equal(logs.filter((l) => l.includes("noout")).length, 1, String(logs));
+});
+
+test("library: 없음, 내장뿐, 볼 수 있는 것 없음이면 허용 경로와 지시가 라이브러리 없는 세션과 같다", async () => {
+  const b = libSetup();
+  const m0 = b.mk("s0");
+  await m0.start();
+  await m0.send("p1", (await m0.create(plain())).id, "x");
+  const norm = (sp: StartSpec) => sp.allowedRoots.map((r) => r.replace(path.dirname(sp.sessionDir), "S").replace(path.dirname(sp.agentDir), "R")); // session ids differ
+  const want = { roots: norm(b.specs[0]!), sys: b.sysOf(b.specs[0]!) };
+  for (const [i, lib] of [b.lib([]), b.lib([b.cat("secret", b.A, { profiles: ["other"] })])].entries()) {
+    const m = b.mk(`s${i + 1}`, { library: lib });
+    await m.start();
+    await m.send("p1", (await m.create(plain())).id, "x");
+    const sp = b.specs.at(-1)!;
+    assert.deepEqual(norm(sp), want.roots);
+    assert.equal(b.sysOf(sp), want.sys);
+  }
+});
+
+test("library: Pi 1.5 미만이고 SYSTEM.md가 없으면 읽기 경로는 받고 묶음은 없으며 log 한 줄", async () => {
+  const { mk, specs, A, cat, lib, out, logs, writeProfile, prof } = libSetup();
+  writeProfile({ runtimeVersion: "1.4.0" });
+  const m = mk("s1", { library: lib([cat("sc", A)]), log: (w) => logs.push(w) });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const sp = specs[0]!;
+  assert.ok(sp.allowedRoots.includes(A) && sp.allowedRoots.includes(out("sc")));
+  assert.equal(existsSync(path.join(sp.agentDir, "APPEND_SYSTEM.md")), false);
+  assert.equal(logs.filter((l) => l.includes("[자료 라이브러리]")).length, 1, String(logs));
+  // with a SYSTEM.md the block is written even on Pi < 1.5
+  writeFileSync(path.join(prof, "agent", "SYSTEM.md"), "base");
+  await m.send("p1", (await m.create(plain())).id, "x");
+  assert.ok(readFileSync(path.join(specs[1]!.agentDir, "SYSTEM.md"), "utf8").includes("[자료 라이브러리]"));
+});
+
+test("library: 등록된 source(또는 그 하위)는 추가 경로와 워크스페이스로 줄 수 없다(422)", async () => {
+  const { mk, A, B, writeProfile, cat, lib, ext } = libSetup({ allowSessionPaths: true, sessionWorkspace: true });
+  const sub = path.join(A, "sub"); mkdirSync(sub);
+  const m = mk("s1", { extraPathRoots: [ext], library: lib([cat("sc", A)], [A]) });
+  await m.start();
+  const is422 = (e: any) => e.statusCode === 422 && /not an existing directory inside an allowed root/.test(e.message);
+  for (const p of [A, sub]) {
+    await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: p }] }), is422);
+    await assert.rejects(m.create({ ...plain(), workspace: p }), is422);
+  }
+  const ok = await m.create({ ...plain(), extraPaths: [{ path: B }] });
+  // a profile path that sits on a source is refused at start
+  writeProfile({ allowSessionPaths: true, extraPaths: [{ path: sub }] });
+  await assert.rejects(m.send("p1", ok.id, "x"), is422);
+});
+
+// Library with the real registry reader on temp folders.
+function realLibSetup(profileExtra: object = { allowSessionPaths: true, sessionWorkspace: true }) {
+  const s = libSetup(profileExtra);
+  const logs: string[] = [];
+  const file = paths(s.nfsRoot, s.p.logRoot).libraryFile;
+  mkdirSync(path.dirname(file), { recursive: true });
+  const registry = (v: string | object) => writeFileSync(file, typeof v === "string" ? v : JSON.stringify(v));
+  const library = () => createLibrary({ nfsRoot: s.nfsRoot, logRoot: s.p.logRoot, roots: [s.ext], forbidden: [], log: (m) => logs.push(m) });
+  return { ...s, logs, registry, library };
+}
+
+test("library: 시작부터 레지스트리를 못 읽으면 추가 경로·워크스페이스가 있는 세션은 503, 없는 세션은 시작된다", async () => {
+  const { mk, specs, A, B, registry, library, writeProfile } = realLibSetup();
+  registry("{ nope");
+  const m = mk("s1", { extraPathRoots: [path.dirname(A)], library: library() });
+  await m.start();
+  const is503 = (e: any) => e.statusCode === 503 && e.message === "library registry is not readable";
+  await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: B }] }), is503);
+  await assert.rejects(m.create({ ...plain(), workspace: B }), is503);
+  assert.equal((await m.send("p1", (await m.create(plain())).id, "x")).text, "echo: x");
+  writeProfile({ allowSessionPaths: true, extraPaths: [{ path: B }] }); // a profile path is refused at start too
+  await assert.rejects(m.send("p1", (await m.create(plain())).id, "x"), is503);
+  assert.equal(specs.length, 1);
+});
+
+test("library: 라이브러리 source와 겹치는 추가 경로는 같은 422로 거절되고 log 한 줄(경로 값 없음)", async () => {
+  const { mk, A, ext, registry, library, logs, writeProfile } = realLibSetup();
+  const parent = path.join(ext, "p"), inner = path.join(parent, "src");
+  mkdirSync(inner, { recursive: true });
+  const cases: [string, string][] = [["안", path.join(A, "sub")], ["같음", A], ["포함", parent]];
+  mkdirSync(path.join(A, "sub"));
+  if (process.platform !== "win32") { symlinkSync(A, path.join(ext, "toA")); cases.push(["심볼릭 링크", path.join(ext, "toA")]); }
+  const is422 = (e: any) => e.statusCode === 422 && /^extra path ".*" is not an existing directory inside an allowed root$/.test(e.message);
+  for (const [label, p] of cases) {
+    registry([{ name: "sc", source: label === "포함" ? inner : A, description: "d" }]);
+    const m = mk(`s-${label}`, { extraPathRoots: [ext], library: library(), log: (w) => logs.push(w) });
+    await m.start();
+    logs.length = 0;
+    await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: p }] }), is422, label);
+    assert.deepEqual(logs, ["profile p1: an extra path overlaps a library source"], label);
+    // an admin-written profile path that contains the source is refused at start with the same line
+    writeProfile({ allowSessionPaths: true, extraPaths: [{ path: p }] });
+    logs.length = 0;
+    await assert.rejects(m.send("p1", (await m.create(plain())).id, "x"), is422, label);
+    assert.deepEqual(logs, ["profile p1: an extra path overlaps a library source"], label);
+    writeProfile({ allowSessionPaths: true, sessionWorkspace: true });
+  }
 });

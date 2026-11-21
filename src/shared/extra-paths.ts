@@ -37,7 +37,7 @@ const resolveRealAsync = async (target: string): Promise<string> => {
   }
 };
 
-const inside = (child: string, parent: string): boolean => {
+export const inside = (child: string, parent: string): boolean => {
   const rel = path.relative(fold(parent), fold(child));
   return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
 };
@@ -68,14 +68,14 @@ export function mergeExtraPaths(a: ExtraPath[], b: ExtraPath[]): ExtraPath[] {
   return [...out.values()];
 }
 
-export function parseExtraRoots(raw: string | undefined, forbidden: string[]): string[] {
+export function parseExtraRoots(raw: string | undefined, forbidden: string[], name = "EXTRA_PATH_ROOTS"): string[] {
   const roots = (raw ?? "").split(path.delimiter).filter(Boolean);
   for (const r of roots) {
-    if (!path.isAbsolute(r)) throw new Error(`EXTRA_PATH_ROOTS: "${r}" is not an absolute path`);
+    if (!path.isAbsolute(r)) throw new Error(`${name}: "${r}" is not an absolute path`);
     const real = resolveReal(r);
     // A symlinked root may lead to a folder whose name holds the separator; the guard would split it into two roots.
-    if (real.includes(path.delimiter) || real.includes("\0")) throw new Error(`EXTRA_PATH_ROOTS: "${r}" resolves to a path containing the path list separator`);
-    if (overlaps(real, forbidden.map(resolveReal))) throw new Error(`EXTRA_PATH_ROOTS: "${r}" overlaps a folder that must stay private`);
+    if (real.includes(path.delimiter) || real.includes("\0")) throw new Error(`${name}: "${r}" resolves to a path containing the path list separator`);
+    if (overlaps(real, forbidden.map(resolveReal))) throw new Error(`${name}: "${r}" overlaps a folder that must stay private`);
   }
   return roots;
 }
@@ -99,7 +99,8 @@ export async function resolveExtraPaths(items: ExtraPath[], roots: string[], for
       return unusable(it.path);
     }
     // The guard splits its root lists on the separator, so a real path holding it would turn into two roots.
-    if (real.includes(path.delimiter) || real.includes("\0")) unusable(it.path);
+    // Paths go into the system prompt line by line, so a control character (a newline in a folder name) would inject a line.
+    if (real.includes(path.delimiter) || /[\x00-\x1f\x7f]/.test(real)) unusable(it.path);
     if (!realRoots.some((r) => inside(real, r)) || overlaps(real, realForbidden)) unusable(it.path);
     out.push({ ...it, path: real });
   }

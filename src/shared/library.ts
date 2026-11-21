@@ -1,0 +1,144 @@
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { inside, resolveExtraPaths } from "./extra-paths.ts";
+import { assertName, DEVICE_RE } from "./names.ts";
+import { paths } from "./paths.ts";
+
+export type RawCategory = { name: string; source?: string; description?: string; wiki?: boolean; guide?: string; profiles?: string[] };
+export type Category = {
+  name: string; description: string; wiki: boolean; guide?: string; profiles: string[]; // [] = every profile
+  builtin: boolean;       // true only for "lot"
+  sourceRoot: string;     // lot: LOG_ROOT
+  outRoot: string;        // lot: <nfs>/agent/lots; others: <nfs>/agent/library/<name>
+};
+export const MAX_CATEGORIES = 50, MAX_DESCRIPTION = 200, MAX_GUIDE = 4000;
+const LOT_DESCRIPTION = "생산 lot 로그";
+const MAX_BYTES = 1 << 20, MAX_PROFILES = 50;
+// Controls (and NEL, LS, PS) would break a line of the system prompt; the guide is free text, so it may keep tab, LF and CR.
+const badChar = (t: string, allowWs: boolean) => [...t].some((ch) => { const c = ch.codePointAt(0)!; return (c < 32 && !(allowWs && (c === 9 || c === 10 || c === 13))) || c === 127 || (!allowWs && (c === 0x85 || c === 0x2028 || c === 0x2029)); });
+const KEYS = new Set(["name", "source", "description", "wiki", "guide", "profiles"]);
+
+// Errors name the item and the rule only: a path value could reveal the server layout to an admin screen.
+export function parseLibrary(text: string): RawCategory[] {
+  const bad = (why: string): never => { throw new Error(`library.json: ${why}`); };
+  if (Buffer.byteLength(text) > MAX_BYTES) return bad("file is larger than 1 MiB");
+  // Hand-edited files on Windows often start with a BOM.
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  let v: unknown;
+  try { v = JSON.parse(text); } catch { return bad("not valid JSON"); }
+  if (!Array.isArray(v)) return bad("must be an array");
+  if (v.length > MAX_CATEGORIES) return bad(`at most ${MAX_CATEGORIES} categories`);
+  const seen = new Set<string>();
+  const out = v.map((it, i): RawCategory => {
+    if (typeof it !== "object" || it === null || Array.isArray(it)) return bad(`item ${i} must be an object`);
+    const o = it as Record<string, unknown>;
+    if (typeof o.name !== "string") return bad(`item ${i}: name must be a string`);
+    const name = o.name, at = `item ${i} (${name.length <= 64 ? name : "?"})`;
+    try { assertName("category", name); } catch (e: any) { return bad(`item ${i}: ${e.message}`); }
+    // Names are one folder each on a case-insensitive share, so they compare folded; only exactly "lot" is the built-in.
+    const lower = name.toLowerCase();
+    if (lower === "code" || (lower === "lot" && name !== "lot")) return bad(`${at}: reserved name`);
+    if (DEVICE_RE.test(name) || name.endsWith(".")) return bad(`${at}: name is not usable as a folder name`);
+    if (seen.has(lower)) return bad(`${at}: duplicate name`);
+    seen.add(lower);
+    if (Object.keys(o).some((k) => !KEYS.has(k))) return bad(`${at}: unknown key`);
+    const lot = name === "lot";
+    if (lot && (o.source !== undefined || o.profiles !== undefined)) return bad(`${at}: the lot entry may only set description, wiki and guide`);
+    if (!lot) {
+      const s = o.source;
+      if (typeof s !== "string" || s.length > 1024 || !path.isAbsolute(s) || s.includes("\0") || s.includes(path.delimiter)) {
+        return bad(`${at}: source must be an absolute path of at most 1024 characters without NUL or the path list separator`);
+      }
+      if (o.description === undefined) return bad(`${at}: description is required`);
+    }
+    const d = o.description;
+    if (d !== undefined && (typeof d !== "string" || !d.trim() || d.length > MAX_DESCRIPTION || badChar(d, false))) return bad(`${at}: description must be one line of 1 to ${MAX_DESCRIPTION} characters without control characters`);
+    if (o.wiki !== undefined && typeof o.wiki !== "boolean") return bad(`${at}: wiki must be a boolean`);
+    const g = o.guide;
+    if (g !== undefined && (typeof g !== "string" || g.length > MAX_GUIDE)) return bad(`${at}: guide must be a string of at most ${MAX_GUIDE} characters`);
+    if (typeof g === "string" && badChar(g, true)) return bad(`${at}: guide must not contain control characters`);
+    // The built-in lot has its own guide, so only other categories need one when the wiki is on; an empty lot guide must never blank it.
+    if (!lot && o.wiki === true && !(g as string | undefined)?.trim()) return bad(`${at}: guide is required when wiki is true`);
+    if (lot && g !== undefined && !(g as string).trim()) return bad(`${at}: guide must not be empty`);
+    const pr = o.profiles;
+    if (pr !== undefined) {
+      if (!Array.isArray(pr) || pr.length > MAX_PROFILES || pr.some((p) => typeof p !== "string")) return bad(`${at}: profiles must be an array of at most ${MAX_PROFILES} strings`);
+      for (const p of pr as string[]) try { assertName("profile", p); } catch { return bad(`${at}: profiles holds an invalid profile name`); }
+      if (new Set(pr).size !== pr.length) return bad(`${at}: profiles holds a duplicate`);
+    }
+    return o as RawCategory;
+  });
+  const key = (p: string) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+  out.forEach((a, i) => out.forEach((b, j) => {
+    if (i < j && a.source && b.source && (inside(key(a.source), key(b.source)) || inside(key(b.source), key(a.source)))) bad(`items ${i} (${a.name}) and ${j} (${b.name}): sources must not contain one another`);
+  }));
+  return out;
+}
+
+export type LibraryConfig = { nfsRoot: string; logRoot: string; roots: string[]; forbidden: string[]; log: (m: string) => void };
+export type Library = {
+  categories(): Promise<Category[]>;           // builtin lot first; re-reads the file; keeps the last good content on a bad read (logs once per change)
+  sources(): Promise<string[]>;                // throws 503 while the file has never been read in this process; sourceRoot of every non-builtin category in the file (shape-valid), for the extra-path forbidden set
+};
+
+export function createLibrary(cfg: LibraryConfig): Library {
+  const p = paths(cfg.nfsRoot, cfg.logRoot);
+  let lastGood: RawCategory[] = [];
+  let everRead = false; // a clean parse (or a missing file) has happened in this process
+  const logged = new Map<string, string>(); // key -> last message, so an unchanged problem is logged once
+  const logOnce = (key: string, msg: string) => { if (logged.get(key) !== msg) { logged.set(key, msg); cfg.log(msg); } };
+
+  // A read that finishes after a newer one must not replace its result.
+  let seq = 0, readSeq = 0, done = { seq: 0, out: [] as Category[] };
+  const read = async (my: number): Promise<RawCategory[]> => {
+    try {
+      let text = "[]";
+      try {
+        if ((await stat(p.libraryFile)).size > MAX_BYTES) throw new Error("library.json: file is larger than 1 MiB");
+        text = await readFile(p.libraryFile, "utf8");
+      } catch (e: any) {
+        // The message of a file system error holds the full path; only its code is logged.
+        if (e?.code === "ENOENT") text = "[]"; else if (e?.code) throw new Error(`read failed (${e.code})`); else throw e;
+      }
+      const v = parseLibrary(text);
+      everRead = true;
+      if (my > readSeq) { readSeq = my; lastGood = v; }
+      logged.delete("file");
+    } catch (e: any) { logOnce("file", `library file unreadable, keeping last good: ${e.message}`); }
+    return lastGood;
+  };
+
+  return {
+    async categories() {
+      const my = ++seq, raw = await read(my);
+      const o = raw.find((c) => c.name === "lot");
+      const out: Category[] = [{ name: "lot", description: o?.description ?? LOT_DESCRIPTION, wiki: o?.wiki ?? true, guide: o?.guide, profiles: [], builtin: true, sourceRoot: cfg.logRoot, outRoot: p.lotsRoot }];
+      for (const c of raw) {
+        if (c.name === "lot" || cfg.roots.length === 0) continue;
+        try {
+          const [r] = await resolveExtraPaths([{ path: c.source! }], cfg.roots, cfg.forbidden);
+          logged.delete(`cat:${c.name}`);
+          out.push({ name: c.name, description: c.description!, wiki: c.wiki ?? false, guide: c.guide, profiles: c.profiles ?? [], builtin: false, sourceRoot: r.path, outRoot: path.join(p.libraryRoot, c.name) });
+        } catch { logOnce(`cat:${c.name}`, `library category "${c.name}" left out: its source is not an existing folder inside the library roots, or overlaps a private folder`); }
+      }
+      // Symlinks can make two different texts one folder; the later one in file order goes.
+      const kept = out.filter((c, i) => {
+        const dup = out.slice(0, i).find((e) => inside(c.sourceRoot, e.sourceRoot) || inside(e.sourceRoot, c.sourceRoot));
+        if (dup && !c.builtin) logOnce(`dup:${c.name}`, `library category "${c.name}" left out: its source overlaps the one of "${dup.name}"`);
+        else if (!dup) logged.delete(`dup:${c.name}`);
+        return !dup || c.builtin;
+      });
+      if (my < done.seq) return done.out;
+      done = { seq: my, out: kept };
+      return kept;
+    },
+    sources: async () => {
+      const raw = await read(++seq);
+      // Without any good read the forbidden set would be empty and a restricted source could be attached; fail closed.
+      if (!everRead) throw Object.assign(new Error("library registry is not readable"), { statusCode: 503 });
+      return raw.filter((c) => c.name !== "lot").map((c) => c.source!);
+    },
+  };
+}
+
+export const visibleTo = (c: Category, profile: string) => c.profiles.length === 0 || c.profiles.includes(profile);

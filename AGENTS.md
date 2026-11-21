@@ -13,3 +13,12 @@
 - 테스트: `test/examples/*.test.ts`를 함께 고치고 돌린다.
 - 운영 안내서(`docs/runbook.md`, `docs/ops-manual.html`)에 그 엔드포인트 설명이 있으면 같이 고친다.
 - 세 예제는 서로 코드를 가져다 쓰지 않는다. 같은 타입이 여러 곳에 있으므로 한 곳만 고치지 않는다.
+
+## 변경은 문서와 함께 끝낸다
+
+코드, 설정, 화면, 동작을 바꾸면 그 변경을 병합하기 전에 관련 문서를 최종 코드와 맞춘다. 문서가 맞지 않으면 그 작업은 끝난 것이 아니다.
+
+- 대상: `docs/`의 운영 문서(`runbook.md`, `ops-manual.html`, `design-overview.html`, `profile-session-faq.md`), 그 기능의 설계 문서(`docs/superpowers/specs/`), 주의사항 문서(`docs/*-cautions.md`), `single-node.env.example`, 예제의 `README.md`.
+- 기준은 코드다. 문서에 적는 이름, 기본값, 오류 문구, 화면 문구는 코드에서 찾아 대조한다.
+- 확인하지 않은 것과 남은 위험은 숨기지 않고 주의사항 문서에 적는다.
+- 고칠 문서가 없다고 판단했으면 무엇을 확인했는지 작업 보고에 적는다.

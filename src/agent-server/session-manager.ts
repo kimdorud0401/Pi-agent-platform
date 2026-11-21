@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { mergeExtraPaths, resolveExtraPaths } from "../shared/extra-paths.ts";
 import type { ExtraPath } from "../shared/extra-paths.ts";
+import { visibleTo } from "../shared/library.ts";
+import type { Category, Library } from "../shared/library.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
 import { assertName, ATTACH_MARK, uploadName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
@@ -31,6 +33,7 @@ export type ManagerConfig = {
   container?: ContainerSetup; // from the environment; absent or incomplete: container profiles answer 422
   log?: (warning: string) => void; // operator-facing warnings
   codeRepos?: CodeRepos; // from CODE_REPOS_FILE; absent: no profile gets code_at
+  library?: Library; // from LIBRARY_ROOTS; absent: sessions read lot data only
   _renew?: typeof renewLease; // test seam: replaces renewLease
   _beforeServerWrite?: () => Promise<void>; // test seam: runs at the start of every servers/<id>.json write
 };
@@ -384,9 +387,9 @@ export class SessionManager {
     if (own.length && !profile.allowSessionPaths) throw Object.assign(new Error("this profile no longer takes session paths; create a new session"), { statusCode: 422 });
     if (meta.workspace && !profile.sessionWorkspace) throw Object.assign(new Error("this profile no longer takes a workspace; create a new session"), { statusCode: 422 });
     // The workspace is resolved alone (it does not count toward the item cap) and goes first: extra[0] is its real path.
-    const [ws] = meta.workspace ? await this.resolveExtra([{ path: meta.workspace, write: true }]) : [];
+    const [ws] = meta.workspace ? await this.resolveExtra([{ path: meta.workspace, write: true }], profile.name) : [];
     const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
-    const extra = [...(ws ? [ws] : []), ...(await this.resolveExtra(mergeExtraPaths(profile.extraPaths, own))).filter((x) => !ws || fold(x.path) !== fold(ws.path))];
+    const extra = [...(ws ? [ws] : []), ...(await this.resolveExtra(mergeExtraPaths(profile.extraPaths, own), profile.name)).filter((x) => !ws || fold(x.path) !== fold(ws.path))];
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     await cp(profile.agentDir, agentDir, { recursive: true, force: true });
@@ -431,6 +434,40 @@ export class SessionManager {
       codeNames.push(n); codeDirs.push(d);
     }
     allowedRoots.push(...codeDirs); // at/ only: repo.git and tmp/ stay outside
+    // Library categories this profile may see, read-only; one whose folders cannot be had is dropped alone.
+    const libCats: Category[] = [];
+    for (const c of this.cfg.library ? (await this.cfg.library.categories()).filter((x) => !x.builtin && visibleTo(x, profile.name)) : []) {
+      try {
+        if (!(await stat(c.sourceRoot)).isDirectory()) throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
+        await mkdir(c.outRoot, { recursive: true });
+      } catch (e: any) { this.cfg.log?.(`profile ${profile.name}: library category "${c.name}" skipped: ${e?.code ?? e?.message}`); continue; }
+      libCats.push(c);
+    }
+    allowedRoots.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]));
+    // A stopped wiki that left folders behind stays readable and is marked as not updated.
+    // opendir stops at the first directory: a category may hold tens of thousands of entries.
+    const hasItems = async (d: string) => {
+      let dir;
+      try {
+        dir = await opendir(d);
+        for await (const e of dir) if (e.isDirectory()) return true;
+      } catch { /* unreadable counts as none */ } finally { await dir?.close().catch(() => {}); }
+      return false;
+    };
+    let libBlock = "";
+    if (libCats.length) {
+      if (!runtimeAtLeast15(profile.runtimeVersion) && !(await stat(path.join(agentDir, "SYSTEM.md")).then(() => true, () => false))) {
+        this.cfg.log?.(`profile ${profile.name}: [자료 라이브러리] block skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry it`);
+      } else {
+        const lines: string[] = [];
+        for (const c of libCats) {
+          const src = `원본 ${path.join(c.sourceRoot, "<항목>")}`, wiki = `위키 ${path.join(c.outRoot, "<항목>", "wiki")}`;
+          const tail = c.wiki ? `${src}, ${wiki} (index.md부터 읽는다)` : (await hasItems(c.outRoot)) ? `${src}, ${wiki} (갱신 중지)` : `${src} (위키 없음)`;
+          lines.push(`- ${c.name}: ${c.description}\n  ${tail}`);
+        }
+        libBlock = `\n[자료 라이브러리]\nlot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.\n${lines.join("\n")}\n`;
+      }
+    }
     const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(model ? { model } : {}), ...(this.cfg.log ? { log: this.cfg.log } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
@@ -440,6 +477,7 @@ export class SessionManager {
       ];
       if (mountUploads) mounts.push({ path: uploads, readOnly: true });
       if (codeNames.length) mounts.push({ path: CODE_TOOL_PATH, readOnly: true }, ...codeDirs.map((d) => ({ path: d, readOnly: true })));
+      mounts.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]).map((d) => ({ path: d, readOnly: true })));
       for (const dir of [this.p.lotsRoot, this.p.logRoot]) {
         if (await stat(dir).then((s) => s.isDirectory(), () => false)) mounts.push({ path: dir, readOnly: true });
       }
@@ -482,7 +520,7 @@ export class SessionManager {
 - ${path.join(this.p.lotsRoot, "<lot>")} (lot별 정제 결과. 위키는 그 아래 wiki 폴더. 읽기 전용)
 - ${path.join(this.p.logRoot, "<lot>")} (lot별 원본 로그. 읽기 전용)
 모든 lot을 읽을 수 있다. lot 목록은 위 폴더의 상위 폴더를 ls로 본다.
-${codeNames.length ? `
+${libBlock}${codeNames.length ? `
 [코드]
 읽을 수 있는 저장소: ${codeNames.join(", ")}
 코드를 보려면 먼저 code_at 도구로 폴더 경로를 받는다. 돌려받은 폴더는 읽기 전용이다.
@@ -500,8 +538,20 @@ ${lines}
     return spec;
   }
 
-  private resolveExtra(items: ExtraPath[]): Promise<ExtraPath[]> {
-    return items.length ? resolveExtraPaths(items, this.cfg.extraPathRoots, extraForbidden(this.cfg.nfsRoot, this.cfg.logRoot, this.cfg.localRunDir)) : Promise.resolve([]);
+  private async resolveExtra(items: ExtraPath[], profile: string): Promise<ExtraPath[]> {
+    if (!items.length) return [];
+    // Registered library sources are read through the library only, and the registry can change, so they are read per call.
+    const base = extraForbidden(this.cfg.nfsRoot, this.cfg.logRoot, this.cfg.localRunDir);
+    const sources = this.cfg.library ? await this.cfg.library.sources() : [];
+    try {
+      return await resolveExtraPaths(items, this.cfg.extraPathRoots, [...base, ...sources]);
+    } catch (e: any) {
+      // The caller sees the same refusal either way; the admin log says when a library source was the reason (no path value).
+      if (sources.length && e?.statusCode === 422 && await resolveExtraPaths(items, this.cfg.extraPathRoots, base).then(() => true, () => false)) {
+        this.cfg.log?.(`profile ${profile}: an extra path overlaps a library source`);
+      }
+      throw e;
+    }
   }
 
   async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean }> {
@@ -533,12 +583,12 @@ ${lines}
     const extra = input.extraPaths ?? [];
     if (extra.length) {
       if (!profile.allowSessionPaths) throw Object.assign(new Error("this profile does not take session paths"), { statusCode: 400 });
-      await this.resolveExtra(extra); // checked now for a fast error; the session meta keeps the paths as sent
+      await this.resolveExtra(extra, input.profile); // checked now for a fast error; the session meta keeps the paths as sent
     }
     if (input.workspace) {
       if (!profile.sessionWorkspace) throw Object.assign(new Error("this profile does not take a workspace"), { statusCode: 400 });
       if (input.lot) throw Object.assign(new Error("a workspace session cannot have a lot"), { statusCode: 400 });
-      await this.resolveExtra([{ path: input.workspace, write: true }]); // fast error; the meta keeps the value as sent
+      await this.resolveExtra([{ path: input.workspace, write: true }], input.profile); // fast error; the meta keeps the value as sent
     }
     if (await readJson<SessionMeta>(this.metaFile(input.profile, id))) throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
     const now = new Date().toISOString();

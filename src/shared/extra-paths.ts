@@ -37,7 +37,7 @@ const resolveRealAsync = async (target: string): Promise<string> => {
   }
 };
 
-const inside = (child: string, parent: string): boolean => {
+export const inside = (child: string, parent: string): boolean => {
   const rel = path.relative(fold(parent), fold(child));
   return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
 };

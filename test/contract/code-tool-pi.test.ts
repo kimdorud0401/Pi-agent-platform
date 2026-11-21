@@ -91,7 +91,7 @@ async function viaManager(codeRepos: string[], calls: (d: { at: string; git: str
   const root = mkdtempSync(path.join(tmpdir(), "ca-sm-"));
   const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
   mkdirSync(path.join(p.profileDir("p"), "agent"), { recursive: true });
-  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read", "grep", "find", "ls"], codeRepos }));
+  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.0", model: "internal/fake", tools: ["read", "grep", "find", "ls"], codeRepos }));
   writeFileSync(path.join(p.profileDir("p"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   const origin = path.join(root, "origin");
   mkdirSync(origin);
@@ -104,7 +104,7 @@ async function viaManager(codeRepos: string[], calls: (d: { at: string; git: str
   g(["commit", "-m", "c1"]);
   const file = path.join(root, "repos.json");
   writeFileSync(file, JSON.stringify([{ name: "r1", url: origin, branch: "release" }]));
-  const repos = createCodeRepos({ file, root: p.codeRoot, instanceId: "i1", fetchSec: 60, keepDays: 7, timeoutSec: 60, now: Date.now, log: () => {} });
+  const repos = createCodeRepos({ file, root: p.codeRoot, fetchSec: 60, keepDays: 7, timeoutSec: 60, now: Date.now, log: () => {} });
   const m = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
     adapters: { pi: piAdapter }, cliPathFor: () => process.env.PI_CLI ?? "", leaseTtlMs: 5000, renewMs: 500, codeRepos: repos });
   await m.start();

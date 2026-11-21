@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
+import { CodeError } from "../../src/agent-server/code-repos.ts";
 import { CODE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { assertLogRootSeparate, BusyError, cleanName, extraForbidden, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
@@ -1236,4 +1237,33 @@ test("code_at: 한도 직전(19)에 동시에 두 번 부르면 mayCreate가 참
   calls.length = 0;
   await Promise.all([h({ repo: "r1" }, sig), h({ repo: "r1" }, sig)]);
   assert.deepEqual(calls.map((c) => c.mayCreate).sort(), [false, true]);
+});
+
+test("code_at: 시간 초과로 끝난 호출은 슬롯을 쓴 채로 두고, 다른 실패는 돌려준다", async () => {
+  for (const [msg, lastMayCreate] of [["timed out", false], ["unknown repository", true]] as const) {
+    const { mk, specs, fake, calls } = codeSetup({ codeRepos: ["r1"] });
+    let fail = true;
+    const flaky = { ...fake, resolve: async (req: any) => { calls.push(req); if (fail) throw new CodeError(msg); return { path: "/x", commit: "c", text: "T", created: false }; } };
+    const m = mk("s1", { codeRepos: flaky as any });
+    await m.start();
+    await m.send("p1", (await m.create(plain())).id, "x");
+    const h = specs[0]!.codeAt!.handle, sig = new AbortController().signal;
+    for (let i = 0; i < 20; i++) await assert.rejects(h({ repo: "r1" }, sig), new RegExp(msg));
+    fail = false;
+    await h({ repo: "r1" }, sig);
+    assert.equal(calls.at(-1).mayCreate, lastMayCreate, msg);
+  }
+});
+
+test("code_at: Pi 1.5 미만이고 SYSTEM.md가 없으면 코드 기능을 주지 않고 한 줄 남긴다", async () => {
+  const { mk, specs, fake, logs, writeProfile } = codeSetup({ codeRepos: ["r1"] });
+  writeProfile({ runtimeVersion: "1.4.0", codeRepos: ["r1"] });
+  const m = mk("s1", { codeRepos: fake as any, log: (w) => logs.push(w) });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const sp = specs[0]!;
+  assert.equal(sp.codeAt, undefined);
+  assert.ok(!sp.allowedRoots.includes(fake.atDir("r1")));
+  assert.equal(logs.filter((l) => l.includes("code repositories skipped")).length, 1, String(logs));
+  assert.equal(existsSync(fake.atDir("r1")), false);
 });

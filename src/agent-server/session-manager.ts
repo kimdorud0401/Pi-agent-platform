@@ -417,9 +417,12 @@ export class SessionManager {
     const model = meta.model && runtimeAtLeast15(profile.runtimeVersion) && (await listModelRefs(profile.agentDir)).includes(meta.model) ? meta.model : undefined;
     allowedRoots.push(...extra.slice(meta.workspace ? 1 : 0).map((x) => x.path)); // the workspace is already in the list as cwd
     // Names this session may read: the profile's choice that the server knows. Unknown ones are skipped with a warning.
-    const known = this.cfg.codeRepos && profile.codeRepos.length ? await this.cfg.codeRepos.names() : [];
+    // Without a SYSTEM.md on Pi < 1.5 the [코드] block cannot be written, so the tool would be given without the repository names: no code feature then.
+    const codeOff = !!this.cfg.codeRepos && profile.codeRepos.length > 0 && !runtimeAtLeast15(profile.runtimeVersion) && !(await stat(path.join(agentDir, "SYSTEM.md")).then(() => true, () => false));
+    if (codeOff) this.cfg.log?.(`profile ${profile.name}: code repositories skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [코드] instructions`);
+    const known = this.cfg.codeRepos && profile.codeRepos.length && !codeOff ? await this.cfg.codeRepos.names() : [];
     const codeNames: string[] = [];
-    for (const n of profile.codeRepos) if (this.cfg.codeRepos && !known.includes(n)) this.cfg.log?.(`profile ${profile.name}: code repository "${n}" is not configured on this server`);
+    for (const n of profile.codeRepos) if (this.cfg.codeRepos && !codeOff && !known.includes(n)) this.cfg.log?.(`profile ${profile.name}: code repository "${n}" is not configured on this server`);
     const codeDirs: string[] = [];
     for (const n of profile.codeRepos.filter((x) => known.includes(x))) {
       const d = this.cfg.codeRepos!.atDir(n);
@@ -461,7 +464,8 @@ export class SessionManager {
           const r = await codeRepos.resolve({ repo: args.repo, ...(args.time !== undefined ? { time: args.time } : {}), allowed: codeNames, mayCreate, signal });
           if (mayCreate && !r.created) count(-1);
           return r.text;
-        } catch (e) { if (mayCreate) count(-1); throw e; }
+        // A timed-out or aborted call may still create its folder in the background, so that reservation stays used.
+        } catch (e) { if (mayCreate && !(e instanceof CodeError && e.message === "timed out")) count(-1); throw e; }
       } };
     }
     // Without these lines a session that is not tied to a lot has no way to know where lot data lives (its cwd is the session folder).

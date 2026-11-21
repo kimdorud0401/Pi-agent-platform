@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { access, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -20,6 +20,8 @@ export function parseCodeRepos(text: string): CodeRepo[] {
     if (typeof name !== "string") return bad(`item ${i}: name must be a string`);
     try { assertName("repository", name); } catch (e: any) { return bad(`item ${i}: ${e.message}`); }
     if (typeof url !== "string" || !url) return bad(`item ${i}: url must be a non-empty string`);
+    // A password or token in the url would end up in shared storage and logs; the message does not echo the url.
+    if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#@]*:[^/?#@]*@/i.test(url)) return bad(`item ${i}: url must not contain credentials`);
     if (typeof branch !== "string" || !branch) return bad(`item ${i}: branch must be a non-empty string`);
     if (seen.has(name)) return bad(`duplicate name "${name}"`);
     seen.add(name);
@@ -29,7 +31,7 @@ export function parseCodeRepos(text: string): CodeRepo[] {
 
 export type CodeAtResult = { path: string; commit: string; text: string; created: boolean };
 export type CodeReposConfig = {
-  file: string; root: string; instanceId: string; fetchSec: number; keepDays: number; timeoutSec: number;
+  file: string; root: string; fetchSec: number; keepDays: number; timeoutSec: number;
   now: () => number; log: (m: string) => void;
   // test seams: wait for a busy fetch lock, and the rename cleanup uses to move a folder out of at/
   _lockWaitMs?: number; _rename?: typeof rename;
@@ -43,10 +45,20 @@ export type CodeRepos = {
 
 // GIT_LFS_SKIP_SMUDGE: never download LFS objects while checking out.
 // Every git call has a time limit (the process is killed on expiry), or a remote that stops answering would hang the lock forever.
+// Running git children are killed when the server exits, so none outlives it.
+const children = new Set<ChildProcess>();
+let exitHooked = false;
+export const killGitChildren = () => { for (const c of children) c.kill("SIGKILL"); children.clear(); };
+export const trackGitChild = (c: ChildProcess) => {
+  if (!exitHooked) { exitHooked = true; process.on("exit", killGitChildren); }
+  children.add(c);
+  c.once("close", () => children.delete(c));
+};
+export const runningGitChildren = () => children.size;
 const runGit = (args: string[], env: Record<string, string | undefined>, timeout: number) =>
   new Promise<string>((resolve, reject) =>
-    execFile("git", args, { env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1", ...env }, maxBuffer: 16 << 20, windowsHide: true, timeout, killSignal: "SIGKILL" }, (err, out, errOut) =>
-      err ? reject(new Error(`git ${args[0]} failed: ${errOut || err.message}`)) : resolve(out)));
+    trackGitChild(execFile("git", args, { env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1", ...env }, maxBuffer: 16 << 20, windowsHide: true, timeout, killSignal: "SIGKILL" }, (err, out, errOut) =>
+      err ? reject(new Error(`git ${args[0]} failed: ${errOut || err.message}`)) : resolve(out))));
 const CLONE_MS = 1_800_000, LOCK_WAIT_MS = 15_000;
 
 export async function gitAvailable(): Promise<boolean> {
@@ -88,10 +100,13 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     try {
       const head = (await git(["--git-dir", gitDir, "rev-parse", `refs/heads/${r.branch}`])).trim();
       const commits = new Set((await readdir(at).catch(() => [] as string[])).map((n) => n.replace(/\.used$/, "")).filter((n) => /^[0-9a-f]{40}$/.test(n) && n !== head));
+      let budget = 5; // at most 5 per pass, so a cleanup cannot outlast the lock's stale time; the rest go in later passes
       for (const c of commits) {
+        if (budget <= 0) break;
         try {
           const st = (await stat(join(at, `${c}.used`)).catch(() => null)) ?? (await stat(join(at, c)).catch(() => null));
           if (!st || st.mtimeMs >= cutoff) continue;
+          budget--;
           const gone = join(tmp, randomUUID());
           if (await exists(join(at, c))) await mv(join(at, c), gone);
           await rm(join(at, `${c}.used`), { force: true });
@@ -261,7 +276,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
         if (!req.mayCreate) throw new CodeError("too many code versions in this session");
         try { created = await makeFolder(gitDir, r.name, commit, dest); } catch (e) { return notAvailable(e); }
       }
-      // The .used mtime tells cleanup (later task) which versions are still wanted.
+      // The .used mtime tells cleanup which versions are still wanted.
       const used = `${dest}.used`;
       try { await writeFile(used, "", { flag: "a" }); await utimes(used, cfg.now() / 1000, cfg.now() / 1000); } catch (e: any) { cfg.log(`code repo ${r.name}: .used not updated: ${e.message}`); }
       const basis = req.time !== undefined

@@ -40,7 +40,7 @@ if (env.CODE_REPOS_FILE) {
   try { parseCodeRepos(readFileSync(env.CODE_REPOS_FILE, "utf8")); } catch (e) { fail(`CODE_REPOS_FILE: ${(e as Error).message.replace(/^CODE_REPOS_FILE: /, "")}`); }
   if (!(await gitAvailable())) fail("CODE_REPOS_FILE is set but git is not available");
   codeRepos = createCodeRepos({
-    file: env.CODE_REPOS_FILE, root: paths(env.NFS_ROOT!, env.LOG_ROOT!).codeRoot, instanceId: env.ADVERTISE_ADDR!,
+    file: env.CODE_REPOS_FILE, root: paths(env.NFS_ROOT!, env.LOG_ROOT!).codeRoot,
     fetchSec: intEnv("CODE_FETCH_SEC", 300, 86400), keepDays: intEnv("CODE_KEEP_DAYS", 30, 3650), timeoutSec: intEnv("CODE_TIMEOUT_SEC", 300, 3600),
     now: Date.now, log: (m) => app.log.warn(m),
   });

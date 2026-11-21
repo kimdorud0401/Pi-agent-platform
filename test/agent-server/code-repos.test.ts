@@ -5,7 +5,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { CodeError, createCodeRepos, gitAvailable, parseCodeRepos } from "../../src/agent-server/code-repos.ts";
+import { spawn } from "node:child_process";
+import { CodeError, createCodeRepos, gitAvailable, killGitChildren, parseCodeRepos, runningGitChildren, trackGitChild } from "../../src/agent-server/code-repos.ts";
 
 const NOW = Date.parse("2026-06-01T00:00:00Z");
 
@@ -36,7 +37,7 @@ const setup = (o: { fetchSec?: number; timeoutSec?: number; keepDays?: number; l
   const root = path.join(dir, "code");
   const logs: string[] = [];
   let now = NOW;
-  const repos = createCodeRepos({ file, root, instanceId: "i1", fetchSec: o.fetchSec ?? 60, keepDays: o.keepDays ?? 7, timeoutSec: o.timeoutSec ?? 60, now: () => now, log: (m) => logs.push(m), _lockWaitMs: o.lockWaitMs, _rename: o.rename });
+  const repos = createCodeRepos({ file, root, fetchSec: o.fetchSec ?? 60, keepDays: o.keepDays ?? 7, timeoutSec: o.timeoutSec ?? 60, now: () => now, log: (m) => logs.push(m), _lockWaitMs: o.lockWaitMs, _rename: o.rename });
   const ask = (time?: string, extra: Record<string, unknown> = {}) => repos.resolve({ repo: "r1", time, allowed: ["r1"], mayCreate: true, ...extra });
   return { dir, root, repos, ask, logs, file, origin: path.join(dir, "origin"), setNow: (t: number) => { now = t; }, now: () => now };
 };
@@ -52,6 +53,30 @@ test("parseCodeRepos: 올바른 배열과 잘못된 모양", () => {
     "{}", "not json", JSON.stringify([{ name: "../x", url: "u", branch: "b" }]), JSON.stringify([{ name: "r", url: "", branch: "b" }]),
     JSON.stringify([{ name: "r", url: "u", branch: "" }]), JSON.stringify([ok[0], ok[0]]),
   ]) assert.throws(() => parseCodeRepos(bad), /^Error: CODE_REPOS_FILE:/);
+});
+
+test("parseCodeRepos: 자격 증명이 든 url은 거부하고 주소를 메시지에 싣지 않는다", () => {
+  const mk = (url: string) => JSON.stringify([{ name: "r", url, branch: "b" }]);
+  for (const url of ["https://user:token@host/x.git", "ssh://git:pw@host/x.git"]) {
+    assert.throws(() => parseCodeRepos(mk(url)), (e: any) => /^CODE_REPOS_FILE:/.test(e.message) && !e.message.includes("token") && !e.message.includes("host") && !e.message.includes("pw"));
+  }
+  for (const url of ["ssh://git@host/x.git", "git@host:team/x.git", "https://host/x.git", "/srv/repos/x.git", "C:\\repos\\x.git"]) {
+    assert.equal(parseCodeRepos(mk(url))[0]!.url, url);
+  }
+});
+
+test("git 자식 프로세스: 끝나면 목록에서 빠지고, 종료 함수는 멈춰 있는 자식을 죽인다", async () => {
+  const { ask } = setup();
+  await ask();
+  assert.equal(runningGitChildren(), 0);
+  const c = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore", windowsHide: true });
+  const closed = new Promise<void>((r) => c.once("close", () => r()));
+  trackGitChild(c);
+  assert.equal(runningGitChildren(), 1);
+  killGitChildren();
+  await closed;
+  assert.equal(runningGitChildren(), 0);
+  assert.ok(c.killed);
 });
 
 test("time 없이 최신 커밋 폴더를 만든다", async () => {
@@ -333,6 +358,22 @@ test("정리: 오래된 커밋 폴더와 하루 넘은 tmp만 지우고 브랜�
   setNow(NOW + 40 * DAY);
   await ask();
   assert.ok(fs.existsSync(v4.path));
+});
+
+test("정리: 한 번에 오래된 폴더 5개까지만 지우고 나머지는 다음 번에 지운다", async () => {
+  const { ask, setNow, root } = setup({ keepDays: 7, fetchSec: 60 });
+  const head = await ask();
+  const at = path.join(root, "r1", "at");
+  const olds = Array.from({ length: 7 }, (_, i) => path.join(at, String(i + 1).repeat(40)));
+  for (const d of olds) { fs.mkdirSync(d); fs.utimesSync(d, (NOW - 10 * DAY) / 1000, (NOW - 10 * DAY) / 1000); }
+  setNow(NOW + 120_000);
+  await ask();
+  assert.equal(olds.filter((d) => fs.existsSync(d)).length, 2);
+  assert.ok(fs.existsSync(head.path));
+  setNow(NOW + 240_000);
+  await ask();
+  assert.equal(olds.filter((d) => fs.existsSync(d)).length, 0);
+  assert.ok(fs.existsSync(head.path));
 });
 
 test("warm: repo.git이 생기고, 틀린 주소는 던지지 않고 log에 남긴다", async () => {

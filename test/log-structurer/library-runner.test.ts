@@ -30,12 +30,16 @@ function rig(first: Category[]) {
   const logs: Record<string, unknown>[] = [];
   const failStart = new Set<string>();
   const library: Library = { categories: async () => { if (set.cats instanceof Error) throw set.cats; return set.cats; }, sources: async () => [] };
-  const make = (c: Category) => ({
+  const failMake = new Set<string>();
+  const make = (c: Category) => {
+    if (failMake.has(c.name)) throw new Error("make boom");
+    return {
     start: async () => { calls.push(`start ${c.name}:${c.guide ?? ""}`); if (failStart.has(c.name)) throw new Error("boom"); },
     stop: async () => void calls.push(`stop ${c.name}`),
-  });
+    };
+  };
   const runner = createLibraryRunner({ library, make, scanMs: 20, log: (o) => void logs.push(o) });
-  return { set, calls, logs, failStart, runner };
+  return { set, calls, logs, failStart, failMake, runner };
 }
 
 test("시작: wiki 켠 카테고리마다 한 번, 끈 것은 안 부름, 등록부 없으면 lot만", async () => {
@@ -115,6 +119,90 @@ test("나중 확인에서 lot이 던지면 기록하고 다시 시도, 죽지 �
   t.failStart.clear();
   await until(() => t.runner.running().includes("lot"));
   await t.runner.stop();
+});
+
+// One scripted answer per check; the last one repeats. Resolves checks() once the script has been consumed.
+function scripted(answers: Category[][], opts: { startGate?: Promise<void> } = {}) {
+  let n = 0;
+  const calls: string[] = [];
+  const library: Library = { categories: async () => answers[Math.min(n++, answers.length - 1)], sources: async () => [] };
+  const make = (c: Category) => ({
+    start: async () => { calls.push(`start ${c.name}`); await opts.startGate; },
+    stop: async () => void calls.push(`stop ${c.name}`),
+  });
+  const runner = createLibraryRunner({ library, make, scanMs: 10, log: () => {} });
+  return { runner, calls, checks: () => n };
+}
+
+test("한 번만 빠졌다 돌아오면 멈추지도 다시 만들지도 않고, 두 번 연속 빠지면 한 번 멈춤", async () => {
+  const lot = cat("lot"), a = cat("a");
+  const flap = scripted([[lot, a], [lot], [lot, a], [lot, a]]);
+  await flap.runner.start();
+  await until(() => flap.checks() >= 6);
+  assert.deepEqual(flap.calls, ["start lot", "start a"]);
+  await flap.runner.stop();
+  const gone = scripted([[lot, a], [lot], [lot]]);
+  await gone.runner.start();
+  await until(() => !gone.runner.running().includes("a"));
+  await until(() => gone.checks() >= 6);
+  assert.deepEqual(gone.calls.filter((c) => c.endsWith(" a")), ["start a", "stop a"]);
+  await gone.runner.stop();
+  const off = scripted([[lot, a], [lot, { ...a, wiki: false }], [lot, a]]); // wiki off for one check only
+  await off.runner.start();
+  await until(() => off.checks() >= 6);
+  assert.deepEqual(off.calls, ["start lot", "start a"]);
+  await off.runner.stop();
+});
+
+test("lot의 description만 바뀌면 재시작하지 않고, guide가 있으면 재시작", async () => {
+  const t = scripted([[cat("lot", { guide: undefined })], [cat("lot", { guide: undefined, description: "new" })]]);
+  await t.runner.start();
+  await until(() => t.checks() >= 5);
+  assert.deepEqual(t.calls, ["start lot"]);
+  await t.runner.stop();
+  const g = scripted([[cat("lot")], [cat("lot", { description: "new" })]]);
+  await g.runner.start();
+  await until(() => g.calls.length >= 3);
+  assert.deepEqual(g.calls.slice(0, 3), ["start lot", "stop lot", "start lot"]);
+  await g.runner.stop();
+});
+
+test("make가 던지면 start 실패처럼 기록하고 다시 시도, 처음 시작에서는 lot만 치명적", async () => {
+  const t = rig([cat("lot"), cat("a")]);
+  t.failMake.add("a");
+  await t.runner.start();
+  assert.deepEqual(t.runner.running(), ["lot"]);
+  assert.ok(t.logs.some((l) => l.category === "a" && l.msg === "category start failed, will retry" && l.error === "make boom"));
+  t.failMake.clear();
+  await until(() => t.runner.running().includes("a"));
+  await t.runner.stop();
+  const u = rig([cat("lot")]);
+  u.failMake.add("lot");
+  await assert.rejects(u.runner.start(), /make boom/);
+  assert.deepEqual(u.runner.running(), []);
+});
+
+test("등록부에서 없어진 카테고리는 멈춤", async () => {
+  const t = rig([cat("lot"), cat("a")]);
+  await t.runner.start();
+  t.set.cats = [cat("lot")];
+  await until(() => t.calls.includes("stop a"));
+  assert.deepEqual(t.runner.running(), ["lot"]);
+  await t.runner.stop();
+});
+
+test("확인이 진행 중일 때 stop()을 부르면 아무것도 남지 않음", async () => {
+  let open!: () => void;
+  const gate = new Promise<void>((r) => (open = r));
+  const t = scripted([[cat("lot"), cat("a")]], { startGate: gate });
+  const started = t.runner.start();
+  await until(() => t.calls.length === 1); // first start is blocked on the gate
+  const stopped = t.runner.stop();
+  open();
+  await Promise.allSettled([started, stopped]);
+  await stopped;
+  assert.deepEqual(t.runner.running(), []);
+  assert.equal(t.calls.filter((c) => c.startsWith("start")).length, t.calls.filter((c) => c.startsWith("stop")).length);
 });
 
 test("통합: 카테고리 sc의 출력이 outRoot에 생기고, wiki를 껐다 켜도 이어서 처리", async () => {

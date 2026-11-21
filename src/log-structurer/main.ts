@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { assertLogRootSeparate } from "../agent-server/session-manager.ts";
+import { assertLogRootSeparate, extraForbidden } from "../agent-server/session-manager.ts";
 import { parseExtraRoots } from "../shared/extra-paths.ts";
 import { createLibrary, type Category } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
@@ -56,13 +56,13 @@ try {
   const rel = path.relative(fold(path.resolve(env.NFS_ROOT!)), fold(path.resolve(runDir)));
   if (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel)) throw new Error("WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys");
   // The library folders are read by the wiki agent: never the private ones.
-  libraryRoots.push(...parseExtraRoots(env.LIBRARY_ROOTS, [path.join(env.NFS_ROOT!, "agent"), env.LOG_ROOT!, runDir], "LIBRARY_ROOTS"));
+  libraryRoots.push(...parseExtraRoots(env.LIBRARY_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, runDir), "LIBRARY_ROOTS"));
   await prepareRunDir(runDir);
 } catch (e) { fail((e as Error).message); }
 
 // The Pi limit is per process: every lot shares this one wiki runner.
 const wiki = createWiki({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, profile, runDir, timeoutSec, maxConcurrent, instanceId, log });
-const lib = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: [path.join(env.NFS_ROOT!, "agent"), env.LOG_ROOT!, runDir], log: (m) => log({ msg: m }) });
+const lib = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, runDir), log: (m) => log({ msg: m }) });
 // The built-in lot with no override runs exactly as before (no collection); any other category, or a lot with its own guide, gets one.
 const make = (c: Category) => new Structurer({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, rangeBytes, encodings, passBudgetMs: scanMs, tailSettleMs: scanMs * 5, idleStopMs, now: Date.now, log,

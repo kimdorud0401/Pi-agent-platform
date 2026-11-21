@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, test } from "node:test";
+// @ts-expect-error plain JS examples without type declarations
+import { ApiError, agentWeb } from "../../examples/web-client/agent-web.js";
+// @ts-expect-error
+import { createServer } from "../../examples/web-client/server.mjs";
+
+// 가짜 관문: 받은 요청을 적어 두고, 메시지에는 묶음 중간에서 끊은 스트림으로 답한다.
+const seen: { method: string; url: string; headers: http.IncomingHttpHeaders; body: string }[] = [];
+const gw = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c)).on("end", () => {
+    seen.push({ method: req.method!, url: req.url!, headers: req.headers, body });
+    const json = (code: number, o: unknown) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(o));
+    if (req.url === "/auth/me") return req.headers.authorization || req.headers.cookie ? json(200, { subject: "alice", admin: false, profiles: ["p1"] }) : json(401, { error: "unauthorized" });
+    if (req.url === "/auth/password-login") return void res.writeHead(204, { "set-cookie": "agent_session=x; HttpOnly" }).end();
+    if (req.url === "/v1/profiles") return json(200, [{ name: "p1" }]);
+    if (req.url === "/v1/sessions") return json(200, { id: "s1", ...JSON.parse(body) });
+    if (req.url!.endsWith("/messages")) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const all = Buffer.from(`data: ${JSON.stringify({ type: "text", delta: "안" })}\n\ndata: ${JSON.stringify({ type: "done", text: "안녕", usage: { input: 1, output: 2 } })}\n\n`);
+      res.write(all.subarray(0, 20));
+      return void setTimeout(() => res.end(all.subarray(20)), 10);
+    }
+    json(404, { error: "not found" });
+  });
+});
+const listen = (s: http.Server) => new Promise<string>((r) => s.listen(0, "127.0.0.1", () => r(`http://127.0.0.1:${(s.address() as AddressInfo).port}`)));
+const gwUrl = await listen(gw);
+const withKey = createServer({ agentUrl: gwUrl, key: "ak_secret" }), plain = createServer({ agentUrl: gwUrl });
+const keyUrl = await listen(withKey), plainUrl = await listen(plain);
+after(() => { for (const s of [gw, withKey, plain]) { s.closeAllConnections(); s.close(); } });
+
+test("웹 예제(키 방식): 서버가 키를 붙이고 쿠키는 넘기지 않음, 모듈이 스트림 답을 돌려줌", async () => {
+  const api = agentWeb({ base: keyUrl });
+  assert.equal((await api.me()).subject, "alice");
+  const s = await api.createSession("p1", { name: "n" });
+  const types: string[] = [];
+  assert.deepEqual(await api.send(s, { message: "hi", timeoutSec: 5 }, (e: any) => void types.push(e.type)), { text: "안녕", usage: { input: 1, output: 2 } });
+  assert.deepEqual(types, ["text", "done"]);
+  assert.deepEqual(JSON.parse(seen.at(-1)!.body), { message: "hi", timeoutSec: 5, stream: true });
+  await fetch(keyUrl + "/v1/profiles", { headers: { cookie: "agent_session=stolen" } });
+  assert.equal(seen.at(-1)!.headers.authorization, "Bearer ak_secret");
+  assert.equal(seen.at(-1)!.headers.cookie, undefined);
+});
+
+test("웹 예제(키 방식): 다른 사이트에서 온 변경 요청은 관문에 넘기지 않음", async () => {
+  const n = seen.length;
+  const post = (origin: string) => fetch(keyUrl + "/v1/sessions", { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ profile: "p1" }) });
+  assert.equal((await post("https://evil.example")).status, 403);
+  assert.equal(seen.length, n);
+  assert.equal((await post(keyUrl)).status, 200);
+});
+
+test("웹 예제(쿠키 방식): 쿠키와 Origin을 그대로 넘기고 키는 붙이지 않음", async () => {
+  const api = agentWeb({ base: plainUrl });
+  assert.equal(await api.me(), null);
+  const r = await fetch(plainUrl + "/auth/password-login", { method: "POST", headers: { origin: plainUrl, "content-type": "application/json" }, body: JSON.stringify({ id: "a", password: "b" }) });
+  assert.equal(r.status, 204);
+  assert.match(r.headers.get("set-cookie") ?? "", /agent_session=x/);
+  assert.equal(seen.at(-1)!.headers.origin, plainUrl);
+  await fetch(plainUrl + "/v1/profiles", { headers: { cookie: "agent_session=x" } });
+  assert.equal(seen.at(-1)!.headers.cookie, "agent_session=x");
+  assert.equal(seen.at(-1)!.headers.authorization, undefined);
+  await assert.rejects(agentWeb({ base: plainUrl }).sessions("p1"), (e: any) => e instanceof ApiError && e.status === 404);
+});
+
+test("웹 예제: 화면 파일 두 개만 내고 그 밖은 404", async () => {
+  const n = seen.length;
+  assert.match(await (await fetch(plainUrl + "/")).text(), /agent-web\.js/);
+  assert.match((await fetch(plainUrl + "/agent-web.js")).headers.get("content-type") ?? "", /javascript/);
+  for (const p of ["/server.mjs", "/../client.ts", "/README.md"]) assert.equal((await fetch(plainUrl + p)).status, 404, p);
+  assert.equal(seen.length, n);
+});

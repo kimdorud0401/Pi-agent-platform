@@ -1,14 +1,18 @@
 // Real-runtime contract tests: container isolation with real Pi (needs CONTAINER_TEST_RUNTIME, CONTAINER_TEST_IMAGE, PI_CLI; not on Windows).
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { createCodeRepos } from "../../src/agent-server/code-repos.ts";
+import type { CodeRepos } from "../../src/agent-server/code-repos.ts";
 import { containerName, parseContainerEnv } from "../../src/agent-server/container.ts";
 import type { ContainerConfig } from "../../src/agent-server/container.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import { createLibrary } from "../../src/shared/library.ts";
+import type { Library } from "../../src/shared/library.ts";
 import { createGeneration } from "../../src/shared/lease.ts";
 import { paths } from "../../src/shared/paths.ts";
 import { startFakeModel } from "../fixtures/fake-model.mjs";
@@ -27,7 +31,9 @@ after(async () => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
-async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host") {
+type Extras = { profile?: object; codeRepos?: CodeRepos; library?: Library };
+// `extras` gets the temp root and the paths helper so a test can build a CodeRepos or Library that lives beside the manager.
+async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host", extras?: (c: { root: string; nfsRoot: string; logRoot: string; p: ReturnType<typeof paths> }) => Extras) {
   const serverId = `ct-${Math.random().toString(36).slice(2)}`;
   const setup = parseContainerEnv({
     CONTAINER_RUNTIME: process.env.CONTAINER_TEST_RUNTIME, CONTAINER_IMAGE: process.env.CONTAINER_TEST_IMAGE,
@@ -41,14 +47,16 @@ async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host") {
   dirs.push(root);
   const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
   const p = paths(nfsRoot, logRoot);
+  const ex = extras?.({ root, nfsRoot, logRoot, p }) ?? {};
   mkdirSync(path.join(p.profileDir("p"), "agent"), { recursive: true });
-  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify(PROFILE));
+  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify({ ...PROFILE, ...ex.profile }));
   writeFileSync(path.join(p.profileDir("p"), "agent", "models.json"),
     JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   const logs: string[] = [];
   const m = new SessionManager({
     nfsRoot, logRoot, serverId, addr: "s:1", maxActive: 10, extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
     cliPathFor: () => process.env.PI_CLI!, container: cfg, leaseTtlMs: 5000, renewMs: 300, log: (w) => logs.push(w),
+    ...(ex.codeRepos ? { codeRepos: ex.codeRepos } : {}), ...(ex.library ? { library: ex.library } : {}),
   });
   managers.push(m);
   await m.start();
@@ -65,7 +73,14 @@ async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host") {
     assert.ok(msgs.length > 0, "model received a tool result");
     return JSON.stringify(msgs.map((x: any) => x.content));
   };
-  return { m, p, cfg, rt, sh, sessionDir, nfsRoot, logs };
+  // Queues the given tool calls (in order, after any already queued) and sends once; returns the tool results and the first request the model saw.
+  const run = async (id: string, calls: { tool: string; args: object }[]) => {
+    for (const c of calls) model.queueToolCall(c.tool, c.args);
+    await m.send("p", id, "go");
+    const tools = (model.lastBody().messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => String(x.content));
+    return { tools, first: JSON.stringify(model.bodies()[0]) };
+  };
+  return { m, p, cfg, rt, sh, run, sessionDir, nfsRoot, logs, root };
 }
 
 test("컨테이너: pi/ 쓰기는 성공하고 소유자는 서버 계정", T, async () => {
@@ -164,4 +179,85 @@ test("컨테이너: stop() 뒤 이 서버의 컨테이너가 남지 않음", T, 
   assert.notEqual(rt("ps", "-aq", "--filter", `label=agent-server=${cfg.serverTag}`), "");
   await m.stop();
   assert.equal(rt("ps", "-aq", "--filter", `label=agent-server=${cfg.serverTag}`), "");
+});
+
+// A temp git origin with one commit on branch "release"; returns a real CodeRepos over it and the commit folder code_at will hand out.
+function codeFixture(root: string, codeRoot: string) {
+  const origin = path.join(root, "origin");
+  mkdirSync(origin);
+  const g = (args: string[]) => execFileSync("git", args, { cwd: origin, encoding: "utf8" }).trim();
+  g(["init", "-b", "release"]); g(["config", "user.name", "t"]); g(["config", "user.email", "t@example.com"]); g(["config", "core.autocrlf", "false"]);
+  writeFileSync(path.join(origin, "a.txt"), "code-v3");
+  g(["add", "."]); g(["commit", "-m", "c1"]);
+  const file = path.join(root, "repos.json");
+  writeFileSync(file, JSON.stringify([{ name: "r1", url: origin, branch: "release" }]));
+  const repos = createCodeRepos({ file, root: codeRoot, fetchSec: 60, keepDays: 7, timeoutSec: 60, now: Date.now, log: () => {} });
+  return { repos, at: path.join(repos.atDir("r1"), g(["rev-parse", "HEAD"])), git: path.join(path.dirname(repos.atDir("r1")), "repo.git") };
+}
+
+test("컨테이너: code_at으로 받은 폴더는 read와 bash로 읽히고 쓸 수 없으며 repo.git은 보이지 않음", T, async () => {
+  let fx!: ReturnType<typeof codeFixture>;
+  const { run, sessionDir } = await setup(undefined, ({ root, p }) => {
+    fx = codeFixture(root, p.codeRoot);
+    return { profile: { codeRepos: ["r1"], runtimeVersion: "1.5.0" }, codeRepos: fx.repos };
+  });
+  const s = await sessionDir();
+  const r = await run(s.id, [
+    { tool: "code_at", args: { repo: "r1" } },
+    { tool: "read", args: { path: path.join(fx.at, "a.txt") } },
+    { tool: "bash", args: { command: `cat ${fx.at}/a.txt; touch ${fx.at}/w; echo rc_write=$?; ls ${fx.git}; echo rc_git=$?` } },
+  ]);
+  const all = r.tools.join("\n");
+  assert.ok(r.tools.some((t) => t.includes("code-v3") && !t.includes("rc_write")), `read tool: ${all}`);
+  const bash = r.tools.find((t) => t.includes("rc_write"))!;
+  assert.ok(bash.includes("code-v3"), `bash cat: ${bash}`);
+  assert.match(bash, /rc_write=[1-9]/);
+  assert.match(bash, /rc_git=[1-9]/);
+  assert.ok(!existsSync(path.join(fx.at, "w")));
+  assert.ok(!bash.includes("HEAD"), bash); // no listing of repo.git
+});
+
+test("컨테이너: 라이브러리는 보이는 분류의 원본과 산출물을 읽기만 하고 제한된 분류는 보이지 않음", T, async () => {
+  const dirs = { ext: "", srcA: "", srcB: "", outA: "", outB: "" };
+  const { run, sessionDir } = await setup(undefined, ({ root, nfsRoot, logRoot, p }) => {
+    dirs.ext = path.join(root, "ext");
+    dirs.srcA = path.join(dirs.ext, "a"); dirs.srcB = path.join(dirs.ext, "b");
+    dirs.outA = path.join(p.libraryRoot, "A"); dirs.outB = path.join(p.libraryRoot, "B");
+    for (const d of [dirs.srcA, path.join(dirs.srcA, "i1"), dirs.srcB, path.join(dirs.srcB, "i1"), path.join(dirs.outA, "i1"), path.join(dirs.outB, "i1")]) mkdirSync(d, { recursive: true });
+    writeFileSync(path.join(dirs.srcA, "i1", "raw.txt"), "srcA-content");
+    writeFileSync(path.join(dirs.outA, "i1", "state.json"), "outA-content");
+    writeFileSync(path.join(dirs.srcB, "i1", "raw.txt"), "srcB-secret");
+    writeFileSync(path.join(dirs.outB, "i1", "state.json"), "outB-secret");
+    mkdirSync(path.dirname(p.libraryFile), { recursive: true });
+    writeFileSync(p.libraryFile, JSON.stringify([
+      { name: "A", description: "visible category", source: dirs.srcA },
+      { name: "B", description: "restricted category", source: dirs.srcB, profiles: ["other"] },
+    ]));
+    return { profile: { runtimeVersion: "1.5.0" }, library: createLibrary({ nfsRoot, logRoot, roots: [dirs.ext], forbidden: [], log: () => {} }) };
+  });
+  const s = await sessionDir();
+  const r = await run(s.id, [{ tool: "bash", args: { command:
+    `cat ${dirs.srcA}/i1/raw.txt ${dirs.outA}/i1/state.json; echo; touch ${dirs.srcA}/w; echo rc_srcw=$?; touch ${dirs.outA}/i1/w; echo rc_outw=$?; ` +
+    `ls ${dirs.srcB}; echo rc_srcB=$?; ls ${dirs.outB}; echo rc_outB=$?; cat ${dirs.srcB}/i1/raw.txt; echo rc_catB=$?` } }]);
+  const out = r.tools.join("\n");
+  assert.ok(out.includes("srcA-content") && out.includes("outA-content"), out);
+  for (const n of ["srcw", "outw", "srcB", "outB", "catB"]) assert.match(out, new RegExp(`rc_${n}=[1-9]`), out);
+  assert.ok(!out.includes("srcB-secret") && !out.includes("outB-secret"), out);
+  assert.ok(!existsSync(path.join(dirs.srcA, "w")) && !existsSync(path.join(dirs.outA, "i1", "w")));
+});
+
+test("컨테이너: 첫 요청의 시스템 프롬프트에 [자료 라이브러리]와 [코드] 블록이 있음", T, async () => {
+  const { run, sessionDir } = await setup(undefined, ({ root, nfsRoot, logRoot, p }) => {
+    const fx = codeFixture(root, p.codeRoot);
+    const ext = path.join(root, "ext");
+    mkdirSync(path.join(ext, "a"), { recursive: true });
+    mkdirSync(path.dirname(p.libraryFile), { recursive: true });
+    writeFileSync(p.libraryFile, JSON.stringify([{ name: "A", description: "visible category", source: path.join(ext, "a") }]));
+    return { profile: { codeRepos: ["r1"], runtimeVersion: "1.5.0" }, codeRepos: fx.repos, library: createLibrary({ nfsRoot, logRoot, roots: [ext], forbidden: [], log: () => {} }) };
+  });
+  const s = await sessionDir();
+  const r = await run(s.id, [{ tool: "__text__", args: {} }]);
+  assert.ok(r.first.includes("[자료 라이브러리]") && r.first.includes("visible category"), r.first.slice(0, 600));
+  assert.ok(r.first.includes("[코드]") && r.first.includes("r1"), r.first.slice(0, 600));
+  assert.ok(r.first.includes("code_at"), "code_at tool offered");
 });

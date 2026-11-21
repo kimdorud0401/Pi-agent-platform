@@ -81,8 +81,8 @@ test("컨테이너: pi/ 쓰기는 성공하고 소유자는 서버 계정", T, a
 test("컨테이너: meta.json과 임대 파일은 바꿀 수 없음", T, async () => {
   const { sh, sessionDir } = await setup();
   const s = await sessionDir();
-  // send() rewrites meta.json itself (lastUsedAt), so compare the parsed content without that field instead of a raw hash.
-  const meta = () => { const { lastUsedAt, ...rest } = JSON.parse(readFileSync(path.join(s.dir, "meta.json"), "utf8")); return rest; };
+  // send() rewrites meta.json itself (lastUsedAt, the auto name, contextPct), so compare the parsed content without those fields instead of a raw hash.
+  const meta = () => { const { lastUsedAt, name, contextPct, ...rest } = JSON.parse(readFileSync(path.join(s.dir, "meta.json"), "utf8")); return rest; };
   const before = meta();
   const out = await sh(s.id, `echo x >> ${s.dir}/meta.json; touch ${s.dir}/lease.json.99; echo rc=$?`);
   assert.match(out, /rc=[1-9]/);

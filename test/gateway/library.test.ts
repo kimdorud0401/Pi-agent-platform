@@ -117,3 +117,78 @@ test("lot 카테고리의 위키는 /v1/lots/:lot/wiki와 같은 결과", async 
   assert.deepEqual((await e.call("GET", "/v1/library/lot/L1/wiki/index.md", e.k.alice)).json, (await e.call("GET", "/v1/lots/L1/wiki/index.md", e.k.alice)).json);
   assert.equal(readFileSync(path.join(w, "index.md"), "utf8").length > 0, true);
 });
+
+const raw = (e: Env) => readFileSync(e.p.libraryFile, "utf8");
+
+test("GET /v1/admin/library: 파일 없음, 올바른 파일, 틀린 파일, 관리자 아님", async () => {
+  const e = await mkEnv();
+  const lotRow = { category: "lot", kind: "lot", wiki: true, items: 0, pages: 0, unprocessed: null, wikiUpdatedAt: null };
+  assert.deepEqual((await e.call("GET", "/v1/admin/library", e.k.admin)).json, { categories: [], error: null, status: [{ ...lotRow, items: 0, unprocessed: 0 }] });
+  for (const m of ["GET", "PUT"]) assert.deepEqual([(await e.call(m, "/v1/admin/library", e.k.alice, m === "PUT" ? { categories: [] } : undefined)).status, (await e.call(m, "/v1/admin/library")).status], [403, 401]);
+  const cats = [cat(e, "one", { wiki: true, guide: "g", profiles: ["p1"] }), cat(e, "two")];
+  lib(e, cats);
+  // lot: two items, one with state and a wiki; the category "one": items a (2 pages + log.md) and b (state only)
+  mkdirSync(path.join(wikiOf(e, "lot", "L1")), { recursive: true });
+  writeFileSync(path.join(wikiOf(e, "lot", "L1"), "index.md"), "# x");
+  writeFileSync(path.join(e.p.lotOut("L1"), "state.json"), JSON.stringify({ unprocessed: 2, files: {} }));
+  mkdirSync(path.join(e.p.lotOut("L2")), { recursive: true });
+  const w = wikiOf(e, "one", "a");
+  mkdirSync(w, { recursive: true });
+  for (const n of ["index.md", "p.md", "log.md"]) writeFileSync(path.join(w, n), "# t");
+  utimesSync(path.join(w, "p.md"), new Date("2026-03-04T05:06:07Z"), new Date("2026-03-04T05:06:07Z"));
+  utimesSync(path.join(w, "index.md"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+  mkdirSync(path.join(e.p.libraryRoot, "one", "b"), { recursive: true });
+  writeFileSync(path.join(e.p.libraryRoot, "one", "b", "state.json"), JSON.stringify({ unprocessed: 3 }));
+  const r = (await e.call("GET", "/v1/admin/library", e.k.admin)).json;
+  assert.deepEqual(r.categories, cats); // as written, source included
+  assert.equal(r.error, null);
+  assert.deepEqual(r.status.map((s: any) => s.category), ["lot", "one", "two"]);
+  assert.deepEqual(r.status[0], { category: "lot", kind: "lot", wiki: true, items: 2, pages: 1, unprocessed: 2, wikiUpdatedAt: r.status[0].wikiUpdatedAt });
+  assert.deepEqual(r.status[1], { category: "one", kind: "library", wiki: true, items: 2, pages: 2, unprocessed: 3, wikiUpdatedAt: "2026-03-04T05:06:07.000Z" });
+  assert.deepEqual(r.status[2], { category: "two", kind: "library", wiki: false, items: 0, pages: 0, unprocessed: 0, wikiUpdatedAt: null });
+  writeFileSync(e.p.libraryFile, "{broken");
+  const bad = (await e.call("GET", "/v1/admin/library", e.k.admin)).json;
+  assert.deepEqual([bad.categories, bad.error, bad.status.length], [[], "library.json: not valid JSON", 1]);
+  writeFileSync(e.p.libraryFile, JSON.stringify([{ name: "x" }]));
+  assert.ok((await e.call("GET", "/v1/admin/library", e.k.admin)).json.error.startsWith("library.json:"));
+});
+
+test("PUT /v1/admin/library: 저장하면 다음 GET에 보이고, 모양 오류는 400이며 파일은 그대로", async () => {
+  const e = await mkEnv();
+  const good = [cat(e, "one", { wiki: true, guide: "g" })];
+  const r = await e.call("PUT", "/v1/admin/library", e.k.admin, { categories: good });
+  assert.deepEqual([r.status, r.json], [200, { categories: good }]);
+  assert.deepEqual(JSON.parse(raw(e)), good);
+  assert.deepEqual((await e.call("GET", "/v1/admin/library", e.k.admin)).json.categories, good);
+  assert.deepEqual((await e.call("GET", "/v1/library", e.k.alice)).json.categories.map((c: any) => c.name), ["lot", "one"]);
+  const before = raw(e);
+  const bads: [string, unknown][] = [
+    ["중복 이름", [cat(e, "a"), cat(e, "a")]],
+    ["상대 경로", [cat(e, "a", { source: "rel/dir" })]],
+    ["201자 설명", [cat(e, "a", { description: "x".repeat(201) })]],
+    ["guide 없는 wiki", [cat(e, "a", { wiki: true })]],
+    ["lot의 source", [{ name: "lot", source: path.join(e.root, "x") }]],
+  ];
+  for (const [why, categories] of bads) {
+    const x = await e.call("PUT", "/v1/admin/library", e.k.admin, { categories });
+    assert.equal(x.status, 400, why);
+    assert.ok(x.json.error.startsWith("library.json:"), why);
+    assert.ok(!x.text.includes(e.root), why); // no path in the message
+    assert.equal(raw(e), before, why);
+  }
+  for (const body of [{}, { categories: {} }, { categories: "x" }, { categories: [], extra: 1 }, [] as unknown as object, { categories: [1] }]) {
+    assert.equal((await e.call("PUT", "/v1/admin/library", e.k.admin, body)).status, 400, JSON.stringify(body));
+    assert.equal(raw(e), before);
+  }
+});
+
+test("PUT: agent 폴더가 없어도 만들고, 감사 기록에는 카테고리 이름 목록만", async () => {
+  const e = await mkEnv();
+  const categories = [cat(e, "one", { wiki: true, guide: "비밀 지침 문장" }), cat(e, "two")];
+  assert.equal((await e.call("PUT", "/v1/admin/library", e.k.admin, { categories })).status, 200);
+  assert.equal((await e.call("PUT", "/v1/admin/library", e.k.admin, { categories: [cat(e, "a", { source: "rel" })] })).status, 400);
+  const lines = (await e.auditLines()).filter((l: any) => l.route === "/v1/admin/library");
+  assert.deepEqual(lines.map((l: any) => [l.event, l.method, l.status, l.target]), [["admin", "PUT", 200, "one,two"], ["admin", "PUT", 400, undefined]]);
+  const text = JSON.stringify(lines);
+  assert.ok(!text.includes("비밀") && !text.includes(e.root));
+});

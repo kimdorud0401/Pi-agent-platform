@@ -4,8 +4,11 @@ import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { assertLogRootSeparate } from "../agent-server/session-manager.ts";
+import { parseExtraRoots } from "../shared/extra-paths.ts";
+import { createLibrary, type Category } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
 import { encodingName, isUtf16 } from "./decode.ts";
+import { createLibraryRunner } from "./library-runner.ts";
 import { Structurer } from "./service.ts";
 import { createWiki, loadWikiProfile, piCliPath, prepareRunDir } from "./wiki.ts";
 
@@ -44,6 +47,7 @@ const idleStopMs = intEnv("IDLE_STOP_DAYS", 7, 36_500) * 86_400_000;
 const idleScanMs = intEnv("IDLE_SCAN_SEC", 3600, 86_400 * 30) * 1000;
 const maxLots = intEnv("MAX_LOTS", 100);
 
+const libraryRoots: string[] = [];
 // A missing, invalid or pre-1.5 profile is a configuration error: stop here, like a bad number.
 try {
   assertLogRootSeparate(env.LOG_ROOT!, env.NFS_ROOT!, runDir);
@@ -51,16 +55,22 @@ try {
   const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
   const rel = path.relative(fold(path.resolve(env.NFS_ROOT!)), fold(path.resolve(runDir)));
   if (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel)) throw new Error("WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys");
+  // The library folders are read by the wiki agent: never the private ones.
+  libraryRoots.push(...parseExtraRoots(env.LIBRARY_ROOTS, [path.join(env.NFS_ROOT!, "agent"), env.LOG_ROOT!, runDir], "LIBRARY_ROOTS"));
   await prepareRunDir(runDir);
 } catch (e) { fail((e as Error).message); }
 
 // The Pi limit is per process: every lot shares this one wiki runner.
 const wiki = createWiki({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, profile, runDir, timeoutSec, maxConcurrent, instanceId, log });
-const svc = new Structurer({
+const lib = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: [path.join(env.NFS_ROOT!, "agent"), env.LOG_ROOT!, runDir], log: (m) => log({ msg: m }) });
+// The built-in lot with no override runs exactly as before (no collection); any other category, or a lot with its own guide, gets one.
+const make = (c: Category) => new Structurer({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, rangeBytes, encodings, passBudgetMs: scanMs, tailSettleMs: scanMs * 5, idleStopMs, now: Date.now, log,
   instanceId, wiki, scanMs, idleScanMs, leaseTtlMs: 30_000, renewMs: 10_000, maxLots,
+  ...(c.builtin && c.guide === undefined ? {} : { collection: { name: c.name, sourceRoot: c.sourceRoot, outRoot: c.outRoot, description: c.description, guide: c.guide } }),
 });
-try { await svc.start(); } catch (e) { fail(`start failed: ${(e as Error).message}`); }
+const runner = createLibraryRunner({ library: lib, make, scanMs, log });
+try { await runner.start(); } catch (e) { fail(`start failed: ${(e as Error).message}`); }
 log({ msg: "log structurer started", profile });
 // A missing or broken profile/runtime is not a start failure: the admin screen fixes it and every scan retries (lots log "wiki unavailable").
 try {
@@ -73,7 +83,7 @@ let closing = false;
 const shutdown = async () => {
   if (closing) process.exit(1); // 두 번째 신호는 기다리지 않는다
   closing = true;
-  await svc.stop();
+  await runner.stop();
   process.exit(0);
 };
 // A failed stop must still end the process (the crash handlers would otherwise log the rejection and keep a half-stopped server).

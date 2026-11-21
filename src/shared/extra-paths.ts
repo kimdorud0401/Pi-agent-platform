@@ -68,14 +68,14 @@ export function mergeExtraPaths(a: ExtraPath[], b: ExtraPath[]): ExtraPath[] {
   return [...out.values()];
 }
 
-export function parseExtraRoots(raw: string | undefined, forbidden: string[]): string[] {
+export function parseExtraRoots(raw: string | undefined, forbidden: string[], name = "EXTRA_PATH_ROOTS"): string[] {
   const roots = (raw ?? "").split(path.delimiter).filter(Boolean);
   for (const r of roots) {
-    if (!path.isAbsolute(r)) throw new Error(`EXTRA_PATH_ROOTS: "${r}" is not an absolute path`);
+    if (!path.isAbsolute(r)) throw new Error(`${name}: "${r}" is not an absolute path`);
     const real = resolveReal(r);
     // A symlinked root may lead to a folder whose name holds the separator; the guard would split it into two roots.
-    if (real.includes(path.delimiter) || real.includes("\0")) throw new Error(`EXTRA_PATH_ROOTS: "${r}" resolves to a path containing the path list separator`);
-    if (overlaps(real, forbidden.map(resolveReal))) throw new Error(`EXTRA_PATH_ROOTS: "${r}" overlaps a folder that must stay private`);
+    if (real.includes(path.delimiter) || real.includes("\0")) throw new Error(`${name}: "${r}" resolves to a path containing the path list separator`);
+    if (overlaps(real, forbidden.map(resolveReal))) throw new Error(`${name}: "${r}" overlaps a folder that must stay private`);
   }
   return roots;
 }

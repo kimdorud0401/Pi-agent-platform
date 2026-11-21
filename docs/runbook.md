@@ -12,7 +12,7 @@
 
 ```sh
 # 첫 줄의 중괄호 확장은 bash 문법이다(sh/dash에서는 폴더 이름이 그대로 만들어진다)
-mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,skill-library,feedback}
+mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,feedback}
 chown -R ops:agentsvc <NFS>/agent/runtime                         # agentsvc: gw와 agent 계정만 든 그룹
 chmod -R u+rwX,g+rX,o-rwx  <NFS>/agent/runtime                    # runtime: gw·agent는 읽기만, 그 밖의 계정은 접근 불가
 chown -R ops <NFS>/agent/profiles
@@ -22,6 +22,9 @@ chmod -R o-rwx <NFS>/agent/profiles                                  # 그 밖�
 chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers
 chown ops:ops <NFS>/agent/lots && chmod 1755 <NFS>/agent/lots      # agent 소유로 두지 않는다. ACL은 14장 "계정과 권한"
 chown ops:ops <NFS>/agent/library && chmod 1755 <NFS>/agent/library   # 자료 라이브러리(21장). lots/와 같은 방식. 쓰지 않아도 만들어 둔다
+chown ops:ops <NFS>/agent/registry && chmod 750 <NFS>/agent/registry   # 자료 라이브러리 등록부(21장): 파일 하나를 gw가 쓰고 서비스 계정이 읽는다. <NFS>/agent/ 자체는 gw에 열지 않는다
+setfacl -m u:gw:rwX,u:agent:rX,u:structurer:rX,m::rwX,o::--- <NFS>/agent/registry     # 기존 폴더·파일. 구조화 서비스 계정은 `structurer`
+setfacl -d -m u:gw:rwX,u:agent:rX,u:structurer:rX,m::rwX,o::--- <NFS>/agent/registry   # 새 파일(library.json)도 같은 권한(기본 ACL)
 chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
 chown gw:gw        <NFS>/agent/audit && chmod 700 <NFS>/agent/audit   # 감사 로그: 관문만 읽고 쓴다
 chown gw:gw        <NFS>/agent/feedback && chmod 700 <NFS>/agent/feedback   # 답 평가: 관문만 읽고 쓴다
@@ -51,7 +54,7 @@ NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신
 | `servers/` | 에이전트 서버 | 관문 |
 | `lots/` | 구조화 서비스(`wiki/`, `state.json`, `lease.json.<n>`. 예전 `summary.md`·`index.jsonl`) | 에이전트 서버 |
 | `library/` (`<카테고리>/<항목>/`: `lots/`와 같은 구조. 21장) | 구조화 서비스(에이전트 서버는 세션을 시작할 때 `<카테고리>/` 폴더만 만든다) | 에이전트 서버, 관문(라이브러리 화면) |
-| `library.json` (자료 라이브러리 등록부. 21장) | 관문(관리 화면의 저장. `<NFS>/agent/`에 쓰기가 필요), ops(손으로) | 구조화 서비스, 에이전트 서버, 관문 |
+| `registry/` (`library.json`: 자료 라이브러리 등록부. 21장) | 관문(관리 화면의 저장. `registry/`에 쓰기가 필요), ops(손으로) | 구조화 서비스, 에이전트 서버, 관문. 세션은 읽지도 쓰지도 못한다(허용 목록에도 컨테이너 연결에도 없음) |
 | `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`, `limits.json`) | 관문 | 관문만 |
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
@@ -60,6 +63,7 @@ NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신
 | `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도) | 관문(사용량 탭). 세션의 읽기 도구는 경로 차단에 막힌다(어느 `allowedRoots`에도, 컨테이너 연결 폴더에도 없음) |
 
 - **`profiles/<이름>/agent/models.json`에는 모델 서버 접속 키(자격 증명)가 들어 있다.** 모든 사용자에게 읽기를 열지 않는다(`a+rX` 금지). 위 ACL 명령으로 `gw`와 `agent` 계정에만 준다(ACL을 쓸 수 없으면 위 폴백 그룹).
+- **관문 계정 `gw`는 `registry/`에 읽기·쓰기, 구조화 서비스와 에이전트 서버 계정은 읽기 권한이 있어야 한다.** 쓰기가 없으면 관리 화면의 라이브러리 저장이 500 `library registry is not writable`로 실패한다(21장).
 - **관문 계정 `gw`는 `sessions/`, `servers/`에 읽기 권한, `profiles/`에 읽기·쓰기 권한이 있어야 한다.** 쓰기가 없으면 관리자 화면의 프로파일 생성·저장이 500(`internal error`)으로 실패한다.
 - **관리자 화면에서 프로파일을 다른 프로파일로부터 만들면 `agent/models.json`(접속 키)도 함께 복사된다.** 복사본도 같은 기본 ACL을 받으므로 `agent`는 읽기만 하고 프로파일을 바꿀 수 없다. 그래서 세션(셸 도구 포함)이 프로파일을 바꾸는 일은 없다.
 - `gw`가 만든 파일은 `gw` 소유다. `ops`가 그 파일을 고치려면 root(sudo)로 고치거나, ACL `d:u:ops:rwX`를 함께 준다.
@@ -611,7 +615,7 @@ lot 폴더의 나머지 파일:
 
 - `<LOG_ROOT>`: 읽기 전용으로 마운트한다. 서비스는 여기에 아무것도 쓰지 않는다.
 - `<NFS>/agent/lots/`: 쓰기(위키 페이지는 `structurer` 계정으로 도는 Pi가 쓴다).
-- `<NFS>/agent/library/`: 쓰기(`lots/`와 같다. 자료 라이브러리 카테고리의 위키. 21장). `<NFS>/agent/library.json`: 읽기. 등록한 `source` 폴더: 읽기.
+- `<NFS>/agent/library/`: 쓰기(`lots/`와 같다. 자료 라이브러리 카테고리의 위키. 21장). `<NFS>/agent/registry/`: 읽기(`library.json` 하나). 등록한 `source` 폴더: 읽기.
 - `<NFS>/agent/systems.json`: 읽기.
 - `<NFS>/agent/profiles/<WIKI_PROFILE>/`와 `<NFS>/agent/runtime/pi/`: 읽기. `profiles/` 자체는 지나가기(`x`)만.
 - `<NFS>/agent/usage/`: 쓰기(월별 사용량 파일 `<월>-<INSTANCE_ID>.jsonl`).
@@ -988,7 +992,7 @@ start.bat             # Windows (cmd 또는 탐색기에서 더블클릭)
 | `skill-library/` | 스킬 보관함 |
 | `systems.json` | 구조화 서비스의 시스템 목록(14장). 없으면 건너뛴다 |
 | `lots/` | 구조화 결과(`wiki/`, `state.json`) |
-| `library.json`, `library/` | 자료 라이브러리의 등록부(관리 화면이나 손으로 쓴 파일이라 원본에서 다시 만들 수 없다)와 카테고리별 구조화 결과(`<카테고리>/<항목>/wiki/`, `state.json`). 쓰지 않으면 없다(21장) |
+| `registry/`, `library/` | 자료 라이브러리의 등록부(`registry/library.json`)(관리 화면이나 손으로 쓴 파일이라 원본에서 다시 만들 수 없다)와 카테고리별 구조화 결과(`<카테고리>/<항목>/wiki/`, `state.json`). 쓰지 않으면 없다(21장) |
 | `bridge/` | 메신저 연결 상태(`conversations/`, `seen/`). 메신저를 쓸 때만 있다 |
 | `audit/`, `usage/`, `feedback/` | 감사 로그, 사용량(하루 한도 계산에 쓰임), 답 평가 |
 | `runtime/pi-packages/`, `runtime/mcp/`, `runtime/skill-deps/` | 확장·MCP·스킬이 쓰는 공용 설치 폴더(`docs/guide-*.md`). 폐쇄망이라 다시 받기 어려우면 `runtime/`을 통째로 백업한다 |
@@ -1261,10 +1265,10 @@ lot 말고도 서버 점검 로그나 참조 자료 같은 폴더를 **카테고
 2. 구조화 서비스와 **모든 에이전트 서버**에 환경변수 `LIBRARY_ROOTS`를 준다(아래). 서버마다 `source`가 같은 경로로 보여야 한다.
 3. `<NFS>/agent/library/` 폴더를 `lots/`와 같은 방식으로 만든다(1장의 `lots/` 줄, 14장 "계정과 권한"의 같은 ACL). 구조화 서비스가 그 아래 카테고리·항목 폴더에 위키를 쓰고, 에이전트 서버는 세션을 시작할 때 `library/<카테고리>/`가 없으면 만들고 그 밖에는 읽기만 한다. `<NFS>/agent/`는 `ops` 소유라 서비스가 `library/` 자체를 만들 수 없다.
 4. 구조화 서비스 계정과 에이전트 서버 계정에 `source` 폴더의 읽기 권한이 있어야 한다. 서비스는 `source`에 아무것도 쓰지 않는다.
-5. `<NFS>/agent/library.json`은 관리 화면에서 처음 저장할 때 관문이 만든다(`<NFS>/agent/`가 없으면 그것도 만든다). 손으로 만들어도 된다. 구조화 서비스와 에이전트 서버 계정에는 읽기만 준다(세션은 `agent/`를 읽을 수 없다).
-6. **관문 계정(`gw`)의 권한.** 관문은 `library.json`, `library/`, `lots/`를 읽는다(목록과 위키를 보여 주려고. 못 읽으면 관리 화면이 503 `library.json is not readable by the gateway account`, 목록의 페이지 수와 현황이 "알 수 없음"). 관리 화면의 저장은 `library.json`을 같은 폴더(`<NFS>/agent/`)에 임시 파일로 쓰고 이름을 바꾸므로, **관문 계정이 `<NFS>/agent/` 폴더에 쓸 수 있어야 한다.** 1장의 기본(`ops` 소유)에서는 쓸 수 없어 저장이 500 `internal error`로 실패하고 파일은 그대로다. 권한을 줄지(그 폴더 바로 아래의 다른 파일도 쓸 수 있게 된다) 파일을 직접 고칠지는 운영자가 정한다. 읽기는 `lots/`와 같이 `setfacl -R -m u:gw:rX`, `setfacl -R -d -m u:gw:rX`를 `<NFS>/agent/library`에 준다(14장 "상태 확인"). 이 권한은 실제 NFS에서 확인하지 않았다.
+5. `<NFS>/agent/registry/` 폴더를 1장의 `registry/` 줄과 ACL로 만든다. `<NFS>/agent/`는 `ops` 소유라 관문이 이 폴더를 만들 수 없고, 관문 계정에는 `<NFS>/agent/` 전체의 쓰기를 주지 않는다. `library.json`은 관리 화면에서 처음 저장할 때 관문이 이 폴더 안에 만든다. 손으로 만들어도 된다. 관문 계정(`gw`)은 `registry/`에 읽기·쓰기(임시 파일을 만들고 이름을 바꾸므로 파일만이 아니라 폴더 쓰기가 필요하다), 구조화 서비스와 에이전트 서버 계정에는 읽기만 준다(세션은 `agent/`를 읽을 수 없다). 1단계에서 `<NFS>/agent/library.json`을 만들었다면 `<NFS>/agent/registry/library.json`으로 옮긴다. 서비스는 예전 위치에만 파일이 있으면 `library.json found at the old location agent/library.json; move it to agent/registry/library.json`을 한 번 기록하고 그 파일을 읽지 않는다(내장 `lot`만 보인다).
+6. **관문 계정(`gw`)의 권한.** 관문은 `registry/library.json`, `library/`, `lots/`를 읽는다(목록과 위키를 보여 주려고. 못 읽으면 관리 화면이 503 `library.json is not readable by the gateway account`, 목록의 페이지 수와 현황이 "알 수 없음"). 관리 화면의 저장은 `library.json`을 같은 폴더(`<NFS>/agent/registry/`)에 임시 파일로 쓰고 이름을 바꾸므로, **관문 계정이 `<NFS>/agent/registry/` 폴더에 쓸 수 있어야 한다**(5번). 쓸 수 없으면 저장이 500 `library registry is not writable`로 실패하고 파일은 그대로다. 읽기는 `lots/`와 같이 `setfacl -R -m u:gw:rX`, `setfacl -R -d -m u:gw:rX`를 `<NFS>/agent/library`에 준다(14장 "상태 확인"). 이 권한은 실제 NFS에서 확인하지 않았다.
 
-### 등록부 (`<NFS>/agent/library.json`)
+### 등록부 (`<NFS>/agent/registry/library.json`)
 관리 화면(아래)이 쓰는 파일이고 직접 고쳐도 된다. 형식과 검사는 같다.
 ```json
 [
@@ -1346,7 +1350,7 @@ lot 말고도 서버 점검 로그나 참조 자료 같은 폴더를 **카테고
 - **볼 수 있는 범위**: `profiles`를 제한한 카테고리는 그 프로파일 가운데 하나를 쓸 수 있는 호출자와 관리자만 본다. 볼 수 없으면 목록에서도 빠지고 직접 부르면 **없는 카테고리와 같은 404** `category not found`다. 카테고리 이름이 이름 규칙에 맞지 않아도 같은 404다. 관리자는 `profiles`와 상관없이 모두 본다.
 - **`code` 카테고리**: `{"name":"code","description":"git 저장소 코드. 세션에서 code_at 도구로 읽는다.","kind":"code","wiki":false}`. 호출자가 쓸 수 있는 프로파일(관리자는 모든 프로파일)의 `codeRepos` 합집합의 이름만 준다. 프로파일을 읽지 못하면 건너뛴다.
 - **`status`**: `lot`과 등록부의 카테고리마다 한 줄 `{"category","kind","wiki","items","pages","unprocessed","wikiUpdatedAt"}`. `kind`는 `lot` 또는 `library`, `items`는 결과 폴더의 항목 수(공개 항목 목록과 같은 규칙, 500개까지만 센다, 읽을 수 없으면 `null`), `pages`는 모든 항목의 위키 페이지 합(읽지 못한 항목이 있으면 `null`), `unprocessed`는 항목들의 `state.json`의 `unprocessed` 합(항목이 있는데 읽은 `state.json`이 하나도 없으면 `null`), `wikiUpdatedAt`은 가장 최근 갱신. 원본이 필요한 밀린 바이트(`backlogBytes`)는 없다. `source`가 응답에 나가는 곳은 `categories`(관리 엔드포인트)뿐이다.
-- 쓰기는 파일 잠금 아래에서 `<NFS>/agent/library.json`을 임시 파일과 이름 바꾸기로 바꾼다. 두 관리자가 동시에 저장해도 쓰기가 뒤섞이지는 않지만 **나중에 저장한 쪽이 먼저 저장한 내용을 말없이 덮어쓴다**(합치지도 충돌을 알리지도 않는다. 화면은 저장 전에 다시 읽지 않는다). 그래서 관문 계정이 그 폴더(`<NFS>/agent/`)에 쓸 수 있어야 한다. 쓸 수 없으면 500 `internal error`이고 파일은 그대로다(아래 "준비" 6번).
+- 쓰기는 파일 잠금 아래에서 `<NFS>/agent/registry/library.json`을 임시 파일과 이름 바꾸기로 바꾼다. 두 관리자가 동시에 저장해도 쓰기가 뒤섞이지는 않지만 **나중에 저장한 쪽이 먼저 저장한 내용을 말없이 덮어쓴다**(합치지도 충돌을 알리지도 않는다. 화면은 저장 전에 다시 읽지 않는다). 그래서 관문 계정이 그 폴더(`<NFS>/agent/registry/`)에 쓸 수 있어야 한다. 쓸 수 없으면(EACCES·EPERM·EROFS) 500 `library registry is not writable`이고 파일은 그대로다(아래 "준비" 5번).
 - 읽기 요청은 감사 로그에 남지 않는다. 관문의 요청 기록 한 줄에 `category`, `item`이 들어간다.
 - 예: `curl -s -H "Authorization: Bearer <키>" <관문 주소>/v1/library`
 
@@ -1380,7 +1384,7 @@ lot 말고도 서버 점검 로그나 참조 자료 같은 폴더를 **카테고
 ### 결과 위치
 | 위치 | 내용 |
 |---|---|
-| `<NFS>/agent/library.json` | 등록부(관리 화면에서는 관문이, 아니면 운영자가 쓴다) |
+| `<NFS>/agent/registry/library.json` | 등록부(관리 화면에서는 관문이, 아니면 운영자가 쓴다) |
 | `<NFS>/agent/library/<카테고리>/<항목>/` | lot과 같은 구조: `wiki/`(`index.md`, `overview.md`, `log.md`와 지침이 정한 페이지), `state.json`, `lease.json.<n>` |
 | `<source>/<항목>/` | 원본(읽기 전용) |
 | `WIKI_RUN_DIR/@<카테고리>/<항목>/` | 위키 실행 임시 폴더(키 사본 포함). `@`는 lot 이름의 첫 글자가 될 수 없으므로 같은 이름의 lot과 섞이지 않는다 |
@@ -1432,13 +1436,14 @@ lot이 아닌 카테고리(와 `guide`를 적은 `lot`)의 구조화 로그에�
 
 ### 카테고리가 안 보이거나 세션이 시작되지 않을 때
 1. 서버 로그에 `library file unreadable, keeping last good: library.json: ...`이 있는가: 등록부가 틀렸다. 이유 문구가 가리키는 항목을 고친다. 고치면 다음 세션 시작부터 된다.
-2. 세션을 만들거나 시작할 때 503 `library registry is not readable`인가: 이 서버가 등록부를 한 번도 읽지 못했다(추가 경로나 워크스페이스가 있는 세션만 해당). 위 1번을 고치거나 `<NFS>/agent/library.json`을 읽을 수 있게 한다.
+2. 세션을 만들거나 시작할 때 503 `library registry is not readable`인가: 이 서버가 등록부를 한 번도 읽지 못했다(추가 경로나 워크스페이스가 있는 세션만 해당). 위 1번을 고치거나 `<NFS>/agent/registry/library.json`을 읽을 수 있게 한다.
 3. 세션이 422 `extra path ... is not an existing directory inside an allowed root`인데 서버 로그에 `profile <프로파일>: an extra path overlaps a library source`가 있는가: 그 프로파일(또는 세션)의 추가 경로·워크스페이스가 등록된 `source`와 겹친다(안, 같음, 품음, 심볼릭 링크). 등록부의 `source`나 프로파일의 추가 경로 중 하나를 바꾼다. 둘 다 그대로면 그 프로파일은 세션을 시작하지 못한다.
 4. `library category "<이름>" left out: ...`이 있는가: 이 서버의 `LIBRARY_ROOTS`와 폴더, 금지 구역을 본다.
 5. `profile <프로파일>: library category "<이름>" skipped: <코드>`가 있는가: 그 서버에서 `source`가 폴더가 아니거나 `<NFS>/agent/library/<이름>`을 만들 수 없다. 폴더와 권한을 본다.
 6. 카테고리를 볼 프로파일을 바꿨는데 그대로 읽히는가: 떠 있는 세션은 다시 시작할 때까지 이전 설정이다. 그 프로파일의 세션을 다시 시작한다.
-7. 관리 화면에서 저장했는데 500 `internal error`인가: 관문 계정이 `<NFS>/agent/`에 쓸 수 없다("준비" 6번). 파일은 바뀌지 않았다.
-8. 관리 화면이 503 `library.json is not readable by the gateway account`인가: 관문 계정이 `library.json`을 읽을 수 없다.
+7. 관리 화면에서 저장했는데 500 `library registry is not writable`인가: 관문 계정이 `<NFS>/agent/registry/`에 쓸 수 없다("준비" 5번). 파일은 바뀌지 않았다. 서버 로그에 오류 코드(EACCES 등)가 한 줄 남는다(경로는 없다).
+8. 관리 화면이 503 `library.json is not readable by the gateway account`인가: 관문 계정이 `registry/library.json`을 읽을 수 없다.
+   로그에 `library.json found at the old location ...`이 있고 카테고리가 `lot`뿐인가: 파일이 예전 위치 `<NFS>/agent/library.json`에 있다. `registry/`로 옮긴다.
 9. 저장했는데 한 서버의 세션이나 정제에만 그 카테고리가 없는가: 그 서버의 `LIBRARY_ROOTS`와 `left out` 로그(4번). 화면은 이것을 알려 주지 않는다.
 10. 사용자가 라이브러리 화면에서 카테고리를 못 보는가: 채팅 권한("채팅 사용 권한이 없습니다"), 카테고리의 `profiles`(그 프로파일을 쓸 수 있는 사용자만 본다), 파일이 틀려 마지막 올바른 내용이 쓰이는 경우를 본다. 위키 없는 카테고리는 이름만 있고 항목 목록이 없다.
 

@@ -8,8 +8,8 @@ import { createLibrary, MAX_CATEGORIES, parseLibrary, visibleTo, type Category }
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "library-")));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const nfs = path.join(tmp, "nfs"), logRoot = path.join(tmp, "logs"), R = path.join(tmp, "R");
-const file = path.join(nfs, "agent", "library.json");
-fs.mkdirSync(path.join(nfs, "agent"), { recursive: true });
+const file = path.join(nfs, "agent", "registry", "library.json");
+fs.mkdirSync(path.dirname(file), { recursive: true });
 fs.mkdirSync(logRoot, { recursive: true });
 for (const d of ["a", "b"]) fs.mkdirSync(path.join(R, d), { recursive: true });
 fs.mkdirSync(path.join(tmp, "outside"), { recursive: true });
@@ -177,4 +177,16 @@ test("registry: roots가 비어도 파일의 카테고리가 모두 나오고 �
   write("{broken"); // a bad file keeps the last good content, like categories()
   assert.deepEqual((await lib.registry()).map((c) => c.name), ["lot", "one", "far"]);
   fs.rmSync(file, { force: true });
+});
+
+test("예전 위치 agent/library.json만 있으면 한 번만 알리고 내장 lot만 돌려주며 읽지 않는다", async () => {
+  fs.rmSync(file, { force: true });
+  const old = path.join(nfs, "agent", "library.json");
+  fs.writeFileSync(old, J([item({ name: "old" })]));
+  try {
+    const { lib, logs } = make();
+    assert.deepEqual((await lib.categories()).map((c) => c.name), ["lot"]);
+    await lib.categories();
+    assert.deepEqual(logs, ["library.json found at the old location agent/library.json; move it to agent/registry/library.json"]);
+  } finally { fs.rmSync(old, { force: true }); }
 });

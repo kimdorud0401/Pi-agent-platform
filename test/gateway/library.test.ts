@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { addProfile, mkEnv } from "./env.ts";
@@ -246,4 +246,31 @@ test("상태의 items는 공개 /items와 같은 폴더만 센다: 이름 검사
   const st = (await e.call("GET", "/v1/admin/library", e.k.admin)).json.status.find((s: any) => s.category === "one");
   assert.deepEqual(pub.map((i: any) => i.name), ["good"]);
   assert.equal(st.items, 1);
+});
+
+test("PUT /v1/admin/library: registry 폴더가 없으면 만들고, 쓸 수 없으면 500 'library registry is not writable'", { skip: process.platform === "win32" || process.getuid?.() === 0 ? "읽기 전용 폴더를 이 환경에서 믿고 만들 수 없다(win32 또는 root)" : false }, async () => {
+  const e = await mkEnv();
+  const body = { categories: [cat(e, "one")] };
+  assert.equal((await e.call("PUT", "/v1/admin/library", e.k.admin, body)).status, 200); // folder made by the save
+  chmodSync(e.p.registryDir, 0o555);
+  try {
+    const r = await e.call("PUT", "/v1/admin/library", e.k.admin, body);
+    assert.deepEqual([r.status, r.json.error], [500, "library registry is not writable"]);
+    assert.ok(!r.text.includes(e.p.registryDir));
+  } finally { chmodSync(e.p.registryDir, 0o755); }
+});
+
+test("PUT /v1/admin/library: registry 폴더가 없던 환경에서도 저장된다", async () => {
+  const e = await mkEnv();
+  assert.equal(existsSync(e.p.registryDir), false);
+  assert.equal((await e.call("PUT", "/v1/admin/library", e.k.admin, { categories: [cat(e, "one")] })).status, 200);
+  assert.equal(existsSync(e.p.libraryFile), true);
+});
+
+test("PUT /v1/admin/library: Windows에서 library.json 자리가 폴더라 바꿔치기가 EPERM이면 같은 500 문구", { skip: process.platform !== "win32" ? "EPERM 재현은 Windows 전용" : false }, async () => {
+  const e = await mkEnv();
+  mkdirSync(e.p.libraryFile, { recursive: true });
+  const r = await e.call("PUT", "/v1/admin/library", e.k.admin, { categories: [cat(e, "one")] });
+  assert.deepEqual([r.status, r.json.error], [500, "library registry is not writable"]);
+  assert.ok(!r.text.includes(e.p.registryDir));
 });

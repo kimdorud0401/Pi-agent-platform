@@ -21,7 +21,8 @@ export function paths(nfsRoot: string, logRoot: string) {
     systemsFile: join(root, "systems.json"),
     codeRoot: join(root, "code"),
     lotsRoot: join(root, "lots"),
-    libraryFile: join(root, "library.json"),
+    registryDir: join(root, "registry"), // own folder: the gateway account may write here but not in agent/
+    libraryFile: join(root, "registry", "library.json"),
     libraryRoot: join(root, "library"),
     logRoot,
     lotOut: (lot: string) => join(root, "lots", lot),

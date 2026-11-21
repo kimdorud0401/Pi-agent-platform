@@ -102,7 +102,7 @@ export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
         text = await readFile(p.libraryFile, "utf8");
       } catch (e: any) {
         // The message of a file system error holds the full path; only its code is logged.
-        if (e?.code === "ENOENT") text = "[]"; else if (e?.code) throw new Error(`read failed (${e.code})`); else throw e;
+        if (e?.code === "ENOENT") { text = "[]"; await stat(path.join(path.dirname(p.registryDir), "library.json")).then(() => logOnce("old", "library.json found at the old location agent/library.json; move it to agent/registry/library.json"), () => {}); } else if (e?.code) throw new Error(`read failed (${e.code})`); else throw e;
       }
       const v = parseLibrary(text);
       everRead = true;

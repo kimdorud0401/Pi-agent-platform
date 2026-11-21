@@ -408,7 +408,11 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     let categories: RawCategory[];
     try { categories = parseLibrary(JSON.stringify(req.body.categories)); } catch (e: any) { throw fail(400, e.message); } // the message names the item and the rule, never a path
     req.audit = { target: categories.map((c) => c.name).join(",") }; // names only: not paths or guide text
-    await withLock(p.libraryFile, () => writeJson(p.libraryFile, categories)); // withLock creates the folder; two admins saving at once no longer interleave
+    try { await withLock(p.libraryFile, () => writeJson(p.libraryFile, categories)); } catch (e: any) { // withLock creates the folder; two admins saving at once no longer interleave
+      if (!["EACCES", "EPERM", "EROFS"].includes(e?.code)) throw e;
+      req.log.error(`library registry write failed (${e.code})`); // the code only: the message of a file system error holds the path
+      throw fail(500, "library registry is not writable");
+    }
     return { categories };
   });
 

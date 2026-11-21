@@ -77,7 +77,7 @@ async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host", ext
   const run = async (id: string, calls: { tool: string; args: object }[]) => {
     for (const c of calls) model.queueToolCall(c.tool, c.args);
     await m.send("p", id, "go");
-    const tools = (model.lastBody().messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => String(x.content));
+    const tools: string[] = (model.lastBody().messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => String(x.content));
     return { tools, first: JSON.stringify(model.bodies()[0]) };
   };
   return { m, p, cfg, rt, sh, run, sessionDir, nfsRoot, logs, root };

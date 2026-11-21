@@ -19,7 +19,7 @@ try {
   console.log(answer);
   console.error(`[기록] ${(await mcp.history(session)).length}개`);
 } catch (e: any) {
-  console.error(`실패: ${e?.message ?? e}`);
+  console.error(`실패: ${e?.message ?? e}${e?.cause?.message ? ` (${e.cause.message})` : ""}`); // 주소가 틀리면 "fetch failed (connect ECONNREFUSED …)"
   process.exitCode = 1;
 } finally {
   await mcp?.close();

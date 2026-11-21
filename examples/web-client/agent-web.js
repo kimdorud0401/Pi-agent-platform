@@ -3,7 +3,8 @@
 // (이 폴더의 server.mjs, 또는 nginx). 인증 키는 이 파일에 넣지 않는다: 로그인 쿠키를 쓰거나, 서버가 키를 붙인다.
 
 /**
- * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, createdAt: string, lastUsedAt: string }} Session
+ * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, filesDir?: "pi", contextPct?: number, createdAt: string, lastUsedAt: string }} Session
+ * @typedef {{ name: string, agent: string, model: string, models: string[] }} Profile
  * @typedef {{ message: string, timeoutSec?: number, files?: string[] }} MessageRequest
  * @typedef {{ text: string, structured?: unknown, contextPct?: number | null, usage?: { input: number, output: number } }} MessageReply
  * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean }
@@ -47,12 +48,12 @@ export function agentWeb(o = {}) {
     /** 아이디·비밀번호 로그인(쿠키). 서버가 키를 붙이는 구성에서는 부르지 않는다. @param {string} id @param {string} password */
     login: async (id, password) => { await call("POST", "/auth/password-login", { id, password }); },
     logout: async () => { await call("POST", "/auth/logout"); },
-    /** 지금 사용자. 로그인하지 않았으면 null. @returns {Promise<{ subject: string, admin: boolean, profiles: string[] } | null>} */
+    /** 지금 사용자. 로그인하지 않았으면 null. @returns {Promise<{ subject: string, admin: boolean, profiles: string[], chat: boolean, hasPassword: boolean } | null>} */
     me: async () => {
       const res = await fetch(base + "/auth/me", { credentials: "same-origin" });
       return res.ok ? res.json() : null;
     },
-    /** @returns {Promise<{ name: string }[]>} */
+    /** @returns {Promise<Profile[]>} */
     profiles: () => json("GET", "/v1/profiles"),
     /** @param {string} profile @returns {Promise<Session[]>} */
     sessions: (profile) => json("GET", `/v1/sessions?profile=${encodeURIComponent(profile)}`),

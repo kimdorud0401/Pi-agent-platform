@@ -1,5 +1,7 @@
 # 외부 웹 클라이언트 만들기
 
+처음이라면 [예제 설명서](../../docs/examples-guide.md)부터 읽는다.
+
 - `agent-web.js`: 브라우저용 모듈. 빌드 없이 `<script type="module">`로 쓴다.
 - `index.html`: 모듈을 쓰는 예제 화면(로그인, 프로파일 고르기, 대화, 멈춤).
 - `server.mjs`: 예제 화면을 내고 `/v1`, `/auth`를 관문으로 넘기는 작은 서버.

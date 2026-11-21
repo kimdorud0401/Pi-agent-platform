@@ -1,7 +1,9 @@
 // 관문(gateway) API를 인증 키(Bearer)로 부르는 작은 모듈. 이 파일 하나만 복사해 가도 된다(Node 22 이상, 의존성 없음).
 // 키는 서버 쪽 코드에서만 쓴다. 브라우저 화면 코드에 넣으면 사용자에게 노출되고, 다른 주소의 브라우저 호출은 CORS가 없어 막힌다.
 
-export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; createdAt: string; lastUsedAt: string };
+export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; contextPct?: number; createdAt: string; lastUsedAt: string };
+/** 프로파일 하나. models는 이 프로파일의 채팅에서 고를 수 있는 모델(기본 모델이 맨 앞) */
+export type Profile = { name: string; agent: string; model: string; models: string[] };
 
 // ---- 메시지 JSON 형식 (POST /v1/sessions/<프로파일>/<세션>/messages) ----
 /** 요청 본문. 이 밖의 칸은 서버가 400으로 거절한다. */
@@ -58,7 +60,7 @@ export function agentClient(o: { url: string; key: string }) {
 
   return {
     /** 이 키로 쓸 수 있는 프로파일 */
-    profiles: () => json<{ name: string }[]>("GET", "/v1/profiles"),
+    profiles: () => json<Profile[]>("GET", "/v1/profiles"),
     /** 프로파일의 세션 목록 */
     sessions: (profile: string) => json<Session[]>("GET", `/v1/sessions?profile=${encodeURIComponent(profile)}`),
     /** 새 세션. lot을 주면 그 lot에 묶인다 */

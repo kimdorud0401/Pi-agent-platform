@@ -26,6 +26,6 @@ try {
     if (!KEEP) await api.deleteSession(session);
   }
 } catch (e) {
-  console.error(e instanceof ApiError ? `실패 (${e.status}): ${e.message}` : e);
+  console.error(e instanceof ApiError ? `실패 (${e.status}): ${e.message}` : `실패: ${(e as Error)?.message ?? e}${(e as any)?.cause?.message ? ` (${(e as any).cause.message})` : ""}`); // 주소가 틀리면 "fetch failed (connect ECONNREFUSED …)"
   process.exit(1);
 }

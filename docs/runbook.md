@@ -53,7 +53,7 @@
 | umask | 프로그램이 새 파일을 만들 때 빼는 권한. 예: `027`이면 그 밖의 계정에게는 아무 권한도 주지 않습니다 |
 | sticky 비트 | 폴더에 걸면 그 안의 항목을 만든 사람만 지우거나 이름을 바꿀 수 있게 하는 표시(`chmod 1755`의 `1`) |
 | 환경 변수 | 프로그램을 시작할 때 넘기는 이름과 값. 예: `PORT=8080`. 이 문서의 모든 설정은 환경 변수로 줍니다 |
-| 인증 키(인증키) | 관문에 로그인하거나 API를 부를 때 쓰는 비밀 문자열(`ak_`로 시작). `Authorization: Bearer <키>` 헤더로 보냅니다 |
+| 인증 키 | 관문에 로그인하거나 API를 부를 때 쓰는 비밀 문자열(`ak_`로 시작). `Authorization: Bearer <키>` 헤더로 보냅니다. 관리 화면의 메뉴 이름과 로그인 단추는 붙여서 "인증키"라고 씁니다 |
 | Bearer 호출 | 인증 키를 헤더에 넣어 부르는 API 호출(쿠키 로그인과 다릅니다) |
 | 쿠키 로그인 | 웹 화면에서 로그인하면 브라우저에 저장되는 로그인 표시 |
 | 사번(subject) | 사용자를 가리키는 이름. 감사 로그와 사용량에 이 이름이 남습니다 |
@@ -70,7 +70,10 @@
 | lot | 생산 단위 하나. 원본 로그 폴더 `<LOG_ROOT>/<lot>/` 하나가 lot 하나입니다 |
 | lot 세션 | 만들 때 lot을 정한 세션. 작업 폴더가 그 lot의 결과 폴더가 되고, 메시지마다 lot 요약이 붙습니다 |
 | 원본 로그 | 다른 시스템이 `LOG_ROOT` 아래에 복사해 넣는 로그 파일. 이 시스템은 읽기만 합니다 |
-| 로그 구조화 서비스 | 원본 로그의 늘어난 부분을 읽어 위키를 쌓는 프로그램(`src/log-structurer/main.ts`, 14장) |
+| 로그 구조화 서비스 | 원본 로그의 늘어난 부분을 읽어 위키를 쌓는 프로그램(`src/log-structurer/main.ts`, 14장). 표나 짧은 문장에서는 줄여서 "구조화 서비스"라고도 씁니다 |
+| 메신저 연결 | 사내 메신저와 관문을 잇는 별도 프로그램(`src/messenger-bridge/main.ts`, 15장) |
+| 웹훅 | 어떤 일이 생겼을 때 한 프로그램이 다른 프로그램의 주소로 보내 주는 HTTP 요청 |
+| 실행기 | 한 대에서 모든 서비스를 띄우는 `start.sh`/`start.bat`과 그것이 부르는 `tools/single-node.mjs`(16장) |
 | 위키 | lot(또는 라이브러리 항목)마다 만드는 마크다운 문서 묶음(`wiki/` 폴더). `index.md`(목차), `overview.md`(요약) 등이 있습니다 |
 | 위키 프로파일 | 로그 구조화 서비스가 위키를 쓸 때 쓰는 프로파일(기본 이름 `lot-wiki`) |
 | 자료 라이브러리 | lot 말고도 다른 자료 폴더를 등록해 세션이 읽게 하는 기능(21장) |
@@ -91,6 +94,20 @@
 | SIGTERM, SIGINT | 프로그램에 "끝내라"라고 보내는 신호. `kill -TERM <PID>`, 터미널의 Ctrl+C |
 | PID | 실행 중인 프로그램의 번호 |
 | origin | 웹 주소의 앞부분(스킴, 호스트, 포트). 예: `https://agent.example:8443` |
+| 절대 경로 | `/`(Windows는 `C:/` 같은 드라이브)부터 시작하는 전체 경로. 지금 폴더를 기준으로 하는 상대 경로와 다릅니다 |
+| 심볼릭 링크 | 다른 파일이나 폴더를 가리키는 바로 가기 파일. 이 시스템은 보안을 위해 많은 곳에서 링크를 따라가지 않거나 실제 경로로 풀어 검사합니다 |
+| JSON | `{"이름": 값}` 모양으로 데이터를 적는 글 형식. 설정 파일과 API 본문이 이 형식입니다 |
+| 해시 | 원문을 되돌릴 수 없게 바꾼 값. 키와 비밀번호는 해시로 저장해 원문이 새지 않게 합니다 |
+| 프록시 | 요청을 대신 받아 넘겨 주는 중간 서버. TLS(https 암호화)를 앞단 프록시에서 끝내기도 합니다 |
+| provider | Pi의 `models.json`에서 모델 서버 하나를 가리키는 이름(예: `internal`) |
+| RPC | 다른 프로그램의 기능을 메시지로 부르는 방식. 에이전트 서버는 Pi를 `--mode rpc`로 띄워 명령(`prompt`, `set_model` 등)을 보냅니다 |
+| stdio 서버 | 네트워크 대신 표준 입출력으로 말하는, 같은 컴퓨터에서 명령으로 띄우는 MCP 서버 |
+| rootless | 컨테이너 런타임을 root가 아닌 보통 계정으로 돌리는 방식 |
+| SELinux | 일부 리눅스의 추가 보안 장치. 파일에 붙은 표시로 접근을 한 번 더 막습니다 |
+| BOM | 파일 맨 앞에 붙는 보이지 않는 표시(메모장 등이 붙임). 글자 인코딩을 알려 줍니다 |
+| NTP | 서버 시계를 표준 시각에 맞추는 방법(`chronyc` 등) |
+| 커밋, 브랜치 | git에서 커밋은 저장한 한 시점의 코드, 브랜치는 커밋이 이어지는 줄기입니다 |
+| 인코딩 | 글자를 바이트로 바꾸는 규칙(UTF-8, EUC-KR 등) |
 
 ## 바꿔 넣을 자리
 
@@ -114,6 +131,14 @@
 | `<모델 서버>`, `<포트>`, `<모델 ID>` | 사내 모델 서버의 주소, 포트, 모델 이름 |
 | `<카테고리>`, `<항목>`, `<source>` | 자료 라이브러리의 카테고리 이름, 항목 이름, 원본 폴더 경로(21장) |
 | `<cli.js>` | Pi 실행 파일 경로 `<NFS>/agent/runtime/pi/<버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js` |
+| `<인증키>` | `<키>`와 같습니다(15장의 메신저 연결용 키) |
+| `<서비스 주소>`, `<답 받는 주소>` | 메신저 연결이 열린 주소(`http://host:8083`), 메신저 쪽에서 답을 받는 주소(15장) |
+| `<메신저 계정>` | 메신저 연결을 실행하는 리눅스 계정(1장, 15장) |
+| `<runtime>` | 컨테이너 런타임 명령: `docker` 또는 `podman`(13장) |
+| `<Node 22 이미지>`, `<tmp 밖 폴더>` | Node 22.19 이상이 든 컨테이너 이미지 이름, `/tmp` 밖의 시험용 임시 폴더(13장) |
+| `<에이전트 서버 PID>`, `<실행기 pid>` | 그 프로그램의 PID(`ps`나 `pgrep`으로 찾습니다) |
+| `<백업 위치>` | 백업을 둔 폴더(18장) |
+| `<저장소 이름>`, `<git 주소>`, `<배포 브랜치>` | 코드 저장소 설정의 이름, git 주소, 브랜치(20장) |
 
 ## 1. NFS 폴더 만들기
 
@@ -1038,7 +1063,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
    ```sh
    PI_CLI=<cli.js> node tools/bench/bench-rpc.mjs 20
    ```
-   Pi 20개를 띄워 메모리를 봅니다. Linux에서는 `/proc/<pid>/status`의 `VmRSS`/`VmHWM`을 읽습니다(출력의 `workingSetMB`는 RSS, `privateMB`는 최대 RSS). 이 값과 서버 메모리로 `MAX_ACTIVE`를 정합니다.
+   `pi --mode rpc` 프로세스 20개를 띄워 첫 응답 시간과 메모리를 잽니다(숫자가 프로세스 수). Linux에서는 `/proc/<pid>/status`의 `VmRSS`/`VmHWM`을 읽습니다(출력의 `workingSetMB`는 RSS, `privateMB`는 최대 RSS). 이 값과 서버 메모리로 `MAX_ACTIVE`를 정합니다.
 
 2. **응답 시간과 상한 동작**을 잽니다.
    ```sh
@@ -1143,7 +1168,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 ### 준비물
 
 - 관문 호스트 또는 빌드 PC, 사내 npm 미러.
-- 웹 의존 패키지가 미러에 있어야 합니다: react 18.3.1, react-dom 18.3.1, react-markdown 10.1.0, remark-gfm 4.0.1(표, 취소선, 각주, 자동 링크. 이미지는 계속 차단), mermaid 12.2.0과 그 하위 패키지. `web/package-lock.json`의 항목은 모두 299개입니다.
+- 웹 의존 패키지가 미러에 있어야 합니다: react 18.3.1, react-dom 18.3.1, react-markdown 10.1.0, remark-gfm 4.0.1(표, 취소선, 각주, 자동 링크. 이미지는 계속 차단)과 그 하위 패키지 17개, mermaid 12.2.0과 그 하위 패키지. `web/package-lock.json`의 항목은 모두 299개입니다.
 - 사용자가 브라우저로 열 주소(`PUBLIC_URL`), 32바이트 이상의 `COOKIE_SECRET`.
 
 ### 순서
@@ -1462,7 +1487,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | `CONTAINER_RUNTIME` | 예 | | `docker`, `podman` 또는 실행 파일 경로. 인자가 필요하면 JSON 문자열 배열: `["sudo","-n","podman"]` (`[`로 시작하면 JSON 배열로 읽습니다) |
 | `CONTAINER_IMAGE` | 예 | | Node 22.19 이상이 든 이미지 |
 | `CONTAINER_NETWORK` | 예 | | `--network` 값 |
-| `CONTAINER_USER` | 아니오 | 서버 계정의 `uid:gid` | 컨테이너 안 실행 계정. `<uid>:<gid>` 숫자 모양 |
+| `CONTAINER_USER` | 아니오 | 서버 계정의 `uid:gid`(Windows에서는 필수) | 컨테이너 안 실행 계정. `<uid>:<gid>` 숫자 모양 |
 | `CONTAINER_MEMORY` | 아니오 | `1g` | `--memory`. `512m`, `1g` 같은 모양 |
 | `CONTAINER_PIDS` | 아니오 | `256` | `--pids-limit` (1 이상 정수) |
 | `CONTAINER_EXTRA_ARGS` | 아니오 | `[]` | `run`에 더 붙일 인자, JSON 문자열 배열 |
@@ -1851,7 +1876,7 @@ systemctl start agent-log-structurer
   - `backlogBytes`: 아직 처리하지 않은 로그 바이트. 관문이 `LOG_ROOT`나 `state.json`을 읽을 수 없으면 `null`.
   - 관문 계정(`gw`)이 위키 폴더나 `state.json`을 읽을 수 없으면 그 lot의 해당 값이 `null`(화면 "알 수 없음")이고 나머지 lot은 정상으로 보입니다.
   - 위키 폴더가 심볼릭 링크이거나 폴더가 아니면 페이지 0으로 셉니다.
-  - `lots/` 폴더 자체를 읽을 수 없으면 503입니다. 폴더가 아예 없으면 "lot 없음"과 같이 빈 목록입니다.
+  - `lots/` 폴더 자체를 읽을 수 없으면 503입니다. 폴더가 아예 없으면 빈 목록입니다(화면 "lot이 없습니다").
 - 위키 읽기 API(로그인과 채팅 권한. lot 결과는 원래 모든 세션이 읽을 수 있으므로 같은 범위입니다):
   - `GET /v1/lots/<lot>/wiki`는 `{"pages":[{"path","title","bytes","updatedAt"}]}`를 줍니다. `title`은 첫 `# ` 머리글, 없으면 파일 이름입니다. 위키가 없으면 빈 목록입니다.
   - `GET /v1/lots/<lot>/wiki/<경로>`는 `{"path","content"}`를 줍니다. 경로는 `[A-Za-z0-9._-]` 마디를 `/`로 이은 것이고, `.md`만, `.`·`..`은 안 됩니다(아니면 400 `invalid page path`). 폴더와 파일을 하나씩 확인해 심볼릭 링크면 404, 없으면 404 `page not found`, 1 MiB를 넘으면 413 `page too large`입니다.
@@ -2180,7 +2205,7 @@ systemctl start agent-log-structurer
 | `failed`에 프로파일이 나옴 | 서버를 고친 저장에서 그 프로파일의 `mcp.json`을 다시 쓰지 못했습니다 | 같은 서버를 다시 저장하면 다시 시도합니다 |
 | 에이전트 호출이 409 `session is busy` | 대상 세션이 바쁩니다 | 다시 시도하거나 다른 세션을 씁니다 |
 | 에이전트 호출이 503 도구 오류 | 서버들이 `MAX_ACTIVE`에 닿았습니다(새 세션을 계속 만드는 연쇄) | 프로파일의 시스템 프롬프트와 하루 한도를 확인합니다 |
-| 첫 질문의 답이 최대 약 10초 늦음 | direct 서버가 느리거나 죽어 있습니다(Pi의 상한) | 서버 상태를 봅니다 |
+| 첫 질문의 답이 최대 약 10초 늦음 | direct 서버가 느리거나 죽어 있습니다(Pi의 상한. Pi 시작은 늦어지지 않고, 30초 요청 제한 안에서 끝납니다. 실제 Pi 1.5.2 확인) | 서버 상태를 봅니다 |
 | 등록한 서버 하나가 사라짐 | 두 관리자가 동시에 저장했습니다 | 다시 등록합니다 |
 
 ### 참고: 등록 항목
@@ -2205,7 +2230,7 @@ systemctl start agent-log-structurer
 - **`piMcp`는 저장 때 계산되는 값**입니다. 등록 서버를 하나 이상 골랐거나 `piMcpLocal`(화면의 "손으로 적은 MCP 서버도 사용")이 켜져 있을 때만 true입니다. 둘 다 `profile.json` 직접 편집으로는 바꿀 수 없습니다(400). 이 화면에서 한 번도 저장하지 않은 프로파일은 저장 전까지 기존 값을 그대로 씁니다.
 - `mcp.json`에 손으로 적은 서버(stdio 포함)는 지우지 않고 "프로파일 전용"으로 보입니다.
 - "손으로 적은 MCP 서버도 사용"이 꺼져 있으면 관문이 그 항목에 `"enabled": false`와 표시 `"x-agent-gateway": "disabled"`를 붙여 Pi가 띄우지 않게 합니다(stdio 서버는 `--tools`에 없어도 시작되기 때문입니다). 켜면 그 표시가 붙은 항목만 되살립니다(손으로 `enabled:false`라 적은 항목은 그대로 꺼져 있습니다). 실제 Pi 1.5.2에서 `mcp.json` 항목의 모르는 키(`x-agent-gateway`)는 받아들여지고, `enabled:false`인 stdio 서버는 시작되지 않는 것을 확인했습니다.
-- 켤 때 화면이 서버 이름과 "stdio 서버는 경로 차단 밖에서 명령을 실행한다"는 확인을 묻습니다.
+- 켤 때 화면이 "손으로 적은 서버 <이름>를 켭니다. stdio(명령) 서버는 에이전트 서버에서 명령을 실행하고 경로 차단을 받지 않습니다. 켤까요?"라고 묻습니다.
 - 모두 빼고 손으로 적은 서버를 켜 두지 않았으면 `piMcp: false`, 남은 항목이 없으면 `mcp.json`을 지웁니다.
 - "도구·실행 설정"의 "MCP 사용"은 읽기 전용입니다.
 - 1.5 미만 프로파일에서는 `piMcp`가 쓰이지 않으므로 `piMcp:false`인 채로 1.5 미만으로 내릴 수 있습니다. 1.5 미만 프로파일의 MCP 저장은 422입니다.
@@ -2604,7 +2629,7 @@ systemctl start agent-log-structurer
 
 - `name`: 이름 규칙(영문·숫자로 시작, `A-Za-z0-9._-`, 64자 이하, `..` 불가). 폴더 이름과 도구 인자로 쓰입니다. 중복 불가.
 - `url`, `branch`: 비어 있지 않은 문자열. `branch`가 배포 브랜치이며 이 브랜치 하나만 받아 옵니다.
-- `url`의 사용자 정보 규칙: `http://`·`https://` 주소는 호스트 앞에 사용자 정보가 **조금이라도** 있으면 거절합니다(`https://token@host/...`와 `https://user:token@host/...` 모두). 다른 방식의 주소는 `사용자:비밀@` 모양만 거절합니다. 그래서 `ssh://git@<호스트>/...`, `git@<호스트>:<팀>/<저장소>.git`, 사용자 정보가 없는 `https://<호스트>/...`, 로컬 경로는 쓸 수 있습니다. 거절 문구는 `item <n>: url must not contain credentials`이고 주소 값은 찍지 않습니다. 서버를 시작할 때 걸리면 `CODE_REPOS_FILE: item <n>: url must not contain credentials`로 시작하지 않습니다.
+- `url`의 사용자 정보 규칙: `http://`·`https://` 주소는 호스트 앞에 사용자 정보가 **조금이라도** 있으면 거절합니다(`https://token@host/...`와 `https://user:token@host/...` 모두). 다른 방식의 주소는 `사용자:비밀@` 모양만 거절합니다. 그래서 `ssh://git@<호스트>/...`, `git@<호스트>:<팀>/<저장소>.git`, 사용자 정보가 없는 `https://<호스트>/...`, 로컬 경로는 쓸 수 있습니다. 거절 문구는 `item <n>: url must not contain credentials`이고(`<n>`은 0부터 센 항목 번호) 주소 값은 찍지 않습니다. 서버를 시작할 때 걸리면 `CODE_REPOS_FILE: item <n>: url must not contain credentials`로 시작하지 않습니다.
 - 서버를 시작할 때 파일이 없거나 JSON이 아니거나 배열이 아니거나 항목이 틀리면 `CODE_REPOS_FILE: <이유>`를 출력하고 시작하지 않습니다. git이 실행되지 않으면 `CODE_REPOS_FILE is set but git is not available`로 시작하지 않습니다.
 - 파일은 세션을 시작할 때와 요청을 처리할 때마다 다시 읽습니다. 바꾼 뒤 서버를 다시 시작하지 않아도 반영됩니다(`CODE_REPOS_FILE` 경로 자체를 바꾸면 다시 시작). 실행 중에 읽은 파일이 틀렸으면 마지막으로 읽은 올바른 내용을 계속 씁니다.
 
@@ -2767,7 +2792,7 @@ lot 밖의 자료를 에이전트에게 읽히고 싶을 때만 씁니다. 쓰�
 
 - 파일은 카테고리 50개 이하, 1 MiB 이하입니다. 맨 앞의 BOM은 받습니다(윈도우 편집기가 붙입니다). 표에 없는 키는 거절합니다.
 - 카테고리의 `source`끼리는 서로 포함하지 않아야 합니다(같은 폴더이거나 한쪽이 다른 쪽 안이면 거절. 윈도우는 대소문자를 가리지 않고 비교).
-- 파일이 틀리면 파일 **전체**를 거절합니다(항목 하나만 빼지 않습니다). 거절 문구는 `library.json: <이유>`로, 몇 번째 항목인지와 규칙만 말하고 경로 값은 담지 않습니다. 예: `library.json: item 1 (server-check): guide is required when wiki is true`, `library.json: not valid JSON`, `library.json: file is larger than 1 MiB`, `library.json: at most 50 categories`.
+- 파일이 틀리면 파일 **전체**를 거절합니다(항목 하나만 빼지 않습니다). 거절 문구는 `library.json: <이유>`로, 몇 번째 항목인지와 규칙만 말하고 경로 값은 담지 않습니다. 항목 번호는 0부터 셉니다(첫 항목이 `item 0`). 예: `library.json: item 0 (server-check): guide is required when wiki is true`, `library.json: not valid JSON`, `library.json: file is larger than 1 MiB`, `library.json: at most 50 categories`.
 
 ### 참고: `lot` 항목
 

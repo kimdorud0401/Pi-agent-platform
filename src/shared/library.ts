@@ -78,10 +78,13 @@ export function parseLibrary(text: string): RawCategory[] {
 export type LibraryConfig = { nfsRoot: string; logRoot: string; roots: string[]; forbidden: string[]; log: (m: string) => void };
 export type Library = {
   categories(): Promise<Category[]>;           // builtin lot first; re-reads the file; keeps the last good content on a bad read (logs once per change)
-  sources(): Promise<string[]>;                // throws 503 while the file has never been read in this process; sourceRoot of every non-builtin category in the file (shape-valid), for the extra-path forbidden set
+  sources(): Promise<string[]>;               // throws 503 while the file has never been read in this process; sourceRoot of every non-builtin category in the file (shape-valid), for the extra-path forbidden set
 };
 
-export function createLibrary(cfg: LibraryConfig): Library {
+// Separate from Library so the many test fakes of Library keep compiling; only the gateway needs it.
+export type LibraryRegistry = { registry(): Promise<Category[]> };  // lot first, then every shape-valid category of the file with NO per-server location check (the gateway never reads sources); same bad-read rule as categories()
+
+export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
   const p = paths(cfg.nfsRoot, cfg.logRoot);
   let lastGood: RawCategory[] = [];
   let everRead = false; // a clean parse (or a missing file) has happened in this process
@@ -108,11 +111,19 @@ export function createLibrary(cfg: LibraryConfig): Library {
     return lastGood;
   };
 
+  const lotOf = (raw: RawCategory[]): Category => {
+    const o = raw.find((c) => c.name === "lot");
+    return { name: "lot", description: o?.description ?? LOT_DESCRIPTION, wiki: o?.wiki ?? true, guide: o?.guide, profiles: [], builtin: true, sourceRoot: cfg.logRoot, outRoot: p.lotsRoot };
+  };
+
   return {
+    async registry() {
+      const raw = await read(++seq);
+      return [lotOf(raw), ...raw.filter((c) => c.name !== "lot").map((c): Category => ({ name: c.name, description: c.description!, wiki: c.wiki ?? false, guide: c.guide, profiles: c.profiles ?? [], builtin: false, sourceRoot: c.source!, outRoot: path.join(p.libraryRoot, c.name) }))];
+    },
     async categories() {
       const my = ++seq, raw = await read(my);
-      const o = raw.find((c) => c.name === "lot");
-      const out: Category[] = [{ name: "lot", description: o?.description ?? LOT_DESCRIPTION, wiki: o?.wiki ?? true, guide: o?.guide, profiles: [], builtin: true, sourceRoot: cfg.logRoot, outRoot: p.lotsRoot }];
+      const out: Category[] = [lotOf(raw)];
       for (const c of raw) {
         if (c.name === "lot" || cfg.roots.length === 0) continue;
         try {

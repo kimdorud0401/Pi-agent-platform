@@ -166,3 +166,15 @@ test("visibleTo", () => {
   assert.ok(visibleTo(c(["p"]), "p"));
   assert.ok(!visibleTo(c(["q"]), "p"));
 });
+
+test("registry: roots가 비어도 파일의 카테고리가 모두 나오고 위치 검사는 하지 않는다", async () => {
+  write([item({ name: "one", wiki: true, guide: "지침", profiles: ["p"] }), item({ name: "far", source: path.join(tmp, "nowhere") })]);
+  const { lib } = make([], []);
+  assert.deepEqual((await lib.categories()).map((c) => c.name), ["lot"]);
+  const cs = await lib.registry();
+  assert.deepEqual(cs.map((c) => c.name), ["lot", "one", "far"]);
+  assert.deepEqual([cs[1].wiki, cs[1].profiles, cs[1].sourceRoot, cs[1].outRoot, cs[1].builtin], [true, ["p"], src("a"), path.join(nfs, "agent", "library", "one"), false]);
+  write("{broken"); // a bad file keeps the last good content, like categories()
+  assert.deepEqual((await lib.registry()).map((c) => c.name), ["lot", "one", "far"]);
+  fs.rmSync(file, { force: true });
+});

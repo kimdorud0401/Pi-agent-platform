@@ -1,181 +1,547 @@
-# 운영 안내서 (관문 + 에이전트 서버, 이후 단계와 관리 화면 기능 포함)
+# 운영 안내서 (관문과 에이전트 서버)
 
-대상: 서버를 설치하고 운영하는 사람. 구조 설명은 `docs/superpowers/specs/2026-11-17-agent-server-design.md`를, 관리 화면과 Pi 1.5 기능(모델 서버·MCP·스킬·사용량 등)의 설계는 `docs/superpowers/specs/2026-11-18-admin-pi15-design.md`를 본다. 단계별 절차를 한 문서로 따라 하려면 `docs/ops-manual.html`이다.
-구성: 관문(`src/gateway/main.ts`, 공개 `/v1` API) → 에이전트 서버(`src/agent-server/main.ts`, 내부 API) → 세션마다 Pi 프로세스 하나. 모든 상태는 공유 NFS 폴더에 있다.
+## 이 시스템은 무엇인가
+
+이 시스템은 회사 안에서 AI 에이전트에게 일을 시키는 서버 묶음입니다.
+사용자는 웹 화면, 프로그램(API), MCP 클라이언트, 사내 메신저로 **관문**에 질문을 보냅니다.
+관문은 사용자를 확인한 뒤 질문을 **에이전트 서버** 가운데 한 대로 넘깁니다.
+에이전트 서버는 대화(**세션**)마다 **Pi 에이전트** 프로그램을 하나 띄워 답을 만들게 합니다.
+모든 설정, 대화 기록, 결과 파일은 여러 서버가 함께 쓰는 **공유 저장소**(NFS 폴더)에 있습니다.
+**로그 구조화 서비스**는 따로 돌면서 생산 로그를 읽어 lot마다 **위키**(정리 문서)를 만들고, 에이전트는 그 위키를 읽고 답합니다.
+
+## 이 문서는 누구를 위한 것인가
+
+이 문서는 서버를 설치하고 운영하는 사람을 위한 것입니다.
+터미널에 명령을 입력하고 텍스트 파일을 고칠 수 있으면 따라 할 수 있게 썼습니다.
+구조 설명은 `docs/superpowers/specs/2026-11-17-agent-server-design.md`에, 관리 화면과 Pi 1.5 기능(모델 서버, MCP, 스킬, 사용량)의 설계는 `docs/superpowers/specs/2026-11-18-admin-pi15-design.md`에 있습니다.
+같은 절차를 한 문서로 차례대로 따라 하려면 `docs/ops-manual.html`을 봅니다.
+
+## 읽는 법
+
+- 처음 설치하는 사람은 1장부터 5장까지 순서대로 합니다. 그다음 6장으로 잘 도는지 확인합니다.
+- 한 대에서 시험만 해 보려면 16장(단일 노드 실행)만 해도 됩니다.
+- 7장부터는 필요할 때 그 장만 읽습니다. 각 장의 "언제 필요한가"에 건너뛰어도 되는 경우를 적었습니다.
+- 각 장은 같은 순서입니다: 이 장에서 하는 일, 언제 필요한가, 준비물, 순서, 잘 됐는지 확인하는 방법, 안 될 때. 긴 참고 표는 장 끝에 있습니다.
+- "주의:"로 시작하는 줄은 데이터나 보안을 지키는 경고입니다. 건너뛰지 않습니다.
+- 명령 안의 `<...>`는 바꿔 넣을 자리입니다(아래 "바꿔 넣을 자리" 표).
+- "실제 Linux/NFS에서 확인하지 않았다"라고 적힌 내용은 운영 투입 전에 직접 확인합니다.
+
+## 용어 풀이
+
+이 표는 이 문서에 나오는 낯선 말을 풉니다. 이 문서는 아래 이름만 씁니다.
+
+| 용어 | 뜻 |
+|---|---|
+| 관문 | 사용자의 요청을 처음 받는 서버 프로그램(`src/gateway/main.ts`). 로그인과 권한을 확인하고, 웹 화면을 보여 주고, 요청을 에이전트 서버로 넘깁니다. 공개 주소는 `/v1/...`, `/auth/...`, `/mcp`입니다 |
+| 에이전트 서버 | Pi 에이전트를 실제로 띄우는 서버 프로그램(`src/agent-server/main.ts`). 관문만 이 서버를 부릅니다(내부 주소 `/internal/...`). 여러 대를 둘 수 있습니다 |
+| Pi, Pi 에이전트 | 답을 만드는 AI 에이전트 프로그램(npm 패키지 `@earendil-works/pi-coding-agent`). 모델 서버에 질문하고, 파일 읽기 같은 도구를 씁니다 |
+| Pi 런타임 | 공유 저장소에 설치해 둔 Pi 프로그램 한 벌(`runtime/pi/<버전>/`) |
+| 모델 서버 | 실제 언어 모델이 도는 사내 서버. Pi가 HTTP로 부릅니다(OpenAI 호환 주소 `.../v1` 등) |
+| 세션 | 대화 하나. 대화 기록과 첨부 파일이 세션 폴더 `sessions/<프로파일>/<id>/`에 있습니다 |
+| 프로파일 | 에이전트의 설정 묶음. 어느 Pi 버전과 모델을 쓰는지, 어떤 도구를 허락하는지, 시스템 프롬프트를 담습니다(`profiles/<이름>/`). 세션은 프로파일 하나로 만듭니다 |
+| 시스템 프롬프트 | 에이전트에게 늘 먼저 주는 지시문(`agent/SYSTEM.md` 또는 `agent/APPEND_SYSTEM.md`) |
+| 도구 | 에이전트가 쓸 수 있는 기능. `read`(파일 읽기), `grep`(글자 찾기), `find`(파일 찾기), `ls`(목록), `bash`(셸 명령), `write`(파일 쓰기), `edit`(파일 고치기) 등 |
+| 셸 도구 | 명령을 실행하는 도구(`bash`, `powershell`). 위험하므로 따로 허락해야 합니다 |
+| 경로 차단 | 에이전트의 파일 도구가 허락된 폴더 밖을 읽거나 쓰지 못하게 막는 장치(`src/agent-server/path-guard.ts`) |
+| NFS, 공유 저장소 | 여러 서버가 네트워크로 함께 쓰는 폴더. 이 문서에서 `<NFS>`로 씁니다. 모든 상태가 그 안의 `agent/` 폴더에 파일로 있습니다(데이터베이스 없음) |
+| 마운트 | 다른 곳의 폴더를 이 서버의 한 경로에 연결해 쓰는 것 |
+| 계정 | 프로그램을 실행하는 리눅스 사용자. 이 문서는 `gw`(관문), `agent`(에이전트 서버), `structurer`(로그 구조화 서비스), `ops`(사람 관리자)를 예로 씁니다 |
+| 그룹 | 계정 여러 개를 묶은 것. 예: `agentsvc`(`gw`와 `agent`만 든 그룹) |
+| 권한 | 파일과 폴더를 누가 읽고(r) 쓰고(w) 들어갈(x) 수 있는지. `chmod`, `chown`으로 정합니다 |
+| ACL | 계정마다 따로 주는 세밀한 권한 목록. `setfacl`(NFSv4는 `nfs4_setfacl`)로 정하고 `getfacl`(`nfs4_getfacl`)로 봅니다 |
+| 기본 ACL, 상속 | 폴더에 걸어 두면 그 안에 새로 생기는 파일과 폴더가 같은 ACL을 받는 설정 |
+| umask | 프로그램이 새 파일을 만들 때 빼는 권한. 예: `027`이면 그 밖의 계정에게는 아무 권한도 주지 않습니다 |
+| sticky 비트 | 폴더에 걸면 그 안의 항목을 만든 사람만 지우거나 이름을 바꿀 수 있게 하는 표시(`chmod 1755`의 `1`) |
+| 환경 변수 | 프로그램을 시작할 때 넘기는 이름과 값. 예: `PORT=8080`. 이 문서의 모든 설정은 환경 변수로 줍니다 |
+| 인증 키(인증키) | 관문에 로그인하거나 API를 부를 때 쓰는 비밀 문자열(`ak_`로 시작). `Authorization: Bearer <키>` 헤더로 보냅니다 |
+| Bearer 호출 | 인증 키를 헤더에 넣어 부르는 API 호출(쿠키 로그인과 다릅니다) |
+| 쿠키 로그인 | 웹 화면에서 로그인하면 브라우저에 저장되는 로그인 표시 |
+| 사번(subject) | 사용자를 가리키는 이름. 감사 로그와 사용량에 이 이름이 남습니다 |
+| 관리자 | 관리 화면을 쓸 수 있는 사용자 |
+| 관리 화면 | 관리자가 왼쪽 메뉴에서 여는 화면들. 메뉴는 세 묶음입니다: "사용자·접근"(사용자, 인증키, 감사 로그), "에이전트 설정"(프로파일 관리, 모델 서버, 스킬, MCP, 라이브러리), "운영 현황"(세션, 서버, 현황, 사용량, 답 평가) |
+| 임대(lease) | "이 세션은 지금 이 서버가 맡았다"는 표시 파일(`lease.json.<n>`). 30초 동안 유효하고 10초마다 다시 씁니다. 같은 세션을 두 서버가 동시에 돌리지 않게 합니다 |
+| 등록 파일 | 에이전트 서버가 자기 주소를 알리는 파일(`servers/<주소>.json`). 관문은 이 파일을 보고 서버를 고릅니다 |
+| 비우기 종료 | 에이전트 서버가 새 일을 받지 않고, 돌던 답이 끝나기를 기다린 뒤 내려가는 것 |
+| 컨테이너 | 프로그램을 따로 떼어 낸 작은 실행 환경(docker, podman). 그 안의 프로그램은 연결해 준 폴더만 봅니다 |
+| MCP | AI 프로그램이 다른 프로그램의 도구를 부르는 표준 방식(Model Context Protocol). 이 시스템에는 두 가지가 있습니다: 관문이 외부에 여는 MCP 주소(12장), Pi가 다른 MCP 서버를 부르는 설정(17장) |
+| SSE, 스트림 | 답을 다 만들기 전에 조각조각 바로 보내 주는 응답 방식. 줄마다 `data: {...}`가 옵니다 |
+| API, 엔드포인트 | 프로그램이 부르는 주소. 예: `POST /v1/sessions`(세션 만들기) |
+| HTTP 상태 코드 | 응답의 결과 번호. 200 성공, 204 성공(본문 없음), 400 요청 모양이 틀림, 401 로그인 필요, 403 권한 없음, 404 없음, 409 충돌, 413 너무 큼, 415 받지 않는 형식, 422 설정 때문에 처리할 수 없음, 429 너무 많음, 500 서버 오류, 502 뒤쪽 서버 오류, 503 지금 처리할 수 없음, 504 시간 초과 |
+| lot | 생산 단위 하나. 원본 로그 폴더 `<LOG_ROOT>/<lot>/` 하나가 lot 하나입니다 |
+| lot 세션 | 만들 때 lot을 정한 세션. 작업 폴더가 그 lot의 결과 폴더가 되고, 메시지마다 lot 요약이 붙습니다 |
+| 원본 로그 | 다른 시스템이 `LOG_ROOT` 아래에 복사해 넣는 로그 파일. 이 시스템은 읽기만 합니다 |
+| 로그 구조화 서비스 | 원본 로그의 늘어난 부분을 읽어 위키를 쌓는 프로그램(`src/log-structurer/main.ts`, 14장) |
+| 위키 | lot(또는 라이브러리 항목)마다 만드는 마크다운 문서 묶음(`wiki/` 폴더). `index.md`(목차), `overview.md`(요약) 등이 있습니다 |
+| 위키 프로파일 | 로그 구조화 서비스가 위키를 쓸 때 쓰는 프로파일(기본 이름 `lot-wiki`) |
+| 자료 라이브러리 | lot 말고도 다른 자료 폴더를 등록해 세션이 읽게 하는 기능(21장) |
+| 카테고리 | 자료 라이브러리에 등록한 자료 폴더 하나. 그 바로 아래 폴더 하나하나가 **항목**입니다. `lot`은 처음부터 있는 카테고리입니다 |
+| 등록부 | 카테고리 목록 파일(`registry/library.json`) |
+| 추가 경로 | 세션이 자기 세션 폴더 밖에서 읽거나 쓸 수 있게 허락한 폴더(19장) |
+| 워크스페이스 | 세션의 작업 폴더를 세션 폴더 대신 정한 폴더(19장) |
+| 코드 저장소 | 세션이 `code_at` 도구로 읽는 git 저장소(20장) |
+| 스킬 | Pi가 필요할 때 읽어 쓰는 지시와 보조 파일 묶음(`SKILL.md`) |
+| 확장 | Pi에 기능을 더하는 코드 묶음(extension). 안내서는 `docs/guide-extensions.md` |
+| 턴 | 메시지 하나를 보내고 답 하나를 받는 한 번의 주고받기 |
+| 컨텍스트 창 | 모델이 한 번에 볼 수 있는 글의 양(토큰 수). 넘을 듯하면 Pi가 앞 대화를 요약합니다(자동 요약) |
+| 토큰 | 모델이 글을 세는 단위. 사용량과 비용은 토큰으로 셉니다 |
+| 감사 로그 | 누가 언제 무엇을 바꿨는지 남기는 기록(`audit/`) |
+| 폐쇄망 | 인터넷에 나가지 못하는 사내망. 패키지는 사내 npm 미러에서 받습니다 |
+| npm 미러 | 인터넷의 npm 패키지를 사내에 복사해 둔 저장소 |
+| systemd | 리눅스에서 서비스를 시작하고 멈추고 죽으면 다시 띄우는 관리 도구 |
+| SIGTERM, SIGINT | 프로그램에 "끝내라"라고 보내는 신호. `kill -TERM <PID>`, 터미널의 Ctrl+C |
+| PID | 실행 중인 프로그램의 번호 |
+| origin | 웹 주소의 앞부분(스킴, 호스트, 포트). 예: `https://agent.example:8443` |
+
+## 바꿔 넣을 자리
+
+명령과 예시의 `<...>`는 아래 값으로 바꿉니다. 꺾쇠(`<`, `>`)는 지웁니다.
+
+| 자리 | 넣을 값 |
+|---|---|
+| `<NFS>` | 공유 저장소를 마운트한 경로. 그 아래에 `agent/` 폴더가 생깁니다. 환경 변수 `NFS_ROOT`의 값과 같습니다 |
+| `<LOG_ROOT>`, `/data/lot-logs` | 원본 로그 폴더의 절대 경로. 예시에서는 `/data/lot-logs`를 씁니다 |
+| `<비밀값>` | 관문과 에이전트 서버가 함께 쓰는 비밀 문자열(`INTERNAL_TOKEN`). 길고 무작위인 값 |
+| `<32바이트 이상>` | 32바이트 이상의 무작위 문자열(`COOKIE_SECRET`, `BRIDGE_WEBHOOK_SECRET`) |
+| `<프로파일>`, `<이름>` | 프로파일 이름. 예시에서는 `lot-status`를 씁니다 |
+| `<ID>`, `<id>` | 세션 id. 세션을 만들 때 응답의 `id` |
+| `<lot>` | lot 이름 |
+| `<키>`, `ak_...` | 관문이 발급한 인증 키 |
+| `<사번>` | 사용자 이름 |
+| `<관문>`, `<관문 주소>`, `http://gateway:8080` | 관문의 주소와 포트 |
+| `<서버>` | 에이전트 서버의 `host:port` |
+| `<버전>`, `<새 버전>` | Pi 버전. 예: `1.5.2` |
+| `<도메인>` | NFSv4 계정 이름의 도메인 부분(`이름@도메인`) |
+| `<모델 서버>`, `<포트>`, `<모델 ID>` | 사내 모델 서버의 주소, 포트, 모델 이름 |
+| `<카테고리>`, `<항목>`, `<source>` | 자료 라이브러리의 카테고리 이름, 항목 이름, 원본 폴더 경로(21장) |
+| `<cli.js>` | Pi 실행 파일 경로 `<NFS>/agent/runtime/pi/<버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js` |
 
 ## 1. NFS 폴더 만들기
 
-`<NFS>`는 NFS 마운트 지점이다. 계정 이름은 예시다.
-- `gw`: 관문을 실행하는 계정
-- `agent`: 에이전트 서버를 실행하는 전용 저권한 계정. 셸 로그인 없음, 다른 파일 접근 권한 없음
-- `ops`: 관리자(프로파일 편집, Pi 설치)
+### 이 장에서 하는 일
+
+공유 저장소(`<NFS>`) 안에 `agent/` 폴더와 그 아래 폴더들을 만들고, 계정마다 읽고 쓸 수 있는 범위를 정합니다.
+권한을 잘못 주면 모델 서버의 접속 키가 새거나, 한 세션이 다른 세션의 파일을 읽을 수 있으므로 이 장을 가장 먼저 합니다.
+
+### 언제 필요한가
+
+처음 설치할 때 반드시 합니다. 백업에서 복구한 뒤에도 소유자와 ACL을 다시 적용합니다(18장).
+한 대에서 시험만 할 때(16장)는 이 장을 건너뜁니다. 실행기가 폴더를 만들고 현재 사용자로 돕니다.
+
+### 준비물
+
+- 공유 저장소를 마운트한 경로 `<NFS>`.
+- root 권한(또는 `sudo`).
+- 계정 네 개와 그룹 하나. 이름은 예시이며, 바꾸면 아래 명령의 이름도 모두 바꿉니다.
+  - `gw`: 관문을 실행하는 계정.
+  - `agent`: 에이전트 서버를 실행하는 전용 계정. 권한을 낮게 둡니다. 셸 로그인을 막고, 다른 파일에 접근할 권한을 주지 않습니다.
+  - `structurer`: 로그 구조화 서비스를 실행하는 계정(14장). 그 서비스를 아직 쓰지 않아도 지금 만듭니다.
+  - `ops`: 사람 관리자. 프로파일을 고치고 Pi를 설치합니다.
+  - 그룹 `agentsvc`: `gw`와 `agent`만 넣습니다.
+- `setfacl` 명령(POSIX ACL). NFSv4로 마운트했으면 `nfs4_setfacl`(패키지 `nfs4-acl-tools`).
+
+주의: 계정을 먼저 만듭니다. `setfacl` 명령에 없는 계정이 하나라도 들어 있으면 그 줄 전체가 적용되지 않습니다(같은 줄의 다른 계정 항목도 빠집니다).
+
+### 순서
+
+1. 폴더를 모두 만듭니다.
+   ```sh
+   # 중괄호 { } 로 여러 이름을 한 번에 쓰는 것은 bash 문법입니다(sh, dash에서는 중괄호가 든 이름 하나가 그대로 생깁니다)
+   mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,feedback}
+   ```
+   `<NFS>/agent/` 아래에 필요한 폴더 열두 개를 만듭니다. `<NFS>`는 공유 저장소를 마운트한 경로로 바꿉니다.
+
+2. Pi 런타임 폴더의 소유자와 권한을 정합니다.
+   ```sh
+   chown -R ops:agentsvc <NFS>/agent/runtime
+   chmod -R u+rwX,g+rX,o-rwx  <NFS>/agent/runtime
+   ```
+   `ops`가 소유하고, `gw`와 `agent`는 그룹으로 읽기만 하고, 그 밖의 계정은 들어올 수 없습니다.
+
+3. 프로파일 폴더의 권한을 정합니다. 아래 세 줄은 함께 실행합니다.
+   ```sh
+   chown -R ops <NFS>/agent/profiles
+   setfacl -R -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/profiles
+   setfacl -R -d -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/profiles
+   chmod -R o-rwx <NFS>/agent/profiles
+   ```
+   첫 줄은 소유자를 `ops`로 둡니다. 둘째 줄은 이미 있는 파일에 `gw` 읽기·쓰기, `agent` 읽기를 줍니다. 셋째 줄(`-d`)은 앞으로 생길 파일과 폴더에도 같은 권한을 줍니다(기본 ACL). 넷째 줄은 그 밖의 계정을 막습니다.
+
+4. 세션 폴더와 등록 파일 폴더를 에이전트 서버 계정에 줍니다.
+   ```sh
+   chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers
+   ```
+
+5. lot 결과 폴더와 자료 라이브러리 결과 폴더를 만듭니다.
+   ```sh
+   chown ops:ops <NFS>/agent/lots && chmod 1755 <NFS>/agent/lots
+   chown ops:ops <NFS>/agent/library && chmod 1755 <NFS>/agent/library
+   ```
+   둘 다 `ops`가 소유하고 sticky 비트(`1755`)를 겁니다. `agent` 소유로 두지 않습니다. 계정별 ACL은 14장 "계정과 권한"에서 줍니다. 자료 라이브러리(21장)를 쓰지 않아도 `library/`는 만들어 둡니다.
+
+6. 자료 라이브러리 등록부 폴더를 만듭니다.
+   ```sh
+   chown ops:ops <NFS>/agent/registry && chmod 750 <NFS>/agent/registry
+   setfacl -m u:gw:rwX,u:agent:rX,u:structurer:rX,m::rwX,o::--- <NFS>/agent/registry
+   setfacl -d -m u:gw:rwX,u:agent:rX,u:structurer:rX,m::rwX,o::--- <NFS>/agent/registry
+   ```
+   이 폴더에는 등록부 파일 `library.json` 하나만 둡니다. `gw`가 쓰고, `agent`와 `structurer`는 읽기만 합니다. 둘째 줄은 이미 있는 폴더와 파일에, 셋째 줄은 새로 생길 `library.json`에 같은 권한을 줍니다. `<NFS>/agent/` 자체에는 `gw`의 쓰기를 주지 않습니다.
+
+7. 관문만 쓰는 폴더 네 개를 `gw`에 줍니다.
+   ```sh
+   chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
+   chown gw:gw        <NFS>/agent/audit && chmod 700 <NFS>/agent/audit
+   chown gw:gw        <NFS>/agent/feedback && chmod 700 <NFS>/agent/feedback
+   chown gw:gw        <NFS>/agent/skill-library && chmod 700 <NFS>/agent/skill-library
+   ```
+   차례대로 인증 정보, 감사 로그, 답 평가, 스킬 보관함입니다. 관문만 읽고 씁니다. 스킬은 프로파일로 복사되므로 `agent` 계정은 스킬 보관함에 접근할 필요가 없습니다.
+
+8. 사용량 폴더를 만듭니다.
+   ```sh
+   chown agent:agentsvc <NFS>/agent/usage && chmod 2750 <NFS>/agent/usage
+   setfacl -d -m u:gw:rX,m::rX <NFS>/agent/usage
+   ```
+   에이전트 서버가 쓰고 관문은 읽기만 합니다. 둘째 줄은 새로 생기는 월별 파일도 `gw`가 읽게 합니다. NFSv4에서는 둘째 줄 대신 `nfs4_setfacl -a A:fd:gw@<도메인>:rtcy <NFS>/agent/usage`를 씁니다.
+
+9. 코드 저장소 기능(20장)을 쓸 서버가 있으면 `code/` 폴더를 에이전트 서버 계정에 줍니다.
+   ```sh
+   mkdir -p <NFS>/agent/code && chown agent:agent <NFS>/agent/code
+   ```
+   에이전트 서버는 `code/<이름>/`을 스스로 만들지만, `<NFS>/agent/`가 `ops` 소유라 `code/` 자체는 만들 수 없습니다. 이 명령은 실제 Linux NFS에서 확인하지 않았습니다.
+
+10. 메신저 연결(15장)을 쓰면 `bridge/` 폴더를 그 서비스의 계정에 줍니다. 관문 계정에는 읽기를 줍니다.
+    ```sh
+    mkdir -p <NFS>/agent/bridge && chown <메신저 계정> <NFS>/agent/bridge
+    setfacl -R -m u:gw:rX <NFS>/agent/bridge && setfacl -R -d -m u:gw:rX <NFS>/agent/bridge
+    ```
+    `<메신저 계정>`은 메신저 연결을 실행하는 계정입니다. 관문은 관리 API `GET /v1/admin/bridge`로 파일 수만 셉니다. 이 명령은 실제 Linux NFS에서 확인하지 않았습니다.
+
+11. NFSv4로 마운트했다면 3단계의 `setfacl` 대신 아래를 실행합니다.
+    ```sh
+    # 폴더는 들어가기(x) 권한이 필요하므로 폴더와 파일을 나눠 줍니다. 위 두 줄은 이미 있는 것, 셋째 줄(상속 fd)은 앞으로 생길 것을 맡습니다
+    find <NFS>/agent/profiles -type d -exec nfs4_setfacl -a A::gw@<도메인>:rwaDxtTnNcy,A::agent@<도메인>:rxtcy {} +
+    find <NFS>/agent/profiles -type f -exec nfs4_setfacl -a A::gw@<도메인>:rwatTnNcy,A::agent@<도메인>:rtcy {} +
+    find <NFS>/agent/profiles -type d -exec nfs4_setfacl -a A:fd:gw@<도메인>:rwaDdxtTnNcy,A:fd:agent@<도메인>:rxtcy {} +
+    ```
+    NFSv4 마운트에서는 POSIX `setfacl`이 `Operation not supported`로 실패합니다. 계정 이름은 `이름@도메인` 모양입니다(idmap). idmapd가 꺼져 있으면 이름 대신 숫자 uid로 보입니다.
+    이 명령은 NFSv4.2 마운트에서 `gw`·`agent` 계정으로 확인했습니다. 결과: 이미 있던 프로파일은 `agent`가 읽기만 되고 쓰기는 거부되었습니다. `gw`는 읽기, 쓰기, 임시 파일을 만든 뒤 이름 바꾸기로 교체하기, 새 프로파일 폴더 만들기가 되었습니다. 새 프로파일 파일은 `agent`에게 읽기 전용으로 상속되었습니다. 이 시험의 서버는 리눅스 knfsd였습니다. NetApp, ZFS 같은 다른 NFSv4 서버에서는 적용한 뒤 `nfs4_getfacl`과 실제 읽기·쓰기로 다시 확인합니다.
+
+12. 14장 "계정과 권한"의 `lots/` 명령을 실행합니다. 로그 구조화 서비스를 아직 쓰지 않아도 합니다. 에이전트 서버가 lot 세션을 시작할 때 `lots/<lot>` 폴더를 만들기 때문입니다.
+
+### ACL을 쓸 수 없을 때(폴백 그룹 방식)
+
+NFS가 ACL을 전혀 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 3단계 대신 그룹으로 권한을 나눕니다.
+
+1. `gw`와 `agent`를 `agentsvc` 그룹에 넣습니다.
+   ```sh
+   usermod -aG agentsvc gw
+   usermod -aG agentsvc agent
+   ```
+   그룹은 새로 로그인해야 적용되므로 두 서비스를 다시 시작합니다.
+2. `profiles/`의 소유자를 `gw`, 그룹을 `agentsvc`로 바꾸고, 폴더는 `2750`, 파일은 `0640`으로 맞춥니다.
+3. 관문을 **umask 027**로 실행합니다.
+
+이 방식에서는 `profiles/`가 `gw` 소유이므로 운영자는 프로파일을 만들거나 고칠 때 `sudo -u gw ...` 또는 root로 합니다. `agent`는 그룹으로 읽기만 하고 쓸 수 없습니다.
+`gw`를 그룹에 넣는 이유: 넣지 않으면 관문이 저장하거나 복사한 프로파일 파일이 `gw` 자신의 그룹으로 만들어져 에이전트 서버가 읽지 못합니다. 이때 저장은 오류 없이 끝나므로 알아채기 어렵습니다.
+
+### 잘 됐는지 확인하는 방법
 
 ```sh
-# 첫 줄의 중괄호 확장은 bash 문법이다(sh/dash에서는 폴더 이름이 그대로 만들어진다)
-mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,feedback}
-chown -R ops:agentsvc <NFS>/agent/runtime                         # agentsvc: gw와 agent 계정만 든 그룹
-chmod -R u+rwX,g+rX,o-rwx  <NFS>/agent/runtime                    # runtime: gw·agent는 읽기만, 그 밖의 계정은 접근 불가
-chown -R ops <NFS>/agent/profiles
-setfacl -R -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/profiles        # 기존 파일: gw 읽기·쓰기, agent 읽기, 그 밖은 없음
-setfacl -R -d -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/profiles     # 새 파일·폴더도 같은 권한(기본 ACL), 그 밖은 없음
-chmod -R o-rwx <NFS>/agent/profiles                                  # 그 밖의 계정은 접근 불가
-chown agent:agent  <NFS>/agent/sessions <NFS>/agent/servers
-chown ops:ops <NFS>/agent/lots && chmod 1755 <NFS>/agent/lots      # agent 소유로 두지 않는다. ACL은 14장 "계정과 권한"
-chown ops:ops <NFS>/agent/library && chmod 1755 <NFS>/agent/library   # 자료 라이브러리(21장). lots/와 같은 방식. 쓰지 않아도 만들어 둔다
-chown ops:ops <NFS>/agent/registry && chmod 750 <NFS>/agent/registry   # 자료 라이브러리 등록부(21장): 파일 하나를 gw가 쓰고 서비스 계정이 읽는다. <NFS>/agent/ 자체는 gw에 열지 않는다
-setfacl -m u:gw:rwX,u:agent:rX,u:structurer:rX,m::rwX,o::--- <NFS>/agent/registry     # 기존 폴더·파일. 구조화 서비스 계정은 `structurer`
-setfacl -d -m u:gw:rwX,u:agent:rX,u:structurer:rX,m::rwX,o::--- <NFS>/agent/registry   # 새 파일(library.json)도 같은 권한(기본 ACL)
-chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
-chown gw:gw        <NFS>/agent/audit && chmod 700 <NFS>/agent/audit   # 감사 로그: 관문만 읽고 쓴다
-chown gw:gw        <NFS>/agent/feedback && chmod 700 <NFS>/agent/feedback   # 답 평가: 관문만 읽고 쓴다
-chown agent:agentsvc <NFS>/agent/usage && chmod 2750 <NFS>/agent/usage   # 사용량: 에이전트 서버가 쓰고 관문은 읽기만
-setfacl -d -m u:gw:rX,m::rX <NFS>/agent/usage                      # 새 월별 파일도 gw가 읽게(NFSv4는 nfs4_setfacl -a A:fd:gw@<도메인>:rtcy)
-chown gw:gw        <NFS>/agent/skill-library && chmod 700 <NFS>/agent/skill-library   # 스킬 보관함: 관문만 읽고 쓴다(에이전트 계정은 접근 불필요: 스킬은 프로파일로 복사된다)
+getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 ```
-권한은 ACL이 정한다. 관문의 umask는 바꾸지 않는다. 마스크 `m::rwX`를 넓게 두는 이유: 기본 마스크가 좁으면 새로 만든 파일에서 gw의 쓰기나 agent의 읽기가 마스크에 막혀 사라지기 때문이다.
-확인(`<프로파일>`은 실제 이름): `getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json` 결과(유효 권한)에 `user:gw:rw-`, `user:agent:r--`가 보여야 한다.
-NFSv4 마운트에서는 POSIX `setfacl`이 적용되지 않는다(`Operation not supported`). 이때는 `nfs4_setfacl`(패키지 `nfs4-acl-tools`)로 같은 항목(gw 읽기·쓰기, agent 읽기, 그 밖은 없음)을 주거나, 아래 폴백 그룹 방식을 쓴다. 계정 이름은 `이름@도메인`(idmap)이다. idmapd가 꺼져 있으면 이름 대신 숫자 uid로 보인다.
+프로파일을 하나 만든 뒤(3장) 실행합니다. `<프로파일>`은 실제 프로파일 이름입니다. 결과의 유효 권한에 `user:gw:rw-`와 `user:agent:r--`가 보여야 합니다.
 
-```sh
-# 폴더에는 통과(x)가 필요하다. 그래서 폴더와 파일을 나눠 준다. 이미 있는 것은 위 두 줄, 앞으로 생길 것은 셋째 줄(상속 fd)이 맡는다
-find <NFS>/agent/profiles -type d -exec nfs4_setfacl -a A::gw@<도메인>:rwaDxtTnNcy,A::agent@<도메인>:rxtcy {} +
-find <NFS>/agent/profiles -type f -exec nfs4_setfacl -a A::gw@<도메인>:rwatTnNcy,A::agent@<도메인>:rtcy {} +
-find <NFS>/agent/profiles -type d -exec nfs4_setfacl -a A:fd:gw@<도메인>:rwaDdxtTnNcy,A:fd:agent@<도메인>:rxtcy {} +
-```
-위 명령은 NFSv4.2 마운트에서 gw·agent 계정으로 확인했다(기존 프로파일: agent는 읽기만 되고 쓰기는 거부, gw는 읽기·쓰기·tmp+rename 교체·새 프로파일 폴더 생성 가능, 새 프로파일 파일은 agent 읽기 전용으로 상속). 이 시험의 서버는 리눅스 knfsd이다. 네이티브 NFSv4 서버(NetApp, ZFS 등)에서는 적용 후 `nfs4_getfacl`과 실제 읽기·쓰기로 다시 확인한다.
+### 안 될 때
 
-NFS가 ACL을 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 대신 이렇게 한다: `profiles/`를 `gw` 소유, 그룹 `agentsvc`(그룹에는 `gw`와 `agent`)로 두고, 폴더는 2750, 파일은 0640으로 맞추고, 관문은 **umask 027**로 실행한다. `gw`와 `agent`를 그룹에 넣는 명령은 `usermod -aG agentsvc gw`, `usermod -aG agentsvc agent`이다. 그룹은 새로 로그인해야 적용되므로 두 서비스를 재시작한다. 이 방식에서는 `profiles/`가 `gw` 소유(2750)이므로, 운영자는 프로파일을 만들거나 고칠 때 `sudo -u gw ...` 또는 root로 한다. `agent`는 그룹으로 읽기만 하고 쓸 수 없다. `gw`를 그룹에 넣는 이유: 그러지 않으면 관문이 저장하거나 복사한 프로파일 파일이 gw 자신의 그룹으로 만들어져 에이전트 서버가 읽지 못하는데, 저장할 때는 오류가 나지 않는다.
+| 보이는 증상 또는 문구 | 뜻 | 해결 |
+|---|---|---|
+| `setfacl: ... Operation not supported` | NFSv4 마운트라 POSIX ACL이 안 됩니다 | 11단계의 `nfs4_setfacl` 명령을 씁니다 |
+| `setfacl` 줄이 적용되지 않음 | 없는 계정 이름이 들어 있습니다 | 계정을 먼저 만들고 다시 실행합니다 |
+| 관리 화면에서 프로파일 만들기·저장이 500 `internal error` | `gw`에게 `profiles/` 쓰기 권한이 없습니다 | 3단계를 다시 실행합니다 |
+| 관리 화면의 라이브러리 저장이 500 `library registry is not writable` | `gw`에게 `registry/` 쓰기 권한이 없습니다 | 6단계를 다시 실행합니다(21장) |
+| 저장은 되는데 에이전트가 프로파일을 읽지 못함 | 폴백 그룹 방식에서 `gw`가 그룹에 없거나 umask가 027이 아닙니다 | 위 폴백 방식의 1~3단계를 확인합니다 |
+| `getfacl` 결과에 `user:gw:rw-`가 없고 `#effective`가 좁음 | 마스크(`m::`)가 좁아 권한이 가려졌습니다 | 마스크를 `m::rwX`로 다시 줍니다(아래 참고) |
+
+### 참고: 폴더별로 누가 쓰고 누가 읽는가
+
+이 표는 `<NFS>/agent/` 아래 폴더마다 쓰는 쪽과 읽는 쪽을 정리합니다.
 
 | 폴더 | 쓰는 쪽 | 읽는 쪽 |
 |---|---|---|
 | `runtime/` | ops | 관문, 에이전트 서버 |
-| `profiles/` | ops(폴백 그룹 방식에서는 `gw` 소유라 ops는 `sudo -u gw`/root로만), 관문(관리자 화면의 프로파일 생성·저장) | 관문, 에이전트 서버 |
-| `sessions/` (`<프로파일>/<id>/uploads/`: 첨부 파일) | 에이전트 서버(보관 기간 정리도, 첨부 파일 쓰기도) | 관문, 에이전트 서버. 첨부 파일은 그 세션의 Pi만 읽는다 |
+| `profiles/` | ops(폴백 그룹 방식에서는 `gw` 소유라 ops는 `sudo -u gw` 또는 root로만), 관문(관리 화면의 프로파일 만들기와 저장) | 관문, 에이전트 서버 |
+| `sessions/` (`<프로파일>/<id>/uploads/`는 첨부 파일) | 에이전트 서버(보관 기간 정리와 첨부 파일 쓰기도) | 관문, 에이전트 서버. 첨부 파일은 그 세션의 Pi만 읽습니다 |
 | `servers/` | 에이전트 서버 | 관문 |
-| `lots/` | 구조화 서비스(`wiki/`, `state.json`, `lease.json.<n>`. 예전 `summary.md`·`index.jsonl`) | 에이전트 서버 |
-| `library/` (`<카테고리>/<항목>/`: `lots/`와 같은 구조. 21장) | 구조화 서비스(에이전트 서버는 세션을 시작할 때 `<카테고리>/` 폴더만 만든다) | 에이전트 서버, 관문(라이브러리 화면) |
-| `registry/` (`library.json`: 자료 라이브러리 등록부. 21장) | 관문(관리 화면의 저장. `registry/`에 쓰기가 필요), ops(손으로) | 구조화 서비스, 에이전트 서버, 관문. 세션은 읽지도 쓰지도 못한다(허용 목록에도 컨테이너 연결에도 없음) |
+| `lots/` | 로그 구조화 서비스(`wiki/`, `state.json`, `lease.json.<n>`. 예전 방식의 `summary.md`·`index.jsonl`) | 에이전트 서버 |
+| `library/` (`<카테고리>/<항목>/`: `lots/`와 같은 구조. 21장) | 로그 구조화 서비스(에이전트 서버는 세션을 시작할 때 `<카테고리>/` 폴더만 만듭니다) | 에이전트 서버, 관문(라이브러리 화면) |
+| `registry/` (`library.json`: 자료 라이브러리 등록부. 21장) | 관문(관리 화면의 저장. `registry/` 폴더 쓰기가 필요합니다), ops(손으로) | 로그 구조화 서비스, 에이전트 서버, 관문. 세션은 읽지도 쓰지도 못합니다(허용 목록에도 컨테이너 연결에도 없음) |
 | `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`, `limits.json`) | 관문 | 관문만 |
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
-| `skill-library/` (`<스킬>/SKILL.md` 외) | 관문 | 관문만(스킬은 프로파일로 복사되므로 `agent` 계정은 접근 불필요) |
-| `code/` (`<이름>/repo.git`, `at/`, `tmp/` 등. 20장) | 에이전트 서버 | 에이전트 서버. 세션은 `code/<이름>/at/`만 읽는다(`repo.git`·`tmp/`는 허용 목록에도 컨테이너 연결에도 없음) |
-| `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도) | 관문(사용량 탭). 세션의 읽기 도구는 경로 차단에 막힌다(어느 `allowedRoots`에도, 컨테이너 연결 폴더에도 없음) |
+| `skill-library/` (`<스킬>/SKILL.md` 외) | 관문 | 관문만(스킬은 프로파일로 복사되므로 `agent` 계정은 접근할 필요가 없습니다) |
+| `code/` (`<이름>/repo.git`, `at/`, `tmp/` 등. 20장) | 에이전트 서버 | 에이전트 서버. 세션은 `code/<이름>/at/`만 읽습니다(`repo.git`·`tmp/`는 허용 목록에도 컨테이너 연결에도 없음) |
+| `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도), 로그 구조화 서비스 | 관문(사용량 화면). 세션의 읽기 도구는 경로 차단에 막힙니다(어느 허용 목록에도, 컨테이너 연결 폴더에도 없음) |
+| `bridge/` (`conversations/`, `seen/`. 15장) | 메신저 연결 | 메신저 연결, 관문(파일 수만) |
+| `systems.json` (파일. 14장) | ops | 로그 구조화 서비스 |
 
-- **`profiles/<이름>/agent/models.json`에는 모델 서버 접속 키(자격 증명)가 들어 있다.** 모든 사용자에게 읽기를 열지 않는다(`a+rX` 금지). 위 ACL 명령으로 `gw`와 `agent` 계정에만 준다(ACL을 쓸 수 없으면 위 폴백 그룹).
-- **관문 계정 `gw`는 `registry/`에 읽기·쓰기, 구조화 서비스와 에이전트 서버 계정은 읽기 권한이 있어야 한다.** 쓰기가 없으면 관리 화면의 라이브러리 저장이 500 `library registry is not writable`로 실패한다(21장).
-- **관문 계정 `gw`는 `sessions/`, `servers/`에 읽기 권한, `profiles/`에 읽기·쓰기 권한이 있어야 한다.** 쓰기가 없으면 관리자 화면의 프로파일 생성·저장이 500(`internal error`)으로 실패한다.
-- **관리자 화면에서 프로파일을 다른 프로파일로부터 만들면 `agent/models.json`(접속 키)도 함께 복사된다.** 복사본도 같은 기본 ACL을 받으므로 `agent`는 읽기만 하고 프로파일을 바꿀 수 없다. 그래서 세션(셸 도구 포함)이 프로파일을 바꾸는 일은 없다.
-- `gw`가 만든 파일은 `gw` 소유다. `ops`가 그 파일을 고치려면 root(sudo)로 고치거나, ACL `d:u:ops:rwX`를 함께 준다.
-- 프로파일 쓰기는 `gw`와 ops만 가진다. 그래서 관리자 화면에서 `profile.json`의 `allowShellWithoutContainer`를 켤 수 있다(3장). 관리자 권한은 이것까지 할 수 있는 사람에게만 준다.
-- `lots/`에 `wiki/`, `state.json`, `lease.json.<n>`을 쓰는 구조화 서비스 계정(`structurer`)에는 쓰기 권한이 필요하고, `agent`는 읽기만 한다. 권한 설정은 14장 "계정과 권한"에서 다룬다. 구조화 서비스를 아직 쓰지 않아도 `structurer` 계정을 만들고 그 절의 `lots/` 명령을 실행한다. 에이전트 서버가 lot 세션을 시작할 때 `lots/<lot>`를 만들기 때문이다.
-- **에이전트 서버 호스트는 `auth/`를 마운트하지 않는다.** NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 분리하거나 `agent` 계정이 접근할 수 없게 700으로 막는다. 에이전트 서버 코드는 이 경로를 읽지 않는다.
-- 원본 로그 폴더(`LOG_ROOT`, 예: `/data/lot-logs`)는 에이전트 서버에 읽기 전용으로 마운트한다. 다른 시스템이 `<LOG_ROOT>/<lot>/`로 복사해 넣는다.
-- `LOG_ROOT`는 절대 경로여야 하고 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`과 겹치면 안 된다. 같거나, 그 안에 있거나, 그것을 품는 경우(심볼릭 링크를 풀어 `realpath`로 비교) 에이전트 서버가 기동을 거부한다. 모든 세션이 `LOG_ROOT` 전체를 읽으므로, 예를 들어 `LOG_ROOT=/data`에 `NFS_ROOT=/data/nfs`이면 `auth/`와 다른 세션 폴더가 읽히기 때문이다.
-- 에이전트 서버는 반드시 전용 저권한 계정으로 실행한다. 경로 차단(`path-guard`)은 같은 계정의 다른 세션을 읽지 못하게 하는 장치이고, 계정 권한이 최종 방어선이다.
+### 참고: 권한에 대한 규칙
+
+- 권한은 ACL이 정합니다. 관문의 umask는 바꾸지 않습니다(폴백 그룹 방식만 예외).
+- 마스크 `m::rwX`를 넓게 두는 이유: 기본 마스크가 좁으면 새로 만든 파일에서 `gw`의 쓰기나 `agent`의 읽기가 마스크에 가려 사라집니다.
+
+주의: `profiles/<이름>/agent/models.json`에는 모델 서버 접속 키가 들어 있습니다. 모든 사용자에게 읽기를 열면(`a+rX`) 키가 샙니다. 위 ACL 명령으로 `gw`와 `agent` 계정에만 줍니다(ACL을 쓸 수 없으면 폴백 그룹 방식).
+
+- 관문 계정 `gw`는 `registry/`에 읽기·쓰기, 로그 구조화 서비스와 에이전트 서버 계정은 읽기 권한이 있어야 합니다. 쓰기가 없으면 관리 화면의 라이브러리 저장이 500 `library registry is not writable`로 실패합니다(21장).
+- 관문 계정 `gw`는 `sessions/`, `servers/`에 읽기 권한, `profiles/`에 읽기·쓰기 권한이 있어야 합니다. 쓰기가 없으면 관리 화면의 프로파일 만들기·저장이 500(`internal error`)으로 실패합니다.
+- 관리 화면에서 프로파일을 다른 프로파일로부터 만들면 `agent/models.json`(접속 키)도 함께 복사됩니다. 복사본도 같은 기본 ACL을 받으므로 `agent`는 읽기만 하고 프로파일을 바꿀 수 없습니다. 그래서 세션(셸 도구 포함)이 프로파일을 바꾸는 일은 없습니다.
+- `gw`가 만든 파일은 `gw` 소유입니다. `ops`가 그 파일을 고치려면 root(`sudo`)로 고치거나, ACL `d:u:ops:rwX`를 함께 줍니다.
+- 프로파일 쓰기는 `gw`와 ops만 가집니다. 관리 화면에서 `profile.json`의 `allowShellWithoutContainer`(컨테이너 없이 셸 허용, 3장)를 켤 수 있으므로, 관리자 권한은 이것까지 맡길 수 있는 사람에게만 줍니다.
+- `lots/`에 `wiki/`, `state.json`, `lease.json.<n>`을 쓰는 `structurer` 계정에는 쓰기 권한이 필요하고, `agent`는 읽기만 합니다. 권한 설정은 14장 "계정과 권한"에 있습니다.
+
+주의: 에이전트 서버 호스트에는 `auth/`를 마운트하지 않습니다. 세션이 인증 키와 비밀번호 해시를 읽을 수 있게 됩니다. NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 떼어 내거나, `agent` 계정이 들어갈 수 없게 700으로 막습니다. 에이전트 서버 코드는 이 경로를 읽지 않습니다.
+
+- 원본 로그 폴더(`LOG_ROOT`, 예: `/data/lot-logs`)는 에이전트 서버에 읽기 전용으로 마운트합니다. 다른 시스템이 `<LOG_ROOT>/<lot>/`로 복사해 넣습니다.
+- `LOG_ROOT`는 절대 경로여야 하고 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`(에이전트 서버의 로컬 실행 폴더, 4장)과 겹치면 안 됩니다. 같거나, 그 안에 있거나, 그것을 품으면(심볼릭 링크를 풀어 실제 경로로 비교) 에이전트 서버가 시작을 거부합니다. 모든 세션이 `LOG_ROOT` 전체를 읽기 때문입니다. 예를 들어 `LOG_ROOT=/data`에 `NFS_ROOT=/data/nfs`이면 `auth/`와 다른 세션 폴더가 읽힙니다.
+
+주의: 에이전트 서버는 반드시 전용 저권한 계정으로 실행합니다. 경로 차단은 같은 계정의 다른 세션을 읽지 못하게 하는 장치일 뿐이고, 마지막 방어선은 계정 권한입니다.
 
 ## 2. Pi 설치 (폐쇄망)
 
-Node 22.19 이상이 필요하다(`node -v`). 사내 npm 미러에 `@earendil-works/pi-coding-agent@1.5.2`와 의존 패키지가 있어야 한다(없으면 미리 올린다).
+### 이 장에서 하는 일
 
-```sh
-mkdir -p <NFS>/agent/runtime/pi/1.5.2 && cd <NFS>/agent/runtime/pi/1.5.2
-npm init -y
-npm install --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
-ls node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js    # 서버가 쓰는 경로
-```
+Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴더에 설치하고, 서비스 코드의 의존 패키지를 서버마다 설치합니다.
+에이전트 서버는 프로파일에 적힌 버전의 Pi를 이 폴더에서 찾아 실행합니다.
 
-서버는 프로파일의 `runtimeVersion`으로 `runtime/pi/<버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`를 찾는다. `--ignore-scripts`는 설치 스크립트가 돌지 않게 한다. 런타임 폴더·`cli.js`가 없거나 agent 계정이 읽지 못하거나 모델 이름이 잘못되어 Pi가 시작되지 않으면 REST·MCP 응답은 502 `agent failed to start`(경로·stderr 없음)이고, 원인(`internalDetail`)은 에이전트 서버 로그에만 남는다.
+### 언제 필요한가
 
-**`grep`/`find` 도구에는 `rg`(ripgrep)와 `fd`(또는 `fdfind`)가 필요하다.** Pi는 이것들을 PATH 또는 `profiles/<프로파일>/agent/bin`에서 찾고, `PI_OFFLINE=1`이므로 없어도 내려받지 않는다. 사내 미러에서 ripgrep과 fd를 에이전트 서버 호스트에 설치하고(에이전트 서버 계정의 PATH에 보여야 한다) 확인한다.
-```sh
-rg --version
-fd --version        # 배포판에 따라 fdfind --version
-```
+처음 설치할 때, 그리고 새 Pi 버전을 들일 때(8장) 합니다. 서비스 코드를 새 버전으로 바꿀 때는 아래 "서비스 코드를 갱신할 때"를 따릅니다.
 
-서비스 코드는 관문·에이전트 서버 호스트마다 같은 버전을 두고 `npm ci --omit=dev`로 의존성(`fastify`, `ajv`)을 설치한다. 실행은 `node src/.../main.ts`(Node가 타입을 지우고 실행한다).
+### 준비물
 
-서비스 코드를 갱신할 때: 에이전트 서버는 **한 대씩** 순서대로 재시작한다(롤링). 재시작하는 서버가 받은 SIGTERM은 그 서버에서 진행 중이던 요청을 503으로 끝내므로 호출자는 재시도해야 한다. 관문은 다른 서버로 보내고, 내려간 서버의 임대는 반환되어 다음 요청이 다른 서버에서 세션 파일로 이어서 처리한다. 한 대가 완전히 다시 뜬 것(`/internal/health` 응답)을 확인한 뒤 다음 대로 넘어간다.
+- Node.js 22.19 이상. `node -v`로 확인합니다.
+- 사내 npm 미러에 `@earendil-works/pi-coding-agent@1.5.2`와 그 의존 패키지가 있어야 합니다. 없으면 미리 올립니다.
+- `ops` 계정(1장에서 `runtime/`의 소유자).
+- 에이전트 서버 호스트에 설치할 `rg`(ripgrep)와 `fd`(배포판에 따라 `fdfind`).
 
-**예외: 기준 세션·세션 복사를 없앤 갱신은 관문과 에이전트 서버를 함께 올린다(롤링 아님).** 새 관문은 세션 생성 때 `kind`를 보내지 않아 옛 에이전트 서버가 400으로 거부하고, 옛 관문이 보내는 `kind`는 새 에이전트 서버가 받아서 무시한다(다음 릴리스에서 이 호환 코드를 뺀다). 그러니 에이전트 서버를 모두 멈추거나 비운 상태에서 둘을 같이 교체한다.
+### 순서
 
-**예외: 4단계(컨테이너 격리, `meta.json`의 `filesDir: "pi"`)를 처음 들이는 갱신은 롤링으로 하지 않는다.** 이 버전이 만든 세션은 Pi 파일을 `<세션>/pi/`에 두는데, 이전 버전 서버는 이를 모르고 세션 폴더 자체에서 Pi를 띄운다. 섞여 도는 동안 새 세션이 이전 서버로 가면 오류도 로그도 없이 빈 대화로 시작하고, 거기서 한 turn은 새 서버로 돌아오면 보이지 않는다. 그래서 모든 에이전트 서버를 내린 뒤(10장 방식으로 임대 반환 확인) 새 버전으로 함께 올린다. 관문은 그대로 두어도 된다(그동안 요청은 503). **되돌리기도 같다**: 이전 버전으로 되돌리면 이 버전이 만든 세션(`filesDir: "pi"`)은 모두 빈 대화로 보이고, 되돌린 동안 그 세션에서 한 대화는 다시 올렸을 때 보이지 않는다(파일은 세션 폴더에 남는다). 되돌릴 때도 전부 내린 뒤 함께 올리고, 되돌린 동안에는 새 구조 세션을 쓰지 않게 안내한다. 이 갱신 뒤의 갱신은 다시 롤링으로 해도 된다.
+1. 버전 폴더를 만들고 Pi를 설치합니다.
+   ```sh
+   mkdir -p <NFS>/agent/runtime/pi/1.5.2 && cd <NFS>/agent/runtime/pi/1.5.2
+   npm init -y
+   npm install --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
+   ```
+   `--ignore-scripts`는 패키지의 설치 스크립트가 돌지 않게 합니다.
+
+2. 서버가 쓰는 실행 파일이 있는지 봅니다.
+   ```sh
+   ls node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js
+   ```
+   파일 이름이 그대로 출력되면 됩니다. 서버는 프로파일의 `runtimeVersion` 값으로 `runtime/pi/<버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`를 찾습니다.
+
+3. 에이전트 서버 호스트마다 ripgrep과 fd를 사내 미러에서 설치하고 확인합니다.
+   ```sh
+   rg --version
+   fd --version        # 배포판에 따라 fdfind --version
+   ```
+   Pi의 `grep`·`find` 도구가 이 두 프로그램을 씁니다. Pi는 이것들을 PATH 또는 `profiles/<프로파일>/agent/bin`에서 찾습니다. 서버가 Pi를 `PI_OFFLINE=1`(인터넷에서 내려받지 않음)로 띄우므로 없어도 내려받지 않습니다. 에이전트 서버 계정의 PATH에서 보여야 합니다.
+
+4. 관문과 에이전트 서버 호스트마다 같은 버전의 서비스 코드를 두고 의존 패키지를 설치합니다.
+   ```sh
+   npm ci --omit=dev
+   ```
+   저장소 폴더에서 실행합니다. `package.json`의 의존 패키지 네 개(`fastify`, `@fastify/static`, `ajv`, `@modelcontextprotocol/sdk`)와 그 하위 패키지를 설치합니다. 서비스는 `node src/.../main.ts`로 실행합니다(Node가 TypeScript의 타입 표시를 지우고 바로 실행합니다).
+
+### 잘 됐는지 확인하는 방법
+
+- 2단계의 `ls`가 `cli.js`를 보여 줍니다.
+- 3단계의 두 명령이 버전을 보여 줍니다.
+- 관리 화면의 새 프로파일 만들기(3장)에서 Pi 버전 목록에 `1.5.2`가 보입니다. API로는 `GET /v1/admin/runtimes`가 설치된 버전 목록을 줍니다.
+
+### 안 될 때
+
+| 보이는 증상 또는 문구 | 뜻 | 해결 |
+|---|---|---|
+| REST·MCP 응답이 502 `agent failed to start` | Pi가 시작되지 않았습니다. 런타임 폴더나 `cli.js`가 없거나, `agent` 계정이 읽지 못하거나, 모델 이름이 틀렸습니다 | 응답에는 경로와 오류 출력이 없습니다. 원인(`internalDetail`)은 에이전트 서버 로그에만 남으니 그 로그를 봅니다 |
+| 에이전트의 `grep`·`find` 도구가 실패함 | `rg` 또는 `fd`가 에이전트 서버 계정의 PATH에 없습니다 | 3단계를 다시 하고, 그 계정으로 `rg --version`을 실행해 봅니다 |
+| `npm install`이 패키지를 못 찾음 | 사내 미러에 패키지가 없습니다 | 미러에 올린 뒤 다시 합니다 |
+
+### 서비스 코드를 갱신할 때
+
+보통은 에이전트 서버를 **한 대씩** 차례로 다시 시작합니다(롤링).
+
+1. 한 대에 SIGTERM을 보냅니다. 그 서버는 비우기 종료를 합니다(7장). 그 서버에서 처리 중이던 요청은 503으로 끝날 수 있으므로 호출하는 쪽은 다시 시도해야 합니다.
+2. 관문은 그동안 다른 서버로 보냅니다. 내려간 서버의 임대는 반환되어, 다음 요청을 받은 다른 서버가 세션 파일로 이어서 처리합니다.
+3. 그 서버가 완전히 다시 뜬 것을 `/internal/health` 응답(7장)으로 확인한 뒤 다음 대로 넘어갑니다.
+
+아래 두 경우는 롤링으로 하지 않습니다. 오래된 버전에서 올릴 때만 해당합니다.
+
+주의: "기준 세션"과 "세션 복사" 기능이 있던 버전에서 올릴 때는 관문과 에이전트 서버를 **함께** 바꿉니다. 새 관문은 세션을 만들 때 `kind`를 보내지 않아 옛 에이전트 서버가 400으로 거부합니다. 옛 관문이 보내는 `kind`는 새 에이전트 서버가 받아서 무시합니다(이 호환 코드는 다음 릴리스에서 빠집니다). 그러니 에이전트 서버를 모두 멈추거나 비운 상태에서 둘을 같이 바꿉니다.
+
+주의: 컨테이너 격리 기능(세션 `meta.json`의 `filesDir: "pi"`)이 없던 버전에서 올릴 때는 에이전트 서버를 **모두 내린 뒤** 새 버전으로 함께 올립니다. 새 버전이 만든 세션은 Pi 파일을 `<세션>/pi/`에 두는데, 옛 서버는 이를 모르고 세션 폴더 자체에서 Pi를 띄웁니다. 섞여 도는 동안 새 세션이 옛 서버로 가면 오류도 로그도 없이 빈 대화로 시작하고, 거기서 한 대화는 새 서버로 돌아오면 보이지 않습니다.
+- 모든 에이전트 서버를 내리고(10장 방식으로 임대가 반환됐는지 확인) 새 버전으로 함께 올립니다. 관문은 그대로 두어도 됩니다(그동안 요청은 503).
+- **되돌리기도 같습니다.** 옛 버전으로 되돌리면 새 버전이 만든 세션(`filesDir: "pi"`)은 모두 빈 대화로 보이고, 되돌린 동안 그 세션에서 한 대화는 다시 올렸을 때 보이지 않습니다(파일은 세션 폴더에 남습니다). 되돌릴 때도 전부 내린 뒤 함께 올리고, 되돌린 동안에는 새 구조의 세션을 쓰지 않게 사용자에게 알립니다.
+- 이 갱신을 한 번 마친 뒤의 갱신은 다시 롤링으로 해도 됩니다.
 
 ## 3. 프로파일 폴더 예시
 
-**웹에서 만들기(권장)**: 관리자로 로그인 → **프로파일 관리 → + 새 프로파일**에서 이름, Pi 버전, 모델 서버 주소(OpenAI 호환 `…/v1`)·모델 ID·모델 키·컨텍스트 크기, 시스템 프롬프트를 넣고 **만들기**. 아래 세 파일(`profile.json`, `agent/models.json`의 `internal` provider, `agent/SYSTEM.md`)이 만들어진다. 도구는 `read,grep,find,ls`, `isolation: account`로 고정이며 바꾸려면 편집 화면의 "고급: profile.json 직접 편집"을 쓴다.
-- 모델 키는 영문·숫자·기호만 받는다(한글이 들어가면 Pi가 답을 못 한다). 화면과 API는 키 값을 돌려주지 않고 저장 여부만 보여 준다. 편집에서 키를 비워 두면 기존 키를 유지한다. 모델 키에는 인쇄 가능한 ASCII 문자(`$`, `!` 포함)를 쓸 수 있다. 관문은 Pi 규칙에 따라 `$`와 맨 앞 `!`를 `$$`, `$!`로 바꿔 저장하며, 예전에 그대로 저장된 키는 편집 화면에서 다시 입력하라고 표시한다.
-- Pi 런타임이 설치되어 있지 않으면 화면이 설치 명령을 보여 준다(웹에서 설치하지는 않는다, 2장). 설치된 버전 목록은 `GET /v1/admin/runtimes`.
-- 관리자는 만든 즉시 **채팅** 탭에서 그 프로파일로 대화할 수 있다. 다른 사용자는 **사용자** 화면에서 프로파일과 **채팅**을 켜 준다(11장).
-- API: `POST /v1/admin/profiles {"name","runtimeVersion","model":{"baseUrl","id","apiKey"?,"contextWindow"?,"maxTokens"?},"systemPrompt"?}`(복사는 `{"name","from"}`), 모델 변경 `PUT /v1/admin/profiles/<이름>/model`.
-- 모델 변경 때 `api`(`openai-completions`·`openai-responses`·`anthropic-messages`·`google-generative-ai`)를 보내지 않으면 저장된 값을 유지한다(새 provider는 `openai-completions`).
-- 삭제 `DELETE /v1/admin/profiles/<이름>`(관리자, 204). 세션 폴더(`sessions/<이름>/`)에 항목이 있으면 409이므로 세션을 먼저 지운다. 모델 연결 시험 `POST /v1/admin/profiles/<이름>/model-test {"baseUrl"?,"id"?,"apiKey"?}` → 200 `{ok,status,ms,error?}`(빠진 값은 저장된 모델에서, 키는 응답에 나오지 않음).
+### 이 장에서 하는 일
 
-`<NFS>/agent/profiles/<이름>/` (이름 규칙: 영문·숫자·`.`·`_`·`-`, 최대 64자, `..` 불가)
+에이전트의 설정 묶음인 프로파일을 만듭니다. 프로파일은 어느 Pi 버전과 모델을 쓸지, 어떤 도구를 허락할지, 시스템 프롬프트가 무엇인지를 정합니다.
+세션은 프로파일 하나로 만들어지므로, 채팅을 하려면 프로파일이 하나 이상 있어야 합니다.
 
-```
-profiles/lot-status/
-  profile.json
-  agent/
-    models.json
-    SYSTEM.md          (또는 APPEND_SYSTEM.md: 덧붙이기. Pi 1.5 이상)
-    settings.json      (선택, Pi 설정. 화면 "Pi 설정"이 여섯 값만 쓴다)
-    mcp.json           (선택, MCP 화면이 쓴다)
-    prompts/<이름>.md  (선택, 프롬프트 템플릿)
-    skills/            (선택)
-```
+### 언제 필요한가
 
-`profile.json`
-```json
-{
-  "agent": "pi",
-  "runtimeVersion": "1.5.2",
-  "model": "internal/<모델 ID>",
-  "tools": ["read", "grep", "find", "ls"],
-  "isolation": "account",
-  "allowShellWithoutContainer": false,
-  "attachLotSummary": true,
-  "idleTimeoutSec": 600
-}
-```
-- `tools`를 생략하면 `read,grep,find,ls`. `read`, `grep`, `find`, `ls` 외의 도구(`bash`, `write`, `edit`, `powershell` 등)를 넣으려면 `"allowShellWithoutContainer": true`가 필요하다(도구 이름은 소문자·숫자·`_`·`-`만, `"read,bash"`처럼 쉼표나 공백이 든 값은 거부)(이 경우 경로 차단이 셸을 막지 못한다). `"isolation": "container"`는 컨테이너 안에서 실행한다(13장). 컨테이너 설정(`CONTAINER_*`)이 없으면 세션을 시작할 때 422로 거절된다.
-- `extraPaths`: `{ "path": "<절대 경로>", "write": true|false }` 배열, 최대 8개. `write`를 생략하면 읽기 전용이다. 경로는 1024자 이하여야 하며, 저장할 때 1024자를 넘거나 OS 경로 구분자 문자가 들어 있으면 거부된다. 저장할 때는 모양만 검사한다. 폴더가 있는지·루트 안인지·금지 구역 밖인지는 프로파일의 경로는 세션을 시작할 때마다, 세션 자신의 경로는 세션을 만들 때와 시작할 때마다 검사한다(19장).
-- `allowSessionPaths`: boolean, 기본 `false`. `true`이면 사용자가 세션을 만들 때 자기 경로를 최대 8개까지 붙일 수 있다(19장).
-- `sessionWorkspace`: boolean, 기본 `false`. `true`이면 사용자가 세션을 만들 때 상한 안의 폴더 하나를 작업 폴더로 고를 수 있다(19장 워크스페이스 절). 서버에 `EXTRA_PATH_ROOTS`가 없으면 켜도 쓸 수 없다.
-- `codeRepos`: 저장소 이름의 문자열 배열, 기본 `[]`(꺼짐). 최대 20개, 중복 없음, 이름 규칙은 프로파일 이름과 같다(어기면 422 `profile "<이름>": codeRepos must be an array (max 20, no duplicates) of repository names`). 서버의 `CODE_REPOS_FILE`에 있는 이름만 적용된다(20장). 관리 화면에서는 프로파일 설정의 "코드 저장소" 입력란(쉼표로 구분)이다.
-- `model`은 `<models.json의 provider 이름>/<모델 ID>`.
-- `idleTimeoutSec`: 요청이 없으면 이 시간(초) 뒤 프로세스를 내린다.
+처음 설치할 때 하나 이상 만듭니다. 로그 구조화 서비스를 쓰면 위키 프로파일(기본 이름 `lot-wiki`, 14장)도 만듭니다.
+관리 화면이 아직 없으면(4장과 5장 전) 아래 "NFS에서 손으로 만들기"를 씁니다.
 
-`agent/models.json` (사내 모델 서버, OpenAI 호환)
-```json
-{"providers":{"internal":{"baseUrl":"http://<모델 서버>:<포트>/v1","api":"openai-completions","apiKey":"<키>","models":[{"id":"<모델 ID>","contextWindow":64000,"maxTokens":4096}]}}}
-```
-`contextWindow`는 **실제 모델 값**으로 적는다. Pi가 자동 요약하는 시점이 이 값으로 정해진다. 이 파일에는 접속 정보가 있어 세션 프로세스가 읽지 못하게 막혀 있다(서버가 로컬 복사본을 만들어 쓴다).
+### 준비물
 
-**모델 서버 등록부(Pi 1.5 이상 프로파일)**: 관리자 화면 **모델 서버** 탭에 서버(주소, API 종류, 키, 추가 헤더, 호환 설정 `compat`, 모델 목록)를 한 번 등록하고, 프로파일 편집의 **사용할 모델**에서 서버별 모델을 고르고 기본 모델을 정한다. 등록부는 `<NFS>/agent/auth/model-servers.json`(`keys.json`과 같은 폴더·권한)이다.
-- 저장하면 관문이 그 프로파일의 `agent/models.json`에 **고른 서버만, 고른 모델만** provider로 써 넣고 `profile.json`의 `model`(기본)과 `modelRefs`(`["<서버>/<모델 ID>", …]`)를 바꾼다. 이 provider들은 관문이 관리하므로 **손으로 고치지 않는다**(다음 저장 때 덮어쓴다). 손으로 넣은 다른 provider와 `internal`(직접 입력, 화면 이름 "프로파일 전용 설정")은 그대로 두며 기본 모델로도 고를 수 있다.
-- 등록부에서 서버의 주소·키·헤더·모델을 바꾸면 그 서버를 쓰는 모든 프로파일의 `models.json`을 다시 쓴다. 일부가 실패하면(예: `models.json`이 심볼릭 링크) 응답 `failed`와 화면 경고에 나오고, 같은 서버를 다시 저장하면 재시도한다. 관문이 중간에 죽으면 남은 프로파일은 예전 값으로 남으니 서버를 한 번 더 저장한다.
-- 프로파일이 쓰는 모델을 등록부에서 빼거나 쓰이는 서버를 지우면 409(`usedBy`에 프로파일과 모델)다. 프로파일에서 먼저 뺀다. 같은 이름의 provider를 손으로 넣어 둔 프로파일에 그 서버를 고르면 409다.
-- 서버 이름은 영문 소문자·숫자·`_`·`-`(최대 32자)이고 바꿀 수 없다. Pi 내장 provider 이름(`openai`, `anthropic`, `google` 등 `src/gateway/pi-providers.ts`의 목록)과 `internal`은 쓸 수 없다.
-- 키와 헤더 값은 Pi 규칙대로 `$`→`$$`, 맨 앞 `!`→`$!`로 저장된다. 응답과 화면에는 `hasKey`와 헤더 이름만 나온다. 키 칸을 비워 저장하면 기존 키를 유지한다. `authorization` 헤더는 키 칸이 대신한다.
-- 모델 항목에는 `headers`·`baseUrl`·`apiKey`를 넣을 수 없다(400). 접속 정보는 서버 단위로만 둔다(키 이스케이프·비노출·같은 origin 규칙을 지키기 위해). `cost.tiers`(구간 단가)는 그대로 저장된다.
-- **새 프로파일**(Pi 1.5 이상, 모델이 있는 서버가 등록된 경우)은 만들 때 바로 등록부 모델을 고를 수 있다("모델 서버에서 고르기" / "직접 입력"). API: `POST /v1/admin/profiles {"name","runtimeVersion","refs":[…],"default","systemPrompt"?}`(`model`과 `refs`는 둘 중 하나).
-- 등록부 파일 항목이 손상되면(`models` 배열 없음 등) 관련 API가 이유를 담은 500을 준다. NFS에서 고친다.
-- 모델의 컨텍스트 크기·최대 출력 토큰을 비우면 파일에 쓰지 않아 Pi 기본값(128000 / 16384)이 적용된다(직접 입력 `internal`은 예전처럼 64000 / 4096). 단가(USD/100만 토큰)를 넣으면 `cost`의 네 값이 모두 써진다(캐시 단가는 0).
-- 실제 Pi 1.5.2에서 확인: id만 있는 모델은 128K/16.4K로 뜨고, `$$`로 저장된 키·헤더는 `$`로 전송되며, `samplingParams`가 요청에 들어간다.
-- **모델 목록 불러오기** `POST /v1/admin/model-servers/fetch-models {"name"?,"baseUrl"?,"apiKey"?,"api"?}`: `<주소>/models`를 GET(10초, 리다이렉트는 실패, 응답 1 MiB까지)하고 `{ok,status,ms,models?,error?}`(모델 ID 정렬, 최대 500개)를 준다. 저장된 키와 헤더는 저장된 서버와 같은 origin에만 보내고, 오류 문구에서 가린다. API 종류별 인증 헤더: `openai-*` `Authorization: Bearer`, `anthropic-messages` `x-api-key`, `google-generative-ai` `x-goog-api-key`.
-- API: `GET|POST /v1/admin/model-servers`, `PUT|DELETE /v1/admin/model-servers/<이름>`, 프로파일 선택 `PUT /v1/admin/profiles/<이름>/models {"refs":["<서버>/<모델 ID>",…],"default":"<provider>/<모델 ID>"}`. Pi 1.5 미만 프로파일에 `refs`를 저장하면 422. 실행 중인 세션에는 다음 시작 때 반영된다.
+- 설치된 Pi 런타임(2장).
+- 모델 서버의 주소(OpenAI 호환이면 `.../v1`로 끝남), 모델 ID, 접속 키, 컨텍스트 크기.
+- 관리 화면에서 만들 때: 관리자 로그인(5장, 11장).
 
-**Pi 1.5 자동 로드 플래그** (`profile.json`, 모두 불리언, 없으면 `true` = 예전 동작):
-- `piContextFiles`: `false`면 `--no-context-files`. 작업 폴더와 상위 폴더의 `AGENTS.md`·`CLAUDE.md`(그리고 `agent/AGENTS.md`)를 프롬프트에 넣지 않는다.
-- `piMcp`: `false`면 `--no-mcp`. `agent/mcp.json`의 서버에 연결하지 않는다. MCP 서버 선택(17장)이 정하는 도출값이라 직접 편집으로는 못 바꾼다(400).
-- `piExtensions`: `false`면 `--no-extensions`. `agent/extensions`, `settings.json`의 `extensions`·`packages`와 내장 확장을 끈다. 경로 차단(`-e <path-guard>`)은 명시 경로라 계속 로드된다. `piMcp`가 `true`면 `-e builtin:mcp`를 함께 넘긴다.
-- NFS에서 손으로 만든 프로파일은 이 필드가 없으면 모두 켜짐이다. **웹에서 만든 프로파일(런타임 1.5 이상)은 세 값이 `false`로 시작한다**(편집 화면 "Pi 1.5 자동 로드"에서 켠다. 켤 때마다 경고가 뜬다). Pi 1.5 미만 런타임 프로파일에는 `false`를 저장할 수 없다(422).
-- 실제 Pi 1.5.2에서 세 플래그를 모두 끄고 확인한 것: 시작, 스킬 목록, `/skill:<이름>`, 경로 차단이 모두 정상이고 `AGENTS.md`만 프롬프트에서 빠진다.
-- 런타임이 1.5 미만이면 NFS에서 손으로 적은 위 세 플래그도 Pi에 넘기지 않는다(옛 Pi가 모르는 옵션으로 거부할 수 있음).
-- `modelRefs`·`skills`·`mcpServers`·`mcpTools`·`piMcp`·`piMcpLocal`은 이후 화면이 쓰는 값이라 "profile.json 직접 편집"으로는 바꿀 수 없다(400).
+### 순서: 웹에서 만들기(권장)
 
-**Pi 설정 (`agent/settings.json`, Pi 1.5 이상)**: 편집 화면 "Pi 설정"이 아래 키만 쓴다. 비워 두면 키를 지워 Pi 기본값을 쓴다. 다른 키(`extensions`, `packages`, `theme` 등)와 `compaction`·`retry`의 다른 값은 그대로 둔다. 깨진 JSON이거나 심볼릭 링크면 422(NFS에서 고친다).
+1. 관리자로 로그인합니다.
+2. 왼쪽 메뉴의 **프로파일 관리**에서 **+ 새 프로파일**을 누릅니다.
+3. 이름, Pi 버전, 모델 서버 주소, 모델 ID, 모델 키, 컨텍스트 크기, 시스템 프롬프트를 넣습니다. 모델 서버를 등록해 두었으면(아래 "모델 서버 등록부") "모델 서버에서 고르기"로 고를 수도 있고, "직접 입력"으로 넣을 수도 있습니다.
+4. **만들기**를 누릅니다. 관문이 `profile.json`, `agent/models.json`(provider 이름 `internal`), `agent/SYSTEM.md` 세 파일을 만듭니다.
+5. 도구는 `read,grep,find,ls`, 격리 방식은 `isolation: account`로 고정됩니다. 바꾸려면 편집 화면의 "고급: profile.json 직접 편집"을 씁니다.
+6. 관리자는 만든 즉시 **채팅** 화면에서 그 프로파일로 대화할 수 있습니다. 다른 사용자에게는 **사용자** 화면에서 그 프로파일과 **채팅** 권한을 켜 줍니다(11장).
+
+모델 키에 대해 알아 둘 것:
+- 모델 키에는 인쇄 가능한 ASCII 문자(영문, 숫자, `$`·`!` 같은 기호)만 쓸 수 있습니다. 한글이 들어가면 Pi가 답을 하지 못합니다.
+- 관문은 Pi 규칙에 따라 `$`를 `$$`로, 맨 앞 `!`를 `$!`로 바꿔 저장합니다. 예전에 그대로 저장된 키는 편집 화면이 다시 입력하라고 표시합니다.
+- 화면과 API는 키 값을 돌려주지 않고 저장 여부만 보여 줍니다. 편집에서 키 칸을 비워 두면 기존 키를 유지합니다.
+- Pi 런타임이 설치되어 있지 않으면 화면이 설치 명령을 보여 줍니다. 웹에서 설치하지는 않습니다(2장).
+
+### 순서: NFS에서 손으로 만들기
+
+1. 프로파일 폴더를 만듭니다. 이름에는 영문, 숫자, `.`, `_`, `-`만 쓰고, 영문이나 숫자로 시작하며, 64자 이하이고, `..`은 쓸 수 없습니다.
+   ```
+   profiles/lot-status/
+     profile.json
+     agent/
+       models.json
+       SYSTEM.md          (또는 APPEND_SYSTEM.md: 덧붙이기. Pi 1.5 이상)
+       settings.json      (선택, Pi 설정. 화면 "Pi 설정"이 여섯 값만 씁니다)
+       mcp.json           (선택, MCP 화면이 씁니다)
+       prompts/<이름>.md  (선택, 프롬프트 템플릿)
+       skills/            (선택)
+   ```
+   위치는 `<NFS>/agent/profiles/<이름>/`입니다.
+
+2. `profile.json`을 씁니다.
+   ```json
+   {
+     "agent": "pi",
+     "runtimeVersion": "1.5.2",
+     "model": "internal/<모델 ID>",
+     "tools": ["read", "grep", "find", "ls"],
+     "isolation": "account",
+     "allowShellWithoutContainer": false,
+     "attachLotSummary": true,
+     "idleTimeoutSec": 600
+   }
+   ```
+   각 칸의 뜻은 아래 "참고: profile.json 칸"에 있습니다.
+
+3. `agent/models.json`을 씁니다(사내 모델 서버, OpenAI 호환).
+   ```json
+   {"providers":{"internal":{"baseUrl":"http://<모델 서버>:<포트>/v1","api":"openai-completions","apiKey":"<키>","models":[{"id":"<모델 ID>","contextWindow":64000,"maxTokens":4096}]}}}
+   ```
+   `contextWindow`에는 **실제 모델 값**을 적습니다. Pi가 대화를 자동 요약하는 시점이 이 값으로 정해집니다. 이 파일에는 접속 정보가 있어 세션 프로세스는 읽지 못하게 막혀 있습니다(서버가 로컬 복사본을 만들어 씁니다).
+
+4. `agent/SYSTEM.md`에 시스템 프롬프트(자유로운 문장)를 씁니다. `agent/skills/`에는 Pi 스킬 폴더를 둘 수 있습니다(선택).
+
+5. 권한을 확인합니다(1장 "잘 됐는지 확인하는 방법").
+
+프로파일을 고치면 새로 뜨는 Pi 프로세스부터 적용됩니다. 바로 적용하려면 아래 "실행 중 세션에 바로 적용"을 씁니다.
+
+### 잘 됐는지 확인하는 방법
+
+- 관리 화면 **채팅**에서 그 프로파일로 새 세션을 만들고 메시지를 보내 답이 오는지 봅니다.
+- 편집 화면의 모델 연결 시험을 씁니다. API는 `POST /v1/admin/profiles/<이름>/model-test {"baseUrl"?,"id"?,"apiKey"?}`이고 200 `{ok,status,ms,error?}`를 줍니다. 빠진 값은 저장된 모델에서 가져오고, 키는 응답에 나오지 않습니다.
+
+### 안 될 때
+
+| 보이는 증상 또는 문구 | 뜻 | 해결 |
+|---|---|---|
+| 422 `profile "<이름>": profile.json is not valid JSON` | `profile.json`의 JSON 문법이 틀렸습니다 | 쉼표, 따옴표, 괄호를 고칩니다 |
+| 422 `profile "<이름>": tools other than read, grep, find and ls need allowShellWithoutContainer: true` | 기본 네 도구 밖의 도구를 넣었습니다 | `"allowShellWithoutContainer": true`를 넣거나 `"isolation": "container"`(13장)로 바꿉니다 |
+| 422 `profile "<이름>": tool name "..." is invalid (lowercase letters, digits, _ and - only)` | 도구 이름에 쉼표, 공백, 대문자가 있습니다 | 도구를 배열의 항목 하나씩 적습니다 |
+| 세션을 시작할 때 422 `container runtime not configured` | `"isolation": "container"`인데 에이전트 서버에 컨테이너 설정이 없습니다 | 13장의 `CONTAINER_*` 변수를 넣습니다 |
+| 502 `agent failed to start` | Pi가 시작되지 않았습니다(런타임 없음, 읽기 권한 없음, 모델 이름 틀림) | 에이전트 서버 로그의 원인을 봅니다(2장) |
+| 답이 오지 않고 한글 키를 넣었음 | 모델 키에 ASCII 밖의 문자가 있습니다 | 키를 다시 넣습니다 |
+| 프로파일 삭제가 409 | 그 프로파일의 세션 폴더(`sessions/<이름>/`)에 세션이 남아 있습니다 | 세션을 먼저 지웁니다 |
+
+### 참고: profile.json 칸
+
+이 목록은 `profile.json`에 쓸 수 있는 칸과 기본값입니다.
+
+- `agent`: 반드시 `"pi"`.
+- `runtimeVersion`: Pi 버전 폴더 이름(예: `"1.5.2"`).
+- `model`: `<models.json의 provider 이름>/<모델 ID>`.
+- `tools`: 생략하면 `read,grep,find,ls`. 그 밖의 도구(`bash`, `write`, `edit`, `powershell` 등)를 넣으려면 `"allowShellWithoutContainer": true`가 필요합니다. 도구 이름은 소문자로 시작하고 소문자, 숫자, `_`, `-`만 씁니다. `"read,bash"`처럼 쉼표나 공백이 든 값은 거부됩니다.
+
+주의: `allowShellWithoutContainer: true`로 셸 도구를 켜면 경로 차단이 셸 명령을 막지 못합니다. 셸은 서비스 계정 권한으로 돌아 다른 세션의 파일에도 닿을 수 있습니다. 셸·쓰기 도구가 필요하면 `"isolation": "container"`(13장)를 씁니다.
+
+- `isolation`: `"account"`(기본) 또는 `"container"`. `"container"`는 세션을 컨테이너 안에서 실행합니다(13장). 에이전트 서버에 컨테이너 설정(`CONTAINER_*`)이 없으면 세션을 시작할 때 422로 거절됩니다.
+- `allowShellWithoutContainer`: 불리언, 기본 `false`.
+- `attachLotSummary`: 불리언, 기본 `true`. lot 세션의 메시지마다 lot 요약을 붙입니다(6장).
+- `idleTimeoutSec`: 양수, 기본 600. 요청이 없으면 이 시간(초) 뒤 Pi 프로세스를 내립니다.
+- `responseSchema`: 선택, JSON Schema 객체. 넣으면 답은 이 형식에 맞는 JSON이어야 합니다. 맞지 않으면 서버가 형식을 알려 주며 한 번 다시 묻고, 그래도 맞지 않으면 502 `agent response does not match the response schema`로 끝납니다. MCP `send_message`의 결과에는 `structured`로도 옵니다.
+- `extraPaths`: `{ "path": "<절대 경로>", "write": true|false }` 배열, 최대 8개. `write`를 생략하면 읽기 전용입니다. 항목에는 `path`와 `write`만 쓸 수 있습니다. 경로는 절대 경로이고 1024자 이하이며, NUL이나 OS 경로 구분자 문자(Linux `:`)가 있으면 거부됩니다. 저장할 때는 모양만 검사합니다. 폴더가 있는지, 허용 루트 안인지, 금지 구역 밖인지는 세션을 시작할 때마다 검사합니다(19장).
+- `allowSessionPaths`: 불리언, 기본 `false`. `true`이면 사용자가 세션을 만들 때 자기 경로를 최대 8개까지 붙일 수 있습니다(19장).
+- `sessionWorkspace`: 불리언, 기본 `false`. `true`이면 사용자가 세션을 만들 때 허용 루트 안의 폴더 하나를 작업 폴더로 고를 수 있습니다(19장 워크스페이스). 에이전트 서버에 `EXTRA_PATH_ROOTS`가 없으면 켜도 쓸 수 없습니다.
+- `codeRepos`: 저장소 이름의 문자열 배열, 기본 `[]`(꺼짐). 최대 20개, 중복 없음, 이름 규칙은 프로파일 이름과 같습니다. 어기면 422 `profile "<이름>": codeRepos must be an array (max 20, no duplicates) of repository names`. 에이전트 서버의 `CODE_REPOS_FILE`에 있는 이름만 적용됩니다(20장). 관리 화면에서는 프로파일 설정의 "코드 저장소" 칸에 쉼표로 나눠 적습니다.
+- `piContextFiles`, `piMcp`, `piExtensions`: 아래 "Pi 1.5 자동 로드 플래그".
+- `modelRefs`, `skills`, `mcpServers`, `mcpTools`, `piMcp`, `piMcpLocal`: 관리 화면이 쓰는 값입니다. "profile.json 직접 편집"으로는 바꿀 수 없습니다(400).
+
+### 참고: 모델 서버 등록부(Pi 1.5 이상 프로파일)
+
+모델 서버를 한 번 등록해 두고 여러 프로파일에서 골라 쓰는 기능입니다.
+
+1. 관리 화면 **모델 서버**에서 서버를 등록합니다: 주소, API 종류, 키, 추가 헤더, 호환 설정(`compat`), 모델 목록.
+2. **모델 목록 불러오기**를 누르면 서버가 알려 주는 모델 ID를 골라 표에 더할 수 있습니다.
+3. 프로파일 편집의 **사용할 모델**에서 서버별로 모델을 체크하고 **기본** 모델을 고른 뒤 저장합니다.
+4. 저장하지 않은 편집이 있는 화면을 떠나려 하면 먼저 묻습니다.
+
+등록부 파일은 `<NFS>/agent/auth/model-servers.json`입니다(`keys.json`과 같은 폴더, 같은 권한).
+
+- 저장하면 관문이 그 프로파일의 `agent/models.json`에 **고른 서버만, 고른 모델만** provider로 써 넣고, `profile.json`의 `model`(기본)과 `modelRefs`(`["<서버>/<모델 ID>", …]`)를 바꿉니다.
+
+주의: 관문이 써 넣은 provider는 손으로 고치지 않습니다. 다음 저장 때 덮어써져 고친 내용이 사라집니다. 손으로 넣은 다른 provider와 `internal`(직접 입력, 화면 이름 "프로파일 전용 설정 (직접 입력)")은 그대로 두며 기본 모델로도 고를 수 있습니다.
+
+- 등록부에서 서버의 주소, 키, 헤더, 모델을 바꾸면 그 서버를 쓰는 모든 프로파일의 `models.json`을 다시 씁니다. 일부가 실패하면(예: `models.json`이 심볼릭 링크) 응답의 `failed`와 화면 경고에 나오고, 같은 서버를 다시 저장하면 다시 시도합니다. 관문이 중간에 죽으면 남은 프로파일은 예전 값으로 남으니 서버를 한 번 더 저장합니다.
+- 프로파일이 쓰는 모델을 등록부에서 빼거나 쓰이는 서버를 지우면 409입니다(`usedBy`에 프로파일과 모델). 프로파일에서 먼저 뺍니다. 같은 이름의 provider를 손으로 넣어 둔 프로파일에 그 서버를 고르면 409입니다.
+- 서버 이름은 영문 소문자, 숫자, `_`, `-`로 32자 이하이고 영문 소문자나 숫자로 시작하며, 만든 뒤 바꿀 수 없습니다. Pi에 내장된 provider 이름(`openai`, `anthropic`, `google` 등 `src/gateway/pi-providers.ts`의 목록)과 `internal`은 쓸 수 없습니다.
+- 키와 헤더 값은 Pi 규칙대로 `$`는 `$$`로, 맨 앞 `!`는 `$!`로 저장됩니다. 응답과 화면에는 `hasKey`와 헤더 이름만 나옵니다. 키 칸을 비워 저장하면 기존 키를 유지합니다. `authorization` 헤더는 키 칸이 대신합니다.
+- 모델 항목에는 `headers`, `baseUrl`, `apiKey`를 넣을 수 없습니다(400). 접속 정보는 서버 단위로만 둡니다(키 이스케이프, 키를 보여 주지 않기, 같은 origin 규칙을 지키기 위해서입니다). `cost.tiers`(구간 단가)는 그대로 저장됩니다.
+- 새 프로파일(Pi 1.5 이상, 모델이 있는 서버가 등록된 경우)은 만들 때 바로 등록부 모델을 고를 수 있습니다("모델 서버에서 고르기" 또는 "직접 입력").
+- 등록부 파일 항목이 손상되면(`models` 배열 없음 등) 관련 API가 이유를 담은 500을 줍니다. NFS에서 파일을 고칩니다.
+- 모델의 컨텍스트 크기와 최대 출력 토큰을 비우면 파일에 쓰지 않아 Pi 기본값(128000 / 16384)이 적용됩니다. 직접 입력(`internal`)은 64000 / 4096입니다. 단가(USD, 100만 토큰당)를 넣으면 `cost`의 네 값이 모두 써집니다(캐시 단가는 0).
+- 실제 Pi 1.5.2에서 확인한 것: id만 있는 모델은 128K / 16.4K로 뜨고, `$$`로 저장된 키와 헤더는 `$`로 전송되며, `samplingParams`가 요청에 들어갑니다.
+- **모델 목록 불러오기**는 `<주소>/models`를 GET으로 부릅니다. 제한 시간 10초, 리다이렉트는 실패, 응답은 1 MiB까지 읽습니다. 결과는 `{ok,status,ms,models?,error?}`이고 모델 ID는 정렬되어 최대 500개입니다. 저장된 키와 헤더는 저장된 서버와 같은 origin에만 보내고, 오류 문구에서는 가립니다. API 종류별 인증 헤더: `openai-*`는 `Authorization: Bearer`, `anthropic-messages`는 `x-api-key`, `google-generative-ai`는 `x-goog-api-key`.
+- 실행 중인 세션에는 다음 시작 때 반영됩니다.
+
+### 참고: Pi 1.5 자동 로드 플래그
+
+`profile.json`의 세 불리언 값입니다. 없으면 `true`(예전 동작)입니다.
+
+- `piContextFiles`: `false`면 Pi에 `--no-context-files`를 줍니다. 작업 폴더와 상위 폴더의 `AGENTS.md`·`CLAUDE.md`(그리고 `agent/AGENTS.md`)를 프롬프트에 넣지 않습니다.
+- `piMcp`: `false`면 `--no-mcp`. `agent/mcp.json`의 서버에 연결하지 않습니다. MCP 서버 선택(17장)이 정하는 값이라 직접 편집으로는 바꿀 수 없습니다(400).
+- `piExtensions`: `false`면 `--no-extensions`. `agent/extensions`, `settings.json`의 `extensions`·`packages`, 내장 확장을 끕니다. 경로 차단(`-e <path-guard>`)은 경로를 직접 지정해 싣는 것이라 계속 실립니다. `piMcp`가 `true`면 `-e builtin:mcp`를 함께 넘깁니다.
+- NFS에서 손으로 만든 프로파일은 이 칸이 없으면 모두 켜짐입니다. **웹에서 만든 프로파일(런타임 1.5 이상)은 세 값이 `false`로 시작합니다.** 편집 화면 "Pi 1.5 자동 로드"에서 켭니다(켤 때마다 경고가 뜹니다). Pi 1.5 미만 런타임 프로파일에는 `false`를 저장할 수 없습니다(422).
+- 실제 Pi 1.5.2에서 세 플래그를 모두 끄고 확인한 것: 시작, 스킬 목록, `/skill:<이름>`, 경로 차단이 모두 정상이고 `AGENTS.md`만 프롬프트에서 빠집니다.
+- 런타임이 1.5 미만이면 NFS에서 손으로 적은 세 플래그도 Pi에 넘기지 않습니다(옛 Pi가 모르는 옵션이라 거부할 수 있기 때문입니다).
+
+### 참고: Pi 설정 (`agent/settings.json`, Pi 1.5 이상)
+
+편집 화면 "Pi 설정"은 아래 표의 키만 씁니다. 칸을 비워 두면 키를 지워 Pi 기본값을 씁니다. 다른 키(`extensions`, `packages`, `theme` 등)와 `compaction`·`retry`의 다른 값은 그대로 둡니다. 파일이 깨진 JSON이거나 심볼릭 링크면 422이고, NFS에서 고칩니다.
+
+이 표는 화면 이름, 파일의 키, 받는 범위, Pi 기본값입니다.
+
 | 화면 | 키 | 범위 | Pi 기본 |
 |---|---|---|---|
 | 요약용 여유 토큰 | `compaction.reserveTokens` | 0~1,000,000 | 16384 |
@@ -184,91 +550,235 @@ profiles/lot-status/
 | 응답 대기 시간(ms) | `httpIdleTimeoutMs` | 0(끄기) 또는 10000~3600000 | 300000 |
 | 생각 수준 | `defaultThinkingLevel` | off, minimal, low, medium, high, xhigh, max | medium |
 | 프록시 | `httpProxy` | http(s) 주소 | 없음 |
-- API: `GET|PUT /v1/admin/profiles/<이름>/settings`(PUT 본문은 위 필드 이름 `reserveTokens`·`keepRecentTokens`·`maxRetries`·`httpIdleTimeoutMs`·`defaultThinkingLevel`·`httpProxy`, 값 `null` = 지움, 보낸 필드만 바뀜). Pi 1.5 미만은 422. 응답 대기 시간은 메시지 요청의 `timeoutSec`(기본 600초)보다 길게 잡아도 효과가 없다.
-- 생각 수준은 모델이 `reasoning: true`일 때만 요청에 실린다(실제 Pi 1.5.2 확인: `high` → `reasoning_effort: "high"`, `off`와 `reasoning: false` 모델 → 없음, 미설정 → `medium`). `--thinking` 인자는 필요 없다. 모델을 바꿔도 수준은 프로파일 하나뿐이다.
-- 프록시 주소에 사용자·비밀번호(`http://user:pass@…`)가 있어도 GET은 `http://***@host:port`로 가려 주고 `httpProxyHasAuth: true`를 더한다. 화면에서 그 칸을 고치지 않으면 저장된 값이 그대로 남고, `***@`가 든 값을 PUT하면 400이다. 바꾸려면 주소 전체를 다시 넣는다. `compaction.modelOverrides`가 NFS에서 들어 있으면 화면 값보다 우선하며 `compactionOverrides: true`로 알려 준다.
-- 설정은 새로 뜨는 프로세스부터 적용된다("실행 중인 세션에는 다음 시작 때 반영"). 런타임을 1.5 미만으로 내려도 `APPEND_SYSTEM.md`·`prompts/`·`settings.json`이 있으면 거부하지 않고 Pi가 무시할 뿐이다(손으로 만든 `APPEND_SYSTEM.md`를 `promptMode` 없이 저장하는 것은 422). 바로 적용하려면 프로파일 편집의 "실행 중 세션에 바로 적용"(`POST /v1/admin/profiles/<이름>/restart`)을 쓴다: 유휴 Pi 프로세스만 내리고 응답 중인 세션은 건너뛴다(끝난 뒤 다시). lot 위키(5단계 서비스)는 별도 프로세스라 대상이 아니다.
 
-**시스템 프롬프트 방식**: 어느 파일이 있는지가 곧 상태다. `agent/SYSTEM.md` = **대체**(Pi 기본 프롬프트의 도구 안내·규칙·문서 안내를 바꿈), `agent/APPEND_SYSTEM.md` = **덧붙이기**(기본 프롬프트 뒤에 붙임, Pi 1.5 이상). 둘 다 있으면 화면은 읽기 전용으로 보여 주고 `promptMode`를 보낸 저장은 409(NFS에서 하나를 지운다). 방식을 바꿔 저장하면 새 파일을 먼저 쓰고 다른 파일을 지운다. API: `PUT /v1/admin/profiles/<이름> {"systemPrompt"?,"promptMode"?:"replace"|"append"}`(`promptMode` 없이 `systemPrompt`만 보내면 현재 방식의 파일에 쓴다). GET은 `promptMode`(`replace`/`append`/`both`)와 `both`일 때 `appendPrompt`를 더 준다.
-- 실제 Pi 1.5.2 확인(실험 P5-E5): 대체(`SYSTEM.md`)는 기본 프롬프트의 도구 목록·규칙·문서 안내를 없애지만 **스킬 목록, AGENTS.md(프로젝트 지시문), 작업 폴더는 그대로** 프롬프트에 남는다. **빈 `SYSTEM.md`는 파일이 없는 것과 같아** Pi 기본 프롬프트를 그대로 쓴다(웹이 새 프로파일에 빈 파일을 만들어도 문제 없음). 덧붙이기는 기본 프롬프트 뒤에 붙는다. 대체 방식에서 MCP 안내가 남는지는 MCP 단계에서 다시 확인한다.
+- API는 `GET|PUT /v1/admin/profiles/<이름>/settings`입니다. PUT 본문은 필드 이름 `reserveTokens`, `keepRecentTokens`, `maxRetries`, `httpIdleTimeoutMs`, `defaultThinkingLevel`, `httpProxy`를 쓰고, 값 `null`은 지움이며, 보낸 필드만 바뀝니다. Pi 1.5 미만은 422.
+- 응답 대기 시간을 메시지 요청의 `timeoutSec`(기본 600초)보다 길게 잡아도 효과가 없습니다.
+- 생각 수준은 모델이 `reasoning: true`일 때만 요청에 실립니다. 실제 Pi 1.5.2에서 확인: `high`는 `reasoning_effort: "high"`로 가고, `off`와 `reasoning: false` 모델은 아무것도 보내지 않고, 정하지 않으면 `medium`입니다. `--thinking` 인자는 필요 없습니다. 모델을 바꿔도 수준은 프로파일에 하나뿐입니다.
+- 프록시 주소에 사용자와 비밀번호(`http://user:pass@…`)가 있으면 GET은 `http://***@host:port`로 가려 주고 `httpProxyHasAuth: true`를 더합니다. 화면에서 그 칸을 고치지 않으면 저장된 값이 그대로 남습니다. `***@`가 든 값을 PUT하면 400입니다. 바꾸려면 주소 전체를 다시 넣습니다.
+- `compaction.modelOverrides`가 NFS에서 들어 있으면 화면 값보다 우선하며, GET이 `compactionOverrides: true`로 알려 줍니다.
+- 설정은 새로 뜨는 Pi 프로세스부터 적용됩니다. 런타임을 1.5 미만으로 내려도 `APPEND_SYSTEM.md`, `prompts/`, `settings.json`이 있다고 거부하지 않습니다. Pi가 무시할 뿐입니다. 다만 손으로 만든 `APPEND_SYSTEM.md`가 있는 1.5 미만 프로파일을 `promptMode` 없이 저장하면 422입니다.
 
-**프롬프트 템플릿 (`agent/prompts/<이름>.md`, Pi 1.5 이상)**: 채팅에서 `/이름 인자`로 부른다. 인자 문법(`$1`, `${1:-x}`, `$@`)은 Pi 것이라 그대로 저장한다. 실제 Pi 1.5.2 확인: RPC `prompt`로 `/hi Bob`을 보내면 `disposition: "started"`로 평범한 턴이 시작되고 모델은 "Say hi to Bob."을 받는다(`--no-extensions`일 때도 동작). 없는 `/nope`는 글자 그대로 모델에 간다.
-- PUT 본문에 `"create": true`를 보내면 같은 이름이 이미 있을 때 409(새 템플릿 화면이 쓴다. 덮어쓰기는 `create` 없이). 이름 `^[a-z0-9][a-z0-9-]{0,63}$`, Pi 명령 이름(`/model`, `/new` 등)과 `skill`·`mcp`는 400. 내용 1~100,000바이트, 프로파일당 100개(101번째 409). `prompts` 폴더나 파일이 심볼릭 링크면 422.
-- API(쓰기는 관리자·Pi 1.5 이상): `GET /v1/admin/profiles/<이름>/prompts`(`[{name,description,bytes}]`, description은 머리말 `description` 또는 첫 줄), `GET|PUT|DELETE …/prompts/<템플릿>`(PUT 본문 `{"content"}`). 감사 로그의 대상은 프로파일 이름, `id`가 템플릿 이름.
-- 채팅 `/` 자동완성용: `GET /v1/profiles/<이름>/commands`(관리자 또는 그 프로파일 권한자, `[{name,description,kind:"prompt"|"skill"}]`, 스킬은 `skill:<이름>`, Pi 1.5 미만은 `[]`). 파일만 읽어서 확장·패키지가 등록한 명령은 나오지 않는다.
+### 참고: 실행 중 세션에 바로 적용
 
-**스킬 보관함 (`<NFS>/agent/skill-library/<이름>/`, Pi 1.5 이상)**: 관리자가 웹 "스킬" 탭에서 폴더를 올리면(`SKILL.md` + 보조 파일) 보관함에 저장되고, 프로파일 화면의 "스킬"에서 골라 `agent/skills/<이름>/`으로 **복사**한다(보관함 스킬을 다시 올리면 쓰는 프로파일의 사본도 다시 복사). 손으로 둔 `agent/skills/` 폴더는 그대로 두며 "프로파일 전용"으로 보인다. 같은 이름의 손으로 둔 폴더가 있으면 409.
-- 업로드 한도: 파일 50개, 합계 2MiB, 한 파일 1MiB, 경로 6단계 이하·`A-Za-z0-9._-`, 대소문자만 다른 중복 불가, 루트에 `SKILL.md` 하나. `SKILL.md` 머리말은 한 줄 `name`(폴더 이름과 같아야 함, 소문자·숫자·하이픈 64자 이하)과 `description`(1024자 이하). `.`로 시작하는 보관함 폴더는 작업용이라 목록에 나오지 않는다.
-- 실험 P6-E6(실제 Pi 1.5.2): 보관함에서 복사한 스킬이 `get_commands`에 `skill:<이름>`으로 나오고 `/skill:<이름>`이 `<skill>` 블록으로 펼쳐지며 프롬프트의 스킬 목록에도 들어간다. **`description`이 없는 스킬은 Pi가 아예 읽지 않는다**(명령도 목록도 없음). 폴더와 다른 `name`은 Pi가 머리말 `name`을 명령 이름으로 쓰고, 대문자·여러 줄·1024자 초과 description은 Pi가 받아들이므로, 이 화면의 거부는 보관함 폴더 = 명령 이름을 지키기 위한 더 엄격한 규칙이다.
-- `SKILL.md` 머리말 검사는 Pi의 YAML 파서와 맞춘 보수적 부분집합이다(P6 리뷰, Pi 1.5.2로 대조). 따옴표 없는 값에 `: `나 ` #`가 있거나 `@ ` * & ! % { } [ ] , ? | > -`로 시작하거나, 따옴표가 닫히지 않거나, 같은 키가 두 번 있거나, 값 뒤에 들여쓴 줄이 있으면 Pi가 못 읽으므로 거부한다(예: `description: Use when: PDF` → `description: "Use when: PDF"`). Pi가 받아 주는 주석(`# …`)·배열 값도 거부한다.
-- 알려진 한계: 스킬을 부르면(`/skill:<이름>` 또는 모델이 읽을 때) Pi가 `<skill location="…">`로 펼치므로 에이전트 서버 로컬의 `SKILL.md` 경로(`LOCAL_RUN_DIR` 아래)가 채팅 기록에 남는다. 경로 문자열일 뿐 파일 내용은 아니지만 서버 폴더 구조가 사용자에게 보인다.
-- 스킬에 든 스크립트는 셸 도구가 있는 프로파일에서만 실행된다. 업로드 내용의 악성 코드·비밀 값 검사는 하지 않는다(관리자 전용). 실행 중인 세션에는 다음 시작 때 반영된다.
-- API(관리자): `GET /v1/admin/skills`, `GET|PUT|DELETE /v1/admin/skills/<이름>`(PUT 본문 `{files:[{path,content(base64)}]}`, 본문 4MiB 한도), `PUT /v1/admin/profiles/<이름>/skills {skills:[…]}`. 쓰이는 스킬 삭제는 409.
+편집 화면 머리의 **실행 중 세션에 바로 적용**(`POST /v1/admin/profiles/<이름>/restart`)은 그 프로파일의 쉬고 있는 Pi 프로세스만 내립니다. 다음 메시지부터 새 설정으로 뜨고 대화는 이어집니다. 답을 만들고 있는 세션은 건너뛰므로, 답이 끝난 뒤 다시 누릅니다. 로그 구조화 서비스의 위키 실행은 별도 프로세스라 대상이 아닙니다.
+
+### 참고: 시스템 프롬프트 방식
+
+어느 파일이 있는지가 곧 방식입니다.
+- `agent/SYSTEM.md`: **대체**. Pi 기본 프롬프트의 도구 안내, 규칙, 문서 안내를 이 글로 바꿉니다.
+- `agent/APPEND_SYSTEM.md`: **덧붙이기**. 기본 프롬프트 뒤에 붙입니다(Pi 1.5 이상).
+- 둘 다 있으면 화면은 읽기 전용으로 보여 주고, `promptMode`를 보낸 저장은 409입니다. NFS에서 하나를 지웁니다.
+- 방식을 바꿔 저장하면 새 파일을 먼저 쓰고 다른 파일을 지웁니다.
+- API: `PUT /v1/admin/profiles/<이름> {"systemPrompt"?,"promptMode"?:"replace"|"append"}`. `promptMode` 없이 `systemPrompt`만 보내면 지금 방식의 파일에 씁니다. GET은 `promptMode`(`replace`/`append`/`both`)와, `both`일 때 `appendPrompt`를 더 줍니다.
+- 실제 Pi 1.5.2에서 확인한 것: 대체(`SYSTEM.md`)는 기본 프롬프트의 도구 목록, 규칙, 문서 안내를 없애지만 **스킬 목록, `AGENTS.md`(프로젝트 지시문), 작업 폴더는 그대로** 프롬프트에 남습니다. **빈 `SYSTEM.md`는 파일이 없는 것과 같아** Pi 기본 프롬프트를 그대로 씁니다(웹이 새 프로파일에 빈 파일을 만들어도 문제가 없습니다). 덧붙이기는 기본 프롬프트 뒤에 붙습니다. 대체 방식에서도 codemode MCP 서버 안내(`mcp_servers`)는 프롬프트에 남습니다(17장).
+
+### 참고: 프롬프트 템플릿 (`agent/prompts/<이름>.md`, Pi 1.5 이상)
+
+채팅에서 `/이름 인자`로 부르는 미리 써 둔 글입니다. 인자 문법(`$1`, `${1:-x}`, `$@`)은 Pi의 것이라 그대로 저장합니다.
+- 실제 Pi 1.5.2에서 확인: RPC `prompt`로 `/hi Bob`을 보내면 `disposition: "started"`로 평범한 턴이 시작되고 모델은 "Say hi to Bob."을 받습니다(`--no-extensions`일 때도 동작). 없는 `/nope`는 글자 그대로 모델에 갑니다.
+- PUT 본문에 `"create": true`를 보내면 같은 이름이 이미 있을 때 409입니다(새 템플릿 화면이 씁니다. 덮어쓰기는 `create` 없이 보냅니다).
+- 이름은 `^[a-z0-9][a-z0-9-]{0,63}$`(소문자나 숫자로 시작, 소문자·숫자·`-`, 64자 이하)입니다. Pi 명령 이름(`/model`, `/new` 등)과 `skill`, `mcp`는 400입니다.
+- 내용은 1~100,000바이트, 프로파일당 100개까지입니다(101번째는 409). `prompts` 폴더나 파일이 심볼릭 링크면 422입니다.
+- API(쓰기는 관리자, Pi 1.5 이상): `GET /v1/admin/profiles/<이름>/prompts`(`[{name,description,bytes}]`. `description`은 머리말의 `description` 또는 첫 줄), `GET|PUT|DELETE …/prompts/<템플릿>`(PUT 본문 `{"content"}`). 감사 로그의 대상은 프로파일 이름, `id`가 템플릿 이름입니다.
+- 채팅의 `/` 자동 완성용: `GET /v1/profiles/<이름>/commands`(관리자 또는 그 프로파일 권한자). 결과는 `[{name,description,kind:"prompt"|"skill"}]`이고, 스킬은 `skill:<이름>`, Pi 1.5 미만은 `[]`입니다. 파일만 읽으므로 확장이나 패키지가 등록한 명령은 나오지 않습니다.
+
+### 참고: 스킬 보관함 (`<NFS>/agent/skill-library/<이름>/`, Pi 1.5 이상)
+
+관리자가 관리 화면 **스킬**에서 폴더(`SKILL.md`와 보조 파일)를 올리면 보관함에 저장됩니다. 프로파일 화면의 "스킬"에서 골라 `agent/skills/<이름>/`으로 **복사**합니다. 보관함의 스킬을 다시 올리면 그 스킬을 쓰는 프로파일의 사본도 다시 복사됩니다.
+- 손으로 둔 `agent/skills/` 폴더는 그대로 두며 "프로파일 전용"으로 보입니다. 같은 이름의 손으로 둔 폴더가 있으면 409입니다.
+- 올릴 폴더 이름이 스킬 이름입니다. 보관함에는 스킬을 200개까지 둡니다.
+- 업로드 한도: 파일 50개, 합계 2 MiB, 한 파일 1 MiB, 경로는 6단계 이하이고 `A-Za-z0-9._-`만, 대소문자만 다른 중복 불가, 맨 위에 `SKILL.md` 하나.
+- `SKILL.md` 머리말: 한 줄짜리 `name`(폴더 이름과 같아야 함, 소문자·숫자·하이픈 64자 이하)과 `description`(1024자 이하).
+- `.`으로 시작하는 보관함 폴더는 작업용이라 목록에 나오지 않습니다.
+- 실제 Pi 1.5.2에서 확인한 것: 보관함에서 복사한 스킬이 `get_commands`에 `skill:<이름>`으로 나오고, `/skill:<이름>`이 `<skill>` 블록으로 펼쳐지며, 프롬프트의 스킬 목록에도 들어갑니다. **`description`이 없는 스킬은 Pi가 아예 읽지 않습니다**(명령도 목록도 없음). Pi는 폴더와 다른 `name`이면 머리말의 `name`을 명령 이름으로 쓰고, 대문자, 여러 줄, 1024자가 넘는 description도 받아들입니다. 이 화면이 그런 값을 거부하는 것은 "보관함 폴더 이름 = 명령 이름"을 지키기 위한 더 엄격한 규칙입니다.
+- `SKILL.md` 머리말 검사는 Pi의 YAML 해석기와 맞춘 보수적인 부분집합입니다(Pi 1.5.2로 대조). 다음은 Pi가 못 읽으므로 거부합니다: 따옴표 없는 값에 `: `나 ` #`가 있음, 값이 `@ ` * & ! % { } [ ] , ? | > -`로 시작함, 따옴표가 닫히지 않음, 같은 키가 두 번, 값 뒤에 들여쓴 줄. 예: `description: Use when: PDF`는 `description: "Use when: PDF"`로 씁니다. Pi가 받아 주는 주석(`# …`)과 배열 값도 거부합니다.
+- 알려진 한계: 스킬을 부르면(`/skill:<이름>` 또는 모델이 읽을 때) Pi가 `<skill location="…">`로 펼치므로, 에이전트 서버 로컬의 `SKILL.md` 경로(`LOCAL_RUN_DIR` 아래)가 채팅 기록에 남습니다. 경로 문자열일 뿐 파일 내용은 아니지만 서버 폴더 구조가 사용자에게 보입니다.
+
+주의: 스킬 업로드는 악성 코드나 비밀 값을 검사하지 않습니다. 스킬에 든 스크립트는 셸 도구가 있는 프로파일에서 실행되므로, 내용을 확인한 스킬만 올립니다(관리자 전용).
+
+- 실행 중인 세션에는 다음 시작 때 반영됩니다.
+- 쓰이는 스킬은 지울 수 없습니다(409). 읽을 수 없는 `profile.json`이 있는 프로파일이 하나라도 있으면 삭제를 막습니다(409, `skipped`).
+- API(관리자): `GET /v1/admin/skills`, `GET|PUT|DELETE /v1/admin/skills/<이름>`(PUT 본문 `{files:[{path,content(base64)}]}`, 본문 4 MiB 한도), `PUT /v1/admin/profiles/<이름>/skills {skills:[…]}`.
 
 따라 하기용 안내서: 확장 `docs/guide-extensions.md`, MCP `docs/guide-mcp.md`, 스킬 `docs/guide-skills.md`.
 
-`agent/SYSTEM.md`: 시스템 프롬프트(자유 문장). `agent/skills/`: Pi 스킬 폴더(선택). 프로파일 수정은 새로 뜨는 프로세스부터 적용된다.
+### 참고: 프로파일 API
+
+이 목록은 프로파일을 만들고 바꾸는 관리 API입니다(관리자 전용).
+- 만들기: `POST /v1/admin/profiles {"name","runtimeVersion","model":{"baseUrl","id","apiKey"?,"contextWindow"?,"maxTokens"?},"systemPrompt"?}`. 등록부 모델로 만들 때는 `{"name","runtimeVersion","refs":[…],"default","systemPrompt"?}`(`model`과 `refs`는 둘 중 하나). 다른 프로파일을 복사할 때는 `{"name","from"}`.
+- 모델 변경: `PUT /v1/admin/profiles/<이름>/model`. `api`(`openai-completions`, `openai-responses`, `anthropic-messages`, `google-generative-ai`)를 보내지 않으면 저장된 값을 유지합니다(새 provider는 `openai-completions`).
+- 등록부 모델 고르기: `PUT /v1/admin/profiles/<이름>/models {"refs":["<서버>/<모델 ID>",…],"default":"<provider>/<모델 ID>"}`. Pi 1.5 미만 프로파일에 `refs`를 저장하면 422.
+- 모델 서버 등록부: `GET|POST /v1/admin/model-servers`, `PUT|DELETE /v1/admin/model-servers/<이름>`, 모델 목록 불러오기 `POST /v1/admin/model-servers/fetch-models {"name"?,"baseUrl"?,"apiKey"?,"api"?}`.
+- 삭제: `DELETE /v1/admin/profiles/<이름>`(204). 세션 폴더에 세션이 있으면 409.
+- 모델 연결 시험: `POST /v1/admin/profiles/<이름>/model-test`(위 "잘 됐는지 확인하는 방법").
+- 설치된 Pi 버전 목록: `GET /v1/admin/runtimes`.
 
 ## 4. 환경변수와 실행
 
-관문 (`gw` 계정)
+### 이 장에서 하는 일
+
+관문과 에이전트 서버에 줄 환경 변수를 정하고 두 서비스를 시작합니다.
+두 서비스는 설정 파일 없이 환경 변수만 읽습니다.
+
+### 언제 필요한가
+
+처음 설치할 때, 그리고 설정을 바꿀 때마다 합니다. 환경 변수는 서비스가 시작할 때만 읽으므로 바꾸면 그 서비스를 다시 시작합니다.
+
+### 준비물
+
+- 1장의 폴더와 계정, 2장의 Pi와 의존 패키지.
+- 관문과 에이전트 서버가 함께 쓸 비밀값 `INTERNAL_TOKEN`(길고 무작위인 문자열). 아래 `<비밀값>` 자리에 넣습니다.
+- 웹 로그인을 켜려면 32바이트 이상의 무작위 문자열 `COOKIE_SECRET`과 사용자가 여는 주소 `PUBLIC_URL`(11장).
+
+### 순서
+
+1. 관문 호스트에서 `gw` 계정으로 관문을 시작합니다.
+   ```sh
+   NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PORT=8080 node src/gateway/main.ts
+   ```
+   저장소 폴더에서 실행합니다. 앞의 `이름=값`들이 환경 변수입니다. 로그인을 켜는 명령은 11장에 있습니다.
+
+2. 에이전트 서버 호스트마다 `agent` 계정으로 에이전트 서버를 시작합니다.
+   ```sh
+   NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> \
+   ADVERTISE_ADDR=agent1.example:8081 PORT=8081 MAX_ACTIVE=50 LOCAL_RUN_DIR=/var/lib/agent/run \
+   node src/agent-server/main.ts
+   ```
+   줄 끝의 `\`는 다음 줄로 이어진다는 뜻입니다. `ADVERTISE_ADDR`는 관문이 이 서버에 접속할 `host:port`이며 서버마다 달라야 합니다.
+
+3. 서비스 관리 도구(systemd 등)에 등록합니다. 환경에 맞게 구성하며, 갑자기 죽었을 때 다시 띄우도록 합니다(아래 "예기치 않은 오류"). systemd 유닛 예시는 운영 매뉴얼(`docs/ops-manual.html`) 6장에 있습니다(`Restart=on-failure`, `KillMode=mixed`).
+
+4. 멈출 때는 SIGTERM 또는 SIGINT를 보냅니다. 에이전트 서버는 이때 비우기 종료를 합니다(7장).
+
+### 잘 됐는지 확인하는 방법
+
+- 관문: `curl http://<관문>/healthz`가 200 `{"ok":true}`를 줍니다(에이전트 서버가 한 대 이상 떠 있을 때. 7장).
+- 에이전트 서버: `<NFS>/agent/servers/` 아래에 등록 파일이 생기고, `/internal/health`가 응답합니다(7장).
+
+### 안 될 때
+
+필수 변수가 빠지거나 값이 틀리면 서비스는 이유를 표준 오류에 한 줄 출력하고 바로 끝납니다(종료 코드 1).
+
+| 보이는 증상 또는 문구 | 뜻 | 해결 |
+|---|---|---|
+| `missing required environment variables: …` | 필수 변수가 없거나 빈 값입니다 | 출력된 이름의 변수를 넣습니다 |
+| 관문 `invalid PORT: …` | 포트가 1~65535 정수가 아닙니다 | 값을 고칩니다 |
+| 관문 `invalid SESSION_HOURS: …` | 0 이하이거나 숫자가 아닙니다 | 양수를 넣습니다 |
+| 관문 `COOKIE_SECRET must be at least 32 bytes` | 비밀값이 짧습니다 | 32바이트 이상으로 바꿉니다 |
+| 관문 `PUBLIC_URL is required when COOKIE_SECRET is set` | 로그인을 켰는데 주소가 없습니다 | `PUBLIC_URL`을 넣습니다 |
+| 관문 `invalid PUBLIC_URL (need http:// or https://): …` | 주소 모양이 틀렸습니다 | `https://...` 모양으로 씁니다 |
+| 관문 `PUBLIC_URL is http:// but cookies are Secure: …` | http 주소인데 쿠키 보안 표시가 켜져 있습니다 | https 주소를 쓰거나, 로컬 개발에서만 `COOKIE_SECURE=false`를 넣습니다 |
+| 관문 `WEB_DIR has no index.html: …` | 화면 폴더가 비었습니다 | `npm run build:web`을 하거나 경로를 고칩니다(11장) |
+| 에이전트 서버 `<이름> must be an integer between 1 and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_*` 값이 범위 밖입니다 | 표의 범위로 고칩니다 |
+| 에이전트 서버 `LOG_ROOT must not be, contain or lie inside …` | `LOG_ROOT`가 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`과 겹칩니다 | 따로 떨어진 폴더로 바꿉니다(1장) |
+| 에이전트 서버 `LOCAL_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
+| 에이전트 서버가 비어 있지 않은 `LOCAL_RUN_DIR`을 거부함 | 표식 파일 `.agent-run-dir`이 없는 폴더입니다 | 이 서비스 전용의 빈 폴더를 지정합니다 |
+| 에이전트 서버 `another agent server is running as <값>` | 같은 `ADVERTISE_ADDR`의 서버가 이미 돌고 있습니다 | 서버마다 다른 값을 줍니다(7장) |
+| 에이전트 서버 `EXTRA_PATH_ROOTS: …`, `LIBRARY_ROOTS: …` | 루트 목록이 틀렸습니다 | 19장, 21장을 봅니다 |
+| 에이전트 서버 `CODE_REPOS_FILE: …` | 코드 저장소 설정이 틀렸습니다 | 20장을 봅니다 |
+| 에이전트 서버 `CONTAINER_… must …`, `container runtime check failed: …` | 컨테이너 설정이 틀렸거나 런타임이 실행되지 않습니다 | 13장을 봅니다 |
+
+### 예기치 않은 오류
+
+네 서비스(관문, 에이전트 서버, 로그 구조화 서비스, 메신저 연결) 모두 같은 규칙을 따릅니다.
+- 처리되지 않은 Promise 거부(코드가 놓친 비동기 오류)는 표준 오류에 JSON 한 줄(`"msg":"unhandled rejection (continuing)"`)을 남기고 계속 돕니다.
+- 처리되지 않은 예외는 JSON 한 줄(`"msg":"uncaught exception (exiting)"`)을 남기고 종료 코드 1로 끝납니다. 그래서 서비스 관리 도구가 다시 띄우게 해야 합니다.
+- 두 줄 모두 `"level":"fatal"`과 서비스 이름(`"service"`)이 붙습니다. 정상이라면 나오지 않는 줄이니 로그 감시에 겁니다.
+- 위험 전체와 권장 설정은 `docs/risk-review-availability.md`에 있습니다.
+
+### 참고: 관문 환경 변수 (`gw` 계정)
+
+이 표는 관문이 읽는 환경 변수입니다.
 
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
-| `NFS_ROOT` | 예 | | `<NFS>` (그 아래 `agent/`) |
+| `NFS_ROOT` | 예 | | `<NFS>`(그 아래 `agent/`) |
 | `LOG_ROOT` | 예 | | 원본 로그 경로 |
-| `INTERNAL_TOKEN` | 예 | | 관문과 에이전트 서버가 공유하는 비밀값 |
-| `PORT` | 아니오 | 8080 | |
-| `PUBLIC_URL` | `COOKIE_SECRET`을 쓰면 예 | | 사용자가 브라우저로 여는 주소. 접속 주소가 여럿이면(프록시 이름이 둘 이상, 내부·외부 주소) 쉼표로 나눠 모두 적는다(예: `https://agent.example,https://agent.corp:8443`). 검사를 끄는 값은 없다(쿠키 로그인의 다른 사이트 요청 방어다). 브라우저 주소창의 origin(스킴·호스트·포트)이 그중 하나와 **정확히 같아야** 한다(다르면 모든 POST가 403 `cross-site request`이고, 로그인 화면에는 "접속 주소(…)가 서버 설정(PUBLIC_URL)과 달라 요청이 거절되었습니다…"가 나온다. "정지된 계정입니다"는 `account disabled`일 때만 나온다). 운영에서는 `https://`(TLS는 앞단 프록시에서 끝내도 된다). `http://`이면 `COOKIE_SECURE=false`가 없을 때 기동 실패 |
-| `COOKIE_SECRET` | 아니오 | | 로그인 쿠키 서명 비밀값이자 인증키 원문 암호화 키. 32바이트 이상. 없으면 쿠키 로그인과 `/auth`가 꺼지고 새 키는 해시만 남는다. 바꾸면 기존 키 원문은 화면에서 볼 수 없다(키는 계속 동작). 관문이 여러 대면 모두 같은 값 |
+| `INTERNAL_TOKEN` | 예 | | 관문과 에이전트 서버가 함께 쓰는 비밀값 |
+| `PORT` | 아니오 | 8080 | 1~65535 정수 |
+| `PUBLIC_URL` | `COOKIE_SECRET`을 쓰면 예 | | 사용자가 브라우저로 여는 주소. 접속 주소가 여럿이면(프록시 이름이 둘 이상, 내부·외부 주소) 쉼표로 나눠 모두 적습니다(예: `https://agent.example,https://agent.corp:8443`). 검사를 끄는 값은 없습니다(쿠키 로그인을 다른 사이트의 요청에서 지키는 장치입니다). 브라우저 주소창의 origin이 그중 하나와 **정확히 같아야** 합니다. 다르면 쿠키로 로그인한 상태의 모든 POST가 403 `cross-site request`이고, 로그인 화면에 "접속 주소(…)가 서버 설정(PUBLIC_URL)과 달라 요청이 거절되었습니다…"가 나옵니다("정지된 계정입니다"는 `account disabled`일 때만 나옵니다). 운영에서는 `https://`를 씁니다(TLS는 앞단 프록시에서 끝내도 됩니다). `http://`이면 `COOKIE_SECURE=false`가 없을 때 시작에 실패합니다 |
+| `COOKIE_SECRET` | 아니오 | | 로그인 쿠키 서명 비밀값이자 인증 키 원문의 암호화 키. 32바이트 이상. 없으면 쿠키 로그인과 `/auth`가 꺼지고 새 키는 해시만 남습니다. 바꾸면 기존 키의 원문을 화면에서 볼 수 없습니다(키는 계속 동작). 관문이 여러 대면 모두 같은 값을 씁니다 |
 | `ADMIN_SUBJECTS` | 아니오 | | 관리자로 둘 사번 목록(쉼표로 구분) |
-| `SESSION_HOURS` | 아니오 | 8 | 로그인 유지 시간(시간). 0 이하면 기동 실패 |
-| `COOKIE_SECURE` | 아니오 | true | `false`는 로컬 개발(http)에서만 쓴다. 브라우저는 localhost가 아닌 http 페이지에서 `Secure` 쿠키를 저장하지 않으므로 http `PUBLIC_URL`과 함께 쓰면 기동을 거부한다 |
-| `KEY_LOGIN` | 아니오 | true | 화면에서 API 키로 로그인 허용. SAML을 붙인 뒤 `false` |
-| `WEB_DIR` | 아니오 | `<저장소>/web/dist`(있을 때) | 화면 파일 폴더. 지정했는데 `index.html`이 없으면 기동 실패 |
+| `SESSION_HOURS` | 아니오 | 8 | 로그인 유지 시간(시간). 0 이하이거나 숫자가 아니면 시작 실패 |
+| `COOKIE_SECURE` | 아니오 | true | `false`는 로컬 개발(http)에서만 씁니다. 브라우저는 localhost가 아닌 http 페이지에서 `Secure` 쿠키를 저장하지 않으므로, http `PUBLIC_URL`과 함께 켜 두면 시작을 거부합니다 |
+| `KEY_LOGIN` | 아니오 | true | 화면에서 인증 키로 로그인을 허용합니다. SAML을 붙인 뒤 `false`로 바꿉니다 |
+| `WEB_DIR` | 아니오 | `<저장소>/web/dist`(있을 때) | 화면 파일 폴더. 지정했는데 `index.html`이 없으면 시작 실패 |
 
-```sh
-NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> PORT=8080 node src/gateway/main.ts
-```
+### 참고: 에이전트 서버 환경 변수 (`agent` 계정, 서버마다)
 
-에이전트 서버 (`agent` 계정, 서버마다)
+이 표는 에이전트 서버가 읽는 환경 변수입니다. 컨테이너 설정(`CONTAINER_*`)은 13장에 있습니다.
 
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
-| `NFS_ROOT`, `LOG_ROOT`, `INTERNAL_TOKEN` | 예 | | 관문과 같은 값. `NFS_ROOT`는 같은 절대 경로여야 한다(관문이 첨부 파일의 절대 경로를 메시지에 적어 보낸다) |
-| `ADVERTISE_ADDR` | 예 | | 관문이 접속할 `host:port`. 서버 식별자로도 쓰이므로 서버마다 달라야 한다 |
-| `PORT` | 아니오 | 8081 | `ADVERTISE_ADDR`의 포트와 같게 한다 |
-| `MAX_ACTIVE` | 아니오 | 50 | 동시 활성 Pi 프로세스 상한. 정수가 아니면 기동 실패 |
-| `DRAIN_SEC` | 아니오 | 60 | 종료 신호를 받은 뒤 진행 중인 답을 기다리는 최대 시간(초, 0~3600). 0이면 기다리지 않고 바로 내린다. 서비스 관리자의 종료 제한(systemd `TimeoutStopSec`)을 이 값보다 20초 이상 크게 둔다 |
-| `SESSION_RETENTION_DAYS` | 아니오 | 끔 | 정수 1~3650. 마지막 사용(`lastUsedAt`)이 이 일수보다 오래된 세션을 기동 시와 24시간마다 지운다(권장 90). 이 서버가 쓰는 중이거나 다른 서버가 쥔 세션은 건너뛴다. 수동 정리는 세션 탭에서 한다. **켜기 전에 세션 탭에서 대상을 확인한다.** 지운 세션은 되돌릴 수 없다 |
-| `LOCAL_RUN_DIR` | 아니오 | OS 임시 폴더/agent-run-<PORT> | 서버 로컬 디스크. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생긴다. 기본값에 포트가 붙으므로 한 호스트에 에이전트 서버를 둘 띄워도 서로의 폴더를 지우지 않는다(직접 지정할 때는 서버마다 다르게). 이전 버전의 기본 폴더 `agent-run`은 더 쓰지 않으니 업그레이드 뒤 지운다(접속 키 복사본이 남아 있을 수 있다). **이 서비스 전용 폴더**여야 하고 절대 경로여야 한다: 기동할 때마다 `.agent-run-dir` 표식이 있는 폴더의 내용만 지우고 권한 700으로 쓴다(없거나 빈 폴더는 첫 기동에 표식을 만든다). 표식 없는 비어 있지 않은 폴더는 지우지 않고 기동을 거부한다 |
-| `EXTRA_PATH_ROOTS` | 아니오 | 끔 | 세션에 붙일 수 있는 추가 경로의 루트 목록. 절대 경로를 OS 경로 구분자(Linux는 `:`)로 잇는다. 비우면 기능이 꺼진다(추가 경로가 있는 프로파일·세션은 시작할 때 422). 상대 경로이거나 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 서버 설치 폴더)과 겹치거나 실제 위치에 구분자 문자가 있으면 기동 실패. 모든 에이전트 서버가 같은 값이어야 한다(19장) |
-| `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 `source`가 있을 수 있는 루트 목록(21장). `EXTRA_PATH_ROOTS`와 같은 형식과 검사(절대 경로, OS 경로 구분자로 잇는다. 금지 구역과 겹치면 기동 실패). 비우면 등록부의 카테고리를 쓰지 않고 내장 `lot`만 있다. 구조화 서비스와 모든 에이전트 서버에 같은 값을 준다 |
-| `CODE_REPOS_FILE` | 아니오 | 끔 | 코드 저장소 목록 JSON 파일의 경로(20장). 비우면 기능이 꺼지고 지금과 똑같이 동작한다. 있는데 파일을 읽을 수 없거나 모양이 틀리거나 `git`이 실행되지 않으면 기동 실패 |
-| `CODE_FETCH_SEC` | 아니오 | 300 | 마지막으로 받아 온 뒤 이 초가 지나면 다음 요청이 다시 받아 온다. 1~86400 |
-| `CODE_KEEP_DAYS` | 아니오 | 30 | 마지막 요청 뒤 이 일수가 지난 커밋 폴더를 정리한다. 1~3650 |
+| `NFS_ROOT`, `LOG_ROOT`, `INTERNAL_TOKEN` | 예 | | 관문과 같은 값. `NFS_ROOT`는 관문과 같은 절대 경로여야 합니다(관문이 첨부 파일의 절대 경로를 메시지에 적어 보냅니다) |
+| `ADVERTISE_ADDR` | 예 | | 관문이 접속할 `host:port`. 서버 식별자로도 쓰이므로 서버마다 달라야 합니다 |
+| `PORT` | 아니오 | 8081 | 1~65535 정수. `ADVERTISE_ADDR`의 포트와 같게 합니다 |
+| `MAX_ACTIVE` | 아니오 | 50 | 동시에 떠 있는 Pi 프로세스의 상한. 1 이상의 정수가 아니면 시작 실패 |
+| `DRAIN_SEC` | 아니오 | 60 | 종료 신호를 받은 뒤 진행 중인 답을 기다리는 최대 시간(초, 0~3600). 0이면 기다리지 않고 바로 내립니다. 서비스 관리 도구의 종료 제한(systemd `TimeoutStopSec`)을 이 값보다 20초 이상 크게 둡니다 |
+| `SESSION_RETENTION_DAYS` | 아니오 | 끔 | 정수 1~3650. 마지막 사용(`lastUsedAt`)이 이 일수보다 오래된 세션을 시작할 때와 24시간마다 지웁니다(권장 90). 이 서버가 쓰는 중이거나 다른 서버가 쥔 세션은 건너뜁니다. 손으로 정리하려면 관리 화면 **세션**을 씁니다 |
+| `LOCAL_RUN_DIR` | 아니오 | `<OS 임시 폴더>/agent-run-<PORT>` | 서버 로컬 디스크의 실행 폴더. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생깁니다. 기본값에 포트가 붙으므로 한 호스트에 에이전트 서버를 둘 띄워도 서로의 폴더를 지우지 않습니다(직접 지정할 때는 서버마다 다르게). 이전 버전의 기본 폴더 `agent-run`은 더 쓰지 않으니 업그레이드 뒤 지웁니다(접속 키 복사본이 남아 있을 수 있습니다). **이 서비스 전용 폴더**여야 하고 절대 경로여야 합니다. 시작할 때마다 `.agent-run-dir` 표식이 있는 폴더의 내용만 지우고 권한 700으로 씁니다(없거나 빈 폴더는 첫 시작에 표식을 만듭니다). 표식 없는 비어 있지 않은 폴더는 지우지 않고 시작을 거부합니다 |
+| `EXTRA_PATH_ROOTS` | 아니오 | 끔 | 세션에 붙일 수 있는 추가 경로의 루트 목록. 절대 경로를 OS 경로 구분자(Linux `:`, Windows `;`)로 잇습니다. 비우면 기능이 꺼집니다(추가 경로가 있는 프로파일·세션은 시작할 때 422). 상대 경로이거나, 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 서버 설치 폴더)과 겹치거나, 실제 위치에 구분자 문자가 있으면 시작 실패. 모든 에이전트 서버가 같은 값이어야 합니다(19장) |
+| `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 원본 폴더(`source`)가 있을 수 있는 루트 목록(21장). `EXTRA_PATH_ROOTS`와 같은 형식과 검사. 비우면 등록부의 카테고리를 쓰지 않고 처음부터 있는 `lot`만 씁니다. 로그 구조화 서비스와 모든 에이전트 서버에 같은 값을 줍니다 |
+| `CODE_REPOS_FILE` | 아니오 | 끔 | 코드 저장소 목록 JSON 파일의 경로(20장). 비우면 기능이 꺼집니다. 지정했는데 파일을 읽을 수 없거나 모양이 틀리거나 `git`이 실행되지 않으면 시작 실패 |
+| `CODE_FETCH_SEC` | 아니오 | 300 | 마지막으로 받아 온 뒤 이 초가 지나면 다음 요청이 다시 받아 옵니다. 1~86400 |
+| `CODE_KEEP_DAYS` | 아니오 | 30 | 마지막 요청 뒤 이 일수가 지난 커밋 폴더를 정리합니다. 1~3650 |
 | `CODE_TIMEOUT_SEC` | 아니오 | 300 | `code_at` 한 번의 제한 시간(초). 1~3600 |
 
-컨테이너 설정(`CONTAINER_*`)은 13장.
-
-```sh
-NFS_ROOT=<NFS> LOG_ROOT=/data/lot-logs INTERNAL_TOKEN=<비밀값> \
-ADVERTISE_ADDR=agent1.example:8081 PORT=8081 MAX_ACTIVE=50 LOCAL_RUN_DIR=/var/lib/agent/run \
-node src/agent-server/main.ts
-```
-종료는 SIGTERM 또는 SIGINT. 필수 변수가 빠지면 이유를 출력하고 바로 종료한다. 프로세스 관리(systemd 등)는 환경에 맞게 구성한다.
-
-**예기치 않은 오류.** 네 서비스 모두 처리되지 않은 Promise 거부는 표준 오류에 JSON 한 줄(`"msg":"unhandled rejection (continuing)"`)을 남기고 계속 돈다. 처리되지 않은 예외는 한 줄(`"msg":"uncaught exception (exiting)"`)을 남기고 종료 코드 1로 끝난다. 그래서 서비스 관리자가 다시 띄우게 해야 한다(systemd 유닛 예시는 운영 매뉴얼 6장: `Restart=on-failure`, `KillMode=mixed`). 두 줄 모두 나오면 안 되는 것이니 로그 감시에 건다. 위험 전체와 권장 설정은 `docs/risk-review-availability.md`에 있다.
+주의: `SESSION_RETENTION_DAYS`를 켜기 전에 관리 화면 **세션**에서 지워질 대상을 확인합니다. 지운 세션은 되돌릴 수 없습니다.
 
 ## 5. 최초 관리자 키 발급
 
-관문 호스트에서(`gw` 계정, `NFS_ROOT`만 필요):
-```sh
-NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject admin --profiles lot-status --admin
-```
-키(`ak_...`)가 출력된다. 키 원문은 해시와 함께 `COOKIE_SECRET`으로 암호화(AES-256-GCM)해 저장되어 관리 화면 **인증키 → 보기**로 다시 볼 수 있다. `COOKIE_SECRET`이 없으면 해시만 남아 한 번만 나오고, `COOKIE_SECRET`을 바꾸면 기존 키의 원문은 볼 수 없게 된다(키는 계속 동작). 이 명령에는 만료 옵션이 없다. 예전 `--base` 옵션(기준 세션 권한)은 없어졌고, 주면 오류다. 이 명령으로 만든 키도 원문을 저장하려면 관문과 같은 `COOKIE_SECRET`을 환경에 넣고 실행한다.
+### 이 장에서 하는 일
 
-이후 키는 관리자 키로 `POST /v1/admin/keys`(발급), `GET /v1/admin/keys`(목록, 원문 저장 여부 `stored`), `GET /v1/admin/keys/<id>/key`(원문 보기, 없으면 404), `DELETE /v1/admin/keys/<id>`(폐기)를 쓴다. `POST /v1/admin/keys`는 본문에 `expiresAt`(ISO 시각)을 받는다. 이미 지난 `expiresAt`으로는 키를 발급할 수 없다(거부된다).
+처음 관리자로 쓸 인증 키를 명령으로 발급합니다. 이 키로 API를 부르거나 웹 화면에 로그인할 수 있습니다.
+
+### 언제 필요한가
+
+웹 로그인을 쓰지 않고 API만 쓸 때, 또는 인증 키로 첫 관리자 로그인을 할 때 필요합니다.
+웹 로그인을 켜면 기본 관리자 계정 `admin`이 생기므로(11장) 이 장은 건너뛰어도 됩니다.
+
+### 준비물
+
+- 관문 호스트의 `gw` 계정.
+- 환경 변수 `NFS_ROOT`. 키 원문을 나중에 화면에서 다시 보려면 관문과 같은 `COOKIE_SECRET`도 넣습니다.
+
+### 순서
+
+1. 관문 호스트에서 `gw` 계정으로 실행합니다.
+   ```sh
+   NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject admin --profiles lot-status --admin
+   ```
+   `--subject`는 키 주인의 이름(사번), `--profiles`는 쓸 수 있는 프로파일(쉼표로 구분), `--admin`은 관리자 권한입니다. 키(`ak_...`)가 한 줄 출력됩니다.
+
+2. 출력된 키를 안전한 곳에 적어 둡니다.
+
+주의: `COOKIE_SECRET` 없이 발급하면 키의 해시만 저장되어 원문은 이때 한 번만 보입니다. 잃어버리면 다시 볼 수 없으니 새로 발급해야 합니다.
+
+### 잘 됐는지 확인하는 방법
+
+```sh
+curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
+```
+프로파일 목록이 JSON으로 나오면 키가 동작합니다. 401 `unauthorized`이면 키가 틀렸습니다.
+
+### 안 될 때
+
+| 보이는 증상 또는 문구 | 뜻 | 해결 |
+|---|---|---|
+| `usage: issue-key --subject <name> --profiles a,b [--admin]` | 필요한 옵션이 빠졌거나 모르는 옵션을 줬습니다 | `--subject`와 `--profiles`를 넣습니다. 이 명령에는 만료 옵션이 없고, 예전 `--base` 옵션(기준 세션 권한)은 없어져 주면 이 오류가 납니다 |
+| `invalid subject: 1..128 characters, no control characters` | 이름이 너무 길거나 제어 문자가 있습니다 | 128자 이하의 이름을 씁니다 |
+| `missing required environment variables: NFS_ROOT` | `NFS_ROOT`가 없습니다 | 명령 앞에 `NFS_ROOT=<NFS>`를 붙입니다 |
+| 관리 화면 **인증키 → 보기**에서 원문이 안 보임 | `COOKIE_SECRET` 없이 발급했거나 그 뒤 `COOKIE_SECRET`을 바꿨습니다 | 키는 계속 동작합니다. 원문이 필요하면 새로 발급합니다 |
+
+### 참고: 키 저장과 관리 API
+
+- 키 원문은 해시와 함께 `COOKIE_SECRET`으로 암호화(AES-256-GCM)해 `auth/keys.json`에 저장됩니다. 그래서 관리 화면 **인증키 → 보기**로 다시 볼 수 있습니다. `COOKIE_SECRET`이 없으면 해시만 남습니다. `COOKIE_SECRET`을 바꾸면 기존 키의 원문은 볼 수 없게 됩니다(키는 계속 동작).
+- 그 뒤의 키는 관리자 키로 아래 API를 씁니다.
+  - `POST /v1/admin/keys`: 발급. 본문에 `expiresAt`(ISO 날짜-시각, 예: `2027-06-30T00:00:00Z`)을 받습니다. 이미 지난 `expiresAt`으로는 발급할 수 없습니다(거부).
+  - `GET /v1/admin/keys`: 목록. 원문이 저장됐는지 `stored`로 알려 줍니다.
+  - `GET /v1/admin/keys/<id>/key`: 원문 보기. 없으면 404. 이 호출은 감사 로그에 남습니다(11장).
+  - `PUT /v1/admin/keys/<id>`: 키의 프로파일, 관리자 여부, 만료일 바꾸기(11장).
+  - `DELETE /v1/admin/keys/<id>`: 폐기.
 
 ## 6. curl 예시
 

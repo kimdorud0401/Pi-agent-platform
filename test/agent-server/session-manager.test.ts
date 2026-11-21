@@ -1189,3 +1189,51 @@ test("code_at: 꺼진 경우(빈 codeRepos, 설정 없음, 아는 이름 없음)
     assert.ok(!readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8").includes("[코드]"));
   }
 });
+
+test("code_at: at 폴더를 못 만들면 그 저장소만 빠지고 세션은 시작되며, 남은 게 없으면 꺼진 프로파일과 같다", async () => {
+  const { mk, specs, fake, logs, A } = codeSetup({ codeRepos: ["r1"] });
+  const blocker = path.join(A, "file");
+  writeFileSync(blocker, "x");
+  const bad = { ...fake, atDir: () => path.join(blocker, "r1", "at") }; // parent is a file: mkdir fails
+  const m = mk("s1", { codeRepos: bad as any, log: (w) => logs.push(w) });
+  await m.start();
+  assert.equal((await m.send("p1", (await m.create(plain())).id, "x")).text, "echo: x");
+  const sp = specs[0]!;
+  assert.equal(sp.codeAt, undefined);
+  assert.ok(!sp.allowedRoots.includes(bad.atDir()));
+  assert.ok(!readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8").includes("[코드]"));
+  assert.ok(logs.some((l) => l.includes("r1") && l.includes("skipped")), String(logs));
+});
+
+test("code_at: 새 폴더 한도 20은 세션 재시작 뒤에도 이어지고, 세션을 지우면 비워진다", async () => {
+  const { mk, specs, fake, calls } = codeSetup({ codeRepos: ["r1"], idleTimeoutSec: 1 });
+  const m = mk("s1", { codeRepos: fake as any });
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "x");
+  const sig = new AbortController().signal;
+  for (let i = 0; i < 20; i++) await specs[0]!.codeAt!.handle({ repo: "r1" }, sig);
+  await until(() => false, 1500).catch(() => {}); // idle drop: the next send starts a new process
+  await m.send("p1", s.id, "y");
+  assert.equal(specs.length, 2);
+  await specs[1]!.codeAt!.handle({ repo: "r1" }, sig);
+  assert.equal(calls.at(-1).mayCreate, false);
+  await m.remove("p1", s.id);
+  const s2 = await m.create({ ...plain(), id: s.id });
+  await m.send("p1", s2.id, "z");
+  await specs.at(-1)!.codeAt!.handle({ repo: "r1" }, sig);
+  assert.equal(calls.at(-1).mayCreate, true);
+});
+
+test("code_at: 한도 직전(19)에 동시에 두 번 부르면 mayCreate가 참인 호출은 하나", async () => {
+  const { mk, specs, fake, calls } = codeSetup({ codeRepos: ["r1"] });
+  const slow = { ...fake, resolve: async (req: any) => { calls.push(req); await sleep(50); return { path: "/x", commit: "c", text: "T", created: true }; } };
+  const m = mk("s1", { codeRepos: slow as any });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const h = specs[0]!.codeAt!.handle, sig = new AbortController().signal;
+  for (let i = 0; i < 19; i++) await h({ repo: "r1" }, sig);
+  calls.length = 0;
+  await Promise.all([h({ repo: "r1" }, sig), h({ repo: "r1" }, sig)]);
+  assert.deepEqual(calls.map((c) => c.mayCreate).sort(), [false, true]);
+});

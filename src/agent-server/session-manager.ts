@@ -418,10 +418,15 @@ export class SessionManager {
     allowedRoots.push(...extra.slice(meta.workspace ? 1 : 0).map((x) => x.path)); // the workspace is already in the list as cwd
     // Names this session may read: the profile's choice that the server knows. Unknown ones are skipped with a warning.
     const known = this.cfg.codeRepos && profile.codeRepos.length ? await this.cfg.codeRepos.names() : [];
-    const codeNames = profile.codeRepos.filter((n) => known.includes(n));
+    const codeNames: string[] = [];
     for (const n of profile.codeRepos) if (this.cfg.codeRepos && !known.includes(n)) this.cfg.log?.(`profile ${profile.name}: code repository "${n}" is not configured on this server`);
-    const codeDirs = codeNames.map((n) => this.cfg.codeRepos!.atDir(n));
-    for (const d of codeDirs) await mkdir(d, { recursive: true });
+    const codeDirs: string[] = [];
+    for (const n of profile.codeRepos.filter((x) => known.includes(x))) {
+      const d = this.cfg.codeRepos!.atDir(n);
+      // A folder that cannot be made (read-only or broken storage) must not stop the session: that repository is dropped.
+      try { await mkdir(d, { recursive: true }); } catch (e: any) { this.cfg.log?.(`profile ${profile.name}: code repository "${n}" skipped, cannot create its folder: ${e?.code ?? e?.message}`); continue; }
+      codeNames.push(n); codeDirs.push(d);
+    }
     allowedRoots.push(...codeDirs); // at/ only: repo.git and tmp/ stay outside
     const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(model ? { model } : {}), ...(this.cfg.log ? { log: this.cfg.log } : {}) };
     if (container && setup && !("missing" in setup)) {
@@ -444,13 +449,19 @@ export class SessionManager {
     }
     if (codeNames.length) {
       const codeRepos = this.cfg.codeRepos!;
-      let created = 0; // new commit folders made by this process: the per-session cap
+      const key = `${profile.name}/${meta.id}`;
+      const count = (d: number) => this.codeCreated.set(key, (this.codeCreated.get(key) ?? 0) + d);
       spec.codeAt = { toolPath: CODE_TOOL_PATH, handle: async (args, signal) => {
         if (typeof args.repo !== "string") throw new CodeError("unknown repository");
         if (args.time !== undefined && typeof args.time !== "string") throw new CodeError("time must be ISO 8601 with a time zone");
-        const r = await codeRepos.resolve({ repo: args.repo, ...(args.time !== undefined ? { time: args.time } : {}), allowed: codeNames, mayCreate: created < 20, signal });
-        if (r.created) created++;
-        return r.text;
+        // Reserved before the await so parallel calls cannot pass the cap; given back unless a folder was really made.
+        const mayCreate = (this.codeCreated.get(key) ?? 0) < 20;
+        if (mayCreate) count(1);
+        try {
+          const r = await codeRepos.resolve({ repo: args.repo, ...(args.time !== undefined ? { time: args.time } : {}), allowed: codeNames, mayCreate, signal });
+          if (mayCreate && !r.created) count(-1);
+          return r.text;
+        } catch (e) { if (mayCreate) count(-1); throw e; }
       } };
     }
     // Without these lines a session that is not tied to a lot has no way to know where lot data lives (its cwd is the session folder).
@@ -561,6 +572,7 @@ ${lines}
   }
 
   // A send in progress, queued ones included. In memory only: a restart ends every run anyway.
+  private codeCreated = new Map<string, number>(); // new commit folders per session (profile/id), for the process lifetime
   private sending = new Map<string, number>();
   running(profile: string, id: string): boolean {
     return (this.sending.get(`${profile}/${id}`) ?? 0) > 0;
@@ -723,5 +735,6 @@ ${lines}
     h.noRelease = true; // the lease files go away with the folder
     await this.drop(h); // runner stopped, renewing stopped
     await rm(this.p.sessionDir(profile, id), { recursive: true, force: true });
+    this.codeCreated.delete(`${profile}/${id}`);
   }
 }

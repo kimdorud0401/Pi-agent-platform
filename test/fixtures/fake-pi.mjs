@@ -2,6 +2,7 @@
 // Magic prompts: __crash__ exits 1, __hang__ never settles (abort settles it unless the id has "ignoreabort"),
 // __reject__ makes prompt fail, __handled__ returns disposition handled, __late__ emits a stray late response,
 // __modelerror__ ends with stopReason "error" and no text, __model__ answers "model: <provider>/<id>" (the current model).
+// __ui__<json> emits an extension_ui_request; extension_ui_response lines from the adapter are appended to ui-responses.jsonl.
 // Lot wiki prompts have their own markers (see the "[새 로그 범위]" branch below).
 // Behavior flags ride in --session-id (the adapter passes no other env): "failstate" makes get_state fail,
 // "ignoreabort" makes abort a no-op, "nostats" makes get_session_stats fail, "statsfailfirst" fails only its first call,
@@ -95,6 +96,8 @@ function handle(c) {
       const reply = () => ok("get_last_assistant_text", lastText ? { text: lastText } : {});
       return slowText ? void setTimeout(reply, 1500) : reply();
     }
+    case "extension_ui_response": // written by the adapter; the tests read them back from ui-responses.jsonl in the cwd
+      return fs.appendFileSync("ui-responses.jsonl", JSON.stringify(c) + "\n");
     case "abort":
       ok("abort");
       if (hanging && !ignoreAbort) {
@@ -156,6 +159,8 @@ function handle(c) {
         out({ type: "message_end", message: { role: "assistant", stopReason: has("__wikilength__") ? "length" : "stop" } });
         return settle();
       }
+      // "__ui__<json>" sends that object as an extension_ui_request (id "u1") before a normal turn.
+      if (m.startsWith("__ui__")) out({ type: "extension_ui_request", id: "u1", ...JSON.parse(m.slice(6)) });
       if (m === "__late__") out({ type: "response", id: "stale", command: "x", success: true, error: "late failure", assistantMessageEvent: { type: "text_delta", delta: "LEAK" }, message: { role: "assistant", stopReason: "error" } });
       slowText = m === "__slowtext__";
       if (m === "__modelerror__") {

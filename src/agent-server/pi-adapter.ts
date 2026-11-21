@@ -22,6 +22,10 @@ export class AgentStartError extends Error {
   }
 }
 
+export const CODE_TOOL_PATH = path.resolve(import.meta.dirname, "code-tool.ts");
+// Title of the extension_ui_request the code_at extension raises; code-tool.ts repeats it (it imports nothing).
+export const CODE_AT_TITLE = "agent-server:code_at";
+
 export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   const pr = spec.profile;
   // The D-2 flags are Pi 1.5 options: a hand-edited profile below 1.5 never passes them (an older Pi may reject them).
@@ -29,9 +33,9 @@ export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   // Pi's --no-extensions also drops the built-in MCP/codemode/tool-search extensions: load them explicitly (the path guard always loads).
   const builtin = !v15 || pr.piExtensions || !pr.piMcp ? [] : ["builtin:mcp", ...(pr.mcpTools.includes("codemode") ? ["builtin:codemode"] : []), ...(pr.mcpTools.includes("tool_search") ? ["builtin:tool-search"] : [])];
   return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
-    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
+    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
     ...(!v15 || pr.piContextFiles ? [] : ["--no-context-files"]), ...(!v15 || pr.piExtensions ? [] : ["--no-extensions"]),
-    ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...extra];
+    ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...(spec.codeAt ? ["-e", spec.codeAt.toolPath] : []), ...extra];
 }
 
 export function piEnv(spec: StartSpec): Record<string, string> {
@@ -101,15 +105,40 @@ class PiHandle implements AgentHandle {
 
   lastStop?: string; // stopReason of the last assistant message of the latest send
 
-  constructor(proc: JsonlProcess) {
+  // code_at calls in flight; aborted by abort() and by the process exit so none outlives its session.
+  private codeCalls = new Set<AbortController>();
+
+  constructor(proc: JsonlProcess, codeAt?: StartSpec["codeAt"]) {
     this.proc = proc;
     this.pid = proc.pid;
+    if (codeAt) proc.onEvent((ev) => {
+      if (ev.type !== "extension_ui_request" || ev.method !== "input" || ev.title !== CODE_AT_TITLE) return;
+      void this.answerCodeAt(codeAt.handle, ev.id, ev.placeholder);
+    });
     // The only onExit registration on the process (JsonlProcess cannot unsubscribe).
     proc.onExit(() => {
       this.exited = true;
+      this.abortCodeCalls();
       for (const w of [...this.exitWaiters]) safe(w);
       for (const cb of this.userExitCbs.splice(0)) safe(cb);
     });
+  }
+
+  private abortCodeCalls() { for (const c of [...this.codeCalls]) c.abort(); }
+
+  private async answerCodeAt(handle: NonNullable<StartSpec["codeAt"]>["handle"], id: unknown, placeholder: unknown) {
+    let value: object;
+    const ctl = new AbortController();
+    this.codeCalls.add(ctl);
+    try {
+      let args: any;
+      try { args = JSON.parse(String(placeholder)); } catch {}
+      if (args === null || typeof args !== "object" || Array.isArray(args)) value = { ok: false, error: "bad request" };
+      else value = { ok: true, text: await handle(args, ctl.signal) };
+    } catch (e) {
+      value = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    } finally { this.codeCalls.delete(ctl); }
+    safe(() => this.proc.write({ type: "extension_ui_response", id, value: JSON.stringify(value) }));
   }
 
   // test-only: callbacks registered on the underlying process
@@ -170,6 +199,7 @@ class PiHandle implements AgentHandle {
   }
 
   async abort(): Promise<void> {
+    this.abortCodeCalls();
     if (this.exited) return;
     let wake!: () => void;
     const woken = new Promise<boolean>((r) => (wake = () => r(true)));
@@ -254,7 +284,7 @@ export const _stats = { ms: 2000 };
 
 export const piAdapter: AgentAdapter = {
   async start(spec) {
-    const h = new PiHandle(await launch(spec));
+    const h = new PiHandle(await launch(spec), spec.codeAt);
     h.log = spec.log;
     await h.initUsage();
     return h as AgentHandle;

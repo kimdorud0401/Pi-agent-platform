@@ -80,6 +80,12 @@ export class JsonlProcess {
     });
   }
 
+  /** One line to the child without waiting for an answer (e.g. extension_ui_response); silent once the process has exited. */
+  write(obj: Record<string, unknown>): void {
+    if (this.exit) return;
+    this.child.stdin!.write(JSON.stringify(obj) + "\n");
+  }
+
   onEvent(cb: (msg: any) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);

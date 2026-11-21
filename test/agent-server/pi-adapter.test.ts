@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -418,4 +418,75 @@ test("piEnv: a root containing the path separator is refused", () => {
   assert.throws(() => piEnv({ ...spec, allowedRoots: [bad] }), /path separator/);
   assert.throws(() => piEnv({ ...spec, writeRoots: [bad] }), /path separator/);
   assert.throws(() => piEnv({ ...spec, fileWriteRoots: [bad] }), /path separator/);
+});
+
+test("piArgs: codeAt이 있으면 --tools 끝에 code_at과 -e toolPath, 없으면 그대로", () => {
+  const spec = fakeSpec({ codeAt: { toolPath: "/x/code-tool.ts", handle: async () => "" } });
+  const a = piArgs(spec);
+  assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls,code_at");
+  assert.deepEqual(a.slice(-4), ["-e", spec.guardPath, "-e", "/x/code-tool.ts"]);
+  assert.ok(!piArgs(fakeSpec()).includes("code_at"));
+});
+
+const REQ = (placeholder: string, over: object = {}) => "__ui__" + JSON.stringify({ method: "input", title: "agent-server:code_at", placeholder, ...over });
+// Waits for fake-pi to record the adapter's extension_ui_response lines in its cwd.
+async function uiResponses(cwd: string, n = 1): Promise<any[]> {
+  const f = path.join(cwd, "ui-responses.jsonl");
+  for (let i = 0; i < 100; i++) {
+    try { const l = readFileSync(f, "utf8").split("\n").filter(Boolean).map((x) => JSON.parse(x)); if (l.length >= n) return l; } catch {}
+    await sleep(20);
+  }
+  return [];
+}
+
+test("code_at 요청은 handle로 답하고 extension_ui_response를 씀", async () => {
+  const calls: any[] = [];
+  const spec = fakeSpec({ codeAt: { toolPath: "x", handle: async (a) => { calls.push(a); return "folder-text"; } } });
+  const h = await piAdapter.start(spec);
+  await h.send(REQ('{"repo":"r1"}'), () => {});
+  const [r] = await uiResponses(spec.cwd);
+  assert.deepEqual(calls, [{ repo: "r1" }]);
+  assert.deepEqual(r, { type: "extension_ui_response", id: "u1", value: '{"ok":true,"text":"folder-text"}' });
+  await h.stop();
+});
+
+test("code_at: handle이 던지면 ok:false, JSON이 아니면 bad request", async () => {
+  const spec = fakeSpec({ codeAt: { toolPath: "x", handle: async () => { throw new Error("unknown repository"); } } });
+  const h = await piAdapter.start(spec);
+  await h.send(REQ('{"repo":"r1"}'), () => {});
+  await h.send(REQ("not json"), () => {});
+  const r = await uiResponses(spec.cwd, 2);
+  assert.deepEqual(r.map((x) => x.value), ['{"ok":false,"error":"unknown repository"}', '{"ok":false,"error":"bad request"}']);
+  await h.stop();
+});
+
+test("code_at: 다른 title/method나 codeAt 없는 spec은 아무것도 쓰지 않음", async () => {
+  const spec = fakeSpec({ codeAt: { toolPath: "x", handle: async () => "no" } });
+  const h = await piAdapter.start(spec);
+  await h.send(REQ("{}", { title: "other" }), () => {});
+  await h.send(REQ("{}", { method: "confirm" }), () => {});
+  const plain = fakeSpec();
+  const h2 = await piAdapter.start(plain);
+  await h2.send(REQ('{"repo":"r1"}'), () => {});
+  await sleep(300);
+  assert.equal(existsSync(path.join(spec.cwd, "ui-responses.jsonl")), false);
+  assert.equal(existsSync(path.join(plain.cwd, "ui-responses.jsonl")), false);
+  await h.stop(); await h2.stop();
+});
+
+test("code_at: abort와 프로세스 종료는 진행 중인 handle의 signal을 중단함", async () => {
+  let sig: AbortSignal | undefined;
+  const spec = fakeSpec({ codeAt: { toolPath: "x", handle: (_a, s) => { sig = s; return new Promise(() => {}); } } });
+  const h = await piAdapter.start(spec);
+  await h.send(REQ('{"repo":"r1"}'), () => {});
+  while (!sig) await sleep(10);
+  assert.equal(sig.aborted, false);
+  await h.abort();
+  assert.equal(sig.aborted, true);
+  sig = undefined;
+  await h.send(REQ('{"repo":"r1"}'), () => {});
+  while (!sig) await sleep(10);
+  const s2: AbortSignal = sig;
+  await h.stop();
+  assert.equal(s2.aborted, true);
 });

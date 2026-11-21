@@ -90,7 +90,9 @@ const RULES_B = [
   "- log.md는 서비스가 쓰는 처리 기록이다. 고치지 않는다.",
   "- 페이지 하나가 64KB를 넘지 않게 나눈다.",
 ];
-const rulesOf = (guide: boolean) => [guide ? RULES_HEAD_GUIDE : RULES_HEAD_LOT, ...RULES_A, ...(guide ? RULES_LAYOUT_GUIDE : RULES_LAYOUT_LOT), ...RULES_B].join("\n");
+// The lot examples (issues/, 진공 누설) would mislead a category with its own layout.
+const neutral = (l: string) => l.split("issues/vacuum-leak.md").join("topics/disk-full.md").split("[진공 누설]").join("[디스크 부족]").split("issues/ 안에서는").join("topics/ 안에서는");
+const rulesOf = (guide: boolean) => [guide ? RULES_HEAD_GUIDE : RULES_HEAD_LOT, ...RULES_A, ...(guide ? RULES_LAYOUT_GUIDE : RULES_LAYOUT_LOT), ...RULES_B.map(guide ? neutral : (l) => l)].join("\n");
 
 const STEP_MAP = "[범위 지도]로 읽을 곳을 정한다.";
 const STEP_READ = "범위 파일을 read(한 번에 300줄 이하)와 grep으로 골라 읽는다. 오류 주변과 처음 보는 틀을 먼저 읽는다. [범위 지도]의 드문 줄은 조치·복구·정비 기록일 수 있으니 꼭 읽는다.";

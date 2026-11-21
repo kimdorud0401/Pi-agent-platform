@@ -38,6 +38,19 @@ await api.send(session, { message: "이어서", timeoutSec: 600 }, (e) => { if (
 await api.deleteSession(session);
 ```
 
+## 라이브러리 읽기
+
+라이브러리는 카테고리 → 항목 → 위키 페이지 순으로 이어진다. 카테고리는 자료를 묶은 큰 갈래(lot 포함), 항목은 그 안의 하나(예: lot 하나), 위키는 항목마다 정리된 마크다운 페이지다. 프로파일을 제한한 카테고리는 그 프로파일을 쓸 수 없는 키에게 없는 것과 같이 404로 답한다.
+
+```ts
+const cats = await api.library();                                   // [{ name, description, kind, wiki }]
+const items = await api.libraryItems(cats[0].name);                 // [{ name, pages, wikiUpdatedAt }]
+const pages = await api.wikiPages(cats[0].name, items[0].name);     // [{ path, title, bytes, updatedAt }]
+const page = await api.wikiPage(cats[0].name, items[0].name, pages[0].path); // { path, content }
+```
+
+없거나 볼 수 없는 카테고리는 `ApiError`(`status` 404)로 던진다.
+
 ## 메시지 JSON 형식
 
 `POST /v1/sessions/<프로파일>/<세션>/messages`. 타입은 `client.ts`의 `MessageRequest`, `MessageReply`, `AgentEvent`, `ErrorBody`다.

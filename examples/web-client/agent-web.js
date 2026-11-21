@@ -8,6 +8,9 @@
  * @typedef {{ text: string, structured?: unknown, contextPct?: number | null, usage?: { input: number, output: number } }} MessageReply
  * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean }
  *   | ({ type: "done" } & MessageReply) | { type: "error", message: string, status?: number }} AgentEvent
+ * @typedef {{ name: string, description: string, kind: "lot" | "library" | "code", wiki: boolean }} LibraryCategory
+ * @typedef {{ name: string, pages: number | null, wikiUpdatedAt: string | null }} LibraryItem pages: log.md를 뺀 위키 페이지 수(읽지 못하면 null)
+ * @typedef {{ path: string, title: string, bytes: number, updatedAt: string }} WikiPageInfo
  */
 
 export class ApiError extends Error {
@@ -36,6 +39,10 @@ export function agentWeb(o = {}) {
   /** @param {{ profile: string, id: string }} s */
   const at = (s) => `/v1/sessions/${encodeURIComponent(s.profile)}/${encodeURIComponent(s.id)}`;
 
+  const enc = encodeURIComponent;
+  /** @param {string} category @param {string} item */
+  const wikiAt = (category, item) => `/v1/library/${enc(category)}/${enc(item)}/wiki`;
+
   return {
     /** 아이디·비밀번호 로그인(쿠키). 서버가 키를 붙이는 구성에서는 부르지 않는다. @param {string} id @param {string} password */
     login: async (id, password) => { await call("POST", "/auth/password-login", { id, password }); },
@@ -53,6 +60,14 @@ export function agentWeb(o = {}) {
     createSession: (profile, opt = {}) => json("POST", "/v1/sessions", { profile, ...opt }),
     /** @param {{ profile: string, id: string }} s */
     deleteSession: async (s) => { await call("DELETE", at(s)); },
+    /** 볼 수 있는 라이브러리 카테고리. @returns {Promise<LibraryCategory[]>} */
+    library: async () => (await json("GET", "/v1/library")).categories,
+    /** 카테고리의 항목. 볼 수 없거나 없는 카테고리는 404 ApiError. @param {string} category @returns {Promise<LibraryItem[]>} */
+    libraryItems: async (category) => (await json("GET", `/v1/library/${enc(category)}/items`)).items,
+    /** 항목의 위키 페이지 목록. @param {string} category @param {string} item @returns {Promise<WikiPageInfo[]>} */
+    wikiPages: async (category, item) => (await json("GET", wikiAt(category, item))).pages,
+    /** 위키 페이지 본문. path는 wikiPages가 준 경로(/ 포함 가능). @param {string} category @param {string} item @param {string} path @returns {Promise<{ path: string, content: string }>} */
+    wikiPage: (category, item, path) => json("GET", `${wikiAt(category, item)}/${path.split("/").map(enc).join("/")}`),
     /** 실행 중인 답을 멈춘다. @param {{ profile: string, id: string }} s */
     abort: async (s) => { await call("POST", `${at(s)}/abort`); },
     /**

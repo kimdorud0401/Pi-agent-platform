@@ -24,6 +24,11 @@ export type AgentEvent =
   | { type: "tool_end"; name: string; ok: boolean }
   | ({ type: "done" } & MessageReply)
   | { type: "error"; message: string; status?: number };
+// ---- 자료 라이브러리 (GET /v1/library...) ----
+export type LibraryCategory = { name: string; description: string; kind: "lot" | "library" | "code"; wiki: boolean };
+/** pages: log.md를 뺀 위키 페이지 수. 읽지 못하면 null(code 카테고리는 항상 null) */
+export type LibraryItem = { name: string; pages: number | null; wikiUpdatedAt: string | null };
+export type WikiPageInfo = { path: string; title: string; bytes: number; updatedAt: string };
 /** HTTP 오류 본문 */
 export type ErrorBody = { error: string };
 
@@ -48,6 +53,8 @@ export function agentClient(o: { url: string; key: string }) {
   };
   const json = async <T>(method: string, path: string, body?: unknown) => (await (await call(method, path, body)).json()) as T;
   const at = (s: { profile: string; id: string }) => `/v1/sessions/${encodeURIComponent(s.profile)}/${encodeURIComponent(s.id)}`;
+  const enc = encodeURIComponent;
+  const wikiAt = (category: string, item: string) => `/v1/library/${enc(category)}/${enc(item)}/wiki`;
 
   return {
     /** 이 키로 쓸 수 있는 프로파일 */
@@ -57,6 +64,15 @@ export function agentClient(o: { url: string; key: string }) {
     /** 새 세션. lot을 주면 그 lot에 묶인다 */
     createSession: (profile: string, opt: { lot?: string; name?: string } = {}) => json<Session>("POST", "/v1/sessions", { profile, ...opt }),
     deleteSession: async (s: { profile: string; id: string }) => { await call("DELETE", at(s)); },
+    /** 이 키로 볼 수 있는 라이브러리 카테고리 */
+    library: async () => (await json<{ categories: LibraryCategory[] }>("GET", "/v1/library")).categories,
+    /** 카테고리의 항목. 볼 수 없거나 없는 카테고리는 404 ApiError */
+    libraryItems: async (category: string) => (await json<{ items: LibraryItem[] }>("GET", `/v1/library/${enc(category)}/items`)).items,
+    /** 항목의 위키 페이지 목록 */
+    wikiPages: async (category: string, item: string) => (await json<{ pages: WikiPageInfo[] }>("GET", wikiAt(category, item))).pages,
+    /** 위키 페이지 본문. path는 wikiPages가 준 경로(/ 포함 가능) */
+    wikiPage: (category: string, item: string, path: string) =>
+      json<{ path: string; content: string }>("GET", `${wikiAt(category, item)}/${path.split("/").map(enc).join("/")}`),
     /**
      * 메시지(문자열 또는 MessageRequest)를 보내고 MessageReply를 돌려준다. onEvent를 주면 글자·도구 호출이 오는 대로 받는다.
      * 항상 스트림으로 받는다: 한 번에 받는 방식은 답이 300초를 넘으면 fetch가 먼저 끊는다.

@@ -9,6 +9,7 @@ import { piAdapter } from "./pi-adapter.ts";
 import { extraForbidden, SessionManager } from "./session-manager.ts";
 import { pruneUsage } from "./usage.ts";
 import { parseExtraRoots } from "../shared/extra-paths.ts";
+import { createLibrary } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
 
 const env = process.env;
@@ -34,6 +35,10 @@ try { container = parseContainerEnv(env, env.ADVERTISE_ADDR!); } catch (e) { fai
 const localRunDir = env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), `agent-run-${port}`);
 let extraPathRoots: string[] = [];
 try { extraPathRoots = parseExtraRoots(env.EXTRA_PATH_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir)); } catch (e) { fail((e as Error).message); }
+// Library: categories of data read-only to chat sessions. Without LIBRARY_ROOTS no registered category is usable (roots: []).
+let libraryRoots: string[] = [];
+try { libraryRoots = parseExtraRoots(env.LIBRARY_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir), "LIBRARY_ROOTS"); } catch (e) { fail((e as Error).message); }
+const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir), log: (m) => app.log.warn(m) });
 // Code repositories: unset CODE_REPOS_FILE keeps everything as before; a set but broken one stops the server.
 let codeRepos;
 if (env.CODE_REPOS_FILE) {
@@ -48,7 +53,7 @@ if (env.CODE_REPOS_FILE) {
 const manager = new SessionManager({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
   localRunDir, extraPathRoots, adapters: { pi: piAdapter },
-  container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}),
+  container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), library,
 });
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });
 await manager.start();

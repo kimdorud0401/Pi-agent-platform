@@ -342,3 +342,19 @@ test("code_at: 컨테이너 세션은 at 폴더와 도구 확장을 읽기 전�
   assert.equal(mount(c, CODE_TOOL_PATH), `${CODE_TOOL_PATH}:${CODE_TOOL_PATH}:ro`);
   assert.ok(!c.some((a) => a.includes("repo.git")));
 });
+
+test("library: 볼 수 있는 카테고리의 원본과 결과 폴더는 읽기 전용으로 붙고, 볼 수 없는 것은 붙지 않는다", async () => {
+  const { mk, runs, nfsRoot } = setup();
+  const base = mkdtempSync(path.join(tmpdir(), "cs-lib-")); dirs.push(base);
+  const [S1, S2] = ["a", "b"].map((n) => { mkdirSync(path.join(base, n)); return path.join(base, n); });
+  const out = (n: string) => path.join(nfsRoot, "agent", "library", n);
+  const cat = (name: string, sourceRoot: string, profiles: string[] = []) => ({ name, description: "d", wiki: false, profiles, builtin: false, sourceRoot, outRoot: out(name) });
+  const m = mk({ library: { categories: async () => [cat("sc", S1), cat("secret", S2, ["other"])], sources: async () => [] } });
+  await m.start();
+  await m.send("p1", (await mkSession(m)).id, "hi");
+  const c = runs()[0];
+  assert.equal(mount(c, S1), `${S1}:${S1}:ro`);
+  assert.equal(mount(c, out("sc")), `${out("sc")}:${out("sc")}:ro`);
+  assert.equal(mount(c, S2), undefined);
+  assert.equal(mount(c, out("secret")), undefined);
+});

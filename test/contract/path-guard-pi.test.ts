@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import type { Category } from "../../src/shared/library.ts";
 import { paths } from "../../src/shared/paths.ts";
 import type { Profile } from "../../src/shared/profile.ts";
 import { startFakeModel } from "../fixtures/fake-model.mjs";
@@ -89,7 +90,7 @@ test("실제 Pi: 허용 안의 없는 파일 read는 가드 사유로 차단", T
 
 // Real Pi started through SessionManager (account isolation): every session reads all lots' output and raw logs, nothing else.
 type Call = { tool: string; args: object };
-async function viaManager(lot: string | undefined, target: (d: { p: ReturnType<typeof paths>; other: string; otherDir: string }) => string | Call): Promise<string> {
+async function viaManager(lot: string | undefined, target: (d: { p: ReturnType<typeof paths>; other: string; otherDir: string; root: string }) => string | Call, cats?: (root: string, p: ReturnType<typeof paths>) => Category[]): Promise<string> {
   const model = await startFakeModel();
   const root = mkdtempSync(path.join(tmpdir(), "pg-sm-"));
   const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
@@ -103,14 +104,15 @@ async function viaManager(lot: string | undefined, target: (d: { p: ReturnType<t
   writeFileSync(path.join(p.lotLogs("L1"), "x.log"), INSIDE_TEXT);
   writeFileSync(path.join(p.authDir, "keys.json"), MARKER);
   const m = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
-    adapters: { pi: piAdapter }, cliPathFor: () => process.env.PI_CLI ?? "", leaseTtlMs: 5000, renewMs: 500 });
+    adapters: { pi: piAdapter }, cliPathFor: () => process.env.PI_CLI ?? "", leaseTtlMs: 5000, renewMs: 500,
+    ...(cats ? { library: { categories: async () => cats(root, p), sources: async () => [] } } : {}) });
   await m.start();
   try {
     const other = await m.create({ profile: "p", owner: "u0" });
     writeFileSync(path.join(p.sessionDir("p", other.id), "pi", "o.txt"), MARKER);
     const s = await m.create({ profile: "p", owner: "u1", ...(lot ? { lot } : {}) });
     const otherDir = path.join(p.sessionDir("p", other.id), "pi");
-    const t = target({ p, other: path.join(otherDir, "o.txt"), otherDir });
+    const t = target({ p, other: path.join(otherDir, "o.txt"), otherDir, root });
     if (typeof t === "string") model.queueToolCall("read", { path: t }); else model.queueToolCall(t.tool, t.args);
     await m.send("p", s.id, "go");
     return JSON.stringify((model.lastBody().messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => x.content));
@@ -129,6 +131,28 @@ for (const lot of [undefined, "L2"]) {
   });
   test(`실제 Pi(account): ${who}은 다른 세션 폴더를 못 읽음`, T, async () => blocked(await viaManager(lot, ({ other }) => other)));
   test(`실제 Pi(account): ${who}은 auth/를 못 읽음`, T, async () => blocked(await viaManager(lot, ({ p }) => path.join(p.authDir, "keys.json"))));
+}
+
+// Library categories: the profile "p" reads the visible ones (source and wiki) and not the ones limited to another profile.
+const libCats = (root: string, p: ReturnType<typeof paths>): Category[] => {
+  const mk = (name: string, profiles: string[]): Category => {
+    const sourceRoot = path.join(root, "src-" + name), outRoot = path.join(p.libraryRoot, name);
+    mkdirSync(path.join(sourceRoot, "item"), { recursive: true });
+    mkdirSync(path.join(outRoot, "item", "wiki"), { recursive: true });
+    writeFileSync(path.join(sourceRoot, "item", "raw.txt"), INSIDE_TEXT);
+    writeFileSync(path.join(outRoot, "item", "wiki", "index.md"), INSIDE_TEXT);
+    return { name, description: "d", wiki: true, profiles, builtin: false, sourceRoot, outRoot };
+  };
+  return [mk("sc", []), mk("secret", ["other"])];
+};
+const libFile = (d: { root: string }, name: string, sub: string[]) => path.join(d.root, ...sub.map((s) => s.replace("<name>", name)));
+for (const [what, sub] of [["원본 파일", ["src-<name>", "item", "raw.txt"]], ["위키 파일", ["nfs", "agent", "library", "<name>", "item", "wiki", "index.md"]]] as const) {
+  test(`실제 Pi: 볼 수 있는 라이브러리 카테고리의 ${what}을 읽음`, T, async () => {
+    const out = await viaManager(undefined, (d) => libFile(d, "sc", [...sub]), libCats);
+    assert.ok(out.includes(INSIDE_TEXT) && !out.includes(REASON), out);
+  });
+  test(`실제 Pi: 제한된 라이브러리 카테고리의 ${what}은 허용 밖`, T, async () =>
+    blocked(await viaManager(undefined, (d) => libFile(d, "secret", [...sub]), libCats)));
 }
 
 // A symlink planted in LOG_ROOT/<lot> (copied in by another system) that points at another session folder.

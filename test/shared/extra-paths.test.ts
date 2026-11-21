@@ -90,3 +90,9 @@ test("parseExtraRoots: a root whose real path contains the separator (symlink) i
   fs.symlinkSync(sepDir, link, "junction");
   assert.throws(() => parseExtraRoots(link, [forbidden]), /rootlink/);
 });
+
+test("parseExtraRoots: the error names the variable it was given (default EXTRA_PATH_ROOTS)", () => {
+  assert.throws(() => parseExtraRoots("rel", [forbidden]), /^Error: EXTRA_PATH_ROOTS: /);
+  assert.throws(() => parseExtraRoots("rel", [forbidden], "LIBRARY_ROOTS"), /^Error: LIBRARY_ROOTS: /);
+  assert.throws(() => parseExtraRoots(path.join(forbidden, "x"), [forbidden], "LIBRARY_ROOTS"), /^Error: LIBRARY_ROOTS: .*private/);
+});

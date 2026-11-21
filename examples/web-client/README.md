@@ -1,0 +1,55 @@
+# 외부 웹 클라이언트 만들기
+
+- `agent-web.js`: 브라우저용 모듈. 빌드 없이 `<script type="module">`로 쓴다.
+- `index.html`: 모듈을 쓰는 예제 화면(로그인, 프로파일 고르기, 대화, 멈춤).
+- `server.mjs`: 예제 화면을 내고 `/v1`, `/auth`를 관문으로 넘기는 작은 서버.
+
+## 왜 서버가 필요한가
+
+브라우저는 화면과 다른 주소의 관문을 직접 부를 수 없다(관문에 CORS가 없고, 로그인 쿠키도 같은 주소에만 실린다). 그래서 화면을 내는 서버가 `/v1`과 `/auth`를 관문으로 넘겨서 브라우저가 보기에 같은 주소로 만든다. 운영에서는 `server.mjs` 대신 nginx로 같은 일을 하면 된다.
+
+```nginx
+location /      { root /srv/my-web; }
+location /v1/   { proxy_pass http://<관문>:8080; proxy_buffering off; proxy_read_timeout 3600s; }
+location /auth/ { proxy_pass http://<관문>:8080; }
+```
+
+## 두 가지 방식
+
+| | 로그인 쿠키 | 서버가 키를 붙임 |
+|---|---|---|
+| 실행 | `AGENT_URL=… node examples/web-client/server.mjs` | `AGENT_URL=… AGENT_KEY=<키> node examples/web-client/server.mjs` |
+| 사용자 | 각자 아이디·비밀번호로 로그인 | 화면에 닿는 사람 모두가 그 키의 권한으로 사용 |
+| 관문 설정 | `PUBLIC_URL`에 이 화면의 주소를 더한다(쉼표로 여러 개) | 없음 |
+| 쓰는 곳 | 사용자가 여럿인 서비스 | 사내 도구, 키오스크처럼 사용자를 가리지 않는 화면 |
+
+키 방식에서는 이 서버가 다른 사이트에서 온 변경 요청(Origin이 다른 POST 등)을 거절한다. 관문은 키로 온 요청의 Origin을 보지 않기 때문이다. nginx로 키를 붙일 때도 같은 검사를 넣어야 한다. 키 방식의 화면은 접근을 따로 막아야 한다(사내망, 앞단 인증).
+
+`PORT`(기본 3000), `HOST`(기본 127.0.0.1)를 줄 수 있다. 실행하면 여는 주소를 출력한다.
+
+## 모듈 쓰기
+
+```html
+<script type="module">
+import { agentWeb } from "./agent-web.js";
+
+const api = agentWeb({ onUnauthorized: () => showLogin() });
+if (!(await api.me())) await api.login(id, password);       // 쿠키 방식일 때만
+const session = await api.createSession("my-profile");
+const reply = await api.send(session, "안녕?", (e) => {
+  if (e.type === "text") box.textContent += e.delta;        // 오는 대로
+});
+console.log(reply.text, reply.usage);
+</script>
+```
+
+- `agentWeb({ base: "/agent" })`: API가 하위 경로에 붙어 있을 때.
+- 함수: `login`, `logout`, `me`, `profiles`, `sessions`, `createSession`, `deleteSession`, `send`, `abort`.
+- 메시지 JSON 형식은 `examples/agent-api/README.md`와 같다(파일 위쪽의 `@typedef`).
+- 실패는 `ApiError`(`status`, `message`)로 던진다. 401이면 `onUnauthorized`도 부른다.
+
+## 알아 둘 것
+
+- 인증 키를 화면 코드나 `agent-web.js`에 넣지 않는다. 브라우저로 간 것은 사용자가 볼 수 있다.
+- 답은 스트림(SSE)이다. 앞단 프록시가 버퍼링하면 답이 한꺼번에 나온다.
+- 예제 화면은 답을 글자 그대로 보여 준다(마크다운을 그리지 않는다). 그릴 때는 HTML을 그대로 넣지 말고 걸러서 넣는다.

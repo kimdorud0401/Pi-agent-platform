@@ -1,0 +1,93 @@
+// 브라우저용 모듈: 화면과 같은 주소(/v1, /auth)로 관문을 부른다. 빌드 없이 <script type="module">로 쓴다.
+// 화면과 관문의 주소가 다르면 브라우저가 직접 부를 수 없으므로(CORS 없음), 화면을 내는 서버가 /v1과 /auth를 관문으로 넘겨야 한다
+// (이 폴더의 server.mjs, 또는 nginx). 인증 키는 이 파일에 넣지 않는다: 로그인 쿠키를 쓰거나, 서버가 키를 붙인다.
+
+/**
+ * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, createdAt: string, lastUsedAt: string }} Session
+ * @typedef {{ message: string, timeoutSec?: number, files?: string[] }} MessageRequest
+ * @typedef {{ text: string, structured?: unknown, contextPct?: number | null, usage?: { input: number, output: number } }} MessageReply
+ * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean }
+ *   | ({ type: "done" } & MessageReply) | { type: "error", message: string, status?: number }} AgentEvent
+ */
+
+export class ApiError extends Error {
+  /** @param {number} status @param {string} message */
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+/** @param {{ base?: string, onUnauthorized?: () => void }} [o] base: API가 붙은 경로 앞부분(기본은 같은 주소의 루트) */
+export function agentWeb(o = {}) {
+  const base = (o.base ?? "").replace(/\/+$/, "");
+  /** @param {string} method @param {string} path @param {unknown} [body] @param {AbortSignal} [signal] */
+  const call = async (method, path, body, signal) => {
+    const res = await fetch(base + path, {
+      method, credentials: "same-origin", signal,
+      ...(body !== undefined ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+    });
+    if (res.status === 401) o.onUnauthorized?.();
+    if (!res.ok) {
+      const j = await res.json().catch(() => null);
+      throw new ApiError(res.status, j?.error ?? `HTTP ${res.status}`);
+    }
+    return res;
+  };
+  /** @param {string} method @param {string} path @param {unknown} [body] */
+  const json = async (method, path, body) => (await call(method, path, body)).json();
+  /** @param {{ profile: string, id: string }} s */
+  const at = (s) => `/v1/sessions/${encodeURIComponent(s.profile)}/${encodeURIComponent(s.id)}`;
+
+  return {
+    /** 아이디·비밀번호 로그인(쿠키). 서버가 키를 붙이는 구성에서는 부르지 않는다. @param {string} id @param {string} password */
+    login: async (id, password) => { await call("POST", "/auth/password-login", { id, password }); },
+    logout: async () => { await call("POST", "/auth/logout"); },
+    /** 지금 사용자. 로그인하지 않았으면 null. @returns {Promise<{ subject: string, admin: boolean, profiles: string[] } | null>} */
+    me: async () => {
+      const res = await fetch(base + "/auth/me", { credentials: "same-origin" });
+      return res.ok ? res.json() : null;
+    },
+    /** @returns {Promise<{ name: string }[]>} */
+    profiles: () => json("GET", "/v1/profiles"),
+    /** @param {string} profile @returns {Promise<Session[]>} */
+    sessions: (profile) => json("GET", `/v1/sessions?profile=${encodeURIComponent(profile)}`),
+    /** @param {string} profile @param {{ lot?: string, name?: string }} [opt] @returns {Promise<Session>} */
+    createSession: (profile, opt = {}) => json("POST", "/v1/sessions", { profile, ...opt }),
+    /** @param {{ profile: string, id: string }} s */
+    deleteSession: async (s) => { await call("DELETE", at(s)); },
+    /** 실행 중인 답을 멈춘다. @param {{ profile: string, id: string }} s */
+    abort: async (s) => { await call("POST", `${at(s)}/abort`); },
+    /**
+     * 메시지를 보내고 답을 돌려준다. onEvent로 글자·도구 호출을 오는 대로 받는다.
+     * signal로 끊으면 받기만 멈춘다(실행은 서버에서 계속된다. 멈추려면 abort).
+     * @param {{ profile: string, id: string }} s @param {string | MessageRequest} msg
+     * @param {(e: AgentEvent) => void} [onEvent] @param {AbortSignal} [signal] @returns {Promise<MessageReply>}
+     */
+    async send(s, msg, onEvent, signal) {
+      const res = await call("POST", `${at(s)}/messages`, { ...(typeof msg === "string" ? { message: msg } : msg), stream: true }, signal);
+      /** @type {MessageReply | undefined} */
+      let done;
+      /** @param {string} block */
+      const handle = (block) => {
+        for (const line of block.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          let e;
+          try { e = JSON.parse(line.slice(5).trimStart()); } catch { continue; }
+          onEvent?.(e);
+          if (e.type === "error") throw new ApiError(e.status ?? 502, e.message);
+          if (e.type === "done") { const { type: _, ...reply } = e; done = reply; }
+        }
+      };
+      let buf = "";
+      const dec = new TextDecoder(), reader = res.body.getReader();
+      for (;;) {
+        const { done: end, value } = await reader.read();
+        if (end) break;
+        buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, "\n");
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 2); }
+      }
+      handle(buf + dec.decode());
+      if (!done) throw new ApiError(502, "stream ended without an answer");
+      return done;
+    },
+  };
+}

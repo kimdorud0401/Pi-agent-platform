@@ -1,0 +1,58 @@
+# 외부 에이전트에서 MCP로 쓰기
+
+관문은 `<관문>/mcp`에서 MCP 서버로도 동작한다(streamable HTTP, 인증은 `Authorization: Bearer <키>`). 외부 에이전트는 이 주소를 MCP 서버로 등록하면 이 서비스의 에이전트를 도구로 쓴다.
+
+- `client.ts`: `/mcp`에 붙는 모듈. `@modelcontextprotocol/sdk`가 필요하다.
+- `ask.ts`: 모듈을 쓰는 예제. 도구 목록을 보고, 세션을 만들고, 질문을 보내 답을 출력한다.
+
+## 도구
+
+| 도구 | 하는 일 | 인자 |
+|---|---|---|
+| `list_profiles` | 이 키로 쓸 수 있는 프로파일 | 없음 |
+| `list_sessions` | 프로파일의 세션 목록 | `profile`, `lot`(선택) |
+| `create_session` | 새 세션 | `profile`, `lot`(선택), `name`(선택) |
+| `send_message` | 메시지를 보내고 답이 끝날 때까지 기다림 | `profile`, `id`, `message`, `timeoutSec`(선택) |
+| `get_history` | 세션의 대화 기록 | `profile`, `id` |
+| `abort` | 실행 중인 답을 멈춤 | `profile`, `id` |
+
+## 에이전트에 등록하기
+
+MCP 설정 파일을 쓰는 에이전트(JSON 모양은 에이전트마다 조금 다르다):
+
+```json
+{ "mcpServers": { "agent": { "type": "http", "url": "https://<관문>/mcp", "headers": { "Authorization": "Bearer <키>" } } } }
+```
+
+Claude Code:
+
+```sh
+claude mcp add --transport http agent https://<관문>/mcp --header "Authorization: Bearer <키>"
+```
+
+## 예제 실행
+
+```sh
+AGENT_URL=http://localhost:8080 AGENT_KEY=<키> node examples/mcp-client/ask.ts "L7 lot의 현재 이슈를 요약해줘"
+```
+
+`AGENT_PROFILE`(비우면 첫 프로파일), `AGENT_LOT`(그 lot에 묶인 세션)을 줄 수 있다.
+
+## 모듈 쓰기
+
+```ts
+import { connectAgentMcp } from "./client.ts";
+
+const mcp = await connectAgentMcp({ url: process.env.AGENT_URL!, key: process.env.AGENT_KEY! });
+const session = await mcp.createSession("my-profile", { lot: "L7" });
+const answer = await mcp.send(session, "현재 이슈를 요약해줘", (p) => console.error(p)); // 진행을 받으려면 세 번째 인자
+await mcp.close();
+```
+
+도구 실패(없는 프로파일, 권한 없음, 한도 초과 등)는 `ToolError`로 던진다. 메시지는 `error <상태>: <사유>` 모양이다.
+
+## 알아 둘 것
+
+- 세션 삭제, 파일 첨부, 추가 경로·워크스페이스 지정은 MCP 도구에 없다. 필요하면 HTTP API(`examples/agent-api`)를 쓴다.
+- `send_message`는 연결이 끊겨도 서버에서 계속 실행된다. 실패하면 다시 보내기 전에 `get_history`로 확인한다.
+- 앞단 프록시는 `/mcp` 응답을 버퍼링하지 않아야 한다(`proxy_buffering off`).

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>에이전트 웹 클라이언트 예제</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 16px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+  input, select, button { font: inherit; padding: 6px 10px; }
+  #msg { flex: 1; min-width: 200px; }
+  #log { border: 1px solid #8884; border-radius: 6px; padding: 12px; min-height: 240px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .me { font-weight: 600; margin-top: 12px; }
+  .tool { color: #777; font-size: 14px; }
+  #err { color: #c00; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>에이전트 웹 클라이언트 예제</h1>
+<p id="who" aria-live="polite"></p>
+
+<form id="login" hidden>
+  <label>아이디 <input id="uid" autocomplete="username" required></label>
+  <label>비밀번호 <input id="pw" type="password" autocomplete="current-password" required></label>
+  <button>로그인</button>
+</form>
+
+<div id="chat" hidden>
+  <label>프로파일 <select id="profile"></select></label>
+  <div id="log" role="log" aria-live="polite" aria-label="대화"></div>
+  <form id="ask">
+    <input id="msg" aria-label="메시지" placeholder="메시지" required>
+    <button id="go">보내기</button>
+    <button id="stop" type="button" hidden>멈춤</button>
+    <button id="out" type="button">로그아웃</button>
+  </form>
+</div>
+<p id="err" role="alert"></p>
+
+<script type="module">
+import { agentWeb } from "./agent-web.js";
+
+const $ = (id) => document.getElementById(id);
+const api = agentWeb({ onUnauthorized: () => show(null) });
+let session = null; // 프로파일마다 세션 하나를 만들어 이어서 쓴다
+
+const fail = (e) => { $("err").textContent = e?.message ?? String(e); };
+const line = (cls, text) => { const d = document.createElement("div"); d.className = cls; d.textContent = text; $("log").append(d); return d; };
+
+async function show(me) {
+  $("login").hidden = !!me; $("chat").hidden = !me;
+  $("who").textContent = me ? `${me.subject}(으)로 사용 중` : "로그인이 필요합니다";
+  if (!me) return;
+  const list = await api.profiles();
+  $("profile").replaceChildren(...list.map((p) => new Option(p.name)));
+  if (!list.length) fail(new Error("쓸 수 있는 프로파일이 없습니다"));
+}
+
+$("login").onsubmit = async (ev) => {
+  ev.preventDefault(); $("err").textContent = "";
+  try { await api.login($("uid").value, $("pw").value); $("pw").value = ""; await show(await api.me()); } catch (e) { fail(e); }
+};
+// 서버가 키를 붙이는 방식에서는 로그아웃할 것이 없다: 실패를 보여 주고 그대로 둔다.
+$("out").onclick = async () => { try { await api.logout(); } catch (e) { fail(e); } session = null; $("log").replaceChildren(); show(await api.me()); };
+$("profile").onchange = () => { session = null; $("log").replaceChildren(); };
+$("stop").onclick = () => { if (session) api.abort(session).catch(fail); };
+
+$("ask").onsubmit = async (ev) => {
+  ev.preventDefault(); $("err").textContent = "";
+  const text = $("msg").value.trim();
+  if (!text) return;
+  $("go").disabled = true; $("stop").hidden = false;
+  try {
+    session ??= await api.createSession($("profile").value, { name: "웹 예제" });
+    line("me", text); $("msg").value = "";
+    const answer = line("answer", "");
+    const reply = await api.send(session, text, (e) => {
+      if (e.type === "text") answer.textContent += e.delta;
+      else if (e.type === "tool_start") line("tool", `도구: ${e.name}`), $("log").append(answer);
+    });
+    answer.textContent = reply.text;
+  } catch (e) { fail(e); } finally { $("go").disabled = false; $("stop").hidden = true; }
+};
+
+show(await api.me()).catch(fail);
+</script>
+</body>
+</html>

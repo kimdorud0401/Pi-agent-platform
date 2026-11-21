@@ -219,7 +219,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             await writeFile(file, c.lines.map((l, j) => `${c.firstLine + j}|${c.notes[j] ? `[${c.notes[j]}]` : ""} ${l}\n`).join(""));
             const notes = [c.fallback && `[enc:…] 다른 인코딩으로 읽은 줄 ${c.fallback}개`, c.escaped && `[bytes] 읽지 못한 바이트를 \\xNN으로 남긴 줄 ${c.escaped}개`].filter((x): x is string => !!x);
             const map = rangeMap(c.lines, c.firstLine, { maxBytes: Math.max(1024, Math.floor(8192 / items.length)), notes });
-            ranges.push({ file: name, system: deps.systemOf(name), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
+            ranges.push({ file: name, system: cfg.collection ? null : deps.systemOf(name), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
             fallback += c.fallback;
             escaped += c.escaped;
           }
@@ -229,7 +229,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           let error: unknown = null;
           let answer = "";
           try {
-            answer = await run.send(wikiPrompt({ lot, logDir: logs, pages, ranges, timeline }), { ranges: spans, fallback, escaped });
+            answer = await run.send(wikiPrompt({ lot, logDir: logs, pages, ranges, timeline, collection: cfg.collection }), { ranges: spans, fallback, escaped });
           } catch (e) {
             error = e ?? new Error("wiki turn failed");
           }

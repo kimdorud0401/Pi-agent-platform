@@ -345,3 +345,36 @@ test("warm: repo.git이 생기고, 틀린 주소는 던지지 않고 log에 남�
   for (let i = 0; i < 50 && !logs.some((l) => l.includes("warm failed")); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(logs.some((l) => l.includes("warm failed")));
 });
+
+test("git이 남긴 lock 파일이 있어도 다음 받아 오기가 성공한다", async () => {
+  const { ask, origin, setNow, root } = setup();
+  await ask();
+  fs.writeFileSync(path.join(root, "r1", "repo.git", "refs", "heads", "release.lock"), "");
+  fs.writeFileSync(path.join(root, "r1", "repo.git", "packed-refs.lock"), "");
+  addCommit(origin, "v4", "2026-05-01T00:00:00Z");
+  setNow(NOW + 120_000);
+  const r = await ask();
+  assert.equal(read(r.path), "v4");
+  assert.ok(!r.text.includes("받아 오지 못해"));
+});
+
+test("사본이 있는 요청은 같은 프로세스의 긴 fetch에 합류해도 짧게 기다린 뒤 사본으로 답한다", async () => {
+  const { ask, setNow, root, origin } = setup({ timeoutSec: 6, lockWaitMs: 300 });
+  await ask();
+  const sockets: net.Socket[] = [];
+  const srv = net.createServer((s) => { s.on("error", () => {}); sockets.push(s); });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    gitIn(root, "config", "remote.origin.url", `git://127.0.0.1:${(srv.address() as net.AddressInfo).port}/x`);
+    setNow(NOW + 120_000);
+    const first = ask();
+    await sleepMs(200);
+    const t0 = Date.now();
+    const r = await ask("2026-02-10T00:00:00Z");
+    assert.equal(read(r.path), "v2");
+    assert.ok(r.text.includes("받아 오지 못해"));
+    assert.ok(Date.now() - t0 < 2000);
+    assert.ok((await first).text.includes("받아 오지 못해"));
+    gitIn(root, "config", "remote.origin.url", origin);
+  } finally { for (const s of sockets) s.destroy(); srv.close(); }
+});

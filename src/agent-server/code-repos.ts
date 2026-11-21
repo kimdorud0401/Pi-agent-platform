@@ -47,7 +47,7 @@ const runGit = (args: string[], env: Record<string, string | undefined>, timeout
   new Promise<string>((resolve, reject) =>
     execFile("git", args, { env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1", ...env }, maxBuffer: 16 << 20, windowsHide: true, timeout, killSignal: "SIGKILL" }, (err, out, errOut) =>
       err ? reject(new Error(`git ${args[0]} failed: ${errOut || err.message}`)) : resolve(out)));
-const CLONE_MS = 1_800_000, LOCK_WAIT_MS = 15_000, LOCK_STALE_MS = CLONE_MS + 60_000;
+const CLONE_MS = 1_800_000, LOCK_WAIT_MS = 15_000;
 
 export async function gitAvailable(): Promise<boolean> {
   try { await runGit(["--version"], {}, 30_000); return true; } catch { return false; }
@@ -151,8 +151,12 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
         await meta("origin.json", { url: r.url, branch: r.branch });
         await writeJson(join(dir, "fetched.json"), { at: cfg.now() });
       } else {
+        // Bounded by what is left of this request, keeping a quarter for the local commands.
+        const fetchLimit = Math.max(1000, Math.min(localMs / 2, deadline - Date.now() - localMs / 4));
+        // A fetch killed by its time limit leaves git's own lock files behind; only the holder of our lock writes here, so they are stale.
+        for (const l of ["packed-refs.lock", "shallow.lock", "FETCH_HEAD.lock", join("refs", "heads", `${r.branch}.lock`)]) await rm(join(gitDir, l), { force: true }).catch(() => {});
         try {
-          await git(["--git-dir", gitDir, "fetch", "--prune", "--", "origin", `+refs/heads/${r.branch}:refs/heads/${r.branch}`], {}, localMs / 2);
+          await git(["--git-dir", gitDir, "fetch", "--prune", "--", "origin", `+refs/heads/${r.branch}:refs/heads/${r.branch}`], {}, fetchLimit);
           await writeJson(join(dir, "fetched.json"), { at: cfg.now() });
         } catch (e: any) {
           failed = true;
@@ -162,7 +166,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
       }
       await cleanup(r, gitDir);
       return { fetched: true, failed };
-    }, { waitMs: Math.max(0, deadline - Date.now()), staleMs: LOCK_STALE_MS });
+    }, { waitMs: Math.max(0, deadline - Date.now()), staleMs: (have0 ? localMs / 2 : CLONE_MS) + 60_000 });
     work.catch(() => {});
     if (!have0) return work.catch((e) => { throw e?.statusCode === 503 ? new CodeError("timed out") : e; });
     // With a local copy a busy or broken lock is not worth a long wait: answer from the copy.

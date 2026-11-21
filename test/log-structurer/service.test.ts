@@ -330,6 +330,7 @@ test("Pi 동시 실행 상한은 한 위키 실행기를 lot들이 함께 쓴다
   await new Promise((r) => setTimeout(r, 200)); // 두 번째 Pi가 뜰 틈
   assert.equal(e.runs(), 1);
   e.gate.release();
+  await until(() => e.runs() >= 2); // idle() can return between the two lots when the machine is loaded
   await s.idle();
   assert.equal(e.runs(), 2);
 });

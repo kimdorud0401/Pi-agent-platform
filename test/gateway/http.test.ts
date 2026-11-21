@@ -542,7 +542,7 @@ test("POST /v1/sessions의 extraPaths는 그대로 전달, 모양이 틀리면 4
   assert.equal(f.hits.n, before, "rejected body never reached the agent server");
   const g = await e.call("GET", "/v1/extra-paths?profile=p1", e.k.alice);
   assert.equal(g.status, 200);
-  assert.deepEqual(g.json, { roots: ["/data/work"], sessionPaths: true, container: false });
+  assert.deepEqual(g.json, { roots: ["/data/work"], sessionPaths: true, container: false, workspace: false });
   assert.equal((await e.call("GET", "/v1/extra-paths?profile=p2", e.k.alice)).status, 403);
 });
 

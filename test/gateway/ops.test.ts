@@ -156,6 +156,6 @@ test("extraPaths 연산: 권한 있는 프로파일은 서버 답을 그대로, 
   const f = await fakeAgent("extra");
   const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
   const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: () => {} } as any;
-  assert.deepEqual(await ops.extraPaths(c, { profile: "p1" }), { status: 200, body: { roots: ["/data/work"], sessionPaths: true, container: false } });
+  assert.deepEqual(await ops.extraPaths(c, { profile: "p1" }), { status: 200, body: { roots: ["/data/work"], sessionPaths: true, container: false, workspace: false } });
   await assert.rejects(ops.extraPaths(c, { profile: "p2" }), (err: any) => err.statusCode === 403);
 });

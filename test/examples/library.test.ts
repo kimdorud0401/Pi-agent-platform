@@ -28,6 +28,7 @@ for (const [name, make, Err] of [
   ["web-client", () => agentWeb({ base: url }), WebApiError],
 ] as const) {
   test(`${name} 예제: 라이브러리 읽기는 주소를 인코딩해 부르고 배열·본문을 돌려줌`, async () => {
+    urls.length = 0;
     const api = make();
     assert.deepEqual(await api.library(), (canned["/v1/library"] as any).categories);
     assert.deepEqual(await api.libraryItems("my cat"), (canned["/v1/library/my%20cat/items"] as any).items);

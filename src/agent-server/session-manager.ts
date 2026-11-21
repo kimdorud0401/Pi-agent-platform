@@ -18,6 +18,9 @@ import { appendUsage } from "./usage.ts";
 import type { UsageLine } from "./usage.ts";
 import { cleanupContainers } from "./container.ts";
 import type { ContainerSetup, Mount } from "./container.ts";
+import { CodeError } from "./code-repos.ts";
+import type { CodeRepos } from "./code-repos.ts";
+import { CODE_TOOL_PATH } from "./pi-adapter.ts";
 import { SessionRunner } from "./session-runner.ts";
 import type { SendOptions, SendResult } from "./session-runner.ts";
 
@@ -27,6 +30,7 @@ export type ManagerConfig = {
   adapters: Record<string, AgentAdapter>; cliPathFor?: (profile: Profile) => string; leaseTtlMs?: number; renewMs?: number;
   container?: ContainerSetup; // from the environment; absent or incomplete: container profiles answer 422
   log?: (warning: string) => void; // operator-facing warnings
+  codeRepos?: CodeRepos; // from CODE_REPOS_FILE; absent: no profile gets code_at
   _renew?: typeof renewLease; // test seam: replaces renewLease
   _beforeServerWrite?: () => Promise<void>; // test seam: runs at the start of every servers/<id>.json write
 };
@@ -412,6 +416,13 @@ export class SessionManager {
     // A chosen model that was removed from the profile falls back to the default; meta keeps the choice.
     const model = meta.model && runtimeAtLeast15(profile.runtimeVersion) && (await listModelRefs(profile.agentDir)).includes(meta.model) ? meta.model : undefined;
     allowedRoots.push(...extra.slice(meta.workspace ? 1 : 0).map((x) => x.path)); // the workspace is already in the list as cwd
+    // Names this session may read: the profile's choice that the server knows. Unknown ones are skipped with a warning.
+    const known = this.cfg.codeRepos && profile.codeRepos.length ? await this.cfg.codeRepos.names() : [];
+    const codeNames = profile.codeRepos.filter((n) => known.includes(n));
+    for (const n of profile.codeRepos) if (this.cfg.codeRepos && !known.includes(n)) this.cfg.log?.(`profile ${profile.name}: code repository "${n}" is not configured on this server`);
+    const codeDirs = codeNames.map((n) => this.cfg.codeRepos!.atDir(n));
+    for (const d of codeDirs) await mkdir(d, { recursive: true });
+    allowedRoots.push(...codeDirs); // at/ only: repo.git and tmp/ stay outside
     const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(model ? { model } : {}), ...(this.cfg.log ? { log: this.cfg.log } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
@@ -420,6 +431,7 @@ export class SessionManager {
         { path: agentDir, readOnly: false }, { path: piDir, readOnly: false },
       ];
       if (mountUploads) mounts.push({ path: uploads, readOnly: true });
+      if (codeNames.length) mounts.push({ path: CODE_TOOL_PATH, readOnly: true }, ...codeDirs.map((d) => ({ path: d, readOnly: true })));
       for (const dir of [this.p.lotsRoot, this.p.logRoot]) {
         if (await stat(dir).then((s) => s.isDirectory(), () => false)) mounts.push({ path: dir, readOnly: true });
       }
@@ -429,6 +441,17 @@ export class SessionManager {
         else if (x.write) had.readOnly = false;
       }
       spec.container = { config: setup, mounts, log: this.cfg.log };
+    }
+    if (codeNames.length) {
+      const codeRepos = this.cfg.codeRepos!;
+      let created = 0; // new commit folders made by this process: the per-session cap
+      spec.codeAt = { toolPath: CODE_TOOL_PATH, handle: async (args, signal) => {
+        if (typeof args.repo !== "string") throw new CodeError("unknown repository");
+        if (args.time !== undefined && typeof args.time !== "string") throw new CodeError("time must be ISO 8601 with a time zone");
+        const r = await codeRepos.resolve({ repo: args.repo, ...(args.time !== undefined ? { time: args.time } : {}), allowed: codeNames, mayCreate: created < 20, signal });
+        if (r.created) created++;
+        return r.text;
+      } };
     }
     // Without these lines a session that is not tied to a lot has no way to know where lot data lives (its cwd is the session folder).
     {
@@ -444,7 +467,15 @@ export class SessionManager {
 - ${path.join(this.p.lotsRoot, "<lot>")} (lot별 정제 결과. 위키는 그 아래 wiki 폴더. 읽기 전용)
 - ${path.join(this.p.logRoot, "<lot>")} (lot별 원본 로그. 읽기 전용)
 모든 lot을 읽을 수 있다. lot 목록은 위 폴더의 상위 폴더를 ls로 본다.
-${extra.length ? `
+${codeNames.length ? `
+[코드]
+읽을 수 있는 저장소: ${codeNames.join(", ")}
+코드를 보려면 먼저 code_at 도구로 폴더 경로를 받는다. 돌려받은 폴더는 읽기 전용이다.
+- 기본은 최신 배포 코드다: time 없이 부른다.
+- lot의 로그가 발생한 시점의 코드가 필요하면, 그 lot의 로그와 위키에서 작업·발생 시각을 확인해 time으로 준다.
+- 시각이 여럿이거나, 날짜가 없거나, 시간대를 알 수 없으면 사용자에게 물어 확정한 뒤 부른다.
+- 시점 코드는 그 시각에 배포 브랜치 맨 앞에 있던 커밋으로 고른 추정이다. 답에 커밋과 추정임을 밝힌다.
+` : ""}${extra.length ? `
 [추가 경로]
 ${lines}
 쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.

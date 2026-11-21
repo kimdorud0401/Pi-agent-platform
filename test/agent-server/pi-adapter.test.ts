@@ -16,7 +16,7 @@ const tmp = () => mkdtempSync(path.join(tmpdir(), "pi-adapter-"));
 
 const profile = (agentDir: string, model = "internal/m"): Profile => ({
   name: "p", agent: "pi", runtimeVersion: "1.5.2", model, tools: ["read", "grep", "find", "ls"], isolation: "account",
-  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, sessionWorkspace: false, idleTimeoutSec: 600, agentDir,
+  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, sessionWorkspace: false, codeRepos: [], idleTimeoutSec: 600, agentDir,
 });
 const mkSpec = (cliPath: string, over: Partial<StartSpec> = {}): StartSpec => {
   const root = tmp();

@@ -1,9 +1,13 @@
 // Real-Pi contract test for the code_at session tool (needs env PI_CLI).
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { createCodeRepos } from "../../src/agent-server/code-repos.ts";
+import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import { paths } from "../../src/shared/paths.ts";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
 import { CODE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import type { Profile } from "../../src/shared/profile.ts";
@@ -22,7 +26,7 @@ async function run(handle: (a: { repo?: unknown }) => Promise<string>) {
   writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { internal: { baseUrl: m.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   const profile: Profile = {
     name: "p", agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read"], isolation: "account",
-    allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, sessionWorkspace: false, idleTimeoutSec: 600, agentDir,
+    allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, sessionWorkspace: false, codeRepos: [], idleTimeoutSec: 600, agentDir,
   };
   const spec: StartSpec = { profile, cliPath: process.env.PI_CLI ?? "", agentDir, sessionDir, sessionId: "s1", cwd: root, allowedRoots: [root, sessionDir], guardPath: GUARD, codeAt: { toolPath: CODE_TOOL_PATH, handle } };
   const h = await piAdapter.start(spec);
@@ -59,7 +63,7 @@ test("실제 Pi: handle이 끝나지 않는 중에 abort하면 send가 aborted�
   writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { internal: { baseUrl: m.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   const profile: Profile = {
     name: "p", agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read"], isolation: "account",
-    allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, sessionWorkspace: false, idleTimeoutSec: 600, agentDir,
+    allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, sessionWorkspace: false, codeRepos: [], idleTimeoutSec: 600, agentDir,
   };
   let called!: () => void;
   const pending = new Promise<void>((r) => (called = r));
@@ -79,4 +83,62 @@ test("실제 Pi: handle이 끝나지 않는 중에 abort하면 send가 aborted�
     m.queueToolCall("__text__", {});
     await h.send("again", () => {});
   } finally { await h.stop(); await m.close(); }
+});
+
+// Real Pi through SessionManager with the real CodeRepos over a temp git origin: queued tool calls run in order inside one send.
+async function viaManager(codeRepos: string[], calls: (d: { at: string; git: string }) => { tool: string; args: object }[], symlink = false) {
+  const model = await startFakeModel();
+  const root = mkdtempSync(path.join(tmpdir(), "ca-sm-"));
+  const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
+  mkdirSync(path.join(p.profileDir("p"), "agent"), { recursive: true });
+  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read", "grep", "find", "ls"], codeRepos }));
+  writeFileSync(path.join(p.profileDir("p"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
+  const origin = path.join(root, "origin");
+  mkdirSync(origin);
+  const g = (args: string[], input?: string) => execFileSync("git", args, { cwd: origin, input, encoding: "utf8" }).trim();
+  g(["init", "-b", "release"]); g(["config", "user.name", "t"]); g(["config", "user.email", "t@example.com"]); g(["config", "core.autocrlf", "false"]);
+  writeFileSync(path.join(origin, "a.txt"), "v3");
+  g(["add", "."]);
+  // A committed symlink to repo.git; update-index needs no real link, so it runs on Windows too.
+  if (symlink) g(["update-index", "--add", "--cacheinfo", `120000,${g(["hash-object", "-w", "--stdin"], "../../repo.git")},link`]);
+  g(["commit", "-m", "c1"]);
+  const file = path.join(root, "repos.json");
+  writeFileSync(file, JSON.stringify([{ name: "r1", url: origin, branch: "release" }]));
+  const repos = createCodeRepos({ file, root: p.codeRoot, instanceId: "i1", fetchSec: 60, keepDays: 7, timeoutSec: 60, now: Date.now, log: () => {} });
+  const m = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
+    adapters: { pi: piAdapter }, cliPathFor: () => process.env.PI_CLI ?? "", leaseTtlMs: 5000, renewMs: 500, codeRepos: repos });
+  await m.start();
+  try {
+    const s = await m.create({ profile: "p", owner: "u1" });
+    const at = path.join(repos.atDir("r1"), g(["rev-parse", "HEAD"]));
+    model.queueToolCall("code_at", { repo: "r1" });
+    for (const c of calls({ at, git: path.join(path.dirname(repos.atDir("r1")), "repo.git") })) model.queueToolCall(c.tool, c.args);
+    await m.send("p", s.id, "go");
+    const body = model.lastBody();
+    return { result: JSON.stringify((body.messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => x.content)), names: (body.tools ?? []).map((t: any) => t.function?.name ?? t.name) as string[] };
+  } finally { await m.stop(); await model.close(); rmSync(root, { recursive: true, force: true }); }
+}
+
+test("실제 Pi(SessionManager): code_at으로 받은 폴더의 파일을 read할 수 있다", T, async () => {
+  const r = await viaManager(["r1"], ({ at }) => [{ tool: "read", args: { path: path.join(at, "a.txt") } }]);
+  assert.ok(r.result.includes("v3"), r.result);
+  assert.ok(r.names.includes("code_at"), String(r.names));
+});
+
+test("실제 Pi(SessionManager): repo.git은 read할 수 없다", T, async () => {
+  const r = await viaManager(["r1"], ({ git }) => [{ tool: "read", args: { path: path.join(git, "HEAD") } }]);
+  assert.ok(r.result.includes("path outside allowed roots"), r.result);
+  assert.ok(!r.result.includes("ref: refs/heads"), r.result);
+});
+
+test("실제 Pi(SessionManager): 저장소에 커밋된 심볼릭 링크는 파일로 풀려 repo.git 내용을 읽을 수 없다", T, async () => {
+  const r = await viaManager(["r1"], ({ at }) => [{ tool: "read", args: { path: path.join(at, "link", "HEAD") } }], true);
+  assert.ok(!r.result.includes("ref: refs/heads"), r.result);
+  const ls = await viaManager(["r1"], ({ at }) => [{ tool: "ls", args: { path: at } }], true);
+  assert.ok(ls.result.includes('a.txt\\nlink"'), ls.result); // plain "link", not "link/"
+});
+
+test("실제 Pi(SessionManager): codeRepos가 빈 프로파일에는 code_at이 선언되지 않는다", T, async () => {
+  const r = await viaManager([], () => []);
+  assert.ok(!r.names.includes("code_at"), String(r.names));
 });

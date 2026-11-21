@@ -1,6 +1,8 @@
 import { installCrashHandlers } from "../shared/crash-handlers.ts";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createCodeRepos, gitAvailable, parseCodeRepos } from "./code-repos.ts";
 import { parseContainerEnv } from "./container.ts";
 import { buildAgentServer } from "./http.ts";
 import { piAdapter } from "./pi-adapter.ts";
@@ -32,14 +34,26 @@ try { container = parseContainerEnv(env, env.ADVERTISE_ADDR!); } catch (e) { fai
 const localRunDir = env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), `agent-run-${port}`);
 let extraPathRoots: string[] = [];
 try { extraPathRoots = parseExtraRoots(env.EXTRA_PATH_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir)); } catch (e) { fail((e as Error).message); }
+// Code repositories: unset CODE_REPOS_FILE keeps everything as before; a set but broken one stops the server.
+let codeRepos;
+if (env.CODE_REPOS_FILE) {
+  try { parseCodeRepos(readFileSync(env.CODE_REPOS_FILE, "utf8")); } catch (e) { fail(`CODE_REPOS_FILE: ${(e as Error).message.replace(/^CODE_REPOS_FILE: /, "")}`); }
+  if (!(await gitAvailable())) fail("CODE_REPOS_FILE is set but git is not available");
+  codeRepos = createCodeRepos({
+    file: env.CODE_REPOS_FILE, root: paths(env.NFS_ROOT!, env.LOG_ROOT!).codeRoot, instanceId: env.ADVERTISE_ADDR!,
+    fetchSec: intEnv("CODE_FETCH_SEC", 300, 86400), keepDays: intEnv("CODE_KEEP_DAYS", 30, 3650), timeoutSec: intEnv("CODE_TIMEOUT_SEC", 300, 3600),
+    now: Date.now, log: (m) => app.log.warn(m),
+  });
+}
 const manager = new SessionManager({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
   localRunDir, extraPathRoots, adapters: { pi: piAdapter },
-  container, log: (m) => app.log.warn(m),
+  container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}),
 });
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });
 await manager.start();
 await app.listen({ port, host: "0.0.0.0" });
+codeRepos?.warm();
 // Usage files are kept 400 days; only the agent account can delete them, so the agent server prunes (start + daily).
 const prune = () => pruneUsage(paths(env.NFS_ROOT!, env.LOG_ROOT!).usageDir, Date.now()).catch((e) => app.log.warn(`usage prune failed: ${e?.message ?? e}`));
 void prune();

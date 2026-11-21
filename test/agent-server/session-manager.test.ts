@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
-import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { CODE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { assertLogRootSeparate, BusyError, cleanName, extraForbidden, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { readLease, renewLease } from "../../src/shared/lease.ts";
@@ -1120,4 +1120,72 @@ test("workspace: 허용 상한 안에 든 금지 구역(앱 폴더)은 거절", 
   const m = mk("s1", { extraPathRoots: [path.dirname(appDir)] });
   await m.start();
   await assert.rejects(m.create({ ...plain(), workspace: path.join(appDir, "src") }), (e: any) => e.statusCode === 422);
+});
+
+// code_at: a fake CodeRepos stands in for the git work.
+function codeSetup(profileExtra: object = { codeRepos: ["r1", "gone"] }) {
+  const s = extraSetup();
+  s.writeProfile(profileExtra);
+  const calls: any[] = [];
+  let created = true;
+  const root = path.join(path.dirname(s.nfsRoot), "codefake");
+  const fake = {
+    names: async () => ["r1"], atDir: (n: string) => path.join(root, n, "at"), warm: () => {},
+    resolve: async (req: any) => { calls.push(req); return { path: "/x", commit: "c", text: "TEXT", created }; },
+  };
+  const logs: string[] = [];
+  return { ...s, fake, calls, logs, setCreated: (v: boolean) => { created = v; } };
+}
+
+test("code_at: 프로파일이 고른 저장소만 허용 경로·도구·[코드] 지시로 열린다", async () => {
+  const { mk, specs, fake, logs } = codeSetup();
+  const m = mk("s1", { codeRepos: fake as any, log: (w) => logs.push(w) });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const sp = specs[0]!;
+  assert.ok(sp.allowedRoots.includes(fake.atDir("r1")));
+  assert.ok(statSync(fake.atDir("r1")).isDirectory());
+  assert.ok(!sp.allowedRoots.some((r) => r.endsWith("repo.git")));
+  assert.equal(sp.codeAt!.toolPath, CODE_TOOL_PATH);
+  const sys = readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8");
+  assert.ok(sys.indexOf("[코드]\n읽을 수 있는 저장소: r1\n") > sys.indexOf("[lot 자료]"), sys);
+  assert.ok(!sys.includes("gone"));
+  assert.ok(logs.some((l) => l.includes("gone")), String(logs));
+});
+
+test("code_at: handle은 이 세션의 허용 이름과 mayCreate를 넘기고, 새 폴더 20개 뒤에는 mayCreate가 거짓", async () => {
+  const { mk, specs, fake, calls } = codeSetup();
+  const m = mk("s1", { codeRepos: fake as any });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const h = specs[0]!.codeAt!.handle, sig = new AbortController().signal;
+  assert.equal(await h({ repo: "r1" }, sig), "TEXT");
+  assert.deepEqual([calls[0].allowed, calls[0].mayCreate, calls[0].repo], [["r1"], true, "r1"]);
+  for (let i = 0; i < 19; i++) await h({ repo: "r1", time: "2026-01-01T00:00:00Z" }, sig);
+  await h({ repo: "r1" }, sig);
+  assert.deepEqual([calls.length, calls[19].mayCreate, calls[20].mayCreate], [21, true, false]);
+});
+
+test("code_at: 문자열이 아닌 repo·time은 resolve에 가기 전에 고정 문구 오류", async () => {
+  const { mk, specs, fake, calls } = codeSetup();
+  const m = mk("s1", { codeRepos: fake as any });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const h = specs[0]!.codeAt!.handle, sig = new AbortController().signal;
+  await assert.rejects(h({ repo: 5 }, sig), /^Error: unknown repository$/);
+  await assert.rejects(h({ repo: "r1", time: 5 }, sig), /^Error: time must be ISO 8601 with a time zone$/);
+  assert.equal(calls.length, 0);
+});
+
+test("code_at: 꺼진 경우(빈 codeRepos, 설정 없음, 아는 이름 없음)는 허용 경로·지시가 그대로", async () => {
+  for (const [extra, cfg] of [[{ codeRepos: [] }, true], [{ codeRepos: ["r1"] }, false], [{ codeRepos: ["zzz"] }, true]] as const) {
+    const { mk, specs, fake } = codeSetup(extra);
+    const m = mk("s1", cfg ? { codeRepos: fake as any } : {});
+    await m.start();
+    await m.send("p1", (await m.create(plain())).id, "x");
+    const sp = specs[0]!;
+    assert.equal(sp.codeAt, undefined);
+    assert.ok(!sp.allowedRoots.includes(fake.atDir("r1")));
+    assert.ok(!readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8").includes("[코드]"));
+  }
 });

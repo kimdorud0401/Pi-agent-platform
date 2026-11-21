@@ -105,8 +105,8 @@ class PiHandle implements AgentHandle {
 
   lastStop?: string; // stopReason of the last assistant message of the latest send
 
-  // code_at calls in flight; aborted by abort() and by the process exit so none outlives its session.
-  private codeCalls = new Set<AbortController>();
+  // code_at calls in flight (controller -> request id); an entry leaves the map exactly when its one response is written or dropped.
+  private codeCalls = new Map<AbortController, unknown>();
 
   constructor(proc: JsonlProcess, codeAt?: StartSpec["codeAt"]) {
     this.proc = proc;
@@ -118,27 +118,40 @@ class PiHandle implements AgentHandle {
     // The only onExit registration on the process (JsonlProcess cannot unsubscribe).
     proc.onExit(() => {
       this.exited = true;
-      this.abortCodeCalls();
+      this.abortCodeCalls(false);
       for (const w of [...this.exitWaiters]) safe(w);
       for (const cb of this.userExitCbs.splice(0)) safe(cb);
     });
   }
 
-  private abortCodeCalls() { for (const c of [...this.codeCalls]) c.abort(); }
+  private reply(id: unknown, value: object) { safe(() => this.proc.write({ type: "extension_ui_response", id, value: JSON.stringify(value) })); }
+
+  // Aborts every pending call; answer: also tells Pi "cancelled" now, so a handle that ignores its signal cannot leave Pi waiting.
+  private abortCodeCalls(answer: boolean) {
+    for (const [ctl, id] of [...this.codeCalls]) {
+      this.codeCalls.delete(ctl); // answered: a late result of handle is dropped
+      ctl.abort();
+      if (answer) this.reply(id, { ok: false, error: "cancelled" });
+    }
+  }
 
   private async answerCodeAt(handle: NonNullable<StartSpec["codeAt"]>["handle"], id: unknown, placeholder: unknown) {
     let value: object;
     const ctl = new AbortController();
-    this.codeCalls.add(ctl);
+    this.codeCalls.set(ctl, id);
     try {
       let args: any;
       try { args = JSON.parse(String(placeholder)); } catch {}
       if (args === null || typeof args !== "object" || Array.isArray(args)) value = { ok: false, error: "bad request" };
-      else value = { ok: true, text: await handle(args, ctl.signal) };
+      else {
+        const text = await handle(args, ctl.signal);
+        value = typeof text === "string" ? { ok: true, text } : { ok: false, error: "repository not available" };
+      }
     } catch (e) {
-      value = { ok: false, error: e instanceof Error ? e.message : String(e) };
-    } finally { this.codeCalls.delete(ctl); }
-    safe(() => this.proc.write({ type: "extension_ui_response", id, value: JSON.stringify(value) }));
+      // Only an Error carries text meant for the session; anything else gets the fixed phrase.
+      value = { ok: false, error: e instanceof Error ? e.message : "repository not available" };
+    }
+    if (this.codeCalls.delete(ctl)) this.reply(id, value);
   }
 
   // test-only: callbacks registered on the underlying process
@@ -199,7 +212,7 @@ class PiHandle implements AgentHandle {
   }
 
   async abort(): Promise<void> {
-    this.abortCodeCalls();
+    this.abortCodeCalls(true); // before Pi gets the abort command
     if (this.exited) return;
     let wake!: () => void;
     const woken = new Promise<boolean>((r) => (wake = () => r(true)));

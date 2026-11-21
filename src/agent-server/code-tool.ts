@@ -6,12 +6,12 @@ export default function (pi: any): void {
   pi.registerTool({
     name: "code_at",
     label: "code_at",
-    description: "Get a read-only folder with a git repository's code as of a point in time. Returns the folder path to read with the file tools.",
+    description: "저장소 코드가 있는 폴더 경로를 돌려준다. 돌려받은 경로를 read, grep, find, ls로 읽는다. time이 없으면 최신 배포 코드, 있으면 그 시각에 배포 브랜치 맨 앞에 있던 커밋의 코드다.",
     parameters: {
       type: "object",
       properties: {
-        repo: { type: "string", description: "Repository name" },
-        time: { type: "string", description: "시간대가 붙은 ISO 8601. 비우면 최신 배포 코드" },
+        repo: { type: "string", description: "저장소 이름. 시스템 지시의 [코드] 묶음에 있는 이름만 쓸 수 있다." },
+        time: { type: "string", description: "시간대가 붙은 ISO 8601 (예: 2026-11-21T13:05:00+09:00). 비우면 최신 배포 코드." },
       },
       required: ["repo"],
     },

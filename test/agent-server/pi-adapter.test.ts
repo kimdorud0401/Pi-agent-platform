@@ -490,3 +490,32 @@ test("code_at: abort와 프로세스 종료는 진행 중인 handle의 signal을
   await h.stop();
   assert.equal(s2.aborted, true);
 });
+
+test("code_at: abort는 signal을 무시하는 handle에도 cancelled를 한 번 쓰고 곧 돌아옴, 늦은 결과는 버림", async () => {
+  let done!: (s: string) => void, called = false;
+  const spec = fakeSpec({ codeAt: { toolPath: "x", handle: () => { called = true; return new Promise<string>((r) => (done = r)); } } });
+  const h: any = await piAdapter.start(spec);
+  await h.send(REQ('{"repo":"r1"}'), () => {});
+  while (!called) await sleep(10);
+  assert.equal(h.codeCalls.size, 1);
+  const t0 = Date.now();
+  await h.abort();
+  assert.ok(Date.now() - t0 < 3000);
+  assert.equal(h.codeCalls.size, 0);
+  done("late");
+  await sleep(200);
+  const r = await uiResponses(spec.cwd);
+  assert.deepEqual(r.map((x) => [x.id, x.value]), [["u1", '{"ok":false,"error":"cancelled"}']]);
+  await h.stop();
+});
+
+test("code_at: Error가 아닌 거절이나 문자열이 아닌 결과는 고정 문구", async () => {
+  let n = 0;
+  const spec = fakeSpec({ codeAt: { toolPath: "x", handle: async () => { if (n++ === 0) throw "secret path /x"; return 5 as any; } } });
+  const h = await piAdapter.start(spec);
+  await h.send(REQ('{"repo":"r1"}'), () => {});
+  await h.send(REQ('{"repo":"r1"}'), () => {});
+  const r = await uiResponses(spec.cwd, 2);
+  assert.deepEqual(r.map((x) => x.value), Array(2).fill('{"ok":false,"error":"repository not available"}'));
+  await h.stop();
+});

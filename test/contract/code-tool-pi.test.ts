@@ -50,3 +50,33 @@ test("실제 Pi: handle이 던진 오류는 도구 결과에 보이고 tool_end�
   assert.ok(r.result.includes("unknown repository"), r.result);
   assert.ok(r.ends.length === 1 && r.ends.every((e: any) => e.name === "code_at" && e.ok === false), JSON.stringify(r.ends));
 });
+
+test("실제 Pi: handle이 끝나지 않는 중에 abort하면 send가 aborted로 끝나고 다음 send가 동작", T, async () => {
+  const m = await startFakeModel();
+  const base = mkdtempSync(path.join(tmpdir(), "ca-pi-"));
+  const root = path.join(base, "root"), agentDir = path.join(base, "agent"), sessionDir = path.join(base, "sessions");
+  for (const d of [root, agentDir, sessionDir]) mkdirSync(d, { recursive: true });
+  writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { internal: { baseUrl: m.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
+  const profile: Profile = {
+    name: "p", agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read"], isolation: "account",
+    allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, sessionWorkspace: false, idleTimeoutSec: 600, agentDir,
+  };
+  let called!: () => void;
+  const pending = new Promise<void>((r) => (called = r));
+  const spec: StartSpec = { profile, cliPath: process.env.PI_CLI ?? "", agentDir, sessionDir, sessionId: "s1", cwd: root, allowedRoots: [root, sessionDir], guardPath: GUARD, codeAt: { toolPath: CODE_TOOL_PATH, handle: () => { called(); return new Promise<string>(() => {}); } } };
+  const h = await piAdapter.start(spec);
+  try {
+    m.queueToolCall("code_at", { repo: "r1" });
+    const t0 = Date.now();
+    const first = h.send("go", () => {});
+    const outcome = first.then(() => "resolved", (e) => String(e?.message));
+    await pending;
+    await h.abort();
+    const res = await outcome;
+    console.log("real Pi after abort:", res, `${Date.now() - t0} ms`);
+    assert.match(res, /aborted/);
+    assert.ok(Date.now() - t0 < 8000);
+    m.queueToolCall("__text__", {});
+    await h.send("again", () => {});
+  } finally { await h.stop(); await m.close(); }
+});

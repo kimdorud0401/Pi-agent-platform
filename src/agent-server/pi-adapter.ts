@@ -98,6 +98,7 @@ class PiHandle implements AgentHandle {
   private proc: JsonlProcess;
   private running = 0;
   private runSettled = false;
+  private abortAsked = false; // abort() was called during the current send
   private exited = false;
   private userExitCbs: (() => void)[] = [];
   // Waiters of in-flight send/abort calls; each removes itself, so nothing accumulates on the process.
@@ -162,6 +163,7 @@ class PiHandle implements AgentHandle {
     const emit = (e: AgentEvent) => safe(() => onEvent(e));
     let lastStop: string | undefined, lastError: string | undefined;
     this.lastStop = undefined;
+    this.abortAsked = false;
     let settle!: () => void, fail!: (e: Error) => void;
     const settled = new Promise<void>((res, rej) => { settle = res; fail = rej; });
     settled.catch(() => {}); // may reject while we are still awaiting the prompt response
@@ -194,7 +196,7 @@ class PiHandle implements AgentHandle {
       // lastStop undefined means no assistant message ended in this run, so `text` would be an older answer.
       this.lastStop = lastStop;
       if (lastStop === undefined || lastStop === "error" || lastStop === "aborted" || !text) {
-        const err = new ModelError(lastStop === "aborted" ? "run aborted" : "model returned no answer");
+        const err = new ModelError(lastStop === "aborted" || (lastStop === "error" && this.abortAsked) ? "run aborted" : "model returned no answer");
         // For the lot wiki's failure handling only; non-enumerable so no log or response ever carries it.
         Object.defineProperty(err, "piDetail", { value: { stopReason: lastStop, errorMessage: lastError, emptyText: !text } satisfies PiDetail });
         throw err;
@@ -212,15 +214,19 @@ class PiHandle implements AgentHandle {
   }
 
   async abort(): Promise<void> {
-    this.abortCodeCalls(true); // before Pi gets the abort command
-    if (this.exited) return;
+    if (this.exited) return this.abortCodeCalls(false);
+    this.abortAsked = true;
     let wake!: () => void;
     const woken = new Promise<boolean>((r) => (wake = () => r(true)));
     const off = this.proc.onEvent((ev) => ev.type === "agent_settled" && wake());
     this.exitWaiters.add(wake);
     let timer: NodeJS.Timeout | undefined;
     try {
-      await this.proc.request({ type: "abort" }).catch(() => {});
+      // request() writes at once: Pi reads abort first, then the cancelled answers, so the run ends aborted (the other order lets it start another model call).
+      // Pi reports an abort that hits its model call as stopReason "error" ("This operation was aborted") about half the time, so send() also checks abortAsked.
+      const aborted = this.proc.request({ type: "abort" }).catch(() => {});
+      this.abortCodeCalls(true);
+      await aborted;
       if (this.running === 0 || this.runSettled) return; // nothing left to settle
       const timedOut = new Promise<boolean>((r) => (timer = setTimeout(() => r(false), ABORT_WAIT_MS)));
       if (!(await Promise.race([woken, timedOut]))) await this.proc.stop(0); // Pi ignored abort: force kill

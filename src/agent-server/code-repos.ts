@@ -3,8 +3,7 @@ import { randomUUID } from "node:crypto";
 import { access, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertName } from "../shared/names.ts";
-import { readJson, writeJson } from "../shared/json-file.ts";
-import { acquireLease, releaseLease, renewLease } from "../shared/lease.ts";
+import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 
 export type CodeRepo = { name: string; url: string; branch: string };
 export class CodeError extends Error {}
@@ -32,6 +31,8 @@ export type CodeAtResult = { path: string; commit: string; text: string; created
 export type CodeReposConfig = {
   file: string; root: string; instanceId: string; fetchSec: number; keepDays: number; timeoutSec: number;
   now: () => number; log: (m: string) => void;
+  // test seams: wait for a busy fetch lock, and the rename cleanup uses to move a folder out of at/
+  _lockWaitMs?: number; _rename?: typeof rename;
 };
 export type CodeRepos = {
   names(): Promise<string[]>;
@@ -41,13 +42,15 @@ export type CodeRepos = {
 };
 
 // GIT_LFS_SKIP_SMUDGE: never download LFS objects while checking out.
-const git = (args: string[], env: Record<string, string | undefined> = {}) =>
+// Every git call has a time limit (the process is killed on expiry), or a remote that stops answering would hang the lock forever.
+const runGit = (args: string[], env: Record<string, string | undefined>, timeout: number) =>
   new Promise<string>((resolve, reject) =>
-    execFile("git", args, { env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1", ...env }, maxBuffer: 16 << 20, windowsHide: true }, (err, out, errOut) =>
+    execFile("git", args, { env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1", ...env }, maxBuffer: 16 << 20, windowsHide: true, timeout, killSignal: "SIGKILL" }, (err, out, errOut) =>
       err ? reject(new Error(`git ${args[0]} failed: ${errOut || err.message}`)) : resolve(out)));
+const CLONE_MS = 1_800_000, LOCK_WAIT_MS = 15_000, LOCK_STALE_MS = CLONE_MS + 60_000;
 
 export async function gitAvailable(): Promise<boolean> {
-  try { await git(["--version"]); return true; } catch { return false; }
+  try { await runGit(["--version"], {}, 30_000); return true; } catch { return false; }
 }
 
 const TIME_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/;
@@ -73,84 +76,99 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     return lastGood;
   };
 
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const readFetched = async (name: string) => (await readJson<{ at: number }>(join(dirOf(name), "fetched.json")).catch(() => null))?.at ?? null;
+  const fetchMs = cfg.fetchSec * 1000, localMs = cfg.timeoutSec * 1000;
+  const git = (args: string[], env: Record<string, string | undefined> = {}, ms = localMs) => runGit(args, env, ms);
+  const readFetched = async (name: string) => readJson<{ at: number; failedAt?: number }>(join(dirOf(name), "fetched.json")).catch(() => null);
+  const mv = cfg._rename ?? rename;
 
-  // Old versions go; the branch head stays however old, and tmp leftovers of crashed requests go after a day. Runs inside the fetch lease.
+  // Old versions go; the branch head stays however old, and tmp leftovers of crashed requests go after a day. Runs inside the fetch lock.
+  // A folder is renamed out of at/ before it is deleted, so a half-deleted version is never visible there; each removal is on its own.
   const cleanup = async (r: CodeRepo, gitDir: string) => {
+    const tmp = join(dirOf(r.name), "tmp"), at = atDir(r.name), cutoff = cfg.now() - cfg.keepDays * 86_400_000;
     try {
       const head = (await git(["--git-dir", gitDir, "rev-parse", `refs/heads/${r.branch}`])).trim();
-      const cutoff = cfg.now() - cfg.keepDays * 86_400_000, at = atDir(r.name);
       const commits = new Set((await readdir(at).catch(() => [] as string[])).map((n) => n.replace(/\.used$/, "")).filter((n) => /^[0-9a-f]{40}$/.test(n) && n !== head));
       for (const c of commits) {
-        const st = (await stat(join(at, `${c}.used`)).catch(() => null)) ?? (await stat(join(at, c)).catch(() => null));
-        if (st && st.mtimeMs < cutoff) { await rm(join(at, c), { recursive: true, force: true }); await rm(join(at, `${c}.used`), { force: true }); }
-      }
-      const tmp = join(dirOf(r.name), "tmp");
-      for (const n of await readdir(tmp).catch(() => [] as string[])) {
-        const st = await stat(join(tmp, n)).catch(() => null);
-        if (st && st.mtimeMs < cfg.now() - 86_400_000) await rm(join(tmp, n), { recursive: true, force: true });
+        try {
+          const st = (await stat(join(at, `${c}.used`)).catch(() => null)) ?? (await stat(join(at, c)).catch(() => null));
+          if (!st || st.mtimeMs >= cutoff) continue;
+          const gone = join(tmp, randomUUID());
+          if (await exists(join(at, c))) await mv(join(at, c), gone);
+          await rm(join(at, `${c}.used`), { force: true });
+          await rm(gone, { recursive: true, force: true });
+        } catch (e: any) { cfg.log(`code repo ${r.name}: cleanup of ${c} failed: ${e.message}`); }
       }
     } catch (e: any) { cfg.log(`code repo ${r.name}: cleanup failed: ${e.message}`); }
+    for (const n of await readdir(tmp).catch(() => [] as string[])) {
+      try {
+        const st = await stat(join(tmp, n)).catch(() => null);
+        if (st && st.mtimeMs < cfg.now() - 86_400_000) await rm(join(tmp, n), { recursive: true, force: true });
+      } catch (e: any) { cfg.log(`code repo ${r.name}: tmp sweep of ${n} failed: ${e.message}`); }
+    }
   };
 
-  // Clone or fetch one repo under its lease. Returns whether a fetch/clone ran and whether it failed (a failed fetch keeps the old copy).
-  const doSync = async (r: CodeRepo): Promise<{ fetched: boolean; failed: boolean }> => {
-    const dir = dirOf(r.name), gitDir = join(dir, "repo.git"), leaseFile = join(dir, "lease.json");
+  type Synced = { fetched: boolean; failed: boolean };
+  // Clone or fetch one repo under a lock folder (nothing is left behind). `failed` means the copy we have may be old.
+  const doSync = async (r: CodeRepo, deadline: number): Promise<Synced> => {
+    const dir = dirOf(r.name), gitDir = join(dir, "repo.git");
     const meta = (f: string, v: unknown) => exists(join(dir, f)).then(async (ok) => { if (!ok) await writeJson(join(dir, f), v); });
     await mkdir(join(dir, "tmp"), { recursive: true });
-    const have = await exists(gitDir);
-    if (have) {
+    // fresh: nothing to do; backoff: a fetch failed less than fetchSec ago, answer from the copy; stale: fetch.
+    const check = async (since: number) => {
+      const f = await readFetched(r.name);
+      if (!f) return "stale";
+      if (cfg.now() - f.at <= fetchMs || f.at > since) return "fresh";
+      return f.failedAt !== undefined && cfg.now() - f.failedAt <= fetchMs ? "backoff" : "stale";
+    };
+    const have0 = await exists(gitDir);
+    let since = -1;
+    if (have0) {
       const o = await readJson<{ url?: string; branch?: string }>(join(dir, "origin.json")).catch(() => null);
       if (o && (o.url !== r.url || o.branch !== r.branch)) throw new Error("origin.json differs from the configured url/branch");
       // repo.git present but metadata missing (crash after the rename): rewrite it from the current config.
       await meta("origin.json", { url: r.url, branch: r.branch });
       await meta("fetched.json", { at: cfg.now() });
+      since = (await readFetched(r.name))?.at ?? -1;
+      const s = await check(Infinity);
+      if (s !== "stale") return { fetched: false, failed: s === "backoff" };
     }
-    // Fresh by our rule, or a newer fetch by another server while we waited.
-    const fresh = async (since: number) => { const at = await readFetched(r.name); return at !== null && (cfg.now() - at <= cfg.fetchSec * 1000 || at > since); };
-    const startAt = have ? await readFetched(r.name) : null;
-    if (have && startAt !== null && cfg.now() - startAt <= cfg.fetchSec * 1000) return { fetched: false, failed: false };
-    const deadline = Date.now() + cfg.timeoutSec * 1000;
-    while (!(await acquireLease(leaseFile, cfg.instanceId, cfg.instanceId, 30_000))) {
-      if (Date.now() > deadline) throw new CodeError("timed out");
-      await sleep(500);
-      if ((await exists(gitDir)) && (await fresh(startAt ?? -1))) return { fetched: false, failed: false };
-    }
-    const timer = setInterval(() => { renewLease(leaseFile, cfg.instanceId, 30_000).then((ok) => ok || cfg.log(`code repo ${r.name}: lease lost`), (e) => cfg.log(`code repo ${r.name}: lease renew: ${e.message}`)); }, 10_000);
-    timer.unref();
-    try {
-      if (have && (await fresh(startAt ?? -1))) return { fetched: false, failed: false };
+    let timer: NodeJS.Timeout | undefined;
+    const work = withLock<Synced>(join(dir, "fetch"), async () => {
+      clearTimeout(timer);
+      const have = await exists(gitDir);
+      if (have) {
+        const s = await check(since);
+        if (s !== "stale") return { fetched: false, failed: s === "backoff" };
+      }
       let failed = false;
-      if (!(await exists(gitDir))) {
+      if (!have) {
         // Clone beside the final place and rename, so repo.git is never half-written.
         const part = join(dir, "tmp", `${randomUUID()}.git`);
         try {
-          await git(["clone", "--bare", "--single-branch", "--branch", r.branch, "--", r.url, part]);
+          await git(["clone", "--bare", "--single-branch", "--branch", r.branch, "--", r.url, part], {}, CLONE_MS);
           await renameRetry(part, gitDir).catch(async (e) => { if (!(await exists(gitDir))) throw e; });
         } finally { await rm(part, { recursive: true, force: true }); }
         await meta("origin.json", { url: r.url, branch: r.branch });
         await writeJson(join(dir, "fetched.json"), { at: cfg.now() });
       } else {
         try {
-          await git(["--git-dir", gitDir, "fetch", "--prune", "--", "origin", `+refs/heads/${r.branch}:refs/heads/${r.branch}`]);
+          await git(["--git-dir", gitDir, "fetch", "--prune", "--", "origin", `+refs/heads/${r.branch}:refs/heads/${r.branch}`], {}, localMs / 2);
           await writeJson(join(dir, "fetched.json"), { at: cfg.now() });
-        } catch (e: any) { failed = true; cfg.log(`code repo ${r.name}: fetch failed, using the copy we have: ${e.message}`); }
+        } catch (e: any) {
+          failed = true;
+          cfg.log(`code repo ${r.name}: fetch failed, using the copy we have: ${e.message}`);
+          await writeJson(join(dir, "fetched.json"), { at: (await readFetched(r.name))?.at ?? 0, failedAt: cfg.now() }).catch(() => {});
+        }
       }
       await cleanup(r, gitDir);
       return { fetched: true, failed };
-    } finally {
-      clearInterval(timer);
-      await releaseLease(leaseFile, cfg.instanceId).catch((e) => cfg.log(`code repo ${r.name}: lease release: ${e.message}`));
-    }
-  };
-
-  // One sync per repo at a time inside this process; later callers wait for the same promise.
-  const syncing = new Map<string, Promise<{ fetched: boolean; failed: boolean }>>();
-  const sync = (r: CodeRepo) => {
-    let p = syncing.get(r.name);
-    if (!p) { p = doSync(r).finally(() => syncing.delete(r.name)); syncing.set(r.name, p); }
-    return p;
+    }, { waitMs: Math.max(0, deadline - Date.now()), staleMs: LOCK_STALE_MS });
+    work.catch(() => {});
+    if (!have0) return work.catch((e) => { throw e?.statusCode === 503 ? new CodeError("timed out") : e; });
+    // With a local copy a busy or broken lock is not worth a long wait: answer from the copy.
+    const fallback = (why: string): Synced => { cfg.log(`code repo ${r.name}: ${why}, using the copy we have`); return { fetched: false, failed: true }; };
+    const giveUp = new Promise<Synced>((res) => { timer = setTimeout(() => res(fallback("fetch lock busy")), Math.min(cfg._lockWaitMs ?? LOCK_WAIT_MS, localMs / 2)); });
+    try { return await Promise.race([work.catch((e) => fallback(`lock/fetch error ${e?.message}`)), giveUp]); } finally { clearTimeout(timer); }
   };
 
   // Files are written with checkout into a scratch work tree (no .git, no hooks), then the folder is renamed into place.
@@ -181,7 +199,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
       const t0 = Date.now(), info = { commit: "", fetched: false, why: "" };
       const line = () => cfg.log(`code_at repo=${req.repo} time=${req.time ?? "latest"} commit=${info.commit || "-"} fetched=${info.fetched} ms=${Date.now() - t0}${info.why ? ` error=${info.why}` : ""}`);
       // The work is not stopped on timeout or abort: a started fetch also serves other sessions.
-      const work = resolveOnce(req, info);
+      const work = resolveOnce(req, info, t0 + cfg.timeoutSec * 1000);
       work.catch(() => {});
       let timer: NodeJS.Timeout | undefined, onAbort: (() => void) | undefined;
       const limit = new Promise<never>((_, reject) => {
@@ -206,10 +224,10 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     names: async () => (await list()).map((r) => r.name),
     atDir,
     warm() {
-      void list().then((rs) => Promise.all(rs.map((r) => sync(r).catch((e) => cfg.log(`code repo ${r.name}: warm failed: ${e.message}`)))));
+      void list().then((rs) => Promise.all(rs.map((r) => doSync(r, Date.now() + localMs).catch((e) => cfg.log(`code repo ${r.name}: warm failed: ${e.message}`)))));
     },
   };
-  async function resolveOnce(req: Parameters<CodeRepos["resolve"]>[0], info: { commit: string; fetched: boolean; why: string }): Promise<CodeAtResult> {
+  async function resolveOnce(req: Parameters<CodeRepos["resolve"]>[0], info: { commit: string; fetched: boolean; why: string }, deadline: number): Promise<CodeAtResult> {
       const r = (await list()).find((x) => x.name === req.repo && req.allowed.includes(x.name));
       if (!r) throw new CodeError("unknown repository");
       let seconds: number | undefined;
@@ -223,7 +241,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
       const notAvailable = (e: any): never => { cfg.log(`code repo ${r.name}: ${e.message}`); throw new CodeError("repository not available"); };
       let commit: string, when: string, fetchedAt = "", failed = false;
       try {
-        ({ fetched: info.fetched, failed } = await sync(r));
+        ({ fetched: info.fetched, failed } = await doSync(r, deadline));
         const ref = `refs/heads/${r.branch}`;
         commit = (seconds === undefined
           ? await git(["--git-dir", gitDir, "rev-parse", ref])

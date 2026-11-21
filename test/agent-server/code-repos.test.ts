@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { acquireLease, releaseLease } from "../../src/shared/lease.ts";
 import { CodeError, createCodeRepos, gitAvailable, parseCodeRepos } from "../../src/agent-server/code-repos.ts";
 
 const NOW = Date.parse("2026-06-01T00:00:00Z");
@@ -28,7 +28,7 @@ const makeOrigin = (dir: string) => {
   return origin;
 };
 
-const setup = (o: { fetchSec?: number; timeoutSec?: number; keepDays?: number } = {}) => {
+const setup = (o: { fetchSec?: number; timeoutSec?: number; keepDays?: number; lockWaitMs?: number; rename?: typeof fs.promises.rename } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "code-repos-"));
   const origin = makeOrigin(dir);
   const file = path.join(dir, "repos.json");
@@ -36,7 +36,7 @@ const setup = (o: { fetchSec?: number; timeoutSec?: number; keepDays?: number } 
   const root = path.join(dir, "code");
   const logs: string[] = [];
   let now = NOW;
-  const repos = createCodeRepos({ file, root, instanceId: "i1", fetchSec: o.fetchSec ?? 60, keepDays: o.keepDays ?? 7, timeoutSec: o.timeoutSec ?? 60, now: () => now, log: (m) => logs.push(m) });
+  const repos = createCodeRepos({ file, root, instanceId: "i1", fetchSec: o.fetchSec ?? 60, keepDays: o.keepDays ?? 7, timeoutSec: o.timeoutSec ?? 60, now: () => now, log: (m) => logs.push(m), _lockWaitMs: o.lockWaitMs, _rename: o.rename });
   const ask = (time?: string, extra: Record<string, unknown> = {}) => repos.resolve({ repo: "r1", time, allowed: ["r1"], mayCreate: true, ...extra });
   return { dir, root, repos, ask, logs, file, origin: path.join(dir, "origin"), setNow: (t: number) => { now = t; }, now: () => now };
 };
@@ -141,7 +141,7 @@ const addCommit = (origin: string, text: string, date: string) => {
   execFileSync("git", ["commit", "-m", text], { cwd: origin, env });
 };
 const DAY = 86_400_000;
-const leaseOf = (root: string) => path.join(root, "r1", "lease.json");
+const lockOf = (root: string) => path.join(root, "r1", "fetch.lock");
 
 test("fetchSec 안에서는 받아 오지 않고, 지나면 받아 온다(time 요청도)", async () => {
   const { ask, origin, setNow } = setup({ fetchSec: 60 });
@@ -193,38 +193,123 @@ test("같은 요청 10개를 동시에 보내도 모두 성공한다", async () 
   assert.deepEqual(fs.readdirSync(path.join(root, "r1", "tmp")), []);
 });
 
-test("다른 소유자의 임대가 풀리면 기다리던 요청이 끝난다", async () => {
-  const { ask, origin, setNow, root } = setup();
+const gitIn = (root: string, ...args: string[]) => execFileSync("git", ["--git-dir", path.join(root, "r1", "repo.git"), ...args], { stdio: "pipe" });
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("다른 서버가 받아 오는 중이면 중복해서 받지 않고 그 결과를 쓴다", async () => {
+  const { ask, origin, setNow, root, now } = setup({ lockWaitMs: 5000 });
   await ask();
   addCommit(origin, "v4", "2026-05-01T00:00:00Z");
   setNow(NOW + 120_000);
-  assert.ok(await acquireLease(leaseOf(root), "other", "other", 60_000));
+  fs.mkdirSync(lockOf(root));
   let done = false;
   const p = ask().then((r) => { done = true; return r; });
-  await new Promise((r) => setTimeout(r, 700));
+  await sleepMs(300);
   assert.equal(done, false);
-  await releaseLease(leaseOf(root), "other");
-  assert.equal(read((await p).path), "v4");
+  // The other server finished its fetch: it records the time, then frees the lock.
+  fs.writeFileSync(path.join(root, "r1", "fetched.json"), JSON.stringify({ at: now() }));
+  fs.rmdirSync(lockOf(root));
+  const r = await p;
+  assert.equal(read(r.path), "v3");
+  assert.ok(!r.text.includes("받아 오지 못해"));
 });
 
-test("임대가 안 풀리면 timeoutSec 뒤 timed out", async () => {
-  const { ask, setNow, root } = setup({ timeoutSec: 1 });
+test("사본이 있고 잠금이 계속 잡혀 있으면 기다리다 사본으로 답한다", async () => {
+  const { ask, setNow, root } = setup({ lockWaitMs: 300 });
   await ask();
   setNow(NOW + 120_000);
-  assert.ok(await acquireLease(leaseOf(root), "other", "other", 60_000));
-  try { await rejects(ask(), "timed out"); } finally { await releaseLease(leaseOf(root), "other"); }
+  fs.mkdirSync(lockOf(root));
+  try {
+    const t0 = Date.now();
+    const r = await ask();
+    assert.equal(read(r.path), "v3");
+    assert.ok(r.text.includes("받아 오지 못해"));
+    assert.ok(Date.now() - t0 < 3000);
+  } finally { fs.rmdirSync(lockOf(root)); }
+});
+
+test("사본이 없고 잠금이 안 풀리면 timeoutSec 뒤 timed out", async () => {
+  const { ask, root } = setup({ timeoutSec: 1 });
+  fs.mkdirSync(lockOf(root), { recursive: true });
+  try { await rejects(ask(), "timed out"); } finally { fs.rmdirSync(lockOf(root)); }
 });
 
 test("기다리는 중 abort하면 곧 timed out으로 거절된다", async () => {
   const { ask, setNow, root } = setup({ timeoutSec: 30 });
   await ask();
   setNow(NOW + 120_000);
-  assert.ok(await acquireLease(leaseOf(root), "other", "other", 60_000));
+  fs.mkdirSync(lockOf(root));
   const ac = new AbortController();
   const t0 = Date.now();
   const p = ask(undefined, { signal: ac.signal });
   setTimeout(() => ac.abort(), 100);
-  try { await rejects(p, "timed out"); assert.ok(Date.now() - t0 < 2000); } finally { await releaseLease(leaseOf(root), "other"); }
+  try { await rejects(p, "timed out"); assert.ok(Date.now() - t0 < 2000); } finally { fs.rmdirSync(lockOf(root)); }
+});
+
+test("응답이 없는 원격은 git 제한 시간에 끊기고 사본으로 답하며, 다음 요청은 막히지 않는다", async () => {
+  const { ask, setNow, root, origin } = setup({ timeoutSec: 2, fetchSec: 60 });
+  await ask();
+  const sockets: net.Socket[] = [];
+  const srv = net.createServer((s) => { s.on("error", () => {}); sockets.push(s); });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    gitIn(root, "config", "remote.origin.url", `git://127.0.0.1:${(srv.address() as net.AddressInfo).port}/x`);
+    setNow(NOW + 120_000);
+    const r = await ask();
+    assert.equal(read(r.path), "v3");
+    assert.ok(r.text.includes("받아 오지 못해"));
+    assert.ok(!fs.existsSync(lockOf(root)));
+    gitIn(root, "config", "remote.origin.url", origin);
+    addCommit(origin, "v4", "2026-05-01T00:00:00Z");
+    setNow(NOW + 300_000);
+    assert.equal(read((await ask()).path), "v4");
+  } finally { for (const s of sockets) s.destroy(); srv.close(); }
+});
+
+test("받아 오기가 실패하면 fetchSec 동안 다시 시도하지 않는다", async () => {
+  const { ask, setNow, root, origin } = setup({ fetchSec: 60 });
+  await ask();
+  gitIn(root, "config", "remote.origin.url", path.join(path.dirname(origin), "missing"));
+  setNow(NOW + 120_000);
+  assert.ok((await ask()).text.includes("받아 오지 못해"));
+  assert.ok(JSON.parse(fs.readFileSync(path.join(root, "r1", "fetched.json"), "utf8")).failedAt);
+  gitIn(root, "config", "remote.origin.url", origin);
+  addCommit(origin, "v4", "2026-05-01T00:00:00Z");
+  setNow(NOW + 150_000);
+  const mid = await ask();
+  assert.equal(read(mid.path), "v3");
+  assert.ok(mid.text.includes("받아 오지 못해"));
+  setNow(NOW + 190_000);
+  const later = await ask();
+  assert.equal(read(later.path), "v4");
+  assert.ok(!later.text.includes("받아 오지 못해"));
+});
+
+test("정리 중 한 폴더를 못 지워도 나머지와 tmp 청소는 계속된다", async () => {
+  let n = 0;
+  const { ask, origin, setNow, root } = setup({ keepDays: 7, rename: (a, b) => (n++ === 0 ? Promise.reject(new Error("locked")) : fs.promises.rename(a, b)) });
+  const old = [await ask("2026-01-20T00:00:00Z"), await ask("2026-02-20T00:00:00Z"), await ask("2026-03-20T00:00:00Z")];
+  const stale = path.join(root, "r1", "tmp", "stale");
+  fs.mkdirSync(stale);
+  fs.utimesSync(stale, (NOW - 2 * DAY) / 1000, (NOW - 2 * DAY) / 1000);
+  setNow(NOW + 8 * DAY);
+  addCommit(origin, "v4", "2026-05-01T00:00:00Z");
+  await ask();
+  const left = old.filter((r) => fs.existsSync(r.path));
+  assert.equal(left.length, 1);
+  assert.ok(fs.existsSync(path.join(left[0].path, "a.txt")));
+  assert.deepEqual(fs.readdirSync(path.join(root, "r1", "tmp")), []);
+  assert.deepEqual(fs.readdirSync(path.join(root, "r1")).filter((x) => x.includes("lock")), []);
+});
+
+test("origin.json: url만 바뀌어도 막고, 없어지면 다시 쓴다", async () => {
+  const { ask, file, origin, root } = setup();
+  await ask();
+  fs.rmSync(path.join(root, "r1", "origin.json"));
+  await ask();
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, "r1", "origin.json"), "utf8")), { url: origin, branch: "release" });
+  fs.writeFileSync(file, JSON.stringify([{ name: "r1", url: `${origin}-moved`, branch: "release" }]));
+  await rejects(ask(), "repository not available");
 });
 
 test("정리: 오래된 커밋 폴더와 하루 넘은 tmp만 지우고 브랜치 맨 앞은 남긴다", async () => {

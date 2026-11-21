@@ -17,8 +17,10 @@ const makeOrigin = (dir: string) => {
   git(["init", "-b", "release"]);
   git(["config", "user.name", "t"]);
   git(["config", "user.email", "t@example.com"]);
+  git(["config", "core.autocrlf", "false"]);
   for (const [i, date] of ["2026-01-10T00:00:00Z", "2026-02-10T00:00:00Z", "2026-03-10T00:00:00Z"].entries()) {
     fs.writeFileSync(path.join(origin, "a.txt"), `v${i + 1}`);
+    fs.writeFileSync(path.join(origin, "lf.txt"), "a\nb\n");
     git(["add", "."]);
     git(["commit", "-m", `c${i + 1}`], date);
   }
@@ -101,4 +103,31 @@ test("동시에 같은 커밋을 만들어도 둘 다 성공한다", async () =>
   assert.equal(read(a.path), "v3");
   const tmp = path.join(root, "r1", "tmp");
   assert.deepEqual(fs.readdirSync(tmp), []);
+});
+
+test("호스트 git 설정과 상관없이 줄 끝이 그대로다", async () => {
+  const { ask } = setup();
+  const env = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.autocrlf", GIT_CONFIG_VALUE_0: "true" };
+  Object.assign(process.env, env);
+  try {
+    const r = await ask();
+    assert.equal(fs.readFileSync(path.join(r.path, "lf.txt"), "utf8"), "a\nb\n");
+  } finally { for (const k of Object.keys(env)) delete process.env[k]; }
+});
+
+test("fetched.json이 없어진 저장소도 다음 요청에서 다시 쓰고 성공한다", async () => {
+  const { ask, root } = setup();
+  await ask();
+  fs.rmSync(path.join(root, "r1", "fetched.json"));
+  assert.equal(read((await ask("2026-02-10T00:00:00Z")).path), "v2");
+  assert.ok(fs.existsSync(path.join(root, "r1", "fetched.json")));
+  assert.deepEqual(fs.readdirSync(path.join(root, "r1", "tmp")), []);
+});
+
+test("resolve에서 새는 일반 오류는 repository not available로 바뀐다", async () => {
+  const { repos, logs } = setup();
+  fs.mkdirSync(path.join(repos.atDir("r1"), ".."), { recursive: true });
+  fs.writeFileSync(repos.atDir("r1"), "file, not a folder");
+  await rejects(repos.resolve({ repo: "r1", allowed: ["r1"], mayCreate: true }), "repository not available");
+  assert.ok(logs.length > 0);
 });

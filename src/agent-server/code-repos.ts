@@ -40,10 +40,9 @@ export type CodeRepos = {
 };
 
 // GIT_LFS_SKIP_SMUDGE: never download LFS objects while checking out.
-const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1" };
 const git = (args: string[], env: Record<string, string | undefined> = {}) =>
   new Promise<string>((resolve, reject) =>
-    execFile("git", args, { env: { ...GIT_ENV, ...env }, maxBuffer: 16 << 20, windowsHide: true }, (err, out, errOut) =>
+    execFile("git", args, { env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1", ...env }, maxBuffer: 16 << 20, windowsHide: true }, (err, out, errOut) =>
       err ? reject(new Error(`git ${args[0]} failed: ${errOut || err.message}`)) : resolve(out)));
 
 export async function gitAvailable(): Promise<boolean> {
@@ -52,6 +51,16 @@ export async function gitAvailable(): Promise<boolean> {
 
 const TIME_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/;
 const exists = (p: string) => access(p).then(() => true, () => false);
+
+// Windows can refuse a rename for a moment (antivirus, indexer); retry while the destination is still free.
+async function renameRetry(from: string, to: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    try { return await rename(from, to); } catch (e: any) {
+      if (process.platform !== "win32" || i >= 5 || !["EPERM", "EBUSY", "EACCES"].includes(e?.code) || (await exists(to))) throw e;
+      await new Promise((r) => setTimeout(r, 20 * (i + 1)));
+    }
+  }
+}
 
 export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
   const dirOf = (name: string) => join(cfg.root, name);
@@ -70,11 +79,19 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     let p = cloning.get(r.name);
     if (!p) {
       p = (async () => {
-        if (await exists(gitDir)) return;
-        await mkdir(dirOf(r.name), { recursive: true });
-        await git(["clone", "--bare", "--single-branch", "--branch", r.branch, r.url, gitDir]);
-        await writeJson(join(dirOf(r.name), "origin.json"), { url: r.url, branch: r.branch });
-        await writeJson(join(dirOf(r.name), "fetched.json"), { at: cfg.now() });
+        const meta = (f: string, v: unknown) => exists(join(dirOf(r.name), f)).then(async (ok) => { if (!ok) await writeJson(join(dirOf(r.name), f), v); });
+        await mkdir(join(dirOf(r.name), "tmp"), { recursive: true });
+        if (!(await exists(gitDir))) {
+          // Clone beside the final place and rename, so repo.git is never half-written.
+          const part = join(dirOf(r.name), "tmp", `${randomUUID()}.git`);
+          try {
+            await git(["clone", "--bare", "--single-branch", "--branch", r.branch, "--", r.url, part]);
+            await renameRetry(part, gitDir).catch(async (e) => { if (!(await exists(gitDir))) throw e; });
+          } finally { await rm(part, { recursive: true, force: true }); }
+        }
+        // repo.git present but metadata missing (crash after the rename): rewrite it from the current config.
+        await meta("origin.json", { url: r.url, branch: r.branch });
+        await meta("fetched.json", { at: cfg.now() });
       })().finally(() => cloning.delete(r.name));
       cloning.set(r.name, p);
     }
@@ -86,10 +103,12 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     const tmpRoot = join(dirOf(name), "tmp"), id = randomUUID(), work = join(tmpRoot, id), index = join(tmpRoot, `${id}.index`);
     await mkdir(work, { recursive: true });
     try {
-      await git(["--git-dir", gitDir, "--work-tree", work, "-c", `core.hooksPath=${join(tmpRoot, "no-hooks")}`, "checkout", "-f", commit, "--", "."], { GIT_INDEX_FILE: index });
+      await git(["--git-dir", gitDir, "--work-tree", work, "-c", `core.hooksPath=${join(tmpRoot, "no-hooks")}`,
+        // Same bytes on every host: no line-ending rewrite, no LFS filter, and links become plain text files so they cannot point out of the folder.
+        "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", "core.symlinks=false", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", "checkout", "-f", commit, "--", "."], { GIT_INDEX_FILE: index });
       await mkdir(atDir(name), { recursive: true });
       try {
-        await rename(work, dest);
+        await renameRetry(work, dest);
         return true;
       } catch (e: any) {
         // Another request made the same commit first; its folder is as good as ours (Windows reports EPERM).
@@ -103,9 +122,20 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
   };
 
   return {
+    async resolve(req) {
+      try { return await resolveOnce(req); } catch (e: any) {
+        if (e instanceof CodeError) throw e;
+        cfg.log(`code repo ${req.repo}: ${e?.message ?? e}`);
+        throw new CodeError("repository not available");
+      }
+    },
     names: async () => (await list()).map((r) => r.name),
     atDir,
-    async resolve(req) {
+    warm() {
+      void list().then((rs) => Promise.all(rs.map((r) => ensureRepo(r).catch((e) => cfg.log(`code repo ${r.name}: warm failed: ${e.message}`)))));
+    },
+  };
+  async function resolveOnce(req: Parameters<CodeRepos["resolve"]>[0]): Promise<CodeAtResult> {
       const r = (await list()).find((x) => x.name === req.repo && req.allowed.includes(x.name));
       if (!r) throw new CodeError("unknown repository");
       let seconds: number | undefined;
@@ -136,15 +166,10 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
       }
       // The .used mtime tells cleanup (later task) which versions are still wanted.
       const used = `${dest}.used`;
-      await writeFile(used, "", { flag: "a" });
-      await utimes(used, cfg.now() / 1000, cfg.now() / 1000);
+      try { await writeFile(used, "", { flag: "a" }); await utimes(used, cfg.now() / 1000, cfg.now() / 1000); } catch (e: any) { cfg.log(`code repo ${r.name}: .used not updated: ${e.message}`); }
       const basis = req.time !== undefined
         ? `요청 시각 ${req.time} 기준으로 고른 추정이다(배포 기록이 아니라 커밋 시각 기준).`
         : `최신 배포 코드다(마지막으로 받아 온 시각 ${fetchedAt}).`;
       return { path: dest, commit, created, text: [`경로: ${dest}`, `커밋: ${commit} (${when})`, `브랜치: ${r.branch}`, basis].join("\n") };
-    },
-    warm() {
-      void list().then((rs) => Promise.all(rs.map((r) => ensureRepo(r).catch((e) => cfg.log(`code repo ${r.name}: warm failed: ${e.message}`)))));
-    },
-  };
+  }
 }

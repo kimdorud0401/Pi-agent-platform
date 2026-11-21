@@ -27,7 +27,8 @@ const agentPort = await new Promise((res) => {
 	const s = net.createServer().listen(0, "127.0.0.1", () => { const x = s.address().port; s.close(() => res(x)); });
 });
 const mgr = new SessionManager({
-	nfsRoot, logRoot, serverId: "local", addr: `127.0.0.1:${agentPort}`, maxActive, localRunDir: path.join(root, "run"),
+	nfsRoot, logRoot, serverId: "local", addr: `127.0.0.1:${agentPort}`, maxActive, extraPathRoots: [], // main.ts always passes the roots; without them GET /internal/extra-paths threw a TypeError (500)
+	localRunDir: path.join(root, "run"),
 	adapters: { pi: piAdapter }, cliPathFor: () => fakePi,
 });
 const agent = buildAgentServer(mgr, TOKEN, { maxActive });

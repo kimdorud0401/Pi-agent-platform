@@ -546,6 +546,13 @@ test("POST /v1/sessions의 extraPaths는 그대로 전달, 모양이 틀리면 4
   assert.equal((await e.call("GET", "/v1/extra-paths?profile=p2", e.k.alice)).status, 403);
 });
 
+test("GET /v1/extra-paths: 에이전트 서버에 추가 경로가 꺼져 있으면(roots 비어 있음) 500이 아니라 200과 꺼짐 표시", async () => {
+  const e = await mkEnv({ maxActive: [5] }); // real agent server with extraPathRoots: []
+  const g = await e.call("GET", "/v1/extra-paths?profile=p1", e.k.alice);
+  assert.equal(g.status, 200);
+  assert.deepEqual(g.json, { roots: [], sessionPaths: false, container: false, workspace: false });
+});
+
 test("POST /v1/sessions의 workspace는 1~1024자 문자열만 받아 그대로 전달, 성공하면 session_paths 감사", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const f = await fakeAgent("extra");

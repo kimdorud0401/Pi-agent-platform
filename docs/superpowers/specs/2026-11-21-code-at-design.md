@@ -42,7 +42,7 @@ a를 택했고, 실제 Pi 1.5.0으로 동작을 확인했다(아래 "확인한 �
 [{ "name": "equip-control", "url": "<git 주소>", "branch": "release" }]
 ```
 - `name`: 기존 이름 규칙(`src/shared/names.ts`)을 따른다. 폴더 이름과 도구 인자로 쓴다. 중복 불가.
-- `url`, `branch`: 비어 있지 않은 문자열. `branch`가 배포 브랜치다. `url`에 `https://사용자:비밀번호@...` 모양의 인증 정보가 있으면 파일 모양 오류로 거절한다(`CODE_REPOS_FILE: item <n>: url must not contain credentials`. 그 값은 공유 저장소와 로그에 남을 수 있다). `ssh://git@<호스트>/...`, `git@<호스트>:<팀>/<저장소>.git`, `https://<호스트>/...`, 로컬 경로는 쓸 수 있다. 인증 정보는 서비스 계정의 git 설정에 둔다.
+- `url`, `branch`: 비어 있지 않은 문자열. `branch`가 배포 브랜치다. `url`이 `http://`나 `https://`이면 `@` 앞 인증 부분이 있는 것(`https://토큰@...`, `https://사용자:비밀번호@...`)을, 그 밖의 방식이면 `사용자:비밀번호@` 모양(콜론이 든 것)을 파일 모양 오류로 거절한다(`CODE_REPOS_FILE: item <n>: url must not contain credentials`. 그 값은 공유 저장소와 로그에 남을 수 있다). `ssh://git@<호스트>/...`, `git@<호스트>:<팀>/<저장소>.git`, `https://<호스트>/...`, 로컬 경로는 쓸 수 있다. 인증 정보는 서비스 계정의 git 설정에 둔다.
 - 같은 서버 환경에 숫자 변수 셋을 더 둔다(모두 선택, 1 이상 정수, 틀리면 시작을 멈춘다): `CODE_FETCH_SEC`(기본 300, 최대 86400), `CODE_KEEP_DAYS`(기본 30, 최대 3650), `CODE_TIMEOUT_SEC`(기본 300, 최대 3600). 뜻은 아래 처리 순서와 정리에 있다.
 - 파일은 `NFS_ROOT` 밖의 로컬 경로에 둔다. 서버를 여럿 돌리면 같은 내용을 각 서버에 둔다.
 - 인증은 서버 계정의 git 설정(SSH 키, 자격 증명 저장소)을 쓴다. 서비스는 인증 정보를 읽지도 저장하지도 않는다. git은 `GIT_TERMINAL_PROMPT=0`으로 부른다(입력 대기로 멈추지 않게).

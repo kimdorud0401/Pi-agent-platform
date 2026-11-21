@@ -57,10 +57,10 @@ test("parseCodeRepos: 올바른 배열과 잘못된 모양", () => {
 
 test("parseCodeRepos: 자격 증명이 든 url은 거부하고 주소를 메시지에 싣지 않는다", () => {
   const mk = (url: string) => JSON.stringify([{ name: "r", url, branch: "b" }]);
-  for (const url of ["https://user:token@host/x.git", "ssh://git:pw@host/x.git"]) {
+  for (const url of ["https://user:token@host/x.git", "ssh://git:pw@host/x.git", "https://token@host/x.git", "http://user@host/x.git"]) {
     assert.throws(() => parseCodeRepos(mk(url)), (e: any) => /^CODE_REPOS_FILE:/.test(e.message) && !e.message.includes("token") && !e.message.includes("host") && !e.message.includes("pw"));
   }
-  for (const url of ["ssh://git@host/x.git", "git@host:team/x.git", "https://host/x.git", "/srv/repos/x.git", "C:\\repos\\x.git"]) {
+  for (const url of ["ssh://git@host/x.git", "git@host:team/x.git", "https://host/x.git", "https://host/a@b/x.git", "/srv/repos/x.git", "C:\\repos\\x.git"]) {
     assert.equal(parseCodeRepos(mk(url))[0]!.url, url);
   }
 });

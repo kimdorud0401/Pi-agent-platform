@@ -61,6 +61,8 @@ const page = await api.wikiPage(cats[0].name, items[0].name, pages[0].path); // 
 
 없거나 볼 수 없는 카테고리는 `ApiError`(`status` 404)로 던진다. 예제 화면(`index.html`)에는 이 기능이 없다.
 
+`kind`가 `code`인 카테고리는 저장소 이름만 돌려주고(`pages`와 `wikiUpdatedAt`은 null) 위키가 없어서 `wikiPages`는 404다. 위키를 끈 카테고리(`wiki: false`)는 원본 폴더를 읽지 않으므로 `libraryItems`가 빈 목록이다(켰다가 끈 카테고리는 예전에 만든 항목이 남을 수 있다).
+
 ## 알아 둘 것
 
 - 인증 키를 화면 코드나 `agent-web.js`에 넣지 않는다. 브라우저로 간 것은 사용자가 볼 수 있다.

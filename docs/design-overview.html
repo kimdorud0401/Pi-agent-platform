@@ -632,9 +632,9 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <circle class="fp" cx="935" cy="482" r="11"/><text x="935" y="487" text-anchor="middle" class="ts tb" style="fill:var(--paper)">9</text>
 <circle class="fp" cx="688" cy="108" r="11"/><text x="688" y="113" text-anchor="middle" class="ts tb" style="fill:var(--paper)">10</text>
 <circle class="fp" cx="937" cy="110" r="11"/><text x="937" y="115" text-anchor="middle" class="ts tb" style="fill:var(--paper)">11</text>
-</svg></div><figcaption><b>그림 4.</b> 웹 채팅 화면(관리자로 로그인한 모습). 왼쪽 관리 메뉴는 관리자에게만 보인다(관리자가 아니면 세션 목록만 있다). 폭 721~1024px에서 채팅 중에는 메뉴가 위쪽 ☰ 버튼으로 여는 겹침 창이 되고, 휴대폰 폭(720px 이하)에서는 메뉴와 세션 목록이 서랍으로 접힌다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
+</svg></div><figcaption><b>그림 4.</b> 웹 채팅 화면(관리자로 로그인한 모습). 왼쪽 메뉴의 관리 화면들은 관리자에게만 보이고, 채팅 권한이 있는 일반 사용자는 "채팅"과 "라이브러리"만 본다. 폭 721~1024px에서 채팅 중에는 메뉴가 위쪽 ☰ 버튼으로 여는 겹침 창이 되고, 휴대폰 폭(720px 이하)에서는 메뉴와 세션 목록이 서랍으로 접힌다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
 <div class="tbl"><table><caption>표 6. 화면 번호별 설명</caption><thead><tr><th class="c">번호</th><th>이름</th><th>하는 일</th></tr></thead><tbody>
-<tr><td class="c">1</td><td>관리 메뉴</td><td>관리자에게만 보인다. 채팅 아래에 관리 화면 11개가 세 묶음(사용자·접근 / 에이전트 설정 / 운영 현황)으로 나뉜다. 각 화면이 하는 일은 <a href="#s2-admin">다음 절</a>. 고른 화면은 주소 끝(<code>#users</code> 등)에 남아 새로고침해도 유지되고, 저장하지 않은 편집이 있으면 다른 화면으로 옮길 때 확인을 받는다</td></tr>
+<tr><td class="c">1</td><td>관리 메뉴</td><td>채팅과 그 아래의 "라이브러리"는 관리자이거나 채팅 권한이 있는 모든 사용자에게 보이고, 관리 화면 13개는 관리자에게만 보인다. 관리 화면이 세 묶음(사용자·접근 / 에이전트 설정 / 운영 현황)으로 나뉜다. 각 화면이 하는 일은 <a href="#s2-admin">다음 절</a>. 고른 화면은 주소 끝(<code>#users</code> 등)에 남아 새로고침해도 유지되고, 저장하지 않은 편집이 있으면 다른 화면으로 옮길 때 확인을 받는다</td></tr>
 <tr><td class="c">2</td><td>프로파일 선택</td><td>내가 쓸 수 있는 프로파일만 나온다. 하나도 없으면 "관리자에게 프로파일 권한을 요청하세요."</td></tr>
 <tr><td class="c">3</td><td>lot 검색</td><td>세션 목록을 lot으로 걸러 본다</td></tr>
 <tr><td class="c">4</td><td>내 세션 목록</td><td>내가 만든 세션. lot 세션은 lot 배지가 붙는다. 관리자에게는 그 아래 "다른 사용자 세션" 구역이 소유자 배지와 함께 따로 보인다</td></tr>
@@ -649,8 +649,8 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <div class="co ex"><b>화면에 나오는 안내 문구</b>"(응답 실패)", "(중단됨)", "(이전 대화 요약됨)"이 대화 중에 보일 수 있습니다. 마지막 것은 대화가 길어져 에이전트가 앞부분을 자동으로 줄였다는 뜻입니다. 로그인 만료 시에는 로그인 화면으로 돌아갑니다.</div>
 <div class="co ex"><b>로그인 화면</b>기본은 아이디·비밀번호 칸이고, 아래 버튼으로 "인증키로 로그인"으로 바꿀 수 있습니다(<code>KEY_LOGIN=false</code>면 키 로그인 주소가 없어 실패합니다). 틀리면 "아이디 또는 비밀번호가 틀립니다", 정지된 계정은 "정지된 계정입니다", 브라우저 주소가 <code>PUBLIC_URL</code>과 다르면(예: 설정은 <code>localhost</code>인데 <code>127.0.0.1</code>로 접속) "접속 주소(…)가 서버 설정(PUBLIC_URL)과 달라 요청이 거절되었습니다. 설정된 주소로 접속하거나 PUBLIC_URL을 이 주소로 바꾸세요."(…에는 지금 접속한 주소가 들어간다), 5번 틀린 뒤에는 "시도가 너무 많습니다. 5분 뒤 다시 하세요"가 보입니다. 채팅 권한이 없는 사용자는 로그인 뒤 "채팅 사용 권한이 없습니다. 관리자에게 요청하세요."만 보며, 비밀번호가 있으면 위쪽의 "비밀번호 변경"은 쓸 수 있습니다.</div>
 
-<h3 id="s2-admin">관리 화면 (왼쪽 메뉴 12개)</h3>
-<p>관리자로 로그인하면 왼쪽 메뉴에 채팅과 관리 화면 11개가 세 묶음으로 나옵니다. 화면은 같은 머리글(제목·설명·주요 버튼)과 카드·표 모양을 씁니다. 관리 탭은 모두 <code>/v1/admin/…</code> 주소만 쓰고, 관리자가 아니면 403입니다. 각 편집 구역은 따로 저장되고, 저장하지 않은 구역에는 표시가 붙습니다.</p>
+<h3 id="s2-admin">관리 화면 (왼쪽 메뉴)</h3>
+<p>관리자로 로그인하면 왼쪽 메뉴에 채팅, 라이브러리, 관리 화면 13개가 세 묶음으로 나옵니다. 화면은 같은 머리글(제목·설명·주요 버튼)과 카드·표 모양을 씁니다. 관리 탭은 모두 <code>/v1/admin/…</code> 주소만 쓰고, 관리자가 아니면 403입니다. 각 편집 구역은 따로 저장되고, 저장하지 않은 구역에는 표시가 붙습니다.</p>
 <div class="tbl"><table><caption>표 41. 관리 화면 (왼쪽 메뉴 순서, 코드 <code>web/src/App.tsx</code>의 <code>GROUPS</code>)</caption><thead><tr><th>메뉴</th><th>하는 일</th><th>근거 항목</th></tr></thead><tbody>
 <tr><td>채팅</td><td>일반 사용자와 같은 채팅 화면(그림 4)</td><td>—</td></tr>
 <tr><td>사용자·접근 › 사용자</td><td>검색, 미리 등록, 프로파일(목록에서 고르기, 없는 이름은 "없는 프로파일" 배지)·관리자·채팅·정지, 비밀번호 정하기, 사용자별 키 펼쳐 보기, "정지하고 키 모두 폐기", 삭제(남는 키 개수 경고). 본인 행의 관리자·정지·삭제는 잠김. 관리자 부여·정지는 한 번 더 확인</td><td>A-3, B-1, B-4, B-7, B-9, C-2</td></tr>
@@ -660,9 +660,10 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>에이전트 설정 › 모델 서버</td><td>사내 모델 서버 등록·수정·삭제(쓰이면 409), 서버별 모델 목록, "모델 목록 불러오기", 쓰는 프로파일 표시</td><td>D-3, D-4</td></tr>
 <tr><td>에이전트 설정 › 스킬</td><td>스킬 보관함: 폴더 올리기(검사), 보기, 삭제(쓰이면 막힘)</td><td>D-6</td></tr>
 <tr><td>에이전트 설정 › MCP</td><td>MCP 서버 등록부: 주소, 토큰, 설명, 노출 방식, 숨길 도구, "도구 불러오기"</td><td>D-5</td></tr>
+<tr><td>에이전트 설정 › 라이브러리</td><td>자료 카테고리 등록·수정·삭제: 이름(저장 뒤 변경 불가), 자료 위치, 설명, 위키 적용, 정리 지침, 볼 수 있는 프로파일. 내장 <code>lot</code> 행은 항상 맨 위(설명·위키·지침만). 위키를 새로 켜는 저장과 삭제는 확인을 받는다</td><td>—</td></tr>
 <tr><td>운영 현황 › 세션</td><td>프로파일별 전체 세션을 소유자·마지막 사용 시각 순으로 보고 골라 지우기</td><td>C-6</td></tr>
 <tr><td>운영 현황 › 서버</td><td>살아 있는 에이전트 서버의 주소, 활성 세션 수, 상한, 응답 여부</td><td>C-1</td></tr>
-<tr><td>운영 현황 › 현황</td><td>lot별 위키 쪽수·마지막 갱신 시각·미처리 구간 수·밀린 크기와 메신저 연결 현황. lot의 <b>위키</b> 버튼으로 그 lot 위키를 읽는다</td><td>C-10</td></tr>
+<tr><td>운영 현황 › 현황</td><td>자료 라이브러리 카테고리별 표(항목 수·위키 페이지·미처리·마지막 갱신), lot별 위키 쪽수·마지막 갱신 시각·미처리 구간 수·밀린 크기와 메신저 연결 현황. lot의 <b>위키</b> 버튼으로 그 lot 위키를 읽는다</td><td>C-10</td></tr>
 <tr><td>운영 현황 › 사용량</td><td>기간(UTC 날짜)과 기준(프로파일/사용자)을 골라 턴 수·입력·출력 토큰·비용(USD) 합계</td><td>D-8</td></tr>
 </tbody></table></div>
 <div class="co warn"><b>주의: 경고 띠</b>기본 관리자 <code>admin</code>의 비밀번호가 아직 <code>pass00</code>이면 관리 화면 위에 "기본 비밀번호를 바꾸세요" 띠가 뜹니다(<code>GET /v1/admin/warnings</code>). Pi 1.5 미만 프로파일에서는 1.5 전용 칸(자동 로드 끄기, 등록부 고르기, Pi 설정, 덧붙이기 방식, 템플릿, 스킬, MCP)이 잠기고 서버도 422 "이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다"로 거절합니다 <span class="bd gray">개선 목록 D-9</span>.</div>
@@ -695,6 +696,8 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><code>GET /v1/admin/warnings</code></td><td>기본 관리자 비밀번호를 아직 쓰는지</td><td>200 <code>{defaultAdminPassword}</code></td></tr>
 <tr><td><code>GET /v1/admin/servers</code></td><td>살아 있는 에이전트 서버(주소, 활성 수, 상한, 응답 여부, 2초 제한)</td><td>200</td></tr>
 <tr><td><code>GET /v1/admin/lots</code> / <code>GET /v1/admin/bridge</code></td><td>lot 처리 현황 / 메신저 연결 현황</td><td>200</td></tr>
+<tr><td><code>GET /v1/admin/library</code></td><td>자료 라이브러리 등록부(파일에 적힌 그대로)와 카테고리별 처리 현황 <code>status</code>. 파일이 틀리면 <code>categories</code>는 빈 목록이고 <code>error</code>에 이유</td><td>200 <code>{categories, error, status}</code></td></tr>
+<tr><td><code>PUT /v1/admin/library</code><br><small>{categories}</small></td><td>등록부를 파일과 같은 검사로 확인하고 저장(감사 로그에 카테고리 이름만). 나중에 저장한 쪽이 이긴다</td><td>200 저장한 내용, 모양 오류 400 <code>library.json: …</code></td></tr>
 <tr><td><code>GET /v1/admin/audit?from&amp;to&amp;subject&amp;limit</code></td><td>감사 로그 조회. 날짜는 UTC <code>YYYY-MM-DD</code>, 기본 최근 7일, 최대 92일, 1~1000건(기본 200), 최신순</td><td>200 <code>{entries, truncated}</code></td></tr>
 <tr><td><code>GET /v1/admin/usage?from&amp;to&amp;groupBy</code></td><td>사용량 합계. 기본 최근 30일, 최대 366일, <code>groupBy=profile|subject</code></td><td>200</td></tr>
 </tbody></table></div></div>
@@ -730,6 +733,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 </tbody></table></div></div>
 <div class="tabpanel" data-tab="기타·내부"><h4 class="tabt">기타·내부</h4>
 <div class="tbl"><table><caption>표 10. 그 밖의 주소</caption><thead><tr><th>주소</th><th>누가 쓰나</th><th>설명</th></tr></thead><tbody>
+<tr><td><code>GET /v1/library</code>, <code>/v1/library/:category/items</code>, <code>/v1/library/:category/:item/wiki[/…]</code></td><td>화면, 외부 시스템(로그인 + 채팅 권한 또는 키)</td><td>자료 라이브러리의 카테고리 목록, 항목 목록, 위키 페이지 목록·본문. 프로파일을 제한한 카테고리는 쓸 수 없는 호출자에게 없는 것과 같은 404 <code>category not found</code>. 코드 저장소는 <code>code</code> 카테고리로 이름만 보인다</td></tr>
 <tr><td><code>POST /mcp</code></td><td>MCP 클라이언트</td><td>MCP 접점(아래 절). GET·DELETE는 405</td></tr>
 <tr><td><code>GET /</code></td><td>브라우저</td><td>웹 화면. <a class="term" href="#g-47" data-term="CSP">CSP</a><a class="tg" href="#g-47" aria-label="CSP 용어 해설">용어</a> 헤더가 붙고 점(.)으로 시작하는 파일은 거부</td></tr>
 <tr><td><code>/internal/…</code> (에이전트 서버 8081)</td><td>관문만</td><td>내부 비밀값 헤더 <code>x-internal-token</code>이 있어야 함. <code>GET /internal/health</code> → <code>{"active":0,"max":50}</code>. 모델 바꾸기는 <code>PUT /internal/sessions/:profile/:id/model</code>, 메시지 전달 때 호출자는 <code>x-caller-subject</code> 헤더로 넘어가 사용량에 기록된다</td></tr>
@@ -925,7 +929,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 </svg></div><figcaption><b>그림 7.</b> 전체 구조도. 굵은 화살표는 요청이 흐르는 길, 점선은 공유 폴더 접근이다. 관문과 에이전트 서버 사이에는 NFS 파일 말고 다른 공유 저장소가 없다. 1.1판에서 더해진 등록부·감사 로그·사용량도 모두 NFS 파일이며 새 서비스는 없다. 관문 안의 관리 기능은 그림 29에 따로 그렸다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
 <figure class="fig" id="fig29"><div class="sc"><svg viewBox="0 0 1000 520" style="min-width:900px" role="img" aria-labelledby="f29t f29d"><title id="f29t">관문의 관리 기능과 파일</title>
 <desc id="f29d">관리자가 관문의 관리 API로 모델 서버 등록부, MCP 등록부, 스킬 보관함을 고치면 관문이 고른 프로파일의 파일로 퍼뜨린다. 로그인과 관리 변경은 감사 기록으로 audit 폴더에 쓰이고, 에이전트 서버가 턴마다 usage 폴더에 쓴 사용량을 관문이 읽어 합계를 낸다. 에이전트 서버는 세션을 시작할 때 프로파일의 agent 폴더를 복사해 Pi에 넘긴다.</desc>
-<rect class="bxp" x="20" y="40" width="180" height="60" rx="10"/><text x="110" y="66" text-anchor="middle" class="tb">관리자 (브라우저)</text><text x="110" y="86" text-anchor="middle" class="ts">관리 메뉴 11개</text>
+<rect class="bxp" x="20" y="40" width="180" height="60" rx="10"/><text x="110" y="66" text-anchor="middle" class="tb">관리자 (브라우저)</text><text x="110" y="86" text-anchor="middle" class="ts">관리 메뉴 13개</text>
 <rect class="zone" x="220" y="20" width="520" height="460" rx="14"/><text x="232" y="40" class="tb" style="fill:var(--acc-ink)">관문 (gateway)</text>
 <rect class="bxa" x="240" y="52" width="480" height="48" rx="8"/><text x="480" y="72" text-anchor="middle" class="ts tb">관리 API /v1/admin/…</text><text x="480" y="90" text-anchor="middle" class="ts">프로파일 편집: 모델 선택 · Pi 설정 · 템플릿 · 시스템 프롬프트 · 스킬 · MCP</text>
 <path class="lna" d="M200,72 L238,72" marker-end="url(#ara)"/>
@@ -955,7 +959,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 
 <h3 id="s3-comp">구성 요소 하나씩 보기</h3>
 <div class="cards">
-<div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6"/></svg>관문 (gateway)</h4><dl><dt>하는 일</dt><dd>인증키·비밀번호·쿠키 확인, 로그인 잠금, 권한 확인, 세션을 맡은 에이전트 서버로 전달, 웹 화면·MCP·관리자 API 제공, 등록부를 프로파일 파일로 퍼뜨리기, 감사 로그 쓰기, 사용량 합계</dd><dt>보관하는 것</dt><dd>없음(로그인 실패 수만 메모리). 인증 정보와 등록부는 NFS의 <code>auth/</code>(이 계정만 접근), 그 밖에 <code>audit/</code>, <code>skill-library/</code></dd><dt>왜 이렇게</dt><dd>입구를 하나로 모아 권한 검사를 한 곳에서만 한다. 상태가 없어 여러 대로 띄운다</dd></dl></div>
+<div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V9l7-5 7 5v12M9 21v-6h6v6"/></svg>관문 (gateway)</h4><dl><dt>하는 일</dt><dd>인증키·비밀번호·쿠키 확인, 로그인 잠금, 권한 확인, 세션을 맡은 에이전트 서버로 전달, 웹 화면·MCP·관리자 API 제공, 자료 라이브러리 조회와 등록부 저장, 등록부를 프로파일 파일로 퍼뜨리기, 감사 로그 쓰기, 사용량 합계</dd><dt>보관하는 것</dt><dd>없음(로그인 실패 수만 메모리). 인증 정보와 등록부는 NFS의 <code>auth/</code>(이 계정만 접근), 그 밖에 <code>audit/</code>, <code>skill-library/</code></dd><dt>왜 이렇게</dt><dd>입구를 하나로 모아 권한 검사를 한 곳에서만 한다. 상태가 없어 여러 대로 띄운다</dd></dl></div>
 <div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg>에이전트 서버</h4><dl><dt>하는 일</dt><dd>세션 <a class="term" href="#g-10" data-term="임대">임대</a> 잡기, 세션마다 Pi 하나 띄우기·내리기, 요청 대기열, 모델 바꾸기, 컨테이너 관리, 턴마다 사용량을 <code>usage/</code>에 기록</dd><dt>보관하는 것</dt><dd>없음. 로컬 실행 폴더(<code>LOCAL_RUN_DIR</code>)에 프로파일 사본을 잠시 둔다</dd><dt>왜 이렇게</dt><dd>세션마다 프로세스가 따로라 하나가 죽어도 그 세션만 영향</dd></dl></div>
 <div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Pi (세션 프로세스)</h4><dl><dt>하는 일</dt><dd>실제로 생각하고 도구를 쓰는 AI 에이전트. 모델 서버에 묻고, 허용된 폴더를 읽는다</dd><dt>보관하는 것</dt><dd>세션 파일(대화 기록)을 NFS의 세션 폴더에</dd><dt>왜 이렇게</dt><dd>공식 <a class="term" href="#g-33" data-term="RPC">RPC</a> 모드로만 다뤄 Pi 업데이트를 그대로 따라간다</dd></dl></div>
 <div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/></svg>로그 구조화 서비스</h4><dl><dt>하는 일</dt><dd>lot 로그의 늘어난 부분만 lot마다 Pi 에이전트로 읽어 마크다운 위키(<code>wiki/</code>)를 갱신. 등록한 자료 라이브러리 카테고리도 위키를 켜면 카테고리마다 같은 방식으로 돈다. 2026-11-18까지는 모델을 직접 불러 <a class="term" href="#g-15" data-term="색인">색인</a>과 <a class="term" href="#g-16" data-term="현황 요약">현황 요약</a>을 만들었다</dd><dt>보관하는 것</dt><dd><code>lots/&lt;lot&gt;/</code>(과 라이브러리 카테고리의 <code>library/&lt;카테고리&gt;/&lt;항목&gt;/</code>)의 위키 폴더, 처리 위치(<code>state.json</code>), 임대</dd><dt>왜 이렇게</dt><dd>질문에 답하는 쪽과 분리해, 로그가 몰려도 사람 응답이 늦지 않게(모델 노드도 분리)</dd></dl></div>
@@ -967,7 +971,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7"/></svg>감사 로그 파일</h4><dl><dt>하는 일</dt><dd>관리 변경, 로그인 성공·실패·잠금, 자기 비밀번호 변경, 키 원문 보기를 한 줄씩 남기고 관리 화면에서 조회</dd><dt>보관하는 것</dt><dd><code>audit/&lt;날짜&gt;-&lt;호스트-포트&gt;.jsonl</code>(관문마다 따로), 90일</dd><dt>왜 이렇게</dt><dd>관문 여러 대가 한 파일에 섞어 쓰지 않게 관문마다 파일을 나눈다. 본문·키·비밀번호는 남기지 않는다 <span class="bd gray">개선 목록 C-11</span></dd></dl></div>
 <div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>사용량 기록</h4><dl><dt>하는 일</dt><dd>에이전트 서버가 턴이 끝날 때마다 Pi에 누적 사용량을 물어 이번 턴의 차이만 한 줄 쓴다. 관문이 기간·프로파일·사용자별로 더한다</dd><dt>보관하는 것</dt><dd><code>usage/&lt;YYYY-MM&gt;-&lt;서버 id&gt;.jsonl</code>(에이전트 서버마다), 400일</dd><dt>왜 이렇게</dt><dd>Pi가 이미 세는 값을 쓰므로 모델 서버를 고치지 않는다. 쓰는 계정만 지울 수 있게 정리도 에이전트 서버가 한다 <span class="bd gray">개선 목록 D-8</span></dd></dl></div>
 <div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>코드 저장소 읽기 (<code>code_at</code>)</h4><dl><dt>하는 일</dt><dd>프로파일에서 켠 세션이 git 저장소의 코드를 읽기 전용으로 읽게 한다. 세션이 <code>code_at</code> 도구에 저장소 이름(과 선택으로 시각)을 주면 에이전트 서버가 최신 배포 코드, 또는 그 시각에 배포 브랜치 맨 앞에 있던 커밋의 코드를 폴더로 풀어 경로를 돌려준다. 시점 코드는 커밋 시각 기준의 추정이다</dd><dt>보관하는 것</dt><dd><code>agent/code/&lt;이름&gt;/</code>의 <code>repo.git</code>(원본), <code>at/&lt;커밋&gt;/</code>(풀어 둔 코드. 세션은 이 폴더만 읽는다), 잠금 폴더 <code>fetch.lock</code>. 오래 안 쓴 커밋 폴더는 정리한다</dd><dt>왜 이렇게</dt><dd>세션에 git 명령·인증·네트워크를 주지 않고, Pi 확장 도구가 표준 입출력으로 에이전트 서버에 요청하는 방식이라 컨테이너 세션에서도 같다. 기능을 켜는 에이전트 서버에는 git과 git 서버로 가는 길, 서비스 계정의 git 인증이 필요하다(운영 매뉴얼 7.12절)</dd></dl></div>
-<div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6v14H4zM14 5h6v14h-6z"/></svg>자료 라이브러리 (1단계)</h4><dl><dt>하는 일</dt><dd>lot 말고 운영자가 등록한 폴더(카테고리)를 구조화 서비스가 카테고리의 항목마다 위키로 정리하고(위키를 켠 경우), 채팅 세션이 그 원본과 위키를 읽기 전용으로 읽게 한다. 세션의 시스템 지시에는 <code>[자료 라이브러리]</code> 묶음(카테고리 이름·설명·경로)이 붙는다. lot은 내장 카테고리다. 카테고리마다 위키 정리 지침(<code>guide</code>)을 두고, 보이는 프로파일을 제한할 수 있다. 등록부가 없거나 <code>LIBRARY_ROOTS</code>가 없는 서버는 지금과 같게 동작한다</dd><dt>보관하는 것</dt><dd><code>agent/library.json</code>(등록부. 지금은 운영자가 손으로 쓴다), <code>agent/library/&lt;카테고리&gt;/&lt;항목&gt;/</code>(lot과 같은 구조의 위키·<code>state.json</code>·임대). 원본은 등록한 <code>source</code> 폴더(서버의 <code>LIBRARY_ROOTS</code> 안, 금지 구역 밖)</dd><dt>왜 이렇게</dt><dd>새 자료마다 서버 설정·프로파일·지시·화면을 고치지 않고 등록만으로 정제와 읽기가 따라오게 한다. 같은 위키 실행기를 모든 카테고리가 나눠 쓰므로 자료가 많은 카테고리가 lot 정제를 늦출 수 있다. 관문 엔드포인트, 웹 라이브러리 화면, 관리 화면에서의 편집(2단계)과 코드 저장소 표시(3단계)는 아직 없다(운영 매뉴얼 7.13절, <code>docs/library-cautions.md</code>)</dd></dl></div>
+<div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6v14H4zM14 5h6v14h-6z"/></svg>자료 라이브러리</h4><dl><dt>하는 일</dt><dd>lot 말고 운영자가 등록한 폴더(카테고리)를 구조화 서비스가 카테고리의 항목마다 위키로 정리하고(위키를 켠 경우), 채팅 세션이 그 원본과 위키를 읽기 전용으로 읽게 한다. 세션의 시스템 지시에는 <code>[자료 라이브러리]</code> 묶음(카테고리 이름·설명·경로)이 붙는다. lot은 내장 카테고리다. 카테고리마다 위키 정리 지침(<code>guide</code>)을 두고, 보이는 프로파일을 제한할 수 있다. 등록부가 없거나 <code>LIBRARY_ROOTS</code>가 없는 서버는 지금과 같게 동작한다. 사람은 웹 "라이브러리" 화면(카테고리 → 항목 → 위키)에서 읽고, 관리자는 관리 화면(에이전트 설정 › 라이브러리)에서 카테고리를 등록·수정한다(파일을 직접 고쳐도 된다). 코드 저장소는 목록에 <code>code</code> 카테고리(저장소 이름만)로 보인다</dd><dt>보관하는 것</dt><dd><code>agent/library.json</code>(등록부. 관리 화면의 저장은 관문이 쓰고, 운영자가 손으로 고쳐도 된다), <code>agent/library/&lt;카테고리&gt;/&lt;항목&gt;/</code>(lot과 같은 구조의 위키·<code>state.json</code>·임대). 원본은 등록한 <code>source</code> 폴더(서버의 <code>LIBRARY_ROOTS</code> 안, 금지 구역 밖)</dd><dt>왜 이렇게</dt><dd>새 자료마다 서버 설정·프로파일·지시·화면을 고치지 않고 등록만으로 정제와 읽기가 따라오게 한다. 같은 위키 실행기를 모든 카테고리가 나눠 쓰므로 자료가 많은 카테고리가 lot 정제를 늦출 수 있다. 관문은 등록부를 위치 검사 없이 읽고 원본 폴더를 읽지 않으므로(<code>LIBRARY_ROOTS</code>는 구조화 서비스와 에이전트 서버만) 위키 없는 카테고리는 화면에 항목 목록이 없다. 자료 위치의 허용 검사는 서버마다 읽을 때 하고, 관리 화면의 저장은 하지 않는다(운영 매뉴얼 7.13절, <code>docs/library-cautions.md</code>)</dd></dl></div>
 <div class="card"><h4><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10l3 2-3 2M12 15h5"/></svg><a class="term" href="#g-69" data-term="한 대 실행">한 대 실행</a><a class="tg" href="#g-69" aria-label="한 대 실행 용어 해설">용어</a> 도구</h4><dl><dt>하는 일</dt><dd><code>start.sh</code>(Linux)·<code>start.bat</code>(Windows)가 <code>tools/single-node.mjs</code>를 불러 한 컴퓨터에서 모든 서비스를 띄우고, 죽으면 5초 뒤 다시 띄운다</dd><dt>보관하는 것</dt><dd>설정 파일 <code>single-node.env</code> 하나, 서비스별 실행 로그</dd><dt>왜 이렇게</dt><dd>시험·소규모 운영을 계정·systemd 설정 없이 바로 시작하게 한다. 여러 대 운영은 5장의 배치를 따른다</dd></dl></div>
 </div>
 
@@ -1036,7 +1040,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 </g>
 <text x="20" y="668" class="ts">R* : agent는 lots/ 폴더 자체에 lot 폴더를 만들 수만 있고(sticky), 그 아래 파일은 읽기만 한다. usage/의 R은 기본 ACL로 새 월별 파일도 gw가 읽게 한 것이다.</text><text x="20" y="688" class="ts">색: 보라 ops · 파랑 agent · 빨강 gw 전용 · 노랑 structurer · 초록 bridge · 회색 외부 시스템 · audit/·usage/·skill-library/ 권한은 실제 NFS에서 아직 확인하지 않음</text>
 </svg></div><figcaption><b>그림 9.</b> NFS 폴더 트리와 권한. 가장 중요한 두 줄은 "auth/는 에이전트 서버에 연결하지 않는다"와 "models.json(모델 키)은 gw·agent만 읽는다"이다. 1.1판에서 더해진 모델 서버·MCP 등록부는 키·토큰이 들어 있어 <code>auth/</code> 안에 두었다. 계정 이름(ops, gw, agent, structurer, bridge)은 운영 문서의 예시다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
-<div class="co key"><b>그림에 없는 것: 자료 라이브러리</b> 위 그림은 자료 라이브러리를 그리지 않았다. <code>agent/library.json</code>(등록부, 운영자가 쓰고 구조화 서비스와 에이전트 서버가 읽는다)과 <code>agent/library/&lt;카테고리&gt;/&lt;항목&gt;/</code>(<code>lots/</code>와 같은 권한: structurer 쓰기, agent 읽기만. 세션을 시작할 때 agent가 <code>&lt;카테고리&gt;/</code> 폴더만 만든다)가 <code>lots/</code> 옆에 더해졌다. 원본 <code>source</code> 폴더는 <code>&lt;NFS&gt;/agent/</code> 밖의 <code>LIBRARY_ROOTS</code> 안에 둔다(운영 매뉴얼 7.13절). 그림은 고치지 않았다.</div>
+<div class="co key"><b>그림에 없는 것: 자료 라이브러리</b> 위 그림은 자료 라이브러리를 그리지 않았다. <code>agent/library.json</code>(등록부, 관리 화면에서는 관문이 쓰고 운영자가 손으로도 쓰며 구조화 서비스·에이전트 서버·관문이 읽는다)과 <code>agent/library/&lt;카테고리&gt;/&lt;항목&gt;/</code>(<code>lots/</code>와 같은 권한: structurer 쓰기, agent 읽기만. 세션을 시작할 때 agent가 <code>&lt;카테고리&gt;/</code> 폴더만 만든다)가 <code>lots/</code> 옆에 더해졌다. 원본 <code>source</code> 폴더는 <code>&lt;NFS&gt;/agent/</code> 밖의 <code>LIBRARY_ROOTS</code> 안에 둔다(운영 매뉴얼 7.13절). 관문은 <code>library.json</code>을 읽고(관리 화면의 저장 때는 쓰고), <code>library/</code>와 <code>lots/</code>를 읽어 화면에 보여 준다. 그림은 고치지 않았고 글로만 설명한다.</div>
 <div class="co warn"><b>주의: LOG_ROOT 위치 규칙</b> <span class="bd dec2">결정 11-18</span> 모든 세션이 <code>LOG_ROOT</code> 전체를 읽으므로, <code>LOG_ROOT</code>가 NFS의 <code>agent/</code> 폴더나 <code>LOCAL_RUN_DIR</code>과 같거나, 그 안에 있거나, 그것을 품으면 에이전트 서버가 뜨지 않습니다(심볼릭 링크를 풀어서 비교). 예: <code>LOG_ROOT=/data</code>에 <code>NFS_ROOT=/data/nfs</code>면 <code>auth/</code>와 다른 세션이 읽히게 되므로 거부됩니다.</div>
 
 <h3 id="s3-choice">설계 선택: 다른 안과 비교</h3>
@@ -1859,7 +1863,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <li>☐ H100 노드의 동시 처리량, 로그 MB당 토큰 수, 실제 로그로 본 색인 품질</li>
 <li>☐ 사내 npm 미러의 패키지, 사내 레지스트리의 Node 22 이미지</li>
 <li>☐ 로그 인코딩, Pi 읽기 도구의 줄 번호가 1부터인지</li>
-<li>☐ 자료 라이브러리(1단계): Linux, 서버 여러 대의 NFS, 실제 컨테이너 세션, 실제 모델이 카테고리 지침을 따르는지와 그 위키의 품질, Linux의 심볼릭 링크 겹침 검사. 가짜 모델·실행기와 단위 시험까지만 했다</li>
+<li>☐ 자료 라이브러리: 관문이 실제 NFS에서 <code>library.json</code>을 쓰는 것(<code>&lt;NFS&gt;/agent/</code> 쓰기 권한), 화면의 스크린샷 배치, Linux, 서버 여러 대의 NFS, 실제 컨테이너 세션, 실제 모델이 카테고리 지침을 따르는지와 그 위키의 품질, Linux의 심볼릭 링크 겹침 검사. 가짜 모델·실행기와 단위 시험까지만 했다</li>
 <li>☐ 실제 NFS에서 <code>audit/</code>·<code>usage/</code>·<code>skill-library/</code> 권한 명령(문서에는 있음)</li>
 <li>☐ 컨테이너 격리 프로파일의 MCP 연결, MCP 리소스 도구</li>
 <li>☐ 관문 여러 대에서의 로그인 잠금·감사 로그, 등록부 동시 저장</li>
@@ -1879,7 +1883,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>작은 보조 기능</td><td>— / 개발</td><td>사용자별 세션 수·용량 표시, 자동 요약 로그, 보존 기간 설정</td><td><span class="bd todo">⏳ 미구현</span></td></tr>
 <tr><td>새 폴더 권한 확인</td><td>실제 NFS / 운영자</td><td><code>audit/</code>·<code>usage/</code>·<code>skill-library/</code> 권한이 문서대로 동작하는지</td><td><span class="bd unk">미확인</span></td></tr>
 <tr><td>컨테이너 프로파일의 MCP</td><td>컨테이너 네트워크 설정 / 운영자</td><td>컨테이너 격리 프로파일에서 등록부 MCP 사용</td><td><span class="bd unk">미확인</span></td></tr>
-<tr><td>자료 라이브러리 2·3단계</td><td>계획 / 개발</td><td>관문 엔드포인트, 웹 라이브러리 화면, 관리 화면의 등록부 편집과 카테고리별 현황(2단계). 코드 저장소를 목록에 표시(3단계). 지금은 등록부를 손으로 고치고 lot만 화면이 있다</td><td><span class="bd todo">⏳ 미구현</span></td></tr>
+<tr><td>자료 라이브러리 2·3단계</td><td>— / 개발</td><td>관문 엔드포인트, 웹 라이브러리 화면, 관리 화면의 등록부 편집과 카테고리별 현황, 코드 저장소 표시. 아직 확인하지 않은 것은 위 체크리스트</td><td><span class="bd done">✅</span></td></tr>
 <tr><td>다른 에이전트(hermes·opencode)</td><td>필요해질 때 / 개발</td><td>연결부 구현 추가</td><td><span class="bd todo">⏳</span></td></tr>
 <tr><td>쿠버네티스 이전</td><td>이전 결정 / 운영</td><td>배포 설정 추가</td><td><span class="bd gray">범위 밖</span></td></tr>
 </tbody></table></div>

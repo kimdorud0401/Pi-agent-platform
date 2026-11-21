@@ -2,14 +2,15 @@ import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { readJson, writeJson } from "../shared/json-file.ts";
+import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, PI15, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
-import { scanWiki, type WikiPage } from "../shared/wiki.ts";
+import { MAX_BYTES, parseLibrary, type RawCategory } from "../shared/library.ts";
 import { readAudit } from "./audit.ts";
 import type { FeedbackEntry } from "./ops.ts";
 import { readUsage } from "./usage.ts";
+import { nameOk, realDir, wikiStats } from "./wiki.ts";
 import { registerPiSettings } from "./pi-settings.ts";
 import { registerPrompts } from "./prompts.ts";
 import { localSkills, registerSkills } from "./skills.ts";
@@ -351,12 +352,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       .filter((d) => d.isDirectory()).map((d) => d.name).sort().slice(0, 500);
     const one = async (lot: string) => {
       const out = p.lotOut(lot);
-      let pages: WikiPage[] | null = [];
-      try {
-        const s = await lstat(join(out, "wiki")).catch((e) => { if (missing(e)) return null; throw e; });
-        if (s?.isDirectory() && !s.isSymbolicLink()) pages = (await scanWiki(join(out, "wiki"))).pages.filter((x) => x.path !== "log.md"); // log.md is the service's own record
-      } catch { pages = null; }
-      const newest = pages?.reduce((m, x) => Math.max(m, x.mtimeMs), 0) ?? 0;
+      const { pages, newest } = await wikiStats(out); // log.md is the service's own record, not counted
       // backlogBytes = log bytes not yet processed (current size minus state offset); null when the log folder or state.json is unreadable here.
       let backlogBytes: number | null = null;
       const state = await readJson<any>(join(out, "state.json")).catch(() => null);
@@ -374,6 +370,50 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const res: Awaited<ReturnType<typeof one>>[] = [];
     for (let i = 0; i < lots.length; i += 8) res.push(...await Promise.all(lots.slice(i, i + 8).map(one)));
     return res;
+  });
+
+  // The registry as written plus one status line per category: sums of the lot-style numbers over the category's output folder.
+  // Source folders are never read here; "source" leaves the gateway only on this admin route.
+  const libraryStatus = async (c: RawCategory) => {
+    const lot = c.name === "lot", root = lot ? p.lotsRoot : join(p.libraryRoot, c.name);
+    // Same folders as the public items list: real output folder, directories only, valid names.
+    const dirs = !lot && !(await realDir(root)) ? [] : await readdir(root, { withFileTypes: true }).then((l) => l.filter((d) => d.isDirectory() && nameOk(d.name)).map((d) => d.name).sort().slice(0, 500), (e) => (missing(e) || e?.code === "ENOTDIR" ? [] : null));
+    let pages: number | null = 0, newest = 0, unprocessed = 0, withState = 0;
+    for (const n of dirs ?? []) {
+      const w = await wikiStats(join(root, n));
+      pages = pages === null || !w.pages ? null : pages + w.pages.length;
+      newest = Math.max(newest, w.newest);
+      const st = await readJson<any>(join(root, n, "state.json")).catch(() => null);
+      if (st) { withState++; unprocessed += Number.isInteger(st.unprocessed) ? st.unprocessed : 0; }
+    }
+    // Items with no state.json yet count nothing; null only when there are items and none has a state.
+    return { category: c.name, kind: lot ? "lot" : "library", wiki: c.wiki ?? lot, items: dirs ? dirs.length : null, pages: dirs ? pages : null, unprocessed: dirs && (dirs.length === 0 || withState) ? unprocessed : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null };
+  };
+  v1.get("/admin/library", opts(), async () => {
+    let categories: RawCategory[] = [], error: string | null = null;
+    try {
+      const f = p.libraryFile;
+      const st = await stat(f).catch((e) => { if (!missing(e)) throw unreadable(e, "library.json"); return null; });
+      if (st && st.size > MAX_BYTES) throw new Error("library.json: file is larger than 1 MiB"); // same text as parseLibrary, nothing read
+      if (st) categories = parseLibrary(await readFile(f, "utf8"));
+    } catch (e: any) { if (e?.statusCode) throw e; categories = []; error = e instanceof Error && e.message.startsWith("library.json:") ? e.message : "library.json: unreadable"; }
+    const rest = categories.filter((c) => c.name !== "lot");
+    const status = await Promise.all([categories.find((c) => c.name === "lot") ?? { name: "lot" }, ...rest].map(libraryStatus));
+    return { categories, error, status };
+  });
+
+  v1.put<{ Body: { categories: unknown[] } }>("/admin/library", opts({
+    body: { type: "object", additionalProperties: false, required: ["categories"], properties: { categories: { type: "array" } } },
+  }), async (req) => {
+    let categories: RawCategory[];
+    try { categories = parseLibrary(JSON.stringify(req.body.categories)); } catch (e: any) { throw fail(400, e.message); } // the message names the item and the rule, never a path
+    req.audit = { target: categories.map((c) => c.name).join(",") }; // names only: not paths or guide text
+    try { await withLock(p.libraryFile, () => writeJson(p.libraryFile, categories)); } catch (e: any) { // withLock creates the folder; two admins saving at once no longer interleave
+      if (!["EACCES", "EPERM", "EROFS"].includes(e?.code)) throw e;
+      req.log.error(`library registry write failed (${e.code})`); // the code only: the message of a file system error holds the path
+      throw fail(500, "library registry is not writable");
+    }
+    return { categories };
   });
 
   // Counts and the newest mtime only: the files map chat rooms to sessions.

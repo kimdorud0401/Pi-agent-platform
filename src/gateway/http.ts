@@ -9,6 +9,7 @@ import { registerAdmin } from "./admin.ts";
 import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
 import { liveServers } from "./route.ts";
+import { createLibrary } from "../shared/library.ts";
 import { registerWiki } from "./wiki.ts";
 import { registerCommands } from "./commands.ts";
 import type { KeyStore } from "./keys.ts";
@@ -343,7 +344,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       if (!req.caller!.admin) throw fail(403, "admin only");
     };
     registerAdmin(v1, cfg, p);
-    registerWiki(v1, p);
+    // No roots: the gateway lists the registry as written and never reads a source folder (the location check is per server).
+    registerWiki(v1, p, createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots: [], forbidden: [], log: (m) => app.log.warn(m) }));
     registerCommands(v1, p);
     v1.post<{ Body: { subject: string; profiles: string[]; admin?: boolean; expiresAt?: string } }>(
       "/admin/keys", { schema: { body: issueSchema.issue }, preValidation: adminOnly }, async (req, reply) => {

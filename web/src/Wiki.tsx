@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { api, errText } from "./api.ts";
 import { Md } from "./md.ts";
 import { fmt } from "./admin/time.ts";
+import { wikiTitle, wikiUrl } from "./library.ts";
 import { firstPage, resolveWikiLink } from "./wiki-link.ts";
 
 type Page = { path: string; title: string; bytes: number; updatedAt: string };
-const url = (lot: string, path?: string) => `/v1/lots/${encodeURIComponent(lot)}/wiki${path ? `/${path.split("/").map(encodeURIComponent).join("/")}` : ""}`;
 
-export function Wiki({ lot }: { lot: string }) {
+export function Wiki({ category, item }: { category: string; item: string }) {
   const [pages, setPages] = useState<Page[] | null>(null);
   const [open, setOpen] = useState<string | undefined>();
   const [text, setText] = useState<string | null>(null);
@@ -17,16 +17,16 @@ export function Wiki({ lot }: { lot: string }) {
   useEffect(() => {
     let live = true;
     setPages(null); setOpen(undefined); setText(null); setErr("");
-    api<{ pages: Page[] }>(url(lot)).then((r) => { if (!live) return; const ps = r.pages.filter((p) => p.path !== "log.md"); setPages(ps); setOpen(firstPage(ps.map((p) => p.path))); }, (e) => live && setErr(errText(e)));
+    api<{ pages: Page[] }>(wikiUrl(category, item)).then((r) => { if (!live) return; const ps = r.pages.filter((p) => p.path !== "log.md"); setPages(ps); setOpen(firstPage(ps.map((p) => p.path))); }, (e) => live && setErr(errText(e)));
     return () => { live = false; };
-  }, [lot]);
+  }, [category, item]);
   useEffect(() => {
     if (!open) return;
     let live = true;
     setText(null);
-    api<{ content: string }>(url(lot, open)).then((r) => { if (live) { setText(r.content); setErr(""); body.current?.scrollTo?.(0, 0); } }, (e) => live && setErr(errText(e)));
+    api<{ content: string }>(wikiUrl(category, item, open)).then((r) => { if (live) { setText(r.content); setErr(""); body.current?.scrollTo?.(0, 0); } }, (e) => live && setErr(errText(e)));
     return () => { live = false; };
-  }, [lot, open, tries]);
+  }, [category, item, open, tries]);
   const go = (p: string) => { if (p === open) setTries((n) => n + 1); else setOpen(p); body.current?.focus(); };
   const known = (p: string) => pages?.some((x) => x.path === p);
   return (
@@ -59,13 +59,13 @@ export function Wiki({ lot }: { lot: string }) {
 }
 
 // Modal viewer: Esc and the close button close it, focus goes back to the opener (native <dialog>).
-export function WikiDialog({ lot, onClose }: { lot: string; onClose: () => void }) {
+export function WikiDialog({ category, item, onClose }: { category: string; item: string; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
   return (
-    <dialog ref={ref} className="wiki-dialog" aria-label={`${lot} 위키`} onClose={onClose}>
-      <header><h3>{lot} 위키</h3><button type="button" onClick={() => ref.current?.close()}>닫기</button></header>
-      <Wiki lot={lot} />
+    <dialog ref={ref} className="wiki-dialog" aria-label={wikiTitle(category, item)} onClose={onClose}>
+      <header><h3>{wikiTitle(category, item)}</h3><button type="button" onClick={() => ref.current?.close()}>닫기</button></header>
+      <Wiki category={category} item={item} />
     </dialog>
   );
 }

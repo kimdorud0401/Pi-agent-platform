@@ -44,9 +44,24 @@ console.log(reply.text, reply.usage);
 ```
 
 - `agentWeb({ base: "/agent" })`: API가 하위 경로에 붙어 있을 때.
-- 함수: `login`, `logout`, `me`, `profiles`, `sessions`, `createSession`, `deleteSession`, `send`, `abort`.
+- 함수: `login`, `logout`, `me`, `profiles`, `sessions`, `createSession`, `deleteSession`, `send`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`.
 - 메시지 JSON 형식은 `examples/agent-api/README.md`와 같다(파일 위쪽의 `@typedef`).
 - 실패는 `ApiError`(`status`, `message`)로 던진다. 401이면 `onUnauthorized`도 부른다.
+
+## 라이브러리 읽기
+
+라이브러리는 카테고리 → 항목 → 위키 페이지 순으로 이어진다. 카테고리는 자료를 묶은 큰 갈래(lot 포함), 항목은 그 안의 하나(예: lot 하나), 위키는 항목마다 정리된 마크다운 페이지다. 프로파일을 제한한 카테고리는 그 프로파일을 쓸 수 없는 사용자에게 없는 것과 같이 404로 답한다.
+
+```js
+const cats = await api.library();                                   // [{ name, description, kind, wiki }]
+const items = await api.libraryItems(cats[0].name);                 // [{ name, pages, wikiUpdatedAt }]
+const pages = await api.wikiPages(cats[0].name, items[0].name);     // [{ path, title, bytes, updatedAt }]
+const page = await api.wikiPage(cats[0].name, items[0].name, pages[0].path); // { path, content }
+```
+
+없거나 볼 수 없는 카테고리는 `ApiError`(`status` 404)로 던진다. 예제 화면(`index.html`)에는 이 기능이 없다.
+
+`kind`가 `code`인 카테고리는 저장소 이름만 돌려주고(`pages`와 `wikiUpdatedAt`은 null) 위키가 없어서 `wikiPages`는 404다. 위키를 끈 카테고리(`wiki: false`)는 원본 폴더를 읽지 않으므로 `libraryItems`가 빈 목록이다(켰다가 끈 카테고리는 예전에 만든 항목이 남을 수 있다).
 
 ## 알아 둘 것
 

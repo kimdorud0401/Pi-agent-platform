@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -412,4 +412,17 @@ test("감사: 키 보기(GET)는 key_reveal로 기록하고 본문 키는 없음
   const l = await e.auditLines();
   assert.deepEqual(l.map((x) => [x.event, x.subject, x.method, x.route, x.target]), [["key_reveal", "root", "GET", "/v1/admin/keys/:id/key", id]]);
   assert.ok(!JSON.stringify(l).includes(key));
+});
+
+test("쿠키 관리자의 PUT /v1/admin/library: Origin이 없거나 다르면 403이고 파일은 그대로", async () => {
+  const e = await mk(), p = paths(e.nfsRoot, e.logRoot);
+  const key = (await e.keys.issue({ subject: "root", profiles: [], admin: true })).key;
+  await e.users.put("root", { admin: true, chat: true });
+  const cookie = cookieOf(await e.call("POST", "/auth/key-login", O, { key }));
+  const body = { categories: [] };
+  assert.equal((await e.call("PUT", "/v1/admin/library", { cookie }, body)).status, 403);
+  assert.equal((await e.call("PUT", "/v1/admin/library", { cookie, origin: "https://evil.example" }, body)).status, 403);
+  assert.equal(existsSync(p.libraryFile), false);
+  assert.equal((await e.call("PUT", "/v1/admin/library", { cookie, ...O }, body)).status, 200);
+  assert.equal(existsSync(p.libraryFile), true);
 });

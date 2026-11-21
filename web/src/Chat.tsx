@@ -222,7 +222,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
           </select>
         )}
       </header>
-      {wiki && session.lot && <WikiDialog lot={session.lot} onClose={() => { setWiki(false); wikiBtn.current?.focus(); }} />}
+      {wiki && session.lot && <WikiDialog category="lot" item={session.lot} onClose={() => { setWiki(false); wikiBtn.current?.focus(); }} />}
       <div className="lines" aria-busy={busy} ref={list} onScroll={(e) => { const n = nearBottom(e.currentTarget); stick.current = n; setAway(!n); }}>
         <div className="thread">
           {lines.map(line)}

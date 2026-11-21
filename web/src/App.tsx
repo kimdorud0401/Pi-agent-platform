@@ -11,7 +11,10 @@ import { Keys } from "./admin/Keys.tsx";
 import { Password } from "./admin/Password.tsx";
 import { ModelServers } from "./admin/ModelServers.tsx";
 import { McpServers } from "./admin/McpServers.tsx";
+import { Library as LibraryAdmin } from "./admin/Library.tsx";
+import { Library } from "./Library.tsx";
 import { Profiles } from "./admin/Profiles.tsx";
+import { showMenu } from "./library.ts";
 import { leaveOk } from "./admin/unsaved.ts";
 import { Servers } from "./admin/Servers.tsx";
 import { Users } from "./admin/Users.tsx";
@@ -23,11 +26,11 @@ import "./style.css";
 
 export type Me = { subject: string; admin: boolean; profiles: string[]; chat: boolean; hasPassword?: boolean };
 
-const VIEWS = { chat: "채팅", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", skills: "스킬", mcp: "MCP", usage: "사용량", audit: "감사 로그", feedback: "답 평가" } as const;
+const VIEWS = { chat: "채팅", library: "라이브러리", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", skills: "스킬", mcp: "MCP", adminLibrary: "라이브러리", usage: "사용량", audit: "감사 로그", feedback: "답 평가" } as const;
 type View = keyof typeof VIEWS;
 // Left menu: chat first, then the admin views in groups (every VIEWS key appears once).
-const GROUPS: [string, View[]][] = [["사용자·접근", ["users", "keys", "audit"]], ["에이전트 설정", ["profiles", "models", "skills", "mcp"]], ["운영 현황", ["sessions", "servers", "status", "usage", "feedback"]]];
-const ICON: Record<View, IconName> = { chat: "chat", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", skills: "skills", mcp: "mcp", usage: "usage", audit: "audit", feedback: "up" };
+const GROUPS: [string, View[]][] = [["사용자·접근", ["users", "keys", "audit"]], ["에이전트 설정", ["profiles", "models", "skills", "mcp", "adminLibrary"]], ["운영 현황", ["sessions", "servers", "status", "usage", "feedback"]]];
+const ICON: Record<View, IconName> = { chat: "chat", library: "library", adminLibrary: "library", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", skills: "skills", mcp: "mcp", usage: "usage", audit: "audit", feedback: "up" };
 // Must match the breakpoints in style.css.
 const PHONE = "(max-width: 720px)", MID = "(min-width: 721px) and (max-width: 1024px)";
 function useMedia(q: string) {
@@ -35,7 +38,7 @@ function useMedia(q: string) {
   useEffect(() => { const m = matchMedia(q), h = () => setOn(m.matches); h(); m.addEventListener("change", h); return () => m.removeEventListener("change", h); }, [q]);
   return on;
 }
-const fromHash = (admin: boolean): View => { const v = location.hash.slice(1); return Object.hasOwn(VIEWS, v) && (admin || v === "chat") ? (v as View) : "chat"; };
+const fromHash = (admin: boolean): View => { const v = location.hash.slice(1); return Object.hasOwn(VIEWS, v) && (admin || v === "chat" || v === "library") ? (v as View) : "chat"; };
 
 export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [profiles, setProfiles] = useState<string[] | null>(null);
@@ -63,19 +66,19 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const phone = useMedia(PHONE), mid = useMedia(MID);
   const toggle = useRef<HTMLButtonElement>(null);
   const chat = view === "chat" && !!profile;
-  const navFloat = me.admin && chat && mid; // mid width chat: the menu becomes an overlay so the conversation keeps room
+  const navFloat = chat && mid; // mid width chat: the menu becomes an overlay so the conversation keeps room
   const open = navOpen || (chat && !session && phone); // phone drawer: the session list stays open while no session is chosen
-  const drawer = me.admin || chat; // admins get the left menu; others only the session list in chat
+  const drawer = showMenu(me); // every chat user keeps the menu in every view (chat, library, even with no profile); admins get the rest
   // A pick that hides the drawer moves focus to its toggle instead of dropping it to the page.
   const refocus = () => setTimeout(() => toggle.current?.focus()); // after render: the toggle may only now be shown
   const pick = (s: SessionMeta | null) => { setSession(s); if (s) { setNavOpen(false); if (phone) refocus(); } };
   // Mid width: leaving chat turns the overlay back into a visible column, so the clicked item keeps focus there.
-  const go = (v: View) => { setView(v); setNavOpen(false); if ((mid && me.admin && v === "chat") || (phone && !(v === "chat" && profile && !session))) refocus(); };
+  const go = (v: View) => { setView(v); setNavOpen(false); if ((mid && v === "chat") || (phone && !(v === "chat" && profile && !session))) refocus(); };
   const navItem = (v: View) => <button key={v} className="nav-item" aria-current={view === v ? "page" : undefined} onClick={() => go(v)}><Icon name={ICON[v]} />{VIEWS[v]}</button>;
-  const nav = me.admin && (
-    <nav key="nav" className="nav" aria-label="관리 메뉴">
-      {navItem("chat")}
-      {GROUPS.map(([g, vs], i) => (
+  const nav = drawer && (
+    <nav key="nav" className="nav" aria-label={me.admin ? "관리 메뉴" : "메뉴"}>
+      {navItem("chat")}{navItem("library")}
+      {me.admin && GROUPS.map(([g, vs], i) => (
         <div key={g} className="nav-group" role="group" aria-labelledby={`nav-g${i}`}>
           <p className="nav-head" id={`nav-g${i}`}>{g}</p>
           {vs.map(navItem)}
@@ -93,7 +96,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   return (
     <div className={navFloat ? "app nav-float" : "app"}>
       <header className="top">
-        {drawer && <button ref={toggle} className="ghost icon navtoggle" aria-label={me.admin ? "메뉴" : "세션 목록"} aria-expanded={open} aria-controls="drawer" onClick={() => setNavOpen(!open)}><Icon name="menu" /></button>}
+        {drawer && <button ref={toggle} className="ghost icon navtoggle" aria-label="메뉴" aria-expanded={open} aria-controls="drawer" onClick={() => setNavOpen(!open)}><Icon name="menu" /></button>}
         <span className="brand"><Icon name="logo" />Agent Chat</span>
         <span className="grow" />
         <span className="who" title={me.subject}>{me.subject}</span>
@@ -111,7 +114,8 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         {drawer && <div id="drawer" className={open ? "drawer open" : "drawer"}>{phone ? [side, nav] : [nav, side]}</div>}
         {drawer && open && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
         <div className="content">
-          {me.admin && view !== "chat" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
+          {view === "library" && me.chat && <main className="admin"><div className="admin-inner"><Library /></div></main>}
+          {me.admin && view !== "chat" && view !== "library" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
           {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} onMeta={setSession} /> : <p className="empty">세션을 선택하세요.</p>}</main>}
         </div>
       </div>

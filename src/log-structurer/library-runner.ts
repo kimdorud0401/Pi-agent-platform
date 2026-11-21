@@ -20,7 +20,7 @@ export function createLibraryRunner(cfg: RunnerConfig): { start(): Promise<void>
     return x?.r.stop().catch((e) => cfg.log({ msg: "category stop failed", category: name, error: errMsg(e) }));
   };
 
-  async function sync(): Promise<void> {
+  async function sync(first = false): Promise<void> {
     let cats: Category[];
     try { cats = await cfg.library.categories(); } catch (e) { cfg.log({ msg: "library unreadable, keeping running categories", error: errMsg(e) }); return; }
     const want = new Map(cats.filter((c) => c.wiki).map((c) => [c.name, c]));
@@ -30,16 +30,18 @@ export function createLibraryRunner(cfg: RunnerConfig): { start(): Promise<void>
       if (live.has(name)) continue;
       const r = cfg.make(c);
       try { await r.start(); live.set(name, { sig: sig(c), r }); } catch (e) {
-        cfg.log({ msg: "category start failed, will retry", category: name, error: errMsg(e) }); // one category must not stop the others
         await r.stop().catch(() => {});
+        // A wrong rules file (systems.json) must not go unnoticed: the lot failing at the first start ends the service, as before the library.
+        if (first && c.builtin) { await Promise.all([...live.keys()].map(halt)); throw e; }
+        cfg.log({ msg: "category start failed, will retry", category: name, error: errMsg(e) }); // one category must not stop the others
       }
     }
   }
-  const tick = () => (ticking ??= sync().finally(() => { ticking = undefined; }));
+  const tick = (first = false) => (ticking ??= sync(first).finally(() => { ticking = undefined; }));
 
   return {
     async start() {
-      await tick();
+      await tick(true);
       timer = setInterval(() => void tick(), cfg.scanMs);
     },
     async stop() {

@@ -87,6 +87,36 @@ test("한 카테고리의 start 실패는 다른 것을 막지 않고 다음 확
   assert.deepEqual(t.runner.running(), []);
 });
 
+test("처음 시작에서 lot이 던지면 start()가 거부되고 남는 것이 없음, 다른 카테고리가 던지면 lot은 돎", async () => {
+  const t = rig([cat("lot"), cat("a")]);
+  t.failStart.add("lot");
+  await assert.rejects(t.runner.start(), /boom/);
+  assert.deepEqual(t.runner.running(), []);
+  const u = rig([cat("a"), cat("lot")]); // an already started category is stopped again
+  u.failStart.add("lot");
+  await assert.rejects(u.runner.start(), /boom/);
+  assert.deepEqual(u.runner.running(), []);
+  assert.ok(u.calls.includes("stop a"));
+  const v = rig([cat("lot"), cat("a")]);
+  v.failStart.add("a");
+  await v.runner.start();
+  assert.deepEqual(v.runner.running(), ["lot"]);
+  await v.runner.stop();
+});
+
+test("나중 확인에서 lot이 던지면 기록하고 다시 시도, 죽지 않음", async () => {
+  const t = rig([cat("lot"), cat("a")]);
+  await t.runner.start();
+  t.set.cats = [cat("lot", { wiki: false }), cat("a")];
+  await until(() => !t.runner.running().includes("lot"));
+  t.failStart.add("lot");
+  t.set.cats = [cat("lot"), cat("a")];
+  await until(() => t.logs.some((l) => l.category === "lot" && l.msg === "category start failed, will retry"));
+  t.failStart.clear();
+  await until(() => t.runner.running().includes("lot"));
+  await t.runner.stop();
+});
+
 test("통합: 카테고리 sc의 출력이 outRoot에 생기고, wiki를 껐다 켜도 이어서 처리", async () => {
   const base = join(root, "int"), nfsRoot = join(base, "nfs"), logRoot = join(base, "logs"), src = join(base, "source");
   await writeProfile(nfsRoot);

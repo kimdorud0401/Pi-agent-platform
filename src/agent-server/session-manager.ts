@@ -393,6 +393,9 @@ export class SessionManager {
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     await cp(profile.agentDir, agentDir, { recursive: true, force: true });
+    // The one answer to "can a prompt block be written for this profile?" (SYSTEM.md, or Pi 1.5+ with APPEND_SYSTEM.md); the run copy is final from here on.
+    const sysFile = path.join(agentDir, "SYSTEM.md");
+    const promptFile = await stat(sysFile).then(() => sysFile, () => (runtimeAtLeast15(profile.runtimeVersion) ? path.join(agentDir, "APPEND_SYSTEM.md") : null));
     const piDir = piFilesDir(sessionDir, meta);
     const base = container ? piDir : sessionDir;
     let cwd = base;
@@ -421,7 +424,7 @@ export class SessionManager {
     allowedRoots.push(...extra.slice(meta.workspace ? 1 : 0).map((x) => x.path)); // the workspace is already in the list as cwd
     // Names this session may read: the profile's choice that the server knows. Unknown ones are skipped with a warning.
     // Without a SYSTEM.md on Pi < 1.5 the [코드] block cannot be written, so the tool would be given without the repository names: no code feature then.
-    const codeOff = !!this.cfg.codeRepos && profile.codeRepos.length > 0 && !runtimeAtLeast15(profile.runtimeVersion) && !(await stat(path.join(agentDir, "SYSTEM.md")).then(() => true, () => false));
+    const codeOff = !!this.cfg.codeRepos && profile.codeRepos.length > 0 && !promptFile;
     if (codeOff) this.cfg.log?.(`profile ${profile.name}: code repositories skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [코드] instructions`);
     const known = this.cfg.codeRepos && profile.codeRepos.length && !codeOff ? await this.cfg.codeRepos.names() : [];
     const codeNames: string[] = [];
@@ -456,7 +459,7 @@ export class SessionManager {
     };
     let libBlock = "";
     if (libCats.length) {
-      if (!runtimeAtLeast15(profile.runtimeVersion) && !(await stat(path.join(agentDir, "SYSTEM.md")).then(() => true, () => false))) {
+      if (!promptFile) {
         this.cfg.log?.(`profile ${profile.name}: [자료 라이브러리] block skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry it`);
       } else {
         const lines: string[] = [];
@@ -508,8 +511,7 @@ export class SessionManager {
     }
     // Without these lines a session that is not tied to a lot has no way to know where lot data lives (its cwd is the session folder).
     {
-      const sys = path.join(agentDir, "SYSTEM.md"), append = path.join(agentDir, "APPEND_SYSTEM.md");
-      const file = await stat(sys).then(() => sys, () => (runtimeAtLeast15(profile.runtimeVersion) ? append : null));
+      const file = promptFile;
       if (file) {
         const lines = extra.map((x) => `- ${x.path} (${x.write ? "읽기와 쓰기" : "읽기 전용"})`).join("\n");
         const cur = await readFile(file, "utf8").catch((e) => { if (e?.code === "ENOENT") return ""; throw e; });

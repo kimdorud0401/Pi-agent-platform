@@ -21,7 +21,8 @@ export function parseCodeRepos(text: string): CodeRepo[] {
     try { assertName("repository", name); } catch (e: any) { return bad(`item ${i}: ${e.message}`); }
     if (typeof url !== "string" || !url) return bad(`item ${i}: url must be a non-empty string`);
     // A password or token in the url would end up in shared storage and logs; the message does not echo the url.
-    if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#@]*:[^/?#@]*@/i.test(url)) return bad(`item ${i}: url must not contain credentials`);
+    // http(s): any userinfo may be a token; other schemes: only user:secret (ssh://git@host stays valid).
+    if (/^https?:\/\/[^/?#]*@/i.test(url) || /^[a-z][a-z0-9+.-]*:\/\/[^/?#@]*:[^/?#@]*@/i.test(url)) return bad(`item ${i}: url must not contain credentials`);
     if (typeof branch !== "string" || !branch) return bad(`item ${i}: branch must be a non-empty string`);
     if (seen.has(name)) return bad(`duplicate name "${name}"`);
     seen.add(name);

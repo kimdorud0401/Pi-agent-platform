@@ -125,6 +125,9 @@ export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
     async categories() {
       const my = ++seq, raw = await read(my);
       const out: Category[] = [lotOf(raw)];
+      // Only categories() logs this: the gateway builds its library with roots [] on purpose and calls registry() alone.
+      const unused = cfg.roots.length === 0 ? raw.filter((c) => c.name !== "lot").length : 0;
+      if (unused) logOnce("noroots", `library: ${unused} registered categories are not used on this server because LIBRARY_ROOTS is not set`); else logged.delete("noroots");
       for (const c of raw) {
         if (c.name === "lot" || cfg.roots.length === 0) continue;
         try {

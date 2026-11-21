@@ -3,7 +3,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string };
+export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; contextPct?: number; createdAt: string; lastUsedAt: string };
+export type Profile = { name: string; agent: string; model: string; models: string[] };
 export type SessionRef = { profile: string; id: string };
 export class ToolError extends Error {}
 
@@ -27,7 +28,7 @@ export async function connectAgentMcp(o: { url: string; key: string; name?: stri
   return {
     /** 서버가 내는 도구 목록(이름, 설명, 입력 스키마) */
     tools: async () => (await client.listTools()).tools,
-    profiles: async () => (await call<{ profiles: { name: string }[] }>("list_profiles", {})).data.profiles,
+    profiles: async () => (await call<{ profiles: Profile[] }>("list_profiles", {})).data.profiles,
     sessions: async (profile: string, lot?: string) => (await call<{ sessions: Session[] }>("list_sessions", { profile, ...(lot ? { lot } : {}) })).data.sessions,
     createSession: async (profile: string, opt: { lot?: string; name?: string } = {}) => (await call<Session>("create_session", { profile, ...opt })).data,
     /**

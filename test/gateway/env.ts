@@ -97,7 +97,7 @@ export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" |
     req.setEncoding("utf8").on("data", (c) => (raw += c));
     req.on("end", () => {
       if (mode === "extra") { // echoes the session's extraPaths; GET answers the extra-paths roots
-        if (req.method === "GET") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ roots: ["/data/work"], sessionPaths: true, container: false }));
+        if (req.method === "GET") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ roots: ["/data/work"], sessionPaths: true, container: false, workspace: false })); // same four fields as the real agent server
         const body = JSON.parse(raw || "{}");
         hits.bodies.push(body);
         if (body.extraPaths?.some((x: { path: string }) => x.path === "/data/nope")) return void res.writeHead(422, { "content-type": "application/json" }).end(JSON.stringify({ error: "path not allowed" }));

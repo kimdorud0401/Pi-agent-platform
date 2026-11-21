@@ -346,7 +346,8 @@ test("shellPathProblem: 명령 문자열 검사 표", () => {
     ["dir \\\\host\\share", "\\\\host\\share", winOnly],
   ];
   for (const [cmd, frag, run] of deny) if (run) assert.equal(shellPathProblem(cmd, W, roots), frag, cmd);
-  assert.notEqual(shellPathProblem("/usr/bin/env x", W, roots, "win32"), null); // exemptions are non-win32 only
+  // exemptions are non-win32 only; win32 rules on a POSIX host resolve "\usr\bin\env" as a file name under cwd, so this holds on Windows only
+  if (winOnly) assert.notEqual(shellPathProblem("/usr/bin/env x", W, roots, "win32"), null);
 });
 
 test("shellPathProblem: POSIX 규칙은 어느 호스트에서나 platform=linux로 시험", () => {

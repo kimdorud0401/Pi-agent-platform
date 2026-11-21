@@ -179,6 +179,45 @@ test("registry: roots가 비어도 파일의 카테고리가 모두 나오고 �
   fs.rmSync(file, { force: true });
 });
 
+const NOROOTS = (n: number) => `library: ${n} registered categories are not used on this server because LIBRARY_ROOTS is not set`;
+test("roots가 비었고 파일에 카테고리 둘이면 categories()를 여러 번 불러도 알림은 한 줄", async () => {
+  write([item({ name: "one" }), item({ name: "two", source: src("b") })]);
+  const { lib, logs } = make([], []);
+  await lib.categories(); await lib.categories(); await lib.categories();
+  assert.deepEqual(logs, [NOROOTS(2)]);
+  fs.rmSync(file, { force: true });
+});
+
+test("roots가 비어도 파일이 없거나 빈 배열이거나 lot만 있으면 알림이 없다", async () => {
+  fs.rmSync(file, { force: true });
+  const a = make([], []);
+  await a.lib.categories();
+  write([]);
+  const b = make([], []);
+  await b.lib.categories();
+  write([{ name: "lot", description: "로트" }]);
+  const c = make([], []);
+  await c.lib.categories();
+  assert.deepEqual([...a.logs, ...b.logs, ...c.logs], []);
+  fs.rmSync(file, { force: true });
+});
+
+test("roots가 있으면 roots 없음 알림이 없다", async () => {
+  write([item({ name: "one" })]);
+  const { lib, logs } = make();
+  await lib.categories();
+  assert.equal(logs.some((m) => m.includes("LIBRARY_ROOTS")), false);
+  fs.rmSync(file, { force: true });
+});
+
+test("registry()만 부르면 roots가 비어도 알림이 없다", async () => {
+  write([item({ name: "one" })]);
+  const { lib, logs } = make([], []);
+  await lib.registry(); await lib.registry();
+  assert.deepEqual(logs, []);
+  fs.rmSync(file, { force: true });
+});
+
 test("예전 위치 agent/library.json만 있으면 한 번만 알리고 내장 lot만 돌려주며 읽지 않는다", async () => {
   fs.rmSync(file, { force: true });
   const old = path.join(nfs, "agent", "library.json");

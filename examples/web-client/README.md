@@ -1,5 +1,7 @@
 # 외부 웹 클라이언트 만들기
 
+처음이라면 [예제 설명서](../../docs/examples-guide.md)부터 읽는다.
+
 - `agent-web.js`: 브라우저용 모듈. 빌드 없이 `<script type="module">`로 쓴다.
 - `index.html`: 모듈을 쓰는 예제 화면(로그인, 프로파일 고르기, 대화, 멈춤).
 - `server.mjs`: 예제 화면을 내고 `/v1`, `/auth`를 관문으로 넘기는 작은 서버.
@@ -13,6 +15,8 @@ location /      { root /srv/my-web; }
 location /v1/   { proxy_pass http://<관문>:8080; proxy_buffering off; proxy_read_timeout 3600s; }
 location /auth/ { proxy_pass http://<관문>:8080; }
 ```
+
+첨부 파일 올리기(`POST …/files`)를 화면에 더하면 요청 본문이 최대 8 MiB라서 `location /v1/` 안에 `client_max_body_size 9m;`도 둔다(nginx 기본은 1m이다). 이 예제 화면에는 올리기 기능이 없다.
 
 ## 두 가지 방식
 
@@ -65,6 +69,6 @@ const page = await api.wikiPage(cats[0].name, items[0].name, pages[0].path); // 
 
 ## 알아 둘 것
 
-- 인증 키를 화면 코드나 `agent-web.js`에 넣지 않는다. 브라우저로 간 것은 사용자가 볼 수 있다.
+- 인증키를 화면 코드나 `agent-web.js`에 넣지 않는다. 브라우저로 간 것은 사용자가 볼 수 있다.
 - 답은 스트림(SSE)이다. 앞단 프록시가 버퍼링하면 답이 한꺼번에 나온다.
 - 예제 화면은 답을 글자 그대로 보여 준다(마크다운을 그리지 않는다). 그릴 때는 HTML을 그대로 넣지 말고 걸러서 넣는다.

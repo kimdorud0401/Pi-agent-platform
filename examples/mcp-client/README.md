@@ -1,5 +1,7 @@
 # 외부 에이전트에서 MCP로 쓰기
 
+처음이라면 [예제 설명서](../../docs/examples-guide.md)부터 읽는다.
+
 관문은 `<관문>/mcp`에서 MCP 서버로도 동작한다(streamable HTTP, 인증은 `Authorization: Bearer <키>`). 외부 에이전트는 이 주소를 MCP 서버로 등록하면 이 서비스의 에이전트를 도구로 쓴다.
 
 - `client.ts`: `/mcp`에 붙는 모듈. `@modelcontextprotocol/sdk`가 필요하다.

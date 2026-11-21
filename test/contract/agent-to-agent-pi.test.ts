@@ -37,8 +37,10 @@ async function stack(o: { maxActive?: number; bCallsBack?: boolean; mcpTimeoutSe
   const adapter = { ...piAdapter, start: async (spec: any) => { const h = await piAdapter.start(spec); pids.add((h as any).pid); return h; } };
   const port = await freePort();
   const maxActive = o.maxActive ?? 10;
+  // The default lease (30 s, hang fence at 25 s). A 5 s lease puts the fence at 3.3 s of wall clock, and a clock step of about 3 s (WSL2 does this every ~35 s)
+  // reads as a lost lease: the server drops its sessions, which is right, but then this test saw a 503 that has nothing to do with what it proves.
   const mgr = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "srv", addr: `127.0.0.1:${port}`, maxActive,
-    extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: adapter }, cliPathFor: () => process.env.PI_CLI!, leaseTtlMs: 5000, renewMs: 500 });
+    extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: adapter }, cliPathFor: () => process.env.PI_CLI!, leaseTtlMs: 30_000, renewMs: 500 });
   const app = buildAgentServer(mgr, TOKEN, { maxActive });
   await mgr.start();
   await app.listen({ port, host: "127.0.0.1" });

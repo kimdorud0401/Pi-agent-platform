@@ -127,3 +127,38 @@ test("orb: 느리면 점을 줄이고, 더 느리면 정지", () => { assert.equ
 - [ ] **Step 2:** Browser check (Aside, `mcp__aside__repl`) against a running gateway with the built web: login, empty chat, open conversation, two admin screens — each in dark and light, at 1400px and 390px wide. Confirm: toggle works and survives reload; no horizontal scroll at 390px; orb only on login and empty chat; focus ring visible on the toggle.
 - [ ] **Step 3:** Record anything not verified (low-end PC, remote desktop, 4K) in the spec's "한계" line or a short note in `docs/design-overview.html`'s screen section.
 - [ ] **Step 4:** Full check, then commit: `docs: console theme, theme choice and orb background`
+
+### Task 5: Collapsible left menu (added by the user mid-plan, 2026-11-23: "좌측 네비게이션 바는 접을 수 있게 해줘")
+
+**Files:**
+- Create: `web/src/nav-mini.ts`, `test/web/nav-mini.test.ts`
+- Modify: `web/src/App.tsx` (nav markup + state), `web/src/icons.tsx` (one chevron icon), `web/src/style.css` (`.nav-mini` rules), `docs/design-overview.html` (screen section: one sentence), `docs/superpowers/specs/2026-11-23-web-console-theme-design.md` (one bullet under 설계)
+
+**Behavior:**
+- The left menu (`<nav className="nav">`, the list 채팅/라이브러리/관리 묶음 — not the session list `.side`) can be collapsed to an icon-only rail and expanded again.
+- Collapsed: width about 52px, only the 16px icons show, group headings (`.nav-head`) are hidden (a thin divider between groups instead), the current item keeps its `aria-current` highlight. Each item keeps an accessible name and shows its label as a tooltip (`title`).
+- A button at the bottom of the menu toggles it: label "메뉴 접기" when expanded, "메뉴 펼치기" when collapsed (`aria-label` and `title`; when expanded the text "메뉴 접기" is also visible next to the icon). It is a real `<button type="button">` with `aria-expanded`.
+- The choice is kept in `localStorage` key `"navMini"` (`"1"` = collapsed; anything else or a storage error = expanded) and survives a reload.
+- Only where the menu is a visible column. In the phone drawer (max-width 720px) and the mid-width chat overlay (`.nav-float`, 721–1024px) the menu always shows full labels and the collapse button is hidden — those already have the header "메뉴" button. Do not change that drawer/overlay logic (`navOpen`, `open`, `navFloat`, `refocus`, `go`, `pick`).
+- No endpoint or other behavior change. UI strings are Korean. No new dependencies.
+
+**Interfaces:**
+- `web/src/nav-mini.ts` (pure, no DOM at import; same injectable-storage pattern as `web/src/theme.ts`):
+  - `export function loadNavMini(s?: Pick<Storage, "getItem">): boolean`
+  - `export function saveNavMini(on: boolean, s?: Pick<Storage, "setItem" | "removeItem">): void` — `"1"` when on, removes the key when off; swallows storage errors.
+- `App.tsx`: `const [mini, setMini] = useState(loadNavMini)`; root class adds `nav-mini` when `mini`; each nav item's label is wrapped in a `<span>` and the button gets `title={VIEWS[v]}`; when collapsed also `aria-label={VIEWS[v]}`.
+
+- [ ] **Step 1: Write the failing tests** `test/web/nav-mini.test.ts` (fake storage as in `test/web/theme.test.ts`):
+
+```ts
+test("navMini: 저장된 값이 없으면 펼침", () => { assert.equal(loadNavMini(fake()), false); });
+test("navMini: 접으면 저장하고, 펼치면 지움", () => { const s = fake(); saveNavMini(true, s); assert.equal(s.m.get("navMini"), "1"); assert.equal(loadNavMini(s), true); saveNavMini(false, s); assert.equal(s.m.size, 0); assert.equal(loadNavMini(s), false); });
+test("navMini: 저장소가 예외를 던져도 펼침으로 동작", () => { const boom = () => { throw new Error("denied"); }; assert.equal(loadNavMini({ getItem: boom }), false); assert.doesNotThrow(() => { saveNavMini(true, { setItem: boom, removeItem: boom }); saveNavMini(false, { setItem: boom, removeItem: boom }); }); });
+```
+
+- [ ] **Step 2:** Run `node --test test/web/nav-mini.test.ts` — expect FAIL (module not found).
+- [ ] **Step 3:** Implement `nav-mini.ts`; run the test — expect PASS.
+- [ ] **Step 4:** `App.tsx` + `icons.tsx` + `style.css` per Behavior. CSS: scope the collapsed rules so they do not apply inside the phone drawer or the `.nav-float` overlay (put them in `@media (min-width: 721px)` and exclude `.nav-float`, or reset them in those blocks). Width change may animate (`transition: width .15s`); the global reduced-motion rule already neutralises transitions.
+- [ ] **Step 5:** Docs: one sentence in `docs/design-overview.html`'s screen section and one bullet in the spec, with the button labels copied from the code.
+- [ ] **Step 6:** Full check `npm run typecheck && npm --prefix web run build && npm test` — all pass.
+- [ ] **Step 7:** Commit: `feat(web): collapsible left menu (icon rail), choice kept in the browser`

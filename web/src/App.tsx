@@ -21,6 +21,7 @@ import { Users } from "./admin/Users.tsx";
 import { ThemeToggle } from "./ui.tsx";
 import { Icon } from "./icons.tsx";
 import type { IconName } from "./icons.tsx";
+import { Orb } from "./Orb.tsx";
 import { Sessions } from "./Sessions.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 import "./style.css";
@@ -118,7 +119,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         <div className="content">
           {view === "library" && me.chat && <main className="admin"><div className="admin-inner"><Library /></div></main>}
           {me.admin && view !== "chat" && view !== "library" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
-          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} onMeta={setSession} /> : <p className="empty">세션을 선택하세요.</p>}</main>}
+          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} onMeta={setSession} /> : <><Orb /><p className="empty">세션을 선택하세요.</p></>}</main>}
         </div>
       </div>
     </div>

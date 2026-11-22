@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { api } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import { loginErrorText } from "./login-error.ts";
+import { Orb } from "./Orb.tsx";
 import { ThemeToggle } from "./ui.tsx";
 
 export function Login({ onDone }: { onDone: () => void }) {
@@ -25,6 +26,7 @@ export function Login({ onDone }: { onDone: () => void }) {
   const switchTo = (m: "password" | "key") => { setMode(m); setErr(""); };
   return (
     <main className="login">
+      <Orb />
       <form className="card" onSubmit={submit}>
         <ThemeToggle />
         <span className="brand"><Icon name="logo" />Agent Chat</span>

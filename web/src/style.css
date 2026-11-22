@@ -30,6 +30,7 @@
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-md: 0 4px 12px rgb(0 0 0 / 0.4);
   --glow: 0 0 0 1px rgb(34 195 230 / 0.18), 0 0 18px rgb(34 195 230 / 0.12);
+  --orb-dot: 120 220 245; --orb-core: 150 235 255; --orb-glow: 1;
   --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.5);
 
   --font: "Pretendard", "Inter", system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -88,6 +89,7 @@
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
   --shadow-md: 0 4px 12px rgb(0 0 0 / 0.08);
   --glow: 0 0 0 0 transparent;
+  --orb-dot: 60 140 150; --orb-core: 30 120 135; --orb-glow: 0;
   --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.14);
 }
 
@@ -228,9 +230,10 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
   padding: var(--s-3); border-right: 1px solid var(--border); background: var(--surface); overflow-y: auto;
 }
 .content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.main { position: relative; overflow: hidden; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.orb { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .scrim { display: none; }
-.empty { margin: auto; padding: var(--s-5); text-align: center; color: var(--text-muted); }
+.empty { position: relative; margin: auto; padding: var(--s-5); text-align: center; color: var(--text-muted); }
 .page-msg { padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--border); }
 .page-msg > * { max-width: 1120px; margin: 0 auto; }
 .page-msg .pw { max-width: 420px; margin: 0; }
@@ -420,7 +423,7 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 .split { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--s-4); align-items: start; }
 
 /* Login */
-.login { min-height: 100dvh; display: grid; place-items: center; padding: var(--s-4); background: var(--surface); }
+.login { position: relative; overflow: hidden; min-height: 100dvh; display: grid; place-items: center; padding: var(--s-4); background: var(--surface); }
 .login form { position: relative; width: min(380px, 100%); gap: var(--s-4); padding: var(--s-6) var(--s-5); background: var(--bg); box-shadow: var(--shadow-lg), var(--glow); }
 .login .brand { justify-self: center; font-size: var(--fs-lg); }
 .login .brand svg { width: 24px; height: 24px; }

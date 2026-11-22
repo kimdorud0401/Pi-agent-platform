@@ -230,7 +230,8 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 /* Icon rail: only where the menu is a real column (not the phone drawer, not the .nav-float overlay) */
 @media (min-width: 721px) {
   .app:not(.nav-float) .nav-collapse { display: inline-flex; }
-  .app.nav-mini:not(.nav-float) .nav { width: 52px; padding-inline: 6px; transition: width .15s; }
+  .app:not(.nav-float) .nav { transition: width .15s; }
+  .app.nav-mini:not(.nav-float) .nav { width: 52px; padding-inline: 6px; }
   .app.nav-mini:not(.nav-float) .nav-item { justify-content: center; padding: 0; }
   .app.nav-mini:not(.nav-float) .nav-item span, .app.nav-mini:not(.nav-float) .nav-head { display: none; }
   .app.nav-mini:not(.nav-float) .nav-group { border-top: 1px solid var(--border); padding-top: var(--s-2); }

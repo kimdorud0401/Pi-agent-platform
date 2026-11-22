@@ -79,7 +79,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const go = (v: View) => { setView(v); setNavOpen(false); if ((mid && v === "chat") || (phone && !(v === "chat" && profile && !session))) refocus(); };
   const [mini, setMini] = useState(loadNavMini); // icon rail; CSS ignores it in the phone drawer and the mid-width overlay
   const flip = () => { setMini(!mini); saveNavMini(!mini); };
-  const navItem = (v: View) => <button key={v} className="nav-item" title={VIEWS[v]} aria-label={mini ? VIEWS[v] : undefined} aria-current={view === v ? "page" : undefined} onClick={() => go(v)}><Icon name={ICON[v]} /><span>{VIEWS[v]}</span></button>;
+  const navItem = (v: View) => <button key={v} className="nav-item" title={mini ? VIEWS[v] : undefined} aria-label={mini ? VIEWS[v] : undefined} aria-current={view === v ? "page" : undefined} onClick={() => go(v)}><Icon name={ICON[v]} /><span>{VIEWS[v]}</span></button>;
   const nav = drawer && (
     <nav key="nav" className="nav" aria-label={me.admin ? "관리 메뉴" : "메뉴"}>
       {navItem("chat")}{navItem("library")}

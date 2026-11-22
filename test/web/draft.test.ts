@@ -21,3 +21,8 @@ test("draft: 저장소가 예외를 던져도 조용히 넘어감", () => {
   assert.equal(loadDraft("p/1", s), "");
   assert.doesNotThrow(() => { saveDraft("p/1", "x", s); saveDraft("p/1", "", s); });
 });
+
+test("draft: sessionStorage 접근 자체가 막혀도 조용히 넘어감", () => {
+  Object.defineProperty(globalThis, "sessionStorage", { get() { throw new Error("denied"); }, configurable: true });
+  try { assert.equal(loadDraft("p/1"), ""); assert.doesNotThrow(() => { saveDraft("p/1", "x"); saveDraft("p/1", ""); }); } finally { delete (globalThis as { sessionStorage?: unknown }).sessionStorage; }
+});

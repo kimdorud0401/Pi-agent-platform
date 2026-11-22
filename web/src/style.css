@@ -418,9 +418,8 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 
 /* Login */
 .login { min-height: 100dvh; display: grid; place-items: center; padding: var(--s-4); background: var(--surface); }
-.login form { width: min(380px, 100%); gap: var(--s-4); padding: var(--s-6) var(--s-5); background: var(--bg); box-shadow: var(--shadow-lg); }
-.login form { position: relative; }
-.login .theme-toggle { position: absolute; top: var(--s-2); right: var(--s-2); }
+.login form { position: relative; width: min(380px, 100%); gap: var(--s-4); padding: var(--s-6) var(--s-5); background: var(--bg); box-shadow: var(--shadow-lg); }
+.login button.theme-toggle { position: absolute; top: var(--s-2); right: var(--s-2); width: 28px; height: 28px; }
 .login .brand { justify-self: center; font-size: var(--fs-lg); }
 .login .brand svg { width: 24px; height: 24px; }
 .login h1 { font-size: var(--fs-xl); text-align: center; }

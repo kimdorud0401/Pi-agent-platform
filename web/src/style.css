@@ -1,22 +1,22 @@
 /* Design tokens: dark is the default, the user picks light. Contrast ratios are listed in the web-ui report. */
 :root {
   color-scheme: dark;
-  --bg: #0a0a0b;
-  --surface: #111113;
-  --surface-2: #18181b;
-  --hover: #1f1f23;
-  --selected: #1d1f33;
-  --border: #26262b;
-  --border-strong: #3a3a40;
-  --text: #ededef;
-  --text-muted: #a1a1aa;
-  --text-subtle: #8b8b94;
-  --accent: #5e6ad2;
-  --accent-hover: #4f5bc4;
-  --accent-text: #9aa3ff;
-  --accent-soft: rgb(94 106 210 / 0.16);
-  --accent-border: rgb(154 163 255 / 0.45);
-  --on-accent: #ffffff;
+  --bg: #06141f;
+  --surface: #0a1c2a;
+  --surface-2: #0f2636;
+  --hover: #143247;
+  --selected: #0f2a3d;
+  --border: #17384b;
+  --border-strong: #25526b;
+  --text: #e6f4fa;
+  --text-muted: #9fb8c6;
+  --text-subtle: #86a2b2;
+  --accent: #22c3e6;
+  --accent-hover: #4fd3ef;
+  --accent-text: #6fdcf5;
+  --accent-soft: rgb(34 195 230 / 0.14);
+  --accent-border: rgb(111 220 245 / 0.45);
+  --on-accent: #04202c;
   --danger: #f87171;
   --danger-soft: rgb(248 113 113 / 0.12);
   --danger-border: rgb(248 113 113 / 0.4);
@@ -26,9 +26,10 @@
   --warn: #fbbf24;
   --warn-soft: rgb(251 191 36 / 0.1);
   --warn-border: rgb(251 191 36 / 0.35);
-  --ring: #9aa3ff;
+  --ring: #6fdcf5;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-md: 0 4px 12px rgb(0 0 0 / 0.4);
+  --glow: 0 0 0 1px rgb(34 195 230 / 0.18), 0 0 18px rgb(34 195 230 / 0.12);
   --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.5);
 
   --font: "Pretendard", "Inter", system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -62,17 +63,18 @@
   --surface: #fafafa;
   --surface-2: #f4f4f5;
   --hover: #ededf0;
-  --selected: #eceefc;
+  --selected: #e3f3f7;
   --border: #e4e4e7;
   --border-strong: #d4d4d8;
   --text: #18181b;
   --text-muted: #52525b;
   --text-subtle: #6b6b74;
-  --accent: #4f5bd5;
-  --accent-hover: #4350c8;
-  --accent-text: #3f4bc4;
-  --accent-soft: rgb(79 91 213 / 0.08);
-  --accent-border: rgb(79 91 213 / 0.4);
+  --accent: #0b7f9c;
+  --accent-hover: #096a84;
+  --accent-text: #0a6f8a;
+  --accent-soft: rgb(11 127 156 / 0.08);
+  --accent-border: rgb(11 127 156 / 0.4);
+  --on-accent: #ffffff;
   --danger: #b42318;
   --danger-soft: rgb(198 40 40 / 0.07);
   --danger-border: rgb(198 40 40 / 0.35);
@@ -82,9 +84,10 @@
   --warn: #a14a06;
   --warn-soft: rgb(180 83 9 / 0.08);
   --warn-border: rgb(180 83 9 / 0.35);
-  --ring: #4f5bd5;
+  --ring: #0b7f9c;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
   --shadow-md: 0 4px 12px rgb(0 0 0 / 0.08);
+  --glow: 0 0 0 0 transparent;
   --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.14);
 }
 
@@ -118,7 +121,7 @@ button {
 }
 button:hover:not(:disabled) { background: var(--hover); }
 button:disabled { opacity: .5; cursor: not-allowed; }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-sm); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: var(--shadow-sm), var(--glow); }
 button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 button.danger { color: var(--danger); border-color: var(--danger-border); background: transparent; }
 button.danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
@@ -136,7 +139,7 @@ input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea {
 textarea { height: auto; padding: var(--s-2) 10px; }
 input::placeholder, textarea::placeholder { color: var(--text-subtle); }
 input:not([type="checkbox"], [type="radio"], [type="file"]):focus, select:focus, textarea:focus { border-color: var(--accent); outline: none; }
-input:not([type="checkbox"], [type="radio"], [type="file"]):focus-visible, select:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
+input:not([type="checkbox"], [type="radio"], [type="file"]):focus-visible, select:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft), var(--glow); }
 :is(input, select, textarea):disabled { cursor: not-allowed; }
 /* not the chat model select (locked every turn) or markdown task-list boxes */
 :is(input, select, textarea):disabled:not(.chat-head .model, .md input, .composer textarea) { opacity: .6; }
@@ -374,7 +377,7 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .toolbar > input[type="search"] { flex: 1 1 200px; }
 .empty-state { padding: var(--s-5); border: 1px dashed var(--border-strong); border-radius: var(--r-lg); text-align: center; color: var(--text-muted); font-size: var(--fs-sm); }
 /* Card: header (first h3) / body / footer (last .actions: status left, buttons right) */
-.card { display: grid; gap: var(--s-3); align-content: start; min-width: 0; padding: var(--s-4); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm); }
+.card { display: grid; gap: var(--s-3); align-content: start; min-width: 0; padding: var(--s-4); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm), var(--glow); }
 .card > h3 { font-size: var(--fs-base); }
 .card > h3:first-child { margin: calc(-1 * var(--s-4)) calc(-1 * var(--s-4)) 0; padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .card > .actions:last-child { margin: var(--s-1) calc(-1 * var(--s-4)) calc(-1 * var(--s-4)); padding: var(--s-3) var(--s-4); border-top: 1px solid var(--border); border-radius: 0 0 var(--r-lg) var(--r-lg); background: var(--surface-2); }
@@ -418,14 +421,14 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 
 /* Login */
 .login { min-height: 100dvh; display: grid; place-items: center; padding: var(--s-4); background: var(--surface); }
-.login form { position: relative; width: min(380px, 100%); gap: var(--s-4); padding: var(--s-6) var(--s-5); background: var(--bg); box-shadow: var(--shadow-lg); }
-.login button.theme-toggle { position: absolute; top: var(--s-2); right: var(--s-2); width: 28px; height: 28px; }
+.login form { position: relative; width: min(380px, 100%); gap: var(--s-4); padding: var(--s-6) var(--s-5); background: var(--bg); box-shadow: var(--shadow-lg), var(--glow); }
 .login .brand { justify-self: center; font-size: var(--fs-lg); }
 .login .brand svg { width: 24px; height: 24px; }
 .login h1 { font-size: var(--fs-xl); text-align: center; }
 .login input { width: 100%; }
 .login button { width: 100%; height: 36px; }
 .login button.ghost { height: 30px; }
+.login button.theme-toggle { position: absolute; top: var(--s-2); right: var(--s-2); width: 28px; height: 28px; }
 .boot { display: grid; place-items: center; min-height: 100dvh; color: var(--text-muted); }
 
 /* Mid width: narrower menu and session list so the conversation keeps room */

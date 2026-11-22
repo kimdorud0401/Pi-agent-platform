@@ -1,4 +1,4 @@
-/* Design tokens: dark is the default, light follows the OS setting. Contrast ratios are listed in the web-ui report. */
+/* Design tokens: dark is the default, the user picks light. Contrast ratios are listed in the web-ui report. */
 :root {
   color-scheme: dark;
   --bg: #0a0a0b;
@@ -56,38 +56,36 @@
   --side-w: 280px;
   --read-w: 760px;
 }
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --bg: #ffffff;
-    --surface: #fafafa;
-    --surface-2: #f4f4f5;
-    --hover: #ededf0;
-    --selected: #eceefc;
-    --border: #e4e4e7;
-    --border-strong: #d4d4d8;
-    --text: #18181b;
-    --text-muted: #52525b;
-    --text-subtle: #6b6b74;
-    --accent: #4f5bd5;
-    --accent-hover: #4350c8;
-    --accent-text: #3f4bc4;
-    --accent-soft: rgb(79 91 213 / 0.08);
-    --accent-border: rgb(79 91 213 / 0.4);
-    --danger: #b42318;
-    --danger-soft: rgb(198 40 40 / 0.07);
-    --danger-border: rgb(198 40 40 / 0.35);
-    --success: #166534;
-    --success-soft: rgb(21 128 61 / 0.07);
-    --success-border: rgb(21 128 61 / 0.35);
-    --warn: #a14a06;
-    --warn-soft: rgb(180 83 9 / 0.08);
-    --warn-border: rgb(180 83 9 / 0.35);
-    --ring: #4f5bd5;
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
-    --shadow-md: 0 4px 12px rgb(0 0 0 / 0.08);
-    --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.14);
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #fafafa;
+  --surface-2: #f4f4f5;
+  --hover: #ededf0;
+  --selected: #eceefc;
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
+  --text: #18181b;
+  --text-muted: #52525b;
+  --text-subtle: #6b6b74;
+  --accent: #4f5bd5;
+  --accent-hover: #4350c8;
+  --accent-text: #3f4bc4;
+  --accent-soft: rgb(79 91 213 / 0.08);
+  --accent-border: rgb(79 91 213 / 0.4);
+  --danger: #b42318;
+  --danger-soft: rgb(198 40 40 / 0.07);
+  --danger-border: rgb(198 40 40 / 0.35);
+  --success: #166534;
+  --success-soft: rgb(21 128 61 / 0.07);
+  --success-border: rgb(21 128 61 / 0.35);
+  --warn: #a14a06;
+  --warn-soft: rgb(180 83 9 / 0.08);
+  --warn-border: rgb(180 83 9 / 0.35);
+  --ring: #4f5bd5;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 0.08);
+  --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.14);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -421,6 +419,8 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 /* Login */
 .login { min-height: 100dvh; display: grid; place-items: center; padding: var(--s-4); background: var(--surface); }
 .login form { width: min(380px, 100%); gap: var(--s-4); padding: var(--s-6) var(--s-5); background: var(--bg); box-shadow: var(--shadow-lg); }
+.login form { position: relative; }
+.login .theme-toggle { position: absolute; top: var(--s-2); right: var(--s-2); }
 .login .brand { justify-self: center; font-size: var(--fs-lg); }
 .login .brand svg { width: 24px; height: 24px; }
 .login h1 { font-size: var(--fs-xl); text-align: center; }

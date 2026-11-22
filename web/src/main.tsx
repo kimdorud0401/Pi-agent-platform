@@ -4,6 +4,7 @@ import { api, setOnUnauthorized } from "./api.ts";
 import { App } from "./App.tsx";
 import type { Me } from "./App.tsx";
 import { Login } from "./Login.tsx";
+import { applyTheme, loadTheme } from "./theme.ts";
 
 function Root() {
   const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined = checking
@@ -13,4 +14,5 @@ function Root() {
   return me ? <App me={me} onLogout={() => setMe(null)} /> : <Login onDone={load} />;
 }
 
+applyTheme(loadTheme());
 createRoot(document.getElementById("root")!).render(<StrictMode><Root /></StrictMode>);

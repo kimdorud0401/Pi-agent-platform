@@ -5,6 +5,7 @@ import type { Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { copyText } from "./clipboard.ts";
+import { currentTheme } from "./theme.ts";
 
 // Images stay blocked (also for GFM syntax); tables scroll via `.md table` in style.css.
 // ```svg and ```mermaid blocks become pictures, always as a data: <img> so no script or markup reaches the page.
@@ -55,9 +56,9 @@ function Picture({ svg, alt, cls = "diagram", fallback }: { svg: string; alt: st
 let mermaid: Promise<typeof import("mermaid").default> | undefined;
 let seq = 0;
 async function renderMermaid(code: string): Promise<string> {
-  // shortcut: the theme follows the colour scheme at first use only; reload after switching light/dark.
+  // shortcut: theme is read at first use only; reload after switching.
   mermaid ??= import("mermaid").then((m) => {
-    const light = matchMedia("(prefers-color-scheme: light)").matches;
+    const light = currentTheme() === "light";
     m.default.initialize({ startOnLoad: false, securityLevel: "strict", htmlLabels: false, suppressErrorRendering: true, theme: light ? "default" : "dark" });
     return m.default;
   }, (e) => { mermaid = undefined; throw e; });

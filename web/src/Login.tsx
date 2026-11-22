@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { api } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import { loginErrorText } from "./login-error.ts";
+import { ThemeToggle } from "./ui.tsx";
 
 export function Login({ onDone }: { onDone: () => void }) {
   const [mode, setMode] = useState<"password" | "key">("password");
@@ -25,6 +26,7 @@ export function Login({ onDone }: { onDone: () => void }) {
   return (
     <main className="login">
       <form className="card" onSubmit={submit}>
+        <ThemeToggle />
         <span className="brand"><Icon name="logo" />Agent Chat</span>
         <h1>로그인</h1>
         {mode === "password" ? (

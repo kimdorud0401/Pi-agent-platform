@@ -18,6 +18,7 @@ import { showMenu } from "./library.ts";
 import { leaveOk } from "./admin/unsaved.ts";
 import { Servers } from "./admin/Servers.tsx";
 import { Users } from "./admin/Users.tsx";
+import { ThemeToggle } from "./ui.tsx";
 import { Icon } from "./icons.tsx";
 import type { IconName } from "./icons.tsx";
 import { Sessions } from "./Sessions.tsx";
@@ -99,6 +100,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         {drawer && <button ref={toggle} className="ghost icon navtoggle" aria-label="메뉴" aria-expanded={open} aria-controls="drawer" onClick={() => setNavOpen(!open)}><Icon name="menu" /></button>}
         <span className="brand"><Icon name="logo" />Agent Chat</span>
         <span className="grow" />
+        <ThemeToggle />
         <span className="who" title={me.subject}>{me.subject}</span>
         {me.hasPassword && <button className="ghost sm" onClick={() => { setPw(!pw); setPwMsg(""); }}>비밀번호 변경</button>}
         <button className="ghost sm" onClick={logout}>로그아웃</button>

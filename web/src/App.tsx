@@ -22,6 +22,7 @@ import { ThemeToggle } from "./ui.tsx";
 import { Icon } from "./icons.tsx";
 import type { IconName } from "./icons.tsx";
 import { Orb } from "./Orb.tsx";
+import { loadNavMini, saveNavMini } from "./nav-mini.ts";
 import { Sessions } from "./Sessions.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 import "./style.css";
@@ -76,7 +77,9 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const pick = (s: SessionMeta | null) => { setSession(s); if (s) { setNavOpen(false); if (phone) refocus(); } };
   // Mid width: leaving chat turns the overlay back into a visible column, so the clicked item keeps focus there.
   const go = (v: View) => { setView(v); setNavOpen(false); if ((mid && v === "chat") || (phone && !(v === "chat" && profile && !session))) refocus(); };
-  const navItem = (v: View) => <button key={v} className="nav-item" aria-current={view === v ? "page" : undefined} onClick={() => go(v)}><Icon name={ICON[v]} />{VIEWS[v]}</button>;
+  const [mini, setMini] = useState(loadNavMini); // icon rail; CSS ignores it in the phone drawer and the mid-width overlay
+  const flip = () => { setMini(!mini); saveNavMini(!mini); };
+  const navItem = (v: View) => <button key={v} className="nav-item" title={VIEWS[v]} aria-label={mini ? VIEWS[v] : undefined} aria-current={view === v ? "page" : undefined} onClick={() => go(v)}><Icon name={ICON[v]} /><span>{VIEWS[v]}</span></button>;
   const nav = drawer && (
     <nav key="nav" className="nav" aria-label={me.admin ? "관리 메뉴" : "메뉴"}>
       {navItem("chat")}{navItem("library")}
@@ -85,6 +88,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           <p className="nav-head" id={`nav-g${i}`}>{g}</p>
           {vs.map(navItem)}
         </div>))}
+      <button type="button" className="nav-item nav-collapse" title={mini ? "메뉴 펼치기" : "메뉴 접기"} aria-label={mini ? "메뉴 펼치기" : "메뉴 접기"} aria-expanded={!mini} onClick={flip}><Icon name="chevron" /><span>메뉴 접기</span></button>
     </nav>
   );
   const side = chat && (
@@ -96,7 +100,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
     </aside>
   );
   return (
-    <div className={navFloat ? "app nav-float" : "app"}>
+    <div className={`app${navFloat ? " nav-float" : ""}${mini ? " nav-mini" : ""}`}>
       <header className="top">
         {drawer && <button ref={toggle} className="ghost icon navtoggle" aria-label="메뉴" aria-expanded={open} aria-controls="drawer" onClick={() => setNavOpen(!open)}><Icon name="menu" /></button>}
         <span className="brand"><Icon name="logo" />Agent Chat</span>

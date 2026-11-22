@@ -42,6 +42,7 @@ export function Orb() {
       }
     };
     const restart = () => { prev = 0; skip = true; sum = cnt = 0; };
+    // shortcut: a display throttled to 30 fps ends as a still picture (24 ms guard), upgrade if such screens matter
     const loop = (ms: number) => {
       if (prev && measuring) {
         if (skip) skip = false; // first interval includes setup

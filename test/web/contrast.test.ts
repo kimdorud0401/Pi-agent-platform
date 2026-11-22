@@ -17,7 +17,7 @@ function hexVars(text: string): Record<string, string> {
 }
 
 const dark = hexVars(block(":root {"));
-// Light only overrides some tokens; the rest (e.g. --on-accent) fall through to :root.
+// Light only overrides some tokens; the rest fall through to :root.
 const light = { ...dark, ...hexVars(block(':root[data-theme="light"] {')) };
 
 function lum(hex: string): number {
@@ -33,6 +33,7 @@ function ratio(a: string, b: string): number {
 const pairs: [string, string][] = [
   ["--text", "--bg"], ["--text-muted", "--bg"], ["--text-muted", "--surface"],
   ["--text-subtle", "--bg"], ["--accent-text", "--bg"], ["--on-accent", "--accent"],
+  ["--on-accent", "--accent-hover"],
   ["--danger", "--bg"], ["--success", "--bg"], ["--warn", "--bg"],
 ];
 

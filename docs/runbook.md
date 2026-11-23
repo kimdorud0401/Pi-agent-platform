@@ -673,6 +673,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 쓰이는 스킬은 지울 수 없습니다(409). 읽을 수 없는 `profile.json`이 있는 프로파일이 하나라도 있으면 삭제를 막습니다(409, `skipped`).
 - API(관리자): `GET /v1/admin/skills`, `GET|PUT|DELETE /v1/admin/skills/<이름>`(PUT 본문 `{files:[{path,content(base64)}]}`, 본문 4 MiB 한도), `PUT /v1/admin/profiles/<이름>/skills {skills:[…]}`.
 
+서브에이전트(작업을 별도 Pi 프로세스에 맡기는 도구)는 저장소의 `extensions/subagent/`를 프로파일에 복사해 씁니다. 자식 Pi에도 경로 차단과 부모의 내장 도구 제한이 걸리며, 설치 방법은 `docs/guide-extensions.md` 8장, 위험은 `docs/subagent-cautions.md`에 있습니다.
+
 따라 하기용 안내서: 확장 `docs/guide-extensions.md`, MCP `docs/guide-mcp.md`, 스킬 `docs/guide-skills.md`.
 
 ### 참고: 프로파일 API

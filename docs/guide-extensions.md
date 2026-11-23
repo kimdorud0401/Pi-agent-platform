@@ -268,4 +268,32 @@ npm install <패키지 이름>@<정확한 버전>
 
 - **보안**: 확장과 설치 hook은 에이전트 서버 계정의 권한으로 아무 코드나 실행할 수 있습니다. 설치 전에 소스를 확인하세요.
 - **컨테이너 격리 프로파일**(`isolation: container`, 세션마다 따로 만든 컨테이너 안에서 에이전트가 도는 방식): Windows에서 빌드한 파일은 Linux 컨테이너에서 돌지 않습니다. 방법 C의 공용 폴더는 컨테이너에 연결되지 않습니다. 이런 프로파일은 컨테이너 이미지 안에 설치해야 하며, **이 경우는 시험하지 않았습니다.**
+- **서브에이전트 확장**은 8장과 `docs/subagent-cautions.md`를 봅니다.
 - **시험한 범위**: Pi 1.5.0에서 로컬 패키지를 절대 경로로 연결하면 오프라인 모드와 복사된 agent 폴더에서도 읽히고, 상대 경로는 읽히지 않는 것을 확인했습니다. npm 원격 설치(방법 B)는 Pi 코드를 읽어 확인한 동작이며, 실제로 내려받아 보지는 않았습니다.
+
+---
+
+## 8. 서브에이전트 확장 (저장소에 들어 있음)
+
+**서브에이전트**는 에이전트가 일을 쪼개 다른 Pi 프로세스(자식)에 맡기는 도구 `subagent`입니다. 자식은 대화 내용을 따로 가지므로 부모의 대화 창(컨텍스트)을 덜 씁니다. 저장소의 `extensions/subagent/`는 Pi 1.6.0의 예제(`examples/extensions/subagent`)를 이 관문에 맞게 고친 것입니다. 원본을 그대로 넣으면 자식이 경로 차단 없이 bash까지 쓰므로 **원본을 넣지 마세요**.
+
+고친 점(자세한 것은 `extensions/subagent/README.md` 맨 위):
+
+- 자식 Pi에도 경로 차단을 싣습니다. 에이전트 서버가 넘기는 `AGENT_GUARD_PATH`가 없으면 자식을 띄우지 않습니다.
+- 자식의 도구는 "에이전트 정의의 `tools` ∩ 부모 세션의 내장 도구"입니다. 부모에 bash가 없으면 자식도 못 씁니다. 자식 안에서는 확장, MCP, `subagent`가 꺼집니다.
+- 모델이 작업 폴더(`cwd`)나 프로젝트 에이전트(`agentScope`)를 고를 수 없습니다. 에이전트 정의는 프로파일의 `agent/agents/`에서만 읽습니다.
+
+### 설치
+
+1. 2장대로 그 프로파일의 **확장 자동 로드**를 켭니다. 런타임 버전은 1.5.2 이상이어야 합니다(1.5.2에서 시험함).
+2. 저장소의 `extensions/subagent` 폴더를 **통째로** `<NFS>/agent/profiles/<프로파일>/agent/extensions/subagent`로 복사합니다. `index.ts`가 `agent/extensions/subagent/index.ts`에 있어야 합니다.
+3. `extensions/subagent/agents/*.md`(scout, planner, reviewer, worker)를 `<프로파일>/agent/agents/`에 복사합니다. 필요한 것만 복사하거나 고쳐도 됩니다. `model:` 줄이 없으면 부모 세션의 모델을 씁니다. 줄을 넣으려면 그 프로파일의 `models.json`에 있는 `<공급자>/<모델>`로 적습니다.
+4. (선택) `extensions/subagent/prompts/*.md`를 `<프로파일>/agent/prompts/`에 복사하면 `/implement`, `/scout-and-plan`, `/implement-and-review` 명령이 생깁니다.
+5. 메모장으로 `<NFS>/agent/profiles/<프로파일>/profile.json`을 열어 `tools` 배열에 `"subagent"`를 더합니다. 관리 화면의 도구 목록에는 새 이름을 더하는 칸이 없지만, 한 번 넣으면 체크 상자로 보이고 저장해도 남습니다. `isolation`이 `account`이면 `"allowShellWithoutContainer": true`도 있어야 합니다(읽기 도구 밖의 도구라서).
+   ```json
+   "tools": ["read", "grep", "find", "ls", "subagent"],
+   "allowShellWithoutContainer": true
+   ```
+6. 4장대로 새 세션에서 확인합니다. "scout로 이 폴더 구조를 요약해 줘"처럼 부탁하면 도구 사용 표시에 `subagent`가 나옵니다.
+
+**업데이트:** Pi에 새 예제가 나오면 원본과 `extensions/subagent`를 비교해 "이 관문에서 바꾼 것"을 다시 적용하고 `test/contract/subagent-pi.test.ts`를 실제 Pi로 돌린 뒤(`PI_CLI` 설정) 프로파일에 다시 복사합니다.

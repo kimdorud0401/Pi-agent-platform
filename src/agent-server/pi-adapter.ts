@@ -44,6 +44,7 @@ export function piEnv(spec: StartSpec): Record<string, string> {
   const env: Record<string, string> = {
     PI_CODING_AGENT_DIR: spec.agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
     AGENT_ALLOWED_ROOTS: spec.allowedRoots.join(path.delimiter),
+    AGENT_GUARD_PATH: spec.guardPath, // a Pi that an extension spawns (extensions/subagent) loads the same guard
     ...(spec.container ? {} : { AGENT_SHELL_CHECK: "1" }), // a container's mounts confine the shell; elsewhere the guard checks the command text
     // An empty list must still reach the guard (deny all writes): a lone delimiter, since an empty value may not survive on Windows.
     ...(spec.writeRoots ? { AGENT_WRITE_ROOTS: spec.writeRoots.join(path.delimiter) || path.delimiter } : {}),

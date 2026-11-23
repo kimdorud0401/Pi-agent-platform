@@ -357,8 +357,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       // backlogBytes = log bytes not yet processed (current size minus state offset); null when the log folder or state.json is unreadable here.
       let backlogBytes: number | null = null;
       const state = await readJson<any>(join(out, "state.json")).catch(() => null);
-      // Same listing as the structurer (subfolders included), so the keys match state.json. A missing log folder is 0.
-      const files = await listLogFiles(p.lotLogs(lot)).catch(() => null);
+      // Same listing as the structurer (subfolders included), so the keys match state.json. stat first: a missing folder is unknown here, not empty.
+      const files = await stat(p.lotLogs(lot)).then(() => listLogFiles(p.lotLogs(lot))).catch(() => null);
       if (state?.files && files) {
         backlogBytes = 0;
         for (const [n, s] of files) backlogBytes += Math.max(0, s.size - (Number(state.files[n]?.offset) || 0));

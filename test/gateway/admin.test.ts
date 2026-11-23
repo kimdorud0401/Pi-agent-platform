@@ -316,6 +316,8 @@ test("lot·메신저 상태: 폴더가 없으면 0, 있으면 개수만", async 
   assert.deepEqual(r.json[0], { lot: "L0", pages: 0, wikiUpdatedAt: null, unprocessed: null, backlogBytes: null });
   assert.deepEqual(r.json[1], { lot: "L1", pages: 2, wikiUpdatedAt: "2026-01-02T03:04:05.000Z", unprocessed: 2, backlogBytes: 8 });
   assert.ok(!r.text.includes("SECRET"));
+  rmSync(e.p.lotLogs("L1"), { recursive: true }); // state.json without a readable log folder: unknown, not 0
+  assert.equal((await e.call(e.admin, "GET", "/v1/admin/lots")).json[1].backlogBytes, null);
   const b = path.join(e.p.lotsRoot, "..", "bridge");
   mkdirSync(path.join(b, "conversations"), { recursive: true }); mkdirSync(path.join(b, "seen"), { recursive: true });
   writeFileSync(path.join(b, "conversations", "c1.json"), "{}"); writeFileSync(path.join(b, "seen", "s1"), ""); writeFileSync(path.join(b, "seen", "s2"), "");

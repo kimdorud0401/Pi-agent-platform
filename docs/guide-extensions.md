@@ -285,16 +285,16 @@ npm install <패키지 이름>@<정확한 버전>
 
 ### 설치
 
-0. 에이전트 서버가 이 확장과 같은 커밋 이후의 코드로 떠 있어야 합니다. 자식 Pi에 가드 경로(`AGENT_GUARD_PATH`)를 넘기는 코드가 그때 들어갔습니다. 옛 서버에서는 `subagent`를 부를 때마다 "AGENT_GUARD_PATH is not set" 오류가 납니다. 코드를 받은 뒤 에이전트 서버를 다시 시작합니다.
-1. 2장대로 그 프로파일의 **확장 자동 로드**를 켭니다. 런타임 버전은 1.5.2 이상이어야 합니다(1.5.2에서 시험함).
-2. 저장소의 `extensions/subagent` 폴더를 **통째로** `<NFS>/agent/profiles/<프로파일>/agent/extensions/subagent`로 복사합니다. `index.ts`가 `agent/extensions/subagent/index.ts`에 있어야 합니다.
-3. `extensions/subagent/agents/*.md`(scout, planner, reviewer, worker)를 `<프로파일>/agent/agents/`에 복사합니다. 필요한 것만 복사하거나 고쳐도 됩니다. `model:` 줄이 없으면 부모 세션의 모델을 씁니다. 줄을 넣으려면 그 프로파일의 `models.json`에 있는 `<공급자>/<모델>`로 적습니다.
-4. (선택) `extensions/subagent/prompts/*.md`를 `<프로파일>/agent/prompts/`에 복사하면 `/implement`, `/scout-and-plan`, `/implement-and-review` 명령이 생깁니다.
-5. 메모장으로 `<NFS>/agent/profiles/<프로파일>/profile.json`을 열어 `tools` 배열에 `"subagent"`를 더합니다. 관리 화면의 도구 목록에는 새 이름을 더하는 칸이 없지만, 한 번 넣으면 체크 상자로 보이고 저장해도 남습니다. `isolation`이 `account`이면 `"allowShellWithoutContainer": true`도 있어야 합니다(읽기 도구 밖의 도구라서).
+1. 에이전트 서버가 이 확장과 같은 커밋 이후의 코드로 떠 있어야 합니다. 자식 Pi에 가드 경로(`AGENT_GUARD_PATH`)를 넘기는 코드가 그때 들어갔습니다. 옛 서버에서는 `subagent`를 부를 때마다 "AGENT_GUARD_PATH is not set" 오류가 납니다. 코드를 받은 뒤 에이전트 서버를 다시 시작합니다.
+2. 2장대로 그 프로파일의 **확장 자동 로드**를 켭니다. 런타임 1.5.2에서 시험했고, 그보다 낮은 버전은 확인하지 않았습니다.
+3. 저장소의 `extensions/subagent` 폴더를 **통째로** `<NFS>/agent/profiles/<프로파일>/agent/extensions/subagent`로 복사합니다. `index.ts`가 `agent/extensions/subagent/index.ts`에 있어야 합니다.
+4. `extensions/subagent/agents/*.md`(scout, planner, reviewer, worker)를 `<프로파일>/agent/agents/`에 복사합니다. 필요한 것만 복사하거나 고쳐도 됩니다. `model:` 줄이 없으면 부모 세션의 모델을 씁니다. 줄을 넣으려면 그 프로파일의 `models.json`에 있는 `<공급자>/<모델>`로 적습니다.
+5. (선택) `extensions/subagent/prompts/*.md`를 `<프로파일>/agent/prompts/`에 복사하면 `/implement`, `/scout-and-plan`, `/implement-and-review` 명령이 생깁니다.
+6. 메모장으로 `<NFS>/agent/profiles/<프로파일>/profile.json`을 열어 `tools` 배열에 `"subagent"`를 더합니다. 관리 화면의 도구 목록에는 새 이름을 더하는 칸이 없지만, 한 번 넣으면 체크 상자로 보이고 저장해도 남습니다. `isolation`이 `account`이면 `"allowShellWithoutContainer": true`도 있어야 합니다(읽기 도구 밖의 도구라서). 없으면 그 프로파일은 `tools other than read, grep, find and ls need allowShellWithoutContainer: true` 오류로 거부되어 세션이 만들어지지 않습니다. 이 값은 셸을 허락할 뿐 켜지는 않습니다. `tools`에 `bash`를 넣지 않으면 부모도 자식도 셸을 쓰지 못합니다. 이 값을 켠 프로파일은 세션을 시작할 때마다 에이전트 서버 로그에 `started with shell tools and no container`가 남습니다.
    ```json
    "tools": ["read", "grep", "find", "ls", "subagent"],
    "allowShellWithoutContainer": true
    ```
-6. 4장대로 새 세션에서 확인합니다. "scout로 이 폴더 구조를 요약해 줘"처럼 부탁하면 도구 사용 표시에 `subagent`가 나옵니다.
+7. 4장대로 새 세션에서 확인합니다. 프로파일 편집 화면의 **확장 목록**에는 `subagent` 폴더가 보입니다. "scout로 이 폴더 구조를 요약해 줘"처럼 부탁하면 도구 사용 표시에 `subagent`가 나옵니다.
 
 **업데이트:** Pi에 새 예제가 나오면 원본과 `extensions/subagent`를 비교해 "이 관문에서 바꾼 것"을 다시 적용하고 `test/contract/subagent-pi.test.ts`를 실제 Pi로 돌린 뒤(`PI_CLI` 설정) 프로파일에 다시 복사합니다.

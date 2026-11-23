@@ -1080,7 +1080,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
    ```sh
    PI_CLI=<NFS>/agent/runtime/pi/<새 버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js npm test
    ```
-   실제 Pi를 쓰는 시험(`test/contract/*`, `test/agent-server/pi-adapter.test.ts`)이 모두 통과해야 합니다. `PI_CLI`(시험이 쓸 Pi 실행 파일 경로)가 없으면 이 시험들은 건너뜁니다.
+   실제 Pi를 쓰는 시험(`test/contract/*`, `test/agent-server/pi-adapter.test.ts`)이 모두 통과해야 합니다. 서브에이전트 확장을 쓰는 프로파일이 있으면 그중 `test/contract/subagent-pi.test.ts`(자식 Pi의 경로 차단과 도구 제한)를 꼭 확인합니다. `PI_CLI`(시험이 쓸 Pi 실행 파일 경로)가 없으면 이 시험들은 건너뜁니다.
 4. 시험용 프로파일 하나의 `profile.json`에서 `runtimeVersion`만 새 버전으로 바꿔 써 봅니다(새로 뜨는 프로세스부터 적용).
 5. 문제가 없으면 다른 프로파일도 같은 방식으로 올립니다. 문제가 생기면 `runtimeVersion`을 되돌립니다.
 6. **내장 provider 목록을 다시 확인합니다.** 모델 서버 등록부가 거부하는 이름 목록(`src/gateway/pi-providers.ts`)은 새 버전의 `node_modules/@earendil-works/pi-ai/dist/types.d.ts`에 있는 `KnownProvider`와 같아야 합니다. 새로 생긴 이름이 있으면 목록에 더합니다. 이미 그 이름으로 등록된 모델 서버가 있으면 이름을 바꿔 다시 등록하고 프로파일에서 다시 고릅니다.

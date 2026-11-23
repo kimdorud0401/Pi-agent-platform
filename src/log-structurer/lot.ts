@@ -6,7 +6,7 @@ import { scanWiki } from "../shared/wiki.ts";
 import { crossTimeline, rangeMap } from "./range-map.ts";
 import { loadState, newFile, newState, saveState, type FileState } from "./store.ts";
 import { HEAD_BYTES, headHash, LINE_BYTES, readChunk, type Chunk } from "./tail.ts";
-import { WikiStall, itemDirs, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
+import { FOLDERS, WikiStall, folderOf, folderSeg, itemDirs, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
 
 // A group of items (lot: one folder per lot) with its own source and output parents; absent = the lot paths.
 export type Collection = { name: string; sourceRoot: string; outRoot: string; description?: string; guide?: string };
@@ -30,6 +30,14 @@ const MAX_PAGE_BYTES = 64 * 1024;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 type Seen = Map<string, { size: number; mtimeMs: number }>;
+const dirOf = (name: string) => folderOf(name)?.dir ?? ""; // "" = the item folder itself
+
+// wiki/folders.md, the service's own page like log.md: which log subfolder each wiki/folders/<seg>/ belongs to.
+async function writeFolders(wiki: string, names: string[]): Promise<void> {
+  const dirs = [...new Set(names.map(dirOf))].filter(Boolean).sort();
+  const text = (d: string) => d.replace(/[\\[\]]/g, "\\$&"); // the folder name is data: it must not end the link text
+  await writeFile(join(wiki, "folders.md"), "# 폴더별 위키\n\n" + dirs.map((d) => `- [${text(d)}](${FOLDERS}/${folderSeg(d)}/index.md)\n`).join(""));
+}
 
 // The "자세히:"/"훑음:" lines of the answer, for one file (name: path below the item folder, "sub/a.log"): only a-b numbers after its name and inside its range, 20 per kind.
 // Rebuilt from numbers, so nothing the agent wrote is copied into log.md.
@@ -76,6 +84,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
   let dirty = loaded === null; // 상태 파일이 없던 lot은 첫 차례에 기록해 peekLot이 계속 true가 되지 않게 한다
   let lagSince: number | null = null;
   let cursor = 0; // rotation when more than MAX_TURN_FILES files have new lines
+  let dirTurn = 0; // rotation of the folder a pass starts with, so a busy folder cannot starve the others
 
   return {
     async pass() {
@@ -141,14 +150,20 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
       if (backlog() > 0 && lagSince === null) lagSince = start;
 
       // 2. 턴: 새 내용이 있는 파일 전부(최대 16개)를 한 턴에. 실패한 파일이 있으면 그중 첫 파일만 혼자, 몫을 실패 횟수만큼 반씩 줄여서.
-      // 한 턴마다 예산을 본다. Pi는 첫 턴에서 띄우고 차례가 끝나면 끈다
+      // 한 턴마다 예산을 본다. Pi는 첫 턴에서 띄우고 차례가 끝나면 끈다.
+      // 한 턴은 한 폴더의 파일만: 하위 폴더의 위키는 wiki/folders/<seg>/에 따로 쓰고, 폴더가 바뀌면 Pi를 그 폴더로 다시 띄운다(쓰기 범위가 그 폴더뿐).
       let run: WikiRun | undefined;
+      let runDir: string | undefined; // the folder `run` was opened for
+      let ran = false;
+      const idle = new Set<string>(); // folders with nothing to send in this pass (unfinished last line)
       try {
         for (;;) {
-          const pending = [...present.keys()].filter((n) => state.files[n].size > state.files[n].offset);
+          const pending = [...present.keys()].filter((n) => state.files[n].size > state.files[n].offset && !idle.has(dirOf(n)));
           if (!pending.length) break;
           const bad = pending.find((n) => state.files[n].failures);
-          let names = bad ? [bad] : pending;
+          const dirs = [...new Set(pending.map(dirOf))];
+          const dir = bad ? dirOf(bad) : runDir !== undefined && dirs.includes(runDir) ? runDir : dirs[dirTurn++ % dirs.length]; // stay in the open folder while it has lines
+          let names = bad ? [bad] : pending.filter((n) => dirOf(n) === dir);
           if (names.length > MAX_TURN_FILES) {
             const s = cursor % names.length;
             names = [...names.slice(s), ...names.slice(0, s)].slice(0, MAX_TURN_FILES);
@@ -177,10 +192,20 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             }
             items.push({ name, f, chunk, newHead });
           }
-          if (!items.length) break;
+          if (!items.length) {
+            idle.add(dir);
+            continue;
+          }
+          if (run && runDir !== dir) {
+            await run.close();
+            run = undefined;
+          }
           if (!run) {
             try {
-              run = await deps.wiki.open(lot, deps.signal, cfg.collection);
+              if (dir) await writeFolders(wiki, Object.keys(state.files));
+              run = await deps.wiki.open(lot, deps.signal, cfg.collection, dir ? { dir, seg: folderSeg(dir) } : undefined);
+              runDir = dir;
+              ran = true;
             } catch (e) {
               // 프로파일·실행 폴더 문제: 범위 탓이 아니므로 세지 않고 다음 확인에 다시 한다
               if (!deps.mayWrite()) return result(true);
@@ -204,12 +229,13 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             escaped += c.escaped;
           }
           const timeline = crossTimeline(items.map(({ name, chunk: c }) => ({ file: name, lines: c.lines, firstLine: c.firstLine })));
-          const pages = (await scanWiki(wiki)).pages.map((x) => x.path);
+          // Only this folder's pages: a subfolder turn sees wiki/folders/<seg>/, an item-folder turn everything but folders/.
+          const pages = (await scanWiki(dir ? join(wiki, FOLDERS, folderSeg(dir)) : wiki)).pages.map((x) => x.path).filter((p) => !!dir || !p.startsWith(FOLDERS + "/"));
           const spans = ranges.map((r) => `${r.file} ${r.first}-${r.last}`);
           let error: unknown = null;
           let answer = "";
           try {
-            answer = await run.send(wikiPrompt({ lot, logDir: logs, pages, ranges, timeline, collection: cfg.collection }), { ranges: spans, fallback, escaped });
+            answer = await run.send(wikiPrompt({ lot, logDir: dir ? join(logs, dir) : logs, pages, ranges, timeline, collection: cfg.collection }), { ranges: spans, fallback, escaped });
           } catch (e) {
             error = e ?? new Error("wiki turn failed");
           }
@@ -266,7 +292,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
       }
 
       // 3. 위키 검사: 경고만, 지우지 않는다
-      if (run) {
+      if (ran) {
         const { pages, other } = await scanWiki(wiki);
         const big = pages.filter((x) => x.bytes > MAX_PAGE_BYTES).map((x) => x.path);
         if (other.length || big.length || pages.length > MAX_PAGES) {

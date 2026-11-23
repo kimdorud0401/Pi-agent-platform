@@ -194,3 +194,48 @@ test("실제 Pi(카테고리): 실행 폴더는 @sc/item1이고 같은 이름의
     rmSync(w.base, { recursive: true, force: true });
   }
 });
+
+test("실제 Pi(폴더별 위키): 하위 폴더의 턴은 wiki/folders/<폴더>/에만 쓰고, 위키 루트와 다른 폴더의 로그는 읽지도 쓰지도 못함", { skip, timeout: 60_000 }, async () => {
+  const m = await startFakeModel();
+  const base = mkdtempSync(path.join(tmpdir(), "wiki-pi-folder-"));
+  try {
+    const nfsRoot = path.join(base, "nfs"), logRoot = path.join(base, "logs"), runDir = path.join(base, "run");
+    const p = paths(nfsRoot, logRoot);
+    const prof = p.profileDir("lot-wiki");
+    mkdirSync(path.join(prof, "agent"), { recursive: true });
+    writeFileSync(path.join(prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
+    writeFileSync(path.join(prof, "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: m.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
+    const logs1 = p.lotLogs("L1"), wiki = path.join(p.lotOut("L1"), "wiki");
+    mkdirSync(path.join(logs1, "sub"), { recursive: true }); mkdirSync(path.join(logs1, "other")); mkdirSync(wiki, { recursive: true });
+    writeFileSync(path.join(logs1, "sub", "a.log"), "10:00 SUB-LINE\n");
+    writeFileSync(path.join(logs1, "other", "b.log"), "SECRET-OTHER-FOLDER"); // unfinished line: no turn for this folder yet
+    writeFileSync(path.join(wiki, "root.md"), "SECRET-ROOT-PAGE");
+    const calls: [string, object][] = [
+      ["read", { path: path.join(runDir, "L1", "range", "r1.txt") }],
+      ["write", { path: "index.md", content: "# sub\n" }],
+      ["read", { path: path.join(logs1, "sub", "a.log") }],
+      ["write", { path: path.join(wiki, "index.md"), content: "no" }],
+      ["read", { path: path.join(wiki, "root.md") }],
+      ["read", { path: path.join(logs1, "other", "b.log") }],
+    ];
+    for (const [n, a] of calls) m.queueToolCall(n, a);
+    const logs: Record<string, unknown>[] = [];
+    const w = createWiki({ nfsRoot, logRoot, profile: "lot-wiki", runDir, timeoutSec: 30, maxConcurrent: 1, instanceId: "contract", log: (o) => void logs.push(o), cliPathFor: () => process.env.PI_CLI! });
+    const lot = await openLot({ nfsRoot, logRoot, rangeBytes: 1 << 20, encodings: ["utf-8", "euc-kr"], passBudgetMs: 60_000, tailSettleMs: 300_000, idleStopMs: 86_400_000, now: Date.now, log: (o) => void logs.push(o) },
+      { wiki: w, systemOf: () => null, mayWrite: () => true }, "L1");
+    const r = await lot.pass();
+    assert.equal(r.failed, false, JSON.stringify(logs));
+    assert.equal(r.chunks, 1);
+    assert.equal(readFileSync(path.join(wiki, "folders", "sub", "index.md"), "utf8"), "# sub\n");
+    assert.ok(!existsSync(path.join(wiki, "index.md")), "wiki root not writable from a folder turn");
+    assert.equal(readFileSync(path.join(wiki, "folders.md"), "utf8"), "# 폴더별 위키\n\n- [other](folders/other/index.md)\n- [sub](folders/sub/index.md)\n");
+    const results: string[] = (m.bodies().at(-1).messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => JSON.stringify(x.content));
+    assert.equal(results.length, calls.length, JSON.stringify(results));
+    assert.ok(results[0].includes("SUB-LINE") && results[2].includes("SUB-LINE"), JSON.stringify(results));
+    assert.ok([3, 4, 5].every((i) => results[i].includes(REASON)), JSON.stringify(results));
+    assert.ok(!results.join("").includes("SECRET"), JSON.stringify(results));
+  } finally {
+    await m.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

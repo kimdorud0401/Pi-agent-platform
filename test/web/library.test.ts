@@ -132,3 +132,22 @@ test("showMenu: 관리자는 어느 화면이든, 채팅 권한자는 프로파�
   assert.equal(showMenu({ admin: false, chat: true }), true);
   assert.equal(showMenu({ admin: false, chat: false }), false);
 });
+
+test("monthOf·monthGroups·pickMonth: 이름 3~8번째 YYMMDD로 년/월을 묶는다", async () => {
+  const { monthOf, monthGroups, pickMonth, inMonth } = await import("../../web/src/library.ts");
+  assert.equal(monthOf("AB261123001"), "2026-11");
+  assert.equal(monthOf("AB261323001"), null); // month 13
+  assert.equal(monthOf("AB261100001"), null); // day 00
+  assert.equal(monthOf("L1"), null);
+  const names = ["AB261123001", "CD261101002", "AB251231001", "TEST1"];
+  const g = monthGroups(names);
+  assert.deepEqual(g, [{ key: "2026-11", count: 2 }, { key: "2025-12", count: 1 }, { key: "none", count: 1 }]);
+  assert.equal(pickMonth(g, ""), "2026-11"); // newest by default
+  assert.equal(pickMonth(g, "2025-12"), "2025-12");
+  assert.equal(pickMonth(g, "2024-01"), "2026-11"); // a month that is gone
+  assert.equal(pickMonth(g, "all"), "all");
+  assert.equal(pickMonth(monthGroups(["L1", "L2"]), ""), "all"); // nothing to choose between
+  assert.deepEqual(names.filter((n) => inMonth(n, "2026-11")), ["AB261123001", "CD261101002"]);
+  assert.deepEqual(names.filter((n) => inMonth(n, "none")), ["TEST1"]);
+  assert.equal(names.filter((n) => inMonth(n, "all")).length, 4);
+});

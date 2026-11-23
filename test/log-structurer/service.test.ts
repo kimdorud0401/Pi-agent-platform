@@ -45,8 +45,8 @@ async function env() {
   const wikiFor = (id: string, maxConcurrent = 4): Wiki => {
     const real = fakeWiki(nfsRoot, logRoot, join(base, `run-${id}`), { maxConcurrent, log: (o) => void logs.push(o) });
     return {
-      open: async (lot, signal) => {
-        const r = await real.open(lot, signal);
+      open: async (lot, signal, _where, folder) => {
+        const r = await real.open(lot, signal, undefined, folder);
         runs++;
         return { rangeDir: r.rangeDir, send: async (p, i) => { sends++; await gate.wait; return r.send(p, i); }, close: r.close };
       },

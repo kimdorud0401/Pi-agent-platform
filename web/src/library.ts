@@ -54,3 +54,21 @@ export function checkRows(rows: Row[]): string {
 const wikiOn = (saved: RawCategory[], name: string) => { const c = saved.find((x) => x.name === name); return c ? (c.wiki ?? name === LOT) : name === LOT; };
 export const newlyWikiOn = (saved: RawCategory[], rows: Row[]): string[] =>
   rows.filter((r) => r.wiki && !wikiOn(saved, r.name.trim())).map((r) => r.name.trim());
+
+// Item lists by year and month. Names like "AB261123001" carry the date after two characters (??YYMMDD???); null = no date there.
+export const monthOf = (name: string): string | null => {
+  const m = /^..(\d\d)(\d\d)(\d\d)/.exec(name);
+  return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? `20${m[1]}-${m[2]}` : null;
+};
+export const ALL_MONTHS = "all", NO_MONTH = "none", LIST_CAP = 500; // LIST_CAP: the server cuts item and lot lists here, in name order
+export type MonthGroup = { key: string; count: number }; // key: "2026-11" or NO_MONTH
+// Newest month first, names without a date last.
+export function monthGroups(names: string[]): MonthGroup[] {
+  const n = new Map<string, number>();
+  for (const x of names) { const k = monthOf(x) ?? NO_MONTH; n.set(k, (n.get(k) ?? 0) + 1); }
+  return [...n].map(([key, count]) => ({ key, count })).sort((a, b) => (a.key === NO_MONTH ? 1 : b.key === NO_MONTH ? -1 : a.key < b.key ? 1 : -1));
+}
+// The month shown: the user's choice while it still exists, else the newest month; everything when there is nothing to choose between.
+export const pickMonth = (groups: MonthGroup[], chosen: string): string =>
+  groups.length < 2 ? ALL_MONTHS : chosen === ALL_MONTHS || groups.some((g) => g.key === chosen) ? chosen : groups[0].key;
+export const inMonth = (name: string, key: string) => key === ALL_MONTHS || (monthOf(name) ?? NO_MONTH) === key;

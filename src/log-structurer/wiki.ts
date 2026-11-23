@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, chmod, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -21,7 +22,23 @@ export type WikiConfig = {
 // for a failed turn ("range not read" included). rangeDir: where the service writes this turn's range files (read-only to Pi).
 // info: extra fields for the "wiki turn" log line.
 export type WikiRun = { rangeDir: string; send(prompt: string, info?: Record<string, unknown>): Promise<string>; close(): Promise<void> };
-export type Wiki = { open(lot: string, signal?: AbortSignal, where?: Collection): Promise<WikiRun> };
+// folder: the turn's logs come from this subfolder of the item (dir: "/"-separated, relative). Its pages live in wiki/folders/<seg>/, which is
+// then the run's cwd and only write root, and only that subfolder of the source is readable: folders cannot mix. Absent = the item folder itself.
+export type WikiFolder = { dir: string; seg: string };
+export type Wiki = { open(lot: string, signal?: AbortSignal, where?: Collection, folder?: WikiFolder): Promise<WikiRun> };
+
+export const FOLDERS = "folders";
+// One wiki folder name per log subfolder: the name itself when it is already a safe single segment, else a cleaned form plus a hash of the
+// real path ("--" marks those, so the two kinds never collide). Stable: the same folder always maps to the same pages.
+export function folderSeg(dir: string): string {
+  if (/^[A-Za-z0-9._-]{1,80}$/.test(dir) && !dir.includes("--") && !/^\.+$/.test(dir)) return dir;
+  const clean = dir.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/-{2,}/g, "-").slice(0, 60);
+  return `${clean}--${createHash("sha256").update(dir).digest("hex").slice(0, 10)}`;
+}
+export const folderOf = (name: string): WikiFolder | undefined => {
+  const i = name.lastIndexOf("/");
+  return i < 0 ? undefined : { dir: name.slice(0, i), seg: folderSeg(name.slice(0, i)) };
+};
 
 export class WikiStall extends Error {}
 // Pi's errorMessage for an unreachable or overloaded model: "Connection error.: ...", "429: {...}", "5xx: {...}" (Pi 1.5.2, verified).
@@ -154,15 +171,15 @@ export function createWiki(cfg: WikiConfig): Wiki {
   };
 
   return {
-    async open(lot, signal, where) {
+    async open(lot, signal, where, folder) {
       if (where) assertName("collection", where.name);
       await acquire(signal);
       const runDir = where ? path.join(cfg.runDir, "@" + where.name, lot) : path.join(cfg.runDir, lot); // "@" cannot start a lot name, so a lot named like the collection never shares the folder
       const tag = where ? { collection: where.name } : {};
       const sessionId = where ? `wiki-${where.name}-${lot}` : `wiki-${lot}`;
       const dirs = itemDirs(p, lot, where);
-      const cwd = wikiDir(dirs.out);
-      const logDir = dirs.logs;
+      const cwd = folder ? path.join(wikiDir(dirs.out), FOLDERS, folder.seg) : wikiDir(dirs.out);
+      const logDir = folder ? path.join(dirs.logs, ...folder.dir.split("/")) : dirs.logs;
       const rangeDir = path.join(runDir, "range"); // not runDir itself: agent/ holds the auth.json copy
       let usageQ: Promise<void> = Promise.resolve();
       let runner: SessionRunner | undefined;

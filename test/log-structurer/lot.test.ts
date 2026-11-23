@@ -4,9 +4,10 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeF
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { MAX_FAILURES, openLot, peekLot, STALL_MAX_ATTEMPTS, type LotConfig } from "../../src/log-structurer/lot.ts";
+import { MAX_FAILURES, openLot, peekLot, report, STALL_MAX_ATTEMPTS, type LotConfig } from "../../src/log-structurer/lot.ts";
+import { isPagePath } from "../../src/shared/wiki.ts";
 import { loadState } from "../../src/log-structurer/store.ts";
-import { WikiStall, type Wiki } from "../../src/log-structurer/wiki.ts";
+import { folderSeg, WikiStall, type Wiki } from "../../src/log-structurer/wiki.ts";
 import { fakeWiki, readLines, writeProfile } from "./wiki-env.ts";
 
 const root = await mkdtemp(join(tmpdir(), "lot-test-"));
@@ -33,8 +34,8 @@ async function mk(over: Partial<LotConfig> = {}, systemOf: (n: string) => string
   const real = fakeWiki(nfsRoot, logRoot, runDir, { log: (o) => void logs.push(o), ...wikiOver });
   let sends = 0;
   const wiki: Wiki = {
-    open: async (lot, signal) => {
-      const r = await real.open(lot, signal);
+    open: async (lot, signal, where, folder) => {
+      const r = await real.open(lot, signal, where, folder);
       return { rangeDir: r.rangeDir, send: async (p, i) => { sends++; const a = await r.send(p, i); await hook.onSend(); return a; }, close: r.close };
     },
   };
@@ -296,22 +297,64 @@ test("두 파일 한 턴: 보고는 넘긴 범위 안 숫자만 다시 조립해
   assert.deepEqual(await u.logAll(), ["a.log 1-2 ok", "  (보고 없음)"]);
 });
 
-test("하위 폴더의 파일도 처리: 상태 키는 상대 경로, 시스템 규칙은 파일 이름, 보고는 파일별로", async () => {
+test("하위 폴더의 파일도 처리: 상태 키는 상대 경로, 시스템 규칙은 파일 이름, 폴더마다 다른 턴", async () => {
   const names: string[] = [];
   const t = await mk({}, (n) => (names.push(n), null));
   await t.write("a.log", "x\n__wikireport__\ny\n");
   await t.write("sub/a.log", lines(1, 2));
+  await t.write("sub/b.log", lines(1, 1));
   await t.write("sub/deep/c.log", lines(1, 1));
   const r = await (await t.open()).pass();
-  assert.deepEqual([r.chunks, r.backlogBytes], [1, 0]);
-  assert.deepEqual(Object.keys((await t.state()).files), ["a.log", "sub/a.log", "sub/deep/c.log"]);
-  assert.deepEqual(names, ["a.log", "a.log", "c.log"]);
-  // a.log must not take the ranges written after "sub/a.log"
-  assert.deepEqual(await t.logAll(), ["a.log 1-3 ok", "  자세히: 1-1", "  훑음: 2-3", "sub/a.log 1-2 ok", "  자세히: 1-1", "  훑음: 2-2", "sub/deep/c.log 1-1 ok", "  자세히: 1-1"]);
+  assert.deepEqual([r.chunks, t.sends(), r.backlogBytes], [3, 3, 0]); // one turn per folder
+  assert.deepEqual(Object.keys((await t.state()).files), ["a.log", "sub/a.log", "sub/b.log", "sub/deep/c.log"]);
+  assert.deepEqual(names.sort(), ["a.log", "a.log", "b.log", "c.log"]);
+  assert.deepEqual((await t.logAll()).filter((l) => !l.startsWith("  (")).sort(), ["  자세히: 1-1", "  훑음: 2-3", "a.log 1-3 ok", "sub/a.log 1-2 ok", "sub/b.log 1-1 ok", "sub/deep/c.log 1-1 ok"]);
   t.clock.t += 7 * DAY;
   assert.equal(await peekLot(t.cfg, "L1"), false);
   await t.write("sub/new.log", lines(1, 1));
   assert.equal(await peekLot(t.cfg, "L1"), true);
+});
+
+test("폴더별 위키: 하위 폴더의 턴은 wiki/folders/<seg>/만 쓰고 그 폴더의 로그만 읽으며, 페이지가 섞이지 않음", async () => {
+  const t = await mk();
+  const ko = "장비1/로그"; // no space: fake-pi parses names as \S+
+  await t.write("a.log", lines(1, 1));
+  await t.write("sub/a.log", "__wikiargs__\n");
+  await t.write(ko + "/b.log", lines(1, 2));
+  const w = await t.open();
+  await w.pass();
+  const wiki = join(t.out(), "wiki"), sub = join(wiki, "folders", "sub"), koDir = join(wiki, "folders", folderSeg(ko));
+  const over = async (d: string) => (await readLines(join(d, "overview.md"))).filter((l) => l.startsWith("- ")).map((l) => l.split(" ")[1]);
+  assert.deepEqual([await over(wiki), await over(sub), (await over(koDir)).length], [["a.log"], ["sub/a.log"], 1]);
+  const a = JSON.parse(await readFile(join(sub, "args.md"), "utf8"));
+  assert.equal(a.cwd.toLowerCase(), sub.toLowerCase());
+  assert.equal(a.write, sub);
+  assert.deepEqual(a.allowed.split(process.platform === "win32" ? ";" : ":").slice(0, 2), [sub, join(t.dir(), "sub")]);
+  assert.ok(a.prompt.includes("[원본 로그 폴더] " + join(t.dir(), "sub") + " (읽기 전용"));
+  assert.ok(a.prompt.includes("[현재 위키 페이지]\n(없음)")); // the item folder's pages are not shown to a subfolder turn
+  assert.deepEqual((await readLines(join(wiki, "folders.md"))).slice(1), ["- [sub](folders/sub/index.md)", "- [" + ko + "](folders/" + folderSeg(ko) + "/index.md)"]);
+  // the next turn of the item folder does not list the folders' pages
+  const prompts: string[] = [];
+  await t.append("a.log", lines(2, 2));
+  const stub = join(t.runDir, "stub");
+  await (await openLot(t.cfg, { ...t.deps, wiki: { open: async () => ({ rangeDir: stub, send: async (p: string) => { prompts.push(p); return ""; }, close: async () => {} }) } }, "L1")).pass();
+  assert.match(prompts[0], /^- overview\.md$/m);
+  assert.ok(!prompts[0].includes("- folders/"));
+});
+
+test("folderSeg: 안전한 이름은 그대로, 나머지는 해시를 붙여 서로 다르고 페이지 경로로 쓸 수 있음", () => {
+  assert.equal(folderSeg("sub"), "sub");
+  const dirs = ["sub", "a/b", "a_b", "a b", "장비", "설비", "a--b", "..", "x".repeat(200), "a/b/c/d/e/f/g/h"];
+  const segs = dirs.map(folderSeg);
+  assert.equal(new Set(segs).size, dirs.length);
+  for (const s of segs) assert.ok(isPagePath("folders/" + s + "/issues/x.md"), s);
+  assert.equal(folderSeg("장비"), folderSeg("장비")); // stable
+});
+
+test("report: a.log는 sub/a.log 뒤의 범위를 가져가지 않음", () => {
+  const answer = "자세히: a.log 1-1; sub/a.log 2-2\n훑음: sub/a.log 3-3";
+  assert.equal(report(answer, "a.log", ["a.log", "sub/a.log"], 1, 9), "  자세히: 1-1");
+  assert.equal(report(answer, "sub/a.log", ["a.log", "sub/a.log"], 1, 9), "  자세히: 2-2\n  훑음: 3-3");
 });
 
 test("한 턴은 16개 파일까지, 넘으면 돌아가며", async () => {

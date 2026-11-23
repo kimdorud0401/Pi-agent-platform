@@ -301,14 +301,14 @@ test("하위 폴더의 파일도 처리: 상태 키는 상대 경로, 시스템 
   const names: string[] = [];
   const t = await mk({}, (n) => (names.push(n), null));
   await t.write("a.log", "x\n__wikireport__\ny\n");
-  await t.write("sub/a.log", lines(1, 2));
+  await t.write("sub/a.log", "x\n__wikireport__\n");
   await t.write("sub/b.log", lines(1, 1));
   await t.write("sub/deep/c.log", lines(1, 1));
   const r = await (await t.open()).pass();
   assert.deepEqual([r.chunks, t.sends(), r.backlogBytes], [3, 3, 0]); // one turn per folder
   assert.deepEqual(Object.keys((await t.state()).files), ["a.log", "sub/a.log", "sub/b.log", "sub/deep/c.log"]);
   assert.deepEqual(names.sort(), ["a.log", "a.log", "b.log", "c.log"]);
-  assert.deepEqual((await t.logAll()).filter((l) => !l.startsWith("  (")).sort(), ["  자세히: 1-1", "  훑음: 2-3", "a.log 1-3 ok", "sub/a.log 1-2 ok", "sub/b.log 1-1 ok", "sub/deep/c.log 1-1 ok"]);
+  assert.deepEqual((await t.logAll()).filter((l) => !l.startsWith("  (")).sort(), ["  자세히: 1-1", "  자세히: 1-1", "  자세히: 1-1", "  훑음: 2-2", "  훑음: 2-3", "a.log 1-3 ok", "sub/a.log 1-2 ok", "sub/b.log 1-1 ok", "sub/deep/c.log 1-1 ok"]);
   t.clock.t += 7 * DAY;
   assert.equal(await peekLot(t.cfg, "L1"), false);
   await t.write("sub/new.log", lines(1, 1));
@@ -325,12 +325,15 @@ test("폴더별 위키: 하위 폴더의 턴은 wiki/folders/<seg>/만 쓰고 �
   await w.pass();
   const wiki = join(t.out(), "wiki"), sub = join(wiki, "folders", "sub"), koDir = join(wiki, "folders", folderSeg(ko));
   const over = async (d: string) => (await readLines(join(d, "overview.md"))).filter((l) => l.startsWith("- ")).map((l) => l.split(" ")[1]);
-  assert.deepEqual([await over(wiki), await over(sub), (await over(koDir)).length], [["a.log"], ["sub/a.log"], 1]);
+  assert.deepEqual([await over(wiki), await over(sub), await over(koDir)], [["a.log"], ["a.log"], ["b.log"]]); // names are relative to the turn's folder
   const a = JSON.parse(await readFile(join(sub, "args.md"), "utf8"));
   assert.equal(a.cwd.toLowerCase(), sub.toLowerCase());
   assert.equal(a.write, sub);
   assert.deepEqual(a.allowed.split(process.platform === "win32" ? ";" : ":").slice(0, 2), [sub, join(t.dir(), "sub")]);
   assert.ok(a.prompt.includes("[원본 로그 폴더] " + join(t.dir(), "sub") + " (읽기 전용"));
+  const listed = /^- (\S+) 1-1줄/m.exec(a.prompt)![1];
+  assert.ok((await stat(join(t.dir(), "sub", listed))).isFile()); // source folder + listed name is the file
+  assert.deepEqual((await t.logMd()).sort(), ["a.log 1-1 ok", "sub/a.log 1-1 ok", ko + "/b.log 1-2 ok"].sort()); // log.md keeps item-relative names
   assert.ok(a.prompt.includes("[현재 위키 페이지]\n(없음)")); // the item folder's pages are not shown to a subfolder turn
   assert.deepEqual((await readLines(join(wiki, "folders.md"))).slice(1), ["- [sub](folders/sub/index.md)", "- [" + ko + "](folders/" + folderSeg(ko) + "/index.md)"]);
   // the next turn of the item folder does not list the folders' pages

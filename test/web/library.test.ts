@@ -147,6 +147,7 @@ test("monthOf·monthGroups·pickMonth: 이름 3~8번째 YYMMDD로 년/월을 묶
   assert.equal(pickMonth(g, "2024-01"), "2026-11"); // a month that is gone
   assert.equal(pickMonth(g, "all"), "all");
   assert.equal(pickMonth(monthGroups(["L1", "L2"]), ""), "all"); // nothing to choose between
+  assert.equal(pickMonth(monthGroups(["L1", "L2", "AB261123001"]), ""), "all"); // mostly undated: not a dated list
   assert.deepEqual(names.filter((n) => inMonth(n, "2026-11")), ["AB261123001", "CD261101002"]);
   assert.deepEqual(names.filter((n) => inMonth(n, "none")), ["TEST1"]);
   assert.equal(names.filter((n) => inMonth(n, "all")).length, 4);

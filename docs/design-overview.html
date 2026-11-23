@@ -1278,6 +1278,8 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><code>issues/&lt;이름&gt;.md</code></td><td>이슈별 증상·근거·조치·상태</td><td>에이전트</td></tr>
 <tr><td><code>systems/&lt;장비&gt;.md</code></td><td>장비별 상태·이력 (장비 이름은 <code>systems.json</code> 판정을 프롬프트로 준다)</td><td>에이전트</td></tr>
 <tr><td><code>log.md</code></td><td>처리 기록 한 줄씩: 시각, 파일, 줄 범위, <code>ok</code> / <code>미처리</code></td><td>서비스</td></tr>
+<tr><td><code>folders/&lt;폴더&gt;/…</code></td><td>lot 폴더의 하위 폴더마다 따로 만드는 위키(위와 같은 구성). 그 폴더의 턴은 이 폴더에만 쓰고 그 하위 폴더의 로그만 읽는다</td><td>에이전트</td></tr>
+<tr><td><code>folders.md</code></td><td>하위 폴더와 <code>folders/&lt;폴더&gt;/</code>의 대응표</td><td>서비스</td></tr>
 </tbody></table></div>
 <p>격리: 도구는 <code>read, ls, grep, find, write, edit</code>로 고정하고 셸·MCP·확장·지시문 파일은 끕니다. 작업 폴더는 위키 폴더, 읽기는 위키 폴더와 그 lot의 원본 로그, 그 턴의 범위 폴더(<code>WIKI_RUN_DIR/&lt;lot&gt;/range/</code>. 이 폴더에는 모델 키 사본이 생기므로 <code>NFS_ROOT</code> 안에 둘 수 없고, 안에 두면 서비스가 시작을 거부함)만, 쓰기는 위키 폴더만 허용합니다(경로 차단 확장의 <code>AGENT_WRITE_ROOTS</code>). 모델·키·덧붙임 프롬프트는 <code>WIKI_PROFILE</code>(기본 <code>lot-wiki</code>) 프로파일에서 오고, 턴마다 사용량을 <code>usage/</code>에 남깁니다(사용자 <code>log-structurer</code>). 턴마다 같은 프로세스에서 새 대화로 시작합니다(위키가 기억). 파일 인코딩은 서비스가 감지해 저장하고, 못 읽는 줄은 다른 후보·구간별·<code>\xNN</code>으로 남겨 내용을 잃지 않습니다. 모델·Pi를 쓸 수 없는 경우(연결 오류·5xx·429, 시작 실패, 출력 없는 시간 초과)는 "멈춤"으로 세지 않고 다음 확인에 다시 하며(같은 위치에서 24시간·20번을 넘기면 셈), 그 밖에 같은 묶음이 3번 연속 실패하면 <code>log.md</code>에 "미처리"로 남기고 넘어갑니다. 사람은 <code>GET /v1/lots/&lt;lot&gt;/wiki</code>(목록)·<code>/wiki/&lt;경로&gt;</code>(본문)로 읽습니다(로그인 + 채팅 권한, <code>.md</code>만, 심볼릭 링크 거부).</p>
 

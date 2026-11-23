@@ -68,7 +68,12 @@ export function monthGroups(names: string[]): MonthGroup[] {
   for (const x of names) { const k = monthOf(x) ?? NO_MONTH; n.set(k, (n.get(k) ?? 0) + 1); }
   return [...n].map(([key, count]) => ({ key, count })).sort((a, b) => (a.key === NO_MONTH ? 1 : b.key === NO_MONTH ? -1 : a.key < b.key ? 1 : -1));
 }
-// The month shown: the user's choice while it still exists, else the newest month; everything when there is nothing to choose between.
-export const pickMonth = (groups: MonthGroup[], chosen: string): string =>
-  groups.length < 2 ? ALL_MONTHS : chosen === ALL_MONTHS || groups.some((g) => g.key === chosen) ? chosen : groups[0].key;
+// The month shown: the user's choice while it still exists, else the newest month. Everything when there is nothing to choose between,
+// or when most names carry no date (a list that is not dated must not open on the one name that happens to look like it).
+export const pickMonth = (groups: MonthGroup[], chosen: string): string => {
+  if (groups.length < 2) return ALL_MONTHS;
+  if (chosen === ALL_MONTHS || groups.some((g) => g.key === chosen)) return chosen;
+  const none = groups.find((g) => g.key === NO_MONTH)?.count ?? 0;
+  return none > groups.reduce((n, g) => n + g.count, 0) - none ? ALL_MONTHS : groups[0].key;
+};
 export const inMonth = (name: string, key: string) => key === ALL_MONTHS || (monthOf(name) ?? NO_MONTH) === key;

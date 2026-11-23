@@ -218,20 +218,23 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           await rm(run.rangeDir, { recursive: true, force: true });
           await mkdir(run.rangeDir, { recursive: true });
           const ranges: RangeInfo[] = [];
+          // The agent sees names relative to the folder it may read (a subfolder turn: the bare file name), so folder + name is the file.
+          // state.json and log.md keep the item-relative name.
+          const shown = (name: string) => (dir ? name.slice(dir.length + 1) : name);
           let fallback = 0, escaped = 0;
           for (const [i, { name, chunk: c }] of items.entries()) {
             const file = join(run.rangeDir, `r${i + 1}.txt`);
             await writeFile(file, c.lines.map((l, j) => `${c.firstLine + j}|${c.notes[j] ? `[${c.notes[j]}]` : ""} ${l}\n`).join(""));
             const notes = [c.fallback && `[enc:…] 다른 인코딩으로 읽은 줄 ${c.fallback}개`, c.escaped && `[bytes] 읽지 못한 바이트를 \\xNN으로 남긴 줄 ${c.escaped}개`].filter((x): x is string => !!x);
             const map = rangeMap(c.lines, c.firstLine, { maxBytes: Math.max(1024, Math.floor(8192 / items.length)), notes });
-            ranges.push({ file: name, system: cfg.collection ? null : deps.systemOf(basename(name)), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
+            ranges.push({ file: shown(name), system: cfg.collection ? null : deps.systemOf(basename(name)), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
             fallback += c.fallback;
             escaped += c.escaped;
           }
-          const timeline = crossTimeline(items.map(({ name, chunk: c }) => ({ file: name, lines: c.lines, firstLine: c.firstLine })));
+          const timeline = crossTimeline(items.map(({ name, chunk: c }) => ({ file: shown(name), lines: c.lines, firstLine: c.firstLine })));
           // Only this folder's pages: a subfolder turn sees wiki/folders/<seg>/, an item-folder turn everything but folders/.
           const pages = (await scanWiki(dir ? join(wiki, FOLDERS, folderSeg(dir)) : wiki)).pages.map((x) => x.path).filter((p) => !!dir || !p.startsWith(FOLDERS + "/"));
-          const spans = ranges.map((r) => `${r.file} ${r.first}-${r.last}`);
+          const spans = items.map(({ name }, i) => `${name} ${ranges[i].first}-${ranges[i].last}`);
           let error: unknown = null;
           let answer = "";
           try {
@@ -270,7 +273,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             const last = c.firstLine + c.lines.length - 1;
             const extra = [c.fallback && `대체 ${c.fallback}줄`, c.escaped && `바이트 ${c.escaped}줄`].filter(Boolean).join(", ");
             await logLine(wiki, `- ${at} ${name} ${c.firstLine}-${last} ${error === null ? "ok" : "미처리"}${extra ? ` (${extra})` : ""}` +
-              (error === null ? "\n" + report(answer, name, items.map((x) => x.name), c.firstLine, last) : ""));
+              (error === null ? "\n" + report(answer, shown(name), items.map((x) => shown(x.name)), c.firstLine, last) : ""));
             if (c.enc !== undefined && c.enc !== f.enc) {
               cfg.log({ lot, file: name, msg: "encoding detected", enc: c.enc, ...(f.enc ? { was: f.enc } : {}) });
               f.enc = c.enc;

@@ -238,3 +238,25 @@ test("collection: 세션 id와 사용량 줄에 collection 이름, 없으면 그
   assert.equal(lines[1].collection, "c");
   assert.ok(logs.some((o) => o.collection === "c") && logs.filter((o) => o.lot === "X" && !("collection" in o)).length > 0);
 });
+
+test("folder: 카테고리와 lot 모두 작업 폴더·쓰기는 wiki/folders/<seg>, 원본 읽기는 그 하위 폴더뿐", async () => {
+  const { folderSeg } = await import("../../src/log-structurer/wiki.ts");
+  const nfs = join(root, "f", "nfs"), logs = join(root, "f", "logs"), A = join(root, "f", "A"), B = join(root, "f", "B");
+  await writeProfile(nfs);
+  const specs: StartSpec[] = [];
+  const adapter: AgentAdapter = { start: async (spec) => (specs.push(spec), { send: async () => "ok", abort: async () => {}, history: async () => [], stop: async () => {}, onExit: () => {} }) };
+  const w = fakeWiki(nfs, logs, join(root, "f", "run"), { adapter });
+  const dir = "장비/sub", seg = folderSeg(dir);
+  for (const where of [{ name: "c", sourceRoot: A, outRoot: B }, undefined]) {
+    const r = await w.open("item1", undefined, where, { dir, seg });
+    await r.send("hi").catch(() => {});
+    await r.close();
+  }
+  const [c, l] = specs;
+  assert.equal(c.cwd, join(B, "item1", "wiki", "folders", seg));
+  assert.deepEqual(c.writeRoots, [c.cwd]);
+  assert.ok(c.allowedRoots.includes(join(A, "item1", "장비", "sub")));
+  assert.ok(!c.allowedRoots.includes(join(A, "item1")) && !c.allowedRoots.includes(join(B, "item1", "wiki")));
+  assert.equal(l.cwd, join(nfs, "agent", "lots", "item1", "wiki", "folders", seg));
+  assert.ok(l.allowedRoots.includes(join(logs, "item1", "장비", "sub")) && !l.allowedRoots.includes(join(logs, "item1")));
+});

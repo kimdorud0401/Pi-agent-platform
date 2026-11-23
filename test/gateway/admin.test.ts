@@ -307,12 +307,14 @@ test("lot·메신저 상태: 폴더가 없으면 0, 있으면 개수만", async 
   writeFileSync(path.join(out, "wiki", "log.md"), "# 처리 기록\n"); // newest, but written by the service: not counted
   utimesSync(path.join(out, "wiki", "index.md"), new Date("2026-01-02T03:04:05Z"), new Date("2026-01-02T03:04:05Z"));
   utimesSync(path.join(out, "wiki", "issues", "a.md"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
-  writeFileSync(path.join(out, "state.json"), JSON.stringify({ version: 1, unprocessed: 2, files: { "a.log": { offset: 4 } } }));
+  writeFileSync(path.join(out, "state.json"), JSON.stringify({ version: 1, unprocessed: 2, files: { "a.log": { offset: 4 }, "sub/b.log": { offset: 1 } } }));
   writeFileSync(path.join(e.p.lotLogs("L1"), "a.log"), "0123456789");
+  mkdirSync(path.join(e.p.lotLogs("L1"), "sub")); // subfolders count too, keyed "sub/b.log"
+  writeFileSync(path.join(e.p.lotLogs("L1"), "sub", "b.log"), "012");
   const r = await e.call(e.admin, "GET", "/v1/admin/lots");
   assert.deepEqual(r.json.map((l: any) => l.lot), ["L0", "L1"]);
   assert.deepEqual(r.json[0], { lot: "L0", pages: 0, wikiUpdatedAt: null, unprocessed: null, backlogBytes: null });
-  assert.deepEqual(r.json[1], { lot: "L1", pages: 2, wikiUpdatedAt: "2026-01-02T03:04:05.000Z", unprocessed: 2, backlogBytes: 6 });
+  assert.deepEqual(r.json[1], { lot: "L1", pages: 2, wikiUpdatedAt: "2026-01-02T03:04:05.000Z", unprocessed: 2, backlogBytes: 8 });
   assert.ok(!r.text.includes("SECRET"));
   const b = path.join(e.p.lotsRoot, "..", "bridge");
   mkdirSync(path.join(b, "conversations"), { recursive: true }); mkdirSync(path.join(b, "seen"), { recursive: true });

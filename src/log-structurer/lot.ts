@@ -1,5 +1,6 @@
-import { appendFile, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { appendFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { listLogFiles } from "../shared/log-files.ts";
 import { paths } from "../shared/paths.ts";
 import { scanWiki } from "../shared/wiki.ts";
 import { crossTimeline, rangeMap } from "./range-map.ts";
@@ -30,11 +31,11 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 type Seen = Map<string, { size: number; mtimeMs: number }>;
 
-// The "자세히:"/"훑음:" lines of the answer, for one file: only a-b numbers after its name and inside its range, 20 per kind.
+// The "자세히:"/"훑음:" lines of the answer, for one file (name: path below the item folder, "sub/a.log"): only a-b numbers after its name and inside its range, 20 per kind.
 // Rebuilt from numbers, so nothing the agent wrote is copied into log.md.
 export function report(answer: string, name: string, names: string[], first: number, last: number): string {
   const out: string[] = [];
-  const isName = (t: string, i: number) => i === 0 || !/[\w.-]/.test(t[i - 1]);
+  const isName = (t: string, i: number) => i === 0 || !/[\w./-]/.test(t[i - 1]); // "/": a.log is not the end of sub/a.log
   for (const kind of ["자세히", "훑음"]) {
     const found: string[] = [];
     for (const line of answer.split("\n")) {
@@ -66,27 +67,6 @@ async function logLine(dir: string, line: string): Promise<void> {
   await appendFile(file, line + "\n");
 }
 
-// lot 로그 폴더의 일반 파일(이름순). 폴더가 없으면 빈 목록
-async function listFiles(dir: string): Promise<Seen> {
-  let names: string[];
-  try {
-    names = (await readdir(dir)).sort();
-  } catch (e: any) {
-    if (e.code === "ENOENT") return new Map();
-    throw e;
-  }
-  const m: Seen = new Map();
-  for (const n of names) {
-    try {
-      const s = await stat(join(dir, n));
-      if (s.isFile()) m.set(n, { size: s.size, mtimeMs: s.mtimeMs });
-    } catch (e: any) {
-      if (e.code !== "ENOENT") throw e;
-    }
-  }
-  return m;
-}
-
 export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promise<LotWorker> {
   const { out, logs } = itemDirs(paths(cfg.nfsRoot, cfg.logRoot), lot, cfg.collection);
   const wiki = wikiDir(out);
@@ -111,7 +91,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
       const result = (stopped: boolean, dormant = false): PassResult => ({ chunks, backlogBytes: backlog(), failed, stopped, dormant });
 
       // 1. 확인
-      present = await listFiles(logs);
+      present = await listLogFiles(logs);
       for (const [name, st] of present) {
         let f = state.files[name];
         if (!f) {
@@ -219,7 +199,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             await writeFile(file, c.lines.map((l, j) => `${c.firstLine + j}|${c.notes[j] ? `[${c.notes[j]}]` : ""} ${l}\n`).join(""));
             const notes = [c.fallback && `[enc:…] 다른 인코딩으로 읽은 줄 ${c.fallback}개`, c.escaped && `[bytes] 읽지 못한 바이트를 \\xNN으로 남긴 줄 ${c.escaped}개`].filter((x): x is string => !!x);
             const map = rangeMap(c.lines, c.firstLine, { maxBytes: Math.max(1024, Math.floor(8192 / items.length)), notes });
-            ranges.push({ file: name, system: cfg.collection ? null : deps.systemOf(name), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
+            ranges.push({ file: name, system: cfg.collection ? null : deps.systemOf(basename(name)), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
             fallback += c.fallback;
             escaped += c.escaped;
           }
@@ -313,7 +293,7 @@ export async function peekLot(cfg: LotConfig, lot: string): Promise<boolean> {
   const state = await loadState(out);
   if (state === null) return true;
   if (cfg.now() - state.lastChangeAt < cfg.idleStopMs) return true;
-  for (const [name, st] of await listFiles(logs)) {
+  for (const [name, st] of await listLogFiles(logs)) {
     const f = state.files[name];
     if (!f || st.size !== f.size || st.mtimeMs !== f.mtimeMs || st.size > f.offset) return true;
   }

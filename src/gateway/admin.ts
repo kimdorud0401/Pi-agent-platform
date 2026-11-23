@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
+import { listLogFiles } from "../shared/log-files.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, PI15, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import { MAX_BYTES, parseLibrary, type RawCategory } from "../shared/library.ts";
@@ -356,13 +357,11 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       // backlogBytes = log bytes not yet processed (current size minus state offset); null when the log folder or state.json is unreadable here.
       let backlogBytes: number | null = null;
       const state = await readJson<any>(join(out, "state.json")).catch(() => null);
-      const names = await readdir(p.lotLogs(lot)).catch(() => null);
-      if (state?.files && names) {
+      // Same listing as the structurer (subfolders included), so the keys match state.json. A missing log folder is 0.
+      const files = await listLogFiles(p.lotLogs(lot)).catch(() => null);
+      if (state?.files && files) {
         backlogBytes = 0;
-        for (const n of names) {
-          const s = await lstat(join(p.lotLogs(lot), n)).catch(() => null);
-          if (s?.isFile()) backlogBytes += Math.max(0, s.size - (Number(state.files[n]?.offset) || 0));
-        }
+        for (const [n, s] of files) backlogBytes += Math.max(0, s.size - (Number(state.files[n]?.offset) || 0));
       }
       const unprocessed = state ? (Number.isInteger(state.unprocessed) ? state.unprocessed : 0) : null;
       return { lot, pages: pages ? pages.length : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null, unprocessed, backlogBytes };

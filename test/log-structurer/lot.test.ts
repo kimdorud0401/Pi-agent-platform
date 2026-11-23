@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { MAX_FAILURES, openLot, peekLot, STALL_MAX_ATTEMPTS, type LotConfig } from "../../src/log-structurer/lot.ts";
 import { loadState } from "../../src/log-structurer/store.ts";
 import { WikiStall, type Wiki } from "../../src/log-structurer/wiki.ts";
@@ -42,7 +42,7 @@ async function mk(over: Partial<LotConfig> = {}, systemOf: (n: string) => string
   const out = (lot = "L1") => join(nfsRoot, "agent", "lots", lot);
   const dir = (lot = "L1") => join(logRoot, lot);
   const write = async (name: string, text: string, mtime = clock.t, lot = "L1") => {
-    await mkdir(dir(lot), { recursive: true });
+    await mkdir(dirname(join(dir(lot), name)), { recursive: true }); // name may be "sub/a.log"
     await writeFile(join(dir(lot), name), text);
     await utimes(join(dir(lot), name), new Date(mtime), new Date(mtime));
   };
@@ -294,6 +294,24 @@ test("두 파일 한 턴: 보고는 넘긴 범위 안 숫자만 다시 조립해
   await u.write("a.log", lines(1, 2));
   await (await u.open()).pass();
   assert.deepEqual(await u.logAll(), ["a.log 1-2 ok", "  (보고 없음)"]);
+});
+
+test("하위 폴더의 파일도 처리: 상태 키는 상대 경로, 시스템 규칙은 파일 이름, 보고는 파일별로", async () => {
+  const names: string[] = [];
+  const t = await mk({}, (n) => (names.push(n), null));
+  await t.write("a.log", "x\n__wikireport__\ny\n");
+  await t.write("sub/a.log", lines(1, 2));
+  await t.write("sub/deep/c.log", lines(1, 1));
+  const r = await (await t.open()).pass();
+  assert.deepEqual([r.chunks, r.backlogBytes], [1, 0]);
+  assert.deepEqual(Object.keys((await t.state()).files), ["a.log", "sub/a.log", "sub/deep/c.log"]);
+  assert.deepEqual(names, ["a.log", "a.log", "c.log"]);
+  // a.log must not take the ranges written after "sub/a.log"
+  assert.deepEqual(await t.logAll(), ["a.log 1-3 ok", "  자세히: 1-1", "  훑음: 2-3", "sub/a.log 1-2 ok", "  자세히: 1-1", "  훑음: 2-2", "sub/deep/c.log 1-1 ok", "  자세히: 1-1"]);
+  t.clock.t += 7 * DAY;
+  assert.equal(await peekLot(t.cfg, "L1"), false);
+  await t.write("sub/new.log", lines(1, 1));
+  assert.equal(await peekLot(t.cfg, "L1"), true);
 });
 
 test("한 턴은 16개 파일까지, 넘으면 돌아가며", async () => {

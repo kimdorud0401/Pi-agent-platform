@@ -285,6 +285,7 @@ npm install <패키지 이름>@<정확한 버전>
 
 ### 설치
 
+0. 에이전트 서버가 이 확장과 같은 커밋 이후의 코드로 떠 있어야 합니다. 자식 Pi에 가드 경로(`AGENT_GUARD_PATH`)를 넘기는 코드가 그때 들어갔습니다. 옛 서버에서는 `subagent`를 부를 때마다 "AGENT_GUARD_PATH is not set" 오류가 납니다. 코드를 받은 뒤 에이전트 서버를 다시 시작합니다.
 1. 2장대로 그 프로파일의 **확장 자동 로드**를 켭니다. 런타임 버전은 1.5.2 이상이어야 합니다(1.5.2에서 시험함).
 2. 저장소의 `extensions/subagent` 폴더를 **통째로** `<NFS>/agent/profiles/<프로파일>/agent/extensions/subagent`로 복사합니다. `index.ts`가 `agent/extensions/subagent/index.ts`에 있어야 합니다.
 3. `extensions/subagent/agents/*.md`(scout, planner, reviewer, worker)를 `<프로파일>/agent/agents/`에 복사합니다. 필요한 것만 복사하거나 고쳐도 됩니다. `model:` 줄이 없으면 부모 세션의 모델을 씁니다. 줄을 넣으려면 그 프로파일의 `models.json`에 있는 `<공급자>/<모델>`로 적습니다.

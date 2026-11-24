@@ -2834,7 +2834,7 @@ systemctl start agent-log-structurer
 | `CODE_REPOS_FILE` | 끔 | | 위 파일의 경로(절대 경로). 비우면 기능 전체가 꺼집니다 |
 | `CODE_FETCH_SEC` | 300 | 1~86400 | 마지막으로 받아 온 뒤 이 초가 지나면 다음 요청이 원격에서 다시 받아 옵니다. 요청에 `time`이 있든 없든 같은 규칙입니다 |
 | `CODE_KEEP_DAYS` | 30 | 1~3650 | 마지막 요청 뒤 이 일수가 지난 커밋 폴더를 정리합니다 |
-| `CODE_TIMEOUT_SEC` | 300 | 1~3600 | `code_at` 한 번의 제한 시간이자 git 로컬 명령 하나의 제한 시간 |
+| `CODE_TIMEOUT_SEC` | 300 | 1~3600 | `code_at`·`code_pr` 한 번의 제한 시간이자 git 로컬 명령 하나의 제한 시간 |
 
 숫자가 범위를 벗어나면 `<변수> must be an integer between 1 and <최대>, got "<값>"`으로 시작 실패입니다. `single-node.env.example`에도 같은 변수가 주석으로 있습니다.
 

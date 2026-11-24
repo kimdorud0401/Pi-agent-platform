@@ -1389,7 +1389,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><code>piExtensions: false</code></td><td><code>--no-extensions</code> (<code>extensions/</code>와 <code>settings.json</code>의 확장·패키지를 읽지 않음)</td><td>Pi 1.5 이상</td></tr>
 <tr><td><code>piExtensions: false</code> + <code>piMcp: true</code></td><td><code>-e builtin:mcp</code>, <code>mcpTools</code>에 있으면 <code>-e builtin:codemode</code>·<code>-e builtin:tool-search</code> (내장 MCP 기능도 <code>--no-extensions</code>에 같이 꺼지므로 다시 켬)</td><td>Pi 1.5 이상</td></tr>
 <tr><td><code>piMcp: false</code></td><td><code>--no-mcp</code></td><td>Pi 1.5 이상</td></tr>
-<tr><td>환경 변수</td><td><code>PI_CODING_AGENT_DIR</code>, <code>PI_OFFLINE=1</code>, <code>PI_SKIP_VERSION_CHECK=1</code>, <code>PI_TELEMETRY=0</code>, <code>AGENT_ALLOWED_ROOTS</code>, <code>AGENT_GUARD_PATH</code>(경로 차단 확장 위치. 서브에이전트 확장이 자식 Pi에 같은 가드를 실음), <code>PATH</code>(Windows는 <code>SystemRoot</code>·<code>USERPROFILE</code>·<code>TEMP</code>·<code>TMP</code>도)</td><td>항상. 서버의 다른 환경 변수는 넘기지 않음</td></tr>
+<tr><td>환경 변수</td><td><code>PI_CODING_AGENT_DIR</code>, <code>PI_OFFLINE=1</code>, <code>PI_SKIP_VERSION_CHECK=1</code>, <code>PI_TELEMETRY=0</code>, <code>AGENT_ALLOWED_ROOTS</code>, <code>AGENT_GUARD_PATH</code>(경로 차단 확장 위치. 서브에이전트 확장이 자식 Pi에 같은 가드를 실음), <code>AGENT_SHELL_CHECK</code>(컨테이너가 아닌 세션), <code>AGENT_FILE_WRITE_ROOTS</code>(채팅 세션의 쓰기 범위), <code>AGENT_CODE_PR</code>(<code>codePullRequests</code>를 켠 프로파일), <code>PATH</code>(Windows는 <code>SystemRoot</code>·<code>USERPROFILE</code>·<code>TEMP</code>·<code>TMP</code>도)</td><td>항상. 서버의 다른 환경 변수는 넘기지 않음</td></tr>
 </tbody></table></div>
 <div class="co ok"><b>실험으로 확인한 것</b>세 가지를 모두 꺼도 채팅, 스킬 목록, <code>/skill:이름</code>, 경로 차단이 그대로 동작하고 <code>AGENTS.md</code>만 빠집니다(P1-E1). <code>PI_OFFLINE=1</code>은 MCP 연결을 막지 않습니다(P7-E1). 일반 도구 이름만 준 <code>--tools</code>로는 MCP 도구가 모델에게 보이지 않아, 서버마다 <code>mcp__&lt;이름&gt;__*</code>가 필요합니다(P7-E2). 대체 방식(<code>SYSTEM.md</code>)에서도 스킬 목록과 MCP 서버 안내는 프롬프트에 남습니다(P5-E1, P7-E5).</div>
 
@@ -1919,6 +1919,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <li>☑ <a class="term" href="#g-30" data-term="이미지">컨테이너 이미지</a> <code>node:22-slim</code>(node 22.23.5, bash 포함)</li>
 <li>☑ 컨테이너 생성 약 0.9~1.0초(개발 환경 한 대)</li>
 <li>☑ 가짜 모델 서버로 전체 흐름, 실제 Pi 1.5.2로 복사·도구 제한·완료 판정 실험</li>
+<li>☑ 2026-11-24 Windows 개발 PC(커밋 d592e12, 실제 Pi 포함): 전체 자동 시험 1219개, 통과 1196, 실패 0, 건너뜀 23. PR 자동 리뷰는 관문·에이전트 서버·리뷰 연결을 띄우고 실제 Pi, 로컬 git 저장소, 가짜 GitHub·가짜 모델로 서명한 웹훅 한 건이 요약 댓글까지 가는 것을 확인(위 707개·1084개 줄은 그 이전 기준 시험 수다)</li>
 <li>☑ 개발 PC 실측: 세션당 약 100MB(대기 89MB → 20회 대화 후 104MB), 기동 0.25초</li>
 </ul></div>
 <div class="card"><h4><span class="bd unk">아직 확인 못 함</span></h4><ul class="small" style="list-style:none;padding-left:0">
@@ -1937,6 +1938,8 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <li>☐ 관문 여러 대에서의 로그인 잠금·감사 로그, 등록부 동시 저장</li>
 <li>☐ 폭 721~1024px의 메뉴 겹침 창, 휴대폰 폭의 관리 화면을 실제 기기에서</li>
 <li>☐ 사내 모델 서버가 스트리밍 응답에 사용량을 넣어 주는지</li>
+<li>☐ PR 자동 리뷰: 실제 GitHub Enterprise Server(토큰 권한, <code>refs/pull/*</code> 받아 오기, 웹훅, 줄별 댓글 API), 실제 모델의 리뷰 품질과 답 형식 준수, 컨테이너 프로파일, 서버 여러 대, Linux에서의 새 시험(<code>docs/pr-review-cautions.md</code>)</li>
+<li>☐ 서브에이전트 확장: 실제 모델, 컨테이너 프로파일, 부모 Pi가 강제로 죽을 때 자식이 함께 끝나는지(<code>docs/subagent-cautions.md</code>)</li>
 </ul></div>
 </div>
 
@@ -2049,7 +2052,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <li>근거: 설계 문서 8개(<code>docs/superpowers/specs/</code>: 상위 설계, 로그 구조화, 2단계 웹·SAML, 3단계 MCP, 4단계 컨테이너, 6단계 메신저, 관리 화면·Pi 1.5 기능 설계와 그 실험 기록), 관리 화면 개선 목록(<code>docs/improve1.md</code>)과 단계별 실험·검토 기록, <code>docs/runbook.md</code>, <code>docs/ops-manual.html</code>, 코드(<code>src/agent-server</code>, <code>src/gateway</code>, <code>src/log-structurer</code>, <code>src/messenger-bridge</code>, <code>src/shared</code>, <code>web/src</code>, <code>tools/single-node.mjs</code>, <code>start.sh</code>, <code>start.bat</code>). 기록과 코드가 다르면 코드를 따랐다.</li>
 <li>숫자·포트·경로·제한값·환경 변수·주소·상태 코드는 코드에서 다시 확인했습니다. 성능 수치(메모리, 기동 시간, 토큰)는 설계 문서의 개발 환경 실측·가정이며 운영 환경에서 다시 잽니다.</li>
 <li>이 문서에는 비밀값이 없습니다. 예시의 사번(E12345)·주소·서버 이름(srv-a, kb, triage)은 꾸민 값입니다. 기본 관리자 <code>admin</code>/<code>pass00</code>은 코드에 정해진 첫 설치용 값이며 설치 직후 바꿔야 합니다.</li>
-<li>2026-11-24: PR 자동 코드 리뷰(<code>code_pr</code>, <code>codePullRequests</code>, 리뷰 연결 서비스 <code>src/review-bridge/</code>)를 3장 구성 요소, 프로파일 설정 항목, NFS 설명, 포트 표에 더했습니다(그림은 고치지 않음). 설계는 <code>docs/superpowers/specs/2026-11-24-pr-review-design.md</code>.</li>
+<li>2026-11-24: PR 자동 코드 리뷰(<code>code_pr</code>, <code>codePullRequests</code>, 리뷰 연결 서비스 <code>src/review-bridge/</code>)를 3장 구성 요소, 프로파일 설정 항목, NFS 설명, 포트 표에, 6장의 확인한 환경과 확인 못 한 것에 더했습니다(그림은 고치지 않음). 설계는 <code>docs/superpowers/specs/2026-11-24-pr-review-design.md</code>.</li>
 <li>그림·표·용어 수: 그림 32개 · 표 53개 · 용어 75개.</li>
 </ul>
 </section>

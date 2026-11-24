@@ -11,7 +11,7 @@ import { failureBody, parseAnswer, promptFor, summaryBody, type Finding } from "
 
 export type ReviewBridgeConfig = BridgeEnv & { github: Github; gw: Gw; logger?: boolean; retryMs?: number /* test seam, default 30_000 */ };
 
-type Run = { head: string; aborted: boolean; session?: { profile: string; id: string } };
+type Run = { seq: number; head: string; aborted: boolean; session?: { profile: string; id: string } };
 type Result = "posted" | "discarded" | "failed" | "ignored";
 
 const DAY = 24 * 3600 * 1000;
@@ -52,12 +52,13 @@ export function buildReviewBridge(cfg: ReviewBridgeConfig): { app: FastifyInstan
   const line = (repo: ReviewRepo, number: number, head: string, t0: number, result: Result, o: { session?: string; findings?: number; reason?: string } = {}) =>
     app.log.info({ github: repo.github, number, head: head.slice(0, 7), profile: repo.profile, session: o.session, ms: Date.now() - t0, result, findings: o.findings ?? 0, ...(o.reason ? { reason: o.reason } : {}) }, "review");
 
+  let accepted = 0; // arrival order: a late first read must not let an older request replace a newer one
   function accept(repo: ReviewRepo, number: number) {
-    const p: Promise<void> = start(repo, number).catch((e) => app.log.error({ github: repo.github, number, err: why(e) }, "review failed")).finally(() => pending.delete(p));
+    const p: Promise<void> = start(repo, number, ++accepted).catch((e) => app.log.error({ github: repo.github, number, err: why(e) }, "review failed")).finally(() => pending.delete(p));
     pending.add(p);
   }
 
-  async function start(repo: ReviewRepo, number: number) {
+  async function start(repo: ReviewRepo, number: number, seq: number) {
     const t0 = Date.now();
     let pull: Pull | null;
     try { pull = await cfg.github.pull(repo.github, number); } catch (e) { return line(repo, number, "", t0, "failed", { reason: why(e) }); }
@@ -66,12 +67,13 @@ export function buildReviewBridge(cfg: ReviewBridgeConfig): { app: FastifyInstan
     if (skip) return line(repo, number, pull.head, t0, "ignored", { reason: skip });
     // Decided with no await in between, so two events cannot both think they are the latest.
     const key = `${repo.github.toLowerCase()}#${number}`, cur = runs.get(key);
+    if (cur && cur.seq > seq) return line(repo, number, pull.head, t0, "ignored", { reason: "out of order" });
     if (cur && cur.head === pull.head) return line(repo, number, pull.head, t0, "ignored", { reason: "duplicate" });
     if (cur) {
       cur.aborted = true;
       if (cur.session) void cfg.gw("POST", `/v1/sessions/${cur.session.profile}/${cur.session.id}/abort`);
     }
-    const run: Run = { head: pull.head, aborted: false };
+    const run: Run = { seq, head: pull.head, aborted: false };
     runs.set(key, run);
     const p = (chains.get(key) ?? Promise.resolve()).then(() => review(repo, number, pull, run)).catch((e) => app.log.error({ github: repo.github, number, err: why(e) }, "review failed"));
     chains.set(key, p);
@@ -118,12 +120,14 @@ export function buildReviewBridge(cfg: ReviewBridgeConfig): { app: FastifyInstan
       let rest: Finding[] = parsed.findings, inlineCount = 0;
       if (repo.comments === "inline" && parsed.findings.length) {
         const lines = await cfg.github.files(repo.github, number);
+        if (run.aborted) return await end("discarded", "superseded");
         const onLine = parsed.findings.filter((f) => lines.get(f.path)?.has(f.line));
         if (onLine.length && (await cfg.github.postInline(repo.github, number, pull.head, onLine))) {
           rest = parsed.findings.filter((f) => !onLine.includes(f));
           inlineCount = onLine.length;
         }
       }
+      if (run.aborted) return await end("discarded", "superseded");
       await cfg.github.upsertSummary(repo.github, number, summaryBody({ head: pull.head, summary: parsed.summary, findings: rest, inlineCount }));
       await cfg.gw("DELETE", base);
       line(repo, number, pull.head, t0, "posted", { session, findings: parsed.findings.length });
@@ -143,7 +147,10 @@ export function buildReviewBridge(cfg: ReviewBridgeConfig): { app: FastifyInstan
       if (!sameSecret(req.headers["x-hub-signature-256"], "sha256=" + createHmac("sha256", secret).update(raw).digest("hex"))) return reply.code(401).send({ error: "unauthorized" });
       if (req.headers["x-github-event"] !== "pull_request") return reply.code(200).send(""); // ping included
       let body: any;
-      try { body = JSON.parse(raw.toString("utf8")); } catch { return reply.code(200).send(""); }
+      try { body = JSON.parse(raw.toString("utf8")); } catch {
+        app.log.error({ err: "webhook body not JSON" }, "set the webhook content type to application/json");
+        return reply.code(200).send("");
+      }
       const github = body?.repository?.full_name, number = body?.pull_request?.number, delivery = req.headers["x-github-delivery"];
       if (!ACTIONS.includes(body?.action) || typeof github !== "string" || !isNumber(number) || typeof delivery !== "string" || !delivery) return reply.code(200).send("");
       const repo = await findRepo(github);

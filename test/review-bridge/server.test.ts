@@ -445,3 +445,58 @@ test("idle()은 줄 선 리뷰까지 기다린다", async () => {
   await idle;
   assert.deepEqual(b.results(), ["posted", "posted"]);
 });
+
+test("inline: files를 읽는 사이 대체된 리뷰는 더 쓰지 않는다", async () => {
+  const b = await setup();
+  b.g.state.files = [{ filename: "src/a.ts", patch: "@@ -1,1 +1,3 @@\n a\n+b\n+c" }];
+  b.gw.st.reply = () => [200, { text: answer({ summary: "요약", findings: [{ path: "src/a.ts", line: 2, severity: "warning", body: "줄 안" }] }) }];
+  const files = b.github.files, held = hold();
+  let calls = 0;
+  b.github.files = async (...a) => { if (++calls === 1) await held.p; return files(...a); };
+  await hook(b, pr(8, "opened", "team/inline"));
+  await waitFor(() => calls === 1);
+  b.g.state.pull = openPull({ head: { sha: HEAD2, repo: { full_name: "Team/Repo" } } });
+  await hook(b, pr(8, "synchronize", "team/inline"));
+  await waitFor(() => b.gw.aborts().length === 1);
+  held.release([0, null]);
+  await b.idle();
+  assert.deepEqual(writes(b.g).filter((x) => x.path.endsWith("/reviews")).map((x) => x.body.commit_id), [HEAD2]);
+  assert.equal(b.g.state.comments.length, 1);
+  assert.ok(b.g.state.comments[0]!.body.includes("`bbbbbbb`"));
+  assert.deepEqual(b.results(), ["discarded", "posted"]);
+  assert.equal(b.gw.deletes().length, 2);
+});
+
+test("먼저 온 요청의 PR 읽기가 늦게 옛 head로 돌아오면 나중 요청을 막지 않는다", async () => {
+  const b = await setup();
+  const pull = b.github.pull, late = hold();
+  let calls = 0;
+  b.github.pull = async (...a) => {
+    if (++calls === 1) { await late.p; return { open: true, draft: false, head: HEAD, base: "main", fork: false }; }
+    return pull(...a);
+  };
+  await hook(b, pr());
+  await waitFor(() => calls === 1);
+  b.g.state.pull = openPull({ head: { sha: HEAD2, repo: { full_name: "Team/Repo" } } });
+  await hook(b, pr(7, "synchronize"));
+  await waitFor(() => b.gw.sessions().length === 1);
+  late.release([0, null]);
+  await b.idle();
+  assert.equal(b.gw.aborts().length, 0);
+  assert.equal(b.gw.sessions().length, 1);
+  assert.deepEqual(b.results().sort(), ["ignored", "posted"]);
+  assert.equal(b.lines.find((l) => l?.result === "ignored").reason, "out of order");
+  assert.ok(b.g.state.comments[0]!.body.includes("`bbbbbbb`"));
+});
+
+test("웹훅 본문이 JSON이 아니면 200이고 정해 둔 낱말로 기록", async () => {
+  const b = await setup();
+  const raw = "payload=%7B%7D";
+  const r = await b.app.inject({
+    method: "POST", url: "/github/webhook", payload: raw,
+    headers: { "content-type": "application/x-www-form-urlencoded", "x-github-event": "pull_request", "x-github-delivery": "f-1", "x-hub-signature-256": "sha256=" + createHmac("sha256", SECRET).update(raw).digest("hex") },
+  });
+  assert.equal(r.statusCode, 200);
+  assert.ok(b.lines.some((l) => l?.err === "webhook body not JSON"));
+  assert.equal(b.gw.got.length, 0);
+});

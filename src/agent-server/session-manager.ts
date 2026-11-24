@@ -20,7 +20,7 @@ import { appendUsage } from "./usage.ts";
 import type { UsageLine } from "./usage.ts";
 import { cleanupContainers } from "./container.ts";
 import type { ContainerSetup, Mount } from "./container.ts";
-import { CodeError } from "./code-repos.ts";
+import { CodeError, type CodeAtResult } from "./code-repos.ts";
 import type { CodeRepos } from "./code-repos.ts";
 import { CODE_TOOL_PATH } from "./pi-adapter.ts";
 import { SessionRunner } from "./session-runner.ts";
@@ -436,7 +436,14 @@ export class SessionManager {
       try { await mkdir(d, { recursive: true }); } catch (e: any) { this.cfg.log?.(`profile ${profile.name}: code repository "${n}" skipped, cannot create its folder: ${e?.code ?? e?.message}`); continue; }
       codeNames.push(n); codeDirs.push(d);
     }
-    allowedRoots.push(...codeDirs); // at/ only: repo.git and tmp/ stay outside
+    // PR folders (pr/) for profiles with the switch; one that cannot be made drops that repository's PRs only.
+    const prNames: string[] = [], prDirs: string[] = [];
+    for (const n of profile.codePullRequests ? codeNames : []) {
+      const d = this.cfg.codeRepos!.prDir(n);
+      try { await mkdir(d, { recursive: true }); } catch (e: any) { this.cfg.log?.(`profile ${profile.name}: pull requests of "${n}" skipped, cannot create its folder: ${e?.code ?? e?.message}`); continue; }
+      prNames.push(n); prDirs.push(d);
+    }
+    allowedRoots.push(...codeDirs, ...prDirs); // at/ and pr/ only: repo.git and tmp/ stay outside
     // Library categories this profile may see, read-only; one whose folders cannot be had is dropped alone.
     const libCats: Category[] = [];
     for (const c of this.cfg.library ? (await this.cfg.library.categories()).filter((x) => !x.builtin && visibleTo(x, profile.name)) : []) {
@@ -479,7 +486,7 @@ export class SessionManager {
         { path: agentDir, readOnly: false }, { path: piDir, readOnly: false },
       ];
       if (mountUploads) mounts.push({ path: uploads, readOnly: true });
-      if (codeNames.length) mounts.push({ path: CODE_TOOL_PATH, readOnly: true }, ...codeDirs.map((d) => ({ path: d, readOnly: true })));
+      if (codeNames.length) mounts.push({ path: CODE_TOOL_PATH, readOnly: true }, ...[...codeDirs, ...prDirs].map((d) => ({ path: d, readOnly: true })));
       mounts.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]).map((d) => ({ path: d, readOnly: true })));
       for (const dir of [this.p.lotsRoot, this.p.logRoot]) {
         if (await stat(dir).then((s) => s.isDirectory(), () => false)) mounts.push({ path: dir, readOnly: true });
@@ -495,19 +502,31 @@ export class SessionManager {
       const codeRepos = this.cfg.codeRepos!;
       const key = `${profile.name}/${meta.id}`;
       const count = (d: number) => this.codeCreated.set(key, (this.codeCreated.get(key) ?? 0) + d);
-      spec.codeAt = { toolPath: CODE_TOOL_PATH, handle: async (args, signal) => {
-        if (typeof args.repo !== "string") throw new CodeError("unknown repository");
-        if (args.time !== undefined && typeof args.time !== "string") throw new CodeError("time must be ISO 8601 with a time zone");
-        // Reserved before the await so parallel calls cannot pass the cap; given back unless a folder was really made.
+      // Reserved before the await so parallel calls cannot pass the cap; given back unless a folder was really made.
+      const withSlot = async (call: (mayCreate: boolean) => Promise<CodeAtResult>) => {
         const mayCreate = (this.codeCreated.get(key) ?? 0) < 20;
         if (mayCreate) count(1);
         try {
-          const r = await codeRepos.resolve({ repo: args.repo, ...(args.time !== undefined ? { time: args.time } : {}), allowed: codeNames, mayCreate, signal });
+          const r = await call(mayCreate);
           if (mayCreate && !r.created) count(-1);
           return r.text;
         // A timed-out or aborted call may still create its folder in the background, so that reservation stays used.
         } catch (e) { if (mayCreate && !(e instanceof CodeError && e.message === "timed out")) count(-1); throw e; }
+      };
+      spec.codeAt = { toolPath: CODE_TOOL_PATH, handle: async (args, signal) => {
+        if (typeof args.repo !== "string") throw new CodeError("unknown repository");
+        if (args.time !== undefined && typeof args.time !== "string") throw new CodeError("time must be ISO 8601 with a time zone");
+        const { repo, time } = args;
+        return withSlot((mayCreate) => codeRepos.resolve({ repo, ...(time !== undefined ? { time } : {}), allowed: codeNames, mayCreate, signal }));
       } };
+      if (prNames.length) spec.codeAt.handlePr = async (args, signal) => {
+        if (typeof args.repo !== "string") throw new CodeError("unknown repository");
+        if (typeof args.number !== "number") throw new CodeError("bad pull request number");
+        if (args.base !== undefined && typeof args.base !== "string") throw new CodeError("bad base branch");
+        if (args.head !== undefined && typeof args.head !== "string") throw new CodeError("pull request head changed");
+        const { repo, number, base, head } = args;
+        return withSlot((mayCreate) => codeRepos.resolvePr({ repo, number, ...(base !== undefined ? { base } : {}), ...(head !== undefined ? { head } : {}), allowed: prNames, mayCreate, signal }));
+      };
     }
     // Without these lines a session that is not tied to a lot has no way to know where lot data lives (its cwd is the session folder).
     {
@@ -530,7 +549,7 @@ ${libBlock}${codeNames.length ? `
 - lot의 로그가 발생한 시점의 코드가 필요하면, 그 lot의 로그와 위키에서 작업·발생 시각을 확인해 time으로 준다.
 - 시각이 여럿이거나, 날짜가 없거나, 시간대를 알 수 없으면 사용자에게 물어 확정한 뒤 부른다.
 - 시점 코드는 그 시각에 배포 브랜치 맨 앞에 있던 커밋으로 고른 추정이다. 답에 커밋과 추정임을 밝힌다.
-` : ""}${extra.length ? `
+${prNames.length ? "- PR(병합 전 코드)을 보려면 code_pr 도구에 저장소 이름과 PR 번호를 준다. 돌려받은 변경분 파일과 코드 경로를 읽는다.\n" : ""}` : ""}${extra.length ? `
 [추가 경로]
 ${lines}
 쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.

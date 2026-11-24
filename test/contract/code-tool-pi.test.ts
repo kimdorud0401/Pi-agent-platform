@@ -142,3 +142,30 @@ test("실제 Pi(SessionManager): codeRepos가 빈 프로파일에는 code_at이 
   const r = await viaManager([], () => []);
   assert.ok(!r.names.includes("code_at"), String(r.names));
 });
+
+test("실제 Pi: code_pr이 돌려준 changes.diff 경로를 read로 읽을 수 있다", T, async () => {
+  const m = await startFakeModel();
+  const base = mkdtempSync(path.join(tmpdir(), "cp-pi-"));
+  const root = path.join(base, "root"), agentDir = path.join(base, "agent"), sessionDir = path.join(base, "sessions"), pr = path.join(base, "pr");
+  for (const d of [root, agentDir, sessionDir, pr]) mkdirSync(d, { recursive: true });
+  writeFileSync(path.join(pr, "changes.diff"), "--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-old\n+new\n");
+  writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { internal: { baseUrl: m.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
+  const profile: Profile = {
+    name: "p", agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read"], isolation: "account",
+    allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: true, sessionWorkspace: false, codeRepos: [], idleTimeoutSec: 600, agentDir,
+  };
+  const diff = path.join(pr, "changes.diff");
+  const spec: StartSpec = { profile, cliPath: process.env.PI_CLI ?? "", agentDir, sessionDir, sessionId: "s1", cwd: root, allowedRoots: [root, sessionDir, pr], guardPath: GUARD,
+    codeAt: { toolPath: CODE_TOOL_PATH, handle: async () => "", handlePr: async (a) => `변경분 ${diff} #${a.number}` } };
+  const h = await piAdapter.start(spec);
+  try {
+    m.queueToolCall("code_pr", { repo: "r1", number: 7 });
+    m.queueToolCall("read", { path: diff });
+    await h.send("go", () => {});
+    const body = m.lastBody();
+    const result = JSON.stringify((body.messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => x.content));
+    const names = (body.tools ?? []).map((t: any) => t.function?.name ?? t.name);
+    assert.ok(result.includes("+++ b/f.txt"), result);
+    assert.ok(names.includes("code_pr"), String(names));
+  } finally { await h.stop(); await m.close(); }
+});

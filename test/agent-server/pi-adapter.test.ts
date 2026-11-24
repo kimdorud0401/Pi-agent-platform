@@ -520,3 +520,31 @@ test("code_at: Error가 아닌 거절이나 문자열이 아닌 결과는 고정
   assert.deepEqual(r.map((x) => x.value), Array(2).fill('{"ok":false,"error":"repository not available"}'));
   await h.stop();
 });
+
+test("code_pr: handlePr가 있을 때만 --tools에 code_pr과 환경 AGENT_CODE_PR=1", () => {
+  const withPr = fakeSpec({ codeAt: { toolPath: "/x/code-tool.ts", handle: async () => "", handlePr: async () => "" } });
+  const a = piArgs(withPr);
+  assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls,code_at,code_pr");
+  assert.equal(piEnv(withPr).AGENT_CODE_PR, "1");
+  const plain = fakeSpec({ codeAt: { toolPath: "/x/code-tool.ts", handle: async () => "" } });
+  assert.ok(!piArgs(plain).includes("code_pr"));
+  assert.equal("AGENT_CODE_PR" in piEnv(plain), false);
+  assert.equal("AGENT_CODE_PR" in piEnv(fakeSpec()), false);
+});
+
+test("code_pr 요청은 handlePr로 가고, handlePr가 없으면 unknown repository", async () => {
+  const calls: any[] = [];
+  const spec = fakeSpec({ codeAt: { toolPath: "x", handle: async () => "at", handlePr: async (a) => { calls.push(a); return "pr-text"; } } });
+  const h = await piAdapter.start(spec);
+  await h.send(REQ('{"repo":"r1","number":3}', { title: "agent-server:code_pr" }), () => {});
+  await h.send(REQ('{"repo":"r1"}'), () => {});
+  const r = await uiResponses(spec.cwd, 2);
+  assert.deepEqual(calls, [{ repo: "r1", number: 3 }]);
+  assert.deepEqual(r.map((x) => x.value), ['{"ok":true,"text":"pr-text"}', '{"ok":true,"text":"at"}']);
+  await h.stop();
+  const noPr = fakeSpec({ codeAt: { toolPath: "x", handle: async () => "at" } });
+  const h2 = await piAdapter.start(noPr);
+  await h2.send(REQ('{"repo":"r1","number":3}', { title: "agent-server:code_pr" }), () => {});
+  assert.deepEqual((await uiResponses(noPr.cwd)).map((x) => x.value), ['{"ok":false,"error":"unknown repository"}']);
+  await h2.stop();
+});

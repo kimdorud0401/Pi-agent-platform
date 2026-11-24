@@ -10,7 +10,9 @@ export type StartSpec = {
   model?: string; // the session's chosen provider/id; absent: profile.model
   log?: (warning: string) => void; // operator-facing warnings of the running process (e.g. usage unavailable)
   // code_at session tool: toolPath is the Pi extension; handle answers one call with the result text, failures throw Error(message shown to the session)
-  codeAt?: { toolPath: string; handle: (args: { repo?: unknown; time?: unknown }, signal: AbortSignal) => Promise<string> };
+  // handlePr: the code_pr tool for profiles with codePullRequests; absent: the tool is not offered
+  codeAt?: { toolPath: string; handle: (args: { repo?: unknown; time?: unknown }, signal: AbortSignal) => Promise<string>;
+    handlePr?: (args: { repo?: unknown; number?: unknown; base?: unknown; head?: unknown }, signal: AbortSignal) => Promise<string> };
   container?: { config: ContainerConfig; mounts: Mount[]; log?: (warning: string) => void }; // log: failed runtime calls
 };
 // One turn's usage: deltas of Pi's session-cumulative totals; inputTokens includes cache read/write. contextPct null: unknown (e.g. right after a compaction).

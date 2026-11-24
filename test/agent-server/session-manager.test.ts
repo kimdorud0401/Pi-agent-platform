@@ -1445,3 +1445,64 @@ test("library: 라이브러리 source와 겹치는 추가 경로는 같은 422�
     writeProfile({ allowSessionPaths: true, sessionWorkspace: true });
   }
 });
+
+// code_pr: the fake also answers prDir/resolvePr.
+function prSetup(profileExtra: object = { codeRepos: ["r1"], codePullRequests: true }) {
+  const s = codeSetup(profileExtra);
+  const prCalls: any[] = [];
+  const fake = { ...s.fake, prDir: (n: string) => path.join(path.dirname(s.fake.atDir(n)), "pr"), resolvePr: async (req: any) => { prCalls.push(req); return { path: "/x", commit: "c", text: "PR-TEXT", created: true }; } };
+  return { ...s, fake, prCalls };
+}
+
+test("code_pr: codePullRequests가 켜진 프로파일만 pr 폴더·handlePr·지시를 받고, 꺼지면 지금과 같다", async () => {
+  for (const on of [true, false]) {
+    const { mk, specs, fake } = prSetup({ codeRepos: ["r1"], codePullRequests: on });
+    const m = mk("s1", { codeRepos: fake as any });
+    await m.start();
+    await m.send("p1", (await m.create(plain())).id, "x");
+    const sp = specs[0]!;
+    const sys = readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8");
+    assert.equal(sp.allowedRoots.includes(fake.prDir("r1")), on);
+    assert.equal(typeof sp.codeAt!.handlePr, on ? "function" : "undefined");
+    assert.equal(sys.includes("code_pr"), on);
+    assert.equal(existsSync(fake.prDir("r1")), on);
+    assert.ok(sp.allowedRoots.includes(fake.atDir("r1")));
+  }
+});
+
+test("code_pr: handlePr는 허용 이름과 mayCreate를 넘기고 인자 모양을 먼저 확인하며 한도 20을 code_at과 나눠 쓴다", async () => {
+  const { mk, specs, fake, calls, prCalls } = prSetup();
+  const m = mk("s1", { codeRepos: fake as any });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const { handle, handlePr } = specs[0]!.codeAt!, sig = new AbortController().signal;
+  assert.equal(await handlePr!({ repo: "r1", number: 7, base: "main", head: "a".repeat(40) }, sig), "PR-TEXT");
+  assert.deepEqual([prCalls[0].allowed, prCalls[0].mayCreate, prCalls[0].repo, prCalls[0].number, prCalls[0].base], [["r1"], true, "r1", 7, "main"]);
+  await assert.rejects(handlePr!({ repo: 5, number: 7 }, sig), /^Error: unknown repository$/);
+  await assert.rejects(handlePr!({ repo: "r1", number: "7" }, sig), /^Error: bad pull request number$/);
+  await assert.rejects(handlePr!({ repo: "r1", number: 7, base: 1 }, sig), /^Error: bad base branch$/);
+  await assert.rejects(handlePr!({ repo: "r1", number: 7, head: 1 }, sig), /^Error: pull request head changed$/);
+  assert.equal(prCalls.length, 1);
+  for (let i = 0; i < 9; i++) await handle({ repo: "r1" }, sig); // 1 (pr) + 9 + 9 = 19 reserved
+  for (let i = 0; i < 9; i++) await handlePr!({ repo: "r1", number: 7 }, sig);
+  await handlePr!({ repo: "r1", number: 7 }, sig); // the 20th
+  await handlePr!({ repo: "r1", number: 7 }, sig);
+  assert.deepEqual([prCalls.at(-2).mayCreate, prCalls.at(-1).mayCreate], [true, false]);
+  await handle({ repo: "r1" }, sig);
+  assert.equal(calls.at(-1).mayCreate, false);
+});
+
+test("code_pr: pr 폴더를 못 만들면 그 저장소의 PR만 빠지고 code_at은 그대로", async () => {
+  const { mk, specs, fake, logs, A } = prSetup();
+  const blocker = path.join(A, "file");
+  writeFileSync(blocker, "x");
+  const bad = { ...fake, prDir: () => path.join(blocker, "r1", "pr") };
+  const m = mk("s1", { codeRepos: bad as any, log: (w) => logs.push(w) });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const sp = specs[0]!;
+  assert.ok(sp.allowedRoots.includes(fake.atDir("r1")));
+  assert.equal(sp.codeAt!.handlePr, undefined);
+  assert.ok(!readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8").includes("code_pr"));
+  assert.ok(logs.some((l) => l.includes("r1") && l.includes("skipped")), String(logs));
+});

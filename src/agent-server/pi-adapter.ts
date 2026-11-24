@@ -25,6 +25,7 @@ export class AgentStartError extends Error {
 export const CODE_TOOL_PATH = path.resolve(import.meta.dirname, "code-tool.ts");
 // Title of the extension_ui_request the code_at extension raises; code-tool.ts repeats it (it imports nothing).
 export const CODE_AT_TITLE = "agent-server:code_at";
+export const CODE_PR_TITLE = "agent-server:code_pr";
 
 export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   const pr = spec.profile;
@@ -33,7 +34,7 @@ export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   // Pi's --no-extensions also drops the built-in MCP/codemode/tool-search extensions: load them explicitly (the path guard always loads).
   const builtin = !v15 || pr.piExtensions || !pr.piMcp ? [] : ["builtin:mcp", ...(pr.mcpTools.includes("codemode") ? ["builtin:codemode"] : []), ...(pr.mcpTools.includes("tool_search") ? ["builtin:tool-search"] : [])];
   return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
-    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
+    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : []), ...(spec.codeAt?.handlePr ? ["code_pr"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
     ...(!v15 || pr.piContextFiles ? [] : ["--no-context-files"]), ...(!v15 || pr.piExtensions ? [] : ["--no-extensions"]),
     ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...(spec.codeAt ? ["-e", spec.codeAt.toolPath] : []), ...extra];
 }
@@ -49,6 +50,7 @@ export function piEnv(spec: StartSpec): Record<string, string> {
     // An empty list must still reach the guard (deny all writes): a lone delimiter, since an empty value may not survive on Windows.
     ...(spec.writeRoots ? { AGENT_WRITE_ROOTS: spec.writeRoots.join(path.delimiter) || path.delimiter } : {}),
     ...(spec.fileWriteRoots ? { AGENT_FILE_WRITE_ROOTS: spec.fileWriteRoots.join(path.delimiter) || path.delimiter } : {}),
+    ...(spec.codeAt?.handlePr ? { AGENT_CODE_PR: "1" } : {}), // code-tool.ts registers code_pr only then
   };
   const keys = ["PATH", ...(process.platform === "win32" ? ["SystemRoot", "USERPROFILE", "TEMP", "TMP"] : [])];
   for (const k of keys) if (process.env[k] !== undefined) env[k] = process.env[k]!;
@@ -114,8 +116,8 @@ class PiHandle implements AgentHandle {
     this.proc = proc;
     this.pid = proc.pid;
     if (codeAt) proc.onEvent((ev) => {
-      if (ev.type !== "extension_ui_request" || ev.method !== "input" || ev.title !== CODE_AT_TITLE) return;
-      void this.answerCodeAt(codeAt.handle, ev.id, ev.placeholder);
+      if (ev.type !== "extension_ui_request" || ev.method !== "input" || (ev.title !== CODE_AT_TITLE && ev.title !== CODE_PR_TITLE)) return;
+      void this.answerCodeAt(ev.title === CODE_PR_TITLE ? codeAt.handlePr : codeAt.handle, ev.id, ev.placeholder);
     });
     // The only onExit registration on the process (JsonlProcess cannot unsubscribe).
     proc.onExit(() => {
@@ -137,14 +139,15 @@ class PiHandle implements AgentHandle {
     }
   }
 
-  private async answerCodeAt(handle: NonNullable<StartSpec["codeAt"]>["handle"], id: unknown, placeholder: unknown) {
+  private async answerCodeAt(handle: ((args: any, signal: AbortSignal) => Promise<string>) | undefined, id: unknown, placeholder: unknown) {
     let value: object;
     const ctl = new AbortController();
     this.codeCalls.set(ctl, id);
     try {
       let args: any;
       try { args = JSON.parse(String(placeholder)); } catch {}
-      if (args === null || typeof args !== "object" || Array.isArray(args)) value = { ok: false, error: "bad request" };
+      if (!handle) value = { ok: false, error: "unknown repository" };
+      else if (args === null || typeof args !== "object" || Array.isArray(args)) value = { ok: false, error: "bad request" };
       else {
         const text = await handle(args, ctl.signal);
         value = typeof text === "string" ? { ok: true, text } : { ok: false, error: "repository not available" };

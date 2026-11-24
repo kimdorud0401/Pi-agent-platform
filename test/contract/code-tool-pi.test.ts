@@ -26,7 +26,7 @@ async function run(handle: (a: { repo?: unknown }) => Promise<string>) {
   writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { internal: { baseUrl: m.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   const profile: Profile = {
     name: "p", agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read"], isolation: "account",
-    allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, sessionWorkspace: false, codeRepos: [], idleTimeoutSec: 600, agentDir,
+    allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], idleTimeoutSec: 600, agentDir,
   };
   const spec: StartSpec = { profile, cliPath: process.env.PI_CLI ?? "", agentDir, sessionDir, sessionId: "s1", cwd: root, allowedRoots: [root, sessionDir], guardPath: GUARD, codeAt: { toolPath: CODE_TOOL_PATH, handle } };
   const h = await piAdapter.start(spec);
@@ -63,7 +63,7 @@ test("실제 Pi: handle이 끝나지 않는 중에 abort하면 send가 aborted�
   writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({ providers: { internal: { baseUrl: m.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   const profile: Profile = {
     name: "p", agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read"], isolation: "account",
-    allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, sessionWorkspace: false, codeRepos: [], idleTimeoutSec: 600, agentDir,
+    allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], idleTimeoutSec: 600, agentDir,
   };
   let called!: () => void;
   const pending = new Promise<void>((r) => (called = r));

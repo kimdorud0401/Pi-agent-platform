@@ -42,6 +42,7 @@ export type Profile = {
   extraPaths: ExtraPath[];
   allowSessionPaths: boolean;
   sessionWorkspace: boolean;
+  codePullRequests: boolean;
   codeRepos: string[]; // names from the server's CODE_REPOS_FILE
   agentDir: string;
 };
@@ -129,6 +130,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   if (shapeError) return fail(`profile "${name}": extraPaths ${shapeError}`);
   if (raw.allowSessionPaths !== undefined && typeof raw.allowSessionPaths !== "boolean") return fail(`profile "${name}": allowSessionPaths must be a boolean`);
   if (raw.sessionWorkspace !== undefined && typeof raw.sessionWorkspace !== "boolean") return fail(`profile "${name}": sessionWorkspace must be a boolean`);
+  if (raw.codePullRequests !== undefined && typeof raw.codePullRequests !== "boolean") return fail(`profile "${name}": codePullRequests must be a boolean`);
   const codeRepos: unknown = raw.codeRepos ?? [];
   if (!Array.isArray(codeRepos) || codeRepos.length > 20 || new Set(codeRepos).size !== codeRepos.length || !codeRepos.every((n) => typeof n === "string" && NAME_OK(n))) {
     return fail(`profile "${name}": codeRepos must be an array (max 20, no duplicates) of repository names`);
@@ -152,6 +154,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     extraPaths: extraPaths as ExtraPath[],
     allowSessionPaths: raw.allowSessionPaths ?? false,
     sessionWorkspace: raw.sessionWorkspace ?? false,
+    codePullRequests: raw.codePullRequests ?? false,
     codeRepos: codeRepos as string[],
     agentDir: join(dir, "agent"),
   };

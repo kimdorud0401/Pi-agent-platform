@@ -196,6 +196,14 @@ test("extraPaths, allowSessionPaths: 기본값, 모양 검사, 그대로 실림"
   assert.equal(d.sessionWorkspace, false);
 });
 
+test("codePullRequests: 기본값 false, true 통과, 불리언이 아니면 422", async () => {
+  await put("p0", ok);
+  assert.equal((await loadProfile(P, "p0")).codePullRequests, false);
+  await put("p1", { ...ok, codePullRequests: true });
+  assert.equal((await loadProfile(P, "p1")).codePullRequests, true);
+  await assert422("p2", { ...ok, codePullRequests: "yes" }, "codePullRequests must be a boolean");
+});
+
 test("codeRepos: 기본값 [], 올바른 이름 통과, 잘못된 모양은 422", async () => {
   await put("c0", ok);
   assert.deepEqual((await loadProfile(P, "c0")).codeRepos, []);

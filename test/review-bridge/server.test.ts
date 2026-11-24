@@ -58,17 +58,18 @@ async function setup(over: Partial<ReviewBridgeConfig> = {}) {
   closers.push(async () => rmSync(dir, { recursive: true, force: true }));
   const reposFile = join(dir, "repos.json");
   writeFileSync(reposFile, JSON.stringify(REPOS));
+  const github = githubClient({ apiUrl: g.url, token: TOKEN, retryMs: 1, timeoutMs: 2000 });
   const b = buildReviewBridge({
     gatewayUrl: gw.url, reviewKey: KEY, nfsRoot: dir, reposFile, githubApiUrl: g.url, githubToken: TOKEN,
     webhookSecret: SECRET, triggerKey: TRIGGER, port: 0, timeoutSec: 5, maxParallel: 2, retryMs: 1,
-    github: githubClient({ apiUrl: g.url, token: TOKEN, retryMs: 1, timeoutMs: 2000 }), gw: gatewayClient({ url: gw.url, key: KEY }), ...over,
+    github, gw: gatewayClient({ url: gw.url, key: KEY }), ...over,
   });
   const lines: any[] = [];
   (b.app.log as any).info = (o: any) => lines.push(o);
   (b.app.log as any).error = (o: any) => lines.push(o);
   closers.push(() => b.app.close());
   const results = () => lines.filter((l) => l?.result).map((l) => l.result);
-  return { ...b, g, gw, dir, reposFile, lines, results };
+  return { ...b, g, gw, github, dir, reposFile, lines, results };
 }
 
 const pr = (number = 7, action = "opened", full = "Team/Repo") => ({ action, number, repository: { full_name: full }, pull_request: { number } });
@@ -234,6 +235,49 @@ test("새 커밋으로 돌던 리뷰 버리기: abort 한 번, 첫 리뷰는 댓
   assert.equal(b.g.state.comments.length, 1);
   assert.ok(b.g.state.comments[0]!.body.includes("둘째 리뷰") && b.g.state.comments[0]!.body.includes("`bbbbbbb`"));
   assert.deepEqual(b.results(), ["discarded", "posted"]);
+  assert.equal(b.lines.find((l) => l?.result === "discarded").reason, "superseded"); // the aborted flag, not the re-read
+});
+
+test("새 커밋이 두 번 오면 줄 선 리뷰는 세션 없이 버린다", async () => {
+  const b = await setup();
+  let pulls = 0;
+  const pull = b.github.pull;
+  b.github.pull = async (...a) => { try { return await pull(...a); } finally { pulls++; } };
+  const first = hold();
+  b.gw.st.reply = (n) => (n === 1 ? first.p : [200, { text: ANSWER }]);
+  await hook(b, pr());
+  await waitFor(() => b.gw.messages().length === 1);
+  b.g.state.pull = openPull({ head: { sha: HEAD2, repo: { full_name: "Team/Repo" } } });
+  await hook(b, pr(7, "synchronize"));
+  await waitFor(() => pulls === 2);
+  const HEAD3 = "c".repeat(40);
+  b.g.state.pull = openPull({ head: { sha: HEAD3, repo: { full_name: "Team/Repo" } } });
+  await hook(b, pr(7, "synchronize"));
+  await waitFor(() => pulls === 3);
+  first.release([500, { error: "run aborted" }]);
+  await b.idle();
+  assert.equal(b.gw.sessions().length, 2);
+  assert.equal(b.gw.aborts().length, 1);
+  assert.deepEqual(b.results(), ["discarded", "discarded", "posted"]);
+  assert.equal(b.g.state.comments.length, 1);
+  assert.ok(b.g.state.comments[0]!.body.includes("`ccccccc`"));
+});
+
+test("대체된 리뷰는 GitHub 오류로 끝나도 실패 댓글을 쓰지 않는다", async () => {
+  const b = await setup();
+  const pull = b.github.pull, reread = hold();
+  let calls = 0;
+  b.github.pull = async (...a) => (++calls === 2 ? reread.p.then(() => { throw new Error("500"); }) : pull(...a));
+  await hook(b, pr());
+  await waitFor(() => calls === 2); // the first review is re-reading the PR
+  b.g.state.pull = openPull({ head: { sha: HEAD2, repo: { full_name: "Team/Repo" } } });
+  await hook(b, pr(7, "synchronize"));
+  await waitFor(() => b.gw.aborts().length === 1);
+  reread.release([0, null]);
+  await b.idle();
+  assert.deepEqual(b.results(), ["discarded", "posted"]);
+  assert.equal(b.g.state.comments.length, 1);
+  assert.ok(!b.g.state.comments[0]!.body.includes("끝내지 못했습니다"));
 });
 
 test("같은 head의 요청이 또 오면 버린다", async () => {

@@ -128,7 +128,7 @@ export function buildReviewBridge(cfg: ReviewBridgeConfig): { app: FastifyInstan
       await cfg.gw("DELETE", base);
       line(repo, number, pull.head, t0, "posted", { session, findings: parsed.findings.length });
     } catch (e) {
-      await end("failed", why(e));
+      await end(run.aborted ? "discarded" : "failed", why(e)); // a superseded run never writes a failure comment
     } finally {
       release();
     }

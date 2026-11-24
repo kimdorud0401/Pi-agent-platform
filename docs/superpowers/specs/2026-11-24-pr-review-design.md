@@ -1,0 +1,196 @@
+# PR 자동 코드 리뷰 설계
+
+## 왜
+사내 GitHub Enterprise Server의 저장소 여러 개에서 PR이 열리면, 사람이 시키지 않아도 저장소별로 에이전트가 리뷰하고 결과가 PR에 남아야 한다. 지금 플랫폼은 배포 브랜치의 코드만 읽을 수 있고(`code_at`), PR이 생긴 것을 알 방법도, PR에 글을 남길 방법도 없다.
+
+## 목표와 범위
+- 등록한 저장소의 PR이 열리거나 새 커밋이 올라오면 리뷰가 자동으로 돌고 결과가 그 PR에 댓글로 남는다(사용자 요청, 2026-11-24).
+- 저장소는 여러 개이고 저장소마다 따로 리뷰한다(사용자 요청).
+- PR을 알리는 입구는 둘 다 지원한다: GitHub 웹훅, GitHub Actions 러너의 호출(사용자 결정. 웹훅을 먼저 쓰고 상황에 따라 Actions로 바꿀 수 있어야 한다).
+- 결과 모양은 저장소별로 고른다: 요약 댓글 하나(기본), 또는 줄별 댓글 + 요약(사용자 결정).
+- 어떤 저장소를 어떤 프로파일과 방식으로 리뷰할지는 플랫폼 운영자가 파일로 정한다(사용자 결정). 목록에 없는 저장소의 이벤트는 무시한다.
+- 채팅 세션에서도 "저장소 X의 PR 12를 리뷰해 줘"가 된다(같은 도구를 쓴다).
+- 하지 않는 것: 병합을 막는 정식 리뷰(승인·변경 요청), 테스트·린트·빌드 실행, 코드 수정과 푸시, 저장소 안 설정 파일로 리뷰 방식 바꾸기, 저장소·토큰을 관리하는 화면, github.com 전용 기능(GitHub App 설치 흐름), 리뷰 결과에 대한 PR 댓글 대화(답글에 다시 답하기).
+- 실패로 보는 것: GitHub 토큰이 세션·모델·관문·공유 저장소·로그에 닿는 것. 서명이 틀린 웹훅이 리뷰를 돌리는 것. 목록에 없는 저장소가 리뷰되는 것. 한 PR에 요약 댓글이 커밋마다 쌓이는 것. 지난 커밋의 리뷰가 새 커밋 위에 올라가는 것. 리뷰 기능을 켜지 않은 서버의 동작이 바뀌는 것.
+
+## 역할 나누기 (PR 인지는 누구 일인가)
+- **플랫폼 본체(관문, 에이전트 서버)**: PR을 모른다. 에이전트 서버는 "저장소 이름과 PR 번호를 받으면 그 코드와 변경분을 읽기 전용 폴더로 준다"까지만 한다. 관문은 바뀌지 않는다.
+- **리뷰 연결 서비스(새로 만듦, `src/review-bridge/`)**: PR 이벤트를 받고, 관문 API로 리뷰를 시키고, 결과를 PR에 쓴다. 메신저 연결(`src/messenger-bridge/`)과 같은 위치다: 관문을 인증키로 부르는 바깥 서비스. GitHub 토큰은 이 서비스만 갖는다.
+- **GitHub**: 웹훅(조직 또는 저장소 단위)으로 이 서비스에 알리거나, Actions 워크플로가 이 서비스를 한 번 부른다. 두 경우 모두 그 뒤 처리는 같다.
+
+## 지금 동작 (바뀌는 곳)
+- `src/agent-server/code-repos.ts`: `CODE_REPOS_FILE`의 저장소를 `agent/code/<이름>/repo.git`에 배포 브랜치 하나만 복제하고, 요청마다 `at/<커밋>/`에 파일을 푼다. 받아 오기는 `fetch.lock` 아래에서만 한다. 세션은 `at/`만 읽는다.
+- `src/agent-server/code-tool.ts`: Pi 확장. `code_at` 도구를 등록하고 호출을 `ctx.ui.input()`으로 서버에 넘긴다. `pi-adapter.ts`의 `PiHandle`이 받아 `spec.codeAt.handle`을 부른다.
+- `src/agent-server/session-manager.ts`의 `specFor`: 프로파일의 `codeRepos` 중 서버가 아는 이름의 `at/`를 허용 경로와 컨테이너 마운트에 넣고, 시스템 지시에 `[코드]` 묶음을 쓴다. 세션 하나가 새로 만들 수 있는 커밋 폴더는 20개다.
+- 관문 공개 API: `POST /v1/sessions`, `POST /v1/sessions/:profile/:id/messages`, `POST .../abort`, `DELETE /v1/sessions/:profile/:id`가 이미 있다. 메신저 연결이 이 넷을 `gateway-client.ts`로 부른다.
+- `extensions/subagent/agents/reviewer.md`: `git diff`를 먼저 돌리라고 적혀 있어 이 플랫폼에서는 그대로 쓸 수 없다.
+
+## 검토한 방법
+
+**에이전트가 변경분을 보는 방법**
+1. 에이전트 서버가 PR을 받아 폴더로 푼다. 읽기 도구만으로 변경분과 주변 코드를 함께 본다. 셸과 토큰이 세션에 필요 없다.
+2. 에이전트에게 GitHub MCP 도구를 준다. 플랫폼 코드는 거의 안 바뀌지만 모델이 토큰의 권한을 그대로 쓰고, 변경 줄 밖의 코드를 읽기 어렵다.
+3. 이벤트를 받은 쪽이 변경분을 메시지에 붙인다. 큰 PR은 메시지 한도를 넘고 주변 코드를 볼 수 없다.
+
+**PR 이벤트를 받고 댓글을 다는 곳**
+1. 따로 둔 작은 서비스. 관문과 에이전트 서버가 GitHub를 모르는 채로 남는다.
+2. 관문 안. 서비스는 늘지 않지만 관문이 GitHub 서명, 토큰, 댓글 형식을 알게 된다.
+3. 메신저 연결 서비스 안. 그 서비스는 사용자·대화방·명령어에 맞춰져 있어 맞지 않는다.
+
+**결정(사용자, 2026-11-24):** 둘 다 1번.
+
+## 설계 1: 에이전트 서버의 PR 읽기 (`code_pr`)
+
+**켜는 방법(작성자 결정).** `CODE_REPOS_FILE` 항목에 `"pullRequests": true`를 적은 저장소만 PR을 읽을 수 있다. 없거나 `false`면 지금과 똑같다. 불리언이 아니면 서버가 시작을 거부한다(`CODE_REPOS_FILE: item <번호>: pullRequests must be true or false`).
+```json
+[{ "name": "equip-control", "url": "git@ghe.example:team/equip-control.git", "branch": "release", "pullRequests": true }]
+```
+- 프로파일 쪽 스위치는 따로 두지 않는다. `codeRepos`에 그 이름을 넣은 프로파일의 세션이면 PR도 읽는다. 이유: 프로파일 형식과 관리 화면을 바꾸지 않아도 되고, 이미 그 저장소를 읽는 세션이 같은 저장소의 PR을 읽는 것은 권한이 넓어지는 정도가 작다. 주의사항 문서에 적는다.
+
+**도구.** `code-tool.ts`가 `code_pr`을 하나 더 등록한다. 세션이 읽을 수 있는 저장소 중 `pullRequests`가 켜진 것이 하나라도 있을 때만 `--tools`에 넣는다.
+- 인자: `repo`(이름), `number`(1 이상 정수), `base`(선택, 병합 대상 브랜치 이름. 비우면 그 저장소의 배포 브랜치).
+- `base`는 `[A-Za-z0-9._/-]`만, 200자 이하, `-`나 `/`로 시작하지 않고 `..`·`//`·`@{`가 없고 `/`·`.`·`.lock`으로 끝나지 않아야 한다. 틀리면 `bad base branch`.
+- 서버로 넘기는 길은 `code_at`과 같다(`ctx.ui.input`). 두 도구를 구분할 수 있게 요청에 도구 이름을 싣는다. 방법은 만드는 사람이 정한다(제목을 하나 더 두거나 본문에 `tool` 필드).
+
+**서버가 하는 일** (`code-repos.ts`에 `resolvePr` 추가. `resolve`와 같은 제한 시간·중단·기록 규칙).
+1. 저장소 확인: 이름이 설정에 있고, 세션에 허용됐고, `pullRequests`가 켜져 있어야 한다. 아니면 `unknown repository`(켜지지 않은 것도 같은 문구: 있는지 없는지 알려 주지 않는다).
+2. 받아 오기: `fetch.lock` 아래에서 `git fetch origin +refs/pull/<번호>/head:refs/pr/<번호>/head +refs/heads/<base>:refs/pr/<번호>/base`. 캐시하지 않고 호출마다 받는다(새 커밋을 바로 봐야 한다). 원본이 아직 없으면 먼저 기존 `doSync`로 복제한다. 받아 오기에 실패하면 가진 사본으로 답하지 않고 `pull request not available`로 끝낸다(낡은 PR을 리뷰하면 안 된다).
+3. 커밋 셋을 구한다: `head`, `base`(받아 온 대상 브랜치 맨 앞), `mergeBase`(`git merge-base base head`). 공통 조상이 없으면 `pull request not available`.
+4. `head`의 파일을 기존 `makeFolder`로 `at/<head>/`에 푼다(있으면 다시 쓴다). `.used`도 같은 방식으로 갱신한다. 세션당 20개 한도에 포함한다.
+5. 변경분 폴더 `pr/<head>-<mergeBase>/`를 만든다(임시 폴더에 쓰고 이름 바꾸기. 이미 있으면 다시 쓴다).
+   - `changes.diff`: `git diff --no-ext-diff --no-textconv --no-color -M <mergeBase> <head>` (`core.quotepath=false`). GitHub의 "Files changed"와 같은 범위다.
+   - `files.txt`: 같은 범위의 `--name-status`.
+   - `REVIEW.md`: `mergeBase` 커밋의 저장소 맨 위에 `REVIEW.md`가 있으면 그 내용. 없으면 파일을 만들지 않는다. PR 브랜치가 아니라 병합 대상 쪽 것을 읽는다(PR 작성자가 규칙을 바꿔 리뷰를 피하지 못하게. 사용자 확인 2026-11-24).
+6. 답(글):
+   ```
+   코드 경로: <…/at/<head>>
+   변경분: <…/pr/<head>-<mergeBase>/changes.diff>
+   바뀐 파일 목록: <…/files.txt>
+   리뷰 규칙: <…/REVIEW.md>            ← 있을 때만
+   PR: #<번호>, head <head 40자>, 대상 브랜치 <base> (<base 40자>), 공통 조상 <mergeBase 40자>
+   ```
+- 변경분 파일 크기에는 한도를 두지 않는다. 에이전트는 `read`의 범위 읽기와 `grep`으로 나눠 읽는다.
+
+**읽기 허용과 정리.**
+- `specFor`: PR이 켜진 저장소는 `at/`와 함께 `pr/`도 허용 경로와 컨테이너 마운트(읽기 전용)에 넣는다. `repo.git`과 `tmp/`는 지금처럼 밖이다.
+- `[코드]` 묶음에 PR을 읽을 수 있는 저장소 이름과 `code_pr` 쓰는 법을 한 줄 더 쓴다.
+- 정리(`cleanup`): `pr/` 아래 폴더도 수정 시각이 `CODE_KEEP_DAYS`보다 오래되면 같은 방식(임시로 옮긴 뒤 삭제, 한 번에 5개 한도는 `at/`와 따로 셈)으로 지운다. `refs/pr/*`는 지우지 않는다. shortcut으로 코드에 적는다: 닫힌 PR의 참조가 원본에 쌓인다, 디스크가 문제 되면 오래된 참조 지우기를 더한다.
+
+**서브에이전트.** 자식 Pi는 `code_pr`을 부를 수 없지만(내장 도구만 받는다) 부모와 같은 경로를 읽는다. 부모가 `code_pr`을 부르고 받은 경로를 작업 글에 넣는다. `extensions/subagent/agents/reviewer.md`를 그에 맞게 고친다: `git diff` 대신 "작업 글에 적힌 변경분 파일과 코드 폴더를 읽는다", 도구 줄에서 `bash`를 뺀다. 자동 리뷰는 서브에이전트 없이도 돈다. 큰 PR을 나눠 볼 때만 쓴다.
+
+## 설계 2: 리뷰 연결 서비스 (`src/review-bridge/`)
+
+메신저 연결과 같은 틀(Fastify, 원본 본문 그대로 받기, `gateway-client.ts`와 같은 방식의 관문 호출, NFS 상태 폴더)로 만든다. 메신저 연결의 코드를 가져다 쓰지 않고, 공통으로 쓸 만한 것(`gatewayClient`)만 `src/shared/`로 옮겨 둘이 함께 쓴다.
+
+**환경 변수.**
+| 이름 | 필수 | 기본 | 뜻 |
+|---|---|---|---|
+| `GATEWAY_URL` | 예 | | 관문 주소 |
+| `REVIEW_KEY` | 예 | | 관문 인증키(subject `review-bridge`, 리뷰 프로파일만 허용) |
+| `NFS_ROOT` | 예 | | 상태 폴더 `<NFS_ROOT>/agent/review/`의 위치 |
+| `REVIEW_REPOS_FILE` | 예 | | 대상 저장소 목록(JSON) 절대 경로 |
+| `GITHUB_API_URL` | 예 | | 예: `https://ghe.example/api/v3`. `https://`만(시험용 `http://127.0.0.1`은 허용) |
+| `GITHUB_TOKEN` | 예 | | 댓글을 쓰는 계정의 토큰. 대상 저장소의 PR 읽기와 댓글 쓰기 권한 |
+| `GITHUB_WEBHOOK_SECRET` | 둘 중 하나 | | 있으면 웹훅 입구를 연다. 32바이트 이상 |
+| `REVIEW_TRIGGER_KEY` | 둘 중 하나 | | 있으면 Actions 입구를 연다. 32바이트 이상 |
+| `PORT` | | 8084 | |
+| `REVIEW_TIMEOUT_SEC` | | 600 | 리뷰 한 번의 답을 기다리는 시간(1~3600). 프로파일의 턴 제한보다 길 필요는 없다 |
+| `MAX_PARALLEL_REVIEWS` | | 2 | 동시에 도는 리뷰 수(1~20). 넘으면 줄을 선다 |
+
+둘 중 하나도 없으면 시작을 거부한다. 숫자가 틀려도 거부한다(메신저 연결과 같은 규칙).
+
+**대상 저장소 목록 `REVIEW_REPOS_FILE`.**
+```json
+[{ "github": "team/equip-control", "repo": "equip-control", "profile": "code-review", "comments": "summary" }]
+```
+- `github`: GitHub의 `소유자/저장소`. 대소문자를 가리지 않고 비교한다. 중복 불가.
+- `repo`: 에이전트 서버 `CODE_REPOS_FILE`의 이름(이름 규칙을 따른다).
+- `profile`: 리뷰에 쓸 프로파일 이름.
+- `comments`: `"summary"`(기본) 또는 `"inline"`.
+- 시작할 때 틀리면 시작을 거부한다. 이벤트마다 다시 읽고, 실행 중에 틀려지면 마지막 올바른 내용을 쓰고 기록한다(`code-repos.ts`와 같은 규칙).
+
+**입구 1: `POST /github/webhook`** (`GITHUB_WEBHOOK_SECRET`이 있을 때만 있다).
+- `X-Hub-Signature-256`을 원본 본문의 HMAC-SHA256으로 검증한다(`timingSafeEqual`). 틀리면 401.
+- `X-GitHub-Event`가 `ping`이면 200. `pull_request`가 아니면 200으로 무시.
+- `action`이 `opened`, `reopened`, `ready_for_review`, `synchronize`일 때만 처리한다. 나머지는 200으로 무시.
+- `X-GitHub-Delivery`로 중복을 거른다(메신저 연결의 `seen/`과 같은 방식, 7일 뒤 지움).
+- 본문에서 쓰는 것은 `repository.full_name`과 `pull_request.number`뿐이다. 받으면 바로 202로 답하고 뒤에서 처리한다(GitHub는 10초 안에 답을 기다린다).
+
+**입구 2: `POST /review`** (`REVIEW_TRIGGER_KEY`가 있을 때만 있다).
+- `Authorization: Bearer <REVIEW_TRIGGER_KEY>`. 틀리면 401.
+- 본문 `{ "github": "소유자/저장소", "number": 12 }`. 모양이 틀리면 400 `{"error":"bad request"}`.
+- 바로 202 `{"accepted":true}`로 답하고 뒤에서 처리한다. 러너는 기다리지 않는다. 목록에 없는 저장소는 404 `{"error":"repository not configured"}`.
+
+**처리 순서** (두 입구 공통. 입력은 `github`와 `number`뿐).
+1. 목록에서 저장소를 찾는다. 없으면 끝(웹훅은 조용히 무시).
+2. GitHub API `GET /repos/{github}/pulls/{number}`로 지금 상태를 읽는다: `state`, `draft`, `head.sha`, `base.ref`. 닫혔거나 초안이면 끝. 입구가 준 값은 믿지 않고 여기서 읽은 것만 쓴다.
+3. 같은 PR(`github#number`)의 리뷰가 돌고 있으면: 그 리뷰의 `head.sha`가 같으면 새 요청을 버리고, 다르면 돌던 것에 관문 `abort`를 보내고 그 결과는 버린다.
+4. 동시 실행 한도 안에서: 관문에 세션을 만든다(`POST /v1/sessions`, `{profile, name: "<github>#<number>"}`). 메시지 하나를 보낸다(아래 "에이전트에게 보내는 글").
+5. 답을 받으면 PR을 다시 읽는다. `head.sha`가 바뀌었거나 닫혔으면 버린다(새 이벤트가 따로 온다).
+6. 답을 풀어 댓글을 쓴다(아래).
+7. 세션을 지운다(성공·실패 모두. 작성자 결정: 리뷰마다 세션이 쌓이지 않게. 무엇을 했는지는 이 서비스 로그와 관문 감사 로그에 남는다).
+- 실패(관문 오류, 시간 초과, 모델 오류)하면 요약 댓글 자리에 "자동 리뷰를 끝내지 못했습니다. (`<head 앞 7자>`)" 한 줄을 쓴다. 내부 주소나 오류 원문은 쓰지 않는다. 다시 돌리려면 PR을 닫았다 열거나 Actions 입구를 부른다.
+- 서비스가 죽으면 돌던 리뷰는 잃는다. shortcut으로 적는다: 다시 시작해도 이어 하지 않는다, 필요해지면 상태 폴더에 진행 중 목록을 둔다.
+
+**에이전트에게 보내는 글** (서비스에 고정된 틀. 리뷰 관점은 프로파일의 `SYSTEM.md`가 정한다).
+```
+저장소 <repo>의 PR #<number>를 리뷰한다. 대상 브랜치는 <base.ref>다.
+1. code_pr 도구를 repo="<repo>", number=<number>, base="<base.ref>"로 부른다.
+2. 리뷰 규칙 파일이 있으면 먼저 읽고 따른다.
+3. 바뀐 파일 목록과 변경분을 읽고, 필요하면 코드 경로에서 주변 코드를 읽는다.
+4. 마지막 답은 아래 JSON 하나만 ```json 묶음으로 낸다. line은 PR 쪽(새 파일) 줄 번호다.
+{"summary":"전체 평가 두세 문장","findings":[{"path":"src/a.ts","line":42,"severity":"critical|warning|suggestion","body":"무엇이 왜 문제인지와 고치는 방향"}]}
+지적할 것이 없으면 findings를 빈 배열로 둔다.
+```
+- PR 제목과 본문은 넣지 않는다(작성자가 쓴 글이 지시처럼 읽히는 것을 줄인다).
+
+**답 풀기.** 답에서 마지막 ```json 묶음을 찾아 읽는다. `findings`의 항목은 `path`(문자열), `line`(1 이상 정수), `severity`(셋 중 하나), `body`(문자열)가 맞는 것만 받고 최대 50개까지 쓴다. JSON을 못 찾거나 모양이 틀리면 답 전체를 요약 글로 쓴다(줄별 댓글은 없다). 댓글 하나는 60,000자에서 자른다.
+
+**댓글 쓰기.**
+- 요약 댓글: PR 대화란(`/repos/{github}/issues/{number}/comments`)에 쓴다. 본문 첫 줄에 보이지 않는 표시 `<!-- review-bridge -->`를 넣는다. 이 표시가 있고 토큰 계정이 쓴 댓글이 이미 있으면 새로 쓰지 않고 고친다(`PATCH`). 모양:
+  ```
+  <!-- review-bridge -->
+  ### 자동 코드 리뷰 (`<head 앞 7자>`)
+  <summary>
+
+  **심각 (N)**
+  - `src/a.ts:42` 내용
+  **경고 (N)** …
+  **제안 (N)** …
+  ```
+- `comments: "inline"`인 저장소: `GET /repos/{github}/pulls/{number}/files`(100개씩, 최대 3,000개)의 `patch`에서 새 파일 쪽 줄 번호 집합을 만든다. 지적의 `(path, line)`이 그 안에 있으면 줄별 댓글로, 없으면 요약 댓글 목록에 남긴다. 줄별 댓글은 리뷰 하나로 묶어 올린다(`POST /pulls/{number}/reviews`, `event: "COMMENT"`, `commit_id: head.sha`, 댓글마다 `path`, `line`, `side: "RIGHT"`). 이 호출이 422로 거절되면 줄별 댓글을 포기하고 모든 지적을 요약 댓글에 쓴다. 요약 댓글에는 줄별로 단 지적의 개수만 적는다.
+- 새 커밋의 리뷰가 올 때 지난 줄별 댓글은 건드리지 않는다(GitHub가 "outdated"로 접는다. 작성자 결정).
+- GitHub API 호출은 30초 제한, 5xx와 연결 실패는 2번 더 시도한다. 토큰은 로그에 쓰지 않는다.
+
+**상태 폴더** `<NFS_ROOT>/agent/review/seen/`: 웹훅 전달 ID의 sha256 앞 32자 이름의 빈 파일. 그 밖의 상태(돌고 있는 리뷰)는 메모리에 둔다. shortcut으로 적는다: 순서와 겹침 처리는 프로세스 하나 안에서만 맞다, 서비스를 여러 개 띄우려면 PR별 잠금을 더한다.
+
+**로그.** 표준 출력에 JSON 한 줄씩: 저장소, PR 번호, head 앞 7자, 프로파일, 세션, 걸린 시간, 결과(`posted`, `discarded`, `failed`, `ignored`), 지적 수. 답 내용과 예외 글은 쓰지 않는다.
+
+## 설계 3: 함께 주는 것
+- `package.json`에 `start:review-bridge`.
+- `examples/review-actions/`: 워크플로 파일 하나와 `README.md`. 워크플로는 `pull_request`(`opened`, `reopened`, `ready_for_review`, `synchronize`)에서 `curl`로 `POST /review`를 한 번 부른다. 주소와 키는 저장소(또는 조직) 시크릿에서 읽는다. 러너에는 `curl`만 있으면 된다.
+- `docs/guide-code-review.md`: 켜는 순서(에이전트 서버 설정, 리뷰 프로파일 만들기, 관문 키 발급, 서비스 실행, GitHub 웹훅 등록 또는 워크플로 넣기), 리뷰 프로파일의 `SYSTEM.md` 예시, `REVIEW.md` 쓰는 법, 문제 해결 표.
+- 리뷰 프로파일 권장 구성(문서로만): 도구는 `read, grep, find, ls`(+ 큰 PR용 `subagent`), `codeRepos`에 대상 저장소, `sessionWorkspace` 끔.
+- `docs/pr-review-cautions.md`: 아래 "알고 있는 위험"과 확인하지 않은 것.
+- `docs/runbook.md`, `docs/ops-manual.html`, `docs/design-overview.html`, `docs/code-at-cautions.md`, `single-node.env.example`: 새 서비스, 새 설정, `code_pr`을 반영한다.
+
+## 알고 있는 위험 (주의사항 문서에 적는다)
+- **PR 내용이 에이전트를 속일 수 있다.** 코드와 주석은 PR 작성자가 쓴 글이다. 세션은 모든 lot 자료를 읽을 수 있으므로(기존 결정), "어떤 파일의 내용을 리뷰에 적어라" 같은 글에 모델이 따르면 그 내용이 PR 댓글로 나간다. 줄이는 방법: 리뷰 프로파일을 따로 두고, 리뷰 대상 저장소를 사내 구성원만 PR을 올릴 수 있는 것으로 한정한다. 막지는 못한다.
+- **포크에서 온 PR도 리뷰된다.** `refs/pull/N/head`는 포크의 커밋도 가리킨다.
+- **모델이 줄 번호를 틀릴 수 있다.** 줄별 방식에서는 변경 줄이 아닌 지적이 요약으로 내려간다. 요약의 `파일:줄`은 검증하지 않는다.
+- **리뷰 한 번은 턴 제한(기본 600초) 안에 끝나야 한다.** 큰 PR은 실패 댓글로 끝날 수 있다.
+- **사용량**: 리뷰는 `review-bridge` 키 하나의 사용량으로 합산된다. PR이 몰리면 `MAX_PARALLEL_REVIEWS`만큼만 동시에 돈다.
+- **확인하지 못하는 것**: 실제 GitHub Enterprise Server(버전별 API 차이, `refs/pull/*` 받기 권한), 실제 모델의 리뷰 품질과 JSON 형식 준수, 컨테이너 프로파일, 서버 여러 대.
+
+## 시험
+- `test/agent-server/code-repos.test.ts`에 더함: 로컬 git 저장소에 `refs/pull/1/head`를 만들어 `resolvePr`이 폴더·변경분·파일 목록·규칙 파일을 만드는지, `pullRequests`가 꺼진 저장소와 틀린 `base`를 거절하는지, 받아 오기 실패 때 낡은 사본으로 답하지 않는지, `pr/` 정리.
+- `test/agent-server/`의 `specFor` 시험: `pr/`이 허용 경로에 들어가는지, 꺼진 저장소는 `code_pr`이 `--tools`에 없는지.
+- `test/contract/`(실제 Pi, `PI_CLI` 필요): 가짜 모델이 `code_pr`을 부르고 받은 경로를 `read`로 읽는다.
+- `test/review-bridge/`: 가짜 관문과 가짜 GitHub API(로컬 HTTP 서버)로 서명 검증, 무시하는 이벤트, 중복 전달, 초안·닫힌 PR, 요약 댓글 새로 쓰기와 고쳐 쓰기, 줄별 댓글의 줄 검증과 422 뒤 물러서기, JSON이 아닌 답, 새 커밋으로 돌던 리뷰 버리기, 실패 댓글, Actions 입구의 인증.
+- `test/examples/`: 워크플로 파일이 부르는 경로와 본문이 서비스와 맞는지.
+
+## 만드는 사람에게 맡기는 것
+- `code_at`과 `code_pr` 요청을 서버에서 구분하는 방식, `resolve`와 `resolvePr`이 함께 쓸 부분을 어떻게 나눌지.
+- 리뷰 연결 서비스의 파일 나누기.
+- 패치(`patch`)에서 줄 번호 집합을 만드는 구현.
+- 문서의 장 번호와 문구.

@@ -1,0 +1,18 @@
+name: review-bridge
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+jobs:
+  review:
+    runs-on: self-hosted
+    steps:
+      - name: 리뷰 연결 서비스에 검토를 요청한다
+        env:
+          REVIEW_BRIDGE_URL: ${{ secrets.REVIEW_BRIDGE_URL }}
+          REVIEW_TRIGGER_KEY: ${{ secrets.REVIEW_TRIGGER_KEY }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          curl --fail-with-body -sS -X POST "$REVIEW_BRIDGE_URL/review" -H "Authorization: Bearer $REVIEW_TRIGGER_KEY" -H "Content-Type: application/json" -d "{\"github\":\"$REPO\",\"number\":$PR_NUMBER}"

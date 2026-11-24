@@ -10,6 +10,7 @@
 | `examples/mcp-client/` | `client.ts`, `ask.ts`, `README.md`의 도구 표 |
 | `examples/web-client/` | `agent-web.js`(함수와 `@typedef`), `index.html`, `server.mjs`(넘기는 경로), `README.md` |
 
+- 리뷰 연결 서비스(`src/review-bridge/`)의 `POST /review`를 바꾸면 `examples/review-actions/`(`review.yml`, `README.md`)도 같은 커밋에서 함께 고친다.
 - 테스트: `test/examples/*.test.ts`를 함께 고치고 돌린다.
 - 운영 안내서(`docs/runbook.md`, `docs/ops-manual.html`)에 그 엔드포인트 설명이 있으면 같이 고친다.
 - 세 예제는 서로 코드를 가져다 쓰지 않는다. 같은 타입이 여러 곳에 있으므로 한 곳만 고치지 않는다.

@@ -44,9 +44,10 @@ export function addedLines(patch: string | undefined): Set<number> {
 export function promptFor(r: { repo: string; number: number; base: string; head: string }): string {
   return `저장소 ${r.repo}의 PR #${r.number}를 리뷰한다. 대상 브랜치는 ${r.base}다.
 1. code_pr 도구를 repo="${r.repo}", number=${r.number}, base="${r.base}", head="${r.head}"로 부른다.
-2. 리뷰 규칙 파일이 있으면 먼저 읽고 따른다.
-3. 바뀐 파일 목록과 변경분을 읽고, 필요하면 코드 경로에서 주변 코드를 읽는다.
-4. 마지막 답은 아래 JSON 하나만 \`\`\`json 묶음으로 낸다. line은 PR 쪽(새 파일) 줄 번호다.
+2. code-review 스킬이 있으면 읽고 그 방법대로 리뷰한다.
+3. 리뷰 규칙 파일이 있으면 먼저 읽고 따른다.
+4. 바뀐 파일 목록과 변경분을 읽고, 필요하면 코드 경로에서 주변 코드를 읽는다.
+5. 마지막 답은 아래 JSON 하나만 \`\`\`json 묶음으로 낸다. line은 PR 쪽(새 파일) 줄 번호다.
 {"summary":"전체 평가 두세 문장","findings":[{"path":"src/a.ts","line":42,"severity":"critical|warning|suggestion","body":"무엇이 왜 문제인지와 고치는 방향"}]}
 지적할 것이 없으면 findings를 빈 배열로 둔다.
 code_pr 도구가 없거나 오류를 돌려주면 리뷰하지 말고 {"error":"도구가 돌려준 오류 글"} 하나만 \`\`\`json 묶음으로 낸다.`;

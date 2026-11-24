@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { parseSkillMd } from "../../src/gateway/skills.ts";
 import { MARKER, addedLines, failureBody, parseAnswer, promptFor, summaryBody, type Finding } from "../../src/review-bridge/review-text.ts";
 
 const f = (over: Record<string, unknown> = {}) => ({ path: "src/a.ts", line: 42, severity: "critical", body: "문제", ...over });
@@ -90,6 +92,12 @@ test("도구 오류 답은 error로 읽고, findings가 함께 있으면 보통 
   const both = parseAnswer(block({ summary: "s", findings: [f()], error: "x" }));
   assert.equal(both.error, undefined);
   assert.deepEqual(both.findings, [f()]);
+});
+
+test("promptFor는 code-review 스킬을 읽게 하고, 저장소의 스킬은 보관함 검사를 통과한다", () => {
+  assert.ok(promptFor({ repo: "r", number: 1, base: "main", head: "a".repeat(40) }).includes("2. code-review 스킬이 있으면 읽고 그 방법대로 리뷰한다."));
+  const parsed = parseSkillMd(readFileSync("skills/code-review/SKILL.md", "utf8"));
+  assert.ok(parsed.ok && parsed.name === "code-review", JSON.stringify(parsed));
 });
 
 test("promptFor는 도구 오류 때 낼 모양을 알려 준다", () => {

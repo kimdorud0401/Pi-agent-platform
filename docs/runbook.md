@@ -2877,12 +2877,12 @@ systemctl start agent-log-structurer
   - 사본이 있는데 다른 요청이 잠금을 쥐고 있으면, 짧게(15초와 `CODE_TIMEOUT_SEC`의 절반 가운데 작은 쪽) 기다립니다. 그 뒤 가진 사본으로 답하고 같은 안내가 붙습니다.
   - 사본이 없으면 그 요청의 제한 시간까지 기다리고, 넘으면 `timed out`입니다.
   - 서버가 죽어 남은 잠금은 폴더 시각으로 낡았다고 보고 지웁니다. 사본이 있으면 `CODE_TIMEOUT_SEC`의 절반 + 60초(기본 210초), 처음 복제 중이면 31분입니다.
-- **정리**: 받아 오기를 한 요청이 같은 잠금 안에서(받아 오기가 실패했어도) 오래된 커밋 폴더를 지웁니다.
+- **정리**: 받아 오기를 한 요청이 같은 잠금 안에서 오래된 폴더를 지웁니다. `code_at`은 실제로 받아 올 때(받아 오기가 실패했어도), `code_pr`은 받아 오기에 성공한 호출마다 정리합니다.
   - 지우는 대상은 `.used`가 `CODE_KEEP_DAYS`보다 오래된 커밋 폴더입니다. 폴더는 먼저 `tmp/`로 옮긴 뒤 지웁니다.
-  - 한 번에 최대 5개만 지우고 나머지는 다음 차례에 지웁니다(잠금이 낡은 것으로 보이기 전에 끝내기 위해서입니다).
+  - 한 번에 최대 5개만 지우고 나머지는 다음 차례에 지웁니다(잠금이 낡은 것으로 보이기 전에 끝내기 위해서입니다). 5개는 `at/`, `pr/code/`, `pr/diff/`를 합친 수입니다.
   - 브랜치 맨 앞 커밋의 폴더는 지우지 않습니다. `tmp/`에 하루 넘게 남은 것도 지웁니다.
   - 지워진 폴더는 다시 요청하면 만들어집니다. 오래 켜 둔 세션이 읽던 폴더가 정리돼 없는 경로가 되면 `code_at`을 다시 부르면 됩니다.
-  - `pr/code/`, `pr/diff/` 아래 폴더도 수정 시각이 `CODE_KEEP_DAYS`보다 오래되면 같은 방식으로 지웁니다. 한 번에 5개 한도는 `at/`와 따로, 두 폴더도 따로 셉니다. `repo.git` 안의 PR 참조(`refs/pr/*`)는 지우지 않으므로 닫힌 PR의 참조가 쌓입니다.
+  - `pr/code/`, `pr/diff/` 아래 폴더도 수정 시각이 `CODE_KEEP_DAYS`보다 오래되면 같은 방식으로 지웁니다. 위의 5개 한도에 함께 셉니다(`at/`를 먼저 봅니다). 정리가 지운 폴더를 그 `code_pr` 호출이 쓰면 같은 호출이 다시 만듭니다. `repo.git` 안의 PR 참조(`refs/pr/*`)는 지우지 않으므로 닫힌 PR의 참조가 쌓입니다.
 - **커밋 폴더를 만드는 방법**: 임시 폴더에 `git checkout`으로 푼 뒤 이름을 바꿔 넣습니다.
   - 호스트의 git 설정과 상관없이 같은 결과가 나도록 `core.autocrlf=false`, `core.eol=lf`, `core.symlinks=false`, LFS 필터 끔으로 고정합니다.
   - **저장소에 커밋된 심볼릭 링크는 링크 대상 글이 든 작은 글 파일로 풀립니다.** 그래서 폴더 밖을 가리키는 링크는 없습니다.
@@ -2911,8 +2911,8 @@ systemctl start agent-log-structurer
 ### 참고: PR 읽기 (`code_pr`)
 
 - **켜기**: 프로파일의 `codePullRequests`를 `true`로 둡니다(관리 화면의 **PR(병합 전 코드) 읽기**). 그 프로파일의 세션이 읽을 수 있는 저장소가 하나라도 있을 때만 `code_pr`이 `--tools`에 들어가고, `[코드]` 지시에 쓰는 법이 한 줄 붙고, 저장소마다 `code/<이름>/pr/`가 읽기 허용 폴더(컨테이너는 읽기 전용 연결)에 들어갑니다. 끈 프로파일은 같은 저장소를 읽어도 예전과 같습니다(도구도 없고 `pr/`도 읽지 못합니다). `CODE_REPOS_FILE`과 환경 변수는 바뀌지 않습니다.
-- **인자**: `repo`(이름), `number`(1 이상 정수), `base`(선택. 병합 대상 브랜치. 비우면 그 저장소의 배포 브랜치), `head`(선택. 기대하는 PR 맨 앞 커밋 40자).
-- **하는 일**: 호출마다 `fetch.lock` 아래에서 `refs/pull/<번호>/head`와 대상 브랜치를 받아 옵니다(캐시하지 않습니다. 사본이 없으면 먼저 복제합니다). 공통 조상을 구하고, head의 파일을 `pr/code/<head>/`에, 변경분을 `pr/diff/<head>-<공통 조상>/`에 풉니다. `REVIEW.md`는 PR 쪽이 아니라 공통 조상 커밋의 것을 씁니다. 새로 만든 코드 폴더는 세션당 20개 한도에 `code_at`과 함께 셉니다. 변경분 크기에는 한도가 없습니다.
+- **인자**: `repo`(이름), `number`(1 이상 정수), `base`(선택. 병합 대상 브랜치. 비우면 그 저장소의 배포 브랜치), `head`(선택. 기대하는 PR 맨 앞 커밋 40자. 빈 글이면 주지 않은 것과 같습니다).
+- **하는 일**: 호출마다 `fetch.lock` 아래에서 `refs/pull/<번호>/head`와 대상 브랜치를 받아 옵니다(캐시하지 않습니다. 사본이 없으면 먼저 복제합니다). 같은 잠금 안에서 오래된 폴더를 정리합니다(위 "정리"). 공통 조상을 구하고, head의 파일을 `pr/code/<head>/`에, 변경분을 `pr/diff/<head>-<공통 조상>/`에 풉니다. `REVIEW.md`는 PR 쪽이 아니라 공통 조상 커밋의 것을 씁니다. 새로 만든 코드 폴더는 세션당 20개 한도에 `code_at`과 함께 셉니다. 변경분 크기에는 한도가 없습니다.
 - **답**: `코드 경로: …`, `변경분: …/changes.diff`, `바뀐 파일 목록: …/files.txt`, (있으면) `리뷰 규칙: …/REVIEW.md`, `PR: #<번호>, head <40자>, 대상 브랜치 <base> (<40자>), 공통 조상 <40자>`.
 - **서버 로그**: 호출마다 `code_pr repo=<이름> number=<번호> head=<앞 7자|-> ms=<걸린 시간>` 한 줄, 실패하면 `error=<사유>`가 붙습니다.
 - **오류 문구**: `unknown repository`, `bad pull request number`, `bad base branch`, `pull request head changed`(받아 온 head가 준 `head`와 다름), `pull request not available`(받아 오기 실패, 공통 조상 없음, 폴더 만들기 실패. 받아 오기에 실패하면 가진 사본으로 답하지 않습니다), 그리고 `code_at`과 같은 `timed out`, `too many code versions in this session`, `cancelled`, `bad request`. 문구별 할 일은 `docs/guide-code-review.md` "`code_pr` 오류"에 있습니다.
@@ -3267,7 +3267,8 @@ npm run start:review-bridge
 | 웹훅이 200인데 로그에 `webhook body not JSON` | 웹훅의 Content type이 `application/json`이 아닙니다 | Content type을 바꿉니다 |
 | 웹훅이 503 `{"error":"state store unavailable"}` | `<NFS>/agent/review/seen/`에 쓰지 못했습니다 | 1장 13단계의 권한을 봅니다 |
 | 로그 `"result":"ignored","reason":"fork"` | 포크 PR은 자동 리뷰하지 않습니다 | 필요하면 채팅에서 리뷰시킵니다 |
-| 로그 `"result":"failed","reason":"gateway 403"` | 키에 그 프로파일이 없습니다 | 키를 다시 발급하거나 `REVIEW_REPOS_FILE`의 `profile`을 고칩니다 |
+| 로그 `"result":"failed","reason":"gateway 403"` | 키에 그 프로파일이 없습니다. `REVIEW_REPOS_FILE`의 `profile`은 그 키를 만들 때 준 `--profiles` 안에 있어야 합니다 | 키를 다시 발급하거나 `REVIEW_REPOS_FILE`의 `profile`을 고칩니다 |
+| 로그 `"result":"failed","reason":"tool error"` | 에이전트가 `code_pr`이 없거나 오류라고 답했습니다 | 남은 세션의 대화와 에이전트 서버 로그의 `code_pr … error=` 줄을 봅니다 |
 
 ### 참고: 환경 변수
 
@@ -3294,4 +3295,4 @@ npm run start:review-bridge
 ### 참고: 키와 세션
 
 - 리뷰 세션의 주인, 감사 로그의 subject, 사용량과 하루 한도는 모두 이 키의 subject(`review-bridge`) 하나입니다(11장).
-- 세션 이름은 `<소유자/저장소>#<번호>`입니다. 댓글까지 쓴 세션과 버린 세션은 서비스가 지우고, 실패한 세션은 원인을 보도록 남깁니다. 남은 세션은 관리 화면 **세션**에서 지우거나 `SESSION_RETENTION_DAYS`(4장)로 정리합니다.
+- 세션 이름은 `<소유자/저장소>#<번호>`입니다. 댓글까지 쓴 세션과 버린 세션은 서비스가 지우고, 실패한 세션(`tool error` 포함)은 원인을 보도록 남깁니다. 남은 세션은 관리 화면 **세션**에서 지우거나 `SESSION_RETENTION_DAYS`(4장)로 정리합니다.

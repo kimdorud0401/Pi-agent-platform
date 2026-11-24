@@ -36,11 +36,11 @@ const shutdown = async () => {
   try {
     await app.close(); // waits for reviews still running or queued
   } catch (e) {
-    console.error("close failed:", e);
+    console.error("close failed:", (e as any)?.code ?? (e as any)?.name ?? "error");
   }
   process.exit(0);
 };
 // A failed stop must still end the process (the crash handlers would otherwise log the rejection and keep a half-stopped server).
-const onSignal = () => void shutdown().catch((e) => { console.error("shutdown failed:", e); process.exit(1); });
+const onSignal = () => void shutdown().catch((e) => { console.error("shutdown failed:", e?.code ?? e?.name ?? "error"); process.exit(1); });
 process.on("SIGTERM", onSignal);
 process.on("SIGINT", onSignal);

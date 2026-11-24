@@ -117,6 +117,7 @@ export function buildReviewBridge(cfg: ReviewBridgeConfig): { app: FastifyInstan
       if (!now || !now.open || now.head !== pull.head) return await end("discarded", !now || !now.open ? "closed" : "head changed");
       if (m.status !== 200 || typeof m.body?.text !== "string" || !m.body.text) return await end("failed", `gateway ${m.status}`);
       const parsed = parseAnswer(m.body.text);
+      if (parsed.error !== undefined) return await end("failed", "tool error"); // the model's error text stays out of the log and the comment
       let rest: Finding[] = parsed.findings, inlineCount = 0;
       if (repo.comments === "inline" && parsed.findings.length) {
         const lines = await cfg.github.files(repo.github, number);

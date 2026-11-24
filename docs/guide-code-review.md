@@ -286,10 +286,11 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 |---|---|---|---|
 | 둘 다 | 202 `{"accepted":true}` | 받았습니다. 리뷰는 뒤에서 합니다 | 로그의 `review` 줄을 봅니다 |
 | 웹훅 | 200 빈 본문 | 받았지만 처리하지 않습니다: `ping`, `pull_request`가 아닌 이벤트, 다른 `action`, JSON이 아닌 본문, 목록에 없는 저장소, 이미 받은 전달 ID | 리뷰가 돌아야 했다면 아래 "리뷰가 돌지 않을 때" |
-| 둘 다 | 401 `{"error":"unauthorized"}` | 웹훅 서명(`X-Hub-Signature-256`)이나 `Authorization: Bearer` 키가 틀렸습니다 | GitHub의 Secret, 시크릿 `REVIEW_TRIGGER_KEY`를 서비스 값과 맞춥니다 |
+| 둘 다 | 401 `{"error":"unauthorized"}` | 웹훅 서명(`X-Hub-Signature-256`)이나 `Authorization: Bearer` 키가 틀렸습니다 | 웹훅은 GitHub 웹훅 설정의 Secret을 서비스의 `GITHUB_WEBHOOK_SECRET`과, Actions는 저장소 시크릿 `REVIEW_TRIGGER_KEY`를 서비스의 `REVIEW_TRIGGER_KEY`와 같은 값으로 맞춥니다 |
 | 웹훅 | 503 `{"error":"state store unavailable"}` | `<NFS>/agent/review/seen/`에 쓰지 못했습니다 | 6단계 권한을 봅니다. GitHub의 Redeliver로 다시 보내면 그때 처리됩니다 |
 | Actions | 400 `{"error":"bad request"}` | 본문이 `{"github":"소유자/저장소","number":<1 이상 정수>}`가 아닙니다 | 워크플로의 `curl` 본문을 봅니다 |
 | Actions | 404 `{"error":"repository not configured"}` | 목록에 없는 저장소입니다 | `REVIEW_REPOS_FILE`에 넣습니다 |
+| 둘 다 | 413 `{"statusCode":413,"code":"FST_ERR_CTP_BODY_TOO_LARGE",…}` | 본문이 5 MB를 넘었습니다 | 웹훅은 이벤트를 Pull requests만 고릅니다. Actions는 워크플로의 `curl` 본문을 봅니다 |
 | 둘 다 | 404(다른 본문) | 그 입구가 열려 있지 않습니다(비밀이나 키를 넣지 않음) | `GITHUB_WEBHOOK_SECRET` 또는 `REVIEW_TRIGGER_KEY`를 넣고 다시 시작합니다 |
 
 ### 로그 읽는 법
@@ -308,8 +309,9 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 | `discarded` | `superseded` | 새 커밋의 리뷰가 와서 이 리뷰를 멈췄습니다. 댓글은 쓰지 않고 세션을 지웁니다 | |
 | `discarded` | `head changed` | 답을 받고 보니 PR의 head가 바뀌었습니다 | 새 커밋의 리뷰를 기다립니다 |
 | `discarded` | `closed` | 답을 받고 보니 PR이 닫혔거나 없어졌습니다 | |
-| `failed` | `gateway <코드>` | 관문이 실패로 답했습니다. 403은 키에 그 프로파일이 없음, 429는 사용 한도, 503은 서버가 꽉 차거나 내려가는 중(30초 간격으로 5번 다시 한 뒤), 504는 `REVIEW_TIMEOUT_SEC` 초과, 0은 연결 실패나 응답 대기 시간 초과입니다. 200이면 답이 비었습니다 | 코드대로 키, 한도, 서버를 봅니다. 남은 세션의 대화 기록에서 원인을 봅니다 |
+| `failed` | `gateway <코드>` | 관문이 실패로 답했습니다. 403은 키에 그 프로파일이 없음(`REVIEW_REPOS_FILE`의 `profile`이 키를 만들 때 준 `--profiles` 안에 있어야 합니다), 429는 사용 한도, 503은 서버가 꽉 차거나 내려가는 중(30초 간격으로 5번 다시 한 뒤), 504는 `REVIEW_TIMEOUT_SEC` 초과, 0은 연결 실패나 응답 대기 시간 초과입니다. 200이면 답이 비었습니다 | 코드대로 키, 한도, 서버를 봅니다. 남은 세션의 대화 기록에서 원인을 봅니다 |
 | `failed` | `github <코드>`, `github network`, `github timeout`, `github no login` | GitHub API 호출이 실패했습니다(5xx와 연결 실패는 2번 더 시도한 뒤). `no login`은 `GET /user`가 계정 이름을 주지 않은 것입니다 | 토큰 권한, `GITHUB_API_URL`, 네트워크를 봅니다 |
+| `failed` | `tool error` | 에이전트가 `code_pr`이 없거나 오류라고 답했습니다(고정 지시의 `{"error":…}` 답). 모델이 쓴 오류 글은 로그와 댓글에 남기지 않습니다 | 남은 세션의 대화에서 `code_pr` 결과를 보고, 에이전트 서버 로그의 `code_pr … error=` 줄을 봅니다. 사유는 아래 "`code_pr` 오류" 표에 있습니다. `code_pr` 줄이 아예 없으면 그 프로파일에 도구가 없습니다(**PR(병합 전 코드) 읽기** 꺼짐, 또는 `codeRepos`에 읽을 저장소 없음) |
 | `failed` | `error` | 그 밖의 오류입니다 | 서비스 로그의 앞뒤 줄을 봅니다 |
 
 - `failed`이면 실패 댓글을 쓰고 세션은 남깁니다(관리 화면 **세션**에서 `<github>#<번호>` 이름으로 찾습니다). 단, 처음 PR을 읽다가 실패하면(`head` 칸이 빈 줄) 댓글을 쓰지 않습니다.
@@ -322,7 +324,8 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 1. GitHub Recent Deliveries(또는 Actions 로그)에서 응답 코드를 봅니다. 위 "입구의 응답 코드"로 원인을 찾습니다.
 2. 웹훅이 200이고 서비스 로그에 `review` 줄이 없으면: 이벤트가 Pull requests가 아니거나, `action`이 네 가지가 아니거나(예: `edited`, `labeled`), 저장소 이름이 목록과 다르거나, Content type이 `application/json`이 아닙니다(`webhook body not JSON`).
 3. `review` 줄이 `ignored`이면 `reason`을 봅니다.
-4. `failed`이고 남은 세션의 대화에 `code_pr` 오류가 있으면 아래 표를 봅니다.
+4. `failed`(특히 `tool error`)이면 남은 세션의 대화에서 `code_pr` 결과를 보고, 에이전트 서버 로그에서 그 PR 번호의 `code_pr … error=` 줄을 찾습니다. 사유는 아래 표에 있습니다. `code_pr` 줄이 없으면 도구가 불리지 않았습니다(프로파일의 PR 읽기 꺼짐).
+5. `posted`인데 리뷰가 변경분과 맞지 않으면, 모델이 도구 오류를 무시하고 답했을 수 있습니다. 4번처럼 `code_pr` 줄을 봅니다(`docs/pr-review-cautions.md`).
 
 ### `code_pr` 오류 (세션의 도구 결과)
 

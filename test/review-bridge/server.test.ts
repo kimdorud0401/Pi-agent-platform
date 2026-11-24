@@ -322,6 +322,19 @@ test("실패: 메시지가 500이면 실패 댓글, 세션은 남긴다", async 
   assert.ok(!JSON.stringify(b.lines).includes("10.0.0.1"));
 });
 
+test("도구 오류 답은 실패 댓글로 끝나고 세션은 남긴다", async () => {
+  const b = await setup();
+  b.gw.st.reply = () => [200, { text: "```json\n" + JSON.stringify({ error: "unknown repository secret-detail" }) + "\n```" }];
+  await hook(b, pr());
+  await b.idle();
+  assert.equal(b.g.state.comments.length, 1);
+  assert.ok(b.g.state.comments[0]!.body.includes("자동 리뷰를 끝내지 못했습니다") && !b.g.state.comments[0]!.body.includes("secret-detail"));
+  assert.equal(b.gw.deletes().length, 0);
+  assert.deepEqual(b.results(), ["failed"]);
+  assert.equal(b.lines.find((l) => l?.result === "failed").reason, "tool error");
+  assert.ok(!JSON.stringify(b.lines).includes("secret-detail"));
+});
+
 test("실패 댓글을 못 써도 서비스는 계속", async () => {
   const b = await setup();
   b.gw.st.reply = () => [500, {}];

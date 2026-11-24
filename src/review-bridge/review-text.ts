@@ -1,5 +1,5 @@
 export type Finding = { path: string; line: number; severity: "critical" | "warning" | "suggestion"; body: string };
-export type Parsed = { summary: string; findings: Finding[]; structured: boolean };
+export type Parsed = { summary: string; findings: Finding[]; structured: boolean; error?: string };
 
 export const MARKER = "<!-- review-bridge -->";
 const SEVERITIES = ["critical", "warning", "suggestion"] as const;
@@ -23,6 +23,8 @@ export function parseAnswer(answer: string): Parsed {
       if (typeof x === "object" && x !== null) v = x;
     } catch { /* try an earlier fence */ }
   }
+  // The fixed prompt asks for {"error":…} when code_pr is missing or fails, so a review written without the code is not posted.
+  if (v !== undefined && typeof v.error === "string" && !Array.isArray(v.findings)) return { summary: "", findings: [], structured: true, error: v.error };
   if (v === undefined || typeof v.summary !== "string") return whole;
   const findings = Array.isArray(v.findings) ? v.findings.filter(isFinding).slice(0, MAX_FINDINGS).map(({ path, line, severity, body }: Finding) => ({ path, line, severity, body })) : [];
   return { summary: v.summary, findings, structured: true };
@@ -46,7 +48,8 @@ export function promptFor(r: { repo: string; number: number; base: string; head:
 3. 바뀐 파일 목록과 변경분을 읽고, 필요하면 코드 경로에서 주변 코드를 읽는다.
 4. 마지막 답은 아래 JSON 하나만 \`\`\`json 묶음으로 낸다. line은 PR 쪽(새 파일) 줄 번호다.
 {"summary":"전체 평가 두세 문장","findings":[{"path":"src/a.ts","line":42,"severity":"critical|warning|suggestion","body":"무엇이 왜 문제인지와 고치는 방향"}]}
-지적할 것이 없으면 findings를 빈 배열로 둔다.`;
+지적할 것이 없으면 findings를 빈 배열로 둔다.
+code_pr 도구가 없거나 오류를 돌려주면 리뷰하지 말고 {"error":"도구가 돌려준 오류 글"} 하나만 \`\`\`json 묶음으로 낸다.`;
 }
 
 export function summaryBody(o: { head: string; summary: string; findings: Finding[]; inlineCount: number }): string {

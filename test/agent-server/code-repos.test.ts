@@ -523,6 +523,41 @@ test("resolvePr: 오래된 pr/code와 pr/diff는 fetch가 일어날 때 정리�
   assert.deepEqual(fs.readdirSync(path.join(root, "r1", "tmp")), []);
 });
 
+test("resolvePr: 오래된 pr/code와 pr/diff는 code_pr만 불려도 정리된다", async () => {
+  const { ask, repos, root, setNow, head, mergeBase } = setupPr({ keepDays: 7 });
+  const r = await ask();
+  const diff = path.join(repos.prDir("r1"), "diff", `${head}-${mergeBase}`);
+  const other = path.join(repos.prDir("r1"), "code", "f".repeat(40));
+  fs.mkdirSync(other);
+  const old = (NOW - 10 * 86_400_000) / 1000;
+  fs.utimesSync(other, old, old); fs.utimesSync(r.path, old, old); fs.utimesSync(diff, old, old);
+  setNow(NOW + 120_000);
+  const again = await ask({ number: 2 });
+  assert.ok(!fs.existsSync(other));
+  assert.ok(!fs.existsSync(diff));
+  assert.ok(fs.existsSync(again.path));
+  assert.deepEqual(fs.readdirSync(path.join(root, "r1", "tmp")), []);
+});
+
+test("cleanup: 한 번에 지우는 폴더는 at/, pr/code, pr/diff를 합쳐 5개까지", async () => {
+  const { ask, repos, setNow } = setupPr({ keepDays: 7 });
+  await ask();
+  const old = (NOW - 10 * 86_400_000) / 1000, pr = repos.prDir("r1");
+  for (const sub of ["code", "diff"]) for (let i = 0; i < 4; i++) {
+    const d = path.join(pr, sub, `${"e".repeat(39)}${i}`);
+    fs.mkdirSync(d, { recursive: true }); fs.utimesSync(d, old, old);
+  }
+  const count = () => ["code", "diff"].reduce((n, s) => n + fs.readdirSync(path.join(pr, s)).filter((x) => x.startsWith("eee")).length, 0);
+  setNow(NOW + 120_000);
+  await ask();
+  assert.equal(count(), 3);
+});
+
+test("resolvePr: head가 빈 글이면 주지 않은 것과 같다", async () => {
+  const { ask, head } = setupPr();
+  assert.equal((await ask({ head: "" })).commit, head);
+});
+
 test("resolvePr: 기록 줄에 번호와 head 앞 7자만 남긴다", async () => {
   const { ask, logs, head } = setupPr();
   await ask();

@@ -128,10 +128,10 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
   // A folder is renamed out of at/ before it is deleted, so a half-deleted version is never visible there; each removal is on its own.
   const cleanup = async (r: CodeRepo, gitDir: string) => {
     const tmp = join(dirOf(r.name), "tmp"), at = atDir(r.name), cutoff = cfg.now() - cfg.keepDays * 86_400_000;
+    let budget = 5; // at most 5 folders per pass across at/, pr/code and pr/diff, so a cleanup cannot outlast the lock's stale time; the rest go in later passes
     try {
       const head = (await git(["--git-dir", gitDir, "rev-parse", `refs/heads/${r.branch}`])).trim();
       const commits = new Set((await readdir(at).catch(() => [] as string[])).map((n) => n.replace(/\.used$/, "")).filter((n) => /^[0-9a-f]{40}$/.test(n) && n !== head));
-      let budget = 5; // at most 5 per pass, so a cleanup cannot outlast the lock's stale time; the rest go in later passes
       for (const c of commits) {
         if (budget <= 0) break;
         try {
@@ -148,13 +148,12 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     // shortcut: refs/pr/* of closed pull requests pile up in repo.git, prune old ones if disk becomes a problem
     for (const sub of ["code", "diff"]) {
       const d = join(prDir(r.name), sub);
-      let left = 5; // own budget per folder kind, like at/
       for (const n of await readdir(d).catch(() => [] as string[])) {
-        if (left <= 0) break;
+        if (budget <= 0) break;
         try {
           const st = await stat(join(d, n)).catch(() => null);
           if (!st || st.mtimeMs >= cutoff) continue;
-          left--;
+          budget--;
           const gone = join(tmp, randomUUID());
           await mv(join(d, n), gone);
           await rm(gone, { recursive: true, force: true });
@@ -305,7 +304,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     if (!Number.isInteger(req.number) || req.number < 1) throw new CodeError("bad pull request number");
     const base = req.base || r.branch, n = req.number;
     if (!/^[A-Za-z0-9._/-]{1,200}$/.test(base) || /^[-/]|\.\.|\/\/|@\{|[/.]$|\.lock$/.test(base)) throw new CodeError("bad base branch");
-    if (req.head !== undefined && !/^[0-9a-f]{40}$/.test(req.head)) throw new CodeError("pull request head changed");
+    if (req.head && !/^[0-9a-f]{40}$/.test(req.head)) throw new CodeError("pull request head changed");
     const dir = dirOf(r.name), gitDir = join(dir, "repo.git");
     const notAvailable = (e: any): never => { cfg.log(`code repo ${r.name}: ${e.message}`); throw new CodeError("pull request not available"); };
     let head: string, baseSha: string, mergeBase: string;
@@ -318,11 +317,12 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
         await git(["--git-dir", gitDir, "fetch", "--", "origin", `+refs/pull/${n}/head:refs/pr/${n}/head`, `+refs/heads/${base}:refs/pr/${n}/base`], {}, fetchLimit);
         const rev = async (ref: string) => (await git(["--git-dir", gitDir, "rev-parse", "--verify", `${ref}^{commit}`])).trim();
         const [head, baseSha] = [await rev(`refs/pr/${n}/head`), await rev(`refs/pr/${n}/base`)];
+        await cleanup(r, gitDir); // before the folders are checked below, so one it removes is made again
         return { head, baseSha, mergeBase: (await git(["--git-dir", gitDir, "merge-base", baseSha, head])).trim() };
       }, { waitMs: Math.max(0, deadline - Date.now()), staleMs: localMs / 2 + 60_000 }));
     } catch (e: any) { return e instanceof CodeError ? Promise.reject(e) : notAvailable(e); }
     info.commit = head;
-    if (req.head !== undefined && req.head !== head) throw new CodeError("pull request head changed");
+    if (req.head && req.head !== head) throw new CodeError("pull request head changed");
     const code = join(prDir(r.name), "code", head), diff = join(prDir(r.name), "diff", `${head}-${mergeBase}`);
     let created = false;
     try {

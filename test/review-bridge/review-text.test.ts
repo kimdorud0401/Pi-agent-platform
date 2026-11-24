@@ -85,6 +85,17 @@ test("promptFor는 도구 인자를 그대로 담는다", () => {
   assert.ok(p.includes("저장소 equip-control의 PR #12를 리뷰한다. 대상 브랜치는 main다."));
 });
 
+test("도구 오류 답은 error로 읽고, findings가 함께 있으면 보통 리뷰", () => {
+  assert.deepEqual(parseAnswer("도구가 없습니다.\n" + block({ error: "unknown repository" })), { summary: "", findings: [], structured: true, error: "unknown repository" });
+  const both = parseAnswer(block({ summary: "s", findings: [f()], error: "x" }));
+  assert.equal(both.error, undefined);
+  assert.deepEqual(both.findings, [f()]);
+});
+
+test("promptFor는 도구 오류 때 낼 모양을 알려 준다", () => {
+  assert.ok(promptFor({ repo: "r", number: 1, base: "main", head: "a".repeat(40) }).includes('code_pr 도구가 없거나 오류를 돌려주면 리뷰하지 말고 {"error":"도구가 돌려준 오류 글"} 하나만 ```json 묶음으로 낸다.'));
+});
+
 test("지적 본문에 코드 묶음이 있어도 읽는다", () => {
   const body = "이렇게 고치세요:\n```ts\nconst a = 1;\n```";
   const p = parseAnswer("설명\n" + block({ summary: "요약", findings: [f({ body })] }) + "\n끝");

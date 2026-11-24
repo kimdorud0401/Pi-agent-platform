@@ -334,7 +334,7 @@ test("워크스페이스: 쓰기 마운트 한 번, cwd가 그 경로", async ()
 test("code_at: 컨테이너 세션은 at 폴더와 도구 확장을 읽기 전용으로 붙이고 repo.git은 붙이지 않는다", async () => {
   const { mk, runs } = setup({ ...PROFILE, codeRepos: ["r1"] });
   const at = mkdtempSync(path.join(tmpdir(), "cs-code-")); dirs.push(at);
-  const m = mk({ codeRepos: { names: async () => ["r1"], atDir: () => path.join(at, "r1", "at"), warm() {}, resolve: async () => { throw new Error("x"); } } });
+  const m = mk({ codeRepos: { names: async () => ["r1"], atDir: () => path.join(at, "r1", "at"), prDir: () => "", resolvePr: async () => { throw new Error("x"); }, warm() {}, resolve: async () => { throw new Error("x"); } } });
   await m.start();
   await m.send("p1", (await mkSession(m)).id, "hi");
   const c = runs()[0];

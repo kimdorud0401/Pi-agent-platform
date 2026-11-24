@@ -419,3 +419,114 @@ test("사본이 있는 요청은 같은 프로세스의 긴 fetch에 합류해�
     gitIn(root, "config", "remote.origin.url", origin);
   } finally { for (const s of sockets) s.destroy(); srv.close(); }
 });
+
+// Origin: main and release/2026.11 (REVIEW.md, a.txt), bare (older commit without REVIEW.md), refs/pull/1/head (edits a.txt, adds b.txt)
+// and refs/pull/2/head (the same plus an edit of REVIEW.md).
+const setupPr = (o: { keepDays?: number } = {}) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "code-pr-"));
+  const origin = path.join(dir, "origin");
+  fs.mkdirSync(origin);
+  const g = (...args: string[]) => execFileSync("git", args, { cwd: origin, stdio: "pipe", encoding: "utf8" }).trim();
+  const w = (n: string, c: string) => fs.writeFileSync(path.join(origin, n), c);
+  g("init", "-b", "main"); g("config", "user.name", "t"); g("config", "user.email", "t@example.com"); g("config", "core.autocrlf", "false");
+  w("a.txt", "v1"); g("add", "."); g("commit", "-m", "c0"); g("branch", "bare");
+  w("REVIEW.md", "base rules"); g("add", "."); g("commit", "-m", "c1"); g("branch", "release/2026.11");
+  g("checkout", "-q", "-b", "pr");
+  w("a.txt", "v2"); w("b.txt", "new"); g("add", "."); g("commit", "-m", "pr");
+  const head = g("rev-parse", "HEAD"), mergeBase = g("rev-parse", "main");
+  g("update-ref", "refs/pull/1/head", head);
+  w("REVIEW.md", "pr rules"); g("add", "."); g("commit", "-m", "pr rules");
+  g("update-ref", "refs/pull/2/head", g("rev-parse", "HEAD"));
+  g("checkout", "-q", "main"); g("branch", "-D", "pr");
+  const file = path.join(dir, "repos.json");
+  fs.writeFileSync(file, JSON.stringify([{ name: "r1", url: origin, branch: "main" }]));
+  const root = path.join(dir, "code");
+  const logs: string[] = [];
+  let now = NOW;
+  const repos = createCodeRepos({ file, root, fetchSec: 60, keepDays: o.keepDays ?? 7, timeoutSec: 60, now: () => now, log: (m) => logs.push(m) });
+  const ask = (extra: Record<string, unknown> = {}) => repos.resolvePr({ repo: "r1", number: 1, allowed: ["r1"], mayCreate: true, ...extra } as any);
+  return { dir, root, repos, ask, logs, g, origin, head, mergeBase, setNow: (t: number) => { now = t; } };
+};
+const txt = (...p: string[]) => fs.readFileSync(path.join(...p), "utf8");
+
+test("resolvePr: PR 코드와 변경분 폴더를 만들고 답 글을 준다", async () => {
+  const { root, repos, ask, head, mergeBase } = setupPr();
+  const r = await ask();
+  const pr = repos.prDir("r1");
+  assert.equal(pr, path.join(root, "r1", "pr"));
+  assert.equal(r.path, path.join(pr, "code", head));
+  assert.equal(r.commit, head);
+  assert.equal(r.created, true);
+  assert.equal(txt(r.path, "b.txt"), "new");
+  assert.ok(!fs.existsSync(path.join(r.path, ".git")));
+  const diff = path.join(pr, "diff", `${head}-${mergeBase}`);
+  assert.ok(txt(diff, "changes.diff").includes("+++ b/b.txt"));
+  assert.equal(txt(diff, "files.txt"), "M\ta.txt\nA\tb.txt\n");
+  assert.equal(txt(diff, "REVIEW.md"), "base rules");
+  for (const s of ["코드 경로:", "변경분:", "바뀐 파일 목록:", "리뷰 규칙:", `PR: #1, head ${head}`, r.path, path.join(diff, "REVIEW.md")]) assert.ok(r.text.includes(s), s);
+  assert.ok(!fs.existsSync(repos.atDir("r1")) || fs.readdirSync(repos.atDir("r1")).length === 0);
+  assert.deepEqual(fs.readdirSync(path.join(root, "r1", "tmp")), []);
+});
+
+test("resolvePr: REVIEW.md는 PR이 고쳤어도 대상 브랜치의 것이고, 없으면 규칙 줄과 파일이 없다", async () => {
+  const { ask, repos, g } = setupPr();
+  const r = await ask({ number: 2 });
+  assert.equal(txt(path.dirname(r.text.split("\n")[3]!.slice("리뷰 규칙: ".length)), "REVIEW.md"), "base rules");
+  const none = await ask({ base: "bare" });
+  assert.ok(!none.text.includes("리뷰 규칙:"));
+  const mb = g("rev-parse", "bare");
+  assert.ok(!fs.existsSync(path.join(repos.prDir("r1"), "diff", `${none.commit}-${mb}`, "REVIEW.md")));
+});
+
+test("resolvePr: base와 head 검사", async () => {
+  const { ask, head } = setupPr();
+  assert.ok((await ask({ base: "release/2026.11" })).text.includes("release/2026.11"));
+  for (const base of ["-x", "a..b", "a b", "x.lock"]) await rejects(ask({ base }), "bad base branch");
+  await rejects(ask({ head: "0".repeat(40) }), "pull request head changed");
+  await rejects(ask({ head: "abc" }), "pull request head changed");
+  assert.equal((await ask({ head })).commit, head);
+});
+
+test("resolvePr: 없는 번호, 못 받는 원격, 허용되지 않은 저장소, 잘못된 번호", async () => {
+  const { ask, root, origin } = setupPr();
+  await rejects(ask({ number: 99 }), "pull request not available");
+  await ask();
+  execFileSync("git", ["--git-dir", path.join(root, "r1", "repo.git"), "config", "remote.origin.url", path.join(origin, "gone")]);
+  await rejects(ask(), "pull request not available");
+  await rejects(ask({ allowed: [] }), "unknown repository");
+  for (const number of [0, 1.5]) await rejects(ask({ number }), "bad pull request number");
+});
+
+test("resolvePr: 두 번째 호출은 폴더를 다시 만들지 않고, 새 head는 한도에 걸린다", async () => {
+  const { ask, g, origin } = setupPr();
+  const a = await ask();
+  const mark = path.join(a.path, "a.txt");
+  const before = fs.statSync(mark).mtimeMs;
+  const b = await ask();
+  assert.equal(b.created, false);
+  assert.equal(fs.statSync(mark).mtimeMs, before);
+  g("checkout", "-q", a.commit); fs.writeFileSync(path.join(origin, "c.txt"), "c"); g("add", "."); g("commit", "-m", "more");
+  g("update-ref", "refs/pull/1/head", g("rev-parse", "HEAD")); g("checkout", "main");
+  await rejects(ask({ mayCreate: false }), "too many code versions in this session");
+});
+
+test("resolvePr: 오래된 pr/code와 pr/diff는 fetch가 일어날 때 정리된다", async () => {
+  const { ask, repos, root, setNow, head, mergeBase } = setupPr({ keepDays: 7 });
+  const r = await ask();
+  const diff = path.join(repos.prDir("r1"), "diff", `${head}-${mergeBase}`);
+  const old = (NOW - 10 * 86_400_000) / 1000;
+  fs.utimesSync(r.path, old, old); fs.utimesSync(diff, old, old);
+  setNow(NOW + 120_000);
+  await repos.resolve({ repo: "r1", allowed: ["r1"], mayCreate: true });
+  assert.ok(!fs.existsSync(r.path));
+  assert.ok(!fs.existsSync(diff));
+  assert.deepEqual(fs.readdirSync(path.join(root, "r1", "tmp")), []);
+});
+
+test("resolvePr: 기록 줄에 번호와 head 앞 7자만 남긴다", async () => {
+  const { ask, logs, head } = setupPr();
+  await ask();
+  await rejects(ask({ number: 99 }), "pull request not available");
+  assert.ok(logs.some((l) => l.startsWith(`code_pr repo=r1 number=1 head=${head.slice(0, 7)} ms=`) && !l.includes("error=")));
+  assert.ok(logs.some((l) => l.startsWith("code_pr repo=r1 number=99 head=- ms=") && l.includes("error=pull request not available")));
+});

@@ -1,7 +1,7 @@
 import { execFile, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { access, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { assertName } from "../shared/names.ts";
 import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 
@@ -40,7 +40,9 @@ export type CodeReposConfig = {
 export type CodeRepos = {
   names(): Promise<string[]>;
   atDir(name: string): string;
+  prDir(name: string): string;
   resolve(req: { repo: string; time?: string; allowed: string[]; mayCreate: boolean; signal?: AbortSignal }): Promise<CodeAtResult>;
+  resolvePr(req: { repo: string; number: number; base?: string; head?: string; allowed: string[]; mayCreate: boolean; signal?: AbortSignal }): Promise<CodeAtResult>;
   warm(): void;
 };
 
@@ -82,6 +84,7 @@ async function renameRetry(from: string, to: string): Promise<void> {
 export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
   const dirOf = (name: string) => join(cfg.root, name);
   const atDir = (name: string) => join(dirOf(name), "at");
+  const prDir = (name: string) => join(dirOf(name), "pr");
   let lastGood: CodeRepo[] = [];
 
   const list = async (): Promise<CodeRepo[]> => {
@@ -115,6 +118,22 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
         } catch (e: any) { cfg.log(`code repo ${r.name}: cleanup of ${c} failed: ${e.message}`); }
       }
     } catch (e: any) { cfg.log(`code repo ${r.name}: cleanup failed: ${e.message}`); }
+    // shortcut: refs/pr/* of closed pull requests pile up in repo.git, prune old ones if disk becomes a problem
+    for (const sub of ["code", "diff"]) {
+      const d = join(prDir(r.name), sub);
+      let left = 5; // own budget per folder kind, like at/
+      for (const n of await readdir(d).catch(() => [] as string[])) {
+        if (left <= 0) break;
+        try {
+          const st = await stat(join(d, n)).catch(() => null);
+          if (!st || st.mtimeMs >= cutoff) continue;
+          left--;
+          const gone = join(tmp, randomUUID());
+          await mv(join(d, n), gone);
+          await rm(gone, { recursive: true, force: true });
+        } catch (e: any) { cfg.log(`code repo ${r.name}: cleanup of pr/${sub}/${n} failed: ${e.message}`); }
+      }
+    }
     for (const n of await readdir(tmp).catch(() => [] as string[])) {
       try {
         const st = await stat(join(tmp, n)).catch(() => null);
@@ -199,7 +218,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
       await git(["--git-dir", gitDir, "--work-tree", work, "-c", `core.hooksPath=${join(tmpRoot, "no-hooks")}`,
         // Same bytes on every host: no line-ending rewrite, no LFS filter, and links become plain text files so they cannot point out of the folder.
         "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", "core.symlinks=false", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", "checkout", "-f", commit, "--", "."], { GIT_INDEX_FILE: index });
-      await mkdir(atDir(name), { recursive: true });
+      await mkdir(dirname(dest), { recursive: true });
       try {
         await renameRetry(work, dest);
         return true;
@@ -216,37 +235,98 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
 
   return {
     async resolve(req) {
-      const t0 = Date.now(), info = { commit: "", fetched: false, why: "" };
-      const line = () => cfg.log(`code_at repo=${req.repo} time=${req.time ?? "latest"} commit=${info.commit || "-"} fetched=${info.fetched} ms=${Date.now() - t0}${info.why ? ` error=${info.why}` : ""}`);
-      // The work is not stopped on timeout or abort: a started fetch also serves other sessions.
-      const work = resolveOnce(req, info, t0 + cfg.timeoutSec * 1000);
-      work.catch(() => {});
-      let timer: NodeJS.Timeout | undefined, onAbort: (() => void) | undefined;
-      const limit = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new CodeError("timed out")), cfg.timeoutSec * 1000);
-        if (req.signal?.aborted) reject(new CodeError("timed out"));
-        else req.signal?.addEventListener("abort", onAbort = () => reject(new CodeError("timed out")), { once: true });
-      });
-      try {
-        const res = await Promise.race([work, limit]);
-        line();
-        return res;
-      } catch (e: any) {
-        info.why = e instanceof CodeError ? e.message : String(e?.message ?? e);
-        line();
-        if (e instanceof CodeError) throw e;
-        throw new CodeError("repository not available");
-      } finally {
-        clearTimeout(timer);
-        if (onAbort) req.signal?.removeEventListener("abort", onAbort);
-      }
+      const info = { commit: "", fetched: false, why: "" };
+      return framed(req.signal, "repository not available", info, (t0) => `code_at repo=${req.repo} time=${req.time ?? "latest"} commit=${info.commit || "-"} fetched=${info.fetched} ms=${Date.now() - t0}${info.why ? ` error=${info.why}` : ""}`, (deadline) => resolveOnce(req, info, deadline));
+    },
+    async resolvePr(req) {
+      const info = { commit: "", why: "" };
+      return framed(req.signal, "pull request not available", info, (t0) => `code_pr repo=${req.repo} number=${req.number} head=${info.commit.slice(0, 7) || "-"} ms=${Date.now() - t0}${info.why ? ` error=${info.why}` : ""}`, (deadline) => resolvePrOnce(req, info, deadline));
     },
     names: async () => (await list()).map((r) => r.name),
     atDir,
+    prDir,
     warm() {
       void list().then((rs) => Promise.all(rs.map((r) => doSync(r, Date.now() + localMs).catch((e) => cfg.log(`code repo ${r.name}: warm failed: ${e.message}`)))));
     },
   };
+  // Time limit, abort and log line shared by both entry points. The work is not stopped on timeout or abort: a started fetch also serves other sessions.
+  async function framed<T>(signal: AbortSignal | undefined, failure: string, info: { why: string }, line: (t0: number) => string, run: (deadline: number) => Promise<T>): Promise<T> {
+    const t0 = Date.now();
+    const work = run(t0 + cfg.timeoutSec * 1000);
+    work.catch(() => {});
+    let timer: NodeJS.Timeout | undefined, onAbort: (() => void) | undefined;
+    const limit = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new CodeError("timed out")), cfg.timeoutSec * 1000);
+      if (signal?.aborted) reject(new CodeError("timed out"));
+      else signal?.addEventListener("abort", onAbort = () => reject(new CodeError("timed out")), { once: true });
+    });
+    try {
+      const res = await Promise.race([work, limit]);
+      cfg.log(line(t0));
+      return res;
+    } catch (e: any) {
+      info.why = e instanceof CodeError ? e.message : String(e?.message ?? e);
+      cfg.log(line(t0));
+      if (e instanceof CodeError) throw e;
+      throw new CodeError(failure);
+    } finally {
+      clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+    }
+  }
+  async function resolvePrOnce(req: Parameters<CodeRepos["resolvePr"]>[0], info: { commit: string; why: string }, deadline: number): Promise<CodeAtResult> {
+    const r = (await list()).find((x) => x.name === req.repo && req.allowed.includes(x.name));
+    if (!r) throw new CodeError("unknown repository");
+    if (!Number.isInteger(req.number) || req.number < 1) throw new CodeError("bad pull request number");
+    const base = req.base || r.branch, n = req.number;
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(base) || /^[-/]|\.\.|\/\/|@\{|[/.]$|\.lock$/.test(base)) throw new CodeError("bad base branch");
+    if (req.head !== undefined && !/^[0-9a-f]{40}$/.test(req.head)) throw new CodeError("pull request head changed");
+    const dir = dirOf(r.name), gitDir = join(dir, "repo.git");
+    const notAvailable = (e: any): never => { cfg.log(`code repo ${r.name}: ${e.message}`); throw new CodeError("pull request not available"); };
+    let head: string, baseSha: string, mergeBase: string;
+    try {
+      if (!(await exists(gitDir))) await doSync(r, deadline);
+      // Every call fetches (a new commit must show at once); the three commits are read inside the lock because another base would overwrite refs/pr/<n>/base.
+      ({ head, baseSha, mergeBase } = await withLock(join(dir, "fetch"), async () => {
+        const fetchLimit = Math.max(1000, Math.min(localMs / 2, deadline - Date.now() - localMs / 4));
+        await git(["--git-dir", gitDir, "fetch", "--", "origin", `+refs/pull/${n}/head:refs/pr/${n}/head`, `+refs/heads/${base}:refs/pr/${n}/base`], {}, fetchLimit);
+        const rev = async (ref: string) => (await git(["--git-dir", gitDir, "rev-parse", "--verify", `${ref}^{commit}`])).trim();
+        const [head, baseSha] = [await rev(`refs/pr/${n}/head`), await rev(`refs/pr/${n}/base`)];
+        return { head, baseSha, mergeBase: (await git(["--git-dir", gitDir, "merge-base", baseSha, head])).trim() };
+      }, { waitMs: Math.max(0, deadline - Date.now()), staleMs: localMs / 2 + 60_000 }));
+    } catch (e: any) { return e instanceof CodeError ? Promise.reject(e) : notAvailable(e); }
+    info.commit = head;
+    if (req.head !== undefined && req.head !== head) throw new CodeError("pull request head changed");
+    const code = join(prDir(r.name), "code", head), diff = join(prDir(r.name), "diff", `${head}-${mergeBase}`);
+    let created = false;
+    try {
+      if (!(await exists(code))) {
+        if (!req.mayCreate) throw new CodeError("too many code versions in this session");
+        created = await makeFolder(gitDir, r.name, head, code);
+      }
+      if (!(await exists(diff))) await makeDiff(gitDir, r.name, head, mergeBase, diff);
+    } catch (e) { return e instanceof CodeError ? Promise.reject(e) : notAvailable(e); }
+    // cleanup goes by folder mtime, so every use renews it
+    for (const d of [code, diff]) await utimes(d, cfg.now() / 1000, cfg.now() / 1000).catch((e: any) => cfg.log(`code repo ${r.name}: mtime not updated: ${e.message}`));
+    const lines = [`코드 경로: ${code}`, `변경분: ${join(diff, "changes.diff")}`, `바뀐 파일 목록: ${join(diff, "files.txt")}`];
+    if (await exists(join(diff, "REVIEW.md"))) lines.push(`리뷰 규칙: ${join(diff, "REVIEW.md")}`);
+    lines.push(`PR: #${n}, head ${head}, 대상 브랜치 ${base} (${baseSha}), 공통 조상 ${mergeBase}`);
+    return { path: code, commit: head, created, text: lines.join("\n") };
+  }
+  // Three files go to a scratch folder, then the folder is renamed into place. REVIEW.md comes from the merge base, not from the PR.
+  async function makeDiff(gitDir: string, name: string, head: string, mergeBase: string, dest: string): Promise<void> {
+    const work = join(dirOf(name), "tmp", randomUUID()), g = ["--git-dir", gitDir, "-c", "core.quotepath=false"];
+    const range = ["--no-ext-diff", "--no-textconv", "--no-color", "-M", mergeBase, head, "--"];
+    await mkdir(work, { recursive: true });
+    try {
+      await writeFile(join(work, "changes.diff"), await git([...g, "diff", ...range]));
+      await writeFile(join(work, "files.txt"), await git([...g, "diff", "--name-status", ...range]));
+      if (await git([...g, "cat-file", "-e", `${mergeBase}:REVIEW.md`]).then(() => true, () => false)) await writeFile(join(work, "REVIEW.md"), await git([...g, "show", `${mergeBase}:REVIEW.md`]));
+      await mkdir(dirname(dest), { recursive: true });
+      // Another request may have made the same folder first; its copy is as good as ours.
+      await renameRetry(work, dest).catch(async (e) => { if (!(await exists(dest))) throw e; });
+    } finally { await rm(work, { recursive: true, force: true }); }
+  }
   async function resolveOnce(req: Parameters<CodeRepos["resolve"]>[0], info: { commit: string; fetched: boolean; why: string }, deadline: number): Promise<CodeAtResult> {
       const r = (await list()).find((x) => x.name === req.repo && req.allowed.includes(x.name));
       if (!r) throw new CodeError("unknown repository");

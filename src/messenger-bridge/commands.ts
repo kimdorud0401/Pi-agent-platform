@@ -1,6 +1,6 @@
 import { assertName } from "../shared/names.ts";
 import type { IncomingMessage } from "./adapters/index.ts";
-import type { Gw, GwResult } from "./gateway-client.ts";
+import type { Gw, GwResult } from "../shared/gateway-client.ts";
 import type { State } from "./state.ts";
 import { errorSentence } from "./text.ts";
 

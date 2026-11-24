@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { createHandler, HELP } from "../../src/messenger-bridge/commands.ts";
-import { gatewayClient, type Gw } from "../../src/messenger-bridge/gateway-client.ts";
+import { gatewayClient, type Gw } from "../../src/shared/gateway-client.ts";
 import { createState } from "../../src/messenger-bridge/state.ts";
 import { freePort, mkEnv, sleep } from "../gateway/env.ts";
 

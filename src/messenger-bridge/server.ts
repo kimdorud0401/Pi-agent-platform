@@ -1,7 +1,7 @@
 import Fastify, { LogController, type FastifyInstance } from "fastify";
 import type { IncomingMessage, MessengerAdapter } from "./adapters/index.ts";
 import { createHandler } from "./commands.ts";
-import { gatewayClient } from "./gateway-client.ts";
+import { gatewayClient } from "../shared/gateway-client.ts";
 import { createState } from "./state.ts";
 import { errorSentence, splitReply } from "./text.ts";
 

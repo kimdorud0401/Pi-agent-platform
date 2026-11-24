@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "start:log-structurer": "node src/log-structurer/main.ts",
     "start:messenger-bridge": "node src/messenger-bridge/main.ts",
+    "start:review-bridge": "node src/review-bridge/main.ts",
     "build:web": "npm --prefix web ci && npm --prefix web run build"
   },
   "dependencies": {

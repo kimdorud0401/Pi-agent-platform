@@ -1,0 +1,59 @@
+export type Finding = { path: string; line: number; severity: "critical" | "warning" | "suggestion"; body: string };
+export type Parsed = { summary: string; findings: Finding[]; structured: boolean };
+
+export const MARKER = "<!-- review-bridge -->";
+const SEVERITIES = ["critical", "warning", "suggestion"] as const;
+const LABELS = { critical: "심각", warning: "경고", suggestion: "제안" };
+const MAX_FINDINGS = 50, MAX_BODY = 60000;
+
+const isFinding = (v: any): v is Finding =>
+  typeof v === "object" && v !== null && typeof v.path === "string" && Number.isInteger(v.line) && v.line >= 1
+  && SEVERITIES.includes(v.severity) && typeof v.body === "string";
+
+export function parseAnswer(answer: string): Parsed {
+  const whole: Parsed = { summary: answer, findings: [], structured: false };
+  const last = [...answer.matchAll(/```json[ \t]*\r?\n([\s\S]*?)```/g)].at(-1);
+  if (!last) return whole;
+  let v: any;
+  try { v = JSON.parse(last[1]); } catch { return whole; }
+  if (typeof v !== "object" || v === null || typeof v.summary !== "string") return whole;
+  const findings = Array.isArray(v.findings) ? v.findings.filter(isFinding).slice(0, MAX_FINDINGS).map(({ path, line, severity, body }: Finding) => ({ path, line, severity, body })) : [];
+  return { summary: v.summary, findings, structured: true };
+}
+
+export function addedLines(patch: string | undefined): Set<number> {
+  const out = new Set<number>();
+  let n = 0, inHunk = false;
+  for (const line of (patch ?? "").split("\n")) {
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(line);
+    if (h) { n = Number(h[1]); inHunk = true; continue; }
+    if (inHunk && (line[0] === "+" || line[0] === " ")) out.add(n++);
+  }
+  return out;
+}
+
+export function promptFor(r: { repo: string; number: number; base: string; head: string }): string {
+  return `저장소 ${r.repo}의 PR #${r.number}를 리뷰한다. 대상 브랜치는 ${r.base}다.
+1. code_pr 도구를 repo="${r.repo}", number=${r.number}, base="${r.base}", head="${r.head}"로 부른다.
+2. 리뷰 규칙 파일이 있으면 먼저 읽고 따른다.
+3. 바뀐 파일 목록과 변경분을 읽고, 필요하면 코드 경로에서 주변 코드를 읽는다.
+4. 마지막 답은 아래 JSON 하나만 \`\`\`json 묶음으로 낸다. line은 PR 쪽(새 파일) 줄 번호다.
+{"summary":"전체 평가 두세 문장","findings":[{"path":"src/a.ts","line":42,"severity":"critical|warning|suggestion","body":"무엇이 왜 문제인지와 고치는 방향"}]}
+지적할 것이 없으면 findings를 빈 배열로 둔다.`;
+}
+
+export function summaryBody(o: { head: string; summary: string; findings: Finding[]; inlineCount: number }): string {
+  const lines = [MARKER, `### 자동 코드 리뷰 (\`${o.head.slice(0, 7)}\`)`, o.summary];
+  for (const sev of SEVERITIES) {
+    const group = o.findings.filter((f) => f.severity === sev);
+    if (!group.length) continue;
+    lines.push("", `**${LABELS[sev]} (${group.length})**`, ...group.map((f) => `- \`${f.path}:${f.line}\` ${f.body.replace(/\s*\r?\n\s*/g, " ")}`));
+  }
+  if (o.inlineCount > 0) lines.push("", `줄별 댓글 ${o.inlineCount}개를 달았습니다.`);
+  const text = lines.join("\n");
+  return text.length > MAX_BODY ? text.slice(0, MAX_BODY) + "…(잘림)" : text;
+}
+
+export function failureBody(head: string): string {
+  return `${MARKER}\n자동 리뷰를 끝내지 못했습니다. (\`${head.slice(0, 7)}\`)`;
+}

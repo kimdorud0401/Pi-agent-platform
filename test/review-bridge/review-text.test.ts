@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MARKER, addedLines, failureBody, parseAnswer, promptFor, summaryBody, type Finding } from "../../src/review-bridge/review-text.ts";
+
+const f = (over: Record<string, unknown> = {}) => ({ path: "src/a.ts", line: 42, severity: "critical", body: "문제", ...over });
+const block = (o: unknown) => "```json\n" + JSON.stringify(o) + "\n```";
+
+test("묶음 앞뒤에 글이 있어도 읽는다", () => {
+  const p = parseAnswer("먼저 말씀드리면\n" + block({ summary: "요약", findings: [f()] }) + "\n이상입니다");
+  assert.deepEqual(p, { summary: "요약", findings: [f()], structured: true });
+});
+
+test("묶음이 둘이면 마지막 것을 읽는다", () => {
+  const p = parseAnswer(block({ summary: "처음", findings: [] }) + "\n고칩니다\n" + block({ summary: "마지막", findings: [] }));
+  assert.equal(p.summary, "마지막");
+});
+
+test("JSON이 깨졌거나 묶음이 없으면 답 전체가 요약", () => {
+  const broken = "```json\n{ nope\n```";
+  assert.deepEqual(parseAnswer(broken), { summary: broken, findings: [], structured: false });
+  assert.deepEqual(parseAnswer("그냥 글"), { summary: "그냥 글", findings: [], structured: false });
+});
+
+test("summary가 문자열이 아니면 구조 없음", () => {
+  const a = block({ summary: 3, findings: [] });
+  assert.deepEqual(parseAnswer(a), { summary: a, findings: [], structured: false });
+});
+
+test("모양이 틀린 지적은 빠진다", () => {
+  const p = parseAnswer(block({ summary: "s", findings: [f(), f({ severity: "fatal" }), f({ line: 0 }), f({ line: "3" }), f({ line: 1.5 }), f({ path: 1 }), f({ body: null }), null] }));
+  assert.equal(p.findings.length, 1);
+  assert.equal(p.structured, true);
+});
+
+test("findings가 배열이 아니면 빈 목록", () => {
+  assert.deepEqual(parseAnswer(block({ summary: "s" })).findings, []);
+});
+
+test("지적은 앞에서 50개까지", () => {
+  const p = parseAnswer(block({ summary: "s", findings: Array.from({ length: 51 }, (_, i) => f({ line: i + 1 })) }));
+  assert.equal(p.findings.length, 50);
+  assert.equal(p.findings[49].line, 50);
+});
+
+test("addedLines는 + 줄과 맥락 줄에 새 파일 번호를 매긴다", () => {
+  assert.deepEqual([...addedLines("@@ -1,2 +1,3 @@\n a\n+b\n c")], [1, 2, 3]);
+});
+
+test("addedLines는 헝크가 둘이어도 되고 - 줄은 번호를 밀지 않는다", () => {
+  const patch = "@@ -1,3 +1,2 @@\n a\n-x\n b\n@@ -10,2 +9,3 @@\n c\n+d\n e\n\\ No newline at end of file";
+  assert.deepEqual([...addedLines(patch)], [1, 2, 9, 10, 11]);
+});
+
+test("addedLines는 patch가 없으면 빈 집합", () => {
+  assert.equal(addedLines(undefined).size, 0);
+});
+
+test("summaryBody는 표시로 시작하고 묶음별로 쓰며 0개 묶음은 없다", () => {
+  const findings: Finding[] = [{ path: "src/a.ts", line: 42, severity: "critical", body: "첫 줄\n둘째 줄" }];
+  const b = summaryBody({ head: "abcdef1234567", summary: "요약", findings, inlineCount: 0 });
+  assert.ok(b.startsWith(MARKER + "\n### 자동 코드 리뷰 (`abcdef1`)\n요약\n"));
+  assert.match(b, /\*\*심각 \(1\)\*\*\n- `src\/a\.ts:42` 첫 줄 둘째 줄/);
+  assert.doesNotMatch(b, /경고|제안|줄별 댓글/);
+});
+
+test("summaryBody는 줄별 댓글 개수를 끝에 적는다", () => {
+  const b = summaryBody({ head: "abcdef1", summary: "s", findings: [], inlineCount: 3 });
+  assert.ok(b.endsWith("줄별 댓글 3개를 달았습니다."));
+});
+
+test("summaryBody는 60,000자에서 자른다", () => {
+  const b = summaryBody({ head: "abcdef1", summary: "가".repeat(70000), findings: [], inlineCount: 0 });
+  assert.equal(b.length, 60000 + "…(잘림)".length);
+  assert.ok(b.endsWith("…(잘림)"));
+});
+
+test("failureBody", () => {
+  assert.equal(failureBody("abcdef1234567"), MARKER + "\n자동 리뷰를 끝내지 못했습니다. (`abcdef1`)");
+});
+
+test("promptFor는 도구 인자를 그대로 담는다", () => {
+  const head = "a".repeat(40);
+  const p = promptFor({ repo: "equip-control", number: 12, base: "main", head });
+  assert.ok(p.includes(`repo="equip-control", number=12, base="main", head="${head}"`));
+  assert.ok(p.includes("저장소 equip-control의 PR #12를 리뷰한다. 대상 브랜치는 main다."));
+});

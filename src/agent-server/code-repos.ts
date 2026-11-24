@@ -1,6 +1,6 @@
-import { execFile, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { access, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { assertName } from "../shared/names.ts";
 import { readJson, withLock, writeJson } from "../shared/json-file.ts";
@@ -58,10 +58,28 @@ export const trackGitChild = (c: ChildProcess) => {
   c.once("close", () => children.delete(c));
 };
 export const runningGitChildren = () => children.size;
+const gitEnv = (env: Record<string, string | undefined>) => ({ ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1", ...env });
+// A failure carries git's exit code (null when killed), so callers can tell "does not exist" from a timeout.
+const gitFailure = (args: string[], text: string, code: unknown) => Object.assign(new Error(`git ${args[0]} failed: ${text}`), { code });
 const runGit = (args: string[], env: Record<string, string | undefined>, timeout: number) =>
   new Promise<string>((resolve, reject) =>
-    trackGitChild(execFile("git", args, { env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1", ...env }, maxBuffer: 16 << 20, windowsHide: true, timeout, killSignal: "SIGKILL" }, (err, out, errOut) =>
-      err ? reject(new Error(`git ${args[0]} failed: ${errOut || err.message}`)) : resolve(out))));
+    trackGitChild(execFile("git", args, { env: gitEnv(env), maxBuffer: 16 << 20, windowsHide: true, timeout, killSignal: "SIGKILL" }, (err, out, errOut) =>
+      err ? reject(gitFailure(args, errOut || err.message, (err as any).code)) : resolve(out))));
+// Output goes straight to the file as raw bytes: no size limit and no text decoding.
+const runGitToFile = async (args: string[], file: string, timeout: number): Promise<void> => {
+  const fh = await open(file, "w");
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const c = spawn("git", args, { env: gitEnv({}), stdio: ["ignore", fh.fd, "pipe"], windowsHide: true });
+      trackGitChild(c);
+      let errText = "";
+      c.stderr!.on("data", (d) => { if (errText.length < 4096) errText += d; });
+      const timer = setTimeout(() => c.kill("SIGKILL"), timeout);
+      c.once("error", (e) => { clearTimeout(timer); reject(gitFailure(args, e.message, null)); });
+      c.once("close", (code) => { clearTimeout(timer); code === 0 ? resolve() : reject(gitFailure(args, errText || "killed", code)); });
+    });
+  } finally { await fh.close(); }
+};
 const CLONE_MS = 1_800_000, LOCK_WAIT_MS = 15_000;
 
 export async function gitAvailable(): Promise<boolean> {
@@ -96,6 +114,15 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
   const git = (args: string[], env: Record<string, string | undefined> = {}, ms = localMs) => runGit(args, env, ms);
   const readFetched = async (name: string) => readJson<{ at: number; failedAt?: number }>(join(dirOf(name), "fetched.json")).catch(() => null);
   const mv = cfg._rename ?? rename;
+  // repo.git must still come from the configured url/branch.
+  const checkOrigin = async (r: CodeRepo) => {
+    const o = await readJson<{ url?: string; branch?: string }>(join(dirOf(r.name), "origin.json")).catch(() => null);
+    if (o && (o.url !== r.url || o.branch !== r.branch)) throw new Error("origin.json differs from the configured url/branch");
+  };
+  // A fetch killed by its time limit leaves git's own lock files behind; only the holder of our lock writes here, so they are stale.
+  const dropStaleLocks = async (r: CodeRepo, gitDir: string, extra: string[] = []) => {
+    for (const l of ["packed-refs.lock", "shallow.lock", "FETCH_HEAD.lock", join("refs", "heads", `${r.branch}.lock`), ...extra]) await rm(join(gitDir, l), { force: true }).catch(() => {});
+  };
 
   // Old versions go; the branch head stays however old, and tmp leftovers of crashed requests go after a day. Runs inside the fetch lock.
   // A folder is renamed out of at/ before it is deleted, so a half-deleted version is never visible there; each removal is on its own.
@@ -158,8 +185,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     const have0 = await exists(gitDir);
     let since = -1;
     if (have0) {
-      const o = await readJson<{ url?: string; branch?: string }>(join(dir, "origin.json")).catch(() => null);
-      if (o && (o.url !== r.url || o.branch !== r.branch)) throw new Error("origin.json differs from the configured url/branch");
+      await checkOrigin(r);
       // repo.git present but metadata missing (crash after the rename): rewrite it from the current config.
       await meta("origin.json", { url: r.url, branch: r.branch });
       await meta("fetched.json", { at: cfg.now() });
@@ -188,8 +214,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
       } else {
         // Bounded by what is left of this request, keeping a quarter for the local commands.
         const fetchLimit = Math.max(1000, Math.min(localMs / 2, deadline - Date.now() - localMs / 4));
-        // A fetch killed by its time limit leaves git's own lock files behind; only the holder of our lock writes here, so they are stale.
-        for (const l of ["packed-refs.lock", "shallow.lock", "FETCH_HEAD.lock", join("refs", "heads", `${r.branch}.lock`)]) await rm(join(gitDir, l), { force: true }).catch(() => {});
+        await dropStaleLocks(r, gitDir);
         try {
           await git(["--git-dir", gitDir, "fetch", "--prune", "--", "origin", `+refs/heads/${r.branch}:refs/heads/${r.branch}`], {}, fetchLimit);
           await writeJson(join(dir, "fetched.json"), { at: cfg.now() });
@@ -285,10 +310,11 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     const notAvailable = (e: any): never => { cfg.log(`code repo ${r.name}: ${e.message}`); throw new CodeError("pull request not available"); };
     let head: string, baseSha: string, mergeBase: string;
     try {
-      if (!(await exists(gitDir))) await doSync(r, deadline);
+      if (await exists(gitDir)) await checkOrigin(r); else await doSync(r, deadline);
       // Every call fetches (a new commit must show at once); the three commits are read inside the lock because another base would overwrite refs/pr/<n>/base.
       ({ head, baseSha, mergeBase } = await withLock(join(dir, "fetch"), async () => {
         const fetchLimit = Math.max(1000, Math.min(localMs / 2, deadline - Date.now() - localMs / 4));
+        await dropStaleLocks(r, gitDir, [join("refs", "pr", String(n), "head.lock"), join("refs", "pr", String(n), "base.lock")]);
         await git(["--git-dir", gitDir, "fetch", "--", "origin", `+refs/pull/${n}/head:refs/pr/${n}/head`, `+refs/heads/${base}:refs/pr/${n}/base`], {}, fetchLimit);
         const rev = async (ref: string) => (await git(["--git-dir", gitDir, "rev-parse", "--verify", `${ref}^{commit}`])).trim();
         const [head, baseSha] = [await rev(`refs/pr/${n}/head`), await rev(`refs/pr/${n}/base`)];
@@ -319,9 +345,11 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     const range = ["--no-ext-diff", "--no-textconv", "--no-color", "-M", mergeBase, head, "--"];
     await mkdir(work, { recursive: true });
     try {
-      await writeFile(join(work, "changes.diff"), await git([...g, "diff", ...range]));
-      await writeFile(join(work, "files.txt"), await git([...g, "diff", "--name-status", ...range]));
-      if (await git([...g, "cat-file", "-e", `${mergeBase}:REVIEW.md`]).then(() => true, () => false)) await writeFile(join(work, "REVIEW.md"), await git([...g, "show", `${mergeBase}:REVIEW.md`]));
+      await runGitToFile([...g, "diff", ...range], join(work, "changes.diff"), localMs);
+      await runGitToFile([...g, "diff", "--name-status", ...range], join(work, "files.txt"), localMs);
+      // Only "no such object" (git exits 1 or 128) means no rules; a timeout or any other failure must not leave a folder without them.
+      const hasRules = await git([...g, "cat-file", "-e", `${mergeBase}:REVIEW.md`]).then(() => true, (e) => { if (e?.code === 1 || e?.code === 128) return false; throw e; });
+      if (hasRules) await runGitToFile([...g, "show", `${mergeBase}:REVIEW.md`], join(work, "REVIEW.md"), localMs);
       await mkdir(dirname(dest), { recursive: true });
       // Another request may have made the same folder first; its copy is as good as ours.
       await renameRetry(work, dest).catch(async (e) => { if (!(await exists(dest))) throw e; });

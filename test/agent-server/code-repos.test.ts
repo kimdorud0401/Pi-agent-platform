@@ -530,3 +530,32 @@ test("resolvePr: 기록 줄에 번호와 head 앞 7자만 남긴다", async () =
   assert.ok(logs.some((l) => l.startsWith(`code_pr repo=r1 number=1 head=${head.slice(0, 7)} ms=`) && !l.includes("error=")));
   assert.ok(logs.some((l) => l.startsWith("code_pr repo=r1 number=99 head=- ms=") && l.includes("error=pull request not available")));
 });
+
+test("resolvePr: 끊긴 받기가 남긴 잠금 파일이 있어도 다음 호출이 받는다", async () => {
+  const { ask, root } = setupPr();
+  await ask();
+  const ref = path.join(root, "r1", "repo.git", "refs", "pr", "1");
+  for (const l of ["head.lock", "base.lock"]) fs.writeFileSync(path.join(ref, l), "");
+  fs.writeFileSync(path.join(root, "r1", "repo.git", "packed-refs.lock"), "");
+  assert.equal((await ask()).created, false);
+  assert.ok(!fs.existsSync(path.join(ref, "head.lock")));
+});
+
+test("resolvePr: UTF-8이 아닌 바이트도 changes.diff에 그대로 남는다", async () => {
+  const { ask, g, origin, mergeBase } = setupPr();
+  fs.writeFileSync(path.join(origin, "bin.txt"), Buffer.from("x\xffy\n", "latin1"));
+  g("checkout", "-q", "-b", "p3"); g("add", "."); g("commit", "-m", "bin");
+  const head = g("rev-parse", "HEAD");
+  g("update-ref", "refs/pull/3/head", head); g("checkout", "-q", "main");
+  const r = await ask({ number: 3 });
+  const diff = fs.readFileSync(path.join(path.dirname(r.path), "..", "diff", `${head}-${mergeBase}`, "changes.diff"));
+  assert.ok(diff.includes(Buffer.from([0x78, 0xff, 0x79, 0x0a])));
+});
+
+test("resolvePr: 설정의 주소가 바뀌면 이미 받아 둔 원본에서 받지 않는다", async () => {
+  const { ask, dir, origin, logs } = setupPr();
+  await ask();
+  fs.writeFileSync(path.join(dir, "repos.json"), JSON.stringify([{ name: "r1", url: path.join(origin, "other"), branch: "main" }]));
+  await rejects(ask(), "pull request not available");
+  assert.ok(logs.some((l) => l.includes("origin.json differs")));
+});

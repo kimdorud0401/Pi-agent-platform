@@ -1,6 +1,6 @@
 # GitHub Actions로 PR 검토 요청하기
 
-처음이라면 [예제 설명서](../../docs/examples-guide.md)부터 읽는다.
+처음이라면 [예제 설명서](../../docs/examples-guide.md)부터 읽는다. 리뷰 연결 서비스를 켜는 순서 전체는 [PR 자동 코드 리뷰 안내서](../../docs/guide-code-review.md)에 있다.
 
 - `review.yml`: PR이 열리거나 바뀔 때 리뷰 연결 서비스의 `POST /review`를 한 번 부르는 워크플로. 서비스는 202로 바로 답하고, 검토는 뒤에서 한다.
 
@@ -26,8 +26,8 @@
 | 코드 | 뜻 |
 |---|---|
 | 202 | 받았다. 검토는 뒤에서 한다 |
-| 400 | 본문이 틀렸다(`github` 문자열, `number` 숫자) |
+| 400 | 본문이 틀렸다(`github` 문자열, `number` 1 이상 정수) |
 | 401 | 키가 틀렸다 |
-| 404 | 저장소 목록에 없다 |
+| 404 | 저장소 목록에 없다(`{"error":"repository not configured"}`), 또는 이 입구가 켜져 있지 않다(서비스에 `REVIEW_TRIGGER_KEY`가 없음) |
 
 `curl --fail-with-body`라서 202가 아니면 단계가 실패하고 응답 본문이 로그에 남는다.

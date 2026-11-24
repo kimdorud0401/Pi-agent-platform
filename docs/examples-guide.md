@@ -39,6 +39,8 @@
 
 세 예제는 서로의 코드를 가져다 쓰지 않는다. 필요한 폴더만 통째로 복사해 가도 된다.
 
+`examples/review-actions/`는 이 셋과 다르다. 관문이 아니라 리뷰 연결 서비스(PR 자동 리뷰)를 부르는 GitHub Actions 워크플로다. 설명은 그 폴더의 `README.md`와 `docs/guide-code-review.md`에 있다.
+
 ## 3. 시작하기 전에
 
 ### 3.1 먼저 떠 있어야 하는 것

@@ -10,6 +10,7 @@ Pi 1.6.0의 `examples/extensions/subagent`(MIT, `@earendil-works/pi-coding-agent
 | `index.ts` | 위 인자를 붙임. 부모의 활성 내장 도구를 `DispatchDefaults.tools`로 넘김 | 위와 같음 |
 | `index.ts` | 매개변수 `cwd`, `agentScope`, `confirmProjectAgents`를 없앰. 범위는 늘 `user`, 작업 폴더는 늘 세션 폴더 | 모델이 고른 폴더가 허용 범위를 벗어날 수 있음. 프로젝트 에이전트는 저장소가 정한 프롬프트이고, 그 확인 창에는 RPC로 답하는 쪽이 없어 턴이 멈춤 |
 | `agents/*.md` | `model:` 줄을 지움 | 프로파일에 없는 모델이면 자식이 실패함. 없으면 부모 모델을 씀 |
+| `agents/reviewer.md` | `git diff`를 먼저 돌리라는 지시를 "작업 글에 적힌 변경분 파일과 코드 폴더를 읽는다"로 바꾸고, 도구 줄에서 `bash`를 뺌 | 이 관문의 세션에는 git이 없음. PR 리뷰에서는 부모가 `code_pr`로 받은 경로를 작업 글에 넣어 줌(`docs/guide-code-review.md`) |
 
 아래 "Tool Modes"의 `cwd`·`agentScope` 설명과 "Security Model"의 프로젝트 에이전트 설명은 원본 그대로라 이 판에는 맞지 않습니다.
 
@@ -168,7 +169,7 @@ Project agents override user agents with the same name when `agentScope: "both"`
 |-------|---------|-------|-------|
 | `scout` | Fast codebase recon | Haiku | read, grep, find, ls, bash |
 | `planner` | Implementation plans | Sonnet | read, grep, find, ls |
-| `reviewer` | Code review | Sonnet | read, grep, find, ls, bash |
+| `reviewer` | Code review | Sonnet | read, grep, find, ls |
 | `worker` | General-purpose | Sonnet | (all default) |
 
 ## Workflow Prompts

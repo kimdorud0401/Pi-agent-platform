@@ -8,6 +8,7 @@
 에이전트 서버는 대화(**세션**)마다 **Pi 에이전트** 프로그램을 하나 띄워 답을 만들게 합니다.
 모든 설정, 대화 기록, 결과 파일은 여러 서버가 함께 쓰는 **공유 저장소**(NFS 폴더)에 있습니다.
 **로그 구조화 서비스**는 따로 돌면서 생산 로그를 읽어 lot마다 **위키**(정리 문서)를 만들고, 에이전트는 그 위키를 읽고 답합니다.
+**리뷰 연결 서비스**는 따로 돌면서 사내 GitHub의 PR을 에이전트에게 리뷰시키고 결과를 PR 댓글로 남깁니다(22장).
 
 ## 이 문서는 누구를 위한 것인가
 
@@ -82,6 +83,8 @@
 | 추가 경로 | 세션이 자기 세션 폴더 밖에서 읽거나 쓸 수 있게 허락한 폴더(19장) |
 | 워크스페이스 | 세션의 작업 폴더를 세션 폴더 대신 정한 폴더(19장) |
 | 코드 저장소 | 세션이 `code_at` 도구로 읽는 git 저장소(20장) |
+| PR, `code_pr` | PR(풀 리퀘스트)은 한 브랜치의 변경을 다른 브랜치에 합쳐 달라는 요청입니다. `code_pr`은 PR의 코드와 변경분을 읽기 전용 폴더로 주는 세션 도구입니다(20장) |
+| 리뷰 연결 | GitHub PR을 자동으로 리뷰시키고 결과를 PR 댓글로 쓰는 별도 프로그램(`src/review-bridge/main.ts`, 22장) |
 | 스킬 | Pi가 필요할 때 읽어 쓰는 지시와 보조 파일 묶음(`SKILL.md`) |
 | 확장 | Pi에 기능을 더하는 코드 묶음(extension). 안내서는 `docs/guide-extensions.md` |
 | 턴 | 메시지 하나를 보내고 답 하나를 받는 한 번의 주고받기 |
@@ -139,6 +142,7 @@
 | `<에이전트 서버 PID>`, `<실행기 pid>` | 그 프로그램의 PID(`ps`나 `pgrep`으로 찾습니다) |
 | `<백업 위치>` | 백업을 둔 폴더(18장) |
 | `<저장소 이름>`, `<git 주소>`, `<배포 브랜치>` | 코드 저장소 설정의 이름, git 주소, 브랜치(20장) |
+| `<리뷰 계정>` | 리뷰 연결 서비스를 실행하는 리눅스 계정(1장, 22장) |
 
 ## 1. NFS 폴더 만들기
 
@@ -288,6 +292,12 @@
 
 12. 14장 "계정과 권한"의 `lots/` 명령을 실행합니다. 로그 구조화 서비스를 아직 쓰지 않아도 합니다. 에이전트 서버가 lot 세션을 시작할 때 `lots/<lot>` 폴더를 만들기 때문입니다.
 
+13. PR 자동 리뷰(22장)를 쓰면 `review/` 폴더를 리뷰 연결 서비스의 계정에 줍니다.
+    ```sh
+    mkdir -p <NFS>/agent/review && chown <리뷰 계정> <NFS>/agent/review
+    ```
+    서비스는 그 안에 `seen/`을 만들어 웹훅 전달 ID를 남깁니다. 관문과 에이전트 서버는 이 폴더를 쓰지도 읽지도 않습니다. 이 명령은 실제 Linux NFS에서 확인하지 않았습니다.
+
 ### ACL을 쓸 수 없을 때(폴백 그룹 방식)
 
 NFS가 ACL을 전혀 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 3단계 대신 그룹으로 권한을 나눕니다. 계정별로 권한을 주는 대신, 그룹 하나에 `gw`와 `agent`를 넣고 그 그룹에 읽기를 줍니다.
@@ -339,9 +349,10 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `skill-library/` (`<스킬>/SKILL.md` 외) | 관문 | 관문만(스킬은 프로파일로 복사되므로 `agent` 계정은 접근할 필요가 없습니다) |
-| `code/` (`<이름>/repo.git`, `at/`, `tmp/` 등. 20장) | 에이전트 서버 | 에이전트 서버. 세션은 `code/<이름>/at/`만 읽습니다(`repo.git`·`tmp/`는 허용 목록에도 컨테이너 연결에도 없음) |
+| `code/` (`<이름>/repo.git`, `at/`, `pr/`, `tmp/` 등. 20장) | 에이전트 서버 | 에이전트 서버. 세션은 `code/<이름>/at/`만 읽고, `codePullRequests`를 켠 프로파일의 세션은 `code/<이름>/pr/`도 읽습니다(`repo.git`·`tmp/`는 허용 목록에도 컨테이너 연결에도 없음) |
 | `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도), 로그 구조화 서비스 | 관문(사용량 화면). 세션의 읽기 도구는 경로 차단에 막힙니다(어느 허용 목록에도, 컨테이너 연결 폴더에도 없음) |
 | `bridge/` (`conversations/`, `seen/`. 15장) | 메신저 연결 | 메신저 연결, 관문(파일 수만) |
+| `review/` (`seen/`. 22장) | 리뷰 연결 | 리뷰 연결 |
 | `systems.json` (파일. 14장) | ops | 로그 구조화 서비스 |
 
 ### 참고: 권한에 대한 규칙
@@ -568,6 +579,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - `allowSessionPaths`: 불리언, 기본 `false`. `true`이면 사용자가 세션을 만들 때 자기 경로를 최대 8개까지 붙일 수 있습니다(19장).
 - `sessionWorkspace`: 불리언, 기본 `false`. `true`이면 사용자가 세션을 만들 때 허용 루트 안의 폴더 하나를 작업 폴더로 고를 수 있습니다(19장 워크스페이스). 에이전트 서버에 `EXTRA_PATH_ROOTS`가 없으면 켜도 쓸 수 없습니다.
 - `codeRepos`: 저장소 이름의 문자열 배열, 기본 `[]`(꺼짐). 최대 20개, 중복 없음, 이름 규칙은 프로파일 이름과 같습니다. 어기면 422 `profile "<이름>": codeRepos must be an array (max 20, no duplicates) of repository names`. 에이전트 서버의 `CODE_REPOS_FILE`에 있는 이름만 적용됩니다(20장). 관리 화면에서는 프로파일 설정의 "코드 저장소" 칸에 쉼표로 나눠 적습니다.
+- `codePullRequests`: 불리언, 기본 `false`. `true`이면 그 프로파일의 세션이 `codeRepos` 저장소들의 PR(병합 전 코드)을 `code_pr` 도구로 읽습니다(20장 "참고: PR 읽기"). 불리언이 아니면 422 `profile "<이름>": codePullRequests must be a boolean`. `codeRepos`가 비어 있으면 켜도 효과가 없습니다. 관리 화면에서는 "코드 저장소" 칸 아래의 "PR(병합 전 코드) 읽기" 체크 상자입니다.
 - `piContextFiles`, `piMcp`, `piExtensions`: 아래 "Pi 1.5 자동 로드 플래그".
 - `modelRefs`, `skills`, `mcpServers`, `mcpTools`, `piMcp`, `piMcpLocal`: 관리 화면이 쓰는 값입니다. "profile.json 직접 편집"으로는 바꿀 수 없습니다(400).
 
@@ -798,7 +810,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `CODE_REPOS_FILE` | 아니오 | 끔 | 코드 저장소 목록 JSON 파일의 경로(20장). 비우면 기능이 꺼집니다. 지정했는데 파일을 읽을 수 없거나 모양이 틀리거나 `git`이 실행되지 않으면 시작 실패 |
 | `CODE_FETCH_SEC` | 아니오 | 300 | 마지막으로 받아 온 뒤 이 초가 지나면 다음 요청이 다시 받아 옵니다. 1~86400 |
 | `CODE_KEEP_DAYS` | 아니오 | 30 | 마지막 요청 뒤 이 일수가 지난 커밋 폴더를 정리합니다. 1~3650 |
-| `CODE_TIMEOUT_SEC` | 아니오 | 300 | `code_at` 한 번의 제한 시간(초). 1~3600 |
+| `CODE_TIMEOUT_SEC` | 아니오 | 300 | `code_at`·`code_pr` 한 번의 제한 시간(초). 1~3600 |
 
 주의: `SESSION_RETENTION_DAYS`를 켜기 전에 관리 화면 **세션**에서 지워질 대상을 확인합니다. 지운 세션은 되돌릴 수 없습니다.
 
@@ -2286,6 +2298,7 @@ systemctl start agent-log-structurer
 ### 참고: 설정 파일 (`single-node.env`)
 
 - 형식은 `KEY=VALUE` 한 줄에 하나입니다. 값에 따옴표를 쓰지 않습니다. 상대 경로는 저장소 폴더 기준입니다. 메모장이 붙이는 BOM은 실행기가 무시합니다.
+- 리뷰 연결 서비스(22장)는 이 실행기가 띄우지 않습니다. 따로 실행하고, `GITHUB_TOKEN` 같은 그 서비스의 값은 이 파일에 넣지 않습니다(아래처럼 모든 서비스에 넘어갑니다).
 - 파일의 모든 값이 모든 서비스에 환경 변수로 넘어갑니다. 그래서 4장, 13장, 14장, 15장, 19~21장의 변수(`MAX_ACTIVE`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CODE_REPOS_FILE`, `WIKI_*`, `BRIDGE_*` 등)를 이 파일에 적으면 됩니다. 예시 파일에 주석으로 들어 있는 것도 있습니다.
 - **`NFS_ROOT`** 기본값은 Windows `C:/nfs`, Linux `data/nfs`(저장소 기준)이고 처음 만들 때 파일에 적힙니다. 다른 폴더(예: `D:/agent-nfs`, `/srv/nfs`)로 바꾸면 다음 실행부터 그곳을 씁니다. 기존 데이터는 옮기지 않으니 직접 옮깁니다. 값을 비우면 다시 기본값을 씁니다.
 - `LOG_ROOT`, `RUN_LOG_DIR`(서비스 로그 폴더)의 기본은 저장소 아래 `data/lot-logs`, `data/run-logs`입니다.
@@ -2491,6 +2504,7 @@ systemctl start agent-log-structurer
 | `lots/` | 구조화 결과(`wiki/`, `state.json`) |
 | `registry/`, `library/` | 자료 라이브러리의 등록부(`registry/library.json`. 관리 화면이나 손으로 쓴 파일이라 원본에서 다시 만들 수 없습니다)와 카테고리별 구조화 결과(`<카테고리>/<항목>/wiki/`, `state.json`). 쓰지 않으면 없습니다(21장) |
 | `bridge/` | 메신저 연결 상태(`conversations/`, `seen/`). 메신저를 쓸 때만 있습니다 |
+| `review/` | 리뷰 연결의 `seen/`(받은 웹훅 전달 ID). PR 자동 리뷰를 쓸 때만 있습니다. 잃으면 7일 안의 같은 전달을 다시 처리할 수 있을 뿐입니다 |
 | `audit/`, `usage/`, `feedback/` | 감사 로그, 사용량(하루 한도 계산에 쓰임), 답 평가 |
 | `runtime/pi-packages/`, `runtime/mcp/`, `runtime/skill-deps/` | 확장, MCP, 스킬이 쓰는 공용 설치 폴더(`docs/guide-*.md`). 폐쇄망이라 다시 받기 어려우면 `runtime/`을 통째로 백업합니다 |
 
@@ -2512,6 +2526,7 @@ systemctl start agent-log-structurer
 | `COOKIE_SECRET` | 관문(32바이트 이상) | 로그인 쿠키가 모두 무효가 되어 다시 로그인해야 합니다. 인증키는 `keys.json`에 해시로 남아 그대로 동작하지만, 암호화해 둔 원문은 풀 수 없어 관리 화면에서 키 원문을 볼 수 없습니다 |
 | `BRIDGE_KEY` | 메신저 연결(관문이 발급한 키 원문) | 메신저가 관문에 인증하지 못합니다. 원문을 잃었으면 새 키를 발급해 넣습니다 |
 | `BRIDGE_WEBHOOK_SECRET` | 메신저 연결과 메신저(같은 값) | 서명이 맞지 않아 웹훅이 401이 됩니다. 새 값을 양쪽에 넣습니다 |
+| `REVIEW_KEY`, `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, `REVIEW_TRIGGER_KEY`, `REVIEW_REPOS_FILE`과 그 파일 | 리뷰 연결(22장) | 키는 새로 발급, 토큰은 봇 계정으로 새로 만들고, 비밀은 GitHub 웹훅이나 Actions 시크릿과 함께 바꿉니다 |
 | `CONTAINER_*` | 에이전트 서버(`CONTAINER_RUNTIME`, `CONTAINER_IMAGE`, `CONTAINER_NETWORK`, `CONTAINER_USER`, `CONTAINER_MEMORY`, `CONTAINER_PIDS`, `CONTAINER_EXTRA_ARGS`) | 비밀은 아니지만 설정 값이라 함께 적어 둡니다(13장) |
 
 그 밖의 환경 변수(`NFS_ROOT`, `LOG_ROOT`, `PUBLIC_URL`, `ADVERTISE_ADDR`, `CODE_REPOS_FILE`과 그 파일 등)도 4장의 실행 설정과 함께 보관합니다.
@@ -2713,7 +2728,7 @@ systemctl start agent-log-structurer
 
 `piContextFiles`가 켜진 프로파일이면 Pi는 작업 폴더와 그 위의 모든 상위 폴더에서 `AGENTS.md`·`CLAUDE.md`를 읽어 프롬프트에 넣습니다. 워크스페이스 바깥 상위 폴더의 파일도 들어간다는 뜻입니다. 워크스페이스의 `.pi` 폴더(확장, 설정)는 싣지 않습니다. 둘 다 Pi 1.5.2 코드를 읽어 확인했고, 실제로 돌려 확인하지는 않았습니다.
 
-## 20. 코드 저장소 읽기 (`code_at`)
+## 20. 코드 저장소 읽기 (`code_at`, `code_pr`)
 
 ### 이 장에서 하는 일
 
@@ -2723,6 +2738,7 @@ systemctl start agent-log-structurer
 - 받은 폴더는 `read`·`grep`·`find`·`ls`로 읽습니다.
 - 서비스는 git 인증 정보를 읽거나 저장하지 않고, 세션에는 git 명령을 열어 주지 않습니다.
 - 설계는 `docs/superpowers/specs/2026-11-21-code-at-design.md`에, 켜기 전과 운영 중에 조심할 것과 확인한 범위는 `docs/code-at-cautions.md`에 있습니다.
+- 프로파일의 `codePullRequests`를 켜면 PR(병합 전 코드)을 읽는 `code_pr` 도구도 생깁니다(아래 "참고: PR 읽기"). PR 자동 리뷰는 22장입니다.
 
 ### 언제 필요한가
 
@@ -2837,6 +2853,8 @@ systemctl start agent-log-structurer
 | `repo.git/` | 저장소 원본(작업 폴더 없는 복제, 설정한 브랜치 하나). 세션은 읽지 못합니다 |
 | `at/<커밋 40자>/` | 그 커밋의 파일들. 만든 뒤 고치지 않습니다. `.git`은 없습니다 |
 | `at/<커밋 40자>.used` | 마지막으로 요청된 시각(파일 수정 시각) |
+| `pr/code/<head 40자>/` | `code_pr`이 푼 PR head 커밋의 파일들. 만든 뒤 고치지 않습니다. 쓸 때마다 폴더 수정 시각을 새로 합니다 |
+| `pr/diff/<head>-<공통 조상>/` | `changes.diff`(변경분), `files.txt`(바뀐 파일 목록), `REVIEW.md`(공통 조상 커밋에 있을 때만) |
 | `fetch.lock/` | 받아 오기와 정리를 한 번에 한 서버만 하게 하는 잠금 폴더. 평소에는 없습니다 |
 | `fetched.json` | `{ "at": 마지막으로 받아 온 시각(밀리초) }`. 실패하면 `"failedAt"`이 더해집니다. 없어지면 서버가 다시 씁니다 |
 | `origin.json` | `{ "url", "branch" }`. 없어지면 현재 설정의 값으로 다시 씁니다 |
@@ -2864,6 +2882,7 @@ systemctl start agent-log-structurer
   - 한 번에 최대 5개만 지우고 나머지는 다음 차례에 지웁니다(잠금이 낡은 것으로 보이기 전에 끝내기 위해서입니다).
   - 브랜치 맨 앞 커밋의 폴더는 지우지 않습니다. `tmp/`에 하루 넘게 남은 것도 지웁니다.
   - 지워진 폴더는 다시 요청하면 만들어집니다. 오래 켜 둔 세션이 읽던 폴더가 정리돼 없는 경로가 되면 `code_at`을 다시 부르면 됩니다.
+  - `pr/code/`, `pr/diff/` 아래 폴더도 수정 시각이 `CODE_KEEP_DAYS`보다 오래되면 같은 방식으로 지웁니다. 한 번에 5개 한도는 `at/`와 따로, 두 폴더도 따로 셉니다. `repo.git` 안의 PR 참조(`refs/pr/*`)는 지우지 않으므로 닫힌 PR의 참조가 쌓입니다.
 - **커밋 폴더를 만드는 방법**: 임시 폴더에 `git checkout`으로 푼 뒤 이름을 바꿔 넣습니다.
   - 호스트의 git 설정과 상관없이 같은 결과가 나도록 `core.autocrlf=false`, `core.eol=lf`, `core.symlinks=false`, LFS 필터 끔으로 고정합니다.
   - **저장소에 커밋된 심볼릭 링크는 링크 대상 글이 든 작은 글 파일로 풀립니다.** 그래서 폴더 밖을 가리키는 링크는 없습니다.
@@ -2888,6 +2907,16 @@ systemctl start agent-log-structurer
 
 - **서버가 끝날 때**: 서버 프로세스가 끝나면 실행 중인 git 자식 프로세스도 함께 죽입니다(남지 않습니다).
 - **답 멈추기**: 사용자가 답을 멈추면 에이전트 서버가 Pi에 중단을 보내고, 기다리던 `code_at` 호출에 `cancelled`로 답합니다. 중단 때문에 Pi가 모델 호출을 오류로 끝낸 경우는 모든 세션에서 `run aborted`로 보고됩니다.
+
+### 참고: PR 읽기 (`code_pr`)
+
+- **켜기**: 프로파일의 `codePullRequests`를 `true`로 둡니다(관리 화면의 **PR(병합 전 코드) 읽기**). 그 프로파일의 세션이 읽을 수 있는 저장소가 하나라도 있을 때만 `code_pr`이 `--tools`에 들어가고, `[코드]` 지시에 쓰는 법이 한 줄 붙고, 저장소마다 `code/<이름>/pr/`가 읽기 허용 폴더(컨테이너는 읽기 전용 연결)에 들어갑니다. 끈 프로파일은 같은 저장소를 읽어도 예전과 같습니다(도구도 없고 `pr/`도 읽지 못합니다). `CODE_REPOS_FILE`과 환경 변수는 바뀌지 않습니다.
+- **인자**: `repo`(이름), `number`(1 이상 정수), `base`(선택. 병합 대상 브랜치. 비우면 그 저장소의 배포 브랜치), `head`(선택. 기대하는 PR 맨 앞 커밋 40자).
+- **하는 일**: 호출마다 `fetch.lock` 아래에서 `refs/pull/<번호>/head`와 대상 브랜치를 받아 옵니다(캐시하지 않습니다. 사본이 없으면 먼저 복제합니다). 공통 조상을 구하고, head의 파일을 `pr/code/<head>/`에, 변경분을 `pr/diff/<head>-<공통 조상>/`에 풉니다. `REVIEW.md`는 PR 쪽이 아니라 공통 조상 커밋의 것을 씁니다. 새로 만든 코드 폴더는 세션당 20개 한도에 `code_at`과 함께 셉니다. 변경분 크기에는 한도가 없습니다.
+- **답**: `코드 경로: …`, `변경분: …/changes.diff`, `바뀐 파일 목록: …/files.txt`, (있으면) `리뷰 규칙: …/REVIEW.md`, `PR: #<번호>, head <40자>, 대상 브랜치 <base> (<40자>), 공통 조상 <40자>`.
+- **서버 로그**: 호출마다 `code_pr repo=<이름> number=<번호> head=<앞 7자|-> ms=<걸린 시간>` 한 줄, 실패하면 `error=<사유>`가 붙습니다.
+- **오류 문구**: `unknown repository`, `bad pull request number`, `bad base branch`, `pull request head changed`(받아 온 head가 준 `head`와 다름), `pull request not available`(받아 오기 실패, 공통 조상 없음, 폴더 만들기 실패. 받아 오기에 실패하면 가진 사본으로 답하지 않습니다), 그리고 `code_at`과 같은 `timed out`, `too many code versions in this session`, `cancelled`, `bad request`. 문구별 할 일은 `docs/guide-code-review.md` "`code_pr` 오류"에 있습니다.
+- **주의**: 자동 리뷰는 포크 PR을 건너뛰지만 `code_pr`은 번호만 맞으면 포크의 커밋도 받아 와 읽습니다. 에이전트 서버 계정의 git 인증이 `refs/pull/*`를 받아 올 수 있어야 합니다.
 
 ## 21. 자료 라이브러리
 
@@ -3188,3 +3217,81 @@ lot이 아닌 카테고리(와 `guide`를 적은 `lot`)의 구조화 로그에�
 - 정제는 글자 로그를 전제로 합니다. PDF나 이미지 같은 자료는 위키를 켜지 않고 원본으로만 둡니다.
 - 확인한 것과 못 한 것은 `docs/library-cautions.md`에 모았습니다. 위 "잘 됐는지 확인하는 방법"의 Linux(로컬 디스크) 확인 말고, **서버 여러 대가 실제 NFS를 함께 쓰는 경우, 실제 NFS의 ACL 명령, docker, 실제 모델이 지침을 따르는지와 지침으로 만든 위키의 품질은 확인하지 않았습니다.** 심볼릭 링크와 폴더 이름 속 줄바꿈을 다루는 시험은 Windows에서 건너뜁니다. 화면은 자동 시험이 없고(순수 도우미만 있음) 로컬 스택에서 손으로 확인했습니다.
 
+## 22. PR 자동 코드 리뷰 (리뷰 연결 서비스)
+
+### 이 장에서 하는 일
+
+리뷰 연결 서비스(`src/review-bridge/main.ts`)를 띄워, 사내 GitHub Enterprise Server의 PR이 열리거나 새 커밋이 올라오면 에이전트가 리뷰하고 결과를 PR 댓글로 남기게 합니다.
+- 서비스는 GitHub 웹훅(`POST /github/webhook`)이나 Actions 워크플로의 호출(`POST /review`)을 받고, 관문 API로 리뷰 프로파일의 세션을 만들어 리뷰를 시킨 뒤, 요약 댓글(또는 줄별 댓글과 요약)을 씁니다.
+- 관문과 에이전트 서버는 GitHub를 모릅니다. 에이전트는 20장의 `code_pr`로 PR의 코드와 변경분을 읽습니다. GitHub 토큰은 이 서비스만 가집니다.
+- 켜는 순서, 리뷰 프로파일 예시, 리뷰 규칙 파일(`REVIEW.md`), 댓글 방식, 문제 해결 표는 `docs/guide-code-review.md`에 있습니다. 위험과 확인한 범위는 `docs/pr-review-cautions.md`, 설계는 `docs/superpowers/specs/2026-11-24-pr-review-design.md`에 있습니다.
+
+### 언제 필요한가
+
+PR 자동 리뷰를 쓸 때만 필요합니다. 쓰지 않으면 건너뜁니다. 채팅에서 PR을 리뷰시키는 것만 필요하면 이 서비스 없이 20장의 `codePullRequests`만 켭니다.
+
+### 준비물
+
+- 20장의 코드 저장소 설정(리뷰할 저장소가 `CODE_REPOS_FILE`에 있음)과 `refs/pull/*`를 받아 올 수 있는 git 인증.
+- 리뷰 프로파일(`codeRepos`에 대상 저장소, `codePullRequests` 켬, 도구는 `read, grep, find, ls`).
+- 리뷰 프로파일만 허용한 관문 키(`issue-key --subject review-bridge --profiles <리뷰 프로파일>`).
+- GitHub 봇 계정과 그 토큰(대상 저장소의 PR 읽기와 댓글 쓰기).
+- 서비스 계정이 쓸 수 있는 `<NFS>/agent/review/`(1장 13단계).
+
+### 순서
+
+`docs/guide-code-review.md`의 "켜는 순서" 1~7을 따릅니다. 서비스 실행은 이렇습니다.
+```sh
+NFS_ROOT=<NFS> GATEWAY_URL=http://<관문 주소>:<포트> REVIEW_KEY=<인증키> REVIEW_REPOS_FILE=<목록 파일> \
+GITHUB_API_URL=https://<GHES 호스트>/api/v3 GITHUB_TOKEN=<봇 토큰> GITHUB_WEBHOOK_SECRET=<32바이트 이상> \
+npm run start:review-bridge
+```
+- 포트는 `0.0.0.0`의 `PORT`(기본 8084)에 엽니다. 로그는 표준 출력에 JSON 한 줄씩 나옵니다.
+- 단일 노드 실행기(16장)는 이 서비스를 띄우지 않습니다.
+- 서비스는 한 대만 띄웁니다(같은 PR의 순서와 겹침 처리는 프로세스 하나 안에서만 맞습니다).
+- 멈출 때는 SIGTERM/SIGINT를 보냅니다. 돌고 있거나 줄 선 리뷰가 끝날 때까지 기다립니다. 두 번째 신호는 기다리지 않고 끝냅니다. 다시 시작하면 돌던 리뷰는 잃습니다.
+
+### 잘 됐는지 확인하는 방법
+
+- `GET /health`가 `{"ok":true}`.
+- 시험 PR을 열면 서비스 로그에 `"msg":"review"`, `"result":"posted"` 줄이 남고, PR에 봇 계정의 "자동 코드 리뷰 (`<head 앞 7자>`)" 댓글이 생깁니다. 에이전트 서버 로그에는 `code_pr repo=<이름> number=<번호> head=<앞 7자> ms=…`가 남습니다.
+
+### 안 될 때
+
+시작 거부 문구, 입구의 응답 코드, 로그의 `result`·`reason`, `code_pr` 오류는 `docs/guide-code-review.md` "문제 해결"의 표를 봅니다. 자주 보는 것:
+
+| 보이는 증상 또는 문구 | 뜻 | 해결 |
+|---|---|---|
+| 시작 실패 `set GITHUB_WEBHOOK_SECRET or REVIEW_TRIGGER_KEY` | 입구가 하나도 없습니다 | 둘 중 하나 이상을 넣습니다 |
+| 웹훅이 401 `{"error":"unauthorized"}` | 서명이 틀렸습니다 | GitHub 웹훅의 Secret을 `GITHUB_WEBHOOK_SECRET`과 맞춥니다 |
+| 웹훅이 200인데 로그에 `webhook body not JSON` | 웹훅의 Content type이 `application/json`이 아닙니다 | Content type을 바꿉니다 |
+| 웹훅이 503 `{"error":"state store unavailable"}` | `<NFS>/agent/review/seen/`에 쓰지 못했습니다 | 1장 13단계의 권한을 봅니다 |
+| 로그 `"result":"ignored","reason":"fork"` | 포크 PR은 자동 리뷰하지 않습니다 | 필요하면 채팅에서 리뷰시킵니다 |
+| 로그 `"result":"failed","reason":"gateway 403"` | 키에 그 프로파일이 없습니다 | 키를 다시 발급하거나 `REVIEW_REPOS_FILE`의 `profile`을 고칩니다 |
+
+### 참고: 환경 변수
+
+| 변수 | 필수 | 기본 | 설명 |
+|---|---|---|---|
+| `GATEWAY_URL` | 예 | | 관문 주소. `http://` 또는 `https://` |
+| `REVIEW_KEY` | 예 | | 관문 인증키(subject `review-bridge`, 리뷰 프로파일만 허용) |
+| `NFS_ROOT` | 예 | | 상태 폴더 `<NFS_ROOT>/agent/review/`의 위치 |
+| `REVIEW_REPOS_FILE` | 예 | | 대상 저장소 목록(JSON) 절대 경로. 항목은 `{"github","repo","profile","comments"}` |
+| `GITHUB_API_URL` | 예 | | 예: `https://ghe.example/api/v3`. `https://`만(시험용 `http://127.0.0.1`, `http://localhost`는 허용) |
+| `GITHUB_TOKEN` | 예 | | 리뷰 봇 계정의 토큰 |
+| `GITHUB_WEBHOOK_SECRET` | 둘 중 하나 이상 | | 있으면 웹훅 입구를 엽니다. 32바이트 이상 |
+| `REVIEW_TRIGGER_KEY` | 둘 중 하나 이상 | | 있으면 Actions 입구를 엽니다. 32바이트 이상 |
+| `PORT` | 아니오 | 8084 | 1~65535 |
+| `REVIEW_TIMEOUT_SEC` | 아니오 | 600 | 리뷰 한 번(메시지 한 턴)의 제한 시간. 1~3600. 관문에 `timeoutSec`로 넘깁니다 |
+| `MAX_PARALLEL_REVIEWS` | 아니오 | 2 | 동시에 도는 리뷰 수. 1~20. 넘으면 줄을 섭니다 |
+
+### 참고: 상태 파일
+
+- `<NFS_ROOT>/agent/review/seen/<웹훅 전달 ID의 sha256 앞 32자>`: 빈 파일. 서명을 확인하고 목록에 있는 저장소인 것을 본 뒤 만듭니다. 같은 전달 ID는 한 번만 처리합니다.
+- 시작할 때와 그 뒤 24시간마다 7일 넘은 파일을 지웁니다.
+- 돌고 있는 리뷰는 메모리에만 있습니다.
+
+### 참고: 키와 세션
+
+- 리뷰 세션의 주인, 감사 로그의 subject, 사용량과 하루 한도는 모두 이 키의 subject(`review-bridge`) 하나입니다(11장).
+- 세션 이름은 `<소유자/저장소>#<번호>`입니다. 댓글까지 쓴 세션과 버린 세션은 서비스가 지우고, 실패한 세션은 원인을 보도록 남깁니다. 남은 세션은 관리 화면 **세션**에서 지우거나 `SESSION_RETENTION_DAYS`(4장)로 정리합니다.

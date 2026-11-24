@@ -42,14 +42,15 @@
 ## 설계 1: 에이전트 서버의 PR 읽기 (`code_pr`)
 
 **켜는 방법(사용자 결정, 2026-11-24).** 프로파일에 `codePullRequests`(불리언, 기본 `false`)를 더한다. 켠 프로파일의 세션만 그 프로파일의 `codeRepos` 저장소들의 PR을 읽는다. 끈 프로파일은 같은 저장소를 읽더라도 지금과 똑같다(도구도 없고 `pr/`도 읽지 못한다). `CODE_REPOS_FILE`의 형식은 바뀌지 않는다.
-- `src/shared/profile.ts`: 불리언이 아니면 `profile "<이름>": codePullRequests must be true or false`로 거절한다. `codeRepos`가 비어 있는데 켜면 그대로 받는다(효과가 없을 뿐).
+- `src/shared/profile.ts`: 불리언이 아니면 `profile "<이름>": codePullRequests must be a boolean`으로 거절한다. `codeRepos`가 비어 있는데 켜면 그대로 받는다(효과가 없을 뿐).
 - 관리 화면(`web/src/admin/Profiles.tsx`)의 "코드 저장소" 옆에 체크 상자 "PR(병합 전 코드) 읽기"를 더하고, 프로파일을 저장하는 관리 API의 형식에도 더한다.
 
 **도구.** `code-tool.ts`가 `code_pr`을 하나 더 등록한다. 프로파일의 `codePullRequests`가 켜져 있고 세션이 읽을 수 있는 저장소가 하나라도 있을 때만 `--tools`에 넣는다.
 - 인자: `repo`(이름), `number`(1 이상 정수), `base`(선택, 병합 대상 브랜치 이름. 비우면 그 저장소의 배포 브랜치), `head`(선택, 기대하는 PR 맨 앞 커밋 40자).
 - `head`를 줬는데 받아 온 커밋과 다르면 `pull request head changed`로 끝낸다. 리뷰 연결 서비스는 GitHub API에서 읽은 값을 항상 넣는다. 이렇게 해야 서비스가 아는 커밋과 에이전트가 읽는 커밋이 같다.
 - `base`는 `[A-Za-z0-9._/-]`만, 200자 이하, `-`나 `/`로 시작하지 않고 `..`·`//`·`@{`가 없고 `/`·`.`·`.lock`으로 끝나지 않아야 한다. 틀리면 `bad base branch`.
-- 서버로 넘기는 길은 `code_at`과 같다(`ctx.ui.input`). 두 도구를 구분할 수 있게 요청에 도구 이름을 싣는다. 방법은 만드는 사람이 정한다(제목을 하나 더 두거나 본문에 `tool` 필드).
+- 서버로 넘기는 길은 `code_at`과 같다(`ctx.ui.input`). 두 도구는 입력 제목으로 구분한다: `code_at`은 `agent-server:code_at`, `code_pr`은 `agent-server:code_pr`(`pi-adapter.ts`의 `CODE_PR_TITLE`). 확장은 Pi 환경에 `AGENT_CODE_PR=1`이 있을 때만 `code_pr`을 등록하고, 에이전트 서버는 그 세션에 PR 처리기(`handlePr`)가 있을 때만 이 값을 넣는다. 처리기가 없는데 `code_pr` 요청이 오면 `unknown repository`, 결과가 글이 아니거나 `Error`가 아닌 것이 던져지면 `pull request not available`이다.
+- `number`의 도구 인자 형식은 `{ "type": "integer", "minimum": 1 }`이다. 서버도 같은 규칙으로 다시 검사한다(`bad pull request number`).
 
 **서버가 하는 일** (`code-repos.ts`에 `resolvePr` 추가. `resolve`와 같은 제한 시간·중단·기록 규칙).
 1. 저장소 확인: 이름이 설정에 있고 세션에 허용돼 있어야 한다. 아니면 `unknown repository`.
@@ -80,7 +81,10 @@
 
 ## 설계 2: 리뷰 연결 서비스 (`src/review-bridge/`)
 
-메신저 연결과 같은 틀(Fastify, 원본 본문 그대로 받기, `gateway-client.ts`와 같은 방식의 관문 호출, NFS 상태 폴더)로 만든다. 메신저 연결의 코드를 가져다 쓰지 않고, 공통으로 쓸 만한 것(`gatewayClient`)만 `src/shared/`로 옮겨 둘이 함께 쓴다.
+메신저 연결과 같은 틀(Fastify, 원본 본문 그대로 받기, `gateway-client.ts`와 같은 방식의 관문 호출, NFS 상태 폴더)로 만든다. 메신저 연결의 코드를 가져다 쓰지 않고, 공통으로 쓸 만한 것 둘을 `src/shared/`로 옮겨 둘이 함께 쓴다: 관문 호출(`src/shared/gateway-client.ts`의 `gatewayClient`)과 중복 거르기 저장소(`src/shared/seen-store.ts`의 `seenStore`).
+- 파일: `config.ts`(환경 변수, 저장소 목록), `github.ts`(GitHub API), `review-text.ts`(보내는 글, 답 풀기, 댓글 글), `server.ts`(입구와 처리 순서), `main.ts`(시작과 멈춤).
+- `GET /health`: 언제나 200 `{"ok":true}`.
+- 본문은 5 MB까지 받는다(넘으면 413).
 
 **환경 변수.**
 | 이름 | 필수 | 기본 | 뜻 |
@@ -94,10 +98,10 @@
 | `GITHUB_WEBHOOK_SECRET` | 둘 중 하나 | | 있으면 웹훅 입구를 연다. 32바이트 이상 |
 | `REVIEW_TRIGGER_KEY` | 둘 중 하나 | | 있으면 Actions 입구를 연다. 32바이트 이상 |
 | `PORT` | | 8084 | |
-| `REVIEW_TIMEOUT_SEC` | | 600 | 리뷰 한 번의 답을 기다리는 시간(1~3600). 프로파일의 턴 제한보다 길 필요는 없다 |
+| `REVIEW_TIMEOUT_SEC` | | 600 | 리뷰 한 번의 제한 시간(1~3600). 메시지의 `timeoutSec`로 관문에 넘기므로 이것이 리뷰 턴의 제한 시간이다(넘으면 504). 관문 호출 자체는 이 값 + 30초까지 기다린다 |
 | `MAX_PARALLEL_REVIEWS` | | 2 | 동시에 도는 리뷰 수(1~20). 넘으면 줄을 선다 |
 
-둘 중 하나도 없으면 시작을 거부한다. 숫자가 틀려도 거부한다(메신저 연결과 같은 규칙).
+둘 중 하나도 없으면 시작을 거부한다(`set GITHUB_WEBHOOK_SECRET or REVIEW_TRIGGER_KEY`). 숫자가 틀려도 거부한다(`invalid <이름>: <값>`, 메신저 연결과 같은 규칙). 그 밖의 거부 글: `missing required environment variables: <이름, …>`, `<이름> must be at least 32 bytes`, `invalid GITHUB_API_URL`, `invalid GATEWAY_URL (need http:// or https://)`, `REVIEW_REPOS_FILE: <이유>`, `REVIEW_REPOS_FILE: cannot read`. 값(주소, 비밀)은 거부 글에 싣지 않는다.
 
 **대상 저장소 목록 `REVIEW_REPOS_FILE`.**
 ```json
@@ -107,14 +111,15 @@
 - `repo`: 에이전트 서버 `CODE_REPOS_FILE`의 이름(이름 규칙을 따른다).
 - `profile`: 리뷰에 쓸 프로파일 이름.
 - `comments`: `"summary"`(기본) 또는 `"inline"`.
-- 시작할 때 틀리면 시작을 거부한다. 이벤트마다 다시 읽고, 실행 중에 틀려지면 마지막 올바른 내용을 쓰고 기록한다(`code-repos.ts`와 같은 규칙).
+- 시작할 때 틀리면 시작을 거부한다. 이벤트마다 다시 읽고, 실행 중에 틀려지면 마지막 올바른 내용을 쓰고 기록한다(`code-repos.ts`와 같은 규칙. 로그 `repos file invalid`).
 
 **입구 1: `POST /github/webhook`** (`GITHUB_WEBHOOK_SECRET`이 있을 때만 있다).
 - `X-Hub-Signature-256`을 원본 본문의 HMAC-SHA256으로 검증한다(`timingSafeEqual`). 틀리면 401.
 - `X-GitHub-Event`가 `ping`이면 200. `pull_request`가 아니면 200으로 무시.
 - `action`이 `opened`, `reopened`, `ready_for_review`, `synchronize`일 때만 처리한다. 나머지는 200으로 무시.
-- `X-GitHub-Delivery`로 중복을 거른다(메신저 연결의 `seen/`과 같은 방식, 7일 뒤 지움).
-- 본문에서 쓰는 것은 `repository.full_name`과 `pull_request.number`뿐이다. 받으면 바로 202로 답하고 뒤에서 처리한다(GitHub는 10초 안에 답을 기다린다).
+- 서명이 맞는데 본문이 JSON이 아니면(웹훅의 Content type이 `application/json`이 아님) 200으로 무시하고 로그에 `webhook body not JSON`을 남긴다.
+- `X-GitHub-Delivery`로 중복을 거른다(메신저 연결의 `seen/`과 같은 방식, 7일 뒤 지움). 목록에 있는 저장소인 것을 본 뒤에 기록한다. 기록하지 못하면 503 `{"error":"state store unavailable"}`.
+- 본문에서 쓰는 것은 `repository.full_name`과 `pull_request.number`뿐이다. 받으면 바로 202 `{"accepted":true}`로 답하고 뒤에서 처리한다(GitHub는 10초 안에 답을 기다린다). 무시하는 경우는 모두 200 빈 본문이다.
 
 **입구 2: `POST /review`** (`REVIEW_TRIGGER_KEY`가 있을 때만 있다).
 - `Authorization: Bearer <REVIEW_TRIGGER_KEY>`. 틀리면 401.
@@ -124,12 +129,12 @@
 **처리 순서** (두 입구 공통. 입력은 `github`와 `number`뿐).
 1. 목록에서 저장소를 찾는다. 없으면 끝(웹훅은 조용히 무시).
 2. GitHub API `GET /repos/{github}/pulls/{number}`로 지금 상태를 읽는다: `state`, `draft`, `head.sha`, `base.ref`, `head.repo.full_name`, `base.repo.full_name`. 닫혔거나 초안이면 끝. 포크에서 온 PR(`head.repo`가 없거나 `base.repo`와 다름)도 끝(사용자 결정, 2026-11-24: 같은 저장소 안의 브랜치에서 온 PR만 리뷰한다. 로그에 `ignored`와 이유를 남긴다). 입구가 준 값은 믿지 않고 여기서 읽은 것만 쓴다.
-3. 같은 PR(`github#number`)의 리뷰가 돌고 있으면: 그 리뷰의 `head.sha`가 같으면 새 요청을 버리고, 다르면 돌던 것에 관문 `abort`를 보낸다. 멈춘 메시지 호출은 오류(`run aborted`)로 돌아온다. 그 결과는 버리고 댓글을 쓰지 않는다.
+3. 같은 PR(`github#number`)의 리뷰가 돌고 있거나 줄 서 있으면: 그 리뷰의 `head.sha`가 같으면 새 요청을 버리고(`ignored`, `duplicate`), 다르면 돌던 것에 관문 `abort`를 보낸다. 멈춘 메시지 호출은 오류(`run aborted`)로 돌아온다. 그 결과는 버리고 댓글을 쓰지 않는다(`discarded`, `superseded`. 실패 댓글도 쓰지 않는다). 요청은 받은 순서로 번호를 매기고, 1번의 PR 읽기가 늦게 끝난 앞 요청이 이미 뒤 요청이 맡은 PR을 덮지 못하게 버린다(`ignored`, `out of order`). 같은 PR의 리뷰는 앞의 것이 끝난 뒤에 돈다.
 4. 동시 실행 한도 안에서: 관문에 세션을 만든다(`POST /v1/sessions`, `{profile, name: "<github>#<number>"}`). 메시지 하나를 보낸다(아래 "에이전트에게 보내는 글"). 세션 만들기나 메시지가 503(서버가 꽉 참, 내려가는 중)이면 30초 간격으로 5번까지 다시 한다. 그 밖의 오류(사용량 한도 포함)는 실패로 끝낸다.
 5. 답을 받으면 PR을 다시 읽는다. `head.sha`가 바뀌었거나 닫혔으면 버린다(새 이벤트가 따로 온다).
 6. 답을 풀어 댓글을 쓴다(아래).
 7. 세션 정리(사용자 결정, 2026-11-24): 댓글까지 쓴 리뷰와 버린 리뷰(멈춤, 커밋 바뀜)의 세션은 지운다. 실패한 리뷰의 세션은 남긴다(원인을 대화 기록에서 본다). 남은 세션은 프로파일의 유휴 정리와 관리 화면의 세션 지우기에 맡긴다.
-- 실패(관문 오류, 시간 초과, 모델 오류)하면 요약 댓글 자리에 "자동 리뷰를 끝내지 못했습니다. (`<head 앞 7자>`)" 한 줄을 쓴다. 내부 주소나 오류 원문은 쓰지 않는다. 다시 돌리려면 PR을 닫았다 열거나 Actions 입구를 부른다.
+- 실패(관문 오류, 시간 초과, 모델 오류)하면 요약 댓글 자리에 "자동 리뷰를 끝내지 못했습니다. (`<head 앞 7자>`)" 한 줄을 쓴다(표시 댓글이 있으면 고쳐 쓴다). 내부 주소나 오류 원문은 쓰지 않는다. 다시 돌리려면 PR을 닫았다 열거나 Actions 입구를 부른다. 2번의 첫 PR 읽기가 실패하면 head를 모르므로 실패 댓글 없이 로그만 남긴다.
 - 서비스가 죽으면 돌던 리뷰는 잃는다. shortcut으로 적는다: 다시 시작해도 이어 하지 않는다, 필요해지면 상태 폴더에 진행 중 목록을 둔다.
 
 **에이전트에게 보내는 글** (서비스에 고정된 틀. 리뷰 관점은 프로파일의 `SYSTEM.md`가 정한다).
@@ -155,16 +160,24 @@
 
   **심각 (N)**
   - `src/a.ts:42` 내용
-  **경고 (N)** …
-  **제안 (N)** …
+
+  **경고 (N)**
+  - …
+
+  **제안 (N)**
+  - …
   ```
+  - 묶음 제목 앞마다 빈 줄을 둔다(마크다운이 제목을 앞 목록과 붙여 읽지 않게). 지적이 없는 묶음은 쓰지 않는다. 지적 본문의 줄 바꿈은 공백 하나로 바꾼다. 줄별 방식에서 줄별로 단 것이 있으면 맨 끝에 빈 줄과 "줄별 댓글 N개를 달았습니다."를 붙인다. 60,000자를 넘으면 자르고 `…(잘림)`을 붙인다.
 - `comments: "inline"`인 저장소: `GET /repos/{github}/pulls/{number}/files`(100개씩, 최대 3,000개)의 `patch`에서 새 파일 쪽 줄 번호 집합을 만든다. 지적의 `(path, line)`이 그 안에 있으면 줄별 댓글로, 없으면 요약 댓글 목록에 남긴다. 줄별 댓글은 리뷰 하나로 묶어 올린다(`POST /pulls/{number}/reviews`, `event: "COMMENT"`, `commit_id: head.sha`, 댓글마다 `path`, `line`, `side: "RIGHT"`). 이 호출이 422로 거절되면 줄별 댓글을 포기하고 모든 지적을 요약 댓글에 쓴다. 요약 댓글에는 줄별로 단 지적의 개수만 적는다.
 - 새 커밋의 리뷰가 올 때 지난 줄별 댓글은 건드리지 않는다(GitHub가 "outdated"로 접는다. 작성자 결정).
-- GitHub API 호출은 30초 제한, 5xx와 연결 실패는 2번 더 시도한다. 토큰은 로그에 쓰지 않는다.
+- GitHub API 호출은 30초 제한, 5xx와 연결 실패는 1초 뒤 2번 더 시도한다. 토큰은 로그에 쓰지 않는다. 던지는 오류는 상태 코드, `network`, `timeout`, `no login`(`GET /user`가 계정 이름을 주지 않음)뿐이다. 표시 댓글은 토큰 계정(`GET /user`의 `login`)이 쓴 것만 고친다.
 
 **상태 폴더** `<NFS_ROOT>/agent/review/seen/`: 웹훅 전달 ID의 sha256 앞 32자 이름의 빈 파일. 그 밖의 상태(돌고 있는 리뷰)는 메모리에 둔다. shortcut으로 적는다: 순서와 겹침 처리는 프로세스 하나 안에서만 맞다, 서비스를 여러 개 띄우려면 PR별 잠금을 더한다.
 
-**로그.** 표준 출력에 JSON 한 줄씩: 저장소, PR 번호, head 앞 7자, 프로파일, 세션, 걸린 시간, 결과(`posted`, `discarded`, `failed`, `ignored`), 지적 수. 답 내용과 예외 글은 쓰지 않는다.
+**로그.** 표준 출력에 JSON 한 줄씩(`"msg":"review"`): 저장소(`github`), PR 번호(`number`), head 앞 7자(`head`), 프로파일(`profile`), 세션(`session`), 걸린 시간(`ms`), 결과(`result`: `posted`, `discarded`, `failed`, `ignored`), 지적 수(`findings`), 이유(`reason`, 있을 때만). 답 내용과 예외 글은 쓰지 않는다.
+- `reason` 값: `ignored`는 `not found`, `closed`, `draft`, `fork`, `duplicate`, `out of order`. `discarded`는 `superseded`, `head changed`, `closed`. `failed`는 `gateway <상태 코드>`(0은 연결 실패나 대기 시간 초과), `github <상태 코드>`, `github network`, `github timeout`, `github no login`, `error`.
+- 그 밖의 오류 줄: `review failed`, `failure comment failed`, `using the last valid repository list`, `set the webhook content type to application/json`, `seen store failed`, `seen sweep failed`.
+- 멈출 때(SIGTERM/SIGINT) 돌고 있거나 줄 선 리뷰가 끝날 때까지 기다린다. 두 번째 신호는 기다리지 않고 끝낸다.
 
 ## 설계 3: 함께 주는 것
 - `package.json`에 `start:review-bridge`.

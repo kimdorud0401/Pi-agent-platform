@@ -521,6 +521,17 @@ test("code_at: Error가 아닌 거절이나 문자열이 아닌 결과는 고정
   await h.stop();
 });
 
+test("code_pr: Error가 아닌 거절이나 문자열이 아닌 결과는 pull request not available", async () => {
+  let n = 0;
+  const spec = fakeSpec({ codeAt: { toolPath: "x", handle: async () => "at", handlePr: async () => { if (n++ === 0) throw "secret path /x"; return 5 as any; } } });
+  const h = await piAdapter.start(spec);
+  await h.send(REQ('{"repo":"r1","number":3}', { title: "agent-server:code_pr" }), () => {});
+  await h.send(REQ('{"repo":"r1","number":3}', { title: "agent-server:code_pr" }), () => {});
+  const r = await uiResponses(spec.cwd, 2);
+  assert.deepEqual(r.map((x) => x.value), Array(2).fill('{"ok":false,"error":"pull request not available"}'));
+  await h.stop();
+});
+
 test("code_pr: handlePr가 있을 때만 --tools에 code_pr과 환경 AGENT_CODE_PR=1", () => {
   const withPr = fakeSpec({ codeAt: { toolPath: "/x/code-tool.ts", handle: async () => "", handlePr: async () => "" } });
   const a = piArgs(withPr);

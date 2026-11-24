@@ -46,6 +46,8 @@ test("code_pr 확장: AGENT_CODE_PR이 1일 때만 code_at과 함께 등록", ()
   const tools = loadAll("1");
   assert.deepEqual(tools.map((t) => t.name), ["code_at", "code_pr"]);
   assert.deepEqual(tools[1].parameters.required, ["repo", "number"]);
+  const { type, minimum } = tools[1].parameters.properties.number;
+  assert.deepEqual({ type, minimum }, { type: "integer", minimum: 1 });
 });
 
 test("code_pr 확장: 제목은 CODE_PR_TITLE, ok면 글, 아니면 그 오류", async () => {

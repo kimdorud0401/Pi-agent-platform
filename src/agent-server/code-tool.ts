@@ -29,7 +29,7 @@ export default function (pi: any): void {
   if (process.env.AGENT_CODE_PR === "1") {
     pi.registerTool(tool("code_pr", PR_TITLE, "pull request not available",
       "PR(병합 전 코드)의 폴더 경로와 변경분 파일 경로를 돌려준다. 돌려받은 경로를 read, grep, find, ls로 읽는다.",
-      { repo: REPO, number: { type: "number", description: "PR 번호" }, base: { type: "string", description: "병합 대상 브랜치. 비우면 배포 브랜치." },
+      { repo: REPO, number: { type: "integer", minimum: 1, description: "PR 번호" }, base: { type: "string", description: "병합 대상 브랜치. 비우면 배포 브랜치." },
         head: { type: "string", description: "기대하는 PR 맨 앞 커밋(40자). 다르면 실패한다." } }, ["repo", "number"]));
   }
 }

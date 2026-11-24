@@ -71,7 +71,5 @@ test("틀린 숫자는 거부한다", () => {
 });
 
 test("오류 글은 주소와 비밀을 싣지 않는다", () => {
-  try { readEnv({ ...base, GITHUB_API_URL: "http://secret-host", GITHUB_WEBHOOK_SECRET: "x" }); } catch (e: any) {
-    assert.ok(!/secret-host|gw:1/.test(e.message));
-  }
+  assert.throws(() => readEnv({ ...base, GITHUB_API_URL: "http://secret-host", GITHUB_WEBHOOK_SECRET: S }), (e: any) => /^invalid GITHUB_API_URL$/.test(e.message) && !/secret-host|gw:1/.test(e.message));
 });

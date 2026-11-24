@@ -117,7 +117,8 @@ class PiHandle implements AgentHandle {
     this.pid = proc.pid;
     if (codeAt) proc.onEvent((ev) => {
       if (ev.type !== "extension_ui_request" || ev.method !== "input" || (ev.title !== CODE_AT_TITLE && ev.title !== CODE_PR_TITLE)) return;
-      void this.answerCodeAt(ev.title === CODE_PR_TITLE ? codeAt.handlePr : codeAt.handle, ev.id, ev.placeholder);
+      const pr = ev.title === CODE_PR_TITLE;
+      void this.answerCodeAt(pr ? codeAt.handlePr : codeAt.handle, pr ? "pull request not available" : "repository not available", ev.id, ev.placeholder);
     });
     // The only onExit registration on the process (JsonlProcess cannot unsubscribe).
     proc.onExit(() => {
@@ -139,7 +140,7 @@ class PiHandle implements AgentHandle {
     }
   }
 
-  private async answerCodeAt(handle: ((args: any, signal: AbortSignal) => Promise<string>) | undefined, id: unknown, placeholder: unknown) {
+  private async answerCodeAt(handle: ((args: any, signal: AbortSignal) => Promise<string>) | undefined, fallback: string, id: unknown, placeholder: unknown) {
     let value: object;
     const ctl = new AbortController();
     this.codeCalls.set(ctl, id);
@@ -150,11 +151,11 @@ class PiHandle implements AgentHandle {
       else if (args === null || typeof args !== "object" || Array.isArray(args)) value = { ok: false, error: "bad request" };
       else {
         const text = await handle(args, ctl.signal);
-        value = typeof text === "string" ? { ok: true, text } : { ok: false, error: "repository not available" };
+        value = typeof text === "string" ? { ok: true, text } : { ok: false, error: fallback };
       }
     } catch (e) {
       // Only an Error carries text meant for the session; anything else gets the fixed phrase.
-      value = { ok: false, error: e instanceof Error ? e.message : "repository not available" };
+      value = { ok: false, error: e instanceof Error ? e.message : fallback };
     }
     if (this.codeCalls.delete(ctl)) this.reply(id, value);
   }

@@ -9,7 +9,7 @@ export type Github = {
 };
 
 const TAGS = { critical: "**심각**", warning: "**경고**", suggestion: "**제안**" };
-const MAX_PAGES = 30;
+const MAX_PAGES = 30, MAX_BODY = 60000; // one over-long comment makes GitHub reject the whole review
 
 // Thrown errors carry only the status, "network" or "timeout": never the token or the URL.
 export function githubClient(o: { apiUrl: string; token: string; fetch?: typeof fetch; retryMs?: number; timeoutMs?: number }): Github {
@@ -67,7 +67,11 @@ export function githubClient(o: { apiUrl: string; token: string; fetch?: typeof 
       return out;
     },
     async upsertSummary(repo, number, body) {
-      login ??= (await ok("GET", "/user")).login;
+      if (!login) {
+        const l = (await ok("GET", "/user"))?.login;
+        if (typeof l !== "string" || !l) throw new Error("no login");
+        login = l;
+      }
       for await (const items of pages(`/repos/${repo}/issues/${number}/comments`)) {
         const mine = items.find((c) => typeof c.body === "string" && c.body.startsWith(MARKER) && c.user?.login === login);
         if (mine) { await ok("PATCH", `/repos/${repo}/issues/comments/${mine.id}`, { body }); return; }
@@ -75,7 +79,7 @@ export function githubClient(o: { apiUrl: string; token: string; fetch?: typeof 
       await ok("POST", `/repos/${repo}/issues/${number}/comments`, { body });
     },
     async postInline(repo, number, head, findings) {
-      const comments = findings.map((f) => ({ path: f.path, line: f.line, side: "RIGHT", body: `${TAGS[f.severity]} ${f.body}` }));
+      const comments = findings.map((f) => ({ path: f.path, line: f.line, side: "RIGHT", body: `${TAGS[f.severity]} ${f.body}`.slice(0, MAX_BODY) }));
       const r = await call("POST", `/repos/${repo}/pulls/${number}/reviews`, { commit_id: head, event: "COMMENT", comments });
       if (r.status === 422) return false;
       if (r.status >= 300) throw new Error(String(r.status));

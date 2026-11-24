@@ -12,11 +12,18 @@ const isFinding = (v: any): v is Finding =>
 
 export function parseAnswer(answer: string): Parsed {
   const whole: Parsed = { summary: answer, findings: [], structured: false };
-  const last = [...answer.matchAll(/```json[ \t]*\r?\n([\s\S]*?)```/g)].at(-1);
+  const last = [...answer.matchAll(/```json[ \t]*\r?\n/g)].at(-1);
   if (!last) return whole;
+  const rest = answer.slice(last.index + last[0].length);
+  // A finding body may hold its own ``` snippet, so try every later fence from the last one back.
   let v: any;
-  try { v = JSON.parse(last[1]); } catch { return whole; }
-  if (typeof v !== "object" || v === null || typeof v.summary !== "string") return whole;
+  for (let end = rest.lastIndexOf("```"); end >= 0 && v === undefined; end = end ? rest.lastIndexOf("```", end - 1) : -1) {
+    try {
+      const x = JSON.parse(rest.slice(0, end));
+      if (typeof x === "object" && x !== null) v = x;
+    } catch { /* try an earlier fence */ }
+  }
+  if (v === undefined || typeof v.summary !== "string") return whole;
   const findings = Array.isArray(v.findings) ? v.findings.filter(isFinding).slice(0, MAX_FINDINGS).map(({ path, line, severity, body }: Finding) => ({ path, line, severity, body })) : [];
   return { summary: v.summary, findings, structured: true };
 }

@@ -84,3 +84,10 @@ test("promptFor는 도구 인자를 그대로 담는다", () => {
   assert.ok(p.includes(`repo="equip-control", number=12, base="main", head="${head}"`));
   assert.ok(p.includes("저장소 equip-control의 PR #12를 리뷰한다. 대상 브랜치는 main다."));
 });
+
+test("지적 본문에 코드 묶음이 있어도 읽는다", () => {
+  const body = "이렇게 고치세요:\n```ts\nconst a = 1;\n```";
+  const p = parseAnswer("설명\n" + block({ summary: "요약", findings: [f({ body })] }) + "\n끝");
+  assert.equal(p.structured, true);
+  assert.deepEqual(p.findings, [f({ body })]);
+});

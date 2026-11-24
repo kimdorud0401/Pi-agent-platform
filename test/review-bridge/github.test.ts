@@ -113,3 +113,20 @@ test("모든 요청에 인증 헤더가 있다", async () => {
     }
   } finally { await g.close(); }
 });
+
+test("postInline은 긴 지적 본문을 60,000자에서 자른다", async () => {
+  const { g, gh } = await setup();
+  try {
+    assert.equal(await gh.postInline("Team/Repo", 7, "b".repeat(40), [{ ...finding, body: "x".repeat(70000) }]), true);
+    assert.equal(g.state.requests.at(-1)!.body.comments[0].body.length, 60000);
+  } finally { await g.close(); }
+});
+
+test("upsertSummary는 login이 빈 값이면 댓글을 쓰지 않고 던진다", async () => {
+  const { g, gh } = await setup();
+  try {
+    g.state.login = "";
+    await assert.rejects(gh.upsertSummary("Team/Repo", 7, `${MARKER}\nx`), (e: Error) => e.message === "no login");
+    assert.equal(g.state.comments.length, 0);
+  } finally { await g.close(); }
+});

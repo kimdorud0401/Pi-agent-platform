@@ -48,23 +48,24 @@
 - 프로파일 쪽 스위치는 따로 두지 않는다. `codeRepos`에 그 이름을 넣은 프로파일의 세션이면 PR도 읽는다. 이유: 프로파일 형식과 관리 화면을 바꾸지 않아도 되고, 이미 그 저장소를 읽는 세션이 같은 저장소의 PR을 읽는 것은 권한이 넓어지는 정도가 작다. 주의사항 문서에 적는다.
 
 **도구.** `code-tool.ts`가 `code_pr`을 하나 더 등록한다. 세션이 읽을 수 있는 저장소 중 `pullRequests`가 켜진 것이 하나라도 있을 때만 `--tools`에 넣는다.
-- 인자: `repo`(이름), `number`(1 이상 정수), `base`(선택, 병합 대상 브랜치 이름. 비우면 그 저장소의 배포 브랜치).
+- 인자: `repo`(이름), `number`(1 이상 정수), `base`(선택, 병합 대상 브랜치 이름. 비우면 그 저장소의 배포 브랜치), `head`(선택, 기대하는 PR 맨 앞 커밋 40자).
+- `head`를 줬는데 받아 온 커밋과 다르면 `pull request head changed`로 끝낸다. 리뷰 연결 서비스는 GitHub API에서 읽은 값을 항상 넣는다. 이렇게 해야 서비스가 아는 커밋과 에이전트가 읽는 커밋이 같다.
 - `base`는 `[A-Za-z0-9._/-]`만, 200자 이하, `-`나 `/`로 시작하지 않고 `..`·`//`·`@{`가 없고 `/`·`.`·`.lock`으로 끝나지 않아야 한다. 틀리면 `bad base branch`.
 - 서버로 넘기는 길은 `code_at`과 같다(`ctx.ui.input`). 두 도구를 구분할 수 있게 요청에 도구 이름을 싣는다. 방법은 만드는 사람이 정한다(제목을 하나 더 두거나 본문에 `tool` 필드).
 
 **서버가 하는 일** (`code-repos.ts`에 `resolvePr` 추가. `resolve`와 같은 제한 시간·중단·기록 규칙).
 1. 저장소 확인: 이름이 설정에 있고, 세션에 허용됐고, `pullRequests`가 켜져 있어야 한다. 아니면 `unknown repository`(켜지지 않은 것도 같은 문구: 있는지 없는지 알려 주지 않는다).
-2. 받아 오기: `fetch.lock` 아래에서 `git fetch origin +refs/pull/<번호>/head:refs/pr/<번호>/head +refs/heads/<base>:refs/pr/<번호>/base`. 캐시하지 않고 호출마다 받는다(새 커밋을 바로 봐야 한다). 원본이 아직 없으면 먼저 기존 `doSync`로 복제한다. 받아 오기에 실패하면 가진 사본으로 답하지 않고 `pull request not available`로 끝낸다(낡은 PR을 리뷰하면 안 된다).
+2. 받아 오기: `fetch.lock` 아래에서 `git fetch origin +refs/pull/<번호>/head:refs/pr/<번호>/head +refs/heads/<base>:refs/pr/<번호>/base`. 캐시하지 않고 호출마다 받는다(새 커밋을 바로 봐야 한다). 원본이 아직 없으면 먼저 기존 `doSync`로 복제한다. 받아 오기에 실패하면 가진 사본으로 답하지 않고 `pull request not available`로 끝낸다(낡은 PR을 리뷰하면 안 된다). 3번의 커밋 셋도 같은 잠금 안에서 읽는다(같은 PR을 다른 `base`로 부르는 호출이 겹치면 `refs/pr/<번호>/base`가 덮이기 때문).
 3. 커밋 셋을 구한다: `head`, `base`(받아 온 대상 브랜치 맨 앞), `mergeBase`(`git merge-base base head`). 공통 조상이 없으면 `pull request not available`.
-4. `head`의 파일을 기존 `makeFolder`로 `at/<head>/`에 푼다(있으면 다시 쓴다). `.used`도 같은 방식으로 갱신한다. 세션당 20개 한도에 포함한다.
-5. 변경분 폴더 `pr/<head>-<mergeBase>/`를 만든다(임시 폴더에 쓰고 이름 바꾸기. 이미 있으면 다시 쓴다).
+4. `head`의 파일을 기존 `makeFolder`와 같은 방식으로 `pr/code/<head>/`에 푼다. 이미 있으면 그대로 쓴다(만든 폴더는 고치지 않는다). 새로 만들면 세션당 20개 한도에 포함한다. `at/`에는 넣지 않는다: `at/`는 배포 브랜치의 커밋만 담는다는 기존 약속(`2026-11-21-code-at-design.md`의 "배포 브랜치 밖의 이력을 읽지 않는다")을 PR을 켜지 않은 저장소와 `at/`에 대해 그대로 지킨다.
+5. 변경분 폴더 `pr/diff/<head>-<mergeBase>/`를 만든다(임시 폴더에 쓰고 이름 바꾸기. 이미 있으면 그대로 쓴다).
    - `changes.diff`: `git diff --no-ext-diff --no-textconv --no-color -M <mergeBase> <head>` (`core.quotepath=false`). GitHub의 "Files changed"와 같은 범위다.
    - `files.txt`: 같은 범위의 `--name-status`.
    - `REVIEW.md`: `mergeBase` 커밋의 저장소 맨 위에 `REVIEW.md`가 있으면 그 내용. 없으면 파일을 만들지 않는다. PR 브랜치가 아니라 병합 대상 쪽 것을 읽는다(PR 작성자가 규칙을 바꿔 리뷰를 피하지 못하게. 사용자 확인 2026-11-24).
 6. 답(글):
    ```
-   코드 경로: <…/at/<head>>
-   변경분: <…/pr/<head>-<mergeBase>/changes.diff>
+   코드 경로: <…/pr/code/<head>>
+   변경분: <…/pr/diff/<head>-<mergeBase>/changes.diff>
    바뀐 파일 목록: <…/files.txt>
    리뷰 규칙: <…/REVIEW.md>            ← 있을 때만
    PR: #<번호>, head <head 40자>, 대상 브랜치 <base> (<base 40자>), 공통 조상 <mergeBase 40자>
@@ -72,9 +73,10 @@
 - 변경분 파일 크기에는 한도를 두지 않는다. 에이전트는 `read`의 범위 읽기와 `grep`으로 나눠 읽는다.
 
 **읽기 허용과 정리.**
-- `specFor`: PR이 켜진 저장소는 `at/`와 함께 `pr/`도 허용 경로와 컨테이너 마운트(읽기 전용)에 넣는다. `repo.git`과 `tmp/`는 지금처럼 밖이다.
+- `specFor`: PR이 켜진 저장소는 `at/`와 함께 `pr/`도 허용 경로와 컨테이너 마운트(읽기 전용)에 넣는다. 컨테이너의 마운트는 시작할 때 고정되므로 `at/`처럼 세션을 시작하기 전에 `pr/`을 `mkdir`한다. `repo.git`과 `tmp/`는 지금처럼 밖이다.
+- 바뀌는 약속: PR을 켠 저장소에서는 그 저장소를 읽는 세션이 병합 전 코드(`pr/`)도 읽는다. `2026-11-21-code-at-design.md`의 "실패로 보는 것"과 `docs/code-at-cautions.md`에 이 예외를 적는다.
 - `[코드]` 묶음에 PR을 읽을 수 있는 저장소 이름과 `code_pr` 쓰는 법을 한 줄 더 쓴다.
-- 정리(`cleanup`): `pr/` 아래 폴더도 수정 시각이 `CODE_KEEP_DAYS`보다 오래되면 같은 방식(임시로 옮긴 뒤 삭제, 한 번에 5개 한도는 `at/`와 따로 셈)으로 지운다. `refs/pr/*`는 지우지 않는다. shortcut으로 코드에 적는다: 닫힌 PR의 참조가 원본에 쌓인다, 디스크가 문제 되면 오래된 참조 지우기를 더한다.
+- 정리(`cleanup`): `pr/code/`와 `pr/diff/` 아래 폴더도 수정 시각이 `CODE_KEEP_DAYS`보다 오래되면 같은 방식(임시로 옮긴 뒤 삭제, 한 번에 5개 한도는 `at/`와 따로 셈)으로 지운다. `refs/pr/*`는 지우지 않는다. shortcut으로 코드에 적는다: 닫힌 PR의 참조가 원본에 쌓인다, 디스크가 문제 되면 오래된 참조 지우기를 더한다.
 
 **서브에이전트.** 자식 Pi는 `code_pr`을 부를 수 없지만(내장 도구만 받는다) 부모와 같은 경로를 읽는다. 부모가 `code_pr`을 부르고 받은 경로를 작업 글에 넣는다. `extensions/subagent/agents/reviewer.md`를 그에 맞게 고친다: `git diff` 대신 "작업 글에 적힌 변경분 파일과 코드 폴더를 읽는다", 도구 줄에서 `bash`를 뺀다. 자동 리뷰는 서브에이전트 없이도 돈다. 큰 PR을 나눠 볼 때만 쓴다.
 
@@ -124,8 +126,8 @@
 **처리 순서** (두 입구 공통. 입력은 `github`와 `number`뿐).
 1. 목록에서 저장소를 찾는다. 없으면 끝(웹훅은 조용히 무시).
 2. GitHub API `GET /repos/{github}/pulls/{number}`로 지금 상태를 읽는다: `state`, `draft`, `head.sha`, `base.ref`. 닫혔거나 초안이면 끝. 입구가 준 값은 믿지 않고 여기서 읽은 것만 쓴다.
-3. 같은 PR(`github#number`)의 리뷰가 돌고 있으면: 그 리뷰의 `head.sha`가 같으면 새 요청을 버리고, 다르면 돌던 것에 관문 `abort`를 보내고 그 결과는 버린다.
-4. 동시 실행 한도 안에서: 관문에 세션을 만든다(`POST /v1/sessions`, `{profile, name: "<github>#<number>"}`). 메시지 하나를 보낸다(아래 "에이전트에게 보내는 글").
+3. 같은 PR(`github#number`)의 리뷰가 돌고 있으면: 그 리뷰의 `head.sha`가 같으면 새 요청을 버리고, 다르면 돌던 것에 관문 `abort`를 보낸다. 멈춘 메시지 호출은 오류(`run aborted`)로 돌아온다. 그 결과는 버리고 댓글을 쓰지 않으며 세션은 지운다.
+4. 동시 실행 한도 안에서: 관문에 세션을 만든다(`POST /v1/sessions`, `{profile, name: "<github>#<number>"}`). 메시지 하나를 보낸다(아래 "에이전트에게 보내는 글"). 세션 만들기나 메시지가 503(서버가 꽉 참, 내려가는 중)이면 30초 간격으로 5번까지 다시 한다. 그 밖의 오류(사용량 한도 포함)는 실패로 끝낸다.
 5. 답을 받으면 PR을 다시 읽는다. `head.sha`가 바뀌었거나 닫혔으면 버린다(새 이벤트가 따로 온다).
 6. 답을 풀어 댓글을 쓴다(아래).
 7. 세션을 지운다(성공·실패 모두. 작성자 결정: 리뷰마다 세션이 쌓이지 않게. 무엇을 했는지는 이 서비스 로그와 관문 감사 로그에 남는다).
@@ -135,7 +137,7 @@
 **에이전트에게 보내는 글** (서비스에 고정된 틀. 리뷰 관점은 프로파일의 `SYSTEM.md`가 정한다).
 ```
 저장소 <repo>의 PR #<number>를 리뷰한다. 대상 브랜치는 <base.ref>다.
-1. code_pr 도구를 repo="<repo>", number=<number>, base="<base.ref>"로 부른다.
+1. code_pr 도구를 repo="<repo>", number=<number>, base="<base.ref>", head="<head.sha>"로 부른다.
 2. 리뷰 규칙 파일이 있으면 먼저 읽고 따른다.
 3. 바뀐 파일 목록과 변경분을 읽고, 필요하면 코드 경로에서 주변 코드를 읽는다.
 4. 마지막 답은 아래 JSON 하나만 ```json 묶음으로 낸다. line은 PR 쪽(새 파일) 줄 번호다.

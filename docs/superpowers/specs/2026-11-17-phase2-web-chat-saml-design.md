@@ -2,11 +2,13 @@
 
 상위 설계: `2026-11-17-agent-server-design.md` (9장 인증, 10장 외부 접점, 14장 단계 순서). 이 문서는 그 결정 위에서 2단계에 필요한 것만 정한다.
 
+2026-11-25에 코드(커밋 `d19df15`)와 대조해 고쳤다. 2단계 뒤에 바뀐 것은 그 자리에 **[바뀜]** 으로 적었다. 큰 것만 꼽으면: 화면의 기본 로그인이 아이디·비밀번호가 됐고(인증키 로그인은 바꿔서 씀), 기준 세션·복사가 없어졌고, 주소가 `/v1` 아래로 갔고, 관리 화면이 왼쪽 메뉴의 13개 화면으로 늘어 모델·스킬·MCP도 화면에서 고친다(`2026-11-18-admin-pi15-design.md`). SAML은 아직 붙이지 않았다.
+
 ## 1. 목적과 범위
 
-사람이 브라우저로 사내 SSO 로그인 후 프로파일을 고르고, 세션을 만들거나 복사하고, 대화하게 한다. 관리자는 같은 화면에서 사용자 권한, 인증키, 프로파일을 관리한다.
+사람이 브라우저로 사내 SSO 로그인 후 프로파일을 고르고, 세션을 만들고(복사는 2026-11-19에 없앰), 대화하게 한다. 관리자는 같은 화면에서 사용자 권한, 인증키, 프로파일을 관리한다.
 
-- 포함: 로그인 쿠키와 SAML이 붙을 로그인 지점, 인증키로 하는 임시 로그인, `users.json` 사용자 권한, `/admin/users`, `/admin/profiles` API, 웹 채팅 화면(사용자 화면 + 관리자 화면)
+- 포함: 로그인 쿠키와 SAML이 붙을 로그인 지점, 인증키로 하는 임시 로그인, `users.json` 사용자 권한, `/v1/admin/users`, `/v1/admin/profiles` API, 웹 채팅 화면(사용자 화면 + 관리자 화면)
 - 제외: SAML 연동 코드(사용자가 사내 코드를 준 뒤 붙임), MCP 접점(3단계), 컨테이너 격리(4단계), 메신저(6단계), SAML 로그아웃 연동(IdP 쪽 세션까지 끊는 SLO)
 - 실패로 보는 것: 로그인 사용자가 권한 밖 프로파일·세션에 접근 가능함, 화면이 외부 인터넷 자원(CDN, 글꼴)을 불러옴, 관문을 여러 대 띄웠을 때 로그인이 풀림
 
@@ -23,9 +25,10 @@
 **[결정: 사용자] SAML 연동 코드는 미룬다.** 사용자가 나중에 사내 SAML 인증 코드를 따로 주면 그것을 참고해 붙인다. 2단계에서는 SAML이 붙을 자리만 만든다:
 
 - 로그인 지점 함수 하나: `establishLogin(reply, subject)` — 사용자 등록·갱신(`users.json`, `lastLoginAt`) 후 로그인 쿠키 발급. SAML 코드는 사번을 확인한 뒤 이 함수만 부르면 된다
-- **[내 판단] 임시 로그인**: `POST /auth/key-login { key }` — 인증키로 로그인해 같은 쿠키를 받는다. 키의 subject가 사번 자리에 들어간다. 키 권한이 아니라 `users.json` 권한을 쓰는 것은 SAML 로그인과 같다. 다만 `users.json`에 없는 subject면 키의 권한으로 미리 등록한다(관리자가 처음 쓸 수 있게). SAML이 붙은 뒤에도 남겨 두고 설정 `KEY_LOGIN=false`로 끌 수 있다
+- **[내 판단] 임시 로그인**: `POST /auth/key-login { key }` — 인증키로 로그인해 같은 쿠키를 받는다. 키의 subject가 사번 자리에 들어간다. 키 권한이 아니라 `users.json` 권한을 쓰는 것은 SAML 로그인과 같다. 다만 `users.json`에 없는 subject면 키의 권한으로 미리 등록한다(관리자가 처음 쓸 수 있게) **[바뀜]** 구현은 권한 없이 등록한다. 관리자가 권한을 주며, 처음 쓰는 관리자는 `ADMIN_SUBJECTS`나 기본 계정 `admin`으로 들어온다. SAML이 붙은 뒤에도 남겨 두고 설정 `KEY_LOGIN=false`로 끌 수 있다
+- **[이후 더함]** `POST /auth/password-login {id, password}`(화면의 기본 로그인. 같은 아이디로 5번 틀리면 5분 잠금), `POST /auth/password {current, password}`(자기 비밀번호 바꾸기). 비밀번호는 `users.json`에 scrypt 해시로만 저장하고, 비밀번호가 있는 계정이 하나도 없으면 관문이 처음 뜰 때 `admin`/`pass00` 관리자를 만든다
 - `POST /auth/logout` → 쿠키 삭제
-- `GET /auth/me` → 현재 사용자(사번, 관리자 여부, 허용 프로파일). 미로그인 401
+- `GET /auth/me` → 현재 사용자(사번, 관리자 여부, 허용 프로파일, 그리고 이후 더한 `chat`·`hasPassword`). 미로그인 401
 
 SAML을 붙일 때 남은 것(참고용, 2단계 범위 아님): IdP로 이동, ACS에서 응답 검사(서명·대상·만료·InResponseTo), 사번 추출(기본 NameID 또는 설정한 속성), SP 메타데이터.
 
@@ -33,39 +36,42 @@ SAML을 붙일 때 남은 것(참고용, 2단계 범위 아님): IdP로 이동, 
 
 **CSRF [내 판단]**: 쿠키로 인증된 요청 중 GET이 아닌 것은 `Origin` 헤더가 관문 공개 주소(`PUBLIC_URL`)와 같아야 한다. 인증키(Bearer) 요청은 검사하지 않는다.
 
-**인증 순서**: `Authorization: Bearer`가 있으면 인증키로만 판단(쿠키 무시). 없으면 쿠키. 둘 다 같은 `Caller` 형태(subject, profiles, admin, canWriteBaseSession)로 바뀌어 기존 처리기를 그대로 쓴다.
+**인증 순서**: `Authorization: Bearer`가 있으면 인증키로만 판단(쿠키 무시). 없으면 쿠키. 둘 다 같은 `Caller` 형태(subject, profiles, admin)로 바뀌어 기존 처리기를 그대로 쓴다(`canWriteBaseSession`은 기준 세션과 함께 없앴다).
 
 ## 4. 사용자 권한 (`auth/users.json`)
 
 ```json
-{ "users": { "<사번>": { "admin": false, "profiles": [], "canWriteBaseSession": false, "disabled": false, "createdAt": "...", "lastLoginAt": "..." } } }
+{ "users": { "<사번>": { "admin": false, "profiles": [], "chat": false, "disabled": false, "passwordHash": "...(선택)", "createdAt": "...", "lastLoginAt": "..." } } }
 ```
 
 - 처음 로그인한 사용자는 권한 없이 등록된다(상위 설계 9장). 권한 없는 사용자는 화면에서 "관리자에게 프로파일 권한을 요청하세요"를 본다
+- **[이후 더함]** 채팅 권한 `chat`: 꺼져 있으면 쿠키로 부르는 `/v1`(관리 주소 제외)이 403 `chat not allowed`이고 화면은 "채팅 사용 권한이 없습니다. 관리자에게 요청하세요."를 보여 준다. 새 사용자는 꺼진 채 시작하고 관리자는 항상 켜져 있다. 인증키 호출에는 적용하지 않는다
 - 최초 관리자: 환경변수 `ADMIN_SUBJECTS`(쉼표 구분 사번). 이 목록의 사용자는 `users.json`과 관계없이 관리자다. 정지(`disabled`)도 적용되지 않는다 — 잠겨서 아무도 관리하지 못하는 상황을 막기 위해
 - `disabled: true`면 쿠키가 유효해도 401
-- 저장은 기존 `keys.json`과 같은 방식(전체 읽고 원자적으로 다시 쓰기). 같은 순간 두 관리자의 수정은 하나가 사라질 수 있다(기존 `shortcut:`과 같은 한계). `lastLoginAt`은 로그인 때만 쓴다
+- 저장은 기존 `keys.json`과 같은 방식(전체 읽고 원자적으로 다시 쓰기). 같은 순간 두 관리자의 수정은 하나가 사라질 수 있다(기존 `shortcut:`과 같은 한계) **[바뀜]** 지금은 `users.json`과 `keys.json`을 잠금 폴더(`<파일>.lock`) 안에서 읽고 고쳐 쓰므로 겹친 수정이 사라지지 않는다. 잠금을 5초 안에 잡지 못하면 그 요청은 503이다. `lastLoginAt`은 로그인 때만 쓴다
 - 인증키의 subject와 사번은 같은 이름 공간이다. 같은 값이면 같은 사람으로 보고 세션 소유권이 같다 **[내 판단]**
 
-## 5. 관리자 API (모두 관리자 전용, 기존 `/admin/keys`와 같은 경로 규칙)
+## 5. 관리자 API (모두 관리자 전용, 기존 `/v1/admin/keys`와 같은 경로 규칙)
+
+아래 표의 주소는 모두 `/v1` 아래다(`/v1/admin/users` 등). 지금의 전체 관리 주소는 `docs/design-overview.html` 표 8·42·43에 있다.
 
 | 요청 | 기능 |
 |---|---|
 | `GET /admin/users` | 사용자 목록 |
-| `PUT /admin/users/{사번}` | `admin`, `profiles`, `canWriteBaseSession`, `disabled` 지정. 없는 사번이면 미리 등록 |
+| `PUT /admin/users/{사번}` | `admin`, `profiles`, `disabled`, `chat` 지정. 없는 사번이면 미리 등록 |
 | `DELETE /admin/users/{사번}` | 삭제(다음 로그인 때 권한 없이 다시 등록됨) |
 | `GET /admin/profiles` | 프로파일 목록 |
-| `POST /admin/profiles` | 새 프로파일. 기존 프로파일을 원본으로 복사(`{ name, from }`)한다. `agent/`에 모델 접속 정보가 필요하기 때문 |
+| `POST /admin/profiles` | 새 프로파일. 기존 프로파일을 원본으로 복사(`{ name, from }`)한다. `agent/`에 모델 접속 정보가 필요하기 때문. 이후 복사 없이 새로 만들기(`{ name, runtimeVersion, model 또는 refs+default }`)와 삭제(`DELETE`, 세션이 있으면 409)를 더했다 |
 | `GET /admin/profiles/{이름}` | `profile.json`과 `agent/SYSTEM.md` 내용 |
 | `PUT /admin/profiles/{이름}` | `profile.json`과(또는) `SYSTEM.md` 저장. `profile.json`은 저장 전에 1단계의 `loadProfile` 검사와 같은 규칙으로 검사해 틀리면 422 |
 
-**[내 판단]** 프로파일 API는 `profile.json`과 `SYSTEM.md`만 다룬다. `models.json`(접속 키 포함), skills, extensions, `mcp.json`은 NFS에서 직접 편집한다. 키가 화면에 나오지 않게 하고 범위를 줄이기 위해서다. 자기 자신의 관리자 권한은 API로 뺄 수 없다(실수로 잠기는 것 방지).
+**[내 판단]** 프로파일 API는 `profile.json`과 `SYSTEM.md`만 다룬다. `models.json`(접속 키 포함), skills, extensions, `mcp.json`은 NFS에서 직접 편집한다. 키가 화면에 나오지 않게 하고 범위를 줄이기 위해서다. **[바뀜 2026-11-18]** 모델·스킬·MCP·Pi 설정·프롬프트 템플릿도 화면과 API로 고친다. 키와 토큰은 응답에 "설정됨"으로만 나온다. NFS에서만 고치는 것은 `extensions/`와 `AGENTS.md`다. 자기 자신의 관리자 권한은 API로 뺄 수 없다(실수로 잠기는 것 방지).
 
 ## 6. 웹 채팅 화면
 
 `web/` 폴더의 React + Vite 앱. 빌드 결과를 관문이 `/` 아래에서 제공하고, 알 수 없는 경로는 `index.html`로 보낸다(API·auth 경로 제외). 화면은 1단계 REST API와 위 관리자 API만 쓴다.
 
-사용자 화면:
+사용자 화면(처음 설계의 그림. 지금 화면은 `docs/design-overview.html` 그림 4: 왼쪽 메뉴, 기준 세션·복사 없음, 모델 선택, 파일 첨부, 답 평가, 위키 보기):
 ```
 ┌ 프로파일 ▾ ┬──────────────────────────────────┐
 │ [lot 검색 ] │  세션: lot-A123 (복사본)   [중단] │
@@ -77,11 +83,11 @@ SAML을 붙일 때 남은 것(참고용, 2단계 범위 아님): IdP로 이동, 
 │             │  [ 메시지 입력…            ] [전송] │
 └─────────────┴──────────────────────────────────┘
 ```
-- 프로파일 선택, lot으로 걸러 보는 세션 목록(기준/내 세션), 새 세션(lot 입력), 기준 세션 복사(⧉), 대화(SSE 실시간, 도구 호출은 접어서 표시), 이력 불러오기, 중단, 삭제
+- 프로파일 선택, lot으로 걸러 보는 세션 목록(내 세션, 관리자에게는 다른 사용자 세션), 새 세션(lot 입력), 대화(SSE 실시간, 도구 호출은 접어서 표시), 이력 불러오기, 중단, 삭제. 처음 설계의 "기준/내 세션" 구분과 기준 세션 복사(⧉)는 없앴다
 - 응답은 마크다운으로 표시. HTML은 그대로 그리지 않는다(XSS 방지)
 - 오류 상태(503 재시도, 권한 없음, 로그인 만료 → 로그인으로 이동)를 화면에 표시
 
-관리자 화면(관리자에게만 메뉴 표시): 사용자 권한 표, 인증키 발급(원문은 한 번만 표시)·폐기, 프로파일 목록·새로 만들기·`profile.json`/`SYSTEM.md` 편집.
+관리자 화면(관리자에게만 메뉴 표시): 사용자 권한 표, 인증키 발급(원문은 한 번만 표시)·폐기, 프로파일 목록·새로 만들기·`profile.json`/`SYSTEM.md` 편집. 지금은 왼쪽 메뉴의 관리 화면 13개이고(사용자·접근 3, 에이전트 설정 5, 운영 현황 5), 인증키 원문은 `COOKIE_SECRET`이 있으면 다시 볼 수 있다.
 
 ## 7. 설정 (관문 환경변수 추가)
 
@@ -94,7 +100,7 @@ SAML을 붙일 때 남은 것(참고용, 2단계 범위 아님): IdP로 이동, 
 | `SESSION_HOURS` | 아니오 | 로그인 유지 시간, 기본 8 |
 | `COOKIE_SECURE` | 아니오 | 기본 true. 개발 때만 false |
 
-`COOKIE_SECRET`이 없으면 쿠키 로그인은 꺼지고 인증키(Bearer)만 동작한다(1단계와 같음). SAML 설정 항목은 SAML을 붙일 때 정한다.
+`COOKIE_SECRET`이 없으면 쿠키 로그인은 꺼지고 인증키(Bearer)만 동작한다(1단계와 같음). 이후 `COOKIE_SECRET`은 인증키 원문을 암호화해 저장하는 데에도 쓴다(바꾸면 로그인이 풀리고 저장된 원문을 다시 볼 수 없다). SAML 설정 항목은 SAML을 붙일 때 정한다.
 
 ## 8. 시험
 

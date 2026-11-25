@@ -2,11 +2,13 @@
 
 상위 설계: `2026-11-17-agent-server-design.md` 10장("MCP: 관문의 `/mcp`(streamable HTTP). 위 API와 같은 처리기를 도구로 노출한다: 프로파일 목록, 세션 목록·생성·복사, 메시지 전송, 이력 조회"). 1·2단계 결과 위에서 3단계에 필요한 것만 정한다.
 
+2026-11-25에 코드(커밋 `d19df15`)와 대조해 고쳤다. 바뀐 것: 세션 복사를 없애면서 `copy_session` 도구와 `create_session`의 `base` 입력이 빠져 **도구는 6개**다. `list_profiles`의 결과에는 채팅에서 고를 수 있는 모델 목록 `models`가 더해졌다(모델을 바꾸는 도구는 없다).
+
 ## 1. 목적과 범위
 
 사람(MCP를 쓰는 사내 AI 도구)과 외부 시스템이 MCP로 같은 기능을 쓰게 한다. 상위 설계 1장의 "사람은 MCP 기반 대응 매뉴얼, 시스템도 MCP 기반 조치 방법"을 받는 접점이다.
 
-- 포함: 관문의 `/mcp` 경로, 도구 7개(아래), 인증키 인증, 감사 로그
+- 포함: 관문의 `/mcp` 경로, 도구 6개(아래. 처음 설계는 `copy_session`을 포함한 7개), 인증키 인증, 감사 로그
 - 제외: 관리자 기능(키·사용자·프로파일 관리)은 MCP로 열지 않는다. 쿠키 로그인은 MCP에 쓰지 않는다. MCP 리소스·프롬프트 기능, 서버→클라이언트 요청(sampling 등)
 - 실패로 보는 것: MCP로 REST보다 넓은 권한을 얻음, 긴 응답 중 연결이 끊기면 같은 메시지가 두 번 처리됨, 관문 여러 대에서 MCP 세션이 특정 관문에 묶여 동작이 깨짐
 
@@ -26,11 +28,10 @@
 
 | 도구 | 입력 | 결과 | REST 대응 |
 |---|---|---|---|
-| `list_profiles` | 없음 | 프로파일 이름·모델 목록 | `GET /v1/profiles` |
+| `list_profiles` | 없음 | 프로파일 목록 `[{name, agent, model, models}]` | `GET /v1/profiles` |
 | `list_sessions` | `profile`, `lot?` | 세션 목록 | `GET /v1/sessions` |
-| `create_session` | `profile`, `lot?`, `base?`, `name?` | 세션 정보 | `POST /v1/sessions` |
-| `copy_session` | `profile`, `id`, `name?` | 새 세션 정보 | `POST .../copy` |
-| `send_message` | `profile`, `id`, `message`, `timeoutSec?` | 최종 답변 `text`, 있으면 `structured` | `POST .../messages`(완료까지 대기) |
+| `create_session` | `profile`, `lot?`, `name?` | 세션 정보 | `POST /v1/sessions` |
+| `send_message` | `profile`, `id`, `message`, `timeoutSec?`(1~3600, 생략하면 600) | 최종 답변 `text`, 있으면 `structured` | `POST .../messages`(완료까지 대기) |
 | `get_history` | `profile`, `id` | 대화 이력 | `GET .../messages` |
 | `abort` | `profile`, `id` | 확인 | `POST .../abort` |
 
@@ -42,7 +43,7 @@
 ## 5. 긴 응답
 
 `send_message`는 답변이 끝날 때까지 기다린다(REST의 비스트림과 같음). 기다리는 동안:
-- **[내 판단]** 클라이언트가 진행 토큰(progressToken)을 보냈으면 에이전트의 글 조각·도구 시작을 진행 알림(`notifications/progress`)으로 보낸다. 안 보냈으면 보내지 않는다
+- **[내 판단]** 클라이언트가 진행 토큰(progressToken)을 보냈으면 에이전트의 글 조각·도구 시작을 진행 알림(`notifications/progress`)으로 보낸다. 안 보냈으면 보내지 않는다. 구현은 알림을 250ms마다 묶어 보내고 쌓인 글의 마지막 2,000자만 담는다(답 전체는 결과에 온다)
 - 연결이 끊겨도 서버 작업은 계속된다(1단계와 같음). 같은 메시지를 다시 보내지 않도록 결과는 `get_history`로 확인하라고 도구 설명에 적는다
 - 재시도 규칙은 1단계 관문과 같다: 전달이 안 됐음이 확실할 때만 다른 서버로 다시 보낸다
 
@@ -56,7 +57,7 @@ REST와 같은 한 줄 형식에 `route: "mcp"`, `tool: <이름>`, 검사를 통
 
 ## 8. 시험
 
-- 공식 SDK 클라이언트로 관문 `/mcp`에 붙어 도구 목록 확인, 7개 도구를 가짜 Pi 스택에서 실행
+- 공식 SDK 클라이언트로 관문 `/mcp`에 붙어 도구 목록 확인, 6개 도구를 가짜 Pi 스택에서 실행
 - 권한: 키에 없는 프로파일 → 도구 오류(403), 정지된 subject → 401, 키 없음 → 401
 - `send_message`: `responseSchema` 프로파일에서 `structuredContent`, 시간 초과 → 504 오류, 진행 토큰이 있으면 진행 알림 수신
 - 관문 두 대: 요청마다 다른 관문으로 보내도 동작(상태 없음 확인)
@@ -66,7 +67,7 @@ REST와 같은 한 줄 형식에 `route: "mcp"`, `tool: <이름>`, 검사를 통
 
 ## 9. 구현자에게 맡기는 것
 
-SDK 버전 선택(2주 이상 지난 안정판, 사내 미러 확인 필요), 처리기 추출 방식, 도구 설명 문구.
+SDK 버전 선택(2주 이상 지난 안정판, 사내 미러 확인 필요. 지금은 `@modelcontextprotocol/sdk` 1.32.2로 고정), 처리기 추출 방식, 도구 설명 문구.
 
 ## 10. 미확인
 

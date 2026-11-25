@@ -4,6 +4,8 @@
 
 운영 절차는 `docs/runbook.md`(해당 장)와 `docs/ops-manual.html`에 있다. 이 문서는 **왜 이렇게 만들었는지**와 데이터·경로의 모양을 적는다.
 
+2026-11-25에 코드(커밋 `d19df15`)와 대조해 고쳤다. 이 문서 뒤에 바뀐 것: 관리 화면이 위쪽 탭에서 왼쪽 메뉴(관리 화면 13개)로 바뀌었고, `canWriteBaseSession`을 없앴고, `keys.json`·`users.json` 저장에 잠금이 생겼고, 하루 한도·답 평가·자료 라이브러리·프로파일 다시 시작·확장 목록이 더해졌다. 그 자리에 **[바뀜]** 으로 적었다.
+
 ## 1. 목적과 범위
 
 2단계(웹 화면) 이후 관리자가 NFS에 직접 파일을 써야 했던 일(프로파일 만들기, 모델·도구 설정, 키 관리)을 관리 화면으로 옮기고, Pi 1.5 이상이 폴더에서 자동으로 읽는 것들(모델 서버, MCP, 스킬, `settings.json`, 프롬프트 파일)을 **정해진 경로와 형식으로만** 쓰게 하는 화면을 더한다. 요구사항은 `docs/improve1.md`의 목록이다.
@@ -36,7 +38,7 @@
 | 항목 | 결정 |
 |---|---|
 | B-9 | 관리자 **부여**와 **정지**를 켤 때만 인라인 확인("예/아니오"), 끌 때는 바로 적용 |
-| C-9 | `PUT /v1/admin/keys/:id`가 `profiles`·`admin`·`canWriteBaseSession`·`expiresAt`만 고친다(해시·원문·대상·발급일은 그대로). `expiresAt: null`은 만료 제거, 지난 날짜는 즉시 만료(발급은 지난 날짜를 계속 거절) |
+| C-9 | `PUT /v1/admin/keys/:id`가 `profiles`·`admin`·`expiresAt`만 고친다(`canWriteBaseSession`은 2026-11-19에 없앰)(해시·원문·대상·발급일은 그대로). `expiresAt: null`은 만료 제거, 지난 날짜는 즉시 만료(발급은 지난 날짜를 계속 거절) |
 | C-11 | 감사 로그: 관리 변경(`/v1/admin/*`의 GET 아닌 요청, 거부된 시도 포함), 로그인(성공·실패·잠금), 본인 비밀번호 변경, **인증키 원문 보기**(GET이지만 비밀을 내주므로, 대상=키 id). 본문·키·비밀번호는 기록하지 않는다. 90일 보관. 인증 안 된 요청(401)은 기록하지 않는다 |
 | D-2 | `profile.json`의 `piContextFiles`·`piMcp`·`piExtensions`(불리언, 없으면 true)가 false이면 `--no-context-files`·`--no-mcp`·`--no-extensions`. 손으로 만든 프로파일은 그대로(켜짐), 웹에서 만든 1.5 이상 프로파일은 꺼진 채 시작. 화면에 경고가 달린 스위치 |
 | D-3 | 모델 저장은 제공자의 다른 필드와 같은 id 모델의 다른 필드를 보존하고, 새로 보내지 않으면 `api`도 유지한다. 직접 입력(`internal`)의 기본값은 그대로 64000/4096 |
@@ -129,8 +131,8 @@ MCP 도구는 도구 허용 목록(`allowShellWithoutContainer`)과 경로 차�
 
 | 파일 | 쓰는 쪽 → 읽는 쪽 | 내용 |
 |---|---|---|
-| `auth/keys.json` | 관문 | 키 해시, `enc`(암호화된 원문, 선택), 대상, 프로파일, 관리자·기준 세션 권한, 만료, 발급일 |
-| `auth/users.json` | 관문 | 사용자별 권한(`admin`, `profiles`, `canWriteBaseSession`, `disabled`, `chat`), `passwordHash`(선택), 마지막 로그인 |
+| `auth/keys.json` | 관문 | 키 해시, `enc`(암호화된 원문, 선택), 대상, 프로파일, 관리자 권한, 만료, 발급일 |
+| `auth/users.json` | 관문 | 사용자별 권한(`admin`, `profiles`, `disabled`, `chat`), `passwordHash`(선택), 마지막 로그인 |
 | `auth/model-servers.json` | 관문 | `{servers:{<이름>:{baseUrl, api, apiKey(이스케이프), headers?, compat?, models:[…], updatedAt}}}` |
 | `auth/mcp-servers.json` | 관문 | `{servers:{<이름>:{url, tokenHeader, token?(헤더 값 전체, 이스케이프), description?, exposure, hiddenTools?, timeoutSec?, updatedAt}}}` |
 | `skill-library/<이름>/…` | 관문 | 스킬 보관함(`SKILL.md` + 보조 파일) |
@@ -160,15 +162,16 @@ MCP 도구는 도구 허용 목록(`allowShellWithoutContainer`)과 경로 차�
 | 스킬 | `GET /v1/admin/skills`, `GET·PUT·DELETE /v1/admin/skills/:name`, `PUT /v1/admin/profiles/:name/skills` |
 | Pi 설정·프롬프트 | `GET·PUT /v1/admin/profiles/:name/settings`, `GET …/prompts`, `GET·PUT·DELETE …/prompts/:prompt`, `PUT …/profiles/:name`의 `promptMode` |
 | 현황 | `GET /v1/admin/servers`, `/lots`, `/bridge`, `/audit`, `/usage` |
+| 이후 더한 것 | `GET·PUT /v1/admin/limits`(하루 한도), `GET /v1/admin/feedback`(답 평가), `GET·PUT /v1/admin/library`(자료 라이브러리 등록부), `POST /v1/admin/profiles/:name/restart`, `GET /v1/admin/profiles/:name/extensions` |
 | 세션 | `GET /v1/profiles`(`models` 포함, 인증된 사용자), `PUT /v1/sessions/:profile/:id/model` |
 | 에이전트 서버 내부 | `PUT /internal/sessions/:profile/:id/model` 등 기존 `/internal/...`(토큰 필요) |
 
-관리 화면의 탭은 채팅, 사용자, 인증키, 프로파일 관리, 모델 서버, 세션, 현황, 서버, 스킬, MCP, 사용량, 감사 로그이고, 현재 탭은 주소의 `#` 뒤에 남는다. 저장하지 않은 편집이 있는 탭·프로파일을 떠나면 확인을 묻는다.
+관리 화면의 탭은 채팅, 사용자, 인증키, 프로파일 관리, 모델 서버, 세션, 현황, 서버, 스킬, MCP, 사용량, 감사 로그이고, 현재 탭은 주소의 `#` 뒤에 남는다. **[바뀜 2026-11-19 이후]** 위쪽 탭이 왼쪽 메뉴가 됐다: 채팅, 라이브러리, 그리고 관리 화면 13개(사용자·접근: 사용자, 인증키, 감사 로그 / 에이전트 설정: 프로파일 관리, 모델 서버, 스킬, MCP, 라이브러리 / 운영 현황: 세션, 서버, 현황, 사용량, 답 평가). 순서는 `web/src/App.tsx`의 `GROUPS`다. 저장하지 않은 편집이 있는 탭·프로파일을 떠나면 확인을 묻는다.
 
 ## 6. 알려진 한계와 위험
 
 - 로그인 잠금 횟수·감사 로그·사용량 파일은 관문/에이전트 서버 프로세스마다 따로 센다·쓴다.
-- 등록부(모델 서버·MCP·스킬)와 `keys.json`·`users.json` 저장은 잠금 없이 읽고-쓰기라 두 관리자가 동시에 저장하면 하나가 사라질 수 있다.
+- 등록부(모델 서버·MCP·스킬)와 하루 한도(`limits.json`) 저장은 잠금 없이 읽고-쓰기라 두 관리자가 동시에 저장하면 하나가 사라질 수 있다. **[바뀜]** `keys.json`·`users.json`과 자료 라이브러리 등록부(`library.json`)는 잠금 폴더(`<파일>.lock`) 안에서 저장한다(`src/shared/json-file.ts`의 `withLock`).
 - 프로파일을 지우는 도중 실패하면 파일 일부가 남을 수 있다. 프로파일 삭제는 세션이 있으면 거절한다(409).
 - 등록부를 고친 뒤 관문이 죽으면 일부 프로파일의 `models.json`·`mcp.json`이 예전 값으로 남는다. 항목을 한 번 더 저장하면 다시 쓴다.
 - 스킬을 부르면 에이전트 서버 로컬의 `SKILL.md` 경로가 채팅 기록에 남는다.

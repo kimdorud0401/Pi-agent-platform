@@ -531,6 +531,7 @@ async function runSingleAgent(
 					proc.stdout?.destroy();
 					proc.stderr?.destroy();
 					if (buffer.trim()) processLine(buffer);
+					buffer = ""; // 'close' still fires after the destroy
 					finish({ code, signal: terminationSignal });
 				}, 1000);
 			});

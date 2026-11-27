@@ -259,11 +259,14 @@ test("write는 응답을 기다리지 않고 한 줄을 자식 stdin에 씀, 끝
 
 test("줄 길이 상한을 넘긴 자식은 종료되고 대기 요청은 거부", { timeout: 5000 }, async () => {
   // Never sends a newline: without the cap the buffer would grow for as long as the child lives.
-  const p = new JsonlProcess(process.execPath, ["-e", "setInterval(()=>process.stdout.write('x'.repeat(4096)),5)"], { cwd: process.cwd(), env: {}, maxLineChars: 20_000 });
+  let hooks = 0;
+  const p = new JsonlProcess(process.execPath, ["-e", "setInterval(()=>process.stdout.write('x'.repeat(4096)),5)"], { cwd: process.cwd(), env: {}, maxLineChars: 20_000, afterKill: async () => { hooks++; } });
   const pending = p.request({ type: "x" });
   const { tail } = await exited(p);
   assert.match(tail, /stdout line over 20000 chars/);
   await assert.rejects(pending, /exited/);
+  await p.stop();
+  assert.equal(hooks, 1); // a container client's container is removed, as on a forced stop
 });
 
 test("상한 안의 긴 줄은 그대로 전달", async () => {

@@ -81,7 +81,7 @@ test("시작 검사: 상대 경로, 비공개 폴더·LOG_ROOT·서로와 겹침
   bad(undefined, path.join(e.logRoot, "wiki"), /LIBRARY_WIKI_ROOT must not be, contain or lie inside LOG_ROOT/);
   bad(e.lots, undefined, /a run folder/, [path.join(e.lots, "run")]);
   bad(e.lots, path.join(e.lots, "library"), /one another/);
-  bad(path.parse(process.cwd()).root, undefined, /LOT_WIKI_ROOT must not be or contain the program folder/); // a whole drive holds the program
+  bad(path.resolve(import.meta.dirname, "../.."), undefined, /LOT_WIKI_ROOT must not be or contain the program folder/);
   // Naming the default place is the same as leaving it unset.
   clear();
   process.env.LOT_WIKI_ROOT = path.join(e.nfsRoot, "agent", "lots");

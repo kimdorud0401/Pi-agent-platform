@@ -947,7 +947,7 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
 | 503 `no agent server available` | 받을 에이전트 서버가 없습니다. 떠 있는 서버가 없거나, 모두 `MAX_ACTIVE`(동시 Pi 상한)에 닿았거나, 모두 내리는 중입니다. 관문은 503을 준 서버를 빼고 세 번까지 다른 서버를 시도한 뒤 이 답을 줍니다 | 에이전트 서버를 시작하거나(4장), 잠시 뒤 다시 하거나, 서버를 늘립니다 |
 | 504 `request timed out after 600s` | 답이 제한 시간(`timeoutSec`, 기본 600초)을 넘었습니다 | 본문에 `"timeoutSec"`(1~3600)를 크게 줍니다 |
 | 502 `agent failed to start` | Pi가 시작되지 않았습니다 | 2장 "안 될 때"를 봅니다 |
-| 502 `agent process exited` | Pi가 답하는 중에 끝났습니다. Pi가 줄바꿈 없이 한 줄을 64 MiB(문자 수) 넘게 내보내면 에이전트 서버가 그 Pi를 끕니다(서버 메모리 보호). 이 경우를 따로 알리는 로그는 없습니다 | 기록을 확인한 뒤 다시 보냅니다. 같은 세션에서 반복되면 세션이 너무 커진 것이니 새 세션을 씁니다 |
+| 502 `agent process exited` | Pi가 답하는 중에 끝났습니다. Pi가 줄바꿈 없이 한 줄을 64 MiB(문자 수) 넘게 내보내면 에이전트 서버가 그 Pi를 끕니다(서버 메모리 보호. 컨테이너 세션은 컨테이너도 지웁니다). 이 경우를 따로 알리는 로그는 없습니다 | 기록을 확인한 뒤 다시 보냅니다. 같은 세션에서 반복되면 세션이 너무 커진 것이니 새 세션을 씁니다 |
 | 400 `model not allowed for this profile` | 그 프로파일의 `models` 목록 밖의 모델입니다 | `GET /v1/profiles`의 `models`에서 고릅니다 |
 | 422(모델 바꾸기) | 런타임이 Pi 1.5 미만입니다(`models`에는 기본 모델 하나뿐) | 런타임을 올립니다 |
 | 502 `model switch failed` | 프로파일에도 없는 모델입니다. 아무것도 바뀌지 않았습니다 | 프로파일의 모델을 확인합니다 |
@@ -1972,7 +1972,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 
 - 서비스 이름과 `/data/wiki`는 예입니다. ACL은 `cp -a`로 따라오지 않을 수 있으니(파일 시스템에 따라 다릅니다) 옮긴 뒤 `getfacl`로 확인합니다. 이 명령은 실제로 실행해 확인하지 않았습니다.
 - 예전 위치에 폴더가 남아 있으면 세 서비스가 시작할 때마다 경고를 남깁니다: `LOT_WIKI_ROOT is set but the default folder still holds <N> entries (<예전 경로>): they are not used; move them into <새 경로> or their logs are processed again from the start`. 새 위치의 위키를 확인한 뒤 예전 폴더를 지우면 경고가 사라집니다. 지우기 전에는 예전 폴더가 쓰이지 않을 뿐 그대로 남습니다.
-- 진행 중이던 lot 세션은 계속 쓸 수 있습니다. 대화 기록은 세션 폴더에 있고, 다음에 Pi가 뜰 때부터 작업 폴더가 새 위치의 `<lot>/`이 됩니다.
+- 이미 있던 lot 세션은 다음에 Pi가 뜰 때부터 작업 폴더가 새 위치의 `<lot>/`이 됩니다. 대화 기록은 세션 폴더에 있어 옮겨지지 않지만, 작업 폴더가 바뀐 세션을 실제 Pi가 그대로 이어 가는지는 확인하지 않았습니다. 이어지지 않으면 새 lot 세션을 만듭니다.
 - 되돌리려면 같은 방법으로 반대로 옮기고 변수를 지웁니다.
 
 ### 운영 투입 전 확인

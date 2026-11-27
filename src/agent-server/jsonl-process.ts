@@ -103,16 +103,18 @@ export class JsonlProcess {
   async stop(graceMs = 5000): Promise<void> {
     if (this.exit) return this.hook;
     this.child.stdin!.end();
-    const timer = setTimeout(() => {
-      // Removal runs alongside the kill, not after the exit: a client that never exits must not keep the container alive.
-      this.hook ??= Promise.resolve().then(() => this.afterKill?.()).catch(() => {});
-      this.child.kill("SIGKILL");
-      // Once the hook is done the client has nothing left to run; one that still has not exited is given up on.
-      if (this.afterKill) void this.hook.then(() => setTimeout(() => this.finish(null), CLOSE_GRACE_MS).unref());
-    }, graceMs);
+    const timer = setTimeout(() => this.forceKill(), graceMs);
     await this.exitedPromise;
     clearTimeout(timer);
     await this.hook;
+  }
+
+  private forceKill() {
+    // Removal runs alongside the kill, not after the exit: a client that never exits must not keep the container alive.
+    this.hook ??= Promise.resolve().then(() => this.afterKill?.()).catch(() => {});
+    this.child.kill("SIGKILL");
+    // Once the hook is done the client has nothing left to run; one that still has not exited is given up on.
+    if (this.afterKill) void this.hook.then(() => setTimeout(() => this.finish(null), CLOSE_GRACE_MS).unref());
   }
 
   private onStdout(chunk: string) {
@@ -128,7 +130,7 @@ export class JsonlProcess {
       this.buf = "";
       this.stderrTail = (this.stderrTail + `\n[stdout line over ${this.maxLine} chars: killed]`).slice(-STDERR_TAIL);
       this.child.stdout!.destroy(); // nothing more is read; the exit path rejects the pending requests
-      this.child.kill("SIGKILL");
+      this.forceKill();
     }
   }
 

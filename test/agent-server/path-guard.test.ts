@@ -85,6 +85,20 @@ test("root 밖을 가리키는 심볼릭 링크는 차단", (t) => {
   assert.equal(isAllowed(path.join(root, "inside.log"), root, [root]), true);
 });
 
+test("허용 루트 자체가 링크여도 그 안은 읽힌다 (다른 디스크로 옮긴 LOT_WIKI_ROOT)", (t) => {
+  const { base, outside } = makeFixture();
+  const link = path.join(base, "wiki-link");
+  try {
+    fs.symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+  } catch {
+    t.skip("symlink를 만들 수 없는 환경");
+    return;
+  }
+  assert.equal(isAllowed(path.join(link, "L1", "wiki", "index.md"), link, [link]), true);
+  assert.equal(isAllowed(path.join(outside, "L1", "wiki", "index.md"), link, [link]), true); // the real path of the same file
+  assert.equal(isAllowed(path.join(base, "root", "x"), link, [link]), false);
+});
+
 test("root 뒤에 구분자가 붙어도 동작", () => {
   const { root } = makeFixture();
   assert.equal(isAllowed(path.join(root, "a.log"), root, [root + path.sep]), true);

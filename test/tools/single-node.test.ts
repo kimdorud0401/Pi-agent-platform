@@ -18,13 +18,13 @@ async function until(f: () => Promise<boolean>, ms = 20_000) {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 200))) if (await f()) return;
   throw new Error("timed out");
 }
-function launch(settings: string) {
+function launch(settings: string, piSrc = "") {
   const root = mkdtempSync(path.join(tmpdir(), "single-node-"));
   dirs.push(root);
   const file = path.join(root, "single-node.env");
   writeFileSync(file, `NFS_ROOT=${path.join(root, "nfs")}\nLOG_ROOT=${path.join(root, "logs")}\nRUN_LOG_DIR=${path.join(root, "run")}\n${settings}`);
   let out = "";
-  const child = fork(LAUNCHER, [file], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  const child = fork(LAUNCHER, [file], { stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, SINGLE_NODE_PI_SRC: piSrc || path.join(root, "no-pi") } });
   child.stdout!.on("data", (d) => (out += d));
   child.stderr!.on("data", (d) => (out += d));
   const exited = new Promise<number | null>((res) => child.on("exit", (c) => res(c)));
@@ -97,6 +97,42 @@ test("단일 노드: 설정 파일의 NFS_ROOT를 그대로 쓰고 시작 줄에
     l.child.send("stop");
   }
   assert.equal(await l.exited, 0);
+});
+
+test("단일 노드: tools/pi-runtime의 Pi를 그 버전 폴더에 한 번 넣고, 있는 폴더(cli.js 없어도)는 건드리지 않음", async () => {
+  const src = mkdtempSync(path.join(tmpdir(), "single-node-pi-"));
+  dirs.push(src);
+  const pkg = path.join(src, "node_modules", "@earendil-works", "pi-coding-agent");
+  mkdirSync(path.join(pkg, "dist", "bundle"), { recursive: true });
+  writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ version: "9.9.9" }));
+  writeFileSync(path.join(pkg, "dist", "bundle", "cli.js"), "");
+  writeFileSync(path.join(src, "node_modules", "dep.js"), "x");
+  const bad = `GATEWAY_PORT=${await freePort()}\nAGENT_PORT=${await freePort()}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=too-short\n`; // exits right after seeding
+
+  const first = launch(bad, src);
+  assert.equal(await first.exited, 1);
+  const dest = path.join(first.root, "nfs", "agent", "runtime", "pi", "9.9.9");
+  assert.ok(existsSync(path.join(dest, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js")));
+  assert.equal(readFileSync(path.join(dest, "node_modules", "dep.js"), "utf8"), "x");
+  assert.match(first.out(), /installed Pi 9\.9\.9 to /);
+
+  const nfs = mkdtempSync(path.join(tmpdir(), "single-node-pi-nfs-"));
+  dirs.push(nfs);
+  const partial = path.join(nfs, "agent", "runtime", "pi", "9.9.9");
+  mkdirSync(partial, { recursive: true });
+  writeFileSync(path.join(partial, "mine.txt"), "keep");
+  const second = launch(`NFS_ROOT=${nfs}\n${bad}`, src);
+  assert.equal(await second.exited, 1);
+  assert.equal(readFileSync(path.join(partial, "mine.txt"), "utf8"), "keep");
+  assert.ok(!existsSync(path.join(partial, "node_modules")));
+  assert.match(second.out(), /has no .*cli\.js: Pi 9\.9\.9 is not seeded/);
+});
+
+test("단일 노드: tools/pi-runtime이 없으면 안내 한 줄만 내고 계속 띄움", async () => {
+  const l = launch(`GATEWAY_PORT=${await freePort()}\nAGENT_PORT=${await freePort()}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=too-short\n`);
+  assert.equal(await l.exited, 1);
+  assert.match(l.out(), /tools\/pi-runtime is not installed.*npm run setup:pi/);
+  assert.match(l.out(), /gateway exited at startup/);
 });
 
 test("단일 노드: 잘못된 포트는 아무것도 띄우지 않고 1", async () => {

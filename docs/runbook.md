@@ -1094,9 +1094,9 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 2. **경로 규칙을 다시 확인합니다.** 경로 차단(`src/agent-server/path-guard.ts`)은 Pi가 도구 인자의 경로를 해석하는 규칙(`~`, `@` 접두 등)에 맞춰 만들어져 있습니다. 새 버전의 `node_modules/@earendil-works/pi-coding-agent/dist/utils/paths.js`를 옛 버전과 비교해 바뀐 규칙이 있으면 `path-guard.ts`와 `test/contract/path-guard-pi.test.ts`를 먼저 고칩니다.
 3. 실제 Pi로 계약 시험을 돌립니다. 코드 저장소 폴더에서 실행합니다.
    ```sh
-   PI_CLI=<NFS>/agent/runtime/pi/<새 버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js npm test
+   PI_CLI=<NFS>/agent/runtime/pi/<새 버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js npm run test:pi
    ```
-   실제 Pi를 쓰는 시험(`test/contract/*`, `test/agent-server/pi-adapter.test.ts`)이 모두 통과해야 합니다. 서브에이전트 확장을 쓰는 프로파일이 있으면 그중 `test/contract/subagent-pi.test.ts`(자식 Pi의 경로 차단과 도구 제한)를 꼭 확인합니다. `PI_CLI`(시험이 쓸 Pi 실행 파일 경로)가 없으면 이 시험들은 건너뜁니다.
+   실제 Pi를 쓰는 시험(`test/contract/*`, `test/agent-server/pi-adapter.test.ts`)이 모두 통과해야 합니다. 서브에이전트 확장을 쓰는 프로파일이 있으면 그중 `test/contract/subagent-pi.test.ts`(자식 Pi의 경로 차단과 도구 제한)를 꼭 확인합니다. `npm run test:pi`는 실제 Pi를 쓰는 시험 파일만 하나씩 차례로 돌립니다(Windows 11에서 약 2분). `PI_CLI`(시험이 쓸 Pi 실행 파일 경로)를 주지 않으면 `tools/pi-runtime/`의 Pi(`npm run setup:pi`로 설치)를 쓰고, 그것도 없으면 이 시험들은 건너뜁니다. 새 버전을 시험할 때는 위처럼 `PI_CLI`를 꼭 줍니다. `npm test`는 `PI_CLI`가 있을 때만 이 시험들을 돌리고, 다른 시험과 동시에 돌려 시간에 민감한 시험이 가끔 실패할 수 있습니다(`docs/pi-runtime-cautions.md`). 새 버전을 기본으로 삼으려면 `tools/pi-runtime/package.json`의 버전을 바꾸고 `npm --prefix tools/pi-runtime install --ignore-scripts`로 lock 파일을 다시 만듭니다.
 4. 시험용 프로파일 하나의 `profile.json`에서 `runtimeVersion`만 새 버전으로 바꿔 써 봅니다(새로 뜨는 프로세스부터 적용).
 5. 문제가 없으면 다른 프로파일도 같은 방식으로 올립니다. 문제가 생기면 `runtimeVersion`을 되돌립니다.
 6. **내장 provider 목록을 다시 확인합니다.** 모델 서버 등록부가 거부하는 이름 목록(`src/gateway/pi-providers.ts`)은 새 버전의 `node_modules/@earendil-works/pi-ai/dist/types.d.ts`에 있는 `KnownProvider`와 같아야 합니다. 새로 생긴 이름이 있으면 목록에 더합니다. 이미 그 이름으로 등록된 모델 서버가 있으면 이름을 바꿔 다시 등록하고 프로파일에서 다시 고릅니다.
@@ -1109,7 +1109,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 | 보이는 증상 또는 문구 | 뜻 | 해결 |
 |---|---|---|
-| 계약 시험이 모두 "건너뜀" | `PI_CLI`가 비었거나 경로가 틀렸습니다 | `cli.js` 경로를 확인합니다 |
+| 계약 시험이 모두 "건너뜀" | `PI_CLI`가 비었거나 경로가 틀렸고, `tools/pi-runtime/`에도 Pi가 없습니다 | `cli.js` 경로를 확인하거나 `npm run setup:pi`를 합니다. `npm test`는 `PI_CLI`가 없으면 이 시험들을 건너뜁니다(`npm run test:pi`를 씁니다) |
 | 경로 차단 시험이 실패함 | Pi의 경로 해석 규칙이 바뀌었습니다 | 2단계대로 `path-guard.ts`를 고칩니다 |
 | 새 버전 프로파일에서 502 `agent failed to start` | 새 버전 설치가 덜 됐거나 읽기 권한이 없습니다 | 2장 "안 될 때"를 봅니다 |
 | 모델 서버 저장이 이름 때문에 거부됨 | 새 Pi가 그 이름을 내장 provider로 씁니다 | 6단계대로 이름을 바꿉니다 |
@@ -2298,7 +2298,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 - Node.js 22.19 이상.
 - 저장소에서 의존 패키지 설치: `npm ci`(Windows는 `npm.cmd ci`).
 - 화면이 필요하면 `npm run build:web`(11장). 없으면 관문은 API만 내보냅니다.
-- 채팅을 하려면 Pi 런타임(2장, 위치는 `<NFS_ROOT>/agent/runtime/pi/<버전>`)과 프로파일(3장).
+- 채팅을 하려면 Pi 런타임과 프로파일(3장). Pi는 `npm run setup:pi`(Windows는 `npm.cmd run setup:pi`)로 저장소의 `tools/pi-runtime/`에 설치해 둡니다(`--ignore-scripts`로 설치 스크립트는 돌지 않습니다). 사내 npm 미러에 `@earendil-works/pi-coding-agent@1.5.2`와 의존 패키지가 있어야 합니다. 실행기는 시작할 때 `<NFS_ROOT>/agent/runtime/pi/<그 버전>`이 없으면 그곳으로 복사합니다(아래 순서 1). 2장처럼 직접 설치해도 됩니다.
 
 ### 순서
 
@@ -2309,6 +2309,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
    ./start.sh other.env  # 다른 설정 파일을 쓸 때
    ```
    실행기(`tools/single-node.mjs`)는 Node와 `node_modules`가 있는지 먼저 보고, 없으면 이유를 출력하고 끝납니다.
+   `tools/pi-runtime/`에 Pi가 설치되어 있고 `<NFS_ROOT>/agent/runtime/pi/<버전>` 폴더가 아직 없으면, 그 폴더를 통째로 복사하고 `[start] installed Pi <버전> to <경로>`를 출력합니다(처음 한 번, 수십 초 걸릴 수 있습니다). 옆 폴더(`<버전>.tmp-<pid>`)에 복사한 뒤 이름을 바꾸므로, 중간에 끊겨도 반쯤 된 폴더가 설치된 것으로 보이지 않습니다. 버전 폴더가 이미 있으면 건드리지 않습니다.
 
 2. 처음 실행하면 저장소에 `single-node.env`가 생깁니다. 실행기가 `single-node.env.example`을 복사하고, `NFS_ROOT` 기본값을 적고, 비어 있는 `INTERNAL_TOKEN`·`COOKIE_SECRET`을 무작위 값으로 채웁니다.
 
@@ -2337,6 +2338,9 @@ systemctl start agent-gateway agent-server agent-log-structurer
 | `[start] <KEY> must be a port number, got "<값>"` | `GATEWAY_PORT`, `AGENT_PORT`, `BRIDGE_PORT`가 1~65535 정수가 아닙니다 | 값을 고칩니다 |
 | `[start] <서비스> exited at startup (code …); fix the setting above and run again` | 서비스가 시작 5초 안에 죽었습니다(설정 오류). 실행기는 전체를 멈추고 1로 끝납니다 | 바로 위에 나온 그 서비스의 오류 줄을 보고 설정을 고칩니다(4장 "안 될 때") |
 | `[start] <서비스> exited (code …); restarting in 5s` | 돌던 서비스가 죽었습니다 | 5초 뒤 다시 띄웁니다. 이어지면 `data/run-logs/<서비스>.log`를 봅니다 |
+| `[start] tools/pi-runtime is not installed: Pi is not seeded into NFS_ROOT (install it with: npm run setup:pi)` | 저장소에 Pi를 설치하지 않았습니다. 다른 서비스는 그대로 뜹니다 | `npm run setup:pi`를 하고 다시 시작합니다. 2장처럼 직접 설치했다면 무시합니다 |
+| `[start] <경로> has no node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js: Pi <버전> is not seeded (remove the folder or finish that install)` | 그 버전 폴더가 있지만 Pi 실행 파일이 없습니다(설치가 덜 됐거나 다른 내용). 실행기는 그 폴더를 지우지 않습니다 | 그 폴더를 직접 지우고 다시 시작하거나, 2장대로 설치를 마칩니다 |
+| 런타임 폴더 옆에 `<버전>.tmp-<pid>` 폴더가 남음 | 첫 복사 중에 실행기가 끊겼습니다 | 그 폴더를 지웁니다. 다음 시작에서 다시 복사합니다 |
 | `[start] web/dist is missing: the gateway serves the API only (build it with: npm run build:web)` | 화면을 빌드하지 않았습니다 | `npm run build:web`을 합니다 |
 | `[start] log-structurer not started (profile "<이름>" not found under NFS_ROOT/agent/profiles; create it, then restart)` | 위키 프로파일이 없습니다 | 위키가 필요하면 프로파일을 만들고 실행기를 다시 시작합니다(14장) |
 | `[start] messenger-bridge not started (BRIDGE_KEY is empty)` | 메신저 키가 없습니다 | 메신저가 필요하면 키를 넣습니다(15장) |

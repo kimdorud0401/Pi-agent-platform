@@ -2,7 +2,7 @@
 // usage: node tools/single-node.mjs [settings file, default single-node.env]
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
@@ -43,6 +43,23 @@ const port = (key, def) => {
 const nfs = abs(cfg.NFS_ROOT || DEFAULT_NFS), logs = abs(cfg.LOG_ROOT || "data/lot-logs"), runLogs = abs(cfg.RUN_LOG_DIR || "data/run-logs");
 const gwPort = port("GATEWAY_PORT", 8080), agentPort = port("AGENT_PORT", 8081), bridgePort = port("BRIDGE_PORT", 8083);
 for (const d of ["runtime/pi", "profiles", "sessions", "servers", "auth", "lots", "bridge"]) mkdirSync(path.join(nfs, "agent", d), { recursive: true });
+// Seed NFS_ROOT/agent/runtime/pi/<version> from tools/pi-runtime (npm run setup:pi) when that version is missing.
+const PI_PKG = "node_modules/@earendil-works/pi-coding-agent";
+const PI_CLI = `${PI_PKG}/dist/bundle/cli.js`;
+const piSrc = process.env.SINGLE_NODE_PI_SRC || path.join(repo, "tools", "pi-runtime"); // test seam: tests point it at a small fake
+if (existsSync(path.join(piSrc, PI_CLI))) {
+  const version = JSON.parse(readFileSync(path.join(piSrc, PI_PKG, "package.json"), "utf8")).version;
+  const dest = path.join(nfs, "agent", "runtime", "pi", version);
+  // A folder without cli.js may be someone's manual install, so it is left alone.
+  if (existsSync(dest)) { if (!existsSync(path.join(dest, PI_CLI))) console.log(`[start] ${dest} has no ${PI_CLI}: Pi ${version} is not seeded (remove the folder or finish that install)`); }
+  else {
+    // Copy beside the target and rename, so an interrupted copy never looks installed.
+    const tmp = `${dest}.tmp-${process.pid}`;
+    cpSync(piSrc, tmp, { recursive: true });
+    renameSync(tmp, dest);
+    console.log(`[start] installed Pi ${version} to ${dest}`);
+  }
+} else console.log("[start] tools/pi-runtime is not installed: Pi is not seeded into NFS_ROOT (install it with: npm run setup:pi)");
 mkdirSync(logs, { recursive: true });
 mkdirSync(runLogs, { recursive: true });
 if (!existsSync(path.join(repo, "web", "dist", "index.html"))) console.log("[start] web/dist is missing: the gateway serves the API only (build it with: npm run build:web)");

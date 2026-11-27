@@ -8,11 +8,13 @@
   },
   "scripts": {
     "test": "node --test \"test/**/*.test.ts\"",
+    "test:pi": "node --import ./test/pi-cli-default.ts --test --test-concurrency=1 \"test/contract/*.test.ts\" test/agent-server/pi-adapter.test.ts test/agent-server/session-manager.test.ts",
     "typecheck": "tsc --noEmit",
     "start:log-structurer": "node src/log-structurer/main.ts",
     "start:messenger-bridge": "node src/messenger-bridge/main.ts",
     "start:review-bridge": "node src/review-bridge/main.ts",
-    "build:web": "npm --prefix web ci && npm --prefix web run build"
+    "build:web": "npm --prefix web ci && npm --prefix web run build",
+    "setup:pi": "npm --prefix tools/pi-runtime ci --ignore-scripts"
   },
   "dependencies": {
     "@fastify/static": "10.1.8",

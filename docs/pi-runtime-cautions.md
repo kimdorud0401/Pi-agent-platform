@@ -13,11 +13,13 @@ Windows 11에서 `npm test`가 기본으로 이 Pi를 쓰게 하자(실제 Pi �
 ## 확인한 것
 
 - Windows 11에서 실제 `tools/pi-runtime`을 임시 `NFS_ROOT`로 복사(약 11초)한 뒤, 복사된 `cli.js`로 `test/contract/path-guard-pi.test.ts`가 통과했습니다(22개 통과, 심볼릭 링크 3개는 Windows라 건너뜀).
+- 2026-11-27 Linux(Docker `node:22-bookworm`, Node 22.23.5, root가 아닌 `node` 사용자, Docker Desktop의 WSL2 커널 6.6, ripgrep 13·fd 8.6): `npm run typecheck` 통과. `npm run setup:pi` 뒤 `npm run test:pi`가 네 번 모두 통과(193 통과, 12 건너뜀: 컨테이너 시험 11개는 `CONTAINER_TEST_*`가 없어서, 1개는 Windows 전용). 실행기가 `/tmp/sn/nfs/agent/runtime/pi/1.5.2`로 복사한 Pi를 `PI_CLI`로 준 `test:pi`도 통과(193 통과). 관문 → 에이전트 서버 → Pi 전체 흐름(`service-pi`)도 그 안에 있습니다.
+- 같은 환경의 `npm test`: `--init` 없이 띄운 컨테이너에서는 `container-session.test.ts`의 "임대를 잃으면 rm -f로 내림"이 매번 실패했습니다(내린 가짜 런타임 프로세스가 좀비로 남아 `kill(pid, 0)`이 살아 있다고 답함. 컨테이너의 1번 프로세스가 자식을 거두지 않기 때문으로 추정). `docker run --init`으로는 세 번 중 두 번 통과(1155 통과)했고, 한 번은 시간에 민감한 시험 2개(`C1: 시간 초과는 504`, 임대 만료 일꾼 시험)가 실패했습니다. 그 파일만 따로 세 번 돌리면 한 번 1개가 실패했습니다. 이 변경과 관계없는 기존 시험이며, 원인은 따로 확인하지 않았습니다.
 - 복사, 이미 있는 폴더를 건드리지 않음, `cli.js` 없는 폴더를 지우지 않음, 원본이 없을 때 안내 한 줄은 `test/tools/single-node.test.ts`에서 가짜 원본으로 시험합니다.
 
 ## 확인하지 않은 것과 남은 위험
 
-- **Linux에서 복사한 런타임으로 채팅하기, 컨테이너 세션이 복사한 런타임을 읽는 것**은 시험하지 않았습니다.
+- **실제 모델로 채팅하기, 컨테이너 격리 세션(podman/docker)이 복사한 런타임을 읽는 것**은 시험하지 않았습니다. Linux의 실제 Pi 시험은 가짜 모델로만 돌았습니다.
 - **사내 npm 미러에서 `npm run setup:pi`**는 시험하지 않았습니다. lock 파일의 `resolved` 주소는 공개 레지스트리지만 npm은 설정된 레지스트리로 바꿔 받습니다(`replace-registry-host` 기본값).
 - 복사가 끊기면 `<버전>.tmp-<pid>` 폴더가 남습니다. 실행기는 지우지 않으므로 직접 지웁니다.
 - 저장소 쪽 Pi 버전을 올려도 이미 복사된 버전 폴더는 바뀌지 않습니다. 새 버전은 새 폴더로 복사되고, 프로파일의 `runtimeVersion`을 바꿔야 쓰입니다.

@@ -9,7 +9,7 @@ export type Category = {
   name: string; description: string; wiki: boolean; guide?: string; profiles: string[]; // [] = every profile
   builtin: boolean;       // true only for "lot"
   sourceRoot: string;     // lot: LOG_ROOT
-  outRoot: string;        // lot: <nfs>/agent/lots; others: <nfs>/agent/library/<name>
+  outRoot: string;        // lot: paths().lotsRoot; others: <paths().libraryRoot>/<name> (default <nfs>/agent/lots and <nfs>/agent/library)
 };
 export const MAX_CATEGORIES = 50, MAX_DESCRIPTION = 200, MAX_GUIDE = 4000;
 const LOT_DESCRIPTION = "생산 lot 로그";

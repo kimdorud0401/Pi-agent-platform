@@ -1,6 +1,6 @@
 // Client side of the skill upload: same limits as src/gateway/skills.ts (the server re-checks everything).
 export const MAX_FILES = 50, MAX_TOTAL = 2_097_152, MAX_FILE = 1_048_576;
-const DEVICE_RE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(..*)?$/i;
+const DEVICE_RE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/, SEG_RE = /^[A-Za-z0-9._-]{1,100}$/;
 
 export function b64(bytes: Uint8Array): string {

@@ -9,6 +9,7 @@ import { piAdapter } from "./pi-adapter.ts";
 import { extraForbidden, SessionManager } from "./session-manager.ts";
 import { pruneUsage } from "./usage.ts";
 import { parseExtraRoots } from "../shared/extra-paths.ts";
+import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { createLibrary } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
 
@@ -33,6 +34,7 @@ let container;
 try { container = parseContainerEnv(env, env.ADVERTISE_ADDR!); } catch (e) { fail((e as Error).message); }
 // LOCAL_RUN_DIR defaults per port: two servers on one host must not empty each other's folder.
 const localRunDir = env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), `agent-run-${port}`);
+try { for (const w of checkWikiRoots(env.NFS_ROOT!, env.LOG_ROOT!, [localRunDir])) console.error(w); } catch (e) { fail((e as Error).message); }
 let extraPathRoots: string[] = [];
 try { extraPathRoots = parseExtraRoots(env.EXTRA_PATH_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir)); } catch (e) { fail((e as Error).message); }
 // Library: categories of data read-only to chat sessions. Without LIBRARY_ROOTS no registered category is usable (roots: []).

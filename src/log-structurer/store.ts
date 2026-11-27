@@ -10,11 +10,14 @@ export type FileState = { offset: number; lines: number; size: number; mtimeMs: 
 export type LotState = { version: 1; lastChangeAt: number; unprocessed?: number; files: Record<string, FileState> };
 
 export const newFile = (): FileState => ({ offset: 0, lines: 0, size: 0, mtimeMs: 0, headLen: 0, headHash: "" });
-export const newState = (now: number): LotState => ({ version: 1, lastChangeAt: now, files: {} });
+// files has no prototype: a log named "__proto__" or "constructor" is an ordinary key, not an inherited property.
+const fileMap = (from?: Record<string, FileState>): Record<string, FileState> => Object.assign(Object.create(null), from);
+export const newState = (now: number): LotState => ({ version: 1, lastChangeAt: now, files: fileMap() });
 
 export async function loadState(dir: string): Promise<LotState | null> {
   const s = await readJson<LotState>(join(dir, "state.json"));
   if (s !== null && s.version !== 1) throw new Error(`state.json version ${String(s.version)} 지원 안 함`);
+  if (s) s.files = fileMap(s.files);
   return s;
 }
 

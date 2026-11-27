@@ -81,8 +81,11 @@ const status = (statusCode: number, m: string) => Object.assign(new Error(m), { 
 const uploadsState = (dir: string) => lstat(dir).then((s) => s.isDirectory(), (e) => { if (e.code === "ENOENT") return null; throw e; });
 const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
 // Folders an extra path may never touch; the install folder holds the guard every session loads.
-export const extraForbidden = (nfsRoot: string, logRoot: string, localRunDir: string): string[] =>
-  [path.join(nfsRoot, "agent"), logRoot, localRunDir, path.resolve(import.meta.dirname, "../..")];
+// The wiki output roots are inside agent/ unless LOT_WIKI_ROOT / LIBRARY_WIKI_ROOT moved them: a workspace or library source on them could rewrite or re-read the wikis.
+export const extraForbidden = (nfsRoot: string, logRoot: string, localRunDir: string): string[] => {
+  const p = paths(nfsRoot, logRoot);
+  return [path.join(nfsRoot, "agent"), logRoot, localRunDir, path.resolve(import.meta.dirname, "../.."), p.lotsRoot, p.libraryRoot];
+};
 
 // Where Pi keeps its session files: "pi" sessions use <session>/pi, older ones the session folder itself.
 const piFilesDir = (sessionDir: string, meta: Pick<SessionMeta, "filesDir">) => (meta.filesDir === "pi" ? path.join(sessionDir, "pi") : sessionDir);

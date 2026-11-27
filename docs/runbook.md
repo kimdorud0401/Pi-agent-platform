@@ -791,6 +791,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `COOKIE_SECURE` | 아니오 | true | `false`는 로컬 개발(http)에서만 씁니다. 브라우저는 localhost가 아닌 http 페이지에서 `Secure` 쿠키를 저장하지 않으므로, http `PUBLIC_URL`과 함께 켜 두면 시작을 거부합니다 |
 | `KEY_LOGIN` | 아니오 | true | 화면에서 인증키로 로그인을 허용합니다. SAML을 붙인 뒤 `false`로 바꿉니다 |
 | `WEB_DIR` | 아니오 | `<저장소>/web/dist`(있을 때) | 화면 파일 폴더. 지정했는데 `index.html`이 없으면 시작 실패 |
+| `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots`, `<NFS>/agent/library` | lot과 자료 라이브러리의 결과 폴더(위키와 `state.json`)를 두는 곳. 관문은 위키 API와 현황 화면에서 이곳을 읽습니다. 에이전트 서버, 로그 구조화 서비스와 같은 값을 줍니다(14장 "위키 저장 위치 바꾸기") |
 
 ### 참고: 에이전트 서버 환경 변수 (`agent` 계정, 서버마다)
 
@@ -807,6 +808,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `LOCAL_RUN_DIR` | 아니오 | `<OS 임시 폴더>/agent-run-<PORT>` | 서버 로컬 디스크의 실행 폴더. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생깁니다. 기본값에 포트가 붙으므로 한 호스트에 에이전트 서버를 둘 띄워도 서로의 폴더를 지우지 않습니다(직접 지정할 때는 서버마다 다르게). 이전 버전의 기본 폴더 `agent-run`은 더 쓰지 않으니 업그레이드 뒤 지웁니다(접속 키 복사본이 남아 있을 수 있습니다). **이 서비스 전용 폴더**여야 하고 절대 경로여야 합니다. 시작할 때마다 `.agent-run-dir` 표식이 있는 폴더의 내용만 지우고 권한 700으로 씁니다(없거나 빈 폴더는 첫 시작에 표식을 만듭니다). 표식 없는 비어 있지 않은 폴더는 지우지 않고 시작을 거부합니다 |
 | `EXTRA_PATH_ROOTS` | 아니오 | 끔 | 세션에 붙일 수 있는 추가 경로의 루트 목록. 절대 경로를 OS 경로 구분자(Linux `:`, Windows `;`)로 잇습니다. 비우면 기능이 꺼집니다(추가 경로가 있는 프로파일·세션은 시작할 때 422). 상대 경로이거나, 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 서버 설치 폴더)과 겹치거나, 실제 위치에 구분자 문자가 있으면 시작 실패. 모든 에이전트 서버가 같은 값이어야 합니다(19장) |
 | `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 원본 폴더(`source`)가 있을 수 있는 루트 목록(21장). `EXTRA_PATH_ROOTS`와 같은 형식과 검사. 비우면 등록부의 카테고리를 쓰지 않고 처음부터 있는 `lot`만 씁니다. 로그 구조화 서비스와 모든 에이전트 서버에 같은 값을 줍니다 |
+| `LOT_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots` | lot의 결과 폴더(`<lot>/state.json`, `<lot>/wiki/`)를 두는 곳. 절대 경로. 14장 "위키 저장 위치 바꾸기". 관문, 모든 에이전트 서버, 로그 구조화 서비스에 같은 값을 줍니다 |
+| `LIBRARY_WIKI_ROOT` | 아니오 | `<NFS>/agent/library` | 자료 라이브러리 카테고리의 결과 폴더(`<카테고리>/<항목>/state.json`, `wiki/`)를 두는 곳. 규칙은 `LOT_WIKI_ROOT`와 같습니다 |
 | `CODE_REPOS_FILE` | 아니오 | 끔 | 코드 저장소 목록 JSON 파일의 경로(20장). 비우면 기능이 꺼집니다. 지정했는데 파일을 읽을 수 없거나 모양이 틀리거나 `git`이 실행되지 않으면 시작 실패 |
 | `CODE_FETCH_SEC` | 아니오 | 300 | 마지막으로 받아 온 뒤 이 초가 지나면 다음 요청이 다시 받아 옵니다. 1~86400 |
 | `CODE_KEEP_DAYS` | 아니오 | 30 | 마지막 요청 뒤 이 일수가 지난 커밋 폴더를 정리합니다. 1~3650 |
@@ -944,6 +947,7 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
 | 503 `no agent server available` | 받을 에이전트 서버가 없습니다. 떠 있는 서버가 없거나, 모두 `MAX_ACTIVE`(동시 Pi 상한)에 닿았거나, 모두 내리는 중입니다. 관문은 503을 준 서버를 빼고 세 번까지 다른 서버를 시도한 뒤 이 답을 줍니다 | 에이전트 서버를 시작하거나(4장), 잠시 뒤 다시 하거나, 서버를 늘립니다 |
 | 504 `request timed out after 600s` | 답이 제한 시간(`timeoutSec`, 기본 600초)을 넘었습니다 | 본문에 `"timeoutSec"`(1~3600)를 크게 줍니다 |
 | 502 `agent failed to start` | Pi가 시작되지 않았습니다 | 2장 "안 될 때"를 봅니다 |
+| 502 `agent process exited` | Pi가 답하는 중에 끝났습니다. Pi가 줄바꿈 없이 한 줄을 64 MiB(문자 수) 넘게 내보내면 에이전트 서버가 그 Pi를 끕니다(서버 메모리 보호. 컨테이너 세션은 컨테이너도 지웁니다). 이 경우를 따로 알리는 로그는 없습니다 | 기록을 확인한 뒤 다시 보냅니다. 같은 세션에서 반복되면 세션이 너무 커진 것이니 새 세션을 씁니다 |
 | 400 `model not allowed for this profile` | 그 프로파일의 `models` 목록 밖의 모델입니다 | `GET /v1/profiles`의 `models`에서 고릅니다 |
 | 422(모델 바꾸기) | 런타임이 Pi 1.5 미만입니다(`models`에는 기본 모델 하나뿐) | 런타임을 올립니다 |
 | 502 `model switch failed` | 프로파일에도 없는 모델입니다. 아무것도 바뀌지 않았습니다 | 프로파일의 모델을 확인합니다 |
@@ -980,7 +984,7 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
 
 - 새 호스트에 같은 버전의 서비스 코드(2장)와 같은 NFS 마운트(`auth/`는 빼고, 1장).
 - 다른 서버와 겹치지 않는 `ADVERTISE_ADDR` 값.
-- 다른 서버와 같은 환경 변수 값(`INTERNAL_TOKEN`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CONTAINER_*` 등).
+- 다른 서버와 같은 환경 변수 값(`INTERNAL_TOKEN`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT`, `CONTAINER_*` 등).
 
 ### 순서
 
@@ -1357,7 +1361,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 ### 참고: 답 평가
 
 - 채팅 답마다 복사 단추 옆의 좋아요·싫어요 단추로 사용자가 평가를 남깁니다(싫어요는 한 줄 의견을 적을 수 있습니다).
-- 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 씁니다: `{at, subject, profile, id, rating, comment?, question?, answer?}`. 의견, 질문, 답은 각각 앞 200자까지입니다.
+- 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 씁니다: `{at, subject, profile, id, rating, comment?, question?, answer?}`. 의견, 질문, 답은 각각 앞 200자까지입니다. 파일에 쓰지 못하면(폴더 없음, 권한, 디스크 가득 참) 503 `feedback store unavailable`로 답하고 화면에 그 오류가 보입니다.
 - 답을 가리키는 메시지 id가 없어 발췌로 구분하고, 눌렀던 표시는 새로고침하면 사라집니다.
 - 400일이 지난 파일은 시작할 때와 하루마다 지웁니다.
 - 관리 화면 **답 평가**(`GET /v1/admin/feedback?from&to&rating&limit`, 기본 최근 30일·200건, 최대 366일·1000건)에서 평가 수와 목록을 봅니다. MCP 도구로는 열지 않습니다.
@@ -1928,6 +1932,49 @@ systemctl start agent-log-structurer
 ```
 서비스를 멈추고, 그 lot의 `state.json`을 지우고(필요하면 `wiki/`도), 다시 시작합니다. `agent-log-structurer`는 systemd에 등록한 서비스 이름의 예입니다.
 
+### 위키 저장 위치 바꾸기
+
+lot과 자료 라이브러리의 결과 폴더는 기본으로 `<NFS>/agent/lots`와 `<NFS>/agent/library`에 있습니다. 다른 디스크나 다른 공유 폴더에 두려면 환경 변수 두 개로 옮깁니다. 둘은 따로 정하고, 하나만 정해도 됩니다. 비워 두면 지금까지와 똑같이 동작합니다.
+
+| 변수 | 옮겨지는 것 |
+|---|---|
+| `LOT_WIKI_ROOT` | `<값>/<lot>/` 아래의 `state.json`(읽은 위치), `wiki/`, 임대 파일. lot 세션의 작업 폴더도 이곳입니다 |
+| `LIBRARY_WIKI_ROOT` | `<값>/<카테고리>/<항목>/` 아래의 `state.json`, `wiki/`, 임대 파일 |
+
+- 옮겨지는 것은 결과 폴더뿐입니다. 원본 로그(`LOG_ROOT`, 카테고리의 `source`), 세션, 프로파일, 등록부(`registry/library.json`)는 그대로입니다.
+- **세 서비스에 같은 값을 줍니다.** 로그 구조화 서비스가 쓰고, 에이전트 서버(세션이 읽는 곳, 붙이는 `overview.md`, 시스템 지시에 적는 경로)와 관문(위키 API, 현황 화면)이 읽습니다. 한 곳이라도 값이 다르면 그 서비스는 다른 폴더를 봅니다. 위키가 비어 보이거나 세션이 위키를 읽지 못합니다. 단일 노드 실행(`single-node.env`)은 한 파일의 값이 모든 서비스에 넘어가므로 한 번만 적습니다.
+- 이 문서의 다른 곳에 나오는 `<NFS>/agent/lots`와 `<NFS>/agent/library`(권한 명령, 컨테이너 연결, 읽기 범위)는 옮긴 경로로 바꿔 읽습니다. 계정과 ACL은 위 "계정과 권한"과 같게 맞춥니다: 구조화 서비스 쓰기, 에이전트 서버는 폴더 자체에 쓰기(lot 세션을 시작할 때 `<lot>/`을, 카테고리를 쓰는 세션을 시작할 때 `<카테고리>/`를 만듭니다)와 그 아래 읽기, 관문 읽기.
+
+**값의 규칙.** 틀리면 세 서비스 모두 이유를 한 줄 남기고 시작하지 않습니다.
+
+| 오류 | 뜻 |
+|---|---|
+| `LOT_WIKI_ROOT must be an absolute path` | 상대 경로입니다. 단일 노드 실행은 상대 경로를 저장소 폴더 기준으로 바꿔 넘깁니다 |
+| `… must not be, contain or lie inside NFS_ROOT/agent` | `<NFS>/agent` 안이거나 그것을 품습니다(`NFS_ROOT` 자체도 안 됩니다). 모든 세션이 lot 결과 폴더 전체를 읽으므로 인증 파일과 다른 사람의 세션이 드러나지 않게 막습니다. `<NFS>/wiki`처럼 `agent/` 옆의 폴더는 됩니다 |
+| `… must not be, contain or lie inside LOG_ROOT` / `a run folder` | 원본 로그 폴더나 실행 폴더(`LOCAL_RUN_DIR`, `WIKI_RUN_DIR`)와 겹칩니다 |
+| `… must not be or contain the program folder` | 설치 폴더 자체이거나 그것을 품습니다(드라이브 전체 등). 설치 폴더 안의 하위 폴더(예: 단일 노드의 `data/wiki`)는 됩니다 |
+| `LOT_WIKI_ROOT and LIBRARY_WIKI_ROOT must not be, contain or lie inside one another` | 두 값이 같거나 한쪽이 다른 쪽 안에 있습니다 |
+| `… resolves to a path containing the path list separator or a control character` | 실제 경로에 경로 구분자(Linux `:`, Windows `;`)나 제어 문자가 있습니다 |
+| `EXTRA_PATH_ROOTS: … overlaps a folder that must stay private`, `LIBRARY_ROOTS: …` | 추가 경로나 자료 원본의 상한이 옮긴 결과 폴더와 겹칩니다. 결과 폴더는 세션이 쓸 수 없는 곳이어야 하므로 워크스페이스, 추가 경로, 카테고리 `source`로 쓸 수 없습니다 |
+
+기본 위치를 그대로 적으면(`LOT_WIKI_ROOT=<NFS>/agent/lots`) 비운 것과 같습니다.
+
+**이미 만든 위키가 있을 때.** 서비스는 폴더를 옮겨 주지 않습니다. 값을 정하고 그냥 시작하면 새 위치에 `state.json`이 없으므로 모든 로그를 처음부터 다시 정제하고(모델 사용량이 한꺼번에 듭니다), 예전 위키는 화면과 세션에서 보이지 않습니다. 그래서 아래 순서로 옮깁니다.
+
+```sh
+systemctl stop agent-log-structurer agent-server agent-gateway      # 세 서비스를 모두 멈춥니다
+mkdir -p /data/wiki/lots /data/wiki/library                         # 새 위치. 계정과 ACL을 "계정과 권한"대로 맞춥니다
+cp -a <NFS>/agent/lots/. /data/wiki/lots/                           # 소유자, 권한, 시간을 지켜 복사합니다
+cp -a <NFS>/agent/library/. /data/wiki/library/
+# 세 서비스의 환경 파일에 LOT_WIKI_ROOT=/data/wiki/lots, LIBRARY_WIKI_ROOT=/data/wiki/library 를 적습니다
+systemctl start agent-gateway agent-server agent-log-structurer
+```
+
+- 서비스 이름과 `/data/wiki`는 예입니다. ACL은 `cp -a`로 따라오지 않을 수 있으니(파일 시스템에 따라 다릅니다) 옮긴 뒤 `getfacl`로 확인합니다. 이 명령은 실제로 실행해 확인하지 않았습니다.
+- 예전 위치에 폴더가 남아 있으면 세 서비스가 시작할 때마다 경고를 남깁니다: `LOT_WIKI_ROOT is set but the default folder still holds <N> entries (<예전 경로>): they are not used; move them into <새 경로> or their logs are processed again from the start`. 새 위치의 위키를 확인한 뒤 예전 폴더를 지우면 경고가 사라집니다. 지우기 전에는 예전 폴더가 쓰이지 않을 뿐 그대로 남습니다.
+- 이미 있던 lot 세션은 다음에 Pi가 뜰 때부터 작업 폴더가 새 위치의 `<lot>/`이 됩니다. 대화 기록은 세션 폴더에 있어 옮겨지지 않지만, 작업 폴더가 바뀐 세션을 실제 Pi가 그대로 이어 가는지는 확인하지 않았습니다. 이어지지 않으면 새 lot 세션을 만듭니다.
+- 되돌리려면 같은 방법으로 반대로 옮기고 변수를 지웁니다.
+
 ### 운영 투입 전 확인
 
 개발 환경의 값으로는 판단하지 않습니다. 시험 lot으로 아래를 봅니다.
@@ -1958,6 +2005,8 @@ systemctl start agent-log-structurer
 | `RANGE_BYTES` | 아니오 | 2097152 (2 MiB) | 한 턴에 넘기는 원본 바이트 합. 파일마다 `RANGE_BYTES / 파일 수`(첫 줄은 항상). 1048576~16777216. 예전 `CHUNK_CHARS`는 더 읽지 않습니다(값이 있으면 `CHUNK_CHARS is no longer used…` 경고 한 줄) |
 | `MAX_LOTS` | 아니오 | 100 | 이 서비스 한 대가 맡는 lot 수 상한(1 이상) |
 | `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 `source`가 있을 수 있는 루트 목록(21장). 에이전트 서버와 같은 형식, 검사, 값. 비우면 처음부터 있는 `lot`만 정제합니다. 등록부는 `SCAN_INTERVAL_SEC`마다 다시 읽습니다. `MAX_LOTS`는 카테고리마다 따로 셉니다 |
+| `LOT_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots` | lot의 결과 폴더(`<lot>/state.json`, `<lot>/wiki/`)를 두는 곳. 절대 경로. 14장 "위키 저장 위치 바꾸기". 관문, 모든 에이전트 서버, 로그 구조화 서비스에 같은 값을 줍니다 |
+| `LIBRARY_WIKI_ROOT` | 아니오 | `<NFS>/agent/library` | 자료 라이브러리 카테고리의 결과 폴더(`<카테고리>/<항목>/state.json`, `wiki/`)를 두는 곳. 규칙은 `LOT_WIKI_ROOT`와 같습니다 |
 | `LOG_ENCODINGS` | 아니오 | `utf-8,euc-kr` | 인코딩 후보(쉼표, 순서대로). `euc-kr`은 CP949(확장 한글 `똠`·`뷁` 포함)로 읽습니다. UTF-16은 BOM이나 0x00 비율로 따로 잡으므로 적지 않습니다(적으면 시작 거부). 지원하지 않는 이름이면 시작하지 않습니다 |
 | `LOG_ENCODING` | 아니오 | | 있으면 `LOG_ENCODINGS` 맨 앞에 넣습니다(예전 설정 호환) |
 
@@ -2924,7 +2973,7 @@ systemctl start agent-log-structurer
 
 lot 말고도 서버 점검 로그나 참조 자료 같은 폴더를 **카테고리**로 등록합니다. 등록하면 채팅 세션이 그 자료를 읽고, 위키를 켠 카테고리는 로그 구조화 서비스가 세부 항목마다 위키를 만듭니다.
 - **카테고리**: 이름, 원본 폴더(`source`), 설명, 위키 켬/끔, 위키 정리 지침(`guide`), 볼 수 있는 프로파일로 이루어집니다. `source` 바로 아래의 하위 폴더 하나가 **항목**입니다(lot이 `LOG_ROOT` 바로 아래의 폴더인 것과 같습니다).
-- **`lot`은 처음부터 있는 카테고리**입니다. 등록부에 적지 않아도 항상 있고, 원본은 `LOG_ROOT`, 결과는 `<NFS>/agent/lots/`입니다. 등록부가 없거나 `LIBRARY_ROOTS`가 없는 서버는 이 기능이 없을 때와 똑같이 동작합니다.
+- **`lot`은 처음부터 있는 카테고리**입니다. 등록부에 적지 않아도 항상 있고, 원본은 `LOG_ROOT`, 결과는 `<NFS>/agent/lots/`입니다(`LOT_WIKI_ROOT`로 옮길 수 있고, 다른 카테고리의 결과 `<NFS>/agent/library/`는 `LIBRARY_WIKI_ROOT`로 옮깁니다. 14장 "위키 저장 위치 바꾸기"). 등록부가 없거나 `LIBRARY_ROOTS`가 없는 서버는 이 기능이 없을 때와 똑같이 동작합니다.
 - 관리자는 관리 화면에서 등록하고, 등록부 파일을 직접 고쳐도 됩니다. 사용자는 라이브러리 화면에서 카테고리와 위키를 봅니다.
 - 설계는 `docs/superpowers/specs/2026-11-21-library-design.md`, 켜기 전과 운영 중에 알아 둘 것은 `docs/library-cautions.md`에 있습니다.
 

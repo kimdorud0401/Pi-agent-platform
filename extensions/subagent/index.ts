@@ -444,6 +444,7 @@ async function runSingleAgent(
 			let exited = false;
 			let closed = false;
 			let killTimer: ReturnType<typeof setTimeout> | undefined;
+			let closeTimer: ReturnType<typeof setTimeout> | undefined;
 			let buffer = "";
 
 			const processLine = (line: string) => {
@@ -486,6 +487,7 @@ async function runSingleAgent(
 				settled = true;
 				closed = true;
 				if (killTimer) clearTimeout(killTimer);
+				if (closeTimer) clearTimeout(closeTimer);
 				if (signal) signal.removeEventListener("abort", abortProcess);
 				resolve(result);
 			};
@@ -522,8 +524,16 @@ async function runSingleAgent(
 			proc.stderr?.on("data", (data) => {
 				currentResult.stderr += data.toString();
 			});
-			proc.on("exit", () => {
+			proc.on("exit", (code, terminationSignal) => {
 				exited = true;
+				// A grandchild holding the inherited pipes can delay 'close' forever; give up on it after a grace period.
+				closeTimer = setTimeout(() => {
+					proc.stdout?.destroy();
+					proc.stderr?.destroy();
+					if (buffer.trim()) processLine(buffer);
+					buffer = ""; // 'close' still fires after the destroy
+					finish({ code, signal: terminationSignal });
+				}, 1000);
 			});
 			proc.on("close", (code, terminationSignal) => {
 				if (buffer.trim()) processLine(buffer);

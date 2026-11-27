@@ -20,7 +20,8 @@ test("상태 왕복", async () => {
   assert.equal(await loadState(dir), null);
   const s = { ...newState(1000), unprocessed: 2, files: { "a.log": { ...newFile(), offset: 10, lines: 2, failures: 1, enc: "euc-kr", encAt: 5 } } };
   await saveState(dir, s);
-  assert.deepEqual(await loadState(dir), s);
+  const back = (await loadState(dir))!;
+  assert.deepEqual({ ...back, files: { ...back.files } }, s); // files comes back without a prototype
 
   const bad = await fresh();
   await writeFile(join(bad, "state.json"), JSON.stringify({ version: 2 }));

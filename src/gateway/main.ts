@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { paths } from "../shared/paths.ts";
+import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { hostname } from "node:os";
 import { pruneAudit } from "./audit.ts";
 import { buildGateway, validSubject } from "./http.ts";
@@ -40,6 +41,7 @@ if (process.argv[2] === "issue-key") {
 }
 
 need(["NFS_ROOT", "LOG_ROOT", "INTERNAL_TOKEN"]);
+try { for (const w of checkWikiRoots(env.NFS_ROOT!, env.LOG_ROOT!)) console.error(w); } catch (e) { die((e as Error).message); }
 const port = Number(env.PORT ?? 8080);
 if (!Number.isInteger(port) || port < 1 || port > 65535) die(`invalid PORT: ${env.PORT}`);
 const sessionHours = Number(env.SESSION_HOURS ?? 8);

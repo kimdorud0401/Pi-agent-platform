@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { assertLogRootSeparate, extraForbidden } from "../agent-server/session-manager.ts";
 import { parseExtraRoots } from "../shared/extra-paths.ts";
+import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { createLibrary, type Category } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
 import { encodingName, isUtf16 } from "./decode.ts";
@@ -51,6 +52,7 @@ const libraryRoots: string[] = [];
 // A missing, invalid or pre-1.5 profile is a configuration error: stop here, like a bad number.
 try {
   assertLogRootSeparate(env.LOG_ROOT!, env.NFS_ROOT!, runDir);
+  for (const w of checkWikiRoots(env.NFS_ROOT!, env.LOG_ROOT!, [runDir])) log({ msg: w });
   // The run folder holds copies of auth.json/models.json: never on NFS.
   const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
   const rel = path.relative(fold(path.resolve(env.NFS_ROOT!)), fold(path.resolve(runDir)));

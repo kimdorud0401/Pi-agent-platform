@@ -8,7 +8,7 @@ const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p)
 
 // Real path via the native realpath everywhere (the JS one keeps win32 8.3 short names); a path that does not exist yet
 // resolves its deepest existing ancestor and re-appends the tail.
-const resolveReal = (target: string): string => {
+export const resolveReal = (target: string): string => {
   let current = path.resolve(target);
   const tail: string[] = [];
   for (;;) {

@@ -5,6 +5,8 @@ type ExitCb = (code: number | null, stderrTail: string) => void;
 
 const STDERR_TAIL = 4096;
 const CLOSE_GRACE_MS = 1000;
+// One stdout line (a whole history answer is one line). A child that passes it is killed: its buffer would otherwise grow until the server, and every other session on it, runs out of memory.
+const MAX_LINE_CHARS = 64 * 1024 * 1024;
 
 // A listener's exception must not escape into a stream handler (it would become uncaught).
 const safeCall = (fn: () => void) => {
@@ -25,13 +27,15 @@ export class JsonlProcess {
   private markExited!: () => void;
   private seq = 0;
   private buf = "";
+  private maxLine: number;
   private stderrTail = "";
   private closeTimer: NodeJS.Timeout | undefined;
   private afterKill: (() => Promise<void>) | undefined;
   private hook: Promise<void> | undefined; // set once SIGKILL is sent; every stop() waits for it
 
-  constructor(command: string, args: string[], opts: { cwd: string; env: Record<string, string>; afterKill?: () => Promise<void> }) {
+  constructor(command: string, args: string[], opts: { cwd: string; env: Record<string, string>; afterKill?: () => Promise<void>; maxLineChars?: number }) {
     this.afterKill = opts.afterKill;
+    this.maxLine = opts.maxLineChars ?? MAX_LINE_CHARS;
     this.exitedPromise = new Promise((r) => (this.markExited = r));
     this.child = spawn(command, args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"] });
     this.pid = this.child.pid ?? -1;
@@ -119,6 +123,12 @@ export class JsonlProcess {
       this.buf = this.buf.slice(i + 1);
       if (line.endsWith("\r")) line = line.slice(0, -1);
       this.onLine(line);
+    }
+    if (this.buf.length > this.maxLine) {
+      this.buf = "";
+      this.stderrTail = (this.stderrTail + `\n[stdout line over ${this.maxLine} chars: killed]`).slice(-STDERR_TAIL);
+      this.child.stdout!.destroy(); // nothing more is read; the exit path rejects the pending requests
+      this.child.kill("SIGKILL");
     }
   }
 

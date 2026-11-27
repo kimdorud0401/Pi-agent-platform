@@ -34,3 +34,9 @@ test("서버 규칙 사전 검사: 장치 이름, 끝의 점, 대소문자 중�
   for (const bad of [[f("s/SKILL.md"), f("s/nul.txt")], [f("s/SKILL.md"), f("s/x.")], [f("s/SKILL.md"), f("s/A"), f("s/a")], [f("s/SKILL.md"), f("s/d"), f("s/d/e")]])
     assert.ok("error" in toSkillPayload(bad));
 });
+
+test("장치 이름으로 시작만 하는 파일(config.json, console.md)은 받는다", () => {
+  assert.ok(!("error" in toSkillPayload([f("s/SKILL.md"), f("s/config.json"), f("s/console.md"), f("s/auxiliary")])));
+  assert.ok("error" in toSkillPayload([f("s/SKILL.md"), f("s/con.txt")]));
+  assert.ok("error" in toSkillPayload([f("s/SKILL.md"), f("s/CON")]));
+});

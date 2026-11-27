@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { writeFileSync } from "node:fs";
 import { mkEnv, mkSession } from "./env.ts";
 
 const url = (p: string, id: string) => `/v1/sessions/${p}/${id}/feedback`;
@@ -29,4 +30,13 @@ test("feedback: invalid body 400", async () => {
     assert.equal((await e.call("POST", url("p1", id), e.k.admin, b)).status, 400);
   }
   assert.equal((await e.call("GET", "/v1/admin/feedback?rating=x", e.k.admin)).status, 400);
+});
+
+test("feedback: 저장하지 못하면 503 (204로 숨기지 않음)", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mkSession(e, "p1");
+  writeFileSync(e.p.feedbackDir, "not a folder"); // mkdir of the feedback folder now fails
+  const r = await e.call("POST", url("p1", id), e.k.admin, { rating: "up" });
+  assert.equal(r.status, 503);
+  assert.equal(r.json.error, "feedback store unavailable");
 });

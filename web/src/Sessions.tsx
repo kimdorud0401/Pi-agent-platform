@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import { MAX_EXTRA_PATHS, joinUnder, softIsolationWarning, withPath, type ExtraPath } from "./extra-paths.ts";
@@ -36,7 +36,9 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const [editId, setEditId] = useState("");
   const [editName, setEditName] = useState("");
   const url = `/v1/sessions?profile=${encodeURIComponent(profile)}`; // 검색은 아래에서 화면에서 거른다
-  const reload = useCallback(() => { api<SessionMeta[]>(url).then((l) => { setList(l); setErr(""); }, (e) => setErr(errText(e))); }, [url]);
+  // Only the newest request may fill the list: a slow answer for the profile left behind must not replace this one's.
+  const asked = useRef(0);
+  const reload = useCallback(() => { const n = ++asked.current; api<SessionMeta[]>(url).then((l) => { if (n === asked.current) { setList(l); setErr(""); } }, (e) => { if (n === asked.current) setErr(errText(e)); }); }, [url]);
   useEffect(reload, [reload]);
   // The chat updates the selected session's meta (model switch); keep the list entry in step so reselecting it shows the same.
   useEffect(() => { if (selected) setList((l) => l.map((x) => (x.id === selected.id ? selected : x))); }, [selected]);

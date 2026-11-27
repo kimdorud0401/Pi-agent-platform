@@ -944,6 +944,7 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
 | 503 `no agent server available` | 받을 에이전트 서버가 없습니다. 떠 있는 서버가 없거나, 모두 `MAX_ACTIVE`(동시 Pi 상한)에 닿았거나, 모두 내리는 중입니다. 관문은 503을 준 서버를 빼고 세 번까지 다른 서버를 시도한 뒤 이 답을 줍니다 | 에이전트 서버를 시작하거나(4장), 잠시 뒤 다시 하거나, 서버를 늘립니다 |
 | 504 `request timed out after 600s` | 답이 제한 시간(`timeoutSec`, 기본 600초)을 넘었습니다 | 본문에 `"timeoutSec"`(1~3600)를 크게 줍니다 |
 | 502 `agent failed to start` | Pi가 시작되지 않았습니다 | 2장 "안 될 때"를 봅니다 |
+| 502 `agent process exited` | Pi가 답하는 중에 끝났습니다. Pi가 줄바꿈 없이 한 줄을 64 MiB(문자 수) 넘게 내보내면 에이전트 서버가 그 Pi를 끕니다(서버 메모리 보호). 이때 에이전트 서버 로그의 Pi 오류 출력 끝에 `[stdout line over 67108864 chars: killed]`가 남습니다 | 기록을 확인한 뒤 다시 보냅니다. 같은 세션에서 반복되면 세션이 너무 커진 것이니 새 세션을 씁니다 |
 | 400 `model not allowed for this profile` | 그 프로파일의 `models` 목록 밖의 모델입니다 | `GET /v1/profiles`의 `models`에서 고릅니다 |
 | 422(모델 바꾸기) | 런타임이 Pi 1.5 미만입니다(`models`에는 기본 모델 하나뿐) | 런타임을 올립니다 |
 | 502 `model switch failed` | 프로파일에도 없는 모델입니다. 아무것도 바뀌지 않았습니다 | 프로파일의 모델을 확인합니다 |
@@ -1357,7 +1358,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 ### 참고: 답 평가
 
 - 채팅 답마다 복사 단추 옆의 좋아요·싫어요 단추로 사용자가 평가를 남깁니다(싫어요는 한 줄 의견을 적을 수 있습니다).
-- 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 씁니다: `{at, subject, profile, id, rating, comment?, question?, answer?}`. 의견, 질문, 답은 각각 앞 200자까지입니다.
+- 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 씁니다: `{at, subject, profile, id, rating, comment?, question?, answer?}`. 의견, 질문, 답은 각각 앞 200자까지입니다. 파일에 쓰지 못하면(폴더 없음, 권한, 디스크 가득 참) 503 `feedback store unavailable`로 답하고 화면에 그 오류가 보입니다.
 - 답을 가리키는 메시지 id가 없어 발췌로 구분하고, 눌렀던 표시는 새로고침하면 사라집니다.
 - 400일이 지난 파일은 시작할 때와 하루마다 지웁니다.
 - 관리 화면 **답 평가**(`GET /v1/admin/feedback?from&to&rating&limit`, 기본 최근 30일·200건, 최대 366일·1000건)에서 평가 수와 목록을 봅니다. MCP 도구로는 열지 않습니다.

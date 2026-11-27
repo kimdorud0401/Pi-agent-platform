@@ -18,25 +18,32 @@ export function createAudit<E extends object = AuditEntry>(dir: string, instance
   // shortcut: per-process byte counter bounds a login flood; upgrade to a size check if several gateways share a host name.
   const written = new Map<string, number>();
   let chain: Promise<unknown> = Promise.resolve(), made = false, lastWarn = -Infinity;
-  return {
-    record(e: Omit<E, "at">): void {
+  // Settles when the line is on disk (rejects when the write failed); null when the line was dropped by the flood cap.
+  const put = (e: Omit<E, "at">): Promise<void> | null => {
       const t = now(), d = day(t);
       const clean: Record<string, unknown> = { at: new Date(t).toISOString() };
       for (const [k, v] of Object.entries(e)) if (v !== undefined) clean[k] = typeof v === "string" ? cut(v) : Array.isArray(v) ? v.map((x) => (typeof x === "string" ? cut(x) : x)) : v;
       const line = JSON.stringify(clean) + "\n";
       if (FLOODABLE.has((e as { event?: string }).event ?? "")) {
         const used = written.get(d) ?? 0;
-        if (used === -1) return;
+        if (used === -1) return null;
         const n = used + Buffer.byteLength(line);
-        if (n > max) { log(`audit: daily limit for login failures reached, further such lines for ${d} are dropped`); written.set(d, -1); return; }
+        if (n > max) { log(`audit: daily limit for login failures reached, further such lines for ${d} are dropped`); written.set(d, -1); return null; }
         written.set(d, n);
         for (const k of written.keys()) if (k < d) written.delete(k);
       }
-      chain = chain.then(async () => {
+      const w = chain.then(async () => {
         if (!made) { await mkdir(dir, { recursive: true }); made = true; }
         await appendFile(join(dir, `${d}-${inst}.jsonl`), line);
-      }).catch((err) => { if (t - lastWarn >= 60_000) { lastWarn = t; log(`audit: write failed: ${err?.message ?? err}`); } });
-    },
+      });
+      chain = w.catch((err) => { if (t - lastWarn >= 60_000) { lastWarn = t; log(`audit: write failed: ${err?.message ?? err}`); } });
+      return w;
+  };
+  return {
+    // Never fails the request it describes: a write error is only logged.
+    record(e: Omit<E, "at">): void { put(e)?.catch(() => {}); },
+    // For a line that is the request's whole purpose (feedback): rejects when it was not written.
+    async write(e: Omit<E, "at">): Promise<void> { await put(e); },
     flush: () => chain.then(() => {}),
   };
 }

@@ -692,7 +692,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>사용자·접근 › 사용자</td><td>검색, 미리 등록, 프로파일(목록에서 고르기, 없는 이름은 "없는 프로파일" 배지)·관리자·채팅·정지, 비밀번호 정하기, 사용자별 키 펼쳐 보기, "정지하고 키 모두 폐기", 삭제(남는 키 개수 경고). 본인 행의 관리자·정지·삭제는 잠김. 관리자 부여·정지는 한 번 더 확인</td><td>A-3, B-1, B-4, B-7, B-9, C-2</td></tr>
 <tr><td>사용자·접근 › 인증키</td><td>발급(만료일은 날짜로), 목록(발급일, "만료" 배지, 검색), 원문 보기(암호화 사본이 있을 때), 고치기(프로파일·관리자·만료일), 폐기</td><td>B-2, B-3, C-9</td></tr>
 <tr><td>사용자·접근 › 감사 로그</td><td>기간·사용자·건수(100~1000)로 감사 줄 조회: 시각·사용자·동작·대상·결과</td><td>C-11</td></tr>
-<tr><td>에이전트 설정 › 프로파일 관리</td><td>목록, 새로 만들기(모델 서버에서 고르기 또는 직접 입력)·복사·삭제(세션이 있으면 409), 그리고 한 프로파일의 편집 구역: 사용할 모델, 프로파일 전용 모델 설정과 연결 시험, 시스템 프롬프트(대체/덧붙이기), 도구·실행 설정(도구, 격리, Pi 버전, 자동 로드 세 가지), Pi 설정, 프롬프트 템플릿, 스킬, MCP 서버, 고급 <code>profile.json</code> 직접 편집</td><td>A-1, B-6, C-5, C-7, C-8, D-2~D-7, D-9</td></tr>
+<tr><td>에이전트 설정 › 프로파일 관리</td><td>목록, 새로 만들기(모델 서버에서 고르기 또는 직접 입력)·복사·삭제(세션이 있으면 409), 그리고 한 프로파일의 편집 구역: 사용할 모델, 프로파일 전용 모델 설정과 연결 시험, 시스템 프롬프트(대체/덧붙이기), 도구·실행 설정(도구, 격리, Pi 버전, 자동 로드 세 가지, 추가 경로·워크스페이스, 코드 저장소·PR 읽기, 스크립트 묶음 체크 상자), Pi 설정, 프롬프트 템플릿, 스킬, MCP 서버, 고급 <code>profile.json</code> 직접 편집</td><td>A-1, B-6, C-5, C-7, C-8, D-2~D-7, D-9</td></tr>
 <tr><td>에이전트 설정 › 모델 서버</td><td>사내 모델 서버 등록·수정·삭제(쓰이면 409), 서버별 모델 목록, "모델 목록 불러오기", 쓰는 프로파일 표시</td><td>D-3, D-4</td></tr>
 <tr><td>에이전트 설정 › 스킬</td><td>스킬 보관함: 폴더 올리기(검사), 보기, 삭제(쓰이면 막힘)</td><td>D-6</td></tr>
 <tr><td>에이전트 설정 › MCP</td><td>MCP 서버 등록부: 주소, 토큰, 설명, 노출 방식, 숨길 도구, "도구 불러오기"</td><td>D-5</td></tr>
@@ -1528,7 +1528,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><span class="bd unk">502</span></td><td><code>agent failed to start</code> <span class="bd dec2">결정 11-18</span></td><td>에이전트가 시작되지 못함(버전 폴더·파일 없음, 읽기 권한 없음, 모델 이름 틀림). 응답에는 경로·내부 오류를 넣지 않음</td><td>운영자가 에이전트 서버 로그의 <code>internalDetail</code> 확인</td></tr>
 <tr><td><span class="bd unk">502</span></td><td><code>model switch failed</code></td><td>Pi가 고른 모델을 받지 않았고, 그 모델이 프로파일 <code>models.json</code>에도 없음(기록은 그대로)</td><td>프로파일의 모델 설정 확인</td></tr>
 <tr><td><span class="bd unk">502</span></td><td><code>model returned no answer</code>, <code>agent process exited…</code>, <code>agent response does not match the response schema</code>, <code>agent stream interrupted</code></td><td>모델·에이전트 문제, 형식 불일치, 전달 중 끊김</td><td>이력 확인 후 재시도. 형식 불일치는 원문(raw) 확인</td></tr>
-<tr><td><span class="bd unk">503</span></td><td><code>no agent server available</code>, <code>session owner unavailable, retry later</code>, <code>session stopped</code>, <code>key store unavailable</code></td><td>일시적으로 처리할 서버가 없음 / 담당 서버 교대 중 / 재시작 중 / 인증 파일 문제</td><td>잠시(약 30초) 뒤 재시도. 계속되면 운영자 확인</td></tr>
+<tr><td><span class="bd unk">503</span></td><td><code>no agent server available</code>, <code>session owner unavailable, retry later</code>, <code>session stopped</code>, <code>key store unavailable</code>, <code>feedback store unavailable</code>, <code>store is busy, try again</code></td><td>일시적으로 처리할 서버가 없음 / 담당 서버 교대 중 / 재시작 중 / 인증 파일 문제 / 답 평가 파일을 쓰지 못함 / 키·사용자·등록부 파일의 잠금을 5초 안에 못 잡음</td><td>잠시(약 30초) 뒤 재시도. 계속되면 운영자 확인</td></tr>
 <tr><td><span class="bd unk">504</span></td><td><code>request timed out after &lt;N&gt;s</code></td><td>시간 제한 초과, 실행은 멈춤</td><td><code>timeoutSec</code>을 늘리거나 질문을 나눔</td></tr>
 </tbody></table></div>
 <div class="tbl"><table><caption>표 31. 같은 오류가 접점마다 보이는 모습</caption><thead><tr><th>접점</th><th>보이는 방식</th></tr></thead><tbody>
@@ -1555,13 +1555,13 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>로그인 성공(비밀번호·키)</td><td><code>login</code></td></tr>
 <tr><td>로그인 실패, 정지된 계정의 로그인, 다섯 번째 실패</td><td><code>login_failed</code>, <code>lockout</code></td></tr>
 <tr><td>자기 비밀번호 변경 성공·실패</td><td><code>password_change</code>, <code>password_change_failed</code></td></tr>
-<tr><td>키 원문 보기(GET이지만 비밀을 내주므로)</td><td><code>key_reveal</code></td></tr>
+<tr><td>키 원문 보기(GET이지만 비밀을 내주므로)</td><td><code>key_reveal</code></td></tr><tr><td>쓰기 경로(워크스페이스 또는 <code>write</code> 추가 경로)가 든 세션 만들기</td><td><code>session_paths</code> (쓰기 경로는 <code>extraWrite</code> 칸)</td></tr><tr><td>세션에 파일 올리기</td><td><code>upload</code></td></tr>
 </tbody></table></div>
 <pre>{"at":"2026-11-18T09:14:02.120Z","event":"admin","subject":"admin","method":"PUT","route":"/v1/admin/model-servers/:name","status":200,"target":"srv-a"}
 {"at":"2026-11-18T09:15:40.003Z","event":"login_failed","subject":"-","method":"POST","route":"/auth/password-login","status":401,"target":"E12345"}</pre>
 <p class="small">파일은 관문마다 따로라 여러 대가 같은 파일에 섞어 쓰지 않고, 조회(<code>GET /v1/admin/audit</code>)는 날짜가 맞는 파일을 최신부터 읽어 합칩니다(파일당 끝 16MiB). 하루 64MiB 상한은 인증 없이도 일으킬 수 있는 <code>login_failed</code>·<code>lockout</code>에만 걸려, 로그인 폭주가 관리 변경 기록을 지우지 못합니다. 쓰기 실패는 요청을 막지 않고 1분에 한 번 경고합니다. 정리는 관문이 시작할 때와 하루마다 하며, 시계가 앞서도 가장 새 파일 기준 90일은 남깁니다.</p>
 <div class="cards">
-<div class="card"><h4>남는 곳</h4><ul class="small"><li><b>관문</b>: 요청 로그 줄(표준 출력), 감사 로그 파일(<code>audit/</code>)</li><li><b>에이전트 서버</b>: 턴별 사용량(<code>usage/</code>, 누가 얼마나 썼나)</li><li><b>세션 파일</b>: 질문, 붙은 요약, 에이전트가 읽은 내용, 답</li><li><b>에이전트 서버</b>: 셸 허용 프로파일 기동 경고(<code>started with shell tools and no container</code>), 컨테이너 정리 실패, 기동 실패 원인</li><li><b>메신저 연결</b>: <code>"message"</code> 줄에 메신저 사용자·대화방·프로파일·세션·시간</li><li><b>구조화</b>: lot별 처리량·지연</li></ul></div>
+<div class="card"><h4>남는 곳</h4><ul class="small"><li><b>관문</b>: 요청 로그 줄(표준 출력), 감사 로그 파일(<code>audit/</code>)</li><li><b>에이전트 서버</b>: 턴별 사용량(<code>usage/</code>, 누가 얼마나 썼나)</li><li><b>세션 파일</b>: 질문, 붙은 요약, 에이전트가 읽은 내용, 답</li><li><b>에이전트 서버</b>: 셸 허용 프로파일 기동 경고(<code>started with shell tools and no container</code>), 컨테이너 정리 실패, 기동 실패 원인, 준비된 스크립트 실행마다 한 줄(<code>run_script profile=… session=… bundle=… file=… exit=… ms=…</code>, 인자 값은 남기지 않음)</li><li><b>메신저 연결</b>: <code>"message"</code> 줄에 메신저 사용자·대화방·프로파일·세션·시간</li><li><b>구조화</b>: lot별 처리량·지연</li></ul></div>
 <div class="card"><h4>절대 남기지 않는 것</h4><ul class="small"><li>메시지 본문(관문·메신저 로그)</li><li>인증키, 비밀번호, <code>Authorization</code> 헤더, 모델 키·MCP 토큰, 비밀값(감사 로그에는 키 id만)</li><li>로그 원문, 모델 응답 본문(구조화 로그)</li><li>관문 주소(메신저 로그), 예외 원문(코드 이름만)</li></ul></div>
 <div class="card"><h4>감사할 때 주의</h4><ul class="small"><li>메신저 요청은 관문 기록에 메신저 키 이름 하나로만 남는다 → 메신저 로그와 맞춰 본다</li><li>요청 로그는 표준 출력(systemd 저널)에 남고 보존 기간은 운영 정책으로 정한다. 감사 로그 파일은 90일, 사용량은 400일 뒤 지워진다</li><li>감사 로그·사용량 파일은 관문·에이전트 서버마다 따로다. 조회 화면은 합쳐 보여 주지만 NFS에서 볼 때는 여러 파일을 본다</li><li>교차 출처로 거절된 관리 요청(쿠키, Origin 다름)은 누가 보냈는지 정하기 전에 403이 나가 감사 로그에 남지 않는다</li></ul></div>
 </div>

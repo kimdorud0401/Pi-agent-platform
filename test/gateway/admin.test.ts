@@ -328,10 +328,10 @@ test("lot·메신저 상태: 폴더가 없으면 0, 있으면 개수만", async 
 test("모델 시험: 키가 300자 경계에 걸리거나 인코딩돼도 가린다", async () => {
   const e = await mk();
   const key = "K!ey+/\"SECRET-0123456789";
-  const srv = http.createServer((q, s) => q.resume().on("end", () => {
-    const body = [`{"error":"x ${"p".repeat(290)}${JSON.stringify(key).slice(1, -1)}"}`, encodeURIComponent(key)];
-    s.writeHead(401).end(q.url?.includes("a") ? body.join(" ") : "");
-  }));
+  // The URL-encoded copy lies wholly inside the first 300 characters; the JSON-escaped copy straddles the cut (5 characters before it).
+  const head = `x ${encodeURIComponent(key)} `;
+  const body = head + "p".repeat(300 - head.length - 5) + JSON.stringify(key).slice(1, -1);
+  const srv = http.createServer((q, s) => q.resume().on("end", () => s.writeHead(401).end(body)));
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
   closers.push(() => new Promise((r) => srv.close(r)));
   const base = `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}/v1`;

@@ -24,7 +24,7 @@ location /auth/ { proxy_pass http://<관문>:8080; }
 |---|---|---|
 | 실행 | `AGENT_URL=… node examples/web-client/server.mjs` | `AGENT_URL=… AGENT_KEY=<키> node examples/web-client/server.mjs` |
 | 사용자 | 각자 아이디·비밀번호로 로그인 | 화면에 닿는 사람 모두가 그 키의 권한으로 사용 |
-| 관문 설정 | `PUBLIC_URL`에 이 화면의 주소를 더한다(쉼표로 여러 개) | 없음 |
+| 관문 설정 | `PUBLIC_URL`에 이 화면의 주소를 더한다(쉼표로 여러 개) | 로그인 설정(`COOKIE_SECRET`)이 켜져 있어야 한다. 예제 화면이 `/auth/me`로 사용자를 알아내는데 `/auth/*`는 그때만 있다 |
 | 쓰는 곳 | 사용자가 여럿인 서비스 | 사내 도구, 키오스크처럼 사용자를 가리지 않는 화면 |
 
 키 방식에서는 이 서버가 다른 사이트에서 온 변경 요청(Origin이 다른 POST 등)을 거절한다. 관문은 키로 온 요청의 Origin을 보지 않기 때문이다. nginx로 키를 붙일 때도 같은 검사를 넣어야 한다. 키 방식의 화면은 접근을 따로 막아야 한다(사내망, 앞단 인증).

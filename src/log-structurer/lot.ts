@@ -5,7 +5,7 @@ import { listLogFiles } from "../shared/log-files.ts";
 import { paths } from "../shared/paths.ts";
 import { scanWiki } from "../shared/wiki.ts";
 import { crossTimeline, rangeMap } from "./range-map.ts";
-import { loadState, MAX_WARNINGS, newFile, newState, saveState, type FileState, type ReplaceWarning } from "./store.ts";
+import { loadState, MAX_WARNINGS, newFile, newState, saveState, type FileState, type Replaced, type ReplaceWarning } from "./store.ts";
 import { HEAD_BYTES, headHash, LINE_BYTES, readChunk, type Chunk } from "./tail.ts";
 import { FOLDERS, WARN_BEGIN, WARN_END, WikiStall, folderOf, folderSeg, itemDirs, replaceMarker, replaceNote, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
 
@@ -84,6 +84,8 @@ const pageHash = (text: string, note: string) =>
   createHash("sha256").update(text.split("\n").filter((l) => l.trimEnd() !== note).join("\n").trimEnd()).digest("hex").slice(0, 16);
 const iso = (ms: number) => new Date(ms).toISOString();
 const shownOf = (name: string) => { const d = dirOf(name); return d ? name.slice(d.length + 1) : name; }; // the name the agent sees in its folder
+// An open replacement: the 새 로그 up to the size it had when the replacement was noticed is not processed yet.
+const isOpen = (f: FileState) => !!f.replaced && f.offset < f.replaced.size;
 
 // The service's block at the top of wiki/overview.md: one line per 교체 경고, page lists cut so the block stays far below the head
 // (SUMMARY_MAX_BYTES, 16 KiB) that sessions receive. Names are data: control characters, <, > and ` cannot end the block or break the line.
@@ -133,23 +135,31 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
   let cursor = 0; // rotation when more than MAX_TURN_FILES files have new lines
   let dirTurn = 0; // rotation of the folder a pass starts with, so a busy folder cannot starve the others
 
-  // pages: this turn's page list (relative to the folder's wiki, base "" or "folders/<seg>"); keys are wiki-relative.
-  const snapshot = async (name: string, at: number, pages: string[]): Promise<Record<string, string>> => {
-    const d = dirOf(name), base = d ? `${FOLDERS}/${folderSeg(d)}/` : "";
-    const note = replaceNote(shownOf(name), at);
-    const snap: Record<string, string> = {};
+  // A folder's pages, relative to its wiki: a subfolder's wiki/folders/<seg>/, the item folder's everything but folders/.
+  const pagesOf = async (dir: string) =>
+    (await scanWiki(dir ? join(wiki, FOLDERS, folderSeg(dir)) : wiki)).pages.map((x) => x.path).filter((p) => !!dir || !p.startsWith(FOLDERS + "/"));
+  const baseOf = (name: string) => { const d = dirOf(name); return d ? `${FOLDERS}/${folderSeg(d)}/` : ""; };
+  // The window of one turn of an open replacement: the folder's pages before it (pages: that folder-relative list); keys are wiki-relative.
+  const snapshot = async (name: string, rep: Replaced, pages: string[]): Promise<Record<string, string>> => {
+    const base = baseOf(name), note = replaceNote(shownOf(name), rep.at);
+    const snap: Record<string, string> = Object.create(null);
     for (const p of pages) {
-      if (NOT_COMPARED.includes(p)) continue;
+      if (NOT_COMPARED.includes(p) || rep.own?.includes(base + p)) continue;
       const text = await readFile(join(wiki, ...(base + p).split("/")), "utf8").catch(() => null);
       if (text !== null) snap[base + p] = pageHash(text, note);
     }
     return snap;
   };
-  // Compare the remembered pages with the disk; changed or gone ones make (or grow) the one 교체 경고 of this replacement. Nothing is restored.
-  const record = async (name: string, rep: NonNullable<FileState["replaced"]>): Promise<boolean> => {
-    const note = replaceNote(shownOf(name), rep.at);
+  // Closes the window: pages that are new since it opened become the replacement's own (the agent goes on writing them in later turns);
+  // changed or gone ones make (or grow) the one 교체 경고 of this replacement. Nothing is restored. true: a warning was added or grew.
+  const record = async (name: string, rep: Replaced): Promise<boolean> => {
+    const snap = rep.pages ?? {};
+    delete rep.pages;
+    const base = baseOf(name), note = replaceNote(shownOf(name), rep.at);
+    const made = (await pagesOf(dirOf(name))).filter((p) => !NOT_COMPARED.includes(p)).map((p) => base + p).filter((p) => !Object.hasOwn(snap, p) && !rep.own?.includes(p));
+    if (made.length) rep.own = [...(rep.own ?? []), ...made].sort();
     const changed: string[] = [];
-    for (const [p, h] of Object.entries(rep.pages ?? {})) {
+    for (const [p, h] of Object.entries(snap)) {
       const text = await readFile(join(wiki, ...p.split("/")), "utf8").catch(() => null);
       if (text === null || pageHash(text, note) !== h) changed.push(p);
     }
@@ -182,6 +192,13 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
 
       // 1. 확인
       present = await listLogFiles(logs);
+      // A window left open by a turn that never came back (crash, restart, lease taken over): compare it before anything else.
+      let warned = false;
+      for (const [name, f] of Object.entries(state.files)) {
+        if (!f.replaced?.pages) continue;
+        warned = (await record(name, f.replaced)) || warned;
+        dirty = true;
+      }
       const noticed: string[] = []; // files found replaced in this check
       for (const [name, st] of present) {
         let f = state.files[name];
@@ -216,9 +233,9 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
         }
         if (replace) {
           cfg.log({ lot, file: name, msg: "file replaced" });
-          if (f.replaced?.pages) await record(name, f.replaced); // 앞 교체가 끝나기 전에 또 교체: 앞 교체는 지금까지 바뀐 것으로 닫는다
-          // 교체된 로그: 처리 위치를 0으로 되돌리면 다시 알아챌 수 없으니 교체 사실을 같은 저장에 남긴다
-          state.files[name] = { ...newFile(), size: st.size, mtimeMs: st.mtimeMs, replaced: { at: start } };
+          // 교체된 로그: 처리 위치를 0으로 되돌리면 다시 알아챌 수 없으니 교체 사실을 같은 저장에 남긴다.
+          // 앞 교체가 열려 있었으면 이것이 대신한다(턴 사이에는 열린 창이 없어 비교할 것이 없다)
+          state.files[name] = { ...newFile(), size: st.size, mtimeMs: st.mtimeMs, replaced: { at: start, size: st.size } };
           noticed.push(name);
           dirty = true; // 크기·mtime이 그대로여도 상태를 저장해야 한다
         } else {
@@ -226,10 +243,18 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           f.mtimeMs = st.mtimeMs;
         }
       }
+      // A replacement ends when its 새 로그 was processed up to the size it had when noticed (an empty one at once), or when the file is gone.
+      for (const [name, f] of Object.entries(state.files)) {
+        if (f.replaced && (!present.has(name) || !isOpen(f))) {
+          delete f.replaced;
+          dirty = true;
+        }
+      }
       if (dirty) {
         if (!deps.mayWrite()) return result(true); // 임대를 잃은 일꾼은 더 쓰지 않는다. 메모리 상태는 버려진다
         for (const name of noticed) await logLine(wiki, `- ${iso(start)} ${name} 교체됨 (구분 표시: ${replaceMarker(shownOf(name), start)})`);
         await saveState(out, state);
+        if (warned) await writeWarnBlock(wiki, state.replaceWarnings);
         dirty = false;
       }
 
@@ -242,25 +267,30 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
       let runDir: string | undefined; // the folder `run` was opened for
       let ran = false;
       const idle = new Set<string>(); // folders with nothing to send in this pass (unfinished last line)
-      const waiting = new Set<string>(); // replaced files with only an unfinished last line in this pass
+      const waiting = new Set<string>(); // files of an open replacement with nothing to send in this pass
+      let unitOn: string | undefined; // the unit of the last turn sent
       try {
         for (;;) {
-          const pending = [...present.keys()].filter((n) => state.files[n].size > state.files[n].offset && !idle.has(dirOf(n)));
+          // A file of an open replacement is a unit of its own that takes turns with the folders: its turns carry only that file, so nothing
+          // else writes pages inside its window. Its failures count as usual but do not put it first (the other files would wait on it).
+          const solo = (n: string) => isOpen(state.files[n]);
+          const unitOf = (n: string) => (solo(n) ? "\0" + n : dirOf(n));
+          const pending = [...present.keys()].filter((n) => state.files[n].size > state.files[n].offset && !(solo(n) ? waiting.has(n) : idle.has(dirOf(n))));
           if (!pending.length) break;
-          // 교체된 로그는 혼자, 다른 파일보다 먼저: 같은 턴의 다른 파일 증분이 기존 페이지를 고치면 교체 경고와 구별할 수 없고,
-          // 다시 하는 사이에 다른 턴이 끼면 첫 시도 전 기준이 흐려진다.
-          // shortcut: while a 새 로그 is worked through (RANGE_BYTES per turn), the item's other files wait; give it a share of turns if big replaced logs make that too long.
-          const rep = pending.find((n) => state.files[n].replaced && !waiting.has(n));
-          const bad = rep ?? pending.find((n) => state.files[n].failures && !state.files[n].replaced);
-          const dirs = [...new Set(pending.map(dirOf))];
-          const dir = bad ? dirOf(bad) : runDir !== undefined && dirs.includes(runDir) ? runDir : dirs[dirTurn++ % dirs.length]; // stay in the open folder while it has lines
-          let names = bad ? [bad] : pending.filter((n) => dirOf(n) === dir && !state.files[n].replaced);
+          const bad = pending.find((n) => state.files[n].failures && !solo(n));
+          const units = [...new Set(pending.map(unitOf))];
+          const unit = bad ? unitOf(bad) : unitOn !== undefined && units.includes(unitOn) ? unitOn : units[dirTurn++ % units.length]; // stay on the open unit while it has lines
+          const rep = unit.startsWith("\0") ? unit.slice(1) : undefined;
+          const dir = rep !== undefined ? dirOf(rep) : unit;
+          let names = rep !== undefined ? [rep] : bad ? [bad] : pending.filter((n) => unitOf(n) === dir);
           if (names.length > MAX_TURN_FILES) {
             const s = cursor % names.length;
             names = [...names.slice(s), ...names.slice(0, s)].slice(0, MAX_TURN_FILES);
             cursor = s + MAX_TURN_FILES;
           }
-          const share = Math.max(1, Math.floor((cfg.rangeBytes >> (bad ? state.files[bad].failures ?? 0 : 0)) / names.length));
+          const one = rep ?? bad;
+          let share = Math.max(1, Math.floor((cfg.rangeBytes >> (one ? state.files[one].failures ?? 0 : 0)) / names.length));
+          if (rep !== undefined) share = Math.max(1, Math.min(share, state.files[rep].replaced!.size - state.files[rep].offset)); // beyond: ordinary 증분
           const items: { name: string; f: FileState; chunk: Chunk; newHead: Partial<FileState> }[] = [];
           for (const name of names) {
             const f = state.files[name];
@@ -270,16 +300,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
               throw e;
             };
             const chunk = await readChunk(abs, f.offset, f.lines, { rangeBytes: share, lineBytes: LINE_BYTES, encodings: cfg.encodings, enc: f.enc, flushTail: cfg.now() - f.mtimeMs >= cfg.tailSettleMs }).catch(gone);
-            if (!chunk) { // 끝나지 않은 줄
-              if (f.replaced?.pages) {
-                // 첫 턴 뒤에 끝나지 않은 줄만 남음: 여기서 닫는다. 기다리는 동안 다른 파일의 턴이 기존 페이지를 고치면 거짓 교체 경고가 된다
-                await record(name, f.replaced);
-                delete f.replaced;
-                if (!deps.mayWrite()) return result(true);
-                await saveState(out, state);
-              } else if (f.replaced) waiting.add(name); // 첫 턴 전: 기다리는 동안 다른 파일을 처리한다
-              continue;
-            }
+            if (!chunk) continue; // 끝나지 않은 줄
             // 앞부분 해시는 Pi 호출 전에 잡는다. 호출 중에 바뀐 파일은 다음 차례의 비교가 교체로 잡는다.
             // 이미 처리한 앞부분이 벌써 바뀌었으면(이 차례의 앞 턴 처리 중 교체) 이 파일은 다음 차례에 맡긴다
             let newHead = {};
@@ -293,10 +314,11 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             items.push({ name, f, chunk, newHead });
           }
           if (!items.length) {
-            // a replaced file that waits or was just closed does not hold up its folder
-            if (!rep || (state.files[rep].replaced && !waiting.has(rep))) idle.add(dir);
+            if (rep !== undefined) waiting.add(rep); // does not hold up its folder
+            else idle.add(dir);
             continue;
           }
+          unitOn = unit;
           if (run && runDir !== dir) {
             await run.close();
             run = undefined;
@@ -334,12 +356,12 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           }
           const timeline = crossTimeline(items.map(({ name, chunk: c }) => ({ file: shown(name), lines: c.lines, firstLine: c.firstLine })));
           // Only this folder's pages: a subfolder turn sees wiki/folders/<seg>/, an item-folder turn everything but folders/.
-          const pages = (await scanWiki(dir ? join(wiki, FOLDERS, folderSeg(dir)) : wiki)).pages.map((x) => x.path).filter((p) => !!dir || !p.startsWith(FOLDERS + "/"));
+          const pages = await pagesOf(dir);
           const spans = items.map(({ name }, i) => `${name} ${ranges[i].first}-${ranges[i].last}`);
-          // 교체된 로그의 턴(늘 혼자): 첫 시도 전의 페이지를 기억해 state.json에 둔다. 다시 하는 시도는 그 기준을 그대로 쓴다
-          const replaced = rep !== undefined && items[0].name === rep ? state.files[rep].replaced : undefined;
-          if (replaced && !replaced.pages) {
-            replaced.pages = await snapshot(rep!, replaced.at, pages);
+          // 열린 교체의 턴(늘 혼자): 보내기 바로 전에 페이지를 기억해 state.json에 둔다(창을 연다). 턴이 어떻게 끝나든 바로 비교하고 버린다
+          const replaced = rep !== undefined ? state.files[rep].replaced : undefined;
+          if (replaced) {
+            replaced.pages = await snapshot(rep!, replaced, pages);
             if (!deps.mayWrite()) return result(true);
             await saveState(out, state);
           }
@@ -351,7 +373,11 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           } catch (e) {
             error = e ?? new Error("wiki turn failed");
           }
-          if (!deps.mayWrite()) return result(true); // 임대 상실·종료로 끊긴 차례는 실패로 세지 않는다
+          if (!deps.mayWrite()) return result(true); // 임대 상실·종료로 끊긴 차례는 실패로 세지 않는다. 열린 창은 다음 확인이 비교한다
+          if (replaced) {
+            if (error !== null) { await run.close(); run = undefined; } // 실패한 턴의 Pi를 끝낸 뒤 비교한다(실패하면 차례는 여기서 끝난다)
+            await record(rep!, replaced); // 창을 닫는다
+          }
           await writeWarnBlock(wiki, state.replaceWarnings); // 에이전트가 지우거나 고쳤어도 턴마다 맨 위에 다시
           const now = cfg.now();
           if (error instanceof WikiStall) {
@@ -396,11 +422,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             delete f.stalls;
             delete f.stalledSince;
           }
-          if (replaced) {
-            if (await record(rep!, replaced)) await writeWarnBlock(wiki, state.replaceWarnings);
-            const f = state.files[rep!];
-            if (f.offset >= f.size) delete f.replaced; // 새 로그를 (확인 때의 끝까지) 한 번 다 정제했다
-          }
+          if (rep !== undefined && !isOpen(state.files[rep])) delete state.files[rep].replaced; // 알아챈 크기까지 정제했다
           await saveState(out, state);
           chunks++;
           if (error !== null || cfg.now() - start >= cfg.passBudgetMs) break;

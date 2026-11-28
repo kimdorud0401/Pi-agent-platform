@@ -5,10 +5,11 @@ import { readJson, writeJson } from "../shared/json-file.ts";
 // failures: consecutive failed wiki turns for the chunk at `offset`. Older state files also carry `through` and the seq counters; they are ignored.
 // stalls/stalledSince: attempts at `offset` that found the model or Pi unavailable (not counted in failures), since when.
 // enc/encAt: the file's detected encoding and when it was set (absent until a non-ASCII line or a BOM is seen).
-// replaced: the file is a 새 로그 since `at` (ms, when the replacement was noticed) and its new content has not been processed to the end yet.
-// pages: wiki-relative page path -> content hash, taken before the first attempt of its first turn and kept across retries, a crash or a lease
-// takeover (hence state.json, not memory): what the comparison after each of its turns is made against.
-export type FileState = { offset: number; lines: number; size: number; mtimeMs: number; headLen: number; headHash: string; failures?: number; stalls?: number; stalledSince?: number; shrunkSize?: number; shrunkAt?: number; enc?: string; encAt?: number; replaced?: { at: number; pages?: Record<string, string> } };
+// replaced: the file is a 새 로그 since `at` (ms, when the replacement was noticed), open while `offset` < `size` (its size then; bytes beyond
+// are ordinary 증분). pages: wiki-relative page path -> content hash, saved just before one of its turns is sent and dropped once that turn
+// was compared (in state.json, so a crash or a lease takeover mid-turn is still compared). own: pages its own turns created, never compared.
+export type FileState = { offset: number; lines: number; size: number; mtimeMs: number; headLen: number; headHash: string; failures?: number; stalls?: number; stalledSince?: number; shrunkSize?: number; shrunkAt?: number; enc?: string; encAt?: number; replaced?: Replaced };
+export type Replaced = { at: number; size: number; pages?: Record<string, string>; own?: string[] };
 // 교체 경고: at = ISO time the replacement was noticed, file = the log (item-relative name), pages = pages of before the replacement that changed or disappeared.
 export type ReplaceWarning = { at: string; file: string; pages: string[] };
 export const MAX_WARNINGS = 5;

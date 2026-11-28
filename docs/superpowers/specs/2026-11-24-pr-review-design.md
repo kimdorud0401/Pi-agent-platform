@@ -93,7 +93,7 @@
 | `REVIEW_KEY` | 예 | | 관문 인증키(subject `review-bridge`, 리뷰 프로파일만 허용) |
 | `NFS_ROOT` | 예 | | 상태 폴더 `<NFS_ROOT>/agent/review/`의 위치 |
 | `REVIEW_REPOS_FILE` | 예 | | 대상 저장소 목록(JSON) 절대 경로 |
-| `GITHUB_API_URL` | 예 | | 예: `https://ghe.example/api/v3`. `https://`만(시험용 `http://127.0.0.1`은 허용) |
+| `GITHUB_API_URL` | 예 | | 예: `https://ghe.example/api/v3`. `https://`만(시험용 `http://127.0.0.1`은 허용. **[바뀜 2026-11-28]** 코드는 `http://localhost`도 받는다: `src/review-bridge/config.ts`) |
 | `GITHUB_TOKEN` | 예 | | 리뷰 전용 봇 계정의 토큰(사용자 결정, 2026-11-24). 대상 저장소의 PR 읽기와 댓글 쓰기 권한만 준다. 계정과 토큰은 운영자가 준비한다 |
 | `GITHUB_WEBHOOK_SECRET` | 둘 중 하나 | | 있으면 웹훅 입구를 연다. 32바이트 이상 |
 | `REVIEW_TRIGGER_KEY` | 둘 중 하나 | | 있으면 Actions 입구를 연다. 32바이트 이상 |

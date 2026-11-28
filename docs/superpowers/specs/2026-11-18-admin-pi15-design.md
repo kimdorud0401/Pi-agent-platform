@@ -136,7 +136,7 @@ MCP 도구는 도구 허용 목록(`allowShellWithoutContainer`)과 경로 차�
 | `auth/model-servers.json` | 관문 | `{servers:{<이름>:{baseUrl, api, apiKey(이스케이프), headers?, compat?, models:[…], updatedAt}}}` |
 | `auth/mcp-servers.json` | 관문 | `{servers:{<이름>:{url, tokenHeader, token?(헤더 값 전체, 이스케이프), description?, exposure, hiddenTools?, timeoutSec?, updatedAt}}}` |
 | `skill-library/<이름>/…` | 관문 | 스킬 보관함(`SKILL.md` + 보조 파일) |
-| `audit/<YYYY-MM-DD>-<호스트-포트>.jsonl` | 관문 | 감사 로그. `{at, event, subject, method, route(템플릿), status, target?, profile?, id?, lot?}`, event = `admin`·`login`·`login_failed`·`lockout`·`password_change`·`password_change_failed`·`key_reveal` |
+| `audit/<YYYY-MM-DD>-<호스트-포트>.jsonl` | 관문 | 감사 로그. `{at, event, subject, method, route(템플릿), status, target?, profile?, id?, lot?}`, event = `admin`·`login`·`login_failed`·`lockout`·`password_change`·`password_change_failed`·`key_reveal`. **[바뀜 2026-11-28]** 이후 `session_paths`(쓰기 경로가 든 세션 만들기, 필드 `extraWrite`)와 `upload`(세션에 파일 올리기)가 더해졌다(`src/gateway/http.ts`, `src/gateway/audit.ts`) |
 | `usage/<YYYY-MM>-<서버 id>.jsonl` | 에이전트 서버 → 관문 | 턴별 사용량(3.6) |
 | `profiles/<p>/profile.json` | 관문 | 기존 필드 + `modelRefs`, `skills`, `mcpServers`, `mcpTools`, `piContextFiles`, `piMcp`, `piExtensions`, `piMcpLocal` |
 | `profiles/<p>/agent/models.json` | 관문(관리하는 제공자) | 등록부에서 만든 제공자 + 손으로 넣은 제공자 |
@@ -162,7 +162,7 @@ MCP 도구는 도구 허용 목록(`allowShellWithoutContainer`)과 경로 차�
 | 스킬 | `GET /v1/admin/skills`, `GET·PUT·DELETE /v1/admin/skills/:name`, `PUT /v1/admin/profiles/:name/skills` |
 | Pi 설정·프롬프트 | `GET·PUT /v1/admin/profiles/:name/settings`, `GET …/prompts`, `GET·PUT·DELETE …/prompts/:prompt`, `PUT …/profiles/:name`의 `promptMode` |
 | 현황 | `GET /v1/admin/servers`, `/lots`, `/bridge`, `/audit`, `/usage` |
-| 이후 더한 것 | `GET·PUT /v1/admin/limits`(하루 한도), `GET /v1/admin/feedback`(답 평가), `GET·PUT /v1/admin/library`(자료 라이브러리 등록부), `POST /v1/admin/profiles/:name/restart`, `GET /v1/admin/profiles/:name/extensions` |
+| 이후 더한 것 | `GET·PUT /v1/admin/limits`(하루 한도), `GET /v1/admin/feedback`(답 평가), `GET·PUT /v1/admin/library`(자료 라이브러리 등록부), `POST /v1/admin/profiles/:name/restart`, `GET /v1/admin/profiles/:name/extensions`, **[바뀜 2026-11-28]** `GET /v1/admin/scripts`(서버에 있는 스크립트 묶음 이름, `2026-11-28-run-script-design.md`) |
 | 세션 | `GET /v1/profiles`(`models` 포함, 인증된 사용자), `PUT /v1/sessions/:profile/:id/model` |
 | 에이전트 서버 내부 | `PUT /internal/sessions/:profile/:id/model` 등 기존 `/internal/...`(토큰 필요) |
 

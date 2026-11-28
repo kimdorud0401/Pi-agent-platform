@@ -18,6 +18,7 @@ import { cleanupContainers } from "./container.ts";
 import { createSessionStart, piFilesDir, uploadsState } from "./session-start.ts";
 import type { StartConfig } from "./session-start.ts";
 import { SessionRunner } from "./session-runner.ts";
+import { bundleNames } from "./scripts.ts";
 import type { SendOptions, SendResult } from "./session-runner.ts";
 
 export type ManagerConfig = StartConfig & {
@@ -357,6 +358,8 @@ export class SessionManager {
     const roots = this.cfg.extraPathRoots;
     return { roots, sessionPaths: roots.length > 0 && pr.allowSessionPaths, container: pr.isolation === "container", workspace: roots.length > 0 && pr.sessionWorkspace };
   }
+
+  scriptBundles(): Promise<string[]> { return this.cfg.scriptRoot ? bundleNames(this.cfg.scriptRoot) : Promise.resolve([]); }
 
   // Idle processes only: a turn holds ops > 0 via use(). The drop is not awaited; a request that arrives meanwhile waits on `releasing`.
   restartProfile(profile: string): { restarted: number; busy: number } {

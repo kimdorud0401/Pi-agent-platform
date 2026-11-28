@@ -13,7 +13,8 @@ import type { StartSpec } from "./adapter.ts";
 import type { ContainerSetup, Mount } from "./container.ts";
 import { CodeError, type CodeAtResult } from "./code-repos.ts";
 import type { CodeRepos } from "./code-repos.ts";
-import { CODE_TOOL_PATH } from "./pi-adapter.ts";
+import { CODE_TOOL_PATH, SCRIPT_TOOL_PATH } from "./pi-adapter.ts";
+import { listBundle, scriptBlock, scriptHandle, type Bundle } from "./scripts.ts";
 
 // What the session start reads from the manager's config.
 export type StartConfig = {
@@ -24,6 +25,8 @@ export type StartConfig = {
   log?: (warning: string) => void; // operator-facing warnings
   codeRepos?: CodeRepos; // from CODE_REPOS_FILE; absent: no profile gets code_at
   library?: Library; // from LIBRARY_ROOTS; absent: sessions read lot data only
+  scriptRoot?: string; // SCRIPT_ROOT (default <NFS_ROOT>/agent/run_script); never readable by a session; absent: no script bundles, no tool, no block
+  scriptTimeoutSec?: number; // SCRIPT_TIMEOUT_SEC; absent: 300
 };
 
 // The session's uploads folder: true a real folder, null missing, false anything else (a symlink, a file).
@@ -37,6 +40,8 @@ export const piFilesDir = (sessionDir: string, meta: Pick<SessionMeta, "filesDir
 export function createSessionStart(cfg: StartConfig) {
   const p = paths(cfg.nfsRoot, cfg.logRoot);
   const codeCreated = new Map<string, number>(); // new commit folders per session (profile/id), for the process lifetime
+  const scriptsRunning = new Set<string>(); // sessions (profile/id) with a script running now: one at a time, also across process restarts
+  const scriptTimeoutSec = cfg.scriptTimeoutSec ?? 300;
 
   async function specFor(profile: Profile, meta: SessionMeta): Promise<StartSpec> {
     const sessionDir = p.sessionDir(profile.name, meta.id);
@@ -133,6 +138,15 @@ export function createSessionStart(cfg: StartConfig) {
       } catch { /* unreadable counts as none */ } finally { await dir?.close().catch(() => {}); }
       return false;
     };
+    // Script bundles run on the host (docs/adr/0001): the root is never a session root or mount, only the extension file is mounted.
+    const scriptOff = profile.scripts.length > 0 && !promptFile;
+    if (scriptOff) cfg.log?.(`profile ${profile.name}: script bundles skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [스크립트] instructions`);
+    const bundles: Bundle[] = [];
+    const scriptRoot = cfg.scriptRoot;
+    if (scriptRoot && !scriptOff) for (const n of profile.scripts) {
+      const b = await listBundle(scriptRoot, n);
+      if (b) bundles.push(b); else cfg.log?.(`profile ${profile.name}: script bundle "${n}" skipped, no such folder under the script root`);
+    }
     let libBlock = "";
     if (libCats.length) {
       if (!promptFile) {
@@ -156,6 +170,7 @@ export function createSessionStart(cfg: StartConfig) {
       ];
       if (mountUploads) mounts.push({ path: uploads, readOnly: true });
       if (codeNames.length) mounts.push({ path: CODE_TOOL_PATH, readOnly: true }, ...[...codeDirs, ...prDirs].map((d) => ({ path: d, readOnly: true })));
+      if (bundles.length) mounts.push({ path: SCRIPT_TOOL_PATH, readOnly: true });
       mounts.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]).map((d) => ({ path: d, readOnly: true })));
       for (const dir of [p.lotsRoot, p.logRoot]) {
         if (await stat(dir).then((s) => s.isDirectory(), () => false)) mounts.push({ path: dir, readOnly: true });
@@ -197,6 +212,10 @@ export function createSessionStart(cfg: StartConfig) {
         return withSlot((mayCreate) => codeRepos.resolvePr({ repo, number, ...(base !== undefined ? { base } : {}), ...(head !== undefined ? { head } : {}), allowed: prNames, mayCreate, signal }));
       };
     }
+    if (bundles.length && scriptRoot) spec.runScript = { toolPath: SCRIPT_TOOL_PATH, handle: scriptHandle({
+      root: scriptRoot, bundles: bundles.map((b) => b.name), profile: profile.name, sessionId: meta.id, sessionDir, ...(meta.lot ? { lot: meta.lot } : {}),
+      timeoutSec: scriptTimeoutSec, running: scriptsRunning, ...(cfg.log ? { log: cfg.log } : {}),
+    }) };
     // Without these lines a session that is not tied to a lot has no way to know where lot data lives (its cwd is the session folder).
     {
       const file = promptFile;
@@ -218,7 +237,7 @@ ${libBlock}${codeNames.length ? `
 - lot의 로그가 발생한 시점의 코드가 필요하면, 그 lot의 로그와 위키에서 작업·발생 시각을 확인해 time으로 준다.
 - 시각이 여럿이거나, 날짜가 없거나, 시간대를 알 수 없으면 사용자에게 물어 확정한 뒤 부른다.
 - 시점 코드는 그 시각에 배포 브랜치 맨 앞에 있던 커밋으로 고른 추정이다. 답에 커밋과 추정임을 밝힌다.
-${prNames.length ? "- PR(병합 전 코드)을 보려면 code_pr 도구에 저장소 이름과 PR 번호를 준다. 돌려받은 변경분 파일과 코드 경로를 읽는다.\n" : ""}` : ""}${extra.length ? `
+${prNames.length ? "- PR(병합 전 코드)을 보려면 code_pr 도구에 저장소 이름과 PR 번호를 준다. 돌려받은 변경분 파일과 코드 경로를 읽는다.\n" : ""}` : ""}${bundles.length ? scriptBlock(bundles, scriptTimeoutSec) : ""}${extra.length ? `
 [추가 경로]
 ${lines}
 쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.
@@ -231,7 +250,7 @@ ${lines}
   async function resolveExtra(items: ExtraPath[], profile: string): Promise<ExtraPath[]> {
     if (!items.length) return [];
     // Registered library sources are read through the library only, and the registry can change, so they are read per call.
-    const base = extraForbidden(cfg.nfsRoot, cfg.logRoot, cfg.localRunDir);
+    const base = extraForbidden(cfg.nfsRoot, cfg.logRoot, cfg.localRunDir, cfg.scriptRoot);
     const sources = cfg.library ? await cfg.library.sources() : [];
     try {
       return await resolveExtraPaths(items, cfg.extraPathRoots, [...base, ...sources]);

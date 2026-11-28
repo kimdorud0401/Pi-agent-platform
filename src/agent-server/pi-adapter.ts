@@ -26,6 +26,8 @@ export const CODE_TOOL_PATH = path.resolve(import.meta.dirname, "code-tool.ts");
 // Title of the extension_ui_request the code_at extension raises; code-tool.ts repeats it (it imports nothing).
 export const CODE_AT_TITLE = "agent-server:code_at";
 export const CODE_PR_TITLE = "agent-server:code_pr";
+export const SCRIPT_TOOL_PATH = path.resolve(import.meta.dirname, "script-tool.ts");
+export const RUN_SCRIPT_TITLE = "agent-server:run_script"; // script-tool.ts repeats it
 
 export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   const pr = spec.profile;
@@ -34,9 +36,9 @@ export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   // Pi's --no-extensions also drops the built-in MCP/codemode/tool-search extensions: load them explicitly (the path guard always loads).
   const builtin = !v15 || pr.piExtensions || !pr.piMcp ? [] : ["builtin:mcp", ...(pr.mcpTools.includes("codemode") ? ["builtin:codemode"] : []), ...(pr.mcpTools.includes("tool_search") ? ["builtin:tool-search"] : [])];
   return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
-    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : []), ...(spec.codeAt?.handlePr ? ["code_pr"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
+    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : []), ...(spec.codeAt?.handlePr ? ["code_pr"] : []), ...(spec.runScript ? ["run_script"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
     ...(!v15 || pr.piContextFiles ? [] : ["--no-context-files"]), ...(!v15 || pr.piExtensions ? [] : ["--no-extensions"]),
-    ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...(spec.codeAt ? ["-e", spec.codeAt.toolPath] : []), ...extra];
+    ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...(spec.codeAt ? ["-e", spec.codeAt.toolPath] : []), ...(spec.runScript ? ["-e", spec.runScript.toolPath] : []), ...extra];
 }
 
 export function piEnv(spec: StartSpec): Record<string, string> {
@@ -57,6 +59,7 @@ export function piEnv(spec: StartSpec): Record<string, string> {
   return env;
 }
 
+type Handle = (args: any, signal: AbortSignal) => Promise<string>;
 const ABORT_WAIT_MS = 10_000;
 // After a kill the container must go well inside the lease fence margin (about 4 s with the default 30 s lease).
 const FORCED_RM_MS = 2000;
@@ -109,16 +112,19 @@ class PiHandle implements AgentHandle {
 
   lastStop?: string; // stopReason of the last assistant message of the latest send
 
-  // code_at calls in flight (controller -> request id); an entry leaves the map exactly when its one response is written or dropped.
+  // Tool calls in flight (code_at, code_pr, run_script; controller -> request id); an entry leaves the map exactly when its one response is written or dropped.
   private codeCalls = new Map<AbortController, unknown>();
 
-  constructor(proc: JsonlProcess, codeAt?: StartSpec["codeAt"]) {
+  constructor(proc: JsonlProcess, spec: Pick<StartSpec, "codeAt" | "runScript"> = {}) {
     this.proc = proc;
     this.pid = proc.pid;
-    if (codeAt) proc.onEvent((ev) => {
-      if (ev.type !== "extension_ui_request" || ev.method !== "input" || (ev.title !== CODE_AT_TITLE && ev.title !== CODE_PR_TITLE)) return;
-      const pr = ev.title === CODE_PR_TITLE;
-      void this.answerCodeAt(pr ? codeAt.handlePr : codeAt.handle, pr ? "pull request not available" : "repository not available", ev.id, ev.placeholder);
+    // RPC title -> [handle, fixed phrase]; code_pr is listed with codeAt even without handlePr (answered "unknown repository").
+    const tools = new Map<unknown, [Handle | undefined, string]>();
+    if (spec.codeAt) tools.set(CODE_AT_TITLE, [spec.codeAt.handle, "repository not available"]).set(CODE_PR_TITLE, [spec.codeAt.handlePr, "pull request not available"]);
+    if (spec.runScript) tools.set(RUN_SCRIPT_TITLE, [spec.runScript.handle, "script not available"]);
+    if (tools.size) proc.onEvent((ev) => {
+      const t = ev.type === "extension_ui_request" && ev.method === "input" ? tools.get(ev.title) : undefined;
+      if (t) void this.answerCodeAt(t[0], t[1], ev.id, ev.placeholder);
     });
     // The only onExit registration on the process (JsonlProcess cannot unsubscribe).
     proc.onExit(() => {
@@ -140,7 +146,7 @@ class PiHandle implements AgentHandle {
     }
   }
 
-  private async answerCodeAt(handle: ((args: any, signal: AbortSignal) => Promise<string>) | undefined, fallback: string, id: unknown, placeholder: unknown) {
+  private async answerCodeAt(handle: Handle | undefined, fallback: string, id: unknown, placeholder: unknown) {
     let value: object;
     const ctl = new AbortController();
     this.codeCalls.set(ctl, id);
@@ -308,7 +314,7 @@ export const _stats = { ms: 2000 };
 
 export const piAdapter: AgentAdapter = {
   async start(spec) {
-    const h = new PiHandle(await launch(spec), spec.codeAt);
+    const h = new PiHandle(await launch(spec), spec);
     h.log = spec.log;
     await h.initUsage();
     return h as AgentHandle;

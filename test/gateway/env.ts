@@ -30,7 +30,7 @@ export const freePort = () => new Promise<number>((res) => {
 
 type Agent = { addr: string; mgr: SessionManager; hits: { n: number } };
 type Pick = (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
-export async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?: (agents: Agent[]) => Pick } = {}) {
+export async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; scriptRoot?: string; pick?: (agents: Agent[]) => Pick } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "gw-test-"));
   dirs.push(root);
   const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
@@ -50,7 +50,7 @@ export async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; pick?
   const ports = (await Promise.all((opts.maxActive ?? []).map(() => freePort()))).map(String).sort(); // string order == pickServer tie order
   for (const [i, maxActive] of (opts.maxActive ?? []).entries()) {
     const addr = `127.0.0.1:${ports[i]}`;
-    const mgr = new SessionManager({
+    const mgr = new SessionManager({ ...(opts.scriptRoot ? { scriptRoot: opts.scriptRoot } : {}),
       nfsRoot, logRoot, serverId: `srv${i}`, addr, maxActive, extraPathRoots: [], localRunDir: path.join(root, `local${i}`),
       adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
     });

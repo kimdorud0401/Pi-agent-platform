@@ -44,6 +44,7 @@ export type Profile = {
   sessionWorkspace: boolean;
   codePullRequests: boolean;
   codeRepos: string[]; // names from the server's CODE_REPOS_FILE
+  scripts: string[]; // script bundle names: folders directly under the agent server's SCRIPT_ROOT
   agentDir: string;
 };
 
@@ -135,6 +136,10 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   if (!Array.isArray(codeRepos) || codeRepos.length > 20 || new Set(codeRepos).size !== codeRepos.length || !codeRepos.every((n) => typeof n === "string" && NAME_OK(n))) {
     return fail(`profile "${name}": codeRepos must be an array (max 20, no duplicates) of repository names`);
   }
+  const scripts: unknown = raw.scripts ?? [];
+  if (!Array.isArray(scripts) || scripts.length > 20 || new Set(scripts).size !== scripts.length || !scripts.every((n) => typeof n === "string" && NAME_OK(n))) {
+    return fail(`profile "${name}": scripts must be an array (max 20, no duplicates) of script bundle names`);
+  }
 
   return {
     name,
@@ -156,6 +161,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     sessionWorkspace: raw.sessionWorkspace ?? false,
     codePullRequests: raw.codePullRequests ?? false,
     codeRepos: codeRepos as string[],
+    scripts: scripts as string[],
     agentDir: join(dir, "agent"),
   };
 }

@@ -213,6 +213,23 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     })), ...stale];
   });
 
+  // Script bundle names for the profile screen; only agent servers know SCRIPT_ROOT. The union over live servers that answered.
+  v1.get("/admin/scripts", opts(), async () => {
+    const names = new Set<string>();
+    let answered = 0;
+    await Promise.all((await liveServers(p)).map(async ({ addr }) => {
+      try {
+        const r = await fetch(`http://${addr}/internal/scripts`, { headers: { "x-internal-token": cfg.internalToken }, signal: AbortSignal.timeout(5000), redirect: "error" });
+        const b: any = r.ok ? await r.json() : null; // an older server answers 404
+        if (!Array.isArray(b?.bundles) || !b.bundles.every((n: unknown) => typeof n === "string")) throw new Error(String(r.status));
+        for (const n of b.bundles) names.add(n);
+        answered++;
+      } catch { /* counted as not answered */ }
+    }));
+    if (!answered) throw fail(503, "no agent server answered with its script bundles");
+    return { bundles: [...names].sort() };
+  });
+
   v1.put<{ Params: { subject: string }; Body: UserPatch }>("/admin/users/:subject", opts({
     body: { type: "object", additionalProperties: false, properties: { admin: { type: "boolean" }, profiles: { type: "array", items: str, maxItems: 200 }, disabled: { type: "boolean" }, chat: { type: "boolean" } } },
   }), async (req) => {

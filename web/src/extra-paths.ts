@@ -28,6 +28,21 @@ export const reposText = (pj: unknown): string => {
 // Comma-separated names to a list: trimmed, no empties, no duplicates, order kept.
 export const parseRepos = (text: string): string[] => [...new Set(text.split(",").map((s) => s.trim()).filter(Boolean))];
 
+// Assigned script bundles of profile.json's scripts; anything but an array reads as empty.
+export const scriptsOf = (pj: unknown): string[] => {
+  const v = (pj && typeof pj === "object" ? (pj as Record<string, unknown>).scripts : null);
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+};
+
+// Checkbox rows: the bundle folders the agent servers report, then assigned names without a folder (shown checked, marked missing, so
+// they can be removed). null: the list could not be fetched.
+export const scriptRows = (bundles: string[] | null, assigned: string[]): { name: string; missing: boolean }[] | null =>
+  bundles === null ? null : [...bundles.map((name) => ({ name, missing: false })), ...assigned.filter((n) => !bundles.includes(n)).map((name) => ({ name, missing: true }))];
+
+// Fragment for the saved profile.json. Without a fetched list nothing is written, so the current assignment stays as it is.
+export const withScripts = (o: Record<string, unknown>, assigned: string[], fetched: boolean): { scripts?: string[] } =>
+  !fetched ? {} : assigned.length || "scripts" in o ? { scripts: assigned } : {};
+
 // Fragment to spread into the saved profile.json: written when non-empty or already in the file, so other profiles stay byte-for-byte.
 export const withRepos = (o: Record<string, unknown>, text: string): { codeRepos?: string[] } => {
   const l = parseRepos(text);

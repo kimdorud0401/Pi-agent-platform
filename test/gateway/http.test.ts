@@ -463,6 +463,24 @@ test("/v1/admin/servers: 살아 있는 서버는 ok, 응답 없는 등록 서버
   assert.equal((await e.call("GET", "/v1/admin/servers", e.k.alice)).status, 403);
 });
 
+test("/v1/admin/scripts: 관리자에게 에이전트 서버의 묶음 이름만, 비관리자 403, 답하는 서버가 없으면 503", async () => {
+  const scriptRoot = mkdtempSync(path.join(tmpdir(), "gw-scripts-"));
+  dirs.push(scriptRoot);
+  for (const b of ["b2", "b1"]) mkdirSync(path.join(scriptRoot, b));
+  writeFileSync(path.join(scriptRoot, "b1", "secret-name.sh"), "");
+  writeFileSync(path.join(scriptRoot, "loose.sh"), "");
+  const e = await mkEnv({ maxActive: [5], scriptRoot });
+  const r = await e.call("GET", "/v1/admin/scripts", e.k.admin);
+  assert.deepEqual([r.status, r.json], [200, { bundles: ["b1", "b2"] }]);
+  assert.equal((await e.call("GET", "/v1/admin/scripts", e.k.alice)).status, 403);
+  // Only a registered server that does not answer: the screen must learn the list is unavailable.
+  const none = await mkEnv();
+  mkdirSync(none.p.serversDir, { recursive: true });
+  writeFileSync(path.join(none.p.serversDir, "dead.json"), JSON.stringify({ addr: `127.0.0.1:${await freePort()}`, active: 0, updatedAt: new Date().toISOString() }));
+  const d = await none.call("GET", "/v1/admin/scripts", none.k.admin);
+  assert.deepEqual([d.status, d.json], [503, { error: "no agent server answered with its script bundles" }]);
+});
+
 // p1 becomes a Pi 1.5 profile with two models (m2 listed first in models.json); p2 stays at runtime "1".
 function twoModelP1(e: Awaited<ReturnType<typeof mkEnv>>) {
   writeFileSync(path.join(e.p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));

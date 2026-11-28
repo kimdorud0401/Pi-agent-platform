@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { joinUnder, parseRepos, reposText, softIsolationWarning, withPath, withRepos } from "../../web/src/extra-paths.ts";
+import { joinUnder, parseRepos, reposText, scriptRows, scriptsOf, softIsolationWarning, withPath, withRepos, withScripts } from "../../web/src/extra-paths.ts";
+
+test("scriptRows: 폴더 목록 뒤에 폴더 없는 배정 이름을 missing으로, 목록을 못 받으면 null", () => {
+  assert.deepEqual(scriptRows(["b1", "b2"], ["b2", "old"]), [{ name: "b1", missing: false }, { name: "b2", missing: false }, { name: "old", missing: true }]);
+  assert.deepEqual(scriptRows([], []), []);
+  assert.equal(scriptRows(null, ["b1"]), null);
+  assert.deepEqual(scriptsOf({ scripts: ["a", 5, "b"] }), ["a", "b"]);
+  assert.deepEqual(scriptsOf({ scripts: "a" }), []);
+  assert.deepEqual(scriptsOf(null), []);
+});
+
+test("withScripts: 목록을 못 받았으면 아무것도 쓰지 않아 지금 배정이 그대로, 받았으면 비었어도 원래 있던 키는 쓴다", () => {
+  const o = { scripts: ["b1", "old"] };
+  assert.deepEqual({ ...o, ...withScripts(o, [], false) }, o);
+  assert.deepEqual(withScripts(o, ["b1"], true), { scripts: ["b1"] });
+  assert.deepEqual(withScripts(o, [], true), { scripts: [] });
+  assert.deepEqual(withScripts({}, [], true), {});
+  assert.deepEqual(withScripts({}, ["b1"], true), { scripts: ["b1"] });
+});
 
 test("joinUnder", () => {
   assert.equal(joinUnder("/data/work", "eq1/conf"), "/data/work/eq1/conf");

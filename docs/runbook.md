@@ -83,6 +83,7 @@
 | 추가 경로 | 세션이 자기 세션 폴더 밖에서 읽거나 쓸 수 있게 허락한 폴더(19장) |
 | 워크스페이스 | 세션의 작업 폴더를 세션 폴더 대신 정한 폴더(19장) |
 | 코드 저장소 | 세션이 `code_at` 도구로 읽는 git 저장소(20장) |
+| 스크립트 묶음, `run_script` | 스크립트 뿌리(`SCRIPT_ROOT`) 바로 아래 폴더 하나가 묶음입니다. 프로파일에 배정한 묶음의 스크립트를 세션이 `run_script` 도구로 서버에서 실행합니다(23장) |
 | PR, `code_pr` | PR(풀 리퀘스트)은 한 브랜치의 변경을 다른 브랜치에 합쳐 달라는 요청입니다. `code_pr`은 PR의 코드와 변경분을 읽기 전용 폴더로 주는 세션 도구입니다(20장) |
 | 리뷰 연결 | GitHub PR을 자동으로 리뷰시키고 결과를 PR 댓글로 쓰는 별도 프로그램(`src/review-bridge/main.ts`, 22장) |
 | 스킬 | Pi가 필요할 때 읽어 쓰는 지시와 보조 파일 묶음(`SKILL.md`) |
@@ -353,6 +354,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도), 로그 구조화 서비스 | 관문(사용량 화면). 세션의 읽기 도구는 경로 차단에 막힙니다(어느 허용 목록에도, 컨테이너 연결 폴더에도 없음) |
 | `bridge/` (`conversations/`, `seen/`. 15장) | 메신저 연결 | 메신저 연결, 관문(파일 수만) |
 | `review/` (`seen/`. 22장) | 리뷰 연결 | 리뷰 연결 |
+| `run_script/` (`<묶음>/`: 스크립트와 `README.md`. 23장. `SCRIPT_ROOT`를 주면 그 폴더) | ops(손으로. 올리기 화면은 없음) | 에이전트 서버(목록과 실행). 관문과 세션은 읽지 못합니다(허용 목록에도 컨테이너 연결에도 없음). 에이전트 서버 계정에는 쓰기를 주지 않습니다 |
 | `systems.json` (파일. 14장) | ops | 로그 구조화 서비스 |
 
 ### 참고: 권한에 대한 규칙
@@ -580,6 +582,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - `sessionWorkspace`: 불리언, 기본 `false`. `true`이면 사용자가 세션을 만들 때 허용 루트 안의 폴더 하나를 작업 폴더로 고를 수 있습니다(19장 워크스페이스). 에이전트 서버에 `EXTRA_PATH_ROOTS`가 없으면 켜도 쓸 수 없습니다.
 - `codeRepos`: 저장소 이름의 문자열 배열, 기본 `[]`(꺼짐). 최대 20개, 중복 없음, 이름 규칙은 프로파일 이름과 같습니다. 어기면 422 `profile "<이름>": codeRepos must be an array (max 20, no duplicates) of repository names`. 에이전트 서버의 `CODE_REPOS_FILE`에 있는 이름만 적용됩니다(20장). 관리 화면에서는 프로파일 설정의 "코드 저장소" 칸에 쉼표로 나눠 적습니다.
 - `codePullRequests`: 불리언, 기본 `false`. `true`이면 그 프로파일의 세션이 `codeRepos` 저장소들의 PR(병합 전 코드)을 `code_pr` 도구로 읽습니다(20장 "참고: PR 읽기"). 불리언이 아니면 422 `profile "<이름>": codePullRequests must be a boolean`. `codeRepos`가 비어 있으면 켜도 효과가 없습니다. 관리 화면에서는 "코드 저장소" 칸 아래의 "PR(병합 전 코드) 읽기" 체크 상자입니다.
+- `scripts`: 스크립트 묶음 이름의 문자열 배열, 기본 `[]`(꺼짐). 최대 20개, 중복 없음, 이름 규칙은 프로파일 이름과 같습니다. 어기면 422 `profile "<이름>": scripts must be an array (max 20, no duplicates) of script bundle names`. 에이전트 서버의 `SCRIPT_ROOT` 아래에 그 이름의 폴더가 있을 때만 적용됩니다(23장). 관리 화면에서는 프로파일 설정의 "스크립트 묶음" 체크 상자로 고릅니다.
 - `piContextFiles`, `piMcp`, `piExtensions`: 아래 "Pi 1.5 자동 로드 플래그".
 - `modelRefs`, `skills`, `mcpServers`, `mcpTools`, `piMcp`, `piMcpLocal`: 관리 화면이 쓰는 값입니다. "profile.json 직접 편집"으로는 바꿀 수 없습니다(400).
 
@@ -699,6 +702,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 삭제: `DELETE /v1/admin/profiles/<이름>`(204). 세션 폴더에 세션이 있으면 409.
 - 모델 연결 시험: `POST /v1/admin/profiles/<이름>/model-test`(위 "잘 됐는지 확인하는 방법").
 - 설치된 Pi 버전 목록: `GET /v1/admin/runtimes`.
+- 스크립트 묶음 이름 목록: `GET /v1/admin/scripts` → 200 `{"bundles":["<묶음>",…]}`. 살아 있는 에이전트 서버마다 `GET /internal/scripts`로 그 서버 `SCRIPT_ROOT` 바로 아래 폴더 이름만 물어 합칩니다(파일 이름과 README는 주지 않음). 답한 서버가 하나도 없으면 503 `no agent server answered with its script bundles`. 비관리자는 403(23장).
 
 ## 4. 환경 변수와 실행
 
@@ -757,13 +761,14 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | 관문 `invalid PUBLIC_URL (need http:// or https://): …` | 주소 모양이 틀렸습니다 | `https://...` 모양으로 씁니다 |
 | 관문 `PUBLIC_URL is http:// but cookies are Secure: …` | 로그인 쿠키는 https에서만 브라우저가 보내도록 표시되어 있는데 주소는 http라서 로그인이 유지되지 않습니다 | https 주소를 쓰거나, 로컬 개발에서만 `COOKIE_SECURE=false`를 넣습니다 |
 | 관문 `WEB_DIR has no index.html: …` | 화면 폴더가 비었습니다 | `npm run build:web`을 하거나 경로를 고칩니다(11장) |
-| 에이전트 서버 `<이름> must be an integer between 1 and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_*` 값이 범위 밖입니다 | 표의 범위로 고칩니다 |
+| 에이전트 서버 `<이름> must be an integer between 1 and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_*`, `SCRIPT_TIMEOUT_SEC` 값이 범위 밖입니다 | 표의 범위로 고칩니다 |
 | 에이전트 서버 `LOG_ROOT must not be, contain or lie inside …` | `LOG_ROOT`가 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`과 겹칩니다 | 따로 떨어진 폴더로 바꿉니다(1장) |
 | 에이전트 서버 `LOCAL_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
 | 에이전트 서버가 비어 있지 않은 `LOCAL_RUN_DIR`을 거부함 | 서버는 시작할 때 이 폴더를 비웁니다. 서비스 전용 폴더라는 표식 파일 `.agent-run-dir`이 없는 폴더는 다른 용도의 폴더일 수 있어 지우지 않고 거부합니다 | 이 서비스 전용의 빈 폴더를 지정합니다 |
 | 에이전트 서버 `another agent server is running as <값>` | 같은 `ADVERTISE_ADDR`의 서버가 이미 돌고 있습니다 | 서버마다 다른 값을 줍니다(7장) |
 | 에이전트 서버 `EXTRA_PATH_ROOTS: …`, `LIBRARY_ROOTS: …` | 루트 목록이 틀렸습니다 | 19장, 21장을 봅니다 |
 | 에이전트 서버 `CODE_REPOS_FILE: …` | 코드 저장소 설정이 틀렸습니다 | 20장을 봅니다 |
+| 에이전트 서버 `SCRIPT_ROOT: …` | 직접 준 스크립트 뿌리가 절대 경로가 아니거나, 있는 폴더가 아니거나, 세션이 닿는 폴더와 겹칩니다 | 23장을 봅니다 |
 | 에이전트 서버 `CONTAINER_… must …`, `container runtime check failed: …` | 컨테이너 설정이 틀렸거나 런타임이 실행되지 않습니다 | 13장을 봅니다 |
 
 ### 예기치 않은 오류
@@ -814,6 +819,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `CODE_FETCH_SEC` | 아니오 | 300 | 마지막으로 받아 온 뒤 이 초가 지나면 다음 요청이 다시 받아 옵니다. 1~86400 |
 | `CODE_KEEP_DAYS` | 아니오 | 30 | 마지막 요청 뒤 이 일수가 지난 커밋 폴더를 정리합니다. 1~3650 |
 | `CODE_TIMEOUT_SEC` | 아니오 | 300 | `code_at`·`code_pr` 한 번의 제한 시간(초). 1~3600 |
+| `SCRIPT_ROOT` | 아니오 | `<NFS>/agent/run_script` | 스크립트 묶음 폴더들이 있는 스크립트 뿌리(23장). 기본 위치에 폴더가 없으면 묶음이 없는 것으로 보고 정상 시작합니다. 직접 준 값이 절대 경로가 아니거나, 있는 폴더가 아니거나, `EXTRA_PATH_ROOTS`·`LIBRARY_ROOTS`·`LOCAL_RUN_DIR`·세션 폴더·`LOG_ROOT`·lot과 라이브러리 결과 폴더와 겹치면 시작 실패 |
+| `SCRIPT_TIMEOUT_SEC` | 아니오 | 300 | `run_script` 한 번의 제한 시간(초). 1~86400. 넘으면 프로세스 트리를 끝냅니다 |
 
 주의: `SESSION_RETENTION_DAYS`를 켜기 전에 관리 화면 **세션**에서 지워질 대상을 확인합니다. 지운 세션은 되돌릴 수 없습니다.
 
@@ -1608,6 +1615,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | 모든 세션: 원본 로그 폴더 전체(`LOG_ROOT`, 있을 때만) | 읽기 전용 |
 | 그 프로파일이 볼 수 있는 자료 라이브러리 카테고리: 원본 폴더(`source`)와 결과 폴더(`<NFS>/agent/library/<카테고리>`) (21장) | 읽기 전용 |
 | 코드 저장소를 켠 세션: 도구 확장 파일(`code-tool.ts`)과 `<NFS>/agent/code/<이름>/at/`(켠 저장소마다. 20장) | 읽기 전용 |
+| 스크립트 묶음이 배정된 세션: 도구 확장 파일(`script-tool.ts`)만. 스크립트 뿌리는 연결하지 않습니다(스크립트는 호스트에서 돕니다. 23장) | 읽기 전용 |
 | 추가 경로와 워크스페이스(19장) | 경로마다 `write` 값대로(읽기 전용 또는 읽기·쓰기) |
 
 연결되지 않는 것: 세션 폴더 자체(`meta.json`, `lease.json.N`), 다른 세션, `auth/`, `servers/`. 컨테이너 안에서 이 파일을 고치려는 시도는 실패하고 호스트 파일은 그대로입니다.
@@ -2352,7 +2360,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 
 - 형식은 `KEY=VALUE` 한 줄에 하나입니다. 값에 따옴표를 쓰지 않습니다. 상대 경로는 저장소 폴더 기준입니다. 메모장이 붙이는 BOM은 실행기가 무시합니다.
 - 리뷰 연결 서비스(22장)는 이 실행기가 띄우지 않습니다. 따로 실행하고, `GITHUB_TOKEN` 같은 그 서비스의 값은 이 파일에 넣지 않습니다(아래처럼 모든 서비스에 넘어갑니다).
-- 파일의 모든 값이 모든 서비스에 환경 변수로 넘어갑니다. 그래서 4장, 13장, 14장, 15장, 19~21장의 변수(`MAX_ACTIVE`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CODE_REPOS_FILE`, `WIKI_*`, `BRIDGE_*` 등)를 이 파일에 적으면 됩니다. 예시 파일에 주석으로 들어 있는 것도 있습니다.
+- 파일의 모든 값이 모든 서비스에 환경 변수로 넘어갑니다. 그래서 4장, 13장, 14장, 15장, 19~21장, 23장의 변수(`MAX_ACTIVE`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CODE_REPOS_FILE`, `SCRIPT_ROOT`, `WIKI_*`, `BRIDGE_*` 등)를 이 파일에 적으면 됩니다. 예시 파일에 주석으로 들어 있는 것도 있습니다.
 - **`NFS_ROOT`** 기본값은 Windows `C:/nfs`, Linux `data/nfs`(저장소 기준)이고 처음 만들 때 파일에 적힙니다. 다른 폴더(예: `D:/agent-nfs`, `/srv/nfs`)로 바꾸면 다음 실행부터 그곳을 씁니다. 기존 데이터는 옮기지 않으니 직접 옮깁니다. 값을 비우면 다시 기본값을 씁니다.
 - `LOG_ROOT`, `RUN_LOG_DIR`(서비스 로그 폴더)의 기본은 저장소 아래 `data/lot-logs`, `data/run-logs`입니다.
 - 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`와 로그 폴더)는 실행기가 만듭니다.
@@ -2559,6 +2567,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 | `bridge/` | 메신저 연결 상태(`conversations/`, `seen/`). 메신저를 쓸 때만 있습니다 |
 | `review/` | 리뷰 연결의 `seen/`(받은 웹훅 전달 ID). PR 자동 리뷰를 쓸 때만 있습니다. 잃으면 7일 안의 같은 전달을 다시 처리할 수 있을 뿐입니다 |
 | `audit/`, `usage/`, `feedback/` | 감사 로그, 사용량(하루 한도 계산에 쓰임), 답 평가 |
+| `run_script/` | 스크립트 묶음(23장). 관리자가 손으로 둔 파일이라 원본이 따로 없으면 백업합니다. `SCRIPT_ROOT`를 NFS 밖에 두었으면 그 폴더를 백업합니다 |
 | `runtime/pi-packages/`, `runtime/mcp/`, `runtime/skill-deps/` | 확장, MCP, 스킬이 쓰는 공용 설치 폴더(`docs/guide-*.md`). 폐쇄망이라 다시 받기 어려우면 `runtime/`을 통째로 백업합니다 |
 
 ### 참고: 백업하지 않을 것
@@ -2663,6 +2672,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 - `LOG_ROOT`(원본 로그 폴더).
 - `LOCAL_RUN_DIR`(실행 폴더).
 - 에이전트 서버의 설치 폴더(서버 코드와 모든 세션이 읽어 들이는 경로 차단 파일이 있는 폴더).
+- 스크립트 뿌리(`SCRIPT_ROOT`, 기본 `<NFS>/agent/run_script`. 23장). 직접 준 `SCRIPT_ROOT`가 `EXTRA_PATH_ROOTS`와 겹치면 서버가 `SCRIPT_ROOT: …`로 시작하지 않습니다.
 
 운영자는 다음도 루트로 고르지 않습니다.
 - 설치 폴더를 품은 폴더. 서버가 시작할 때 거절합니다.
@@ -3349,3 +3359,89 @@ npm run start:review-bridge
 
 - 리뷰 세션의 주인, 감사 로그의 subject, 사용량과 하루 한도는 모두 이 키의 subject(`review-bridge`) 하나입니다(11장).
 - 세션 이름은 `<소유자/저장소>#<번호>`입니다. 댓글까지 쓴 세션과 버린 세션은 서비스가 지우고, 실패한 세션(`tool error` 포함)은 원인을 보도록 남깁니다. 남은 세션은 관리 화면 **세션**에서 지우거나 `SESSION_RETENTION_DAYS`(4장)로 정리합니다.
+
+## 23. 준비된 스크립트 실행 (`run_script`)
+
+### 이 장에서 하는 일
+
+관리자가 미리 준비한 스크립트를 세션의 에이전트가 실행하고 그 출력을 읽어 답하게 합니다. 스크립트는 세션의 셸이나 컨테이너가 아니라 **에이전트 서버가 호스트에서 서버 계정 권한으로** 실행합니다(결정 기록 `docs/adr/0001-scripts-run-on-host-outside-session-isolation.md`). 셸 도구가 없는 읽기 전용 프로파일과 컨테이너 프로파일도 쓸 수 있고, 에이전트는 배정된 스크립트 말고는 아무것도 실행하지 못합니다. 주의할 점은 `docs/run-script-cautions.md`에 있습니다.
+
+### 언제 필요한가
+
+에이전트가 읽기 도구만으로는 하기 어렵거나 복잡한 작업(장비 상태 조회, 정해진 보고서 만들기 등)을 정해진 방법으로만 하게 하고 싶을 때. 쓰지 않으면 건너뜁니다. 기능은 항상 켜져 있지만 프로파일에 묶음을 배정하지 않으면 아무 세션도 도구를 받지 않습니다.
+
+### 준비물
+
+- 에이전트 서버마다 같은 내용의 스크립트 뿌리 폴더. 기본은 `<NFS>/agent/run_script`이고 `SCRIPT_ROOT`로 바꿉니다.
+- 스크립트를 돌릴 실행기가 그 서버의 `PATH`에 있어야 합니다(아래 "참고: 확장자와 실행기").
+
+### 순서
+
+1. 스크립트 뿌리 아래에 묶음 폴더를 만듭니다. 폴더 이름이 묶음 이름이고, 이름 규칙은 프로파일 이름과 같습니다(영문자·숫자로 시작, 영문자·숫자·`.`·`_`·`-`, 64자 이하, `..` 없음).
+   ```
+   <스크립트 뿌리>/
+     equip-check/
+       README.md      설명과 사용법 (선택, 실행 대상 아님)
+       status.sh      스크립트
+       report.py      스크립트
+       lib/           보조 파일 자리. 실행 대상 아님
+   ```
+2. 스크립트를 묶음 폴더 **바로 아래**에 둡니다. 하위 폴더의 파일, `README.md`, 표에 없는 확장자, 실행기가 없는 확장자의 파일은 목록에 들어가지 않고 실행할 수 없습니다.
+3. `README.md`에 언제 무엇을 어떤 인자로 부르는지 적습니다. 앞 4000자가 시스템 지시에 실립니다.
+4. 폴더와 파일 권한: 에이전트 서버 계정에는 읽기와 실행만 줍니다. 쓰기는 관리자(ops)만 가집니다. 세션은 이 폴더를 읽지도 쓰지도 못합니다.
+5. 관리 화면 **프로파일 관리** → 프로파일 → **도구·실행 설정**의 "스크립트 묶음"에서 쓸 묶음에 체크하고 **도구·실행 설정 저장**을 누릅니다. 목록은 살아 있는 에이전트 서버들이 알려 준 폴더 이름입니다(`GET /v1/admin/scripts`). `profile.json`의 `scripts`에 직접 적어도 됩니다.
+6. 바뀐 배정은 그 세션의 다음 Pi 프로세스부터 적용됩니다. 바로 적용하려면 편집 화면 머리의 **실행 중 세션에 바로 적용**을 누릅니다(3장).
+
+### 잘 됐는지 확인하는 방법
+
+- 그 프로파일로 새 세션을 열고 "쓸 수 있는 스크립트를 알려 줘"라고 묻습니다. 에이전트가 묶음 이름과 파일 이름을 답합니다(시스템 지시의 `[스크립트]` 블록).
+- 스크립트를 실행시키면 에이전트 서버 로그에 한 줄이 남습니다: `run_script profile=<프로파일> session=<세션> bundle=<묶음> file=<파일> exit=<종료 코드> ms=<걸린 시간>`. 인자 값은 남기지 않습니다. `exit`는 종료 코드, 시간 초과면 `timeout`, 사용자가 답을 멈추거나 프로세스가 끝나 중단되면 `cancelled`, 시작하지 못했으면 `error`, 신호로 끝나 종료 코드가 없으면 `null`입니다.
+
+### 안 될 때
+
+| 보이는 증상 또는 문구 | 뜻 | 해결 |
+|---|---|---|
+| 서버 시작 실패 `SCRIPT_ROOT: "<값>" is not an absolute path` | 상대 경로입니다 | 절대 경로로 고칩니다 |
+| 서버 시작 실패 `SCRIPT_ROOT: "<값>" is not an existing folder` | 직접 준 폴더가 없거나 폴더가 아닙니다(기본 위치는 없어도 됩니다) | 폴더를 만들거나 값을 고칩니다 |
+| 서버 시작 실패 `SCRIPT_ROOT: "<값>" overlaps EXTRA_PATH_ROOTS, LIBRARY_ROOTS, the run folder or a data folder` | 세션이 닿을 수 있는 폴더(`EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `LOCAL_RUN_DIR`, 세션·프로파일 폴더, `LOG_ROOT`, lot·라이브러리 결과 폴더, `code/`)와 겹칩니다 | 따로 떨어진 폴더를 씁니다 |
+| 서버 로그 `profile <이름>: script bundle "<묶음>" skipped, no such folder under the script root` | 배정한 이름의 폴더가 이 서버의 스크립트 뿌리에 없습니다. 그 묶음만 빠지고 세션은 시작됩니다 | 폴더를 만들거나 배정에서 뺍니다(화면에 "(폴더 없음)"으로 보입니다) |
+| 서버 로그 `profile <이름>: script bundles skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [스크립트] instructions` | Pi 1.5 미만이고 `agent/SYSTEM.md`가 없어 지시를 실을 수 없으므로 기능을 껐습니다 | 프로파일을 Pi 1.5 이상으로 올리거나 `SYSTEM.md`를 둡니다 |
+| 도구 결과 `unknown script bundle` | 이 프로파일에 배정되지 않았거나 폴더가 없는 묶음입니다 | 배정과 폴더를 확인합니다 |
+| 도구 결과 `unknown script` | 묶음 목록에 없는 파일입니다(하위 폴더 경로, `..`, `README.md`, 모르는 확장자, 실행기가 없는 확장자, 묶음 밖을 가리키는 링크) | 파일을 묶음 폴더 바로 아래에 두고 확장자와 실행기를 확인합니다 |
+| 도구 결과 `args must be an array of at most 32 strings of at most 1000 characters without NUL` | 인자 모양이 틀렸습니다 | 에이전트에게 문자열 배열로 주라고 합니다 |
+| 도구 결과 `arguments of .bat and .cmd scripts may only hold letters, digits and _ . : / \ + @ -` | Windows의 `.bat`·`.cmd`는 cmd.exe를 거치므로 특수 문자 인자를 받지 않습니다(빈 인자와 공백도 안 됨). 파일 경로에 `%`가 있어도 거절합니다 | 인자가 필요하면 `.ps1`이나 `.py`로 씁니다 |
+| 도구 결과 `another script is running in this session` | 한 세션에서는 한 번에 하나만 돕니다 | 앞의 실행이 끝난 뒤 다시 부릅니다 |
+| 도구 결과 `script could not start: <코드>` | 실행기를 시작하지 못했습니다(예: `ENOENT`) | 실행기 설치와 `PATH`를 확인합니다 |
+| 도구 결과 `script not available` | 서버의 답을 해석하지 못했습니다 | 에이전트 서버 로그를 봅니다 |
+| 결과 첫 줄 `시간 초과: <초>초가 지나 프로세스를 끝냈다.` | `SCRIPT_TIMEOUT_SEC`를 넘었습니다. 프로세스와 그 자식을 끝냈습니다 | 스크립트를 빠르게 하거나 값을 늘립니다 |
+| 화면에 "스크립트 묶음 목록을 받지 못했습니다" | `GET /v1/admin/scripts`가 503입니다(답한 에이전트 서버 없음). 저장해도 지금 배정은 바뀌지 않습니다 | 에이전트 서버가 떠 있는지 관리 화면 **서버**에서 봅니다 |
+
+### 참고: 확장자와 실행기
+
+| 확장자 | 실행기 (Linux) | 실행기 (Windows) |
+|---|---|---|
+| `.sh` | `bash` | `bash` |
+| `.ps1` | `pwsh` (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -File`) | `powershell` (같은 옵션) |
+| `.py` | `python3` | `python` |
+| `.js`, `.mjs` | 에이전트 서버를 돌리는 node | 같음 |
+| `.bat`, `.cmd` | 없음 | `cmd.exe /d /s /v:off /c` |
+
+- 실행기는 서버의 `PATH`에서 찾은 것을 씁니다(서버 프로세스가 사는 동안 기억). `.sh`와 `.py`는 찾은 실행기를 한 번 실제로 돌려 보고(`.py`는 `-c pass`, `.sh`는 서버의 node 경로를 `bash -c 'test -e "$0"'`로 열어 봄) 되는 것만 씁니다. 안 되면 `PATH`의 다음 후보를 보고, 하나도 없으면 그 확장자는 목록에서 빠집니다. 없는 실행기의 확장자도 목록에서 빠집니다.
+- 인자는 셸을 거치지 않고 배열 그대로 넘깁니다. 따옴표, `$(...)`, `|` 같은 글자는 그대로 글자로 갑니다. `.bat`·`.cmd`만 예외로 cmd.exe가 명령줄을 다시 읽으므로 위 표의 글자만 받습니다.
+- Windows의 `bash`는 WSL의 `C:\Windows\System32\bash.exe`일 수 있습니다. WSL은 Windows 경로를 열지 못하므로 위 확인을 통과하지 못하고, 그러면 Windows 서버에서 `.sh`는 목록에 나오지 않습니다. `.sh`를 쓰려면 Windows 경로를 여는 bash(Git for Windows의 `bash.exe` 등)가 `PATH`에 WSL보다 앞서거나 WSL 말고 그것만 있어야 합니다. 그렇지 않으면 `.ps1`, `.py`, `.mjs`를 씁니다.
+
+### 참고: 실행 환경
+
+- 작업 폴더는 세션 폴더(`<NFS>/agent/sessions/<프로파일>/<세션>`)입니다. 스크립트가 만든 파일은 세션 폴더에 남습니다. 컨테이너가 아닌 세션의 에이전트는 그 파일을 읽을 수 있지만, 컨테이너 세션에는 세션 폴더 자체가 연결되지 않으므로(13장) 보이지 않습니다. 컨테이너 세션에 보여야 하면 `$AGENT_SESSION_DIR/pi` 아래에 씁니다.
+- 환경 변수는 서버 것을 물려주지 않습니다. `PATH`와 OS가 프로세스를 띄우는 데 필요한 값(Windows `PATHEXT`, `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `TEMP`, `TMP`. Linux `LANG`, `TMPDIR`)에 `AGENT_PROFILE`, `AGENT_SESSION_DIR`, `AGENT_LOT`(lot 세션일 때)만 더합니다. Windows에서는 Node(libuv)가 새 프로세스를 띄울 때 `HOMEDRIVE`, `HOMEPATH`, `LOGONSERVER`, `USERDOMAIN`, `USERNAME`, `USERPROFILE`을 서버 프로세스의 값에서 늘 옮겨 넣습니다(막을 수 없음).
+- 표준 입력은 비어 있습니다. 표준 출력과 오류를 합쳐 끝에서 64KB만 결과에 싣습니다. 결과는 `종료 코드: <코드>`, `걸린 시간: <초>초`, (잘렸으면) `출력이 길어 끝 64KB만 싣는다.`, `출력:` 줄 뒤에 출력입니다. 종료 코드가 0이 아니어도 오류가 아니라 이 결과로 돌려줍니다.
+- 시간 초과(`SCRIPT_TIMEOUT_SEC`, 기본 300초)와 중단 때는 프로세스 트리를 끝냅니다(Linux는 프로세스 그룹에 `SIGKILL`, Windows는 `taskkill /T /F`). 스크립트가 따로 떼어 낸 프로세스(`setsid`, `nohup` 등)는 남을 수 있습니다.
+- 한 세션에서는 한 번에 하나만 돕니다. 서로 다른 세션은 동시에 돌 수 있습니다.
+
+### 참고: 보호
+
+- 스크립트 뿌리는 세션의 허용 경로, 쓰기 경로, 컨테이너 연결 폴더 어디에도 들어가지 않습니다. 컨테이너에는 도구 확장 파일(`src/agent-server/script-tool.ts`) 하나만 읽기 전용으로 붙습니다.
+- 스크립트 뿌리는 추가 경로, 워크스페이스, 라이브러리 원본의 금지 구역에 들어갑니다. 그 안의 경로를 붙이려 하면 422입니다.
+- 이 막이는 컨테이너 프로파일과 셸 도구가 없는 프로파일에서는 확실하지만, 셸 도구를 켠 `account` 프로파일에서는 최선을 다할 뿐입니다(경로 차단이 명령의 글만 검사하고 Pi가 서버 계정으로 돕니다). 뿌리를 관리자 소유로 두고 서버 계정에는 읽기와 실행만 주며, 셸이 필요한 프로파일은 컨테이너로 돌립니다(`docs/run-script-cautions.md`).
+- 관문은 스크립트 뿌리를 모릅니다. 관리 화면의 묶음 목록은 `GET /v1/admin/scripts`가 살아 있는 에이전트 서버마다 `GET /internal/scripts`(내부 토큰)로 폴더 이름만 물어 합친 것입니다. 서버마다 내용이 다르면 어느 서버에든 있는 이름이 모두 보이고, 세션을 연 서버에 없는 묶음은 그 세션에서 빠집니다(위 "안 될 때"의 서버 로그).
+- 프로파일 저장은 감사 기록(`audit/`)에 누가 어느 프로파일을 저장했는지만 남습니다. 무엇을 배정했는지는 남지 않습니다.

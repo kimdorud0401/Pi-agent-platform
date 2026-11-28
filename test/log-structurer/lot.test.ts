@@ -777,13 +777,41 @@ test("교체된 로그가 다 처리되기 전에 또 교체되면: 앞 교체�
   assert.ok(t.prompts.at(-1)!.includes(`구분 표시: a.log (교체 ${minuteOf(at2)})`));
 });
 
-test("교체된 로그의 끝나지 않은 줄만 남으면 같은 폴더의 다른 파일을 막지 않음", async () => {
+test("교체된 로그의 끝나지 않은 줄만 남으면: 첫 턴 뒤면 교체를 닫아 다른 파일의 턴이 거짓 교체 경고를 만들지 않고, 첫 턴 전이면 다른 파일을 막지 않음", async () => {
   const { t, w } = await replacedWorld();
-  await t.write("a.log", "NEW line 1 is long enough\nunfinished"); // the event waits for the tail
+  await t.write("a.log", "NEW line 1 is long enough\nunfinished");
+  t.hook.onSend = async () => {
+    if (t.prompts.at(-1)!.includes("- b.log ")) await appendFile(page(t, "issues/x.md"), "b.log의 증분이 고침\n"); // a legitimate edit by another file
+  };
   await w.pass();
-  await t.append("b.log", lines(6, 6));
+  assert.ok(t.prompts.some((p) => p.includes("- b.log 4-5줄")));
+  assert.equal((await t.state()).files["a.log"].replaced, undefined, "only the unfinished tail is left after its first turn: closed");
+  t.clock.t += t.cfg.tailSettleMs; // the tail settles and goes as an ordinary increment
   await w.pass();
-  assert.ok(t.prompts.some((p) => p.includes("- b.log 6-6줄")), t.prompts.join("\n====\n"));
+  assert.ok(t.prompts.at(-1)!.includes("- a.log 2-2줄") && !t.prompts.at(-1)!.includes("[교체된 로그]"));
+  assert.equal((await t.state()).replaceWarnings, undefined);
+
+  // replaced by a file that is one unfinished line: no turn yet, the event waits and the other files go on
+  const u = await replacedWorld();
+  await u.t.write("a.log", "NEWNEWNEWNEWNEWNEWNEWNEW");
+  await u.w.pass();
+  assert.ok(u.t.prompts.some((p) => p.includes("- b.log 4-5줄")));
+  const f = (await u.t.state()).files["a.log"];
+  assert.ok(f.replaced && !f.replaced.pages, JSON.stringify(f));
+});
+
+test("교체된 로그의 턴 중에 임대를 잃어도 이어받은 쪽이 첫 시도 전의 기준으로 비교", async () => {
+  const { t, w } = await replacedWorld();
+  t.hook.before = async (p) => {
+    if (!p.includes("[교체된 로그]")) return;
+    t.hook.before = async () => {}; // once
+    await appendFile(page(t, "issues/x.md"), "임대를 잃기 전에 고침\n");
+    t.can.v = false;
+  };
+  assert.equal((await w.pass()).stopped, true);
+  t.can.v = true;
+  await (await t.open()).pass();
+  assert.deepEqual((await t.state()).replaceWarnings!.map((x) => x.pages), [["issues/x.md"]]);
 });
 
 test("교체된 로그: 하위 폴더 파일은 그 폴더 위키만 기준, 라이브러리 카테고리도 같다", async () => {

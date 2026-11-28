@@ -271,7 +271,13 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             };
             const chunk = await readChunk(abs, f.offset, f.lines, { rangeBytes: share, lineBytes: LINE_BYTES, encodings: cfg.encodings, enc: f.enc, flushTail: cfg.now() - f.mtimeMs >= cfg.tailSettleMs }).catch(gone);
             if (!chunk) { // 끝나지 않은 줄
-              if (f.replaced) waiting.add(name);
+              if (f.replaced?.pages) {
+                // 첫 턴 뒤에 끝나지 않은 줄만 남음: 여기서 닫는다. 기다리는 동안 다른 파일의 턴이 기존 페이지를 고치면 거짓 교체 경고가 된다
+                await record(name, f.replaced);
+                delete f.replaced;
+                if (!deps.mayWrite()) return result(true);
+                await saveState(out, state);
+              } else if (f.replaced) waiting.add(name); // 첫 턴 전: 기다리는 동안 다른 파일을 처리한다
               continue;
             }
             // 앞부분 해시는 Pi 호출 전에 잡는다. 호출 중에 바뀐 파일은 다음 차례의 비교가 교체로 잡는다.
@@ -287,7 +293,8 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             items.push({ name, f, chunk, newHead });
           }
           if (!items.length) {
-            if (!(rep && waiting.has(rep))) idle.add(dir); // a waiting replaced file does not hold up its folder
+            // a replaced file that waits or was just closed does not hold up its folder
+            if (!rep || (state.files[rep].replaced && !waiting.has(rep))) idle.add(dir);
             continue;
           }
           if (run && runDir !== dir) {

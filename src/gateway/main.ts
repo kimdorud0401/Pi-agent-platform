@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { scriptRootPath } from "../shared/extra-paths.ts";
 import { paths } from "../shared/paths.ts";
 import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { hostname } from "node:os";
@@ -42,6 +43,9 @@ if (process.argv[2] === "issue-key") {
 
 need(["NFS_ROOT", "LOG_ROOT", "INTERNAL_TOKEN"]);
 try { for (const w of checkWikiRoots(env.NFS_ROOT!, env.LOG_ROOT!)) console.error(w); } catch (e) { die((e as Error).message); }
+// Library sources overlapping the agent servers' script root are refused; the folder lives on their hosts, so only its form is checked here.
+let scriptRoot = "";
+try { scriptRoot = scriptRootPath(env.SCRIPT_ROOT, env.NFS_ROOT!); } catch (e) { die((e as Error).message); }
 const port = Number(env.PORT ?? 8080);
 if (!Number.isInteger(port) || port < 1 || port > 65535) die(`invalid PORT: ${env.PORT}`);
 const sessionHours = Number(env.SESSION_HOURS ?? 8);
@@ -64,7 +68,7 @@ if (login && (await users.ensureDefaultAdmin())) console.error(`created default 
 const defaultWeb =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
-const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
+const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
 await app.listen({ port, host: "0.0.0.0" });
 const prune = () => { const p = paths(env.NFS_ROOT!, env.LOG_ROOT!); return Promise.all([pruneAudit(p.auditDir, Date.now()), pruneAudit(p.feedbackDir, Date.now(), 400)]); };
 const pruneAll = () => prune().catch((e) => console.error("audit prune failed:", e));

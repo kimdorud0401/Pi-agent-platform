@@ -23,6 +23,7 @@ export type GatewayConfig = {
   // without login, cookies and /auth/* are off and only Bearer keys work
   login?: { secret: string; publicUrl: string; ttlMs: number; secure: boolean; keyLogin: boolean };
   webDir?: string; // built browser app, served at /
+  scriptRoot?: string; // SCRIPT_ROOT; absent: the default <NFS_ROOT>/agent/run_script (never "no check")
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
   instance?: string; // audit file name part, e.g. hostname-port
   _audit?: ReturnType<typeof createAudit>; // test seam

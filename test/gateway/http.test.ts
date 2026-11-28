@@ -256,6 +256,9 @@ test("issue-key 명령은 키를 한 번 출력하고 0으로 끝남", async () 
   const bad = spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH }, encoding: "utf8" });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /^missing required environment variables: NFS_ROOT, LOG_ROOT, INTERNAL_TOKEN$/m); // die(), not a crash
+  const rel = spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH, NFS_ROOT: root, LOG_ROOT: path.join(root, "logs"), INTERNAL_TOKEN: "t", PORT: "65533", SCRIPT_ROOT: "rel/dir" }, encoding: "utf8", timeout: 20_000 });
+  assert.equal(rel.status, 1);
+  assert.match(rel.stderr, /^SCRIPT_ROOT: "rel\/dir" is not an absolute path$/m);
   const opt = spawnSync(process.execPath, [main, "issue-key", "--subject", "x", "--profiles", "a", "--base"], { env: { ...process.env, NFS_ROOT: root, LOG_ROOT: root }, encoding: "utf8" });
   assert.equal(opt.status, 1);
   assert.match(opt.stderr, /^usage: issue-key/);

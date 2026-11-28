@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { addProfile, mkEnv } from "./env.ts";
 
 type Env = Awaited<ReturnType<typeof mkEnv>>;
@@ -124,7 +125,7 @@ const raw = (e: Env) => readFileSync(e.p.libraryFile, "utf8");
 
 test("GET /v1/admin/library: 파일 없음, 올바른 파일, 틀린 파일, 관리자 아님", async () => {
   const e = await mkEnv();
-  const lotRow = { category: "lot", kind: "lot", wiki: true, items: 0, pages: 0, unprocessed: null, wikiUpdatedAt: null };
+  const lotRow = { category: "lot", kind: "lot", wiki: true, items: 0, pages: 0, unprocessed: null, wikiUpdatedAt: null, overlapsScriptRoot: false };
   assert.deepEqual((await e.call("GET", "/v1/admin/library", e.k.admin)).json, { categories: [], error: null, status: [{ ...lotRow, items: 0, unprocessed: 0 }] });
   for (const m of ["GET", "PUT"]) assert.deepEqual([(await e.call(m, "/v1/admin/library", e.k.alice, m === "PUT" ? { categories: [] } : undefined)).status, (await e.call(m, "/v1/admin/library")).status], [403, 401]);
   const cats = [cat(e, "one", { wiki: true, guide: "g", profiles: ["p1"] }), cat(e, "two")];
@@ -145,9 +146,9 @@ test("GET /v1/admin/library: 파일 없음, 올바른 파일, 틀린 파일, 관
   assert.deepEqual(r.categories, cats); // as written, source included
   assert.equal(r.error, null);
   assert.deepEqual(r.status.map((s: any) => s.category), ["lot", "one", "two"]);
-  assert.deepEqual(r.status[0], { category: "lot", kind: "lot", wiki: true, items: 2, pages: 1, unprocessed: 2, wikiUpdatedAt: r.status[0].wikiUpdatedAt });
-  assert.deepEqual(r.status[1], { category: "one", kind: "library", wiki: true, items: 2, pages: 2, unprocessed: 3, wikiUpdatedAt: "2026-03-04T05:06:07.000Z" });
-  assert.deepEqual(r.status[2], { category: "two", kind: "library", wiki: false, items: 0, pages: 0, unprocessed: 0, wikiUpdatedAt: null });
+  assert.deepEqual(r.status[0], { category: "lot", kind: "lot", wiki: true, items: 2, pages: 1, unprocessed: 2, wikiUpdatedAt: r.status[0].wikiUpdatedAt, overlapsScriptRoot: false });
+  assert.deepEqual(r.status[1], { category: "one", kind: "library", wiki: true, items: 2, pages: 2, unprocessed: 3, wikiUpdatedAt: "2026-03-04T05:06:07.000Z", overlapsScriptRoot: false });
+  assert.deepEqual(r.status[2], { category: "two", kind: "library", wiki: false, items: 0, pages: 0, unprocessed: 0, wikiUpdatedAt: null, overlapsScriptRoot: false });
   writeFileSync(e.p.libraryFile, "{broken");
   const bad = (await e.call("GET", "/v1/admin/library", e.k.admin)).json;
   assert.deepEqual([bad.categories, bad.error, bad.status.length], [[], "library.json: not valid JSON", 1]);
@@ -182,6 +183,35 @@ test("PUT /v1/admin/library: 저장하면 다음 GET에 보이고, 모양 오류
     assert.equal((await e.call("PUT", "/v1/admin/library", e.k.admin, body)).status, 400, JSON.stringify(body));
     assert.equal(raw(e), before);
   }
+});
+
+test("PUT /v1/admin/library: 스크립트 뿌리와 겹치는 원본(안, 같음, 감쌈, 링크)은 422이고 경로를 싣지 않으며 파일은 그대로", async (t) => {
+  const own = mkdtempSync(path.join(tmpdir(), "gw-scripts-"));
+  after(() => rmSync(own, { recursive: true, force: true }));
+  for (const explicit of [false, true]) {
+    const e = explicit ? await mkEnv({ gatewayScriptRoot: path.join(own, "scripts") }) : await mkEnv();
+    const Sx = explicit ? path.join(own, "scripts") : path.join(e.root, "nfs", "agent", "run_script"); // default: <NFS_ROOT>/agent/run_script
+    mkdirSync(path.join(Sx, "b1"), { recursive: true });
+    const good = [cat(e, "one")];
+    assert.equal((await e.call("PUT", "/v1/admin/library", e.k.admin, { categories: good })).status, 200);
+    const before = raw(e);
+    const link = path.join(e.root, "slink");
+    try { symlinkSync(Sx, link, process.platform === "win32" ? "junction" : "dir"); } catch { return t.skip("symlink를 만들 수 없는 환경"); }
+    for (const source of [Sx, path.join(Sx, "b1"), path.dirname(Sx), path.join(link, "b1")]) {
+      const x = await e.call("PUT", "/v1/admin/library", e.k.admin, { categories: [...good, cat(e, "s", { source })] });
+      assert.deepEqual([x.status, x.json], [422, { error: "library.json: item 1 (s): source overlaps the script root (SCRIPT_ROOT)" }], source);
+      assert.ok(!x.text.includes(e.root), source);
+      assert.equal(raw(e), before, source);
+    }
+  }
+});
+
+test("GET /v1/admin/library: 이미 등록된 겹치는 카테고리는 status에 overlapsScriptRoot: true", async () => {
+  const e = await mkEnv();
+  lib(e, [cat(e, "one"), cat(e, "s", { source: path.join(e.root, "nfs", "agent", "run_script", "b1") })]);
+  const r = (await e.call("GET", "/v1/admin/library", e.k.admin)).json;
+  assert.deepEqual(r.status.map((s: any) => [s.category, s.overlapsScriptRoot]), [["lot", false], ["one", false], ["s", true]]);
+  assert.ok(!JSON.stringify(r.status).includes(e.root));
 });
 
 test("PUT: agent 폴더가 없어도 만들고, 감사 기록에는 카테고리 이름 목록만", async () => {

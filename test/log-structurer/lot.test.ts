@@ -991,7 +991,7 @@ test("라이브러리 카테고리(지침 문구): 붙일 줄은 '원본 자료'
   assert.equal((await loadState(join(B, "it")))!.replaceWarnings, undefined);
 });
 
-test("overview.md 구역을 읽거나 쓰다 오류가 나도 턴의 결과는 그대로(처리 위치 저장, 실패로 세지 않음), 오류 코드를 한 줄 로그", async () => {
+test("overview.md 구역을 읽거나 쓰다 오류가 나도 턴의 결과는 그대로(처리 위치 저장, 실패로 세지 않음), 오류 코드를 한 줄 로그", { skip: process.getuid?.() === 0 && "root ignores folder permissions" }, async () => {
   const t = await mk();
   await t.write("a.log", lines(1, 3));
   // overview.md is a regular file with a stale block (so the service must rewrite it), and that rewrite fails: Windows refuses to rename
@@ -1002,8 +1002,8 @@ test("overview.md 구역을 읽거나 쓰다 오류가 나도 턴의 결과는 �
     await writeFile(page(t, "log.md"), "# 처리 기록\n");
     await chmod(ro, process.platform === "win32" ? 0o444 : 0o555);
   };
-  const r = await (await t.open()).pass();
-  await chmod(ro, process.platform === "win32" ? 0o666 : 0o755);
+  let r;
+  try { r = await (await t.open()).pass(); } finally { await chmod(ro, process.platform === "win32" ? 0o666 : 0o755).catch(() => {}); }
   assert.equal(r.failed, false);
   const f = (await t.state()).files["a.log"];
   assert.deepEqual([f.offset, f.failures], [Buffer.byteLength(lines(1, 3)), undefined]);
@@ -1045,4 +1045,18 @@ test("교체 경고 구역의 이름: C1 제어 문자와 U+2028·U+2029는 바�
   assert.ok(block.includes("a_b_c_d_.log"));
   assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(block), "no lone surrogate");
   assert.ok(block.includes("😀…"));
+});
+
+test("replaceWarnings를 지운 뒤 새 줄이 없는 차례에도 서비스가 overview.md의 자기 구역을 지움", async () => {
+  const { t, w } = await replacedWorld();
+  t.hook.onSend = async () => { if (t.prompts.at(-1)!.includes("[교체된 로그]")) await appendFile(page(t, "issues/x.md"), "고침\n"); };
+  await w.pass();
+  assert.ok((await readFile(page(t, "overview.md"), "utf8")).startsWith("<!-- 교체 경고 시작 -->"));
+  const raw = JSON.parse(await readFile(join(t.out(), "state.json"), "utf8"));
+  delete raw.replaceWarnings;
+  await writeFile(join(t.out(), "state.json"), JSON.stringify(raw));
+  const sends = t.sends();
+  const r = await (await t.open()).pass();
+  assert.deepEqual([r.chunks, t.sends()], [0, sends], "no turn");
+  assert.ok(!(await readFile(page(t, "overview.md"), "utf8")).includes("교체 경고"));
 });

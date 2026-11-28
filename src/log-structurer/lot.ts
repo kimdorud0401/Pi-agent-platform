@@ -145,6 +145,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
   let dirTurn = 0; // rotation of the folder a pass starts with, so a busy folder cannot starve the others
   // The block is a notice: an error with overview.md must not undo the turn's bookkeeping (the range would be sent again, uncounted, forever).
   let oddOverview = false; // overview.md is not a regular file: logged once, until it is one again
+  let blockSynced = false;
   const warnBlockSafe = () => writeWarnBlock(wiki, state.replaceWarnings).then((ok) => {
     if (!ok && !oddOverview) cfg.log({ lot, msg: "overview.md is not a regular file, block skipped" });
     oddOverview = !ok;
@@ -269,8 +270,14 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
         if (!deps.mayWrite()) return result(true); // 임대를 잃은 일꾼은 더 쓰지 않는다. 메모리 상태는 버려진다
         for (const name of noticed) await logLine(wiki, `- ${iso(start)} ${name} 교체됨 (구분 표시: ${replaceMarker(shownOf(name), start)})`);
         await saveState(out, state);
-        if (warned) await warnBlockSafe();
         dirty = false;
+      }
+      // The block follows state.json also when no turn comes: on a worker's first pass (the operator may have deleted replaceWarnings while
+      // the service was stopped) and after a recovery compare.
+      if (warned || !blockSynced) {
+        if (!deps.mayWrite()) return result(true);
+        blockSynced = true;
+        await warnBlockSafe();
       }
 
       if (backlog() > 0 && lagSince === null) lagSince = start;

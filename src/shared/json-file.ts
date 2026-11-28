@@ -13,7 +13,9 @@ export async function readJson<T>(file: string): Promise<T | null> {
   return JSON.parse(text) as T;
 }
 
-export const writeJson = (file: string, value: unknown): Promise<void> => writeText(file, JSON.stringify(value, null, 2));
+export async function writeJson(file: string, value: unknown): Promise<void> {
+  await writeText(file, JSON.stringify(value, null, 2)); // a stringify error rejects, as before
+}
 
 // Temp file in the same folder so rename is atomic; unique name because several servers share NFS. The rename replaces a link at `file`
 // instead of writing through it.

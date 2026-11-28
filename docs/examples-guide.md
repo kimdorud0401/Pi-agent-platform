@@ -871,7 +871,7 @@ MCP에는 라이브러리 도구가 없다.
 | `GET`, `POST`, `PUT`, `DELETE /v1/admin/model-servers[/<이름>]`, `POST …/fetch-models` | 모델 서버 등록과 모델 목록 가져오기 |
 | `GET`, `PUT /v1/admin/limits` | 하루 사용 한도 |
 | `GET /v1/admin/library`, `PUT /v1/admin/library` | 라이브러리 카테고리 설정을 보고 저장한다 |
-| `GET /v1/admin/lots` | lot별 위키 현황(개수만) |
+| `GET /v1/admin/lots` | lot별 위키 현황(개수, 교체 경고의 시각과 파일 이름) |
 | `GET /v1/admin/audit`, `/feedback`, `/usage` | 감사 기록, 답 평가, 사용량 |
 | `GET /v1/admin/scripts` | 에이전트 서버들의 `SCRIPT_ROOT`에 있는 스크립트 묶음 이름(프로파일 화면의 `run_script` 고르기). 답한 서버가 없으면 503 |
 | `GET /v1/admin/runtimes`, `/servers`, `/warnings`, `/bridge` | 설치된 실행 환경, 에이전트 서버 상태, 경고, 채팅방과 세션을 잇는 연결 현황 |

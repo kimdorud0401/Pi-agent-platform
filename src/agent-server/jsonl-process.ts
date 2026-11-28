@@ -121,9 +121,8 @@ export class JsonlProcess {
     this.buf += chunk;
     let i: number;
     while ((i = this.buf.indexOf("\n")) >= 0) {
-      let line = this.buf.slice(0, i);
+      const line = this.buf.slice(0, i);
       this.buf = this.buf.slice(i + 1);
-      if (line.endsWith("\r")) line = line.slice(0, -1);
       this.onLine(line);
     }
     if (this.buf.length > this.maxLine) {

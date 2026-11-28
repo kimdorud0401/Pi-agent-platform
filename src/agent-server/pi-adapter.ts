@@ -183,7 +183,6 @@ class PiHandle implements AgentHandle {
     this.runSettled = false;
     // Subscribe before sending the prompt so no event of this run is missed.
     const off = this.proc.onEvent((ev) => {
-      if (ev.type === "response") return; // late answer to an earlier timed-out request
       if (ev.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") emit({ type: "text", delta: String(ev.assistantMessageEvent.delta ?? "") });
       else if (ev.type === "tool_execution_start") emit({ type: "tool_start", name: ev.toolName, ...(ev.args === undefined ? {} : { args: ev.args }) });
       else if (ev.type === "tool_execution_end") emit({ type: "tool_end", name: ev.toolName, ok: !ev.isError });

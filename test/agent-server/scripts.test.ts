@@ -160,6 +160,24 @@ test("scripts: .bat은 안전한 인자만 받는다 (Windows)", { skip: process
   assert.equal(existsSync(marker), false);
 });
 
+// Every runner of RUNNERS really runs one file through the handle: an argument with a space arrives whole and the exit code is kept.
+// A runner that is not installed (or, for .sh on Windows, whose bash cannot open a Windows path) is not listed: the test skips then.
+const RUNS: [string, string, RegExp][] = [
+  ["probe.ps1", "param($a, $b)\r\nWrite-Output \"PS [$a] [$b]\"\r\nexit 7\r\n", /PS \[a b\] \[c\]/],
+  ["probe.py", "import sys\nprint('PY', sys.argv[1:])\nsys.exit(7)\n", /PY \['a b', 'c'\]/],
+  ["probe.sh", "echo \"SH [$1] [$2]\"\nexit 7\n", /SH \[a b\] \[c\]/],
+];
+for (const [file, body, want] of RUNS) {
+  test(`scripts: ${file}를 실제 실행기로 돌려 출력, 공백 있는 인자, 종료 코드를 확인한다`, async (t) => {
+    const { root, b1, sess } = setup();
+    writeFileSync(path.join(b1, file), body);
+    if (!(await listBundle(root, "b1"))!.files.some((f) => f.name === file)) return t.skip(`${file}: 이 컴퓨터에 쓸 수 있는 실행기가 없어 목록에 없다`);
+    const out = await scriptHandle(sess())({ bundle: "b1", file, args: ["a b", "c"] }, sig());
+    assert.match(out, /^종료 코드: 7\n/);
+    assert.match(out, want);
+  });
+}
+
 test("scriptRootFrom: 비우면 기본 위치, 직접 준 값은 절대 경로이고 있는 폴더이며 다른 폴더와 겹치지 않아야 한다", () => {
   const { base, root } = setup();
   assert.equal(scriptRootFrom(undefined, "/nfs", []), path.join("/nfs", "agent", "run_script"));

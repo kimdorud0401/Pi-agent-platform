@@ -1,18 +1,21 @@
 // Prepared scripts (run_script): the extension table, bundle listing and running one script on the host.
 // Scripts run with the server account's rights, outside the session's path guard and container (docs/adr/0001).
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { inside, resolveReal } from "../shared/extra-paths.ts";
 import { assertName } from "../shared/names.ts";
 
 const WIN = process.platform === "win32";
-type Runner = { exe: string; pre: string[]; batch?: true };
+// probe: arguments with which a found exe must exit 0 to count as installed (see runnerPath).
+type Runner = { exe: string; pre: string[]; batch?: true; probe?: string[] };
 // The one table of runnable extensions on this platform. Nothing else branches on extensions.
 const RUNNERS: Record<string, Runner> = {
-  ".sh": { exe: "bash", pre: [] },
+  // On Windows "bash" on PATH is often WSL, which cannot open a Windows path (and is useless without a distro): only a bash that finds this
+  // Windows-style path (Git for Windows) is listed, so .sh files are not offered where they would fail.
+  ".sh": { exe: "bash", pre: [], probe: ["-c", 'test -e "$0"', process.execPath] },
   ".ps1": { exe: WIN ? "powershell" : "pwsh", pre: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"] },
-  ".py": { exe: WIN ? "python" : "python3", pre: [] },
+  ".py": { exe: WIN ? "python" : "python3", pre: [], probe: ["-c", "pass"] }, // skips the Microsoft Store stub and broken launcher shims
   ".js": { exe: process.execPath, pre: [] },
   ".mjs": { exe: process.execPath, pre: [] },
   // Node refuses to spawn .bat/.cmd without a shell: they go through cmd.exe, and their arguments must pass BATCH_ARG.
@@ -23,8 +26,8 @@ const BATCH_ARG = /^[A-Za-z0-9_.:/\\+@-]+$/;
 export const MAX_ARGS = 32, MAX_ARG_CHARS = 1000, MAX_OUTPUT = 64 * 1024, MAX_README = 4000;
 
 const found = new Map<string, string | null>();
-// Full path of a runner on the server's PATH (cached for the process lifetime); null: not installed, its files are not listed.
-function runnerPath(exe: string): string | null {
+// Full path of a runner on the server's PATH that passes its probe (cached for the process lifetime); null: not installed, its files are not listed.
+function runnerPath(exe: string, probe?: string[]): string | null {
   if (path.isAbsolute(exe)) return fs.existsSync(exe) ? exe : null;
   if (found.has(exe)) return found.get(exe)!;
   const exts = WIN ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";").filter(Boolean) : [""];
@@ -32,7 +35,11 @@ function runnerPath(exe: string): string | null {
   for (const dir of (process.env.PATH ?? "").split(path.delimiter).filter(Boolean)) {
     for (const x of exts) {
       const f = path.join(dir, exe + x);
-      try { if (fs.statSync(f).isFile()) { hit = f; break; } } catch {}
+      try {
+        if (!fs.statSync(f).isFile()) continue;
+        if (probe && spawnSync(f, probe, { stdio: "ignore", timeout: 10000, windowsHide: true }).status !== 0) continue;
+        hit = f; break;
+      } catch {}
     }
     if (hit) break;
   }
@@ -41,7 +48,7 @@ function runnerPath(exe: string): string | null {
 }
 const runnerOf = (file: string): Runner | undefined => {
   const r = RUNNERS[path.extname(file).toLowerCase()];
-  return r && runnerPath(r.exe) ? r : undefined;
+  return r && runnerPath(r.exe, r.probe) ? r : undefined;
 };
 
 const okName = (n: string) => { try { assertName("script bundle", n); return true; } catch { return false; } };
@@ -110,7 +117,7 @@ type RunResult = { code: number | null; timedOut: boolean; output: string; trunc
 // name: the listed name, which picks the runner (a link's target may have another extension).
 function runFile(o: { name: string; file: string; args: string[]; cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal }): Promise<RunResult> {
   const r = runnerOf(o.name)!;
-  const exe = runnerPath(r.exe)!;
+  const exe = runnerPath(r.exe, r.probe)!;
   const argv = r.batch ? ["/d", "/s", "/v:off", "/c", `""${o.file}"${o.args.map((a) => " " + a).join("")}"`] : [...r.pre, o.file, ...o.args];
   const t0 = Date.now();
   return new Promise((resolve, reject) => {

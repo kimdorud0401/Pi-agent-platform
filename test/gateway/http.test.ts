@@ -310,6 +310,7 @@ test("공개 응답에는 내부 주소 ownerAddr가 없음", async () => {
   const made = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
   assert.equal(made.status, 503); // the owner answers 409 again after the one redirect
   assert.deepEqual(made.json, { error: "session owner unavailable, retry later" });
+  assert.equal(f.hits.n, 2, "the first request and the one redirect, no more");
   assert.ok(!made.text.includes("ownerAddr") && !made.text.includes("127.0.0.1"), made.text);
 });
 

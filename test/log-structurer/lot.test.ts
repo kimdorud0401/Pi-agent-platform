@@ -931,3 +931,30 @@ test("같은 교체의 여러 턴이 같은 기존 페이지를 고치면 교체
   assert.deepEqual((await t.state()).replaceWarnings, [{ at: new Date(at).toISOString(), file: "a.log", pages: ["issues/x.md"] }]);
   assert.equal(t.logs.filter((l) => l.msg === "replaced log changed old pages").length, 1);
 });
+
+test("state.json에서 replaceWarnings를 지우면 다음 턴에 서비스가 overview.md의 자기 구역을 지움, 배열이 아닌 값은 빈 목록으로", async () => {
+  const { t, w } = await replacedWorld();
+  t.hook.onSend = async () => { if (t.prompts.at(-1)!.includes("[교체된 로그]")) await appendFile(page(t, "issues/x.md"), "고침\n"); };
+  await w.pass();
+  assert.ok((await readFile(page(t, "overview.md"), "utf8")).startsWith("<!-- 교체 경고 시작 -->"));
+  t.hook.onSend = async () => {};
+  // the runbook: stop the service, delete replaceWarnings, start again
+  const raw = JSON.parse(await readFile(join(t.out(), "state.json"), "utf8"));
+  delete raw.replaceWarnings;
+  await writeFile(join(t.out(), "state.json"), JSON.stringify(raw));
+  await t.append("b.log", lines(6, 6));
+  await (await t.open()).pass();
+  const ov = await readFile(page(t, "overview.md"), "utf8");
+  assert.ok(!ov.includes("교체 경고"), ov);
+  assert.ok(ov.startsWith("# 개요"), ov);
+  // a hand-edited value that is not an array: no warnings, no throw, and a new warning still lands
+  for (const bad of [{ x: 1 }, "x", 3]) {
+    await writeFile(join(t.out(), "state.json"), JSON.stringify({ ...raw, replaceWarnings: bad }));
+    const w2 = await t.open();
+    await t.append("b.log", lines(7, 7));
+    const r = await w2.pass();
+    assert.equal(r.failed, false);
+    assert.ok(!t.prompts.at(-1)!.includes("교체 경고 시작"), "no block rule: there is no warning");
+    assert.equal((await t.state()).replaceWarnings, undefined);
+  }
+});

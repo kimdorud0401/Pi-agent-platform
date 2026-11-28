@@ -113,14 +113,14 @@ export function stripWarnBlock(text: string): string {
   }
   return out.join("\n");
 }
-// With no 교체 경고, overview.md is never touched. A missing overview.md is not created: a block-only file would hide the older
-// summary.md that sessions fall back to; the next turn that writes overview.md gets the block.
+// With no 교체 경고 the block is taken out (the operator deleted replaceWarnings) and overview.md is otherwise left as it is. A missing
+// overview.md is not created: a block-only file would hide the older summary.md that sessions fall back to; the next turn that writes
+// overview.md gets the block.
 async function writeWarnBlock(wiki: string, list: ReplaceWarning[] | undefined): Promise<void> {
-  if (!list?.length) return;
   const file = join(wiki, "overview.md");
   const text = await readFile(file, "utf8").catch((e) => { if (e.code === "ENOENT") return null; throw e; });
   if (text === null) return;
-  const next = warnBlock(list) + stripWarnBlock(text);
+  const next = (list?.length ? warnBlock(list) : "") + stripWarnBlock(text);
   if (next !== text) await writeFile(file, next);
 }
 

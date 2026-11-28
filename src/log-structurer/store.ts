@@ -26,6 +26,12 @@ export async function loadState(dir: string): Promise<LotState | null> {
   const s = await readJson<LotState>(join(dir, "state.json"));
   if (s !== null && s.version !== 1) throw new Error(`state.json version ${String(s.version)} 지원 안 함`);
   if (s) s.files = fileMap(s.files);
+  // replaceWarnings may be edited by hand (the runbook says how to clear it): anything but a list of well-formed warnings counts as none.
+  if (s && s.replaceWarnings !== undefined) {
+    const ok = Array.isArray(s.replaceWarnings) ? s.replaceWarnings.filter((w) => typeof w?.at === "string" && typeof w?.file === "string" && Array.isArray(w?.pages)) : [];
+    if (ok.length) s.replaceWarnings = ok.map((w) => ({ ...w, pages: w.pages.filter((p) => typeof p === "string") }));
+    else delete s.replaceWarnings;
+  }
   return s;
 }
 

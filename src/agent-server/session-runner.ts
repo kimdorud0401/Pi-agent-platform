@@ -2,11 +2,13 @@ import { open } from "node:fs/promises";
 import { Ajv } from "ajv";
 import type { ValidateFunction } from "ajv";
 import type { AgentAdapter, AgentHandle, StartSpec, TurnUsage } from "./adapter.ts";
+import { ModelError } from "./pi-adapter.ts";
 import type { AgentEvent } from "../shared/types.ts";
 
 // subject: who sent the turn (usage lines); onUsage: the turn's usage, also for turns that failed after the model answered.
 // noWait: an agent's call (another Pi through MCP); it is refused instead of queued while the session has work, see busy().
-export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean };
+// prepare: reads that must be current when the turn starts (it runs inside the turn, so its error fails only this turn); returns the summary file.
+export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean };
 export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; stopReason?: string }; // stopReason: lot wiki only, never sent to chat clients
 
 export class TimeoutError extends Error {
@@ -72,7 +74,10 @@ function extractJson(text: string): { value: unknown } | undefined {
 }
 
 type Waiter = { reject: (e: unknown) => void; cancelled: boolean };
-type Flight = { h?: AgentHandle; crash: () => void };
+// The session's current send turn (`inflight`). No Flight: nothing preparing or running (queued turns are not current).
+// No h: preparing (prepare, summary read, process start). h: running on that process. aborted: abort() asked for it, also before h existed.
+type Flight = { h?: AgentHandle; aborted: boolean; crash: () => void };
+const abortedError = () => new ModelError("run aborted"); // what the adapter throws for a run aborted while running
 
 export class SessionRunner {
   private adapter: AgentAdapter;
@@ -103,7 +108,10 @@ export class SessionRunner {
 
   send(message: string, opts: SendOptions = {}): Promise<SendResult> {
     if (opts.noWait && this.pending > 0) return Promise.reject(busy());
-    return this.enqueue(() => this.execute(message, opts));
+    const flight: Flight = { aborted: false, crash: () => {} };
+    // Nothing ahead: the turn is current at once, so an abort that comes before its job starts still reaches it.
+    if (this.pending === 0 && !this.stopped) this.inflight = flight;
+    return this.enqueue(() => this.execute(message, opts, flight));
   }
 
   history(noWait = false): Promise<unknown[]> {
@@ -147,8 +155,12 @@ export class SessionRunner {
     return this.enqueue(fn);
   }
 
+  // Stops the current turn only; queued turns run next. A turn still preparing ends before its message is sent (see exchange).
   async abort(): Promise<void> {
-    await this.inflight?.h?.abort();
+    const f = this.inflight;
+    if (!f) return;
+    f.aborted = true;
+    await f.h?.abort();
   }
 
   async stop(opts: { graceMs?: number } = {}): Promise<void> {
@@ -254,7 +266,7 @@ export class SessionRunner {
     return this.starting;
   }
 
-  private async execute(message: string, opts: SendOptions): Promise<SendResult> {
+  private async execute(message: string, opts: SendOptions, flight: Flight): Promise<SendResult> {
     let timedOut = false, crashed = false;
     let abortDone: Promise<void> = Promise.resolve();
     let timer: NodeJS.Timeout | undefined;
@@ -270,7 +282,7 @@ export class SessionRunner {
       timer.unref();
     });
     guard.catch(() => {});
-    const flight: Flight = { crash: () => { crashed = true; fail(this.stopped ? stoppedError() : new AgentCrashedError()); } };
+    flight.crash = () => { crashed = true; fail(this.stopped ? stoppedError() : new AgentCrashedError()); };
     this.inflight = flight;
     const emit = (e: AgentEvent) => { try { opts.onEvent?.(e); } catch {} };
     try {
@@ -326,15 +338,27 @@ export class SessionRunner {
   }
 
   private async exchange(message: string, opts: SendOptions, flight: Flight, emit: (e: AgentEvent) => void, timedOut: () => boolean): Promise<SendResult> {
+    // Before each step that could reach the agent. Ends the turn like an abort while running (the adapter's error event and error);
+    // up to the start, flight.h is unset: nothing was sent, so no usage is read for the turn.
+    const stopIfAborted = () => {
+      if (!flight.aborted) return;
+      emit({ type: "error", message: "run aborted" });
+      throw abortedError();
+    };
+    stopIfAborted();
     let body = message;
-    if (opts.summaryFile) {
+    const summaryFile = opts.prepare ? await opts.prepare() : opts.summaryFile;
+    stopIfAborted();
+    if (summaryFile) {
       try {
-        body = "[lot 현황 요약]\n" + (await readHead(opts.summaryFile, SUMMARY_MAX_BYTES)) + "\n\n[요청]\n" + message;
+        body = "[lot 현황 요약]\n" + (await readHead(summaryFile, SUMMARY_MAX_BYTES)) + "\n\n[요청]\n" + message;
       } catch (e: any) {
         if (e?.code !== "ENOENT") throw e;
       }
     }
+    stopIfAborted();
     const h = await this.ensure();
+    stopIfAborted(); // a start in flight is waited for: the process serves the next turn
     flight.h = h;
     if (timedOut()) throw new TimeoutError("request timed out");
     let text = await h.send(body, emit);
@@ -348,6 +372,7 @@ export class SessionRunner {
     let ok = check(text);
     if (!ok) {
       if (timedOut()) throw new TimeoutError("request timed out");
+      stopIfAborted(); // an abort between the answer and the format retry
       text = await h.send("응답이 정해진 형식에 맞지 않습니다. 다음 JSON Schema에 맞는 JSON만 다시 답하세요: " + JSON.stringify(schema), emit);
       ok = check(text);
     }

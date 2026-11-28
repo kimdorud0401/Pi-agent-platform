@@ -951,6 +951,7 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
    curl -s -X DELETE $GW/v1/sessions/lot-status/<ID> -H "Authorization: Bearer $KEY"
    ```
    첫 줄은 `{"running":true|false}`(지금 답을 만드는 중인지)를 줍니다. Pi를 띄우지 않습니다. 둘째 줄은 진행 중인 답을 멈추고, 셋째 줄은 세션 폴더를 통째로 지웁니다(돌던 Pi도 내립니다). 둘 다 성공하면 본문 없는 204입니다.
+   **[바뀜 2026-11-28]** 중단은 그 세션에서 준비 중이거나 실행 중인 턴 하나를 멈춥니다. 뒤에 줄 선 메시지는 그대로 이어서 돕니다. 첫 메시지 직후처럼 Pi가 아직 뜨는 중이면 다 뜬 뒤 메시지를 보내지 않고 그 턴을 끝냅니다. 이 턴도 실행 중에 멈춘 턴과 같이 502 `run aborted`로 끝납니다(스트림이면 마지막 `error` 사건). 뜬 Pi는 다음 메시지에 그대로 씁니다. 준비 중이거나 실행 중인 턴이 없으면 아무 일 없이 204입니다.
    10장(종료 확인)을 이어서 할 거라면 셋째 줄은 그 뒤에 실행합니다. 10장이 이 세션을 다시 씁니다.
 
 ### 잘 됐는지 확인하는 방법
@@ -1514,7 +1515,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | `create_session` | `profile`, 선택 `lot`, `name` | 만든 세션 정보 |
 | `send_message` | `profile`, `id`, `message`, 선택 `timeoutSec`(1~3600) | 답 `text`(끝날 때까지 기다립니다). 프로파일에 `responseSchema`가 있으면 `structured`도 옵니다 |
 | `get_history` | `profile`, `id` | 메시지 기록 `messages` |
-| `abort` | `profile`, `id` | 진행 중인 실행을 멈춥니다. `{ ok: true }` |
+| `abort` | `profile`, `id` | 준비 중이거나 실행 중인 턴 하나를 멈춥니다(줄 선 메시지는 그대로). **[바뀜 2026-11-28]** Pi가 뜨는 중에 부른 중단도 닿습니다(6장 8단계). `{ ok: true }` |
 
 ### 참고: 동작 규칙
 

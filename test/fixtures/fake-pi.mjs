@@ -102,6 +102,7 @@ function handle(c) {
       ok("abort");
       if (hanging && !ignoreAbort) {
         hanging = false;
+        out({ type: "message_end", message: { role: "assistant", stopReason: "aborted" } }); // as real Pi ends an aborted run
         settle();
       }
       return;

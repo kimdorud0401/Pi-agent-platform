@@ -310,6 +310,80 @@ test("abort는 진행 중 요청을 중단하고, 없으면 바로 끝남", asyn
   await runner.stop();
 });
 
+// Holds every start of `agent` until open(); started resolves when the first start begins.
+function gateStart(agent: FakeAgent) {
+  let open!: () => void, began!: () => void;
+  const gate = new Promise<void>((r) => (open = r)), started = new Promise<void>((r) => (began = r));
+  const start = agent.start.bind(agent);
+  agent.start = async (s) => { began(); await gate; return start(s); };
+  return { open, started };
+}
+
+test("프로세스가 뜨는 중에 누른 abort: 다 뜬 뒤 메시지를 보내지 않고 run aborted, 줄 선 메시지와 다음 메시지는 그대로", async () => {
+  const { agent, runner } = setup();
+  agent.usage = async () => ({ inputTokens: 1, outputTokens: 1, cost: 0, contextPct: null });
+  const { open, started } = gateStart(agent);
+  const usages: string[] = [], events: AgentEvent[] = [];
+  const first = runner.send("first", { onUsage: () => usages.push("first"), onEvent: (e) => events.push(e) });
+  first.catch(() => {});
+  const queued = runner.send("second", { onUsage: () => usages.push("second") });
+  await started;
+  await runner.abort();
+  open();
+  await assert.rejects(first, (e: any) => e instanceof ModelError && e.message === "run aborted" && e.statusCode === 502);
+  assert.deepEqual(events, [{ type: "error", message: "run aborted" }]); // what the adapter emits for an abort while running
+  assert.equal((await queued).text, "ok");
+  assert.deepEqual(agent.messages, ["second"]);
+  assert.deepEqual(usages, ["second"]); // nothing reached the model: no usage line for the aborted turn
+  assert.equal(agent.starts, 1); // the process that started for it stays and serves the next turns
+  assert.equal((await runner.send("third")).text, "ok"); // the abort does not leak into a later turn
+  await runner.stop();
+});
+
+test("send와 같은 틱에 누른 abort도 그 턴을 멈춘다", async () => {
+  const { agent, runner } = setup();
+  const p = runner.send("x");
+  p.catch(() => {});
+  await runner.abort();
+  await assert.rejects(p, (e: any) => e instanceof ModelError && e.message === "run aborted");
+  assert.deepEqual(agent.messages, []);
+  assert.equal((await runner.send("y")).text, "ok");
+  await runner.stop();
+});
+
+test("뜨는 중에 abort했는데 시작이 실패하면 시작 실패가 그 턴의 오류", async () => {
+  const { agent, runner } = setup();
+  agent.failNextStart = true;
+  const { open, started } = gateStart(agent);
+  const p = runner.send("x");
+  p.catch(() => {});
+  await started;
+  await runner.abort();
+  open();
+  await assert.rejects(p, /spawn failed/);
+  assert.equal((await runner.send("y")).text, "ok");
+  assert.deepEqual(agent.messages, ["y"]);
+  await runner.stop();
+});
+
+test("실행 중 abort는 지금처럼 사용량을 그 턴에 남기고, 쉬는 세션의 abort는 다음 턴에 번지지 않는다", async () => {
+  const { agent, runner } = setup();
+  agent.usage = async () => ({ inputTokens: 1, outputTokens: 1, cost: 0, contextPct: null });
+  await runner.abort();
+  assert.equal((await runner.send("a")).text, "ok");
+  let reached!: () => void;
+  const atAgent = new Promise<void>((r) => (reached = r));
+  agent.script = (m, h) => { if (m !== "slow") return "ok"; reached(); return h.hang(); };
+  let used = 0;
+  const p = runner.send("slow", { onUsage: () => used++ });
+  await atAgent;
+  await runner.abort();
+  await assert.rejects(p, ModelError);
+  assert.equal(used, 1);
+  assert.equal((await runner.send("b")).text, "ok");
+  await runner.stop();
+});
+
 test("stop하면 대기 중 요청은 503, 프로세스는 내려감", async () => {
   const { agent, runner } = setup();
   agent.script = (_m, h) => h.hang();

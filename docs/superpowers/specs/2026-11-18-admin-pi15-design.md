@@ -19,7 +19,7 @@
 
 이 문서는 그중 A·B·C 일부는 요약만 하고, D와 이번 단계(B-9, C-9, C-11)에 해당하는 결정을 중심으로 쓴다. 그 전의 변경(비밀번호 로그인, 키 원문 보기, 채팅 권한, 단일 노드 실행)은 4장 끝에 짧게 적는다.
 
-제외: 항목 이름 바꾸기(등록부 항목은 이름이 바뀌지 않는다), OAuth·stdio MCP 서버 등록, 컨테이너 격리 프로파일에서의 MCP 확인, 등록부 저장의 잠금.
+제외: 항목 이름 바꾸기(등록부 항목은 이름이 바뀌지 않는다), OAuth MCP 서버 등록(명령(stdio) 서버 등록은 뒤에 더했다: `docs/adr/0002-admin-web-registers-command-mcp-servers.md`), 컨테이너 격리 프로파일에서의 MCP 확인, 등록부 저장의 잠금.
 
 ## 2. 접근 방식
 
@@ -44,7 +44,7 @@
 | D-3 | 모델 저장은 제공자의 다른 필드와 같은 id 모델의 다른 필드를 보존하고, 새로 보내지 않으면 `api`도 유지한다. 직접 입력(`internal`)의 기본값은 그대로 64000/4096 |
 | D-4 | 모델 서버 등록부 `auth/model-servers.json`. 프로파일이 서버·모델을 고르면 그 프로파일의 `models.json`에 **고른 것만** 쓴다. 서버를 고치면 쓰는 모든 프로파일을 다시 쓴다. 쓰이는 서버·모델의 삭제는 거절(409). Pi 내장 제공자 이름과 `internal`은 서버 이름으로 쓸 수 없다. 모델 항목의 `contextWindow`·`maxTokens`를 비우면 쓰지 않아 Pi 기본값(128000/16384)이 적용된다 |
 | D-4 채팅 | 세션 `meta.json`에 고른 모델을 기록하고, 실행 중이면 RPC `set_model`로 바꾼다. 허용 목록은 **관문에서** 검사한다 |
-| D-5 | MCP 등록부 `auth/mcp-servers.json`. HTTP(streamable)만, 고정 토큰 헤더(Pi 이스케이프), 설명·노출 방식(direct/codemode)·숨길 도구. 프로파일이 서버를 고르면 `agent/mcp.json`에 쓴다 |
+| D-5 | MCP 등록부 `auth/mcp-servers.json`. HTTP(streamable)와, `MCP_COMMAND_SERVERS=true`인 관문에서는 명령(stdio) 서버(등록·수정 때 비밀번호 재입력, 감사 로그에 명령·인자, 컨테이너 프로파일에는 배정 불가). 원격 서버는 고정 토큰 헤더(Pi 이스케이프), 설명·노출 방식(direct/codemode)·숨길 도구. 프로파일이 서버를 고르면 `agent/mcp.json`에 쓴다 |
 | D-6 | 스킬 보관함 `skill-library/<이름>/`. 올릴 때 파일 50개·합계 2MiB·한 파일 1MiB와 `SKILL.md` 머리말을 Pi 규칙대로 검사한다. 프로파일이 고르면 `agent/skills/<이름>/`로 **복사**한다 |
 | D-7 | 프로파일별 `settings.json` 여섯 값, 시스템 프롬프트 대체(`SYSTEM.md`)/덧붙이기(`APPEND_SYSTEM.md`), 프롬프트 템플릿 `agent/prompts/<이름>.md` |
 | D-8 | 에이전트 서버가 턴이 끝날 때마다 RPC `get_session_stats`로 그 턴의 증가분을 `usage/`에 기록. 관리자 사용량 탭, 채팅 머리의 컨텍스트 % |
@@ -134,7 +134,7 @@ MCP 도구는 도구 허용 목록(`allowShellWithoutContainer`)과 경로 차�
 | `auth/keys.json` | 관문 | 키 해시, `enc`(암호화된 원문, 선택), 대상, 프로파일, 관리자 권한, 만료, 발급일 |
 | `auth/users.json` | 관문 | 사용자별 권한(`admin`, `profiles`, `disabled`, `chat`), `passwordHash`(선택), 마지막 로그인 |
 | `auth/model-servers.json` | 관문 | `{servers:{<이름>:{baseUrl, api, apiKey(이스케이프), headers?, compat?, models:[…], updatedAt}}}` |
-| `auth/mcp-servers.json` | 관문 | `{servers:{<이름>:{url, tokenHeader, token?(헤더 값 전체, 이스케이프), description?, exposure, hiddenTools?, timeoutSec?, updatedAt}}}` |
+| `auth/mcp-servers.json` | 관문 | `{servers:{<이름>:{url, tokenHeader, token?(헤더 값 전체, 이스케이프), description?, exposure, hiddenTools?, timeoutSec?, updatedAt}}}`. 명령 서버 항목은 `url`·`tokenHeader`·`token` 대신 `command, args?, env?`(값은 적은 그대로 저장, `mcp.json`에 쓸 때 `env` 값만 이스케이프) |
 | `skill-library/<이름>/…` | 관문 | 스킬 보관함(`SKILL.md` + 보조 파일) |
 | `audit/<YYYY-MM-DD>-<호스트-포트>.jsonl` | 관문 | 감사 로그. `{at, event, subject, method, route(템플릿), status, target?, profile?, id?, lot?}`, event = `admin`·`login`·`login_failed`·`lockout`·`password_change`·`password_change_failed`·`key_reveal`. **[바뀜 2026-11-28]** 이후 `session_paths`(쓰기 경로가 든 세션 만들기, 필드 `extraWrite`)와 `upload`(세션에 파일 올리기)가 더해졌다(`src/gateway/http.ts`, `src/gateway/audit.ts`) |
 | `usage/<YYYY-MM>-<서버 id>.jsonl` | 에이전트 서버 → 관문 | 턴별 사용량(3.6) |
@@ -158,7 +158,7 @@ MCP 도구는 도구 허용 목록(`allowShellWithoutContainer`)과 경로 차�
 | 사용자 | `GET /v1/admin/users`, `PUT·DELETE /v1/admin/users/:subject`, `PUT /v1/admin/users/:subject/password`, `GET /v1/admin/warnings` |
 | 프로파일 | `GET·POST /v1/admin/profiles`, `GET·PUT·DELETE /v1/admin/profiles/:name`, `PUT …/model`, `POST …/model-test`, `GET /v1/admin/runtimes` |
 | 모델 서버 | `GET·POST /v1/admin/model-servers`, `PUT·DELETE /v1/admin/model-servers/:name`, `POST …/fetch-models`, `PUT /v1/admin/profiles/:name/models` |
-| MCP | `GET·POST /v1/admin/mcp-servers`, `PUT·DELETE /v1/admin/mcp-servers/:name`, `POST …/tools`, `PUT /v1/admin/profiles/:name/mcp` |
+| MCP | `GET·POST /v1/admin/mcp-servers`, `GET /v1/admin/mcp-servers/options`, `PUT·DELETE /v1/admin/mcp-servers/:name`, `POST …/tools`, `PUT /v1/admin/profiles/:name/mcp` |
 | 스킬 | `GET /v1/admin/skills`, `GET·PUT·DELETE /v1/admin/skills/:name`, `PUT /v1/admin/profiles/:name/skills` |
 | Pi 설정·프롬프트 | `GET·PUT /v1/admin/profiles/:name/settings`, `GET …/prompts`, `GET·PUT·DELETE …/prompts/:prompt`, `PUT …/profiles/:name`의 `promptMode` |
 | 현황 | `GET /v1/admin/servers`, `/lots`, `/bridge`, `/audit`, `/usage` |

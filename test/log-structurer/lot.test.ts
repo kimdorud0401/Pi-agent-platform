@@ -990,3 +990,16 @@ test("라이브러리 카테고리(지침 문구): 붙일 줄은 '원본 자료'
   assert.ok(c.prompts.at(-1)!.includes(`이전 페이지에 붙일 줄: ${note}`), c.prompts.at(-1)!);
   assert.equal((await loadState(join(B, "it")))!.replaceWarnings, undefined);
 });
+
+test("overview.md 구역을 읽거나 쓰다 오류가 나도 턴의 결과는 그대로(처리 위치 저장, 실패로 세지 않음), 오류 코드를 한 줄 로그", async () => {
+  const t = await mk();
+  await t.write("a.log", lines(1, 3));
+  t.hook.onSend = async () => { await rm(page(t, "overview.md")); await mkdir(page(t, "overview.md")); }; // reading it now fails (EISDIR)
+  const r = await (await t.open()).pass();
+  assert.equal(r.failed, false);
+  const f = (await t.state()).files["a.log"];
+  assert.deepEqual([f.offset, f.failures], [Buffer.byteLength(lines(1, 3)), undefined]);
+  const bad = t.logs.filter((l) => l.msg === "overview block failed");
+  assert.equal(bad.length, 1);
+  assert.equal(typeof bad[0].code, "string");
+});

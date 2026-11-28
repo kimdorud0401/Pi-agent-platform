@@ -137,6 +137,8 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
   let lagSince: number | null = null;
   let cursor = 0; // rotation when more than MAX_TURN_FILES files have new lines
   let dirTurn = 0; // rotation of the folder a pass starts with, so a busy folder cannot starve the others
+  // The block is a notice: an error with overview.md must not undo the turn's bookkeeping (the range would be sent again, uncounted, forever).
+  const warnBlockSafe = () => writeWarnBlock(wiki, state.replaceWarnings).catch((e) => cfg.log({ lot, msg: "overview block failed", code: e?.code ?? errMsg(e) }));
 
   // A folder's pages, relative to its wiki: a subfolder's wiki/folders/<seg>/, the item folder's everything but folders/.
   const pagesOf = async (dir: string) =>
@@ -257,7 +259,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
         if (!deps.mayWrite()) return result(true); // 임대를 잃은 일꾼은 더 쓰지 않는다. 메모리 상태는 버려진다
         for (const name of noticed) await logLine(wiki, `- ${iso(start)} ${name} 교체됨 (구분 표시: ${replaceMarker(shownOf(name), start)})`);
         await saveState(out, state);
-        if (warned) await writeWarnBlock(wiki, state.replaceWarnings);
+        if (warned) await warnBlockSafe();
         dirty = false;
       }
 
@@ -381,7 +383,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             if (error !== null) { await run.close(); run = undefined; } // 실패한 턴의 Pi를 끝낸 뒤 비교한다(실패하면 차례는 여기서 끝난다)
             await record(rep!, replaced); // 창을 닫는다
           }
-          await writeWarnBlock(wiki, state.replaceWarnings); // 에이전트가 지우거나 고쳤어도 턴마다 맨 위에 다시
+          await warnBlockSafe(); // 에이전트가 지우거나 고쳤어도 턴마다 맨 위에 다시
           const now = cfg.now();
           if (error instanceof WikiStall) {
             // 모델·Pi를 쓸 수 없음: 범위 탓이 아니므로 세지 않고 다음 확인에 다시. 같은 위치에서 너무 오래 멈추면 실패로 센다

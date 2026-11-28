@@ -1,0 +1,250 @@
+import { cp, lstat, mkdir, opendir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { extraForbidden, mergeExtraPaths, resolveExtraPaths } from "../shared/extra-paths.ts";
+import type { ExtraPath } from "../shared/extra-paths.ts";
+import { visibleTo } from "../shared/library.ts";
+import type { Category, Library } from "../shared/library.ts";
+import { listModelRefs } from "../shared/models.ts";
+import { paths } from "../shared/paths.ts";
+import { runtimeAtLeast15 } from "../shared/profile.ts";
+import type { Profile } from "../shared/profile.ts";
+import type { SessionMeta } from "../shared/types.ts";
+import type { StartSpec } from "./adapter.ts";
+import type { ContainerSetup, Mount } from "./container.ts";
+import { CodeError, type CodeAtResult } from "./code-repos.ts";
+import type { CodeRepos } from "./code-repos.ts";
+import { CODE_TOOL_PATH } from "./pi-adapter.ts";
+
+// What the session start reads from the manager's config.
+export type StartConfig = {
+  nfsRoot: string; logRoot: string; localRunDir: string;
+  extraPathRoots: string[];
+  cliPathFor?: (profile: Profile) => string;
+  container?: ContainerSetup; // from the environment; absent or incomplete: container profiles answer 422
+  log?: (warning: string) => void; // operator-facing warnings
+  codeRepos?: CodeRepos; // from CODE_REPOS_FILE; absent: no profile gets code_at
+  library?: Library; // from LIBRARY_ROOTS; absent: sessions read lot data only
+};
+
+// The session's uploads folder: true a real folder, null missing, false anything else (a symlink, a file).
+export const uploadsState = (dir: string) => lstat(dir).then((s) => s.isDirectory(), (e) => { if (e.code === "ENOENT") return null; throw e; });
+const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
+
+// Where Pi keeps its session files: "pi" sessions use <session>/pi, older ones the session folder itself.
+export const piFilesDir = (sessionDir: string, meta: Pick<SessionMeta, "filesDir">) => (meta.filesDir === "pi" ? path.join(sessionDir, "pi") : sessionDir);
+
+// Everything a session needs before its process starts: the run copy, the roots, the mounts, the prompt block.
+export function createSessionStart(cfg: StartConfig) {
+  const p = paths(cfg.nfsRoot, cfg.logRoot);
+  const codeCreated = new Map<string, number>(); // new commit folders per session (profile/id), for the process lifetime
+
+  async function specFor(profile: Profile, meta: SessionMeta): Promise<StartSpec> {
+    const sessionDir = p.sessionDir(profile.name, meta.id);
+    const runDir = path.join(cfg.localRunDir, profile.name, meta.id);
+    const agentDir = path.join(runDir, "agent");
+    const container = profile.isolation === "container";
+    const setup = cfg.container;
+    if (container) {
+      if (!setup || "missing" in setup) {
+        cfg.log?.(`container profile ${profile.name}: missing ${(setup ? setup.missing : ["CONTAINER_RUNTIME", "CONTAINER_IMAGE", "CONTAINER_NETWORK"]).join(", ")}`);
+        throw Object.assign(new Error("container runtime not configured"), { statusCode: 422 });
+      }
+      if (meta.filesDir !== "pi") throw Object.assign(new Error("session predates container isolation; create a new session"), { statusCode: 422 });
+    }
+    // Checked before any copying; also at every start: a session handed over to another server meets that server's roots.
+    const own = meta.extraPaths ?? [];
+    if (own.length && !profile.allowSessionPaths) throw Object.assign(new Error("this profile no longer takes session paths; create a new session"), { statusCode: 422 });
+    if (meta.workspace && !profile.sessionWorkspace) throw Object.assign(new Error("this profile no longer takes a workspace; create a new session"), { statusCode: 422 });
+    // The workspace is resolved alone (it does not count toward the item cap) and goes first: extra[0] is its real path.
+    const [ws] = meta.workspace ? await resolveExtra([{ path: meta.workspace, write: true }], profile.name) : [];
+    const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+    const extra = [...(ws ? [ws] : []), ...(await resolveExtra(mergeExtraPaths(profile.extraPaths, own), profile.name)).filter((x) => !ws || fold(x.path) !== fold(ws.path))];
+    await rm(agentDir, { recursive: true, force: true });
+    await mkdir(runDir, { recursive: true, mode: 0o700 });
+    await cp(profile.agentDir, agentDir, { recursive: true, force: true });
+    // The one answer to "can a prompt block be written for this profile?" (SYSTEM.md, or Pi 1.5+ with APPEND_SYSTEM.md); the run copy is final from here on.
+    const sysFile = path.join(agentDir, "SYSTEM.md");
+    const promptFile = await stat(sysFile).then(() => sysFile, () => (runtimeAtLeast15(profile.runtimeVersion) ? path.join(agentDir, "APPEND_SYSTEM.md") : null));
+    const piDir = piFilesDir(sessionDir, meta);
+    const base = container ? piDir : sessionDir;
+    let cwd = base;
+    const allowedRoots = [base, path.join(agentDir, "skills")];
+    // A container sees only its mounts, fixed at start: the folder is made now so a later first upload shows up. Not a real folder: no mount.
+    const uploads = path.join(sessionDir, "uploads");
+    let mountUploads = false;
+    if (container) {
+      const st = await uploadsState(uploads);
+      if (st === null) await mkdir(uploads);
+      mountUploads = st !== false;
+      if (mountUploads) allowedRoots.push(uploads);
+    }
+    if (meta.lot) {
+      cwd = p.lotOut(meta.lot);
+      await mkdir(cwd, { recursive: true });
+    }
+    if (meta.workspace) cwd = extra[0]!.path;
+    // Every session reads all lots' output and raw logs (user decision 2026-11-18); a lot session's cwd lies inside lotsRoot.
+    allowedRoots.push(p.lotsRoot, p.logRoot);
+    if (!container || cwd !== base) allowedRoots.unshift(cwd); // a container session without a lot already has cwd in the list
+    const cliPath = cfg.cliPathFor?.(profile) ??
+      path.join(p.runtime(profile.agent, profile.runtimeVersion), "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
+    // A chosen model that was removed from the profile falls back to the default; meta keeps the choice.
+    const model = meta.model && runtimeAtLeast15(profile.runtimeVersion) && (await listModelRefs(profile.agentDir)).includes(meta.model) ? meta.model : undefined;
+    allowedRoots.push(...extra.slice(meta.workspace ? 1 : 0).map((x) => x.path)); // the workspace is already in the list as cwd
+    // Names this session may read: the profile's choice that the server knows. Unknown ones are skipped with a warning.
+    // Without a SYSTEM.md on Pi < 1.5 the [코드] block cannot be written, so the tool would be given without the repository names: no code feature then.
+    const codeOff = !!cfg.codeRepos && profile.codeRepos.length > 0 && !promptFile;
+    if (codeOff) cfg.log?.(`profile ${profile.name}: code repositories skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [코드] instructions`);
+    const known = cfg.codeRepos && profile.codeRepos.length && !codeOff ? await cfg.codeRepos.names() : [];
+    const codeNames: string[] = [];
+    for (const n of profile.codeRepos) if (cfg.codeRepos && !codeOff && !known.includes(n)) cfg.log?.(`profile ${profile.name}: code repository "${n}" is not configured on this server`);
+    const codeDirs: string[] = [];
+    for (const n of profile.codeRepos.filter((x) => known.includes(x))) {
+      const d = cfg.codeRepos!.atDir(n);
+      // A folder that cannot be made (read-only or broken storage) must not stop the session: that repository is dropped.
+      try { await mkdir(d, { recursive: true }); } catch (e: any) { cfg.log?.(`profile ${profile.name}: code repository "${n}" skipped, cannot create its folder: ${e?.code ?? e?.message}`); continue; }
+      codeNames.push(n); codeDirs.push(d);
+    }
+    // PR folders (pr/) for profiles with the switch; one that cannot be made drops that repository's PRs only.
+    const prNames: string[] = [], prDirs: string[] = [];
+    for (const n of profile.codePullRequests ? codeNames : []) {
+      const d = cfg.codeRepos!.prDir(n);
+      try { await mkdir(d, { recursive: true }); } catch (e: any) { cfg.log?.(`profile ${profile.name}: pull requests of "${n}" skipped, cannot create its folder: ${e?.code ?? e?.message}`); continue; }
+      prNames.push(n); prDirs.push(d);
+    }
+    allowedRoots.push(...codeDirs, ...prDirs); // at/ and pr/ only: repo.git and tmp/ stay outside
+    // Library categories this profile may see, read-only; one whose folders cannot be had is dropped alone.
+    const libCats: Category[] = [];
+    for (const c of cfg.library ? (await cfg.library.categories()).filter((x) => !x.builtin && visibleTo(x, profile.name)) : []) {
+      try {
+        if (!(await stat(c.sourceRoot)).isDirectory()) throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
+        await mkdir(c.outRoot, { recursive: true });
+      } catch (e: any) { cfg.log?.(`profile ${profile.name}: library category "${c.name}" skipped: ${e?.code ?? e?.message}`); continue; }
+      libCats.push(c);
+    }
+    allowedRoots.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]));
+    // A stopped wiki that left folders behind stays readable and is marked as not updated.
+    // opendir stops at the first directory: a category may hold tens of thousands of entries.
+    const hasItems = async (d: string) => {
+      let dir;
+      try {
+        dir = await opendir(d);
+        for await (const e of dir) if (e.isDirectory()) return true;
+      } catch { /* unreadable counts as none */ } finally { await dir?.close().catch(() => {}); }
+      return false;
+    };
+    let libBlock = "";
+    if (libCats.length) {
+      if (!promptFile) {
+        cfg.log?.(`profile ${profile.name}: [자료 라이브러리] block skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry it`);
+      } else {
+        const lines: string[] = [];
+        for (const c of libCats) {
+          const src = `원본 ${path.join(c.sourceRoot, "<항목>")}`, wiki = `위키 ${path.join(c.outRoot, "<항목>", "wiki")}`;
+          const tail = c.wiki ? `${src}, ${wiki} (index.md부터 읽는다)` : (await hasItems(c.outRoot)) ? `${src}, ${wiki} (갱신 중지)` : `${src} (위키 없음)`;
+          lines.push(`- ${c.name}: ${c.description}\n  ${tail}`);
+        }
+        libBlock = `\n[자료 라이브러리]\nlot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.\n${lines.join("\n")}\n`;
+      }
+    }
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}) };
+    if (container && setup && !("missing" in setup)) {
+      const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
+      const mounts: Mount[] = [
+        { path: i >= 0 ? cliPath.slice(0, i) : path.dirname(cliPath), readOnly: true }, { path: GUARD_PATH, readOnly: true },
+        { path: agentDir, readOnly: false }, { path: piDir, readOnly: false },
+      ];
+      if (mountUploads) mounts.push({ path: uploads, readOnly: true });
+      if (codeNames.length) mounts.push({ path: CODE_TOOL_PATH, readOnly: true }, ...[...codeDirs, ...prDirs].map((d) => ({ path: d, readOnly: true })));
+      mounts.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]).map((d) => ({ path: d, readOnly: true })));
+      for (const dir of [p.lotsRoot, p.logRoot]) {
+        if (await stat(dir).then((s) => s.isDirectory(), () => false)) mounts.push({ path: dir, readOnly: true });
+      }
+      for (const x of extra) {
+        const had = mounts.find((m) => m.path === x.path);
+        if (!had) mounts.push({ path: x.path, readOnly: !x.write });
+        else if (x.write) had.readOnly = false;
+      }
+      spec.container = { config: setup, mounts, log: cfg.log };
+    }
+    if (codeNames.length) {
+      const codeRepos = cfg.codeRepos!;
+      const key = `${profile.name}/${meta.id}`;
+      const count = (d: number) => codeCreated.set(key, (codeCreated.get(key) ?? 0) + d);
+      // Reserved before the await so parallel calls cannot pass the cap; given back unless a folder was really made.
+      const withSlot = async (call: (mayCreate: boolean) => Promise<CodeAtResult>) => {
+        const mayCreate = (codeCreated.get(key) ?? 0) < 20;
+        if (mayCreate) count(1);
+        try {
+          const r = await call(mayCreate);
+          if (mayCreate && !r.created) count(-1);
+          return r.text;
+        // A timed-out or aborted call may still create its folder in the background, so that reservation stays used.
+        } catch (e) { if (mayCreate && !(e instanceof CodeError && e.message === "timed out")) count(-1); throw e; }
+      };
+      spec.codeAt = { toolPath: CODE_TOOL_PATH, handle: async (args, signal) => {
+        if (typeof args.repo !== "string") throw new CodeError("unknown repository");
+        if (args.time !== undefined && typeof args.time !== "string") throw new CodeError("time must be ISO 8601 with a time zone");
+        const { repo, time } = args;
+        return withSlot((mayCreate) => codeRepos.resolve({ repo, ...(time !== undefined ? { time } : {}), allowed: codeNames, mayCreate, signal }));
+      } };
+      if (prNames.length) spec.codeAt.handlePr = async (args, signal) => {
+        if (typeof args.repo !== "string") throw new CodeError("unknown repository");
+        if (typeof args.number !== "number") throw new CodeError("bad pull request number");
+        if (args.base !== undefined && typeof args.base !== "string") throw new CodeError("bad base branch");
+        if (args.head !== undefined && typeof args.head !== "string") throw new CodeError("pull request head changed");
+        const { repo, number, base, head } = args;
+        return withSlot((mayCreate) => codeRepos.resolvePr({ repo, number, ...(base !== undefined ? { base } : {}), ...(head !== undefined ? { head } : {}), allowed: prNames, mayCreate, signal }));
+      };
+    }
+    // Without these lines a session that is not tied to a lot has no way to know where lot data lives (its cwd is the session folder).
+    {
+      const file = promptFile;
+      if (file) {
+        const lines = extra.map((x) => `- ${x.path} (${x.write ? "읽기와 쓰기" : "읽기 전용"})`).join("\n");
+        const cur = await readFile(file, "utf8").catch((e) => { if (e?.code === "ENOENT") return ""; throw e; });
+        await rm(file, { force: true }); // the run copy may hold a symlink to the NFS original: never write through it
+        await writeFile(file, `${cur}
+
+[lot 자료]
+- ${path.join(p.lotsRoot, "<lot>")} (lot별 정제 결과. 위키는 그 아래 wiki 폴더. 읽기 전용)
+- ${path.join(p.logRoot, "<lot>")} (lot별 원본 로그. 읽기 전용)
+모든 lot을 읽을 수 있다. lot 목록은 위 폴더의 상위 폴더를 ls로 본다.
+${libBlock}${codeNames.length ? `
+[코드]
+읽을 수 있는 저장소: ${codeNames.join(", ")}
+코드를 보려면 먼저 code_at 도구로 폴더 경로를 받는다. 돌려받은 폴더는 읽기 전용이다.
+- 기본은 최신 배포 코드다: time 없이 부른다.
+- lot의 로그가 발생한 시점의 코드가 필요하면, 그 lot의 로그와 위키에서 작업·발생 시각을 확인해 time으로 준다.
+- 시각이 여럿이거나, 날짜가 없거나, 시간대를 알 수 없으면 사용자에게 물어 확정한 뒤 부른다.
+- 시점 코드는 그 시각에 배포 브랜치 맨 앞에 있던 커밋으로 고른 추정이다. 답에 커밋과 추정임을 밝힌다.
+${prNames.length ? "- PR(병합 전 코드)을 보려면 code_pr 도구에 저장소 이름과 PR 번호를 준다. 돌려받은 변경분 파일과 코드 경로를 읽는다.\n" : ""}` : ""}${extra.length ? `
+[추가 경로]
+${lines}
+쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.
+` : ""}`);
+      }
+    }
+    return spec;
+  }
+
+  async function resolveExtra(items: ExtraPath[], profile: string): Promise<ExtraPath[]> {
+    if (!items.length) return [];
+    // Registered library sources are read through the library only, and the registry can change, so they are read per call.
+    const base = extraForbidden(cfg.nfsRoot, cfg.logRoot, cfg.localRunDir);
+    const sources = cfg.library ? await cfg.library.sources() : [];
+    try {
+      return await resolveExtraPaths(items, cfg.extraPathRoots, [...base, ...sources]);
+    } catch (e: any) {
+      // The caller sees the same refusal either way; the admin log says when a library source was the reason (no path value).
+      if (sources.length && e?.statusCode === 422 && await resolveExtraPaths(items, cfg.extraPathRoots, base).then(() => true, () => false)) {
+        cfg.log?.(`profile ${profile}: an extra path overlaps a library source`);
+      }
+      throw e;
+    }
+  }
+
+  const forget = (profile: string, id: string): void => { codeCreated.delete(`${profile}/${id}`); };
+
+  return { specFor, resolveExtra, forget };
+}

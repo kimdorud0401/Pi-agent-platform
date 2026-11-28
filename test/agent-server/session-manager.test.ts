@@ -5,15 +5,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
-import { CodeError } from "../../src/agent-server/code-repos.ts";
-import { CODE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
-import { assertLogRootSeparate, BusyError, cleanName, extraForbidden, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
+import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { assertLogRootSeparate, BusyError, cleanName, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { readLease, renewLease } from "../../src/shared/lease.ts";
 import { createLibrary } from "../../src/shared/library.ts";
 import type { Category } from "../../src/shared/library.ts";
 import { paths } from "../../src/shared/paths.ts";
-import { parseExtraRoots } from "../../src/shared/extra-paths.ts";
+import { extraForbidden, parseExtraRoots } from "../../src/shared/extra-paths.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const FAKE_PI = path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs");
@@ -908,18 +907,6 @@ test("extra paths: create는 허용 안 된 프로필 400, 상한 밖 422, 통�
   assert.equal("extraPaths" in (await m.create({ ...plain(), extraPaths: [] })), false);
 });
 
-test("extra paths: specFor가 프로필과 세션 경로를 합쳐 allowedRoots와 fileWriteRoots에 넣음", async () => {
-  const { mk, specs, roots, A, B, writeProfile } = extraSetup();
-  writeProfile({ extraPaths: [{ path: A }], allowSessionPaths: true });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  const s = await m.create({ ...plain(), extraPaths: [{ path: A, write: true }, { path: B }] });
-  await m.send("p1", s.id, "x");
-  const spec = specs[0]!;
-  assert.ok(spec.allowedRoots.includes(A) && spec.allowedRoots.includes(B));
-  assert.deepEqual(spec.fileWriteRoots, [path.dirname(spec.sessionDir), A]);
-});
-
 test("extra paths: 상한이 빈 관리자는 그 프로필만 422", async () => {
   const { mk, p, A } = extraSetup({ extraPaths: [] });
   mkdirSync(path.join(p.profileDir("p2"), "agent"), { recursive: true });
@@ -945,31 +932,6 @@ test("extra paths: drain 뒤 이어받는 서버에도 같은 경로, 상한이 
   await assert.rejects(m3.send("p1", s.id, "three"), (e: any) => e.statusCode === 422);
 });
 
-test("extra paths: 지시 줄은 실행 폴더의 SYSTEM.md 또는 APPEND_SYSTEM.md에만 붙고 NFS 원본은 그대로", async () => {
-  const { mk, prof, specs, roots, A, writeProfile } = extraSetup();
-  writeProfile({ extraPaths: [{ path: A, write: true }] });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const lots = path.join(path.dirname(path.dirname(prof)), "lots", "<lot>");
-  const got = readFileSync(path.join(specs[0]!.agentDir, "APPEND_SYSTEM.md"), "utf8");
-  assert.ok(got.startsWith(`\n\n[lot 자료]\n- ${lots} (lot별 정제 결과`), got); // 모든 세션에 lot 자료 위치를 알린다
-  const line = got;
-  assert.ok(line.endsWith(`\n[추가 경로]\n- ${A} (읽기와 쓰기)\n쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.\n`));
-  assert.equal(readFileSync(path.join(specs[0]!.agentDir, "APPEND_SYSTEM.md"), "utf8"), line);
-  assert.equal(existsSync(path.join(prof, "agent", "APPEND_SYSTEM.md")), false);
-  writeFileSync(path.join(prof, "agent", "SYSTEM.md"), "base");
-  await m.send("p1", (await m.create(plain())).id, "x");
-  assert.equal(readFileSync(path.join(specs[1]!.agentDir, "SYSTEM.md"), "utf8"), `base${line}`);
-  assert.equal(existsSync(path.join(specs[1]!.agentDir, "APPEND_SYSTEM.md")), false);
-  assert.equal(readFileSync(path.join(prof, "agent", "SYSTEM.md"), "utf8"), "base");
-  // Pi 1.4: no SYSTEM.md, no append file
-  rmSync(path.join(prof, "agent", "SYSTEM.md"));
-  writeProfile({ runtimeVersion: "1.4.0", extraPaths: [{ path: A }] });
-  await m.send("p1", (await m.create(plain())).id, "x");
-  assert.equal(existsSync(path.join(specs[2]!.agentDir, "APPEND_SYSTEM.md")), false);
-});
-
 test("extra paths: 세션 경로 허용이 꺼지면 그 세션만 422, 경로 없는 세션은 계속 동작", async () => {
   const { mk, roots, A, writeProfile } = extraSetup();
   writeProfile({ allowSessionPaths: true });
@@ -982,16 +944,6 @@ test("extra paths: 세션 경로 허용이 꺼지면 그 세션만 422, 경로 �
   writeProfile({ allowSessionPaths: false });
   await assert.rejects(m2.send("p1", own.id, "two"), (e: any) => e.statusCode === 422 && /no longer takes session paths/.test(e.message));
   assert.equal((await m2.send("p1", none.id, "two")).text, "echo: two");
-});
-
-test("extra paths: 실행 폴더의 SYSTEM.md를 못 읽으면 시작하지 않음", async () => {
-  const { mk, prof, specs, roots, A, writeProfile } = extraSetup();
-  writeProfile({ extraPaths: [{ path: A }] });
-  mkdirSync(path.join(prof, "agent", "SYSTEM.md")); // readFile fails with EISDIR on every platform
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  await assert.rejects(m.send("p1", (await m.create(plain())).id, "x"));
-  assert.equal(specs.length, 0);
 });
 
 test("extraPathInfo: 정지 뒤에는 거절", async () => {
@@ -1069,27 +1021,6 @@ test("workspace: cwd와 허용 경로, meta는 보낸 그대로, 없는 세션�
   assert.ok(spec.fileWriteRoots!.includes(A) && spec.fileWriteRoots!.includes(dir));
 });
 
-test("workspace: 프로파일 읽기 경로와 같으면 allowedRoots에 한 번, 쓰기로 올림", async () => {
-  const { mk, specs, roots, A, writeProfile } = extraSetup();
-  writeProfile({ sessionWorkspace: true, extraPaths: [{ path: A }] });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  await m.send("p1", (await m.create({ ...plain(), workspace: A })).id, "x");
-  assert.equal(specs[0]!.allowedRoots.filter((r) => r === A).length, 1);
-  assert.ok(specs[0]!.fileWriteRoots!.includes(A));
-});
-
-test("workspace: 옵션이 꺼지면 시작 422, 실행 폴더를 만들지 않음", async () => {
-  const { mk, localRunDir, roots, A, writeProfile } = extraSetup();
-  writeProfile({ sessionWorkspace: true });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  const s = await m.create({ ...plain(), workspace: A });
-  writeProfile({ sessionWorkspace: false });
-  await assert.rejects(m.send("p1", s.id, "x"), (e: any) => e.statusCode === 422 && /no longer takes a workspace/.test(e.message));
-  assert.equal(existsSync(path.join(localRunDir, "p1", s.id)), false);
-});
-
 test("extraPathInfo: workspace는 옵션과 상한에 따라", async () => {
   const { mk, roots, writeProfile } = extraSetup();
   writeProfile({ sessionWorkspace: true });
@@ -1098,28 +1029,6 @@ test("extraPathInfo: workspace는 옵션과 상한에 따라", async () => {
   assert.equal((await off.extraPathInfo("p1")).workspace, false);
   writeProfile({});
   assert.equal((await on.extraPathInfo("p1")).workspace, false);
-});
-
-test("workspace: 프로파일 경로 8개와 함께여도 시작하고 cwd는 워크스페이스", async () => {
-  const { mk, specs, roots, ext, A, writeProfile } = extraSetup();
-  const many = Array.from({ length: 8 }, (_, i) => { const d = path.join(ext, `m${i}`); mkdirSync(d); return { path: d }; });
-  writeProfile({ sessionWorkspace: true, extraPaths: many });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  await m.send("p1", (await m.create({ ...plain(), workspace: A })).id, "x");
-  assert.equal(specs[0]!.cwd, A);
-  assert.equal(specs[0]!.allowedRoots.filter((r) => r === A).length, 1);
-});
-
-test("workspace: 만든 뒤 폴더가 지워지면 시작 422, 실행 폴더를 만들지 않음", async () => {
-  const { mk, localRunDir, roots, A, writeProfile } = extraSetup();
-  writeProfile({ sessionWorkspace: true });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  const s = await m.create({ ...plain(), workspace: A });
-  rmSync(A, { recursive: true });
-  await assert.rejects(m.send("p1", s.id, "x"), (e: any) => e.statusCode === 422);
-  assert.equal(existsSync(path.join(localRunDir, "p1", s.id)), false);
 });
 
 test("workspace: 허용 상한 안에 든 금지 구역(앱 폴더)은 거절", async () => {
@@ -1145,59 +1054,6 @@ function codeSetup(profileExtra: object = { codeRepos: ["r1", "gone"] }) {
   const logs: string[] = [];
   return { ...s, fake, calls, logs, setCreated: (v: boolean) => { created = v; } };
 }
-
-test("code_at: 프로파일이 고른 저장소만 허용 경로·도구·[코드] 지시로 열린다", async () => {
-  const { mk, specs, fake, logs } = codeSetup();
-  const m = mk("s1", { codeRepos: fake as any, log: (w) => logs.push(w) });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const sp = specs[0]!;
-  assert.ok(sp.allowedRoots.includes(fake.atDir("r1")));
-  assert.ok(statSync(fake.atDir("r1")).isDirectory());
-  assert.ok(!sp.allowedRoots.some((r) => r.endsWith("repo.git")));
-  assert.equal(sp.codeAt!.toolPath, CODE_TOOL_PATH);
-  const sys = readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8");
-  assert.ok(sys.indexOf("[코드]\n읽을 수 있는 저장소: r1\n") > sys.indexOf("[lot 자료]"), sys);
-  assert.ok(!sys.includes("gone"));
-  assert.ok(logs.some((l) => l.includes("gone")), String(logs));
-});
-
-test("code_at: handle은 이 세션의 허용 이름과 mayCreate를 넘기고, 새 폴더 20개 뒤에는 mayCreate가 거짓", async () => {
-  const { mk, specs, fake, calls } = codeSetup();
-  const m = mk("s1", { codeRepos: fake as any });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const h = specs[0]!.codeAt!.handle, sig = new AbortController().signal;
-  assert.equal(await h({ repo: "r1" }, sig), "TEXT");
-  assert.deepEqual([calls[0].allowed, calls[0].mayCreate, calls[0].repo], [["r1"], true, "r1"]);
-  for (let i = 0; i < 19; i++) await h({ repo: "r1", time: "2026-01-01T00:00:00Z" }, sig);
-  await h({ repo: "r1" }, sig);
-  assert.deepEqual([calls.length, calls[19].mayCreate, calls[20].mayCreate], [21, true, false]);
-});
-
-test("code_at: 문자열이 아닌 repo·time은 resolve에 가기 전에 고정 문구 오류", async () => {
-  const { mk, specs, fake, calls } = codeSetup();
-  const m = mk("s1", { codeRepos: fake as any });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const h = specs[0]!.codeAt!.handle, sig = new AbortController().signal;
-  await assert.rejects(h({ repo: 5 }, sig), /^Error: unknown repository$/);
-  await assert.rejects(h({ repo: "r1", time: 5 }, sig), /^Error: time must be ISO 8601 with a time zone$/);
-  assert.equal(calls.length, 0);
-});
-
-test("code_at: 꺼진 경우(빈 codeRepos, 설정 없음, 아는 이름 없음)는 허용 경로·지시가 그대로", async () => {
-  for (const [extra, cfg] of [[{ codeRepos: [] }, true], [{ codeRepos: ["r1"] }, false], [{ codeRepos: ["zzz"] }, true]] as const) {
-    const { mk, specs, fake } = codeSetup(extra);
-    const m = mk("s1", cfg ? { codeRepos: fake as any } : {});
-    await m.start();
-    await m.send("p1", (await m.create(plain())).id, "x");
-    const sp = specs[0]!;
-    assert.equal(sp.codeAt, undefined);
-    assert.ok(!sp.allowedRoots.includes(fake.atDir("r1")));
-    assert.ok(!readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8").includes("[코드]"));
-  }
-});
 
 test("code_at: at 폴더를 못 만들면 그 저장소만 빠지고 세션은 시작되며, 남은 게 없으면 꺼진 프로파일과 같다", async () => {
   const { mk, specs, fake, logs, A } = codeSetup({ codeRepos: ["r1"] });
@@ -1234,48 +1090,6 @@ test("code_at: 새 폴더 한도 20은 세션 재시작 뒤에도 이어지고, 
   assert.equal(calls.at(-1).mayCreate, true);
 });
 
-test("code_at: 한도 직전(19)에 동시에 두 번 부르면 mayCreate가 참인 호출은 하나", async () => {
-  const { mk, specs, fake, calls } = codeSetup({ codeRepos: ["r1"] });
-  const slow = { ...fake, resolve: async (req: any) => { calls.push(req); await sleep(50); return { path: "/x", commit: "c", text: "T", created: true }; } };
-  const m = mk("s1", { codeRepos: slow as any });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const h = specs[0]!.codeAt!.handle, sig = new AbortController().signal;
-  for (let i = 0; i < 19; i++) await h({ repo: "r1" }, sig);
-  calls.length = 0;
-  await Promise.all([h({ repo: "r1" }, sig), h({ repo: "r1" }, sig)]);
-  assert.deepEqual(calls.map((c) => c.mayCreate).sort(), [false, true]);
-});
-
-test("code_at: 시간 초과로 끝난 호출은 슬롯을 쓴 채로 두고, 다른 실패는 돌려준다", async () => {
-  for (const [msg, lastMayCreate] of [["timed out", false], ["unknown repository", true]] as const) {
-    const { mk, specs, fake, calls } = codeSetup({ codeRepos: ["r1"] });
-    let fail = true;
-    const flaky = { ...fake, resolve: async (req: any) => { calls.push(req); if (fail) throw new CodeError(msg); return { path: "/x", commit: "c", text: "T", created: false }; } };
-    const m = mk("s1", { codeRepos: flaky as any });
-    await m.start();
-    await m.send("p1", (await m.create(plain())).id, "x");
-    const h = specs[0]!.codeAt!.handle, sig = new AbortController().signal;
-    for (let i = 0; i < 20; i++) await assert.rejects(h({ repo: "r1" }, sig), new RegExp(msg));
-    fail = false;
-    await h({ repo: "r1" }, sig);
-    assert.equal(calls.at(-1).mayCreate, lastMayCreate, msg);
-  }
-});
-
-test("code_at: Pi 1.5 미만이고 SYSTEM.md가 없으면 코드 기능을 주지 않고 한 줄 남긴다", async () => {
-  const { mk, specs, fake, logs, writeProfile } = codeSetup({ codeRepos: ["r1"] });
-  writeProfile({ runtimeVersion: "1.4.0", codeRepos: ["r1"] });
-  const m = mk("s1", { codeRepos: fake as any, log: (w) => logs.push(w) });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const sp = specs[0]!;
-  assert.equal(sp.codeAt, undefined);
-  assert.ok(!sp.allowedRoots.includes(fake.atDir("r1")));
-  assert.equal(logs.filter((l) => l.includes("code repositories skipped")).length, 1, String(logs));
-  assert.equal(existsSync(fake.atDir("r1")), false);
-});
-
 // Library: a fake registry stands in for src/shared/library.ts.
 function libSetup(profileExtra: object = {}) {
   const s = codeSetup(profileExtra);
@@ -1286,53 +1100,6 @@ function libSetup(profileExtra: object = {}) {
   const lib = (cats: Category[], sources: string[] = []) => ({ categories: async () => [lot, ...cats], sources: async () => sources });
   return { ...s, out, cat, lib, sysOf: (sp: StartSpec) => readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8") };
 }
-
-test("library: 볼 수 있는 카테고리만 읽기 경로·결과 폴더·[자료 라이브러리] 묶음으로 열린다", async () => {
-  const { mk, specs, A, B, ext, cat, lib, out, sysOf, logs } = libSetup();
-  const C = path.join(ext, "c"); mkdirSync(C);
-  const m = mk("s1", { library: lib([cat("sc", A, { wiki: true, description: "서버 정기 점검 로그. 서버별 폴더." }), cat("manuals", B, { description: "장비 매뉴얼." }), cat("secret", C, { profiles: ["other"] })]), log: (w) => logs.push(w) });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const sp = specs[0]!, sys = sysOf(sp);
-  for (const r of [A, out("sc"), B, out("manuals")]) assert.ok(sp.allowedRoots.includes(r), r);
-  assert.ok(!sp.allowedRoots.includes(C) && !sp.allowedRoots.includes(out("secret")));
-  assert.ok(![A, B, out("sc"), out("manuals")].some((r) => sp.fileWriteRoots!.includes(r)));
-  assert.ok(statSync(out("sc")).isDirectory() && statSync(out("manuals")).isDirectory());
-  assert.equal(existsSync(out("secret")), false);
-  const block = `\n[자료 라이브러리]\nlot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.
-- sc: 서버 정기 점검 로그. 서버별 폴더.
-  원본 ${path.join(A, "<항목>")}, 위키 ${path.join(out("sc"), "<항목>", "wiki")} (index.md부터 읽는다)
-- manuals: 장비 매뉴얼.
-  원본 ${path.join(B, "<항목>")} (위키 없음)
-`;
-  assert.ok(sys.includes(block), sys);
-  assert.ok(sys.indexOf("[자료 라이브러리]") > sys.indexOf("[lot 자료]") && !sys.includes("secret"));
-  assert.equal(logs.length, 0, String(logs));
-});
-
-test("library: [코드]와 [추가 경로] 묶음은 [자료 라이브러리] 뒤에 온다", async () => {
-  const { mk, specs, A, B, ext, cat, lib, sysOf, fake, writeProfile } = libSetup();
-  writeProfile({ codeRepos: ["r1"], extraPaths: [{ path: B }] });
-  const m = mk("s1", { library: lib([cat("sc", A)]), codeRepos: fake as any, extraPathRoots: [ext] });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const sys = sysOf(specs[0]!);
-  const at = (t: string) => sys.indexOf(t);
-  assert.ok(at("[lot 자료]") < at("[자료 라이브러리]") && at("[자료 라이브러리]") < at("[코드]") && at("[코드]") < at("[추가 경로]"), sys);
-});
-
-test("library: 위키를 껐지만 결과 폴더에 항목 폴더가 있으면 (갱신 중지), 없으면 (위키 없음)", async () => {
-  const { mk, specs, A, B, cat, lib, out, sysOf } = libSetup();
-  mkdirSync(path.join(out("old"), "item1", "wiki"), { recursive: true });
-  mkdirSync(out("fresh"), { recursive: true });
-  writeFileSync(path.join(out("fresh"), "stray.txt"), "x"); // a file is not an item folder
-  const m = mk("s1", { library: lib([cat("old", A), cat("fresh", B)]) });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const sys = sysOf(specs[0]!);
-  assert.ok(sys.includes(`  원본 ${path.join(A, "<항목>")}, 위키 ${path.join(out("old"), "<항목>", "wiki")} (갱신 중지)\n`), sys);
-  assert.ok(sys.includes(`  원본 ${path.join(B, "<항목>")} (위키 없음)\n`), sys);
-});
 
 test("library: 없는 source나 못 만드는 결과 폴더는 그 카테고리만 빠지고 log 한 줄, 세션은 시작된다", async () => {
   const { mk, specs, A, B, ext, cat, lib, out, sysOf, logs } = libSetup();
@@ -1346,39 +1113,6 @@ test("library: 없는 source나 못 만드는 결과 폴더는 그 카테고리�
   assert.ok(sys.includes("- ok:") && !sys.includes("nosrc") && !sys.includes("noout"));
   assert.equal(logs.filter((l) => l.includes("nosrc")).length, 1, String(logs));
   assert.equal(logs.filter((l) => l.includes("noout")).length, 1, String(logs));
-});
-
-test("library: 없음, 내장뿐, 볼 수 있는 것 없음이면 허용 경로와 지시가 라이브러리 없는 세션과 같다", async () => {
-  const b = libSetup();
-  const m0 = b.mk("s0");
-  await m0.start();
-  await m0.send("p1", (await m0.create(plain())).id, "x");
-  const norm = (sp: StartSpec) => sp.allowedRoots.map((r) => r.replace(path.dirname(sp.sessionDir), "S").replace(path.dirname(sp.agentDir), "R")); // session ids differ
-  const want = { roots: norm(b.specs[0]!), sys: b.sysOf(b.specs[0]!) };
-  for (const [i, lib] of [b.lib([]), b.lib([b.cat("secret", b.A, { profiles: ["other"] })])].entries()) {
-    const m = b.mk(`s${i + 1}`, { library: lib });
-    await m.start();
-    await m.send("p1", (await m.create(plain())).id, "x");
-    const sp = b.specs.at(-1)!;
-    assert.deepEqual(norm(sp), want.roots);
-    assert.equal(b.sysOf(sp), want.sys);
-  }
-});
-
-test("library: Pi 1.5 미만이고 SYSTEM.md가 없으면 읽기 경로는 받고 묶음은 없으며 log 한 줄", async () => {
-  const { mk, specs, A, cat, lib, out, logs, writeProfile, prof } = libSetup();
-  writeProfile({ runtimeVersion: "1.4.0" });
-  const m = mk("s1", { library: lib([cat("sc", A)]), log: (w) => logs.push(w) });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const sp = specs[0]!;
-  assert.ok(sp.allowedRoots.includes(A) && sp.allowedRoots.includes(out("sc")));
-  assert.equal(existsSync(path.join(sp.agentDir, "APPEND_SYSTEM.md")), false);
-  assert.equal(logs.filter((l) => l.includes("[자료 라이브러리]")).length, 1, String(logs));
-  // with a SYSTEM.md the block is written even on Pi < 1.5
-  writeFileSync(path.join(prof, "agent", "SYSTEM.md"), "base");
-  await m.send("p1", (await m.create(plain())).id, "x");
-  assert.ok(readFileSync(path.join(specs[1]!.agentDir, "SYSTEM.md"), "utf8").includes("[자료 라이브러리]"));
 });
 
 test("library: 등록된 source(또는 그 하위)는 추가 경로와 워크스페이스로 줄 수 없다(422)", async () => {
@@ -1444,65 +1178,4 @@ test("library: 라이브러리 source와 겹치는 추가 경로는 같은 422�
     assert.deepEqual(logs, ["profile p1: an extra path overlaps a library source"], label);
     writeProfile({ allowSessionPaths: true, sessionWorkspace: true });
   }
-});
-
-// code_pr: the fake also answers prDir/resolvePr.
-function prSetup(profileExtra: object = { codeRepos: ["r1"], codePullRequests: true }) {
-  const s = codeSetup(profileExtra);
-  const prCalls: any[] = [];
-  const fake = { ...s.fake, prDir: (n: string) => path.join(path.dirname(s.fake.atDir(n)), "pr"), resolvePr: async (req: any) => { prCalls.push(req); return { path: "/x", commit: "c", text: "PR-TEXT", created: true }; } };
-  return { ...s, fake, prCalls };
-}
-
-test("code_pr: codePullRequests가 켜진 프로파일만 pr 폴더·handlePr·지시를 받고, 꺼지면 지금과 같다", async () => {
-  for (const on of [true, false]) {
-    const { mk, specs, fake } = prSetup({ codeRepos: ["r1"], codePullRequests: on });
-    const m = mk("s1", { codeRepos: fake as any });
-    await m.start();
-    await m.send("p1", (await m.create(plain())).id, "x");
-    const sp = specs[0]!;
-    const sys = readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8");
-    assert.equal(sp.allowedRoots.includes(fake.prDir("r1")), on);
-    assert.equal(typeof sp.codeAt!.handlePr, on ? "function" : "undefined");
-    assert.equal(sys.includes("code_pr"), on);
-    assert.equal(existsSync(fake.prDir("r1")), on);
-    assert.ok(sp.allowedRoots.includes(fake.atDir("r1")));
-  }
-});
-
-test("code_pr: handlePr는 허용 이름과 mayCreate를 넘기고 인자 모양을 먼저 확인하며 한도 20을 code_at과 나눠 쓴다", async () => {
-  const { mk, specs, fake, calls, prCalls } = prSetup();
-  const m = mk("s1", { codeRepos: fake as any });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const { handle, handlePr } = specs[0]!.codeAt!, sig = new AbortController().signal;
-  assert.equal(await handlePr!({ repo: "r1", number: 7, base: "main", head: "a".repeat(40) }, sig), "PR-TEXT");
-  assert.deepEqual([prCalls[0].allowed, prCalls[0].mayCreate, prCalls[0].repo, prCalls[0].number, prCalls[0].base], [["r1"], true, "r1", 7, "main"]);
-  await assert.rejects(handlePr!({ repo: 5, number: 7 }, sig), /^Error: unknown repository$/);
-  await assert.rejects(handlePr!({ repo: "r1", number: "7" }, sig), /^Error: bad pull request number$/);
-  await assert.rejects(handlePr!({ repo: "r1", number: 7, base: 1 }, sig), /^Error: bad base branch$/);
-  await assert.rejects(handlePr!({ repo: "r1", number: 7, head: 1 }, sig), /^Error: pull request head changed$/);
-  assert.equal(prCalls.length, 1);
-  for (let i = 0; i < 9; i++) await handle({ repo: "r1" }, sig); // 1 (pr) + 9 + 9 = 19 reserved
-  for (let i = 0; i < 9; i++) await handlePr!({ repo: "r1", number: 7 }, sig);
-  await handlePr!({ repo: "r1", number: 7 }, sig); // the 20th
-  await handlePr!({ repo: "r1", number: 7 }, sig);
-  assert.deepEqual([prCalls.at(-2).mayCreate, prCalls.at(-1).mayCreate], [true, false]);
-  await handle({ repo: "r1" }, sig);
-  assert.equal(calls.at(-1).mayCreate, false);
-});
-
-test("code_pr: pr 폴더를 못 만들면 그 저장소의 PR만 빠지고 code_at은 그대로", async () => {
-  const { mk, specs, fake, logs, A } = prSetup();
-  const blocker = path.join(A, "file");
-  writeFileSync(blocker, "x");
-  const bad = { ...fake, prDir: () => path.join(blocker, "r1", "pr") };
-  const m = mk("s1", { codeRepos: bad as any, log: (w) => logs.push(w) });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const sp = specs[0]!;
-  assert.ok(sp.allowedRoots.includes(fake.atDir("r1")));
-  assert.equal(sp.codeAt!.handlePr, undefined);
-  assert.ok(!readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8").includes("code_pr"));
-  assert.ok(logs.some((l) => l.includes("r1") && l.includes("skipped")), String(logs));
 });

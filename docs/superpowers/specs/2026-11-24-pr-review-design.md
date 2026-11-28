@@ -21,7 +21,7 @@
 ## 지금 동작 (바뀌는 곳)
 - `src/agent-server/code-repos.ts`: `CODE_REPOS_FILE`의 저장소를 `agent/code/<이름>/repo.git`에 배포 브랜치 하나만 복제하고, 요청마다 `at/<커밋>/`에 파일을 푼다. 받아 오기는 `fetch.lock` 아래에서만 한다. 세션은 `at/`만 읽는다.
 - `src/agent-server/code-tool.ts`: Pi 확장. `code_at` 도구를 등록하고 호출을 `ctx.ui.input()`으로 서버에 넘긴다. `pi-adapter.ts`의 `PiHandle`이 받아 `spec.codeAt.handle`을 부른다.
-- `src/agent-server/session-manager.ts`의 `specFor`: 프로파일의 `codeRepos` 중 서버가 아는 이름의 `at/`를 허용 경로와 컨테이너 마운트에 넣고, 시스템 지시에 `[코드]` 묶음을 쓴다. 세션 하나가 새로 만들 수 있는 커밋 폴더는 20개다.
+- `src/agent-server/session-start.ts`의 `specFor`: 프로파일의 `codeRepos` 중 서버가 아는 이름의 `at/`를 허용 경로와 컨테이너 마운트에 넣고, 시스템 지시에 `[코드]` 묶음을 쓴다. 세션 하나가 새로 만들 수 있는 커밋 폴더는 20개다.
 - 관문 공개 API: `POST /v1/sessions`, `POST /v1/sessions/:profile/:id/messages`, `POST .../abort`, `DELETE /v1/sessions/:profile/:id`가 이미 있다. 메신저 연결이 이 넷을 `gateway-client.ts`로 부른다.
 - `extensions/subagent/agents/reviewer.md`: `git diff`를 먼저 돌리라고 적혀 있어 이 플랫폼에서는 그대로 쓸 수 없다.
 

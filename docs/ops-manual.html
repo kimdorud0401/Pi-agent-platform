@@ -664,13 +664,13 @@ ls web/dist/index.html web/dist/assets | head</code></pre></div>
 <div class="code"><div class="code-title">sh</div><button type="button" class="copy" aria-label="명령 복사">복사</button><pre><code>cd /opt/agent-platform   # 또는 빌드 PC의 저장소
 npm ci
 npm run typecheck        # tsc --noEmit, 출력 없이 끝나면 통과
-npm test                 # node --test "test/**/*.test.ts"</code></pre></div>
+npm test                 # node --test --test-concurrency=8 "test/**/*.test.ts"</code></pre></div>
 <p>개발용 부품까지 설치하고, 형식을 검사하고(출력 없이 끝나면 통과), 시험을 돌립니다.</p></li>
 <li>(권장) 실제 Pi로 시험합니다. 저장소의 <code>tools/pi-runtime/</code>에 고정 버전(<code>@earendil-works/pi-coding-agent@1.5.2</code>, lock 파일 그대로)을 설치하고, 실제 Pi를 쓰는 시험 파일만 하나씩 차례로 돌립니다.
 <div class="code"><div class="code-title">sh</div><button type="button" class="copy" aria-label="명령 복사">복사</button><pre><code>npm run setup:pi         # npm --prefix tools/pi-runtime ci --ignore-scripts
 npm run test:pi          # 실제 Pi 시험만 차례로(PI_CLI가 비면 tools/pi-runtime의 Pi)</code></pre></div>
 <p><code>setup:pi</code>는 사내 미러에 Pi와 그 하위 부품이 있어야 하고 설치 스크립트는 돌리지 않습니다. 운영 서버에는 필요 없습니다(운영 Pi는 4.6절로 NFS에 설치). <code>test:pi</code>는 Windows 11에서 약 2분 걸렸습니다.</p></li></ol>
-<div class="callout ok"><b>확인</b> 두 명령 모두 마지막에 <code># fail 0</code>이 나와야 합니다. <code>npm test</code>는 환경 변수 <code>PI_CLI</code>가 없으면 실제 Pi를 쓰는 시험(<code>test/contract/*</code>, <code>test/agent-server/pi-adapter.test.ts</code> 등)을 건너뜁니다(<code># skipped</code>). 그 시험은 <code>npm run test:pi</code>가 돌립니다. <code>tools/pi-runtime/</code>도 비어 있고 <code>PI_CLI</code>도 없으면 <code>test:pi</code>에서도 건너뜁니다.</div>
+<div class="callout ok"><b>확인</b> 두 명령 모두 마지막에 <code># fail 0</code>이 나와야 합니다. <code>npm test</code>는 시험 파일을 최대 8개씩만 동시에 돌립니다(<code>--test-concurrency=8</code>). 한 번에 뜨는 프로세스가 CPU 스레드 수(20개 스레드 PC에서 최대 약 90개)만큼 늘면 부하 때문에 시험이 가끔, 매번 다른 곳에서 실패하기 때문입니다. 기본값으로 돌리면 둘에 한 번꼴로 실패했고, 8개로 줄이면 여섯 번 모두 통과했으며 걸린 시간은 같았습니다. 명령줄에서 <code>node --test</code>를 직접 부르면 이 제한이 없으니 같은 옵션을 붙입니다. <code>npm test</code>는 환경 변수 <code>PI_CLI</code>가 없으면 실제 Pi를 쓰는 시험(<code>test/contract/*</code>, <code>test/agent-server/pi-adapter.test.ts</code> 등)을 건너뜁니다(<code># skipped</code>). 그 시험은 <code>npm run test:pi</code>가 돌립니다. <code>tools/pi-runtime/</code>도 비어 있고 <code>PI_CLI</code>도 없으면 <code>test:pi</code>에서도 건너뜁니다.</div>
 <div class="callout warn"><b>주의:</b> <code>PI_CLI</code>를 주고 <code>npm test</code>를 돌리면 실제 Pi 시험이 다른 시험과 동시에 돌아 가끔 시험 하나가 실패합니다(Windows 11, 기본 Pi로 열한 번 중 네 번, 매번 다른 시험). 실제 Pi 시험은 <code>npm run test:pi</code>로 돌립니다(<code>docs/pi-runtime-cautions.md</code>).</div>
 <p><strong>안 될 때.</strong> 시험 하나가 가끔 실패하면 12.3절의 "<code>npm test</code>가 가끔 실패" 줄을 봅니다.</p>
 <h3 id="s4-6">4.6 Pi 런타임 설치 (NFS)</h3>

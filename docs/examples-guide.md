@@ -211,7 +211,7 @@ createSession: (profile: string, opt: { lot?: string; name?: string } = {}) => j
   { "id": "<세션 번호>", "profile": "<프로파일>", "owner": "<키 주인>", "lot": "L7", "name": "t", "filesDir": "pi", "createdAt": "…", "lastUsedAt": "…" }
   ```
 
-  `lot`과 `name`은 주었을 때만 있다. `model`(채팅에서 고른 모델, 없으면 프로파일 기본값), `workspace`(만들 때 준 작업 폴더), `extraPaths`(`{ path, write? }` 목록)도 정해졌을 때만 온다. `sessions(프로파일)`은 이 세션들의 목록(`GET /v1/sessions?profile=…`)이다. 목록의 항목에는 `contextPct`(문맥 사용률)가 더 붙기도 한다.
+  `lot`과 `name`은 주었을 때만 있다. `model`(채팅에서 고른 모델, 없으면 프로파일 기본값), `workspace`(만들 때 준 작업 폴더)도 정해졌을 때만 온다. 세션의 추가 경로(`extraPaths`)는 관문의 어느 응답에도 없다(2026-11-28). `sessions(프로파일)`은 이 세션들의 목록(`GET /v1/sessions?profile=…`)이다. 목록의 항목에는 `contextPct`(문맥 사용률)가 더 붙기도 한다.
 
 #### (4) 메시지 보내고 스트림 받기
 

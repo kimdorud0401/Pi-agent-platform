@@ -3,7 +3,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; extraPaths?: { path: string; write?: boolean }[]; contextPct?: number; createdAt: string; lastUsedAt: string };
+export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
 export type Profile = { name: string; agent: string; model: string; models: string[] };
 export type SessionRef = { profile: string; id: string };
 export class ToolError extends Error {}

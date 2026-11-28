@@ -5,7 +5,7 @@ import { MAX_EXTRA_PATHS, joinUnder, softIsolationWarning, withPath, type ExtraP
 import { matchSession } from "./session-filter.ts";
 import { groupByWorkspace, workspacePath } from "./workspaces.ts";
 
-export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; workspace?: string; extraPaths?: ExtraPath[]; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
+export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; workspace?: string; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
 
 const label = (s: SessionMeta) => s.name || s.lot || s.id.slice(0, 8);
 

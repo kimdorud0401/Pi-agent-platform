@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createOps } from "../../src/gateway/ops.ts";
 import type { Caller } from "../../src/shared/types.ts";
 import { TOKEN, announce, fakeAgent, mkEnv } from "./env.ts";
@@ -171,4 +172,29 @@ test("feedback: 저장 실패는 오류 코드만 경고로 남기고 평가 내
   await assert.rejects(ops.feedback(c, { profile: "p1", id, rating: "down", comment: "SECRET-C", question: "SECRET-Q", answer: "SECRET-A" }), (err: any) => err.statusCode === 503 && err.message === "feedback store unavailable");
   assert.equal(logs.length, 1);
   assert.match(logs[0], /^feedback write failed \([A-Z]+\)$/);
+});
+
+test("세션 생성: 감사 항목에는 응답의 workspace와 쓰기 경로가 남고, 응답에서는 extraPaths만 빠짐", async () => {
+  const e = await mkEnv();
+  const f = await fakeAgent("extra");
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const audits: any[] = [];
+  const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: (a: any) => { audits.push(a); } } as any;
+  f.hits.reply = { id: "s9", owner: "alice", workspace: "/data/work/r", model: "m", extraPaths: [{ path: "/data/work/s", write: true }] };
+  const r = await ops.createSession(c, { profile: "p1", extraPaths: [{ path: "/data/work/s", write: true }] });
+  assert.deepEqual(audits.at(-1), { profile: "p1", id: "s9", extraWrite: ["/data/work/r", "/data/work/s"] });
+  assert.deepEqual(r, { status: 200, body: { id: "s9", owner: "alice", workspace: "/data/work/r", model: "m" } });
+});
+
+test("세션 이름 바꾸기 답에도 extraPaths가 없음", async () => {
+  const e = await mkEnv();
+  const f = await fakeAgent("extra");
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const dir = e.p.sessionDir("p1", "s1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "meta.json"), JSON.stringify({ id: "s1", profile: "p1", owner: "alice" }));
+  const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: () => {} } as any;
+  f.hits.reply = { id: "s1", owner: "alice", name: "x", workspace: "/data/work/a", extraPaths: [{ path: "/data/work/a" }] };
+  const r = await ops.rename(c, { profile: "p1", id: "s1", name: "x" });
+  assert.deepEqual(r.body, { id: "s1", owner: "alice", name: "x", workspace: "/data/work/a" });
 });

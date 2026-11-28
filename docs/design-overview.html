@@ -714,7 +714,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <div class="tbl"><table><caption>표 7. 세션과 대화 API</caption><thead><tr><th>이렇게 보내면</th><th>이렇게 된다</th><th>돌아오는 것</th></tr></thead><tbody>
 <tr><td><code>GET /v1/profiles</code></td><td>내가 쓸 수 있는 프로파일 목록을 본다</td><td>200, <code>[{name, agent, model, models}]</code>. <code>models</code>는 채팅에서 고를 수 있는 모델(기본 모델이 맨 앞, Pi 1.5 미만은 기본 하나)</td></tr>
 <tr><td><code>GET /v1/sessions?profile=…&amp;lot=…</code></td><td>그 프로파일의 세션 목록(내 세션, 관리자는 전체), lot으로 거르기</td><td>200, 세션 목록</td></tr>
-<tr><td><code>POST /v1/sessions</code><br><small>{profile, lot?, name?, workspace?, extraPaths?}</small></td><td>새 세션을 만든다. <code>lot</code>을 주면 작업 폴더가 그 lot이 되고 위키 개요가 붙는다</td><td>200, 세션 정보</td></tr>
+<tr><td><code>POST /v1/sessions</code><br><small>{profile, lot?, name?, workspace?, extraPaths?}</small></td><td>새 세션을 만든다. <code>lot</code>을 주면 작업 폴더가 그 lot이 되고 위키 개요가 붙는다</td><td>200, 세션 정보 (<code>workspace</code>는 담기고 <code>extraPaths</code>는 응답에서 빠진다)</td></tr>
 <tr><td><code>POST /v1/sessions/:profile/:id/messages</code><br><small>{message, stream?, timeoutSec?, files?}</small></td><td>질문을 보낸다. <code>stream: true</code>면 실시간 흐름(SSE), 아니면 끝날 때까지 기다린다</td><td>200, <code>{text, structured?}</code> 또는 SSE 줄들(마지막이 <code>done</code>, 사용량을 읽었으면 <code>contextPct</code> 포함)</td></tr>
 <tr><td><code>PUT /v1/sessions/:profile/:id/model</code><br><small>{model}</small></td><td>이 세션의 모델을 바꾼다. 세션에 쓸 수 있어야 하고(403·404), Pi 1.5 미만이면 422, 프로파일의 목록에 없으면 400 <code>model not allowed for this profile</code></td><td>200, 바뀐 세션 정보</td></tr>
 <tr><td><code>GET /v1/sessions/:profile/:id/messages</code></td><td>대화 이력을 본다</td><td>200, <code>{messages: […]}</code></td></tr>

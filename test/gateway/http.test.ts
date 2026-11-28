@@ -580,7 +580,8 @@ test("POST /v1/sessions의 extraPaths는 그대로 전달, 모양이 틀리면 4
   const ok = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", extraPaths });
   assert.equal(ok.status, 200);
   assert.deepEqual(f.hits.bodies, [{ extraPaths }]);
-  assert.deepEqual(ok.json.extraPaths, extraPaths);
+  assert.equal(ok.json.id, "s1");
+  assert.ok(!("extraPaths" in ok.json), "the response does not carry the paths");
   const before = f.hits.n;
   assert.equal((await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", extraPaths: [{ path: "/x", extra: 1 }] })).status, 400);
   assert.equal(f.hits.n, before, "rejected body never reached the agent server");
@@ -634,6 +635,19 @@ test("감사의 extraWrite는 요청이 아니라 응답 meta의 쓰기 경로�
   f.hits.reply = { id: "s9", owner: "alice", extraPaths: [{ path: "/data/work/r", write: true }, { path: "/data/work/s" }] };
   const r = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", extraPaths: [{ path: "/data/work/a", write: true }, { path: "/data/work/b", write: true }] });
   assert.equal(r.status, 200);
+  assert.ok(!("extraPaths" in r.json));
   const l = await e.auditLines();
   assert.deepEqual(l.map((x) => [x.event, x.id, x.extraWrite]), [["session_paths", "s9", ["/data/work/r"]]]);
+});
+
+test("GET /v1/sessions 목록: owner도 admin도 extraPaths 없이 받고 workspace 등 나머지는 그대로", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const f = await fakeAgent("extra");
+  announce(e, f.addr);
+  f.hits.list = [{ id: "s1", profile: "p1", owner: "alice", workspace: "/data/work/a", model: "m", name: "n", lot: "L", contextPct: 3, createdAt: "t0", lastUsedAt: "t1", extraPaths: [{ path: "/data/work/a", write: true }] }];
+  for (const k of [e.k.alice, e.k.admin]) {
+    const l = await e.call("GET", "/v1/sessions?profile=p1", k);
+    assert.equal(l.status, 200);
+    assert.deepEqual(l.json, [{ id: "s1", profile: "p1", owner: "alice", workspace: "/data/work/a", model: "m", name: "n", lot: "L", contextPct: 3, createdAt: "t0", lastUsedAt: "t1" }]);
+  }
 });

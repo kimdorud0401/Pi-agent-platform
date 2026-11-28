@@ -246,9 +246,9 @@ test("명령 서버 배정: mcp.json에 command·args·env(env만 이스케이�
   const e = await cmdSetup();
   await e.call("POST", U, e.k.admin, { ...CMD, password: PW });
   // A hand-written stdio entry of the same name is not ours to overwrite; one with the same command is an interrupted save.
-  writeFileSync(mcpFile(e), JSON.stringify({ mcpServers: { files: { command: "python" } } }));
+  writeFileSync(mcpFile(e), JSON.stringify({ mcpServers: { files: { command: "node", args: ["other.js"] } } })); // the same command alone is not enough
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: ["files"] })).status, 409);
-  writeFileSync(mcpFile(e), JSON.stringify({ mcpServers: { files: { command: "node" } } }));
+  writeFileSync(mcpFile(e), JSON.stringify({ mcpServers: { files: { command: "node", args: CMD.args } } }));
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: ["files"] })).status, 200);
   assert.deepEqual(mcpOf(e).mcpServers.files, { command: "node", args: CMD.args, env: { API_KEY: "a$$b", MODE: "$!x" }, description: "파일", exposure: "direct" });
   assert.deepEqual([pjOf(e).mcpServers, pjOf(e).mcpTools, pjOf(e).piMcp], [["files"], ["mcp__files__*"], true]);

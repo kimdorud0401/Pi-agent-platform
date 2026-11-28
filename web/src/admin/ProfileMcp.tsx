@@ -33,7 +33,7 @@ export function ProfileMcp({ base, pi15, onDirty, onSaved }: { base: string; pi1
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async () => {
     setErr(""); setMsg("");
-    try { await api(`${base}/mcp`, { method: "PUT", body: { servers: sel, local: localOn } }); setMsg("저장했습니다. 실행 중인 세션에는 다음 시작 때 반영됩니다"); await load(); onSaved(); } catch (e) { setErr(errText(e)); }
+    try { await api(`${base}/mcp`, { method: "PUT", body: { servers: sel, local: localOn } }); setMsg("저장했습니다. 실행 중인 세션에는 다음 시작 때 반영됩니다"); await load(); onSaved(); } catch (e) { setErr((e as { message?: string }).message?.startsWith("command MCP servers are switched off") ? "이 관문은 명령 서버 등록이 꺼져 있어 명령 서버를 새로 배정할 수 없습니다 (MCP_COMMAND_SERVERS)" : errText(e)); }
   };
   const toggle = (n: string) => setSel(sel.includes(n) ? sel.filter((x) => x !== n) : [...sel, n]);
   const names = (local ?? []).join(", ");

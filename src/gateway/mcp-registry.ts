@@ -66,8 +66,8 @@ const entryOf = (s: McpServer) => ({
   ...(s.description ? { description: s.description } : {}), exposure: s.exposure,
   ...(s.hiddenTools?.length ? { toolExposure: Object.fromEntries(s.hiddenTools.map((t) => [t, "hidden"])) } : {}), ...(s.timeoutSec ? { timeout: s.timeoutSec } : {}),
 });
-// Whether an mcp.json entry is the one an earlier save wrote for this registry server.
-const ours = (e: any, s: McpServer) => (isCommand(s) ? e?.url === undefined && e?.command === s.command : e?.url === s.url);
+// Whether an mcp.json entry is the one an earlier save wrote for this registry server. A command alone ("node") says nothing: the args must match too.
+const ours = (e: any, s: McpServer) => (isCommand(s) ? e?.url === undefined && e?.command === s.command && JSON.stringify(e?.args ?? []) === JSON.stringify(s.args ?? []) : e?.url === s.url);
 
 // Marks a hand-written entry that the gateway switched off (E7-8: Pi accepts the extra key, and enabled:false keeps a stdio server from starting).
 const OFF = "x-agent-gateway";

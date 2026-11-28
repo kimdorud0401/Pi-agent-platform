@@ -68,7 +68,7 @@ const page = await api.wikiPage(cats[0].name, items[0].name, pages[0].path); // 
 | 칸 | 필수 | 뜻 |
 |---|---|---|
 | `message` | 예 | 질문. 1~1,000,000자 |
-| `timeoutSec` | 아니오 | 1~3600 |
+| `timeoutSec` | 아니오 | 1~3600. 비우면 600 |
 | `files` | 아니오 | 세션에 미리 올린 첨부 파일 이름, 10개까지 |
 | `stream` | 아니오 | `true`면 아래 사건 스트림, 아니면 답 JSON 하나 |
 

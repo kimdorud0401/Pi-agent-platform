@@ -626,6 +626,42 @@ test("index.md: 서비스가 턴마다 씀. 맨 위 페이지 먼저, 첫 폴더
   ].join("\n"));
 });
 
+test("근거 확인: 이번 턴에 바뀐 페이지의 파일:N과 N-M을 정제한 줄 수와 비교, 이름 경계, 교체 줄이 있는 페이지와 바뀌지 않은 페이지는 건너뜀", async () => {
+  const t = await mk();
+  const wiki = join(t.out(), "wiki");
+  await t.write("a.log", lines(1, 5));
+  await mkdir(wiki, { recursive: true });
+  await writeFile(join(wiki, "old.md"), "a.log:999\n"); // not changed by the turn
+  t.hook.onSend = async () => {
+    await writeFile(join(wiki, "x.md"), "a.log:3, a.log:2-5, a.log:0, (a.log:6) a.log:4-9 sub/a.log:99 ba.log:99 a.log:99999999999999999999999 a.log: 7\n");
+    await writeFile(join(wiki, "y.md"), "> 원본 로그 a.log는 교체되어 남아 있지 않다 (교체 2026-11-28 14:05)\na.log:999\n");
+    await writeFile(join(wiki, "index.md"), "a.log:999\n");
+  };
+  const w = await t.open();
+  await w.pass();
+  assert.deepEqual(t.logs.filter((l) => l.msg === "wiki cites"), [{ lot: "L1", msg: "wiki cites", cites: 6, bad: 4 }]);
+  assert.deepEqual((await t.logAll()).slice(-1), ["  근거 확인: 범위 밖 4개 (a.log:0, a.log:6, a.log:4-9, a.log:1e+23)"]);
+  t.hook.onSend = async () => {};
+  await t.append("a.log", lines(6, 7));
+  await w.pass();
+  assert.deepEqual(t.logs.filter((l) => l.msg === "wiki cites").at(-1), { lot: "L1", msg: "wiki cites", cites: 0, bad: 0 });
+  assert.deepEqual((await t.logAll()).slice(-2), ["a.log 6-7 ok", "  (보고 없음)"]); // no 근거 확인 line when nothing is out of range
+});
+
+test("근거 확인: 하위 폴더의 턴은 그 폴더의 파일 이름(보이는 이름)으로 보고 log.md에는 항목 기준 이름, 실패한 턴은 보지 않음", async () => {
+  const t = await mk();
+  const sub = join(t.out(), "wiki", "folders", "sub");
+  await t.write("sub/a.log", lines(1, 2));
+  t.hook.onSend = async () => { await writeFile(join(sub, "p.md"), "a.log:2 a.log:3\n"); };
+  await (await t.open()).pass();
+  assert.deepEqual(t.logs.filter((l) => l.msg === "wiki cites"), [{ lot: "L1", msg: "wiki cites", cites: 2, bad: 1 }]);
+  assert.deepEqual((await t.logAll()).slice(-1), ["  근거 확인: 범위 밖 1개 (sub/a.log:3)"]);
+  const u = await mk();
+  await u.write("a.log", "x __wikifail__\n");
+  await (await u.open()).pass();
+  assert.ok(!u.logs.some((l) => l.msg === "wiki cites"));
+});
+
 test("index.md: 실패한 턴 뒤에도 쓰고, 하위 폴더 위키는 그 폴더에, 폴더별 위키 줄은 맨 위 위키에 그 파일이 있을 때만", async () => {
   const t = await mk();
   const wiki = join(t.out(), "wiki");

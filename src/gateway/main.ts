@@ -11,6 +11,7 @@ import { pruneAudit } from "./audit.ts";
 import { buildGateway, validSubject } from "./http.ts";
 import type { GatewayConfig } from "./http.ts";
 import { KeyStore } from "./keys.ts";
+import { seedDefaultSkills } from "./skills.ts";
 import { DEFAULT_ADMIN, UserStore } from "./users.ts";
 
 const env = process.env;
@@ -70,6 +71,11 @@ if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_D
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
 const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
 await app.listen({ port, host: "0.0.0.0" });
+// Not fatal (unlike the default admin, which login needs): a slow or read-only NFS only leaves the library without its defaults. Runs after listen so start is not delayed.
+const defaultSkills = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");
+void seedDefaultSkills(paths(env.NFS_ROOT!, env.LOG_ROOT!), defaultSkills)
+  .then((n) => { if (n) console.error(`added ${n} default skill(s) to the skill library`); })
+  .catch((e) => console.error("default skills not added:", (e as Error).message));
 const prune = () => { const p = paths(env.NFS_ROOT!, env.LOG_ROOT!); return Promise.all([pruneAudit(p.auditDir, Date.now()), pruneAudit(p.feedbackDir, Date.now(), 400)]); };
 const pruneAll = () => prune().catch((e) => console.error("audit prune failed:", e));
 void pruneAll();

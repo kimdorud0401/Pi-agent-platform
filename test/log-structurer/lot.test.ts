@@ -971,3 +971,22 @@ test("붙일 줄을 빈 줄로 감싸 페이지 중간에 넣거나 빈 줄·줄
   await w.pass();
   assert.deepEqual((await t.state()).replaceWarnings!.map((x) => x.pages), [["timeline.md"]]);
 });
+
+test("라이브러리 카테고리(지침 문구): 붙일 줄은 '원본 자료'이고 그 줄만 더하면 교체 경고 없음", async () => {
+  const c = await mk();
+  const A = join(c.nfsRoot, "..", "src"), B = join(c.nfsRoot, "agent", "library", "cat");
+  const cfg = { ...c.cfg, collection: { name: "cat", sourceRoot: A, outRoot: B, guide: "지침" } };
+  await mkdir(join(A, "it"), { recursive: true });
+  await writeFile(join(A, "it", "a.log"), lines(1, 3));
+  const wc = await openLot(cfg, c.deps, "it");
+  await wc.pass();
+  await writeFile(join(B, "it", "wiki", "old.md"), "# old\n근거 a.log:2\n");
+  c.clock.t += 1000;
+  const at = c.clock.t;
+  await writeFile(join(A, "it", "a.log"), "NEW " + lines(1, 4));
+  const note = `> 원본 자료 a.log는 교체되어 남아 있지 않다 (교체 ${minuteOf(at)})`;
+  c.hook.onSend = async () => { await appendFile(join(B, "it", "wiki", "old.md"), "\n" + note + "\n"); };
+  await wc.pass();
+  assert.ok(c.prompts.at(-1)!.includes(`이전 페이지에 붙일 줄: ${note}`), c.prompts.at(-1)!);
+  assert.equal((await loadState(join(B, "it")))!.replaceWarnings, undefined);
+});

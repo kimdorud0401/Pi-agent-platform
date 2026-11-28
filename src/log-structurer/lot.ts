@@ -81,8 +81,10 @@ async function logLine(dir: string, line: string): Promise<void> {
 const NOT_COMPARED = ["log.md", "folders.md", "index.md", "overview.md"];
 // Only non-blank lines other than the note line (which the agent is told to add to pages of the 이전 로그) count; blank lines, trailing
 // whitespace and line endings do not (a quote line is usually set off by blank lines).
-const pageHash = (text: string, note: string) =>
-  createHash("sha256").update(text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "" && l !== note).join("\n")).digest("hex").slice(0, 16);
+const pageHash = (text: string, notes: string[]) =>
+  createHash("sha256").update(text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "" && !notes.includes(l)).join("\n")).digest("hex").slice(0, 16);
+// The note in both wordings (로그, a guide's 자료): a category that gains or loses its guide mid-replacement still compares the same.
+const notesOf = (name: string, at: number) => ["로그", "자료"].map((n) => replaceNote(shownOf(name), at, n));
 const iso = (ms: number) => new Date(ms).toISOString();
 const shownOf = (name: string) => { const d = dirOf(name); return d ? name.slice(d.length + 1) : name; }; // the name the agent sees in its folder
 // An open replacement: the 새 로그 up to the size it had when the replacement was noticed is not processed yet.
@@ -142,7 +144,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
   const baseOf = (name: string) => { const d = dirOf(name); return d ? `${FOLDERS}/${folderSeg(d)}/` : ""; };
   // The window of one turn of an open replacement: the folder's pages before it (pages: that folder-relative list); keys are wiki-relative.
   const snapshot = async (name: string, rep: Replaced, pages: string[]): Promise<Record<string, string>> => {
-    const base = baseOf(name), note = replaceNote(shownOf(name), rep.at);
+    const base = baseOf(name), note = notesOf(name, rep.at);
     const snap: Record<string, string> = Object.create(null);
     for (const p of pages) {
       if (NOT_COMPARED.includes(p) || rep.own?.includes(base + p)) continue;
@@ -156,7 +158,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
   const record = async (name: string, rep: Replaced): Promise<boolean> => {
     const snap = rep.pages ?? {};
     delete rep.pages;
-    const base = baseOf(name), note = replaceNote(shownOf(name), rep.at);
+    const base = baseOf(name), note = notesOf(name, rep.at);
     const made = (await pagesOf(dirOf(name))).filter((p) => !NOT_COMPARED.includes(p)).map((p) => base + p).filter((p) => !Object.hasOwn(snap, p) && !rep.own?.includes(p));
     if (made.length) rep.own = [...(rep.own ?? []), ...made].sort();
     const changed: string[] = [];

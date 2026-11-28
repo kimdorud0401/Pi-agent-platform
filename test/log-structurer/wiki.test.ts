@@ -276,11 +276,15 @@ test("교체된 로그: 따로 된 구역과 단계, 구분 표시·붙일 줄�
     assert.deepEqual(lines.slice(b + 1, b + 4), [
       `- a.log: 이름은 같지만 앞부분이 달라진 파일이다. 이번 범위는 새 ${noun}이고 이전 ${noun}는 남아 있지 않다. 시각은 log.md와 같은 UTC다.`,
       "  구분 표시: a.log (교체 2026-11-28 14:05)",
-      "  이전 페이지에 붙일 줄: > 원본 로그 a.log는 교체되어 남아 있지 않다 (교체 2026-11-28 14:05)",
+      `  이전 페이지에 붙일 줄: > 원본 ${noun} a.log는 교체되어 남아 있지 않다 (교체 2026-11-28 14:05)`,
     ]);
     const steps = lines.filter((l) => /^\d\)/.test(l));
-    assert.ok(steps[0].startsWith(`1) [교체된 ${noun}]의 파일: 지금 있는 페이지는 고치거나 지우지 않는다`), steps[0]);
-    assert.ok(steps[0].includes("새 페이지에 따로") && steps[0].includes("구분 표시") && steps[0].includes("이전 페이지에 붙일 줄"), steps[0]);
+    // the standing steps that edit existing pages do not apply to them in this turn: only index.md, overview.md and the note line
+    assert.equal(steps[0], `1) [교체된 ${noun}]의 파일: 이번 턴에 알아낸 것은 구분 표시가 붙은 새 페이지에만 적는다. ` +
+      "새 페이지는 첫 줄 제목에 구분 표시를 붙이고, 구분 표시가 붙은 페이지가 이미 있으면 그 페이지에 이어 쓴다. 지금 있는 페이지는 고치거나 지우지 않는다. " +
+      (collection ? "아래 단계와 [정리 지침] 중 지금 있는 페이지를 고치는 일" : "아래 단계 중 지금 있는 페이지를 고치는 일(기존 이슈의 연속으로 분류해 그 이슈 페이지에 더하기, 이슈 페이지의 '연관' 항목, 이슈 상태)") +
+      "은 이번 턴에 지금 있는 페이지에 하지 않고 새 페이지에 적는다. " +
+      `예외는 둘뿐이다: index.md와 overview.md는 평소대로 갱신하고, 이전 ${noun}로 만든 페이지(근거에 그 파일 이름이 있는 페이지)에는 '이전 페이지에 붙일 줄'을 글자 그대로 한 줄로 덧붙인다.`);
     assert.ok(steps[1].startsWith("2) [범위 지도]로 읽을 곳을 정한다."));
     assert.ok(text.includes("<!-- 교체 경고 시작 -->"), "the block rule rides along with a replaced file");
   }

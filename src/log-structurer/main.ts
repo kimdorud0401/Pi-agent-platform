@@ -52,7 +52,7 @@ const libraryRoots: string[] = [];
 let scriptRoot = "";
 // A missing, invalid or pre-1.5 profile is a configuration error: stop here, like a bad number.
 try {
-  assertLogRootSeparate(env.LOG_ROOT!, env.NFS_ROOT!, runDir);
+  assertLogRootSeparate(env.LOG_ROOT!, env.NFS_ROOT!, runDir, "WIKI_RUN_DIR");
   // Same value as the agent servers; the folder may exist only on their hosts, so only its form is checked here.
   scriptRoot = scriptRootPath(env.SCRIPT_ROOT, env.NFS_ROOT!);
   // Every lot folder under LOG_ROOT is structured: scripts there would become lot wiki pages (the agent server refuses the same value).

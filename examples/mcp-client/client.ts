@@ -1,9 +1,9 @@
 // 관문의 MCP 주소(<관문>/mcp, streamable HTTP)에 인증 키로 붙는 모듈. 외부 에이전트나 스크립트가 이 서비스의 에이전트를 도구로 쓴다.
-// 필요한 패키지: @modelcontextprotocol/sdk (Node 22 이상)
+// 필요한 패키지: @modelcontextprotocol/sdk (Node 22.19.0 이상)
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; contextPct?: number; createdAt: string; lastUsedAt: string };
+export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; extraPaths?: { path: string; write?: boolean }[]; contextPct?: number; createdAt: string; lastUsedAt: string };
 export type Profile = { name: string; agent: string; model: string; models: string[] };
 export type SessionRef = { profile: string; id: string };
 export class ToolError extends Error {}

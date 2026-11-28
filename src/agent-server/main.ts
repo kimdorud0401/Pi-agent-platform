@@ -20,17 +20,17 @@ const fail = (msg: string): never => { console.error(msg); process.exit(1); };
 const missing = ["NFS_ROOT", "LOG_ROOT", "INTERNAL_TOKEN", "ADVERTISE_ADDR"].filter((k) => !env[k]);
 if (missing.length) fail(`missing required environment variables: ${missing.join(", ")}`);
 // A NaN cap would silently disable the limit, so bad numbers stop the server at startup.
-const intEnv = (name: string, def: number, max = Number.MAX_SAFE_INTEGER): number => {
+const intEnv = (name: string, def: number, max = Number.MAX_SAFE_INTEGER, min = 1): number => {
   const raw = env[name];
   if (raw === undefined || raw === "") return def;
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1 || n > max) fail(`${name} must be an integer between 1 and ${max}, got "${raw}"`);
+  if (!Number.isInteger(n) || n < min || n > max) fail(`${name} must be an integer between ${min} and ${max}, got "${raw}"`);
   return n;
 };
 const maxActive = intEnv("MAX_ACTIVE", 50);
 const port = intEnv("PORT", 8081, 65535);
 // How long a stop waits for running answers; 0: stop at once. Keep the service manager's stop timeout above it.
-const drainSec = env.DRAIN_SEC === "0" ? 0 : intEnv("DRAIN_SEC", 60, 3600);
+const drainSec = intEnv("DRAIN_SEC", 60, 3600, 0);
 let container;
 try { container = parseContainerEnv(env, env.ADVERTISE_ADDR!); } catch (e) { fail((e as Error).message); }
 // LOCAL_RUN_DIR defaults per port: two servers on one host must not empty each other's folder.

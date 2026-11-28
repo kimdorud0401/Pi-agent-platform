@@ -761,7 +761,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | 관문 `invalid PUBLIC_URL (need http:// or https://): …` | 주소 모양이 틀렸습니다 | `https://...` 모양으로 씁니다 |
 | 관문 `PUBLIC_URL is http:// but cookies are Secure: …` | 로그인 쿠키는 https에서만 브라우저가 보내도록 표시되어 있는데 주소는 http라서 로그인이 유지되지 않습니다 | https 주소를 쓰거나, 로컬 개발에서만 `COOKIE_SECURE=false`를 넣습니다 |
 | 관문 `WEB_DIR has no index.html: …` | 화면 폴더가 비었습니다 | `npm run build:web`을 하거나 경로를 고칩니다(11장) |
-| 에이전트 서버 `<이름> must be an integer between 1 and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_*`, `SCRIPT_TIMEOUT_SEC` 값이 범위 밖입니다 | 표의 범위로 고칩니다 |
+| 에이전트 서버 `<이름> must be an integer between <최소> and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_*`, `SCRIPT_TIMEOUT_SEC` 값이 범위 밖입니다(최소는 1이고 `DRAIN_SEC`만 0) | 표의 범위로 고칩니다 |
 | 에이전트 서버 `LOG_ROOT must not be, contain or lie inside …` | `LOG_ROOT`가 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`과 겹칩니다 | 따로 떨어진 폴더로 바꿉니다(1장) |
 | 관문·에이전트 서버 `LOT_WIKI_ROOT …`, `LIBRARY_WIKI_ROOT …` | 위키 결과 폴더를 옮기는 값이 틀렸습니다(상대 경로, `NFS_ROOT/agent`·`LOG_ROOT`·실행 폴더·설치 폴더와 겹침 등) | 14장 "위키 저장 위치 바꾸기"의 "값의 규칙"을 봅니다 |
 | 에이전트 서버 `LOCAL_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
@@ -1385,7 +1385,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 ### 참고: 답 평가
 
 - 채팅 답마다 복사 단추 옆의 좋아요·싫어요 단추로 사용자가 평가를 남깁니다(싫어요는 한 줄 의견을 적을 수 있습니다).
-- 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 씁니다: `{at, subject, profile, id, rating, comment?, question?, answer?}`. 의견, 질문, 답은 각각 앞 200자까지입니다. 파일에 쓰지 못하면(폴더 없음, 권한, 디스크 가득 참) 503 `feedback store unavailable`로 답하고 화면에 그 오류가 보입니다.
+- 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 씁니다: `{at, subject, profile, id, rating, comment?, question?, answer?}`. 의견, 질문, 답은 각각 앞 200자까지입니다. 파일에 쓰지 못하면(폴더 없음, 권한, 디스크 가득 참) 503 `feedback store unavailable`로 답하고 화면에 그 오류가 보이며, 관문 로그에 경고 한 줄 `feedback write failed (<오류 코드>)`(예: `ENOENT`, `EACCES`)이 남습니다. 로그에는 오류 코드만 있고 평가 내용(의견, 질문, 답)과 경로는 없습니다.
 - 답을 가리키는 메시지 id가 없어 발췌로 구분하고, 눌렀던 표시는 새로고침하면 사라집니다.
 - 400일이 지난 파일은 시작할 때와 하루마다 지웁니다.
 - 관리 화면 **답 평가**(`GET /v1/admin/feedback?from&to&rating&limit`, 기본 최근 30일·200건, 최대 366일·1000건)에서 평가 수와 목록을 봅니다. MCP 도구로는 열지 않습니다.
@@ -1776,11 +1776,11 @@ lot 위키가 필요할 때만 씁니다. 쓰지 않아도 1장의 `lots/` 폴�
 | 보이는 증상 또는 문구 | 뜻 | 해결 |
 |---|---|---|
 | `wiki unavailable` (시작 때 한 번, 그 뒤 확인 주기마다) | 위키 프로파일이 없거나 `profile.json`이 틀렸거나 Pi 1.5 미만(`profile "<이름>" runs Pi …; the lot wiki needs Pi 1.5 or later`)이거나 `cli.js`를 읽지 못합니다(`Pi runtime not readable: …`) | 관리 화면에서 프로파일을 고칩니다. 다음 확인 주기에 이어집니다 |
-| 시작 실패 `LOG_ROOT must not be, contain or lie inside NFS_ROOT/agent` 또는 `... inside LOCAL_RUN_DIR` | `LOG_ROOT`가 `NFS_ROOT/agent`나 실행 폴더와 겹칩니다. 이 서비스에서 문구의 `LOCAL_RUN_DIR`은 `WIKI_RUN_DIR`을 뜻합니다 | 겹치지 않게 바꿉니다 |
+| 시작 실패 `LOG_ROOT must not be, contain or lie inside NFS_ROOT/agent` 또는 `... inside WIKI_RUN_DIR` | `LOG_ROOT`가 `NFS_ROOT/agent`나 실행 폴더(`WIKI_RUN_DIR`)와 겹칩니다 | 겹치지 않게 바꿉니다 |
 | 시작 실패 `WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys` | 실행 폴더가 NFS 안입니다 | 로컬 디스크의 폴더로 바꿉니다 |
 | 시작 실패 `WIKI_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
 | 시작 실패 `WIKI_RUN_DIR <경로> is not empty and has no .lot-wiki-run-dir marker; refusing to clear it` | 표시 없는 비어 있지 않은 폴더입니다 | 이 서비스 전용의 빈 폴더를 씁니다 |
-| 시작 실패 `<이름> must be an integer between 1 and <최대>, got "<값>"` | 정수 변수가 범위 밖입니다 | 표의 범위로 고칩니다 |
+| 시작 실패 `<이름> must be an integer between <최소> and <최대>, got "<값>"` | 정수 변수가 범위 밖입니다 | 표의 범위로 고칩니다 |
 | 시작 실패 `LOG_ENCODINGS/LOG_ENCODING: not a supported encoding: "<값>"`, `... is detected by BOM or NUL bytes; do not list it` | 모르는 인코딩이거나 UTF-16을 적었습니다 | 이름을 고치고 UTF-16은 빼냅니다 |
 | 시작 실패 `start failed: <이유>` | 처음부터 있는 `lot`을 시작하지 못했습니다(`systems.json` 오류 등) | 이유를 고칩니다 |
 | `wiki turn failed`(`error: range not read`) | 에이전트가 범위 파일을 한 번도 읽지 않았습니다 | 모델이 도구 호출을 제대로 하는지 봅니다 |
@@ -2372,7 +2372,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 | `[start] log-structurer not started (profile "<이름>" not found under NFS_ROOT/agent/profiles; create it, then restart)` | 위키 프로파일이 없습니다 | 위키가 필요하면 프로파일을 만들고 실행기를 다시 시작합니다(14장) |
 | `[start] messenger-bridge not started (BRIDGE_KEY is empty)` | 메신저 키가 없습니다 | 메신저가 필요하면 키를 넣습니다(15장) |
 | 다른 PC에서 로그인하면 POST가 403 | `PUBLIC_URL`이 그 PC가 여는 주소와 다릅니다 | `PUBLIC_URL`을 그 주소로 바꿉니다 |
-| https로 바꿨는데 로그인이 유지되지 않음 | 예시 파일의 `COOKIE_SECURE=false`가 그대로입니다 | `COOKIE_SECURE`를 지우거나(비우면 https일 때 자동으로 켬) `true`로 바꿉니다 |
+| https로 바꿨는데 로그인이 유지되지 않음 | 설정 파일에 `COOKIE_SECURE=false`를 직접 적어 두었습니다(예시 파일은 비어 있어 https면 저절로 켜집니다) | 그 줄을 비우거나 `true`로 바꿉니다 |
 | `EXTRA_PATH_ROOTS: "<경로>" overlaps a folder that must stay private` | 추가 경로 루트가 설치 폴더나 데이터 폴더를 품습니다 | 설치 폴더 밖의 폴더를 루트로 씁니다(19장) |
 
 ### 참고: 설정 파일 (`single-node.env`)
@@ -2391,7 +2391,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
   - 메신저 연결: `BRIDGE_KEY`가 있을 때만. `PORT=<BRIDGE_PORT>`, `GATEWAY_URL`은 `http://127.0.0.1:<GATEWAY_PORT>`로 자동.
   - 빠진 것은 이유를 한 줄 출력합니다.
 - **접속**: `PUBLIC_URL`의 기본은 `http://localhost:<GATEWAY_PORT>`입니다. 다른 PC에서 접속하면 그 주소로 바꿉니다(여럿이면 쉼표로).
-- **`COOKIE_SECURE`**: 파일에서 비우면 `PUBLIC_URL`이 모두 https일 때만 켭니다. 다만 예시 파일에는 `COOKIE_SECURE=false`가 적혀 있어, 처음 만든 파일은 꺼진 상태입니다. https로 바꿀 때는 이 줄을 비우거나 `true`로 바꿉니다.
+- **`COOKIE_SECURE`**: 파일에서 비우면 `PUBLIC_URL`이 모두 https일 때만 켭니다. 예시 파일의 `COOKIE_SECURE=`도 비어 있어, 처음 만든 파일은 `PUBLIC_URL`이 https이면 켜지고 http이면 꺼집니다. 예전 예시 파일로 만든 설정 파일에 `COOKIE_SECURE=false`가 있으면 https로 바꿀 때 그 줄을 비우거나 `true`로 바꿉니다.
 - **로그**: 화면에 `[서비스 이름]`을 앞에 붙여 나오고, `data/run-logs/<서비스>.log`에도 이어 씁니다. 지우거나 나눠 보관하는 것은 운영자가 합니다.
 - **다시 시작**: 서비스가 죽으면 5초 뒤 다시 띄웁니다. 시작 5초 안에 죽으면 설정 오류로 보고 원인 한 줄을 남긴 채 전체를 멈추고 1로 끝납니다.
 - **부팅 시 시작**은 하지 않습니다. 필요하면 Linux는 `start.sh`를 systemd의 `ExecStart`로, Windows는 작업 스케줄러에서 `start.bat`을 실행하게 등록합니다.
@@ -2920,7 +2920,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 | `CODE_KEEP_DAYS` | 30 | 1~3650 | 마지막 요청 뒤 이 일수가 지난 커밋 폴더를 정리합니다 |
 | `CODE_TIMEOUT_SEC` | 300 | 1~3600 | `code_at`·`code_pr` 한 번의 제한 시간이자 git 로컬 명령 하나의 제한 시간 |
 
-숫자가 범위를 벗어나면 `<변수> must be an integer between 1 and <최대>, got "<값>"`으로 시작 실패입니다. `single-node.env.example`에도 같은 변수가 주석으로 있습니다.
+숫자가 범위를 벗어나면 `<변수> must be an integer between <최소> and <최대>, got "<값>"`으로 시작 실패입니다. `single-node.env.example`에도 같은 변수가 주석으로 있습니다.
 
 ### 참고: 프로파일에서 켜기
 

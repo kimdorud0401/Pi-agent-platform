@@ -99,11 +99,45 @@ test("다른 오류는 앞서 한 번 기록했어도 다시 기록", async () =
   assert.notEqual(logs[0], logs[1]);
 });
 
+// Holds the call of seq ${seq} at `at` until release() is called; `reached` settles once it is there.
+const hold = (at: "read" | "build", seq: number) => {
+  let release!: () => void, reached!: () => void;
+  const gate = new Promise<void>((r) => (release = r)), arrived = new Promise<void>((r) => (reached = r));
+  return { release, arrived, pause: async (a: string, s: number) => { if (a === at && s === seq) { reached(); await gate; } } };
+};
+const names = (r: Category[]) => r.map((c) => c.name).join();
+
 test("동시에 부른 categories()는 모두 같은 최신 결과", async () => {
   write([item({ name: "one" })]);
   const { lib } = make();
   const rs = await Promise.all([lib.categories(), lib.categories(), lib.categories()]);
-  assert.ok(rs.every((r) => r.map((c) => c.name).join() === "lot,one"));
+  assert.ok(rs.every((r) => names(r) === "lot,one"));
+});
+
+test("done.seq 보호: 먼저 부른 호출이 늦게 끝나도 더 나중 호출의 결과를 돌려준다", async () => {
+  write([item({ name: "one" })]);
+  const h = hold("build", 1);
+  const lib = createLibrary({ nfsRoot: nfs, logRoot, roots: [R], forbidden: [], log: () => {}, _pause: h.pause });
+  const a = lib.categories(); // seq 1: built from the old file, held before the result is kept
+  await h.arrived;
+  write([item({ name: "two" })]);
+  assert.equal(names(await lib.categories()), "lot,two"); // seq 2
+  h.release();
+  assert.equal(names(await a), "lot,two");
+});
+
+test("readSeq 보호: 먼저 부른 읽기가 늦게 끝나도 마지막 정상 내용을 되돌리지 않는다", async () => {
+  write([item({ name: "one" })]);
+  const h = hold("read", 1);
+  const lib = createLibrary({ nfsRoot: nfs, logRoot, roots: [R], forbidden: [], log: () => {}, _pause: h.pause });
+  const a = lib.categories(); // seq 1: parsed the old content, held before it can become the last good one
+  await h.arrived;
+  write([item({ name: "two" })]);
+  assert.equal(names(await lib.categories()), "lot,two"); // seq 2
+  h.release();
+  await a;
+  write("[1]"); // a bad read now falls back to the last good content
+  assert.equal(names(await lib.categories()), "lot,two");
 });
 
 test("심볼릭 링크로 같은 폴더가 되면 파일 순서상 뒤의 것을 뺀다", async () => {

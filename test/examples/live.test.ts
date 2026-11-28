@@ -60,6 +60,7 @@ const isStr = (v: unknown) => assert.equal(typeof v, "string");
 const sessionShape = (s: any, extra: Record<string, unknown> = {}) => {
   for (const f of ["id", "profile", "owner", "createdAt", "lastUsedAt"]) isStr(s[f]);
   assert.equal(s.profile, PROFILE);
+  for (const f of ["model", "workspace", "extraPaths"]) assert.equal(s[f], undefined, `${f} only when set`); // optional Session fields of the examples
   for (const [k, v] of Object.entries(extra)) assert.equal(s[k], v);
 };
 const profileShape = (list: any[]) => {

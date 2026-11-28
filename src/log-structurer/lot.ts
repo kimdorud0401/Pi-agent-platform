@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { appendFile, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { writeText } from "../shared/json-file.ts";
 import { basename, join } from "node:path";
 import { listLogFiles } from "../shared/log-files.ts";
 import { paths } from "../shared/paths.ts";
 import { scanWiki } from "../shared/wiki.ts";
-import { pageHead } from "../shared/wiki-head.ts";
+import { pageHead, pageTitle } from "../shared/wiki-head.ts";
 import { crossTimeline, rangeMap } from "./range-map.ts";
 import { loadState, MAX_WARNINGS, newFile, newState, saveState, type FileState, type Replaced, type ReplaceWarning } from "./store.ts";
 import { HEAD_BYTES, headHash, LINE_BYTES, readChunk, type Chunk } from "./tail.ts";
@@ -40,6 +40,38 @@ async function writeFolders(wiki: string, names: string[]): Promise<void> {
   const dirs = [...new Set(names.map(dirOf))].filter(Boolean).sort();
   const text = (d: string) => d.replace(/[\\[\]]/g, "\\$&"); // the folder name is data: it must not end the link text
   await writeFile(join(wiki, "folders.md"), "# 폴더별 위키\n\n" + dirs.map((d) => `- [${text(d)}](${FOLDERS}/${folderSeg(d)}/index.md)\n`).join(""));
+}
+
+const OWN_PAGES = ["index.md", "log.md", "folders.md"]; // written by the service, never by the agent
+const INDEX_HEAD_BYTES = 4096;
+async function headOf(file: string): Promise<string> {
+  const fh = await open(file, "r");
+  try {
+    const buf = Buffer.alloc(INDEX_HEAD_BYTES);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    return buf.subarray(0, bytesRead).toString("utf8");
+  } finally { await fh.close(); }
+}
+// The service's index.md of one wiki folder (dir: that folder; pages: relative to it, folders/ already left out; top: the item's wiki/).
+// Titles and descriptions come from pages written from logs: one line, cut, and they cannot end the link text (as in writeFolders).
+export async function writeIndex(dir: string, pages: string[], top: boolean): Promise<void> {
+  const clean = (s: string, n: number) => {
+    const t = [...s.replace(/[\u0000-\u001f\u0080-\u009f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim()];
+    return (t.length > n ? t.slice(0, n - 1).join("") + "…" : t.join("")).replace(/[\\[\]]/g, "\\$&");
+  };
+  const entry = async (p: string) => {
+    const text = await headOf(join(dir, ...p.split("/"))).catch(() => "");
+    const d = pageHead(text).head.description?.trim();
+    return `- [${clean(pageTitle(text, p), 120)}](${p})${d ? ` — ${clean(d, 200)}` : ""}`;
+  };
+  const groups = new Map<string, string[]>(); // "" = the folder's own pages, first
+  for (const p of pages.filter((x) => !OWN_PAGES.includes(x)).sort()) {
+    const g = p.includes("/") ? p.slice(0, p.indexOf("/")) : "";
+    groups.set(g, [...(groups.get(g) ?? []), await entry(p)]);
+  }
+  const tail = [top && pages.includes("folders.md") && "- [폴더별 위키](folders.md)", pages.includes("log.md") && "- [처리 기록](log.md)"].filter(Boolean);
+  const blocks = [...groups.keys()].sort().map((g) => (g ? `## ${g}\n\n` : "") + groups.get(g)!.join("\n"));
+  await writeText(join(dir, "index.md"), ["# 목차", ...blocks, ...(tail.length ? [tail.join("\n")] : [])].join("\n\n") + "\n");
 }
 
 // The "자세히:"/"훑음:" lines of the answer, for one file (name: path below the item folder, "sub/a.log"): only a-b numbers after its name and inside its range, 20 per kind.
@@ -154,8 +186,13 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
   }, (e) => cfg.log({ lot, msg: "overview block failed", code: e?.code ?? errMsg(e) }));
 
   // A folder's pages, relative to its wiki: a subfolder's wiki/folders/<seg>/, the item folder's everything but folders/.
+  const wikiOf = (dir: string) => (dir ? join(wiki, FOLDERS, folderSeg(dir)) : wiki);
   const pagesOf = async (dir: string) =>
-    (await scanWiki(dir ? join(wiki, FOLDERS, folderSeg(dir)) : wiki)).pages.map((x) => x.path).filter((p) => !!dir || !p.startsWith(FOLDERS + "/"));
+    (await scanWiki(wikiOf(dir))).pages.map((x) => x.path).filter((p) => !!dir || !p.startsWith(FOLDERS + "/"));
+  // Like the 교체 경고 block, the index is a service page: an error with it must not undo the turn's bookkeeping.
+  const indexSafe = async (dir: string) => {
+    try { await writeIndex(wikiOf(dir), await pagesOf(dir), !dir); } catch (e: any) { cfg.log({ lot, msg: "index write failed", code: e?.code ?? errMsg(e) }); }
+  };
   const baseOf = (name: string) => { const d = dirOf(name); return d ? `${FOLDERS}/${folderSeg(d)}/` : ""; };
   // The window of one turn of an open replacement: the folder's pages before it (pages: that folder-relative list); keys are wiki-relative.
   const snapshot = async (name: string, rep: Replaced, pages: string[]): Promise<Record<string, string>> => {
@@ -414,6 +451,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
               failed = true;
               cfg.log({ lot, ranges: spans, stalls: items[0].f.stalls, msg: "stalled", error: errMsg(error) });
               await saveState(out, state);
+              await indexSafe(dir);
               break;
             }
           }
@@ -424,6 +462,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             // 미처리는 혼자 보낸 파일만: 여럿이 함께 실패하면 다음 턴부터 하나씩 따로 시도한다
             if (items.length > 1 || items[0].f.failures! < MAX_FAILURES) {
               await saveState(out, state);
+              await indexSafe(dir);
               break;
             }
             state.unprocessed = (state.unprocessed ?? 0) + 1;
@@ -448,6 +487,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
           }
           if (rep !== undefined && !isOpen(state.files[rep])) delete state.files[rep].replaced; // 알아챈 크기까지 정제했다
           await saveState(out, state);
+          await indexSafe(dir); // every turn, failed ones too: after its log.md lines, so a new wiki links log.md at once
           chunks++;
           if (error !== null || cfg.now() - start >= cfg.passBudgetMs) break;
         }

@@ -7,7 +7,7 @@ const KEYS = new Set(["type", "title", "description"]);
 
 // body: the page without a leading BOM and without the header.
 export function pageHead(text: string): { head: PageHead; body: string } {
-  const t = text.startsWith("﻿") ? text.slice(1) : text;
+  const t = text.startsWith("\uFEFF") ? text.slice(1) : text;
   const m = HEAD.exec(t);
   if (!m) return { head: {}, body: t };
   const head: Record<string, string> = {};

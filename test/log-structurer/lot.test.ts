@@ -587,6 +587,64 @@ test("위키 검사: .md가 아닌 파일은 경고만, 지우지 않음", async
   await stat(join(t.out(), "wiki", "x.txt"));
 });
 
+test("index.md: 서비스가 턴마다 씀. 맨 위 페이지 먼저, 첫 폴더별 묶음, 제목은 머리·첫 제목·파일 이름, 설명은 한 줄로 잘라 괄호를 막음", async () => {
+  const t = await mk();
+  const wiki = join(t.out(), "wiki");
+  await t.write("a.log", lines(1, 3));
+  const tab = String.fromCharCode(9);
+  t.hook.onSend = async () => {
+    await mkdir(join(wiki, "issues", "old"), { recursive: true });
+    await mkdir(join(wiki, "systems"), { recursive: true });
+    await writeFile(join(wiki, "timeline.md"), "---\ntype: timeline\ntitle: 시각순 사건\ndescription: 주요 사건\n---\n# 다른 제목\n");
+    await writeFile(join(wiki, "zz.md"), "# 맨 위 페이지\n");
+    await writeFile(join(wiki, "issues", "b.md"), "---\ntype: issue\ntitle: [가짜](http://x) \\ 링크" + tab + "끝\ndescription: " + "가".repeat(250) + "\n---\n# b\n");
+    await writeFile(join(wiki, "issues", "a.md"), "앞줄\n# 머리 없는 이슈\n");
+    await writeFile(join(wiki, "issues", "old", "c.md"), "본문만\n");
+    await writeFile(join(wiki, "systems", "eq1.md"), "---\ntype: system\ndescription: \"EQ1 상태\"\n---\n# EQ1\n");
+    await writeFile(join(wiki, "index.md"), "# 에이전트가 쓴 목차\n"); // overwritten by the service
+  };
+  await (await t.open()).pass();
+  assert.equal(await readFile(join(wiki, "index.md"), "utf8"), [
+    "# 목차",
+    "",
+    "- [개요](overview.md)",
+    "- [시각순 사건](timeline.md) — 주요 사건",
+    "- [맨 위 페이지](zz.md)",
+    "",
+    "## issues",
+    "",
+    "- [머리 없는 이슈](issues/a.md)",
+    "- [\\[가짜\\](http://x) \\\\ 링크 끝](issues/b.md) — " + "가".repeat(199) + "…",
+    "- [c](issues/old/c.md)",
+    "",
+    "## systems",
+    "",
+    "- [EQ1](systems/eq1.md) — EQ1 상태",
+    "",
+    "- [처리 기록](log.md)",
+    "",
+  ].join("\n"));
+});
+
+test("index.md: 실패한 턴 뒤에도 쓰고, 하위 폴더 위키는 그 폴더에, 폴더별 위키 줄은 맨 위 위키에 그 파일이 있을 때만", async () => {
+  const t = await mk();
+  const wiki = join(t.out(), "wiki");
+  await t.write("a.log", "x __wikifail__\n");
+  t.hook.before = async () => { await mkdir(wiki, { recursive: true }); await writeFile(join(wiki, "p.md"), "# 페이지\n"); };
+  const r = await (await t.open()).pass();
+  assert.equal(r.failed, true);
+  assert.equal(await readFile(join(wiki, "index.md"), "utf8"), "# 목차\n\n- [페이지](p.md)\n"); // no log.md yet: no line for it
+  const u = await mk();
+  await u.write("sub/a.log", lines(1, 2));
+  const w = await u.open();
+  await w.pass();
+  const uw = join(u.out(), "wiki");
+  assert.equal(await readFile(join(uw, "folders", "sub", "index.md"), "utf8"), "# 목차\n\n- [개요](overview.md)\n");
+  await u.write("b.log", lines(1, 1));
+  await w.pass();
+  assert.equal(await readFile(join(uw, "index.md"), "utf8"), "# 목차\n\n- [개요](overview.md)\n\n- [폴더별 위키](folders.md)\n- [처리 기록](log.md)\n");
+});
+
 test("휴면과 peekLot", async () => {
   const t = await mk();
   await t.write("a.log", lines(1, 3));

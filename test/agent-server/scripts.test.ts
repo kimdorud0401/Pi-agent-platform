@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -69,6 +70,10 @@ test("scripts: 묶음 밖으로 나가는 링크는 목록에 없고 실행을 �
   assert.ok(!(await listBundle(root, "b1"))!.files.some((f) => f.name === "out.mjs"));
   await assert.rejects(scriptHandle(sess())({ bundle: "b1", file: "out.mjs" }, sig()), /unknown script$/);
   assert.equal(existsSync(marker), false);
+  // A link inside the bundle runs with the runner of its listed name, not of its target's extension.
+  writeFileSync(path.join(b1, "code.txt"), `console.log("BY-NAME")`);
+  symlinkSync(path.join(b1, "code.txt"), path.join(b1, "in.mjs"), "file");
+  assert.match(await scriptHandle(sess())({ bundle: "b1", file: "in.mjs" }, sig()), /BY-NAME/);
 });
 
 test("scripts: 인자는 셸 없이 그대로, 작업 폴더는 세션 폴더, 서버 환경은 물려주지 않는다", async () => {
@@ -84,7 +89,7 @@ test("scripts: 인자는 셸 없이 그대로, 작업 폴더는 세션 폴더, �
     assert.equal(out.env.SCRIPT_TEST_SECRET, undefined);
     assert.deepEqual([out.env.AGENT_PROFILE, out.env.AGENT_SESSION_DIR, out.env.AGENT_LOT], ["p", sessionDir, "L1"]);
     assert.equal(out.env.INTERNAL_TOKEN, undefined);
-    // Windows itself adds the logon basics (USERNAME, USERPROFILE, ...) to every new process; nothing else may come from the server.
+    // On Windows Node (libuv) always copies these logon basics from the server process; nothing else may come from the server.
     const extra = Object.keys(out.env).filter((k) => !/^(PATH|PATHEXT|SystemRoot|SystemDrive|windir|ComSpec|TEMP|TMP|LANG|TMPDIR|AGENT_PROFILE|AGENT_SESSION_DIR|AGENT_LOT|HOMEDRIVE|HOMEPATH|LOGONSERVER|USERDOMAIN|USERNAME|USERPROFILE|PROMPT)$/i.test(k));
     assert.deepEqual(extra, []);
     const noLot = jsonOut(await scriptHandle(sess())({ bundle: "b1", file: "echo.mjs" }, sig()));
@@ -166,6 +171,26 @@ test("scriptRootFrom: 비우면 기본 위치, 직접 준 값은 절대 경로�
   assert.equal(scriptRootFrom(root, "/nfs", [path.join(base, "session")]), root);
   assert.throws(() => scriptRootFrom(root, "/nfs", [base]), /overlaps/);
   assert.throws(() => scriptRootFrom(root, "/nfs", [path.join(root, "b1")]), /overlaps/);
+});
+
+test("에이전트 서버는 잘못 준 SCRIPT_ROOT와 SCRIPT_TIMEOUT_SEC로 시작하지 않는다", () => {
+  const { base, root } = setup();
+  const main = path.resolve(import.meta.dirname, "../../src/agent-server/main.ts");
+  const run = (extra: Record<string, string>) => spawnSync(process.execPath, [main], {
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, NFS_ROOT: path.join(base, "nfs"), LOG_ROOT: path.join(base, "logs"), INTERNAL_TOKEN: "t", ADVERTISE_ADDR: "127.0.0.1:1", PORT: "65534", LOCAL_RUN_DIR: path.join(base, "run"), ...extra },
+    encoding: "utf8", timeout: 20_000,
+  });
+  for (const [extra, msg] of [
+    [{ SCRIPT_ROOT: "rel/dir" }, /SCRIPT_ROOT: "rel\/dir" is not an absolute path/],
+    [{ SCRIPT_ROOT: path.join(base, "missing") }, /is not an existing folder/],
+    [{ SCRIPT_ROOT: path.join(root, "b1"), EXTRA_PATH_ROOTS: root }, /SCRIPT_ROOT: .* overlaps EXTRA_PATH_ROOTS/],
+    [{ SCRIPT_ROOT: root, LIBRARY_ROOTS: path.join(root, "b1") }, /SCRIPT_ROOT: .* overlaps/],
+    [{ SCRIPT_TIMEOUT_SEC: "0" }, /SCRIPT_TIMEOUT_SEC must be an integer between 1 and 86400/],
+  ] as const) {
+    const r = run(extra as Record<string, string>);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, msg);
+  }
 });
 
 test("scriptBlock: 묶음 이름, 파일, README를 싣는다", async () => {

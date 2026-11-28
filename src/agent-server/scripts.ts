@@ -107,8 +107,9 @@ function killTree(pid: number | undefined) {
 
 type RunResult = { code: number | null; timedOut: boolean; output: string; truncated: boolean; ms: number };
 // Runs one file without a shell (cmd.exe for .bat/.cmd); settles once the process is gone. Rejects only when it cannot start or on abort.
-export function runFile(o: { file: string; args: string[]; cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal }): Promise<RunResult> {
-  const r = runnerOf(o.file)!;
+// name: the listed name, which picks the runner (a link's target may have another extension).
+function runFile(o: { name: string; file: string; args: string[]; cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal }): Promise<RunResult> {
+  const r = runnerOf(o.name)!;
   const exe = runnerPath(r.exe)!;
   const argv = r.batch ? ["/d", "/s", "/v:off", "/c", `""${o.file}"${o.args.map((a) => " " + a).join("")}"`] : [...r.pre, o.file, ...o.args];
   const t0 = Date.now();
@@ -185,7 +186,7 @@ export function scriptHandle(s: ScriptSession) {
         if (process.env[k] !== undefined) env[k] = process.env[k]!;
       }
       Object.assign(env, { AGENT_PROFILE: s.profile, AGENT_SESSION_DIR: s.sessionDir, ...(s.lot ? { AGENT_LOT: s.lot } : {}) });
-      const r = await runFile({ file: f.path, args: args as string[], cwd: s.sessionDir, env, timeoutMs: s.timeoutSec * 1000, signal }).catch((e) => {
+      const r = await runFile({ name: f.name, file: f.path, args: args as string[], cwd: s.sessionDir, env, timeoutMs: s.timeoutSec * 1000, signal }).catch((e) => {
         if (e?.message === "cancelled") exit = "cancelled";
         throw e;
       });

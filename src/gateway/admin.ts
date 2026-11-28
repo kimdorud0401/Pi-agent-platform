@@ -363,9 +363,11 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     }
   });
 
-  // 교체 경고 in state.json (an older file without the field: none). Only time and log file name leave, never page names.
+  // 교체 경고 in state.json (an older file without the field: none). Only time and log file name leave, never page names. The file may be
+  // edited by hand: wrong-typed entries are dropped, at most the latest 5 leave, strings cut (by code point).
+  const cut = (s: string, n: number) => (s.length > n ? [...s].slice(0, n).join("") : s);
   const warningsOf = (state: any): { at: string; file: string }[] =>
-    Array.isArray(state?.replaceWarnings) ? state.replaceWarnings.filter((w: any) => typeof w?.at === "string" && typeof w?.file === "string").map((w: any) => ({ at: w.at, file: w.file })) : [];
+    Array.isArray(state?.replaceWarnings) ? state.replaceWarnings.filter((w: any) => typeof w?.at === "string" && typeof w?.file === "string").slice(-5).map((w: any) => ({ at: cut(w.at, 40), file: cut(w.file, 200) })) : [];
   // Counts only: lot folders hold wiki pages and log excerpts, which never leave through this route.
   // Per-lot read errors give null fields (screen: unknown). pages/wikiUpdatedAt: readable wiki pages and the newest one's mtime;
   // unprocessed: chunks given up after repeated wiki failures (state.json). replaceWarnings: the lot's 교체 경고 (at most 5),

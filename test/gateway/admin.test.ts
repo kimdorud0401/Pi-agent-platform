@@ -319,6 +319,22 @@ test("lot·메신저 상태: 폴더가 없으면 0, 있으면 개수만", async 
   assert.deepEqual(r.json[0], { lot: "L0", pages: 0, wikiUpdatedAt: null, unprocessed: null, backlogBytes: null, replaceWarnings: null, replaceWarningFiles: [] });
   assert.deepEqual(r.json[1], { lot: "L1", pages: 2, wikiUpdatedAt: "2026-01-02T03:04:05.000Z", unprocessed: 2, backlogBytes: 8, replaceWarnings: 1, replaceWarningFiles: [{ at: "2026-11-28T14:05:00.000Z", file: "a.log" }] });
   assert.ok(!r.text.includes("SECRET"));
+  // a hand-edited or oversized list: the latest 5 well-typed entries leave, strings cut, page names never
+  const many = [
+    ...Array.from({ length: 6 }, (_, i) => ({ at: `2026-11-28T14:0${i}:00.000Z`, file: `f${i}.log`, pages: ["SECRET-PAGE.md"] })),
+    { at: 5, file: "n.log", pages: [] }, { at: "2026-11-28T15:00:00.000Z", file: { x: 1 } }, "str", null,
+    { at: "2026-11-28T16:00:00.000Z" + "Z".repeat(500), file: "y".repeat(5000) + ".log", pages: [] },
+  ];
+  writeFileSync(path.join(out, "state.json"), JSON.stringify({ version: 1, files: {}, replaceWarnings: many }));
+  const capped = (await e.call(e.admin, "GET", "/v1/admin/lots")).json[1];
+  assert.equal(capped.replaceWarnings, 5);
+  assert.deepEqual(capped.replaceWarningFiles.slice(0, 4).map((w: any) => w.file), ["f2.log", "f3.log", "f4.log", "f5.log"]);
+  const last = capped.replaceWarningFiles[4];
+  assert.ok(last.file.length <= 200 && last.at.length <= 40 && last.file.startsWith("yyy"), JSON.stringify(last).slice(0, 100));
+  for (const bad of [{ x: 1 }, "x"]) {
+    writeFileSync(path.join(out, "state.json"), JSON.stringify({ version: 1, files: {}, replaceWarnings: bad }));
+    assert.deepEqual((await e.call(e.admin, "GET", "/v1/admin/lots")).json[1].replaceWarningFiles, []);
+  }
   rmSync(e.p.lotLogs("L1"), { recursive: true }); // state.json without a readable log folder: unknown, not 0
   assert.equal((await e.call(e.admin, "GET", "/v1/admin/lots")).json[1].backlogBytes, null);
   const b = path.join(e.p.lotsRoot, "..", "bridge");

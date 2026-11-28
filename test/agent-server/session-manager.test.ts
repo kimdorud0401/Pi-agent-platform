@@ -491,7 +491,7 @@ test("M8: 임대를 잃으면 유예 없이(0) 프로세스를 내림", async ()
 });
 
 test("I4: shell 도구를 컨테이너 없이 허용한 프로파일은 프로세스가 뜰 때마다 경고 한 줄", async () => {
-  const { mk, prof } = setup({ idleTimeoutSec: 600 });
+  const { mk, prof, pids } = setup({ idleTimeoutSec: 600 });
   writeFileSync(path.join(prof, "profile.json"), JSON.stringify({
     agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", tools: ["read", "bash"], allowShellWithoutContainer: true,
   }));
@@ -500,9 +500,11 @@ test("I4: shell 도구를 컨테이너 없이 허용한 프로파일은 프로�
   await m.start();
   const s = await m.create(plain());
   await m.send("p1", s.id, "a");
-  await m.send("p1", s.id, "b"); // process is gone between calls (idle drop), so each send starts a new one
+  assert.deepEqual(m.restartProfile("p1"), { restarted: 1, busy: 0 }); // the idle process stays up between turns: drop it
+  await m.send("p1", s.id, "b"); // so this send starts a second process
+  assert.equal(pids.length, 2);
   const line = `session p1/${s.id} started with shell tools and no container`;
-  assert.ok(logs.length >= 1 && logs.every((l) => l === line), JSON.stringify(logs));
+  assert.deepEqual(logs, [line, line]);
   const plainProfile = setup();
   writeFileSync(path.join(plainProfile.prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
   const logs2: string[] = [];

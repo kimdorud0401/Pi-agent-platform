@@ -98,6 +98,12 @@ export function publicBlock(block: string): string {
 }
 
 // Upstream status as is; the parsed JSON body loses the internal ownerAddr, an empty body stays undefined.
+// The one place a session's metadata leaves the gateway: the agent server's extraPaths stay inside (it keeps and uses them).
+export function publicSession(r: OpResult): OpResult {
+  const strip = (m: unknown) => (m && typeof m === "object" ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== "extraPaths")) : m);
+  return r.status === 200 && r.body !== undefined ? { ...r, body: Array.isArray(r.body) ? r.body.map(strip) : strip(r.body) } : r;
+}
+
 export async function toResult(up: Up): Promise<OpResult> {
   const text = await readText(up.body);
   if (!text) return { status: up.status };
@@ -256,7 +262,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
       const r = await toResult(await dispatch(profile, null, c.subject, "GET", sUrl(profile)));
       if (r.status !== 200) return r;
       const all = r.body as SessionMeta[];
-      return { status: 200, body: all.filter((m) => (lot === undefined || m.lot === lot) && canUse(c, m)) };
+      return publicSession({ status: 200, body: all.filter((m) => (lot === undefined || m.lot === lot) && canUse(c, m)) });
     },
 
     async createSession(ctx, { profile, lot, name, workspace, extraPaths }) {
@@ -273,7 +279,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
         ...(Array.isArray(sent) ? (sent as { path: string; write?: boolean }[]).filter((x) => x.write === true).map((x) => x.path) : []),
       ])];
       if (extraWrite.length) ctx.audit({ profile, ...(lot !== undefined ? { lot } : {}), ...(typeof made?.id === "string" ? { id: made.id } : {}), extraWrite });
-      return r;
+      return publicSession(r); // after the audit above, which reads the paths from the answer
     },
 
     async extraPaths(ctx, { profile }) {
@@ -310,12 +316,12 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
       const pr = await loadProfile(p, profile);
       if (!runtimeAtLeast15(pr.runtimeVersion)) throw fail(422, PI15);
       if (!(await chatModels(pr)).includes(model)) throw fail(400, "model not allowed for this profile");
-      return toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/model"), { model }));
+      return publicSession(await toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/model"), { model })));
     },
 
     async rename(ctx, { profile, id, name }) {
       const c = await loadSession(ctx, profile, id, canUse);
-      return toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/name"), { name }));
+      return publicSession(await toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/name"), { name })));
     },
 
     async upload(ctx, { profile, id, name, content }) {

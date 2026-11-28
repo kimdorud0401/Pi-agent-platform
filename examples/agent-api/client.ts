@@ -1,7 +1,7 @@
 // 관문(gateway) API를 인증 키(Bearer)로 부르는 작은 모듈. 이 파일 하나만 복사해 가도 된다(Node 22.19.0 이상, 의존성 없음).
 // 키는 서버 쪽 코드에서만 쓴다. 브라우저 화면 코드에 넣으면 사용자에게 노출되고, 다른 주소의 브라우저 호출은 CORS가 없어 막힌다.
 
-export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; extraPaths?: { path: string; write?: boolean }[]; contextPct?: number; createdAt: string; lastUsedAt: string };
+export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
 /** 프로파일 하나. models는 이 프로파일의 채팅에서 고를 수 있는 모델(기본 모델이 맨 앞) */
 export type Profile = { name: string; agent: string; model: string; models: string[] };
 

@@ -3,7 +3,7 @@
 // (이 폴더의 server.mjs, 또는 nginx). 인증 키는 이 파일에 넣지 않는다: 로그인 쿠키를 쓰거나, 서버가 키를 붙인다.
 
 /**
- * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, filesDir?: "pi", model?: string, workspace?: string, extraPaths?: { path: string, write?: boolean }[], contextPct?: number, createdAt: string, lastUsedAt: string }} Session
+ * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, filesDir?: "pi", model?: string, workspace?: string, contextPct?: number, createdAt: string, lastUsedAt: string }} Session
  * @typedef {{ name: string, agent: string, model: string, models: string[] }} Profile
  * @typedef {{ message: string, timeoutSec?: number, files?: string[] }} MessageRequest
  * @typedef {{ text: string, structured?: unknown, contextPct?: number | null, usage?: { input: number, output: number } }} MessageReply

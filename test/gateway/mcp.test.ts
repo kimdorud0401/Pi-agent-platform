@@ -392,3 +392,16 @@ test("MCP create_session은 extraPaths를 받지 않음(400, 서버에 닿지 �
   assert.equal(ok.structuredContent.id, "s1");
   assert.deepEqual(f.hits.bodies.at(-1), { lot: "L1" });
 });
+
+test("MCP list_sessions와 create_session의 답에도 extraPaths가 없음", async () => {
+  const e = await mkEnv();
+  const f = await fakeAgent("extra");
+  announce(e, f.addr);
+  f.hits.reply = { id: "s1", owner: "alice", workspace: "/data/work/a", extraPaths: [{ path: "/data/work/a", write: true }] };
+  f.hits.list = [f.hits.reply];
+  const c = await mcpClient(e.port, e.k.alice);
+  const made: any = await c.callTool({ name: "create_session", arguments: { profile: "p1" } });
+  assert.deepEqual(made.structuredContent, { id: "s1", owner: "alice", workspace: "/data/work/a" });
+  const ls: any = await c.callTool({ name: "list_sessions", arguments: { profile: "p1" } });
+  assert.deepEqual(ls.structuredContent.sessions, [{ id: "s1", owner: "alice", workspace: "/data/work/a" }]);
+});

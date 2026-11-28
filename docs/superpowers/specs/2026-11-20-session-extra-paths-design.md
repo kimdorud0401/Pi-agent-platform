@@ -25,7 +25,7 @@
 
 **프로필(1번).** `profile.json`에 `extraPaths: 항목[]`, `allowSessionPaths: boolean`(기본 false). 관리 화면 프로필 설정에 입력란.
 
-**세션(2·3번).** 세션 생성 요청에 `extraPaths: 항목[]`. 프로필의 `allowSessionPaths`가 꺼져 있으면 400. 세션 정보 파일(`meta.json`)에 저장해서 다른 서버가 이어받아도 같다. 화면: 새 세션을 만들 때 상한 폴더를 고르고 하위 경로를 적는 입력란, 쓰기 체크. 프로필이 허용할 때만 보인다.
+**세션(2·3번).** 세션 생성 요청에 `extraPaths: 항목[]`. 프로필의 `allowSessionPaths`가 꺼져 있으면 400. 세션 정보 파일(`meta.json`)에 저장해서 다른 서버가 이어받아도 같다. **[바뀜 2026-11-28]** 관문의 세션 응답(HTTP `/v1`과 MCP)에서는 `extraPaths`를 뺀다(`publicSession`, `src/gateway/ops.ts`). 에이전트 서버와 `meta.json`은 그대로 저장하고 쓰며, `session_paths` 감사는 에이전트 서버의 답에서 경로를 읽은 뒤 뺀다. `workspace`는 응답에 남는다. 화면: 새 세션을 만들 때 상한 폴더를 고르고 하위 경로를 적는 입력란, 쓰기 체크. 프로필이 허용할 때만 보인다.
 
 **적용.** 프로필 경로와 세션 경로를 합친다(같은 경로는 쓰기가 이긴다).
 - 파일 도구: 모두 `AGENT_ALLOWED_ROOTS`에, 쓰기 항목은 `AGENT_FILE_WRITE_ROOTS`에 더한다.

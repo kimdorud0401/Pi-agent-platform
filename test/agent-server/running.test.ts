@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -37,8 +37,9 @@ async function withMetaRead<T>(hook: (n: number) => Promise<void>, body: () => P
   m.get = async (pr: string, i: string) => { await hook(++n); return orig(pr, i); };
   try { return await body(); } finally { m.get = orig; }
 }
+// Every test makes its own session and its process stays up (idle 600 s).
 const m = new SessionManager({
-  nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s1", addr: "s1:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
+  nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [], localRunDir: path.join(root, "local"),
   adapters: { pi: adapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
 });
 const app = buildAgentServer(m, TOKEN);
@@ -130,4 +131,58 @@ test("순서: 줄 선 뒤 읽은 프로파일이 나쁘면 422, 고친 뒤 메�
     await assert.rejects(m.send("p1", id, "x"), (e: any) => e.statusCode === 422);
   } finally { writeFileSync(file, good); }
   assert.equal((await m.send("p1", id, "y")).text, "echo: y");
+});
+
+const post = (url: string, payload?: object) => app.inject({ method: "POST", url, headers: { "x-internal-token": TOKEN, "x-caller-subject": "u" }, ...(payload ? { payload } : {}) });
+const lastEvent = (body: string) => JSON.parse(body.trim().split("\n\n").at(-1)!.slice(6));
+// Races a request against `msg` reaching the agent; "reached" means the abort was lost (the turn is then aborted to clean up).
+async function endsBeforeAgent<T>(req: Promise<T>, id: string, msg: string): Promise<T | "reached"> {
+  const reached = signal();
+  onSent = (s) => { if (s === msg) reached.fire(); };
+  try {
+    const r = await Promise.race([req, reached.p.then(() => "reached" as const)]);
+    if (r === "reached") { await m.abort("p1", id); await Promise.resolve(req).catch(() => {}); }
+    return r;
+  } finally { onSent = undefined; }
+}
+
+test("중단: 새 세션의 첫 메시지 직후 abort는 프로세스가 뜬 뒤 메시지를 보내지 않고, 실행 중 중단과 같은 모양으로 끝난다", async () => {
+  const { id } = await m.create({ profile: "p1", owner: "u" });
+  const starting = signal(), go = signal();
+  beforeStart = async () => { starting.fire(); await go.p; };
+  let res: Awaited<ReturnType<typeof post>> | "reached";
+  try {
+    const req = post(`/internal/sessions/p1/${id}/messages`, { message: "__hang__" });
+    await starting.p;
+    assert.equal((await post(`/internal/sessions/p1/${id}/abort`)).statusCode, 204);
+    go.fire();
+    res = await endsBeforeAgent(req, id, "__hang__");
+  } finally { beforeStart = undefined; }
+  if (res === "reached") assert.fail("the abort was lost: the message reached the agent");
+  assert.equal(m.running("p1", id), false);
+  // The same shape as an abort while running: the stream opens and ends with the 502 error event.
+  const early = { status: res.statusCode, last: lastEvent(res.body) };
+  assert.deepEqual(early, { status: 200, last: { type: "error", message: "run aborted", status: 502 } });
+  const atAgent = signal();
+  onSent = (s) => { if (s === "__hang__") atAgent.fire(); };
+  const running = post(`/internal/sessions/p1/${id}/messages`, { message: "__hang__" });
+  await atAgent.p;
+  onSent = undefined;
+  await post(`/internal/sessions/p1/${id}/abort`);
+  const r2 = await running;
+  assert.deepEqual({ status: r2.statusCode, last: lastEvent(r2.body) }, early);
+  assert.equal((await m.send("p1", id, "next")).text, "echo: next"); // the process stays usable
+});
+
+test("중단: 같은 틱에 온 첫 메시지와 abort도 그 턴을 멈추고, 쉬는 세션의 abort는 아무 일 없다", async () => {
+  const { id } = await m.create({ profile: "p1", owner: "u" });
+  await m.abort("p1", id); // nothing preparing or running
+  const p1 = m.send("p1", id, "__hang__");
+  p1.catch(() => {});
+  const ab = m.abort("p1", id);
+  const r = await endsBeforeAgent(p1.then(() => "answered", (e) => e), id, "__hang__");
+  await ab;
+  assert.ok(r instanceof Error && r.message === "run aborted" && (r as any).statusCode === 502, String(r));
+  assert.equal(m.running("p1", id), false);
+  assert.equal((await m.send("p1", id, "after")).text, "echo: after");
 });

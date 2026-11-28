@@ -1776,7 +1776,7 @@ lot 위키가 필요할 때만 씁니다. 쓰지 않아도 1장의 `lots/` 폴�
 | 보이는 증상 또는 문구 | 뜻 | 해결 |
 |---|---|---|
 | `wiki unavailable` (시작 때 한 번, 그 뒤 확인 주기마다) | 위키 프로파일이 없거나 `profile.json`이 틀렸거나 Pi 1.5 미만(`profile "<이름>" runs Pi …; the lot wiki needs Pi 1.5 or later`)이거나 `cli.js`를 읽지 못합니다(`Pi runtime not readable: …`) | 관리 화면에서 프로파일을 고칩니다. 다음 확인 주기에 이어집니다 |
-| 시작 실패 `LOG_ROOT must not be, contain or lie inside NFS_ROOT/agent` 또는 `... inside LOCAL_RUN_DIR` | `LOG_ROOT`가 `NFS_ROOT/agent`나 실행 폴더와 겹칩니다. 이 서비스에서 문구의 `LOCAL_RUN_DIR`은 `WIKI_RUN_DIR`을 뜻합니다 | 겹치지 않게 바꿉니다 |
+| 시작 실패 `LOG_ROOT must not be, contain or lie inside NFS_ROOT/agent` 또는 `... inside WIKI_RUN_DIR` | `LOG_ROOT`가 `NFS_ROOT/agent`나 실행 폴더(`WIKI_RUN_DIR`)와 겹칩니다 | 겹치지 않게 바꿉니다 |
 | 시작 실패 `WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys` | 실행 폴더가 NFS 안입니다 | 로컬 디스크의 폴더로 바꿉니다 |
 | 시작 실패 `WIKI_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
 | 시작 실패 `WIKI_RUN_DIR <경로> is not empty and has no .lot-wiki-run-dir marker; refusing to clear it` | 표시 없는 비어 있지 않은 폴더입니다 | 이 서비스 전용의 빈 폴더를 씁니다 |

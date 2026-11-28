@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
-import { prepareRunDir, wikiPrompt } from "../../src/log-structurer/wiki.ts";
+import { prepareRunDir, replaceMarker, replaceNote, wikiPrompt } from "../../src/log-structurer/wiki.ts";
 import { fakeWiki, writeProfile } from "./wiki-env.ts";
 
 const root = await mkdtemp(join(tmpdir(), "wiki-test-"));
@@ -259,4 +259,34 @@ test("folder: 카테고리와 lot 모두 작업 폴더·쓰기는 wiki/folders/<
   assert.ok(!c.allowedRoots.includes(join(A, "item1")) && !c.allowedRoots.includes(join(B, "item1", "wiki")));
   assert.equal(l.cwd, join(nfs, "agent", "lots", "item1", "wiki", "folders", seg));
   assert.ok(l.allowedRoots.includes(join(logs, "item1", "장비", "sub")) && !l.allowedRoots.includes(join(logs, "item1")));
+});
+
+test("교체된 로그: 따로 된 구역과 단계, 구분 표시·붙일 줄은 서비스가 정한 UTC 시각, 없으면 지금 지시 그대로", () => {
+  const at = Date.UTC(2026, 10, 28, 14, 5, 30);
+  assert.equal(replaceMarker("a.log", at), "a.log (교체 2026-11-28 14:05)");
+  assert.equal(replaceNote("a.log", at), "> 원본 로그 a.log는 교체되어 남아 있지 않다 (교체 2026-11-28 14:05)");
+  const base = { lot: "L1", logDir: "/logs/L1", pages: ["index.md", "issues/x.md"], ranges: PIN_RANGES.slice(0, 1), timeline: "T1 사건" };
+  assert.equal(wikiPrompt({ ...base, replaced: [], warnBlock: false }), wikiPrompt(base));
+  for (const collection of [undefined, { name: "c", sourceRoot: "/s", outRoot: "/o", guide: "지침" }]) {
+    const text = wikiPrompt({ ...base, collection, replaced: [{ file: "a.log", at }] });
+    const lines = text.split("\n");
+    const noun = collection ? "자료" : "로그";
+    const b = lines.indexOf(`[교체된 ${noun}]`);
+    assert.ok(b > lines.indexOf("[현재 위키 페이지]") && b < lines.indexOf("[새 로그 범위]"), text);
+    assert.deepEqual(lines.slice(b + 1, b + 4), [
+      `- a.log: 이름은 같지만 앞부분이 달라진 파일이다. 이번 범위는 새 ${noun}이고 이전 ${noun}는 남아 있지 않다. 시각은 log.md와 같은 UTC다.`,
+      "  구분 표시: a.log (교체 2026-11-28 14:05)",
+      "  이전 페이지에 붙일 줄: > 원본 로그 a.log는 교체되어 남아 있지 않다 (교체 2026-11-28 14:05)",
+    ]);
+    const steps = lines.filter((l) => /^\d\)/.test(l));
+    assert.ok(steps[0].startsWith(`1) [교체된 ${noun}]의 파일: 지금 있는 페이지는 고치거나 지우지 않는다`), steps[0]);
+    assert.ok(steps[0].includes("새 페이지에 따로") && steps[0].includes("구분 표시") && steps[0].includes("이전 페이지에 붙일 줄"), steps[0]);
+    assert.ok(steps[1].startsWith("2) [범위 지도]로 읽을 곳을 정한다."));
+    assert.ok(text.includes("<!-- 교체 경고 시작 -->"), "the block rule rides along with a replaced file");
+  }
+  // an item with a 교체 경고 but no replaced file in this turn: only the rule about the block, no replacement block or step
+  const warned = wikiPrompt({ ...base, warnBlock: true });
+  assert.ok(warned.includes("- overview.md 맨 위의 `<!-- 교체 경고 시작 -->`부터 `<!-- 교체 경고 끝 -->`까지는 서비스가 쓰는 구역이다. 고치거나 지우지 않는다."));
+  assert.ok(!warned.includes("[교체된 로그]"));
+  assert.equal(warned.replace("\n- overview.md 맨 위의 `<!-- 교체 경고 시작 -->`부터 `<!-- 교체 경고 끝 -->`까지는 서비스가 쓰는 구역이다. 고치거나 지우지 않는다.", ""), wikiPrompt(base));
 });

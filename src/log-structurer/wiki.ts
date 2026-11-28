@@ -125,25 +125,52 @@ const STEP_END = [
   "훑음: a.log 120451-121899",
 ];
 const numbered = (steps: string[]) => steps.map((t, n) => `${n + 1}) ${t}`);
-const stepsOf = (guide: boolean) =>
-  [...numbered(guide ? [STEP_MAP, STEP_READ, STEP_ANALYZE, STEP_WRITE] : [STEP_MAP, STEP_READ, STEP_CLASSIFY, STEP_ANALYZE, STEP_TIMELINE, STEP_STATUS, STEP_WRITE]), ...STEP_END].join("\n");
+const stepsOf = (guide: boolean, first: string[] = []) =>
+  [...numbered([...first, ...(guide ? [STEP_MAP, STEP_READ, STEP_ANALYZE, STEP_WRITE] : [STEP_MAP, STEP_READ, STEP_CLASSIFY, STEP_ANALYZE, STEP_TIMELINE, STEP_STATUS, STEP_WRITE])]), ...STEP_END].join("\n");
 
 export type RangeInfo = { file: string; system: string | null; first: number; last: number; enc?: string; path: string; map: string };
 
-export function wikiPrompt(a: { lot: string; logDir: string; pages: string[]; ranges: RangeInfo[]; timeline?: string; collection?: Collection }): string {
+// 교체된 로그: the time the service noticed it, in UTC like log.md (toISOString), to the minute.
+const minute = (at: number) => new Date(at).toISOString().slice(0, 16).replace("T", " ");
+export const replaceMarker = (file: string, at: number) => `${file} (교체 ${minute(at)})`;
+// The one line the agent may add to a page of the 이전 로그; the service ignores exactly this line when it compares pages.
+export const replaceNote = (file: string, at: number) => `> 원본 로그 ${file}는 교체되어 남아 있지 않다 (교체 ${minute(at)})`;
+// The service's block at the top of overview.md (lot.ts writes it).
+export const WARN_BEGIN = "<!-- 교체 경고 시작 -->";
+export const WARN_END = "<!-- 교체 경고 끝 -->";
+const RULE_WARN = `- overview.md 맨 위의 \`${WARN_BEGIN}\`부터 \`${WARN_END}\`까지는 서비스가 쓰는 구역이다. 고치거나 지우지 않는다.`;
+const replacedBlock = (noun: string, r: { file: string; at: number }[]) => [
+  `[교체된 ${noun}]`,
+  ...r.flatMap((x) => [
+    `- ${x.file}: 이름은 같지만 앞부분이 달라진 파일이다. 이번 범위는 새 ${noun}이고 이전 ${noun}는 남아 있지 않다. 시각은 log.md와 같은 UTC다.`,
+    `  구분 표시: ${replaceMarker(x.file, x.at)}`,
+    `  이전 페이지에 붙일 줄: ${replaceNote(x.file, x.at)}`,
+  ]),
+  "",
+];
+const stepReplaced = (noun: string) =>
+  `[교체된 ${noun}]의 파일: 지금 있는 페이지는 고치거나 지우지 않는다. 새 ${noun}의 내용은 새 페이지에 따로 쓰고, 그 페이지 첫 줄 제목에 구분 표시를 붙인다. 구분 표시가 붙은 페이지가 이미 있으면 그 페이지에 이어 쓴다. ` +
+  `이전 ${noun}로 만든 페이지(근거에 그 파일 이름이 있는 페이지)에는 '이전 페이지에 붙일 줄'을 글자 그대로 한 줄로 덧붙이고 다른 곳은 고치지 않는다. index.md와 overview.md는 평소대로 갱신한다.`;
+
+// replaced: files of this turn that are a 새 로그 (at: when the service noticed it). warnBlock: the item has a 교체 경고, so overview.md carries the service's block.
+// With neither, the prompt is exactly what it was before replacements were handled.
+export function wikiPrompt(a: { lot: string; logDir: string; pages: string[]; ranges: RangeInfo[]; timeline?: string; collection?: Collection; replaced?: { file: string; at: number }[]; warnBlock?: boolean }): string {
   const c = a.collection;
   const guide = !!c?.guide; // a collection without a guide keeps the lot wording
+  const rep = a.replaced ?? [];
+  const noun = guide ? "자료" : "로그";
   return [
-    "[위키 규칙]", rulesOf(guide), "",
+    "[위키 규칙]", rulesOf(guide) + (rep.length || a.warnBlock ? "\n" + RULE_WARN : ""), "",
     ...(guide ? ["[정리 지침]", c!.guide!, ""] : []),
     ...(guide ? [`[카테고리] ${c!.name}: ${c!.description ?? ""}`, `[항목] ${a.lot}`] : [`[lot] ${a.lot}`]),
     `[원본 로그 폴더] ${a.logDir} (읽기 전용. 앞뒤 줄이나 더 오래된 줄은 여기서 읽는다)`, "",
     ...(guide ? [] : ["[시스템]", ...a.ranges.map((r) => `- ${r.file}: ${r.system ?? "(판단 필요)"}`), ""]),
     "[현재 위키 페이지]", a.pages.length ? a.pages.map((p) => `- ${p}`).join("\n") : "(없음)", "",
+    ...(rep.length ? replacedBlock(noun, rep) : []),
     "[새 로그 범위]", ...a.ranges.map((r) => `- ${r.file} ${r.first}-${r.last}줄 (원본 인코딩 ${r.enc ?? "ascii"}) → ${r.path}`), "",
     ...a.ranges.flatMap((r) => [`[범위 지도] ${r.file}`, r.map, ""]),
     ...(a.timeline ? ["[파일 간 시간순 사건]", a.timeline, ""] : []),
-    "[작업 순서]", stepsOf(guide),
+    "[작업 순서]", stepsOf(guide, rep.length ? [stepReplaced(noun)] : []),
   ].join("\n");
 }
 

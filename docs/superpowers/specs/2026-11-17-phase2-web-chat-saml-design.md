@@ -100,6 +100,8 @@ SAML을 붙일 때 남은 것(참고용, 2단계 범위 아님): IdP로 이동, 
 | `SESSION_HOURS` | 아니오 | 로그인 유지 시간, 기본 8 |
 | `COOKIE_SECURE` | 아니오 | 기본 true. 개발 때만 false |
 
+**[바뀜 2026-11-28]** 표의 "필수"는 처음 설계다. 지금 코드에서 `COOKIE_SECRET`은 선택이고, `PUBLIC_URL`은 `COOKIE_SECRET`이 있을 때만 필수이며 쉼표로 여러 주소를 적을 수 있다(`src/gateway/main.ts`). `http://` 주소에 `COOKIE_SECURE`가 켜져 있으면 관문이 시작하지 않는다.
+
 `COOKIE_SECRET`이 없으면 쿠키 로그인은 꺼지고 인증키(Bearer)만 동작한다(1단계와 같음). 이후 `COOKIE_SECRET`은 인증키 원문을 암호화해 저장하는 데에도 쓴다(바꾸면 로그인이 풀리고 저장된 원문을 다시 볼 수 없다). SAML 설정 항목은 SAML을 붙일 때 정한다.
 
 ## 8. 시험

@@ -214,3 +214,14 @@ test("codeRepos: 기본값 [], 올바른 이름 통과, 잘못된 모양은 422"
   await put("c8", { ...ok, codeRepos: many.slice(0, 20) });
   assert.equal((await loadProfile(P, "c8")).codeRepos.length, 20);
 });
+
+test("scripts: 기본값 [], 올바른 이름 통과, 잘못된 모양은 422", async () => {
+  await put("s0", ok);
+  assert.deepEqual((await loadProfile(P, "s0")).scripts, []);
+  await put("s1", { ...ok, scripts: ["b1", "b2"] });
+  assert.deepEqual((await loadProfile(P, "s1")).scripts, ["b1", "b2"]);
+  const many = Array.from({ length: 21 }, (_, i) => `b${i}`);
+  for (const [i, bad] of [{ a: 1 }, ["b1", 5], ["../x"], ["a/b"], ["b1", "b1"], many].entries()) await assert422(`s${i + 2}`, { ...ok, scripts: bad }, "scripts must be an array");
+  await put("s9", { ...ok, scripts: many.slice(0, 20) });
+  assert.equal((await loadProfile(P, "s9")).scripts.length, 20);
+});

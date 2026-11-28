@@ -4,7 +4,7 @@ import http from "node:http";
 import type net from "node:net";
 import path from "node:path";
 import { test } from "node:test";
-import { announce, fakeAgent, freePort, mkEnv, mkSession } from "./env.ts";
+import { announce, fakeAgent, freePort, mkEnv, mkSession, promptReached } from "./env.ts";
 
 const URL = "/v1/admin/profiles/p1/restart";
 
@@ -24,7 +24,7 @@ test("실제 서버 둘의 합산, 응답 없는 서버·구버전(404) 서버·
     await a.mgr.send("p1", idle, "hi");
     hangs.push({ a, run, done: a.mgr.send("p1", run, "__hang__").catch(() => {}) });
   }
-  for (const h of hangs) while (h.a.mgr.activeCount < 2) await new Promise((r) => setTimeout(r, 10)); // both processes up
+  for (const h of hangs) await promptReached(e, "p1", h.run, "__hang__"); // both turns running, so the abort below is not lost
   const r = await e.call("POST", URL, e.k.admin);
   assert.deepEqual(r.json, { restarted: 2, busy: 2, failed: 0 });
   for (const h of hangs) { await h.a.mgr.abort("p1", h.run); await h.done; }

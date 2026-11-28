@@ -20,9 +20,6 @@ import { startFakeModel } from "../fixtures/fake-model.mjs";
 
 const TOKEN = "internal-secret";
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const freePort = () => new Promise<number>((res) => {
-  const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); });
-});
 
 test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip: !process.env.PI_CLI, timeout: 60_000 }, async () => {
   const model = await startFakeModel();
@@ -43,15 +40,17 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
   const closers: (() => Promise<unknown>)[] = [];
   try {
     for (let i = 0; i < 2; i++) {
-      const port = await freePort();
-      const mgr = new SessionManager({
-        nfsRoot, logRoot, serverId: `srv${i}`, addr: `127.0.0.1:${port}`, maxActive: 10, extraPathRoots: [], localRunDir: path.join(root, `local${i}`),
+      const cfg = {
+        nfsRoot, logRoot, serverId: `srv${i}`, addr: "", maxActive: 10, extraPathRoots: [], localRunDir: path.join(root, `local${i}`),
         adapters: { pi: adapter }, cliPathFor: () => process.env.PI_CLI!,
-      });
+      };
+      const mgr = new SessionManager(cfg);
       const app = buildAgentServer(mgr, TOKEN, { maxActive: 10 });
-      await mgr.start();
-      await app.listen({ port, host: "127.0.0.1" });
+      // Listen on port 0 and keep it, then advertise it (the manager reads addr when it registers): a freed port could be taken before a later listen.
+      await app.listen({ port: 0, host: "127.0.0.1" });
       closers.push(async () => { await app.close(); await mgr.stop(); });
+      cfg.addr = `127.0.0.1:${(app.server.address() as net.AddressInfo).port}`;
+      await mgr.start();
     }
     const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, users: new UserStore(path.join(p.authDir, "users.json"), []) });
     await gw.listen({ port: 0, host: "127.0.0.1" });

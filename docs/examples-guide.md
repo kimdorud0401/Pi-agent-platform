@@ -300,7 +300,6 @@ await api.deleteSession(session);
 | `실패: fetch failed (connect ECONNREFUSED …)` | 주소에 아무도 없다 | 주소와 포트를 확인한다. 관문이 켜져 있는지 관리자에게 묻는다 |
 | `실패 (401): unauthorized` | 키가 틀렸거나 만료·정지됐다 | 키를 다시 확인한다. 안 되면 관리자에게 새 키를 받는다 |
 | `실패 (403): profile not allowed` | 이 키로는 그 프로파일을 못 쓴다 | `AGENT_PROFILE`을 비우거나 쓸 수 있는 프로파일로 바꾼다 |
-| `실패 (403): chat not allowed` | 이 계정에 대화 권한이 없다 | 관리자에게 대화 권한을 요청한다 |
 | `실패 (404): profile "…" not found` | 없는 프로파일 이름이다 | 이름 철자를 확인한다. `api.profiles()`로 목록을 본다 |
 | `실패 (404): session not found` | 세션이 없거나 지워졌다 | 세션을 새로 만든다 |
 | `실패 (400): body must NOT have additional properties` | 본문에 모르는 칸을 넣었다 | `message`, `timeoutSec`, `files`, `stream` 말고는 넣지 않는다 |

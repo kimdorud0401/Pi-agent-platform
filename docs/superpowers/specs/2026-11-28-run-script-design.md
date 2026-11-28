@@ -75,3 +75,23 @@
 - 프로파일 설정 화면의 코드 저장소 선택 부분과 프로파일 수정 엔드포인트가 `scripts`를 어떻게 받을지.
 - 프로파일 수정이 감사 기록에 남는지.
 - `isolation: "account"` 세션이 어떤 계정으로 도는지(스크립트는 서버 계정으로 돈다).
+
+## 확인한 결과 (구현 때, 2026-11-28)
+
+- 프로파일 수정: `PUT /v1/admin/profiles/<이름>`은 `profileJson` 전체를 받아 `validateProfile`로 검사한다. `scripts`도 여기서 검사되고(`codeRepos`와 같은 규칙), `keepDerived`·`gateProfileJson`은 `scripts`를 건드리지 않는다. 화면은 서버의 현재 `profile.json`에 `scripts`를 합쳐 저장한다.
+- 감사 기록: 관리 API의 쓰기는 `audit/`에 누가, 어느 경로, 어느 프로파일(`target`)인지만 남는다. 무엇을 배정했는지는 남지 않는다. 주의사항 문서에 적었다.
+- `isolation: "account"`: Pi는 에이전트 서버가 사용자 전환 없이 띄우므로 서버 계정으로 돈다(`pi-adapter.ts`의 `spawnPi`, `jsonl-process.ts`에 uid/gid 없음). 스크립트도 같은 서버 계정이지만 경로 차단을 받지 않는다.
+
+## 구현에서 정한 것
+
+- 실행기: Linux의 `.ps1`은 `pwsh`, `.py`는 `python3`. Windows는 `powershell`, `python`. `.ps1`은 `-NoProfile -NonInteractive -ExecutionPolicy Bypass -File`. `.js`·`.mjs`는 서버를 돌리는 node. 실행기는 `PATH`에서 찾아 서버 프로세스가 사는 동안 기억한다.
+- `.bat`·`.cmd`: Node가 셸 없이 띄우지 못하므로 `cmd.exe /d /s /v:off /c ""<경로>" <인자>"`로 띄우고, 인자는 영문자·숫자와 `_ . : / \ + @ -`만 받는다(따옴표로 감싸 넘기는 방식은 고르지 않았다). 경로에 `%`가 있으면 거절한다.
+- 인자 한도: 32개, 하나에 1000자, NUL 없음.
+- 거절 기준: 실행할 때마다 묶음을 다시 나열하고, 주어진 파일 이름이 목록의 이름과 정확히 같아야 한다. 목록은 묶음 폴더 바로 아래의 일반 파일 가운데, 실제 경로가 묶음 안이고, 확장자가 표에 있고, 실행기가 있고, 이름에 제어 문자가 없는 것.
+- 시간 초과는 오류가 아니라 결과(`시간 초과: <초>초가 지나 프로세스를 끝냈다.`)로 돌려준다. 중단(사용자 중단, Pi 종료)은 `cancelled` 오류다. 프로세스가 끝난 뒤 자식이 출력 통로를 쥐고 있으면 1초만 기다린다. 끝내기 신호 뒤 5초 안에 끝나지 않아도 실행 자리를 돌려준다.
+- 결과 글: `종료 코드: <코드>` 또는 시간 초과 줄, `걸린 시간: <초>초`, 잘렸으면 `출력이 길어 끝 64KB만 싣는다.`, `출력:` 뒤에 출력.
+- 환경 변수: Windows `PATH`, `PATHEXT`, `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `TEMP`, `TMP`. Linux `PATH`, `LANG`, `TMPDIR`. 그리고 `AGENT_PROFILE`, `AGENT_SESSION_DIR`, `AGENT_LOT`.
+- `SCRIPT_TIMEOUT_SEC`: 1~86400.
+- 직접 준 `SCRIPT_ROOT`의 겹침 검사 대상: `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `LOCAL_RUN_DIR`, 세션 폴더, 프로파일 폴더, `LOG_ROOT`, lot·라이브러리 결과 폴더, `code/`. 기본 위치는 `<NFS>/agent` 안이라 이미 금지 구역이다.
+- 한 세션 하나: 서버 프로세스 안에서 프로파일/세션 단위로 센다(세션의 Pi 프로세스가 다시 떠도 이어진다).
+- 묶음 목록 경로: 에이전트 서버 `GET /internal/scripts`(내부 토큰) → 관문 `GET /v1/admin/scripts`(관리자 전용, 살아 있는 서버들의 이름을 합침, 답한 서버가 없으면 503).

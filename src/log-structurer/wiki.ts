@@ -115,6 +115,7 @@ const RULES = [
   "- 원본 로그 폴더의 파일은 원본 인코딩 그대로다. 원본 인코딩이 UTF-8이 아니면 grep 패턴은 영문·숫자로 쓴다.",
   "- 틀리면 운영 판단이 바뀌는 사실만 적는다. 정상 반복은 개수와 기간만 적는다.",
   "- 매번 overview.md를 갱신한다.",
+  "- log.md는 서비스가 쓰는 처리 기록이다. 고치지 않는다.",
   "- index.md, log.md, folders.md는 서비스가 쓰는 페이지다. 고치지 않는다.",
   "- index.md, overview.md, log.md, folders.md를 뺀 모든 페이지는 맨 위에 머리를 둔다: 첫 줄 `---`, 그다음 `type: <[정리 지침]이 정한 종류>`, `title: <제목>`, `description: <한 줄, 한두 문장. 목차에 그대로 실린다>` 세 줄, 그다음 `---`, 그 아래 `# <제목>`. 머리가 없는 페이지를 고칠 때는 머리를 붙인다.",
   "- 페이지 하나가 64KB를 넘지 않게 나눈다.",
@@ -140,7 +141,7 @@ export type RangeInfo = { file: string; system: string | null; first: number; la
 // 교체된 로그: the time the service noticed it, in UTC like log.md (toISOString), to the minute.
 const minute = (at: number) => new Date(at).toISOString().slice(0, 16).replace("T", " ");
 export const replaceMarker = (file: string, at: number) => `${file} (교체 ${minute(at)})`;
-// The one line the agent may add to a page of the 이전 로그 (자료 in the guide wording); the service ignores it, in either wording, when it compares pages.
+// The one line the agent may add to a page of the 이전 로그 (자료 outside a lot); the service ignores it, in either wording, when it compares pages.
 export const replaceNote = (file: string, at: number, noun = "로그") => `> 원본 ${noun} ${file}는 교체되어 남아 있지 않다 (교체 ${minute(at)})`;
 // The service's block at the top of overview.md (lot.ts writes it).
 export const WARN_BEGIN = "<!-- 교체 경고 시작 -->";

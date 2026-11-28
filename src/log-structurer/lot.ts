@@ -112,14 +112,14 @@ async function logLine(dir: string, line: string): Promise<void> {
 }
 
 // ---- 교체된 로그 ----
-// Outside the comparison: the service's own pages and the two the agent is told to refresh every turn (the service also edits overview.md).
+// Outside the comparison: the service's own pages (log.md, folders.md, index.md) and overview.md, which the agent refreshes every turn and the service also edits.
 const NOT_COMPARED = ["log.md", "folders.md", "index.md", "overview.md"];
 // Only non-blank lines other than the note line (which the agent is told to add to pages of the 이전 로그) count; blank lines, trailing
 // whitespace and line endings do not (a quote line is usually set off by blank lines). Nor does the page header: giving an old page one is
 // what the agent is told to do.
 const pageHash = (text: string, notes: string[]) =>
   createHash("sha256").update(pageHead(text).body.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "" && !notes.includes(l)).join("\n")).digest("hex").slice(0, 16);
-// The note in both wordings (로그, a guide's 자료): a category that gains or loses its guide mid-replacement still compares the same.
+// The note in both wordings (로그 for a lot, 자료 for other categories): pages left from either wording, or written by an older build, still compare the same.
 const notesOf = (name: string, at: number) => ["로그", "자료"].map((n) => replaceNote(shownOf(name), at, n));
 const iso = (ms: number) => new Date(ms).toISOString();
 const shownOf = (name: string) => { const d = dirOf(name); return d ? name.slice(d.length + 1) : name; }; // the name the agent sees in its folder

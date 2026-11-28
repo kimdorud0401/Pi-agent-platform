@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { access, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -177,8 +177,13 @@ test("후임 세대가 생기면 갱신 실패", async () => {
   const { f, done } = await setup();
   try {
     await acquireLease(f, "A", "a:1", 30_000, () => 0);
-    assert.equal(await createGeneration(f, 2, lease("B")), true);
-    assert.equal(await renewLease(f, "A", 30_000, () => 10), false);
+    // renew reads generation 1 first, then calls now(): the successor appears between that read and the successor check
+    const now = () => {
+      if (!existsSync(`${f}.2`)) writeFileSync(`${f}.2`, JSON.stringify(lease("B")));
+      return 10;
+    };
+    assert.equal(await renewLease(f, "A", 30_000, now), false);
+    assert.equal((await readLease(f, () => 20))?.owner, "B");
   } finally {
     await done();
   }
@@ -214,7 +219,7 @@ test("쓰는 동안 옛 만료를 넘기면 갱신 실패하고 임대를 놓음
     let calls = 0;
     const now = () => (calls++ === 0 ? 1000 : 40_000);
     assert.equal(await renewLease(f, "A", 30_000, now), false);
-    assert.equal(await readLease(f, () => 40_001), null);
+    assert.equal(await readLease(f, () => 1_001), null); // before both the old (30_000) and the renewed (31_000) expiry: only the release explains null
   } finally {
     await done();
   }
@@ -274,6 +279,11 @@ test("형태가 틀린 임대도 깨진 것으로 취급", async () => {
   try {
     await writeFile(`${f}.1`, "{}");
     assert.equal(await acquireLease(f, "B", "b:1", 30_000, () => 1e12), false);
+    assert.equal(await readLease(f), null);
+    // the caller's own owner without expiresAt: taken as valid, it would be renewed
+    await writeFile(`${f}.1`, JSON.stringify({ owner: "B", addr: "b:1" }));
+    assert.equal(await acquireLease(f, "B", "b:1", 30_000, () => 1e12), false);
+    assert.equal(await readLease(f), null);
   } finally {
     await done();
   }

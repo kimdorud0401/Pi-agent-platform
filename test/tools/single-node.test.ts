@@ -139,4 +139,7 @@ test("단일 노드: 잘못된 포트는 아무것도 띄우지 않고 1", async
   const l = launch("GATEWAY_PORT=abc\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=x\n");
   assert.equal(await l.exited, 1);
   assert.match(l.out(), /GATEWAY_PORT must be a port number/);
+  // the short COOKIE_SECRET would also end the run with 1, but only after launching: nothing may have been created or started
+  assert.equal(existsSync(path.join(l.root, "nfs")), false);
+  assert.doesNotMatch(l.out(), /exited at startup/);
 });

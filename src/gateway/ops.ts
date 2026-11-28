@@ -238,7 +238,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
     // Not offered through MCP: it is a person's judgment of an answer.
     async feedback(ctx, { profile, id, ...rest }) {
       const c = await loadSession(ctx, profile, id, canUse);
-      try { await fb.write({ subject: c.subject, profile, id, ...rest }); } catch { throw fail(503, "feedback store unavailable"); }
+      try { await fb.write({ subject: c.subject, profile, id, ...rest }); } catch (e: any) { log?.(`feedback write failed (${e?.code ?? "unknown"})`); throw fail(503, "feedback store unavailable"); } // the code only: a file system message holds the path, and the entry is the person's words
       return { status: 204 };
     },
 

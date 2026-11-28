@@ -1385,7 +1385,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 ### 참고: 답 평가
 
 - 채팅 답마다 복사 단추 옆의 좋아요·싫어요 단추로 사용자가 평가를 남깁니다(싫어요는 한 줄 의견을 적을 수 있습니다).
-- 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 씁니다: `{at, subject, profile, id, rating, comment?, question?, answer?}`. 의견, 질문, 답은 각각 앞 200자까지입니다. 파일에 쓰지 못하면(폴더 없음, 권한, 디스크 가득 참) 503 `feedback store unavailable`로 답하고 화면에 그 오류가 보입니다.
+- 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 씁니다: `{at, subject, profile, id, rating, comment?, question?, answer?}`. 의견, 질문, 답은 각각 앞 200자까지입니다. 파일에 쓰지 못하면(폴더 없음, 권한, 디스크 가득 참) 503 `feedback store unavailable`로 답하고 화면에 그 오류가 보이며, 관문 로그에 경고 한 줄 `feedback write failed (<오류 코드>)`(예: `ENOENT`, `EACCES`)이 남습니다. 로그에는 오류 코드만 있고 평가 내용(의견, 질문, 답)과 경로는 없습니다.
 - 답을 가리키는 메시지 id가 없어 발췌로 구분하고, 눌렀던 표시는 새로고침하면 사라집니다.
 - 400일이 지난 파일은 시작할 때와 하루마다 지웁니다.
 - 관리 화면 **답 평가**(`GET /v1/admin/feedback?from&to&rating&limit`, 기본 최근 30일·200건, 최대 366일·1000건)에서 평가 수와 목록을 봅니다. MCP 도구로는 열지 않습니다.

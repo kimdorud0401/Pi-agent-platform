@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { writeFileSync } from "node:fs";
 import { createOps } from "../../src/gateway/ops.ts";
 import type { Caller } from "../../src/shared/types.ts";
 import { TOKEN, announce, fakeAgent, mkEnv } from "./env.ts";
@@ -158,4 +159,16 @@ test("extraPaths 연산: 권한 있는 프로파일은 서버 답을 그대로, 
   const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: () => {} } as any;
   assert.deepEqual(await ops.extraPaths(c, { profile: "p1" }), { status: 200, body: { roots: ["/data/work"], sessionPaths: true, container: false, workspace: false } });
   await assert.rejects(ops.extraPaths(c, { profile: "p2" }), (err: any) => err.statusCode === 403);
+});
+
+test("feedback: 저장 실패는 오류 코드만 경고로 남기고 평가 내용은 남기지 않음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const logs: string[] = [];
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users } as any, e.p, (m) => logs.push(m));
+  const c = { caller: { subject: "alice", profiles: ["p1"], admin: false } as Caller, audit: () => {} };
+  const id = ((await ops.createSession(c, { profile: "p1" })).body as any).id;
+  writeFileSync(e.p.feedbackDir, "not a folder");
+  await assert.rejects(ops.feedback(c, { profile: "p1", id, rating: "down", comment: "SECRET-C", question: "SECRET-Q", answer: "SECRET-A" }), (err: any) => err.statusCode === 503 && err.message === "feedback store unavailable");
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /^feedback write failed \([A-Z]+\)$/);
 });

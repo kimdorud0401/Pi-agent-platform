@@ -94,8 +94,11 @@ test("프로파일 복사: 201, 중복 409, 원본 없음 404, 나쁜 이름 400
 
 test("프로파일 GET: models.json 비노출, SYSTEM.md 저장·읽기", async () => {
   const e = await mk();
+  // The key where the route reads it (the profile's provider), so hasKey proves it was read and not returned.
+  writeFileSync(path.join(e.p.profileDir("p1"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: "http://h/v1", apiKey: "SECRET-MODEL-KEY", models: [{ id: "fake" }] } } }));
   let g = await e.call(e.admin, "GET", "/v1/admin/profiles/p1");
   assert.equal(g.status, 200);
+  assert.equal(g.json.model.hasKey, true);
   assert.ok(!g.text.includes("SECRET-MODEL-KEY"));
   assert.deepEqual(g.json.profileJson, OK); assert.equal(g.json.systemPrompt, "");
   assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { systemPrompt: "hello 안녕" })).status, 200);
@@ -328,10 +331,10 @@ test("lot·메신저 상태: 폴더가 없으면 0, 있으면 개수만", async 
 test("모델 시험: 키가 300자 경계에 걸리거나 인코딩돼도 가린다", async () => {
   const e = await mk();
   const key = "K!ey+/\"SECRET-0123456789";
-  const srv = http.createServer((q, s) => q.resume().on("end", () => {
-    const body = [`{"error":"x ${"p".repeat(290)}${JSON.stringify(key).slice(1, -1)}"}`, encodeURIComponent(key)];
-    s.writeHead(401).end(q.url?.includes("a") ? body.join(" ") : "");
-  }));
+  // The URL-encoded copy lies wholly inside the first 300 characters; the JSON-escaped copy straddles the cut (5 characters before it).
+  const head = `x ${encodeURIComponent(key)} `;
+  const body = head + "p".repeat(300 - head.length - 5) + JSON.stringify(key).slice(1, -1);
+  const srv = http.createServer((q, s) => q.resume().on("end", () => s.writeHead(401).end(body)));
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
   closers.push(() => new Promise((r) => srv.close(r)));
   const base = `http://127.0.0.1:${(srv.address() as net.AddressInfo).port}/v1`;

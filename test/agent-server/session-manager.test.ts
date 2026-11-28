@@ -58,7 +58,7 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
       return h; },
   };
   const mk = (serverId: string, over: Partial<ManagerConfig> = {}) => {
-    const m = new SessionManager({ scriptRoot: "/no-scripts",
+    const m = new SessionManager({
       nfsRoot, logRoot, serverId, addr: `${serverId}:1`, maxActive: 50, extraPathRoots: [], localRunDir,
       adapters: { pi: adapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300, ...over,
     });
@@ -1319,6 +1319,18 @@ test("run_script: 묶음이 없거나(빈 배정, 모두 없는 폴더) Pi 1.5 �
     assert.ok(!existsSync(f) || !readFileSync(f, "utf8").includes("[스크립트]"));
     if (warn) assert.equal(logs.filter((l) => l.includes(warn)).length, 1, String(logs));
   }
+});
+
+test("run_script: 설정에 scriptRoot가 없으면 scripts가 있는 프로파일도 도구도 지시도 없다", async () => {
+  const { mk, specs } = scriptSetup();
+  const m = mk("s1");
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const sp = specs[0]!;
+  assert.equal(sp.runScript, undefined);
+  const f = path.join(sp.agentDir, "APPEND_SYSTEM.md");
+  assert.ok(!existsSync(f) || !readFileSync(f, "utf8").includes("[스크립트]"));
+  assert.deepEqual(await m.scriptBundles(), []);
 });
 
 test("run_script: 스크립트 뿌리 안의 추가 경로와 작업 폴더는 422", async () => {

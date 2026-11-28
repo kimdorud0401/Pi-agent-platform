@@ -25,7 +25,7 @@ async function setup() {
   const p = paths(nfsRoot, logRoot);
   mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
   writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: 600 }));
-  const m = new SessionManager({ scriptRoot: "/no-scripts", nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300 });
+  const m = new SessionManager({ nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300 });
   managers.push(m);
   await m.start();
   // lastUsedAt null: folder without meta.json; "": meta without lastUsedAt

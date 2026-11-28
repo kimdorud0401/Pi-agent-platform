@@ -15,7 +15,7 @@ const root = mkdtempSync(path.join(tmpdir(), "running-test-"));
 const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
 mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
 writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake" }));
-const m = new SessionManager({ scriptRoot: "/no-scripts",
+const m = new SessionManager({
   nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s1", addr: "s1:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
   adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
 });

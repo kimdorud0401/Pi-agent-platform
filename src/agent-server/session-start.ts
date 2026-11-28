@@ -25,7 +25,7 @@ export type StartConfig = {
   log?: (warning: string) => void; // operator-facing warnings
   codeRepos?: CodeRepos; // from CODE_REPOS_FILE; absent: no profile gets code_at
   library?: Library; // from LIBRARY_ROOTS; absent: sessions read lot data only
-  scriptRoot: string; // SCRIPT_ROOT (default <NFS_ROOT>/agent/run_script); never readable by a session
+  scriptRoot?: string; // SCRIPT_ROOT (default <NFS_ROOT>/agent/run_script); never readable by a session; absent: no script bundles, no tool, no block
   scriptTimeoutSec?: number; // SCRIPT_TIMEOUT_SEC; absent: 300
 };
 
@@ -142,8 +142,9 @@ export function createSessionStart(cfg: StartConfig) {
     const scriptOff = profile.scripts.length > 0 && !promptFile;
     if (scriptOff) cfg.log?.(`profile ${profile.name}: script bundles skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [스크립트] instructions`);
     const bundles: Bundle[] = [];
-    for (const n of scriptOff ? [] : profile.scripts) {
-      const b = await listBundle(cfg.scriptRoot, n);
+    const scriptRoot = cfg.scriptRoot;
+    if (scriptRoot && !scriptOff) for (const n of profile.scripts) {
+      const b = await listBundle(scriptRoot, n);
       if (b) bundles.push(b); else cfg.log?.(`profile ${profile.name}: script bundle "${n}" skipped, no such folder under the script root`);
     }
     let libBlock = "";
@@ -211,8 +212,8 @@ export function createSessionStart(cfg: StartConfig) {
         return withSlot((mayCreate) => codeRepos.resolvePr({ repo, number, ...(base !== undefined ? { base } : {}), ...(head !== undefined ? { head } : {}), allowed: prNames, mayCreate, signal }));
       };
     }
-    if (bundles.length) spec.runScript = { toolPath: SCRIPT_TOOL_PATH, handle: scriptHandle({
-      root: cfg.scriptRoot, bundles: bundles.map((b) => b.name), profile: profile.name, sessionId: meta.id, sessionDir, ...(meta.lot ? { lot: meta.lot } : {}),
+    if (bundles.length && scriptRoot) spec.runScript = { toolPath: SCRIPT_TOOL_PATH, handle: scriptHandle({
+      root: scriptRoot, bundles: bundles.map((b) => b.name), profile: profile.name, sessionId: meta.id, sessionDir, ...(meta.lot ? { lot: meta.lot } : {}),
       timeoutSec: scriptTimeoutSec, running: scriptsRunning, ...(cfg.log ? { log: cfg.log } : {}),
     }) };
     // Without these lines a session that is not tied to a lot has no way to know where lot data lives (its cwd is the session folder).

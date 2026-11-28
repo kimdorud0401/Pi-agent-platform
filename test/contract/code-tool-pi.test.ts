@@ -105,7 +105,7 @@ async function viaManager(codeRepos: string[], calls: (d: { at: string; git: str
   const file = path.join(root, "repos.json");
   writeFileSync(file, JSON.stringify([{ name: "r1", url: origin, branch: "release" }]));
   const repos = createCodeRepos({ file, root: p.codeRoot, fetchSec: 60, keepDays: 7, timeoutSec: 60, now: Date.now, log: () => {} });
-  const m = new SessionManager({ scriptRoot: "/no-scripts", nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
+  const m = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
     adapters: { pi: piAdapter }, cliPathFor: () => process.env.PI_CLI ?? "", leaseTtlMs: 5000, renewMs: 500, codeRepos: repos });
   await m.start();
   try {

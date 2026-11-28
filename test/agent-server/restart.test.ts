@@ -28,7 +28,7 @@ async function setup() {
   }
   const pids: number[] = [], bySession = new Map<string, number>();
   const adapter = { start: async (s: any) => { const h = await piAdapter.start(s); pids.push((h as any).pid); bySession.set(s.sessionId, (h as any).pid); return h; } };
-  const m = new SessionManager({ scriptRoot: "/no-scripts", nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: adapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300 });
+  const m = new SessionManager({ nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: adapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300 });
   managers.push(m);
   await m.start();
   return { m, pids, bySession };

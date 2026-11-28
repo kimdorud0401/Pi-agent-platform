@@ -53,7 +53,7 @@ function setup(profile: object = PROFILE) {
   };
   const logs: string[] = [];
   const mk = (over: Partial<ManagerConfig> = {}, container: ContainerSetup | null = cfg) => {
-    const m = new SessionManager({ scriptRoot: "/no-scripts",
+    const m = new SessionManager({
       nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [], localRunDir, adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI,
       leaseTtlMs: 3000, renewMs: 300, log: (w) => logs.push(w), ...(container ? { container } : {}), ...over,
     });

@@ -419,10 +419,14 @@ test("I3: 감사 로그 한 줄에 profile과 id가 들어감", async () => {
 });
 
 test("I5: 소유 서버가 연결 불가이면 503, 주소는 어디에도 없음", async () => {
-  const e = await mkEnv({ maxActive: [5] });
+  // First pick for the message: the fake, which points at a registered owner that refuses connections; any later pick falls
+  // through to the real server, which would answer 200 if the gateway tried a non-owner after the redirect.
+  let first: string | undefined;
+  const e = await mkEnv({ maxActive: [5], pick: () => async (_p, id, ex) => (id && !ex.length ? first : undefined) });
   const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
   const dead = `127.0.0.1:${await freePort()}`;
-  announce(e, (await fakeAgent("409", dead)).addr);
+  writeFileSync(path.join(e.p.serversDir, "dead.json"), JSON.stringify({ addr: dead, active: 99, updatedAt: new Date().toISOString() }));
+  first = (await fakeAgent("409", dead)).addr;
   const r = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "x" });
   assert.equal(r.status, 503);
   assert.deepEqual(r.json, { error: "session owner unavailable, retry later" });

@@ -135,6 +135,23 @@ test("위치 검사: 밖, 없음, 금지 구역과 겹치는 카테고리만 빠
   assert.deepEqual((await make([]).lib.categories()).map((c) => c.name), ["lot"]);
 });
 
+test("스크립트 뿌리와 겹치는 원본(안, 같음, 감쌈, 링크)은 빠지고, 카테고리마다 한 번만 기록", async (t) => {
+  const S = path.join(R, "w", "scripts");
+  fs.mkdirSync(path.join(S, "sub"), { recursive: true });
+  const link = path.join(R, "slink");
+  fs.rmSync(link, { force: true });
+  try { fs.symlinkSync(S, link, "junction"); } catch { return t.skip("symlink를 만들 수 없는 환경"); }
+  for (const s of [S, path.join(S, "sub"), path.join(R, "w"), link]) {
+    write([item({ name: "ok" }), item({ name: "s", source: s })]);
+    const logs: string[] = [];
+    const lib = createLibrary({ nfsRoot: nfs, logRoot, roots: [R], forbidden: [path.join(nfs, "agent"), logRoot], scriptRoot: S, log: (m) => logs.push(m) });
+    for (let i = 0; i < 3; i++) assert.deepEqual((await lib.categories()).map((c) => c.name), ["lot", "ok"], s);
+    assert.deepEqual(logs, ['library category "s" left out: its source overlaps the script root (SCRIPT_ROOT)'], s);
+  }
+  write([item({ name: "ok" }), item({ name: "s", source: path.join(R, "w") })]);
+  assert.deepEqual((await make().lib.categories()).map((c) => c.name), ["lot", "ok", "s"]); // without scriptRoot nothing changes
+});
+
 test("틀린 JSON으로 바뀌면 직전 목록을 유지하고 한 번만 기록", async () => {
   write([item({ name: "ok" })]);
   const { lib, logs } = make();

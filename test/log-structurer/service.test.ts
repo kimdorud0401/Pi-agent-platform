@@ -378,6 +378,27 @@ test("main.ts 환경변수와 프로파일 검사", async () => {
   assert.equal(run({ ...req, WIKI_PROFILE: "other", LOG_ENCODING: "nope" }).status, 1);
 });
 
+test("main.ts는 SCRIPT_ROOT를 읽어 겹치는 카테고리를 정제하지 않고, 상대 경로나 LOG_ROOT와 겹치는 값이면 시작하지 않는다", async () => {
+  const base = join(root, "main-script"), nfs = join(base, "nfs"), logs = join(base, "logs"), lib = join(base, "lib");
+  const req = { NFS_ROOT: nfs, LOG_ROOT: logs, WIKI_RUN_DIR: join(base, "run") };
+  const run = (env: Record<string, string>) => spawnSync(process.execPath, ["src/log-structurer/main.ts"], { env: { PATH: process.env.PATH!, ...req, ...env }, encoding: "utf8", timeout: 20_000 }); // a value it accepts would keep it running
+  for (const [v, msg] of [["rel/dir", /SCRIPT_ROOT: "rel\/dir" is not an absolute path/], [join(logs, "scripts"), /SCRIPT_ROOT: ".*" overlaps LOG_ROOT/], [base, /SCRIPT_ROOT: ".*" overlaps LOG_ROOT/]] as const) {
+    const r = run({ SCRIPT_ROOT: v });
+    assert.equal(r.status, 1, v);
+    assert.match(r.stderr, msg, v);
+  }
+  await mkdir(join(lib, "scripts", "b1"), { recursive: true });
+  await mkdir(join(nfs, "agent", "registry"), { recursive: true });
+  await writeFile(join(nfs, "agent", "registry", "library.json"), JSON.stringify([{ name: "s", source: join(lib, "scripts", "b1"), description: "d", wiki: true, guide: "g" }]));
+  const child = spawn(process.execPath, ["src/log-structurer/main.ts"], { env: { PATH: process.env.PATH!, ...req, LIBRARY_ROOTS: lib, SCRIPT_ROOT: join(lib, "scripts") }, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  child.stdout!.on("data", (d) => (out += d));
+  child.stderr!.on("data", (d) => (out += d));
+  try {
+    await until(() => out.includes('library category \\"s\\" left out: its source overlaps the script root (SCRIPT_ROOT)'), 8000);
+  } finally { child.kill("SIGKILL"); }
+});
+
 test("main.ts는 스스로 끝나지 않고, 종료 신호에 임대를 반환", async () => {
   const e = await env();
   await fakeRuntime(e.nfsRoot);

@@ -48,7 +48,7 @@ let scriptRoot = "";
   try { scriptRoot = scriptRootFrom(env.SCRIPT_ROOT, env.NFS_ROOT!, [...extraPathRoots, ...libraryRoots, localRunDir, p.sessionsBase, p.profilesRoot, p.logRoot, p.lotsRoot, p.libraryRoot, p.codeRoot]); } catch (e) { fail((e as Error).message); }
 }
 const scriptTimeoutSec = intEnv("SCRIPT_TIMEOUT_SEC", 300, 86400);
-const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir, scriptRoot), log: (m) => app.log.warn(m) });
+const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir, scriptRoot), scriptRoot, log: (m) => app.log.warn(m) });
 // Code repositories: unset CODE_REPOS_FILE keeps everything as before; a set but broken one stops the server.
 let codeRepos;
 if (env.CODE_REPOS_FILE) {

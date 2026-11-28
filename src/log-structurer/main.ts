@@ -4,7 +4,7 @@ import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { assertLogRootSeparate } from "../agent-server/session-manager.ts";
-import { extraForbidden, parseExtraRoots } from "../shared/extra-paths.ts";
+import { extraForbidden, overlapsReal, parseExtraRoots, scriptRootPath } from "../shared/extra-paths.ts";
 import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { createLibrary, type Category } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
@@ -49,9 +49,14 @@ const idleScanMs = intEnv("IDLE_SCAN_SEC", 3600, 86_400 * 30) * 1000;
 const maxLots = intEnv("MAX_LOTS", 100);
 
 const libraryRoots: string[] = [];
+let scriptRoot = "";
 // A missing, invalid or pre-1.5 profile is a configuration error: stop here, like a bad number.
 try {
   assertLogRootSeparate(env.LOG_ROOT!, env.NFS_ROOT!, runDir);
+  // Same value as the agent servers; the folder may exist only on their hosts, so only its form is checked here.
+  scriptRoot = scriptRootPath(env.SCRIPT_ROOT, env.NFS_ROOT!);
+  // Every lot folder under LOG_ROOT is structured: scripts there would become lot wiki pages (the agent server refuses the same value).
+  if (await overlapsReal(scriptRoot, env.LOG_ROOT!)) throw new Error(`SCRIPT_ROOT: "${scriptRoot}" overlaps LOG_ROOT`);
   for (const w of checkWikiRoots(env.NFS_ROOT!, env.LOG_ROOT!, [runDir])) log({ msg: w });
   // The run folder holds copies of auth.json/models.json: never on NFS.
   const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
@@ -64,7 +69,7 @@ try {
 
 // The Pi limit is per process: every lot shares this one wiki runner.
 const wiki = createWiki({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, profile, runDir, timeoutSec, maxConcurrent, instanceId, log });
-const lib = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, runDir), log: (m) => log({ msg: m }) });
+const lib = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, runDir), scriptRoot, log: (m) => log({ msg: m }) });
 // The built-in lot with no override runs exactly as before (no collection); any other category, or a lot with its own guide, gets one.
 const make = (c: Category) => new Structurer({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, rangeBytes, encodings, passBudgetMs: scanMs, tailSettleMs: scanMs * 5, idleStopMs, now: Date.now, log,

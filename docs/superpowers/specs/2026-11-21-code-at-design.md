@@ -16,7 +16,7 @@
 - 실패로 보는 것: 꺼진 프로파일의 세션이 코드를 읽는 것. 세션이 배포 브랜치 밖의 이력(저장소 원본 폴더)을 읽는 것(예외: 2026-11-24부터 프로파일의 `codePullRequests`를 켠 세션은 `code_pr`로 PR의 병합 전 코드를 `pr/` 아래에서 읽는다. `at/`는 그대로 배포 브랜치의 커밋만 담고, 끈 프로파일은 바뀌지 않는다. `docs/superpowers/specs/2026-11-24-pr-review-design.md`). 읽는 도중에 폴더 내용이 바뀌는 것. 인증 정보가 세션, 로그, 공유 저장소에 남는 것. 설정이 없는 서버에서 지금과 다르게 동작하는 것. 추정한 커밋을 확정된 배포 버전처럼 답하는 것.
 
 ## 지금 동작 (바뀌는 곳)
-- 세션이 읽을 수 있는 곳은 `specFor`(`src/agent-server/session-manager.ts`)가 정한다. 허용 목록은 경로 검사 확장(`path-guard.ts`)과 컨테이너 마운트에 함께 쓰인다. 컨테이너의 마운트는 시작할 때 고정된다.
+- 세션이 읽을 수 있는 곳은 `specFor`(`src/agent-server/session-start.ts`)가 정한다. 허용 목록은 경로 검사 확장(`path-guard.ts`)과 컨테이너 마운트에 함께 쓰인다. 컨테이너의 마운트는 시작할 때 고정된다.
 - 서비스가 세션에 주는 도구는 없다. Pi는 확장이 `pi.registerTool()`로 도구를 더할 수 있고, 프로파일의 `tools` 목록이 `--tools`로 넘어간다(`pi-adapter.ts`).
 - 에이전트 서버는 Pi와 표준 입출력(JSONL)으로만 말한다. Pi의 확장은 `ctx.ui.input()` 같은 대화 요청을 `extension_ui_request`로 내보내고 `extension_ui_response`를 기다린다(Pi 문서 `rpc-extension-ui.md`). 지금 어댑터는 이 요청을 다루지 않는다.
 - 시스템 지시의 `[lot 자료]` 묶음은 `specFor`가 쓴다.

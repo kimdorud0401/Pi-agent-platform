@@ -7,13 +7,13 @@ import { after, test } from "node:test";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
 import { CodeError } from "../../src/agent-server/code-repos.ts";
 import { CODE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
-import { assertLogRootSeparate, BusyError, cleanName, extraForbidden, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
+import { assertLogRootSeparate, BusyError, cleanName, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { readLease, renewLease } from "../../src/shared/lease.ts";
 import { createLibrary } from "../../src/shared/library.ts";
 import type { Category } from "../../src/shared/library.ts";
 import { paths } from "../../src/shared/paths.ts";
-import { parseExtraRoots } from "../../src/shared/extra-paths.ts";
+import { extraForbidden, parseExtraRoots } from "../../src/shared/extra-paths.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const FAKE_PI = path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs");

@@ -25,9 +25,9 @@
 
 | 함께 쓰는 것 | 설명 | 근거 |
 |---|---|---|
-| 프로파일 설정 | 시스템 프롬프트, 스킬, 모델, Pi 설정. 세션 프로세스가 시작될 때마다 프로파일 원본을 복사해 옵니다 | `session-manager.ts` `specFor` |
+| 프로파일 설정 | 시스템 프롬프트, 스킬, 모델, Pi 설정. 세션 프로세스가 시작될 때마다 프로파일 원본을 복사해 옵니다 | `session-start.ts` `specFor` |
 | lot 자료 | 모든 세션이 전체 lot 결과 폴더(위키 포함)와 원본 로그(`LOG_ROOT`)를 읽을 수 있습니다. 같은 lot을 보는 두 세션은 같은 위키를 근거로 답합니다 | `session-manager.ts` `allowedRoots.push(lotsRoot, logRoot)` |
-| 자료 라이브러리 | 등록부(`agent/registry/library.json`)의 카테고리 가운데 그 프로파일이 볼 수 있는 것의 원본과 위키. 같은 프로파일의 세션은 같은 카테고리를 읽습니다(6번) | `session-manager.ts` `specFor`, `shared/library.ts` |
+| 자료 라이브러리 | 등록부(`agent/registry/library.json`)의 카테고리 가운데 그 프로파일이 볼 수 있는 것의 원본과 위키. 같은 프로파일의 세션은 같은 카테고리를 읽습니다(6번) | `session-start.ts` `specFor`, `shared/library.ts` |
 | lot 요약 | lot 세션은 메시지를 보낼 때마다 그 lot의 요약(`overview.md`, 없으면 `summary.md`)이 붙습니다. 프로파일의 `attachLotSummary`가 꺼져 있으면 붙지 않습니다 | `session-manager.ts` `doSend` |
 
 세션 폴더는 경로 차단으로 자기 것만 읽을 수 있습니다. 다른 세션의 기록 파일은 읽을 수 없습니다. 기본 도구는 읽기 전용(`read`, `grep`, `find`, `ls`)입니다.

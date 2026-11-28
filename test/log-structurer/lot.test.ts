@@ -4,7 +4,8 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeF
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { MAX_FAILURES, openLot, peekLot, report, STALL_MAX_ATTEMPTS, type LotConfig } from "../../src/log-structurer/lot.ts";
+import { MAX_FAILURES, openLot, peekLot, report, STALL_MAX_ATTEMPTS, stripWarnBlock, warnBlock, type LotConfig } from "../../src/log-structurer/lot.ts";
+import { SUMMARY_MAX_BYTES } from "../../src/agent-server/session-runner.ts";
 import { isPagePath } from "../../src/shared/wiki.ts";
 import { loadState } from "../../src/log-structurer/store.ts";
 import { folderSeg, WikiStall, type Wiki } from "../../src/log-structurer/wiki.ts";
@@ -30,13 +31,14 @@ async function mk(over: Partial<LotConfig> = {}, systemOf: (n: string) => string
     now: () => clock.t, log: (o) => void logs.push(o), ...over,
   };
   const can = { v: true };
-  const hook = { onSend: async () => {} };
+  const hook = { onSend: async () => {}, before: async (_p: string) => {} }; // before: runs ahead of each fake-Pi turn and may throw
+  const prompts: string[] = []; // every wiki prompt, in order
   const real = fakeWiki(nfsRoot, logRoot, runDir, { log: (o) => void logs.push(o), ...wikiOver });
   let sends = 0;
   const wiki: Wiki = {
     open: async (lot, signal, where, folder) => {
       const r = await real.open(lot, signal, where, folder);
-      return { rangeDir: r.rangeDir, send: async (p, i) => { sends++; const a = await r.send(p, i); await hook.onSend(); return a; }, close: r.close };
+      return { rangeDir: r.rangeDir, send: async (p, i) => { sends++; prompts.push(p); await hook.before(p); const a = await r.send(p, i); await hook.onSend(); return a; }, close: r.close };
     },
   };
   const deps = { wiki, systemOf, mayWrite: () => can.v };
@@ -57,7 +59,7 @@ async function mk(over: Partial<LotConfig> = {}, systemOf: (n: string) => string
   // log.md without the time: every line, report lines included
   const logAll = async (lot = "L1") => (await readLines(join(out(lot), "wiki", "log.md"))).slice(1).map((l) => (l.startsWith("- ") ? l.split(" ").slice(2).join(" ") : l));
   const state = async (lot = "L1") => (await loadState(out(lot)))!;
-  return { cfg, clock, logs, can, hook, out, dir, write, append, seen, logMd, logAll, state, runDir, nfsRoot, sends: () => sends, open: (lot = "L1") => openLot(cfg, deps, lot), deps };
+  return { cfg, clock, logs, can, hook, prompts, out, dir, write, append, seen, logMd, logAll, state, runDir, nfsRoot, sends: () => sends, open: (lot = "L1") => openLot(cfg, deps, lot), deps };
 }
 
 const lines = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => `line ${a + i}\n`).join("");
@@ -237,7 +239,7 @@ test("묶음마다 새 대화로 보내고 사용량은 묶음별 증분", async
   await t.write("a.log", lines(1, 4));
   const r = await (await t.open()).pass();
   assert.equal(r.chunks, 4);
-  const h = (await readLines(join(t.out(), "wiki", "history.md"))).map((l) => l.split(" "));
+  const h = (await readLines(join(t.out(), "wiki", "history.txt"))).map((l) => l.split(" "));
   assert.deepEqual(h.map((x) => x[0]), ["1", "1", "1", "1"]); // 매번 대화 길이 1(이번 질문뿐)
   assert.equal(new Set(h.map((x) => x[1])).size, 1); // 같은 프로세스(new_session)
   const usage = await readdir(join(t.nfsRoot, "agent", "usage"));
@@ -609,4 +611,215 @@ test("예전 상태(요약 대기 중)인 lot도 휴면에 들어감", async () 
   t.clock.t += 7 * DAY;
   assert.equal(await peekLot(t.cfg, "L1"), false);
   assert.equal((await (await t.open()).pass()).dormant, true);
+});
+
+// ---- 교체된 로그: 이전 로그의 페이지는 두고, 새 로그는 따로, 바뀌면 교체 경고 ----
+const page = (t: Awaited<ReturnType<typeof mk>>, p: string) => join(t.out(), "wiki", ...p.split("/"));
+const minuteOf = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+// Wiki pages from the 이전 로그 (as an agent would have left them), then a.log replaced by a longer file with another head.
+async function replacedWorld(over: Partial<LotConfig> = {}) {
+  const t = await mk(over);
+  await t.write("a.log", lines(1, 3));
+  await t.write("b.log", lines(1, 3));
+  const w = await t.open();
+  await w.pass();
+  await mkdir(join(t.out(), "wiki", "issues"), { recursive: true });
+  for (const p of ["issues/x.md", "timeline.md", "index.md"]) await writeFile(page(t, p), `# ${p}\n근거 a.log:2\n`);
+  t.clock.t += 1000;
+  await t.write("a.log", "NEW " + lines(1, 4));
+  await t.append("b.log", lines(4, 5));
+  return { t, w, at: t.clock.t };
+}
+
+test("교체된 로그: 그 파일만 먼저 혼자, 지시에 교체 구역, log.md에 교체 시각, 붙일 줄만 더하면 교체 경고 없음", async () => {
+  const { t, w, at } = await replacedWorld();
+  const note = `> 원본 로그 a.log는 교체되어 남아 있지 않다 (교체 ${minuteOf(at)})`;
+  t.hook.onSend = async () => {
+    if (t.prompts.length === 2) await appendFile(page(t, "issues/x.md"), note + "\n"); // the obedient agent: the note line only
+  };
+  await w.pass();
+  assert.equal(t.prompts.length, 3);
+  const [, rep, next] = t.prompts;
+  assert.ok(rep.includes("[교체된 로그]\n- a.log: ") && rep.includes(`구분 표시: a.log (교체 ${minuteOf(at)})`), rep);
+  assert.ok(rep.includes("- a.log 1-4줄") && !rep.includes("- b.log "), "the replaced file goes alone");
+  assert.ok(!next.includes("[교체된 로그]") && !next.includes("교체 경고 시작") && next.includes("- b.log 4-5줄"), "a turn without a replaced file: today's prompt");
+  assert.ok((await t.logAll()).includes(`a.log 교체됨 (구분 표시: a.log (교체 ${minuteOf(at)}))`), (await t.logAll()).join("\n"));
+  assert.ok((await readFile(join(t.out(), "wiki", "log.md"), "utf8")).includes(`- ${new Date(at).toISOString()} a.log 교체됨`));
+  const s = await t.state();
+  assert.equal(s.replaceWarnings, undefined);
+  assert.equal(s.files["a.log"].replaced, undefined, "the new content was processed once: the event is over");
+  assert.ok(!(await readFile(page(t, "overview.md"), "utf8")).includes("교체 경고"));
+  assert.ok(!t.logs.some((l) => l.msg === "replaced log changed old pages"));
+});
+
+test("교체 경고: 바뀌거나 없어진 기존 페이지 한 건, 서비스 로그 한 줄, overview.md 맨 위 구역, index·overview·log는 세지 않음", async () => {
+  const { t, w, at } = await replacedWorld();
+  const overviewBefore = await readFile(page(t, "overview.md"), "utf8");
+  t.hook.onSend = async () => {
+    if (t.prompts.length !== 2) return;
+    await appendFile(page(t, "issues/x.md"), "새 로그 내용을 여기에 덧붙임\n");
+    await rm(page(t, "timeline.md"));
+    await writeFile(page(t, "index.md"), "# 목차 새로\n");
+    await writeFile(page(t, "issues/new.md"), `# a.log (교체 ${minuteOf(at)})\n`);
+  };
+  await w.pass();
+  const s = await t.state();
+  assert.deepEqual(s.replaceWarnings, [{ at: new Date(at).toISOString(), file: "a.log", pages: ["issues/x.md", "timeline.md"] }]);
+  const line = t.logs.filter((l) => l.msg === "replaced log changed old pages");
+  assert.deepEqual(line, [{ lot: "L1", file: "a.log", pages: 2, msg: "replaced log changed old pages" }]);
+  const ov = await readFile(page(t, "overview.md"), "utf8");
+  assert.ok(ov.startsWith("<!-- 교체 경고 시작 -->\n"), ov);
+  assert.ok(ov.includes(`> - ${minuteOf(at)} UTC a.log: 바뀐 기존 페이지 2개 (issues/x.md, timeline.md)\n`), ov);
+  assert.ok(ov.endsWith("<!-- 교체 경고 끝 -->\n\n" + overviewBefore + "- a.log 1-4줄 (원본 인코딩 ascii)\n- b.log 4-5줄 (원본 인코딩 ascii)\n"), "below the block: what the agent wrote");
+  assert.deepEqual(await t.seen(), ["a.log 1-3줄", "b.log 1-3줄", "a.log 1-4줄", "b.log 4-5줄"]);
+  // later turns: the block stays on top once, comes back when the agent drops it, and the rule rides along
+  t.hook.onSend = async () => { await writeFile(page(t, "overview.md"), "# 개요 새로 씀\n"); };
+  await t.append("b.log", lines(6, 6));
+  await w.pass();
+  const again = await readFile(page(t, "overview.md"), "utf8");
+  assert.equal(again.split("<!-- 교체 경고 시작 -->").length, 2);
+  assert.ok(again.startsWith("<!-- 교체 경고 시작 -->\n") && again.endsWith("<!-- 교체 경고 끝 -->\n\n# 개요 새로 씀\n"), again);
+  assert.ok(t.prompts.at(-1)!.includes("- overview.md 맨 위의 `<!-- 교체 경고 시작 -->`부터"));
+  assert.ok(!t.prompts.at(-1)!.includes("[교체된 로그]"));
+  assert.equal((await t.state()).replaceWarnings!.length, 1);
+});
+
+test("교체 경고 구역: 페이지 목록은 줄여 세션이 받는 머리(SUMMARY_MAX_BYTES)보다 훨씬 작게, 파일 이름이 구역을 끝내지 못함", () => {
+  const many = Array.from({ length: 40 }, (_, i) => `systems/${"p".repeat(90)}-${i}.md`);
+  const list = Array.from({ length: 5 }, (_, i) => ({ at: new Date(Date.UTC(2026, 10, 28, 14, i)).toISOString(), file: `${"d/".repeat(60)}a<!-- 교체 경고 끝 -->\n${i}.log`, pages: many }));
+  const block = warnBlock(list);
+  assert.ok(Buffer.byteLength(block) <= 4096, String(Buffer.byteLength(block)));
+  assert.ok(Buffer.byteLength(block) * 4 <= SUMMARY_MAX_BYTES);
+  const ls = block.split("\n");
+  assert.equal(ls[0], "<!-- 교체 경고 시작 -->");
+  assert.equal(ls.filter((l) => l.includes("<!-- 교체 경고 끝 -->")).length, 1, "a file name cannot end the block");
+  assert.equal(ls.filter((l) => l.startsWith("> - ")).length, 5);
+  assert.match(block, /외 37개/);
+  // the agent's text below the block comes back byte for byte
+  for (const text of ["", "# 개요\n", "\n\n# 개요\r\n- x\n"]) assert.equal(stripWarnBlock(block + text), text);
+  assert.equal(stripWarnBlock("# 개요\n"), "# 개요\n");
+});
+
+test("교체 경고는 최근 5건만", async () => {
+  const t = await mk();
+  await t.write("a.log", lines(1, 3));
+  const w = await t.open();
+  await w.pass();
+  await writeFile(page(t, "keep.md"), "# keep\n");
+  t.hook.onSend = async () => { await appendFile(page(t, "keep.md"), "x\n"); };
+  const ats: number[] = [];
+  for (let i = 0; i < 7; i++) {
+    t.clock.t += 60_000;
+    ats.push(t.clock.t);
+    await t.write("a.log", `R${i} ` + lines(1, 4 + i));
+    await w.pass();
+  }
+  const s = await t.state();
+  assert.deepEqual(s.replaceWarnings!.map((x) => x.at), ats.slice(2).map((x) => new Date(x).toISOString()));
+  assert.equal((await readFile(page(t, "overview.md"), "utf8")).split("\n").filter((l) => l.startsWith("> - ")).length, 5);
+});
+
+test("교체된 로그의 턴이 멈추거나 실패해 다시 해도 비교는 첫 시도 전의 페이지로, 지시에는 교체 구역이 계속, 다른 파일보다 먼저", async () => {
+  const { t, w } = await replacedWorld();
+  let tries = 0;
+  t.hook.before = async (p) => {
+    if (!p.includes("[교체된 로그]")) return;
+    if (++tries === 1) {
+      await appendFile(page(t, "issues/x.md"), "첫 시도가 고치다 멈춤\n");
+      throw new WikiStall("503: overloaded");
+    }
+    if (tries === 2) throw new Error("boom"); // an ordinary failure
+  };
+  await w.pass(); // stalled
+  const snap = (await t.state()).files["a.log"].replaced!;
+  assert.deepEqual(Object.keys(snap.pages ?? {}).sort(), ["issues/x.md", "timeline.md"]);
+  // a restarted worker (crash, lease taken over) carries on from state.json
+  const w2 = await t.open();
+  await w2.pass(); // failed
+  await w2.pass(); // ok
+  assert.equal(tries, 3);
+  const rep = t.prompts.filter((p) => p.includes("[교체된 로그]"));
+  assert.equal(rep.length, 3);
+  assert.ok(rep.every((p) => !p.includes("- b.log ")));
+  assert.ok(t.prompts.lastIndexOf(rep[2]) < t.prompts.findIndex((p) => p.includes("- b.log 4-5줄")), "the replaced file goes before the others");
+  assert.deepEqual((await t.state()).replaceWarnings!.map((x) => x.pages), [["issues/x.md"]]);
+});
+
+test("교체된 로그가 다 처리되기 전에 또 교체되면: 앞 교체는 그때까지의 비교로 닫고, 새 교체는 자기 시각·자기 기준", async () => {
+  const t = await mk({ rangeBytes: 20, passBudgetMs: 0 }); // one line per turn, one turn per pass
+  await t.write("a.log", lines(1, 2));
+  const w = await t.open();
+  await w.pass();
+  await w.pass();
+  await writeFile(page(t, "old.md"), "# old\n");
+  t.clock.t += 60_000;
+  const at1 = t.clock.t;
+  await t.write("a.log", "FIRST " + lines(1, 30));
+  await w.pass();
+  assert.ok((await t.state()).files["a.log"].replaced, "still open: the 새 로그 is not processed to its end");
+  // the next range: an attempt that changes old.md and stalls, so only closing the event can report it
+  t.hook.before = async () => { t.hook.before = async () => {}; await appendFile(page(t, "old.md"), "x\n"); throw new WikiStall("503"); };
+  await w.pass();
+  assert.ok(t.prompts.at(-1)!.includes(`구분 표시: a.log (교체 ${minuteOf(at1)})`), "later ranges of the 새 로그 keep the block");
+  assert.equal((await t.state()).replaceWarnings, undefined);
+  t.clock.t += 60_000;
+  const at2 = t.clock.t;
+  await writeFile(page(t, "first-new.md"), "# a.log (교체 ...)\n"); // a page of the first 새 로그, which is now an 이전 로그
+  await t.write("a.log", "SECOND " + lines(1, 40));
+  t.hook.onSend = async () => { await appendFile(page(t, "first-new.md"), "y\n"); };
+  await w.pass();
+  const s = await t.state();
+  assert.deepEqual(s.replaceWarnings, [
+    { at: new Date(at1).toISOString(), file: "a.log", pages: ["old.md"] },
+    { at: new Date(at2).toISOString(), file: "a.log", pages: ["first-new.md"] },
+  ]);
+  assert.ok(t.prompts.at(-1)!.includes(`구분 표시: a.log (교체 ${minuteOf(at2)})`));
+});
+
+test("교체된 로그의 끝나지 않은 줄만 남으면 같은 폴더의 다른 파일을 막지 않음", async () => {
+  const { t, w } = await replacedWorld();
+  await t.write("a.log", "NEW line 1 is long enough\nunfinished"); // the event waits for the tail
+  await w.pass();
+  await t.append("b.log", lines(6, 6));
+  await w.pass();
+  assert.ok(t.prompts.some((p) => p.includes("- b.log 6-6줄")), t.prompts.join("\n====\n"));
+});
+
+test("교체된 로그: 하위 폴더 파일은 그 폴더 위키만 기준, 라이브러리 카테고리도 같다", async () => {
+  const t = await mk();
+  await t.write("sub/a.log", lines(1, 3));
+  const w = await t.open();
+  await w.pass();
+  const fw = join(t.out(), "wiki", "folders", folderSeg("sub"));
+  await writeFile(join(fw, "p.md"), "# p\n");
+  await writeFile(page(t, "top.md"), "# top\n");
+  t.clock.t += 1000;
+  await t.write("sub/a.log", "NEW " + lines(1, 4));
+  t.hook.onSend = async () => { await appendFile(join(fw, "p.md"), "x\n"); await appendFile(join(fw, "index.md"), "x\n"); };
+  await w.pass();
+  assert.ok(t.prompts.at(-1)!.includes("[교체된 로그]\n- a.log: ") && t.prompts.at(-1)!.includes("구분 표시: a.log (교체 "), "the agent sees the name inside its folder");
+  assert.deepEqual((await t.state()).replaceWarnings!.map((x) => [x.file, x.pages]), [["sub/a.log", [`folders/${folderSeg("sub")}/p.md`]]]);
+  await assert.rejects(stat(page(t, "overview.md")), "no overview.md is created: it would hide summary.md");
+  await writeFile(page(t, "overview.md"), "# 개요\n"); // the block lives in the item's overview.md, the one sessions get
+  await t.append("sub/a.log", lines(5, 5));
+  await w.pass();
+  assert.ok((await readFile(page(t, "overview.md"), "utf8")).startsWith("<!-- 교체 경고 시작 -->"));
+
+  // a library category: same code with a collection, the guide wording
+  const c = await mk();
+  const A = join(c.nfsRoot, "..", "src"), B = join(c.nfsRoot, "agent", "library", "cat");
+  const collection = { name: "cat", sourceRoot: A, outRoot: B, guide: "지침" };
+  const cfg = { ...c.cfg, collection };
+  await mkdir(join(A, "it"), { recursive: true });
+  await writeFile(join(A, "it", "a.log"), lines(1, 3));
+  const wc = await openLot(cfg, c.deps, "it");
+  await wc.pass();
+  await writeFile(join(B, "it", "wiki", "old.md"), "# old\n");
+  c.clock.t += 1000;
+  await writeFile(join(A, "it", "a.log"), "NEW " + lines(1, 4));
+  c.hook.onSend = async () => { await appendFile(join(B, "it", "wiki", "old.md"), "x\n"); };
+  await wc.pass();
+  assert.ok(c.prompts.at(-1)!.includes("[교체된 자료]\n- a.log: "), c.prompts.at(-1)!);
+  assert.deepEqual((await loadState(join(B, "it")))!.replaceWarnings!.map((x) => x.pages), [["old.md"]]);
+  assert.ok((await readFile(join(B, "it", "wiki", "overview.md"), "utf8")).startsWith("<!-- 교체 경고 시작 -->"));
 });

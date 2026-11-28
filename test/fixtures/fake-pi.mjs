@@ -117,11 +117,11 @@ function handle(c) {
       // Lot wiki prompts (they carry "[새 로그 범위]"): markers inside the range files pick the behaviour. A normal turn emits a read
       // tool_start per range file (not with __wikinoread__) and appends each header line up to " →" to overview.md in the cwd (the wiki
       // folder); __wikiargs__ also dumps argv, the guard env, the prompt and the range files to args.md, __wikireport__ ends with
-      // "자세히:"/"훑음:" lines. history.md gets "<conversation length> <pid>" per wiki prompt (1 = fresh conversation; same pid = same process).
+      // "자세히:"/"훑음:" lines. history.txt gets "<conversation length> <pid>" per wiki prompt (1 = fresh conversation; same pid = same process).
       // Markers: __wikihang__ hangs silently, __wikihangout__ streams some text then hangs, __wikifail__ errors without a message,
       // __wiki503__ errors with "503: ...", __wikiempty__ stops with no text, __wikilength__ stops with stopReason "length".
       if (m.includes("[새 로그 범위]")) {
-        fs.appendFileSync("history.md", `${messages.length} ${process.pid}\n`);
+        fs.appendFileSync("history.txt", `${messages.length} ${process.pid}\n`);
         // Header lines "- <file> <a>-<b>줄 (원본 인코딩 <enc>) → <range file>"; the markers ride in the range files.
         const all = m.split("\n");
         const from = all.indexOf("[새 로그 범위]") + 1;

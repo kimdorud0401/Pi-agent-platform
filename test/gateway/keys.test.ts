@@ -192,11 +192,14 @@ test("바뀌지 않은 파일은 다시 읽지 않음 (캐시 사용)", async (t
   const a = new KeyStore(f);
   const b = new KeyStore(f);
   const { key } = await a.issue({ subject: "sysA", profiles: ["p1"] });
+  // A whole-second mtime: a Date holds milliseconds only, so a sub-millisecond mtime could never be restored exactly.
+  const pinned = new Date(Math.floor(Date.now() / 1000) * 1000 - 10_000);
+  utimesSync(f, pinned, pinned);
   assert.equal((await b.verify(key))?.subject, "sysA"); // fills B's cache
   const before = statSync(f);
   // Same-size in-place edit ("sysA" -> "sysB"), then restore the mtime so only a re-read could notice.
   await writeFile(f, (await readFile(f, "utf8")).replace('"sysA"', '"sysB"'));
-  utimesSync(f, before.atime, before.mtime);
+  utimesSync(f, pinned, pinned);
   const after = statSync(f);
   if (after.mtimeMs !== before.mtimeMs || after.size !== before.size) {
     return t.skip("이 파일 시스템은 mtime을 정확히 되돌릴 수 없음");

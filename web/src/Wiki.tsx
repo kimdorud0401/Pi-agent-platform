@@ -4,6 +4,7 @@ import { Md } from "./md.ts";
 import { fmt } from "./admin/time.ts";
 import { wikiTitle, wikiUrl } from "./library.ts";
 import { firstPage, resolveWikiLink } from "./wiki-link.ts";
+import { wikiView } from "./wiki-head.ts";
 
 type Page = { path: string; title: string; bytes: number; updatedAt: string };
 
@@ -43,7 +44,7 @@ export function Wiki({ category, item }: { category: string; item: string }) {
           </li>)}</ul>
         </nav>
         <div className="wiki-body md" ref={body} role="region" aria-busy={text === null && !err} tabIndex={0} aria-label={open ?? "위키 본문"}>
-          {text !== null && <Md text={text} components={{
+          {text !== null && <Md text={wikiView(text)} components={{
             a: ({ href = "", children }) => {
               const to = open ? resolveWikiLink(open, href) : null;
               if (to && known(to)) return <a href="#" onClick={(e) => { e.preventDefault(); go(to); }}>{children}</a>;

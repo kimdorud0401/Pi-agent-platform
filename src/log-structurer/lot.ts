@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { writeText } from "../shared/json-file.ts";
 import { basename, join } from "node:path";
 import { listLogFiles } from "../shared/log-files.ts";
 import { paths } from "../shared/paths.ts";
@@ -118,13 +119,17 @@ export function stripWarnBlock(text: string): string {
 }
 // With no 교체 경고 the block is taken out (the operator deleted replaceWarnings) and overview.md is otherwise left as it is. A missing
 // overview.md is not created: a block-only file would hide the older summary.md that sessions fall back to; the next turn that writes
-// overview.md gets the block.
-async function writeWarnBlock(wiki: string, list: ReplaceWarning[] | undefined): Promise<void> {
+// overview.md gets the block. Written like state.json (temporary file, rename); anything but a regular file (a link, a folder) is left
+// alone: false.
+async function writeWarnBlock(wiki: string, list: ReplaceWarning[] | undefined): Promise<boolean> {
   const file = join(wiki, "overview.md");
-  const text = await readFile(file, "utf8").catch((e) => { if (e.code === "ENOENT") return null; throw e; });
-  if (text === null) return;
+  const st = await lstat(file).catch((e) => { if (e.code === "ENOENT") return null; throw e; });
+  if (!st) return true;
+  if (!st.isFile()) return false;
+  const text = await readFile(file, "utf8");
   const next = (list?.length ? warnBlock(list) : "") + stripWarnBlock(text);
-  if (next !== text) await writeFile(file, next);
+  if (next !== text) await writeText(file, next);
+  return true;
 }
 
 export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promise<LotWorker> {
@@ -138,7 +143,11 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
   let cursor = 0; // rotation when more than MAX_TURN_FILES files have new lines
   let dirTurn = 0; // rotation of the folder a pass starts with, so a busy folder cannot starve the others
   // The block is a notice: an error with overview.md must not undo the turn's bookkeeping (the range would be sent again, uncounted, forever).
-  const warnBlockSafe = () => writeWarnBlock(wiki, state.replaceWarnings).catch((e) => cfg.log({ lot, msg: "overview block failed", code: e?.code ?? errMsg(e) }));
+  let oddOverview = false; // overview.md is not a regular file: logged once, until it is one again
+  const warnBlockSafe = () => writeWarnBlock(wiki, state.replaceWarnings).then((ok) => {
+    if (!ok && !oddOverview) cfg.log({ lot, msg: "overview.md is not a regular file, block skipped" });
+    oddOverview = !ok;
+  }, (e) => cfg.log({ lot, msg: "overview block failed", code: e?.code ?? errMsg(e) }));
 
   // A folder's pages, relative to its wiki: a subfolder's wiki/folders/<seg>/, the item folder's everything but folders/.
   const pagesOf = async (dir: string) =>

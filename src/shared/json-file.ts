@@ -13,11 +13,14 @@ export async function readJson<T>(file: string): Promise<T | null> {
   return JSON.parse(text) as T;
 }
 
-// Temp file in the same folder so rename is atomic; unique name because several servers share NFS.
-export async function writeJson(file: string, value: unknown): Promise<void> {
+export const writeJson = (file: string, value: unknown): Promise<void> => writeText(file, JSON.stringify(value, null, 2));
+
+// Temp file in the same folder so rename is atomic; unique name because several servers share NFS. The rename replaces a link at `file`
+// instead of writing through it.
+export async function writeText(file: string, text: string): Promise<void> {
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
-    await writeFile(tmp, JSON.stringify(value, null, 2));
+    await writeFile(tmp, text);
     // Windows refuses to replace a file that a reader has open at that instant (EPERM/EACCES/EBUSY); readers close within ms, so retry up to 10 times (11 attempts, at most 550 ms).
     for (let i = 0; ; i++) {
       try { await rename(tmp, file); break; } catch (e: any) {

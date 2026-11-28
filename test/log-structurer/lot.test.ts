@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { appendFile, chmod, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -994,12 +994,47 @@ test("라이브러리 카테고리(지침 문구): 붙일 줄은 '원본 자료'
 test("overview.md 구역을 읽거나 쓰다 오류가 나도 턴의 결과는 그대로(처리 위치 저장, 실패로 세지 않음), 오류 코드를 한 줄 로그", async () => {
   const t = await mk();
   await t.write("a.log", lines(1, 3));
-  t.hook.onSend = async () => { await rm(page(t, "overview.md")); await mkdir(page(t, "overview.md")); }; // reading it now fails (EISDIR)
+  // overview.md is a regular file with a stale block (so the service must rewrite it), and that rewrite fails: Windows refuses to rename
+  // over a read-only file (EPERM), elsewhere the wiki folder is made read-only (log.md exists, so the turn's own appends still work).
+  const ro = process.platform === "win32" ? page(t, "overview.md") : join(t.out(), "wiki");
+  t.hook.onSend = async () => {
+    await writeFile(page(t, "overview.md"), warnBlock([{ at: "2026-11-28T14:05:00.000Z", file: "a.log", pages: ["x.md"] }]) + "# 개요\n");
+    await writeFile(page(t, "log.md"), "# 처리 기록\n");
+    await chmod(ro, process.platform === "win32" ? 0o444 : 0o555);
+  };
   const r = await (await t.open()).pass();
+  await chmod(ro, process.platform === "win32" ? 0o666 : 0o755);
   assert.equal(r.failed, false);
   const f = (await t.state()).files["a.log"];
   assert.deepEqual([f.offset, f.failures], [Buffer.byteLength(lines(1, 3)), undefined]);
   const bad = t.logs.filter((l) => l.msg === "overview block failed");
   assert.equal(bad.length, 1);
   assert.equal(typeof bad[0].code, "string");
+});
+
+test("overview.md 구역은 임시 파일과 이름 바꾸기로 쓰고 링크를 따라 쓰지 않음, 보통 파일이 아니면 구역을 건너뛰고 한 번만 로그", async () => {
+  const { t, w } = await replacedWorld();
+  t.hook.onSend = async () => { if (t.prompts.at(-1)!.includes("[교체된 로그]")) await appendFile(page(t, "issues/x.md"), "고침\n"); };
+  await w.pass();
+  assert.equal((await t.state()).replaceWarnings!.length, 1);
+  const outside = join(t.out(), "outside.md");
+  // a hard link (no privilege needed): the block replaces the link and the other file stays as it was
+  await writeFile(outside, "# 밖의 파일\n");
+  t.hook.onSend = async () => { await rm(page(t, "overview.md")); await link(outside, page(t, "overview.md")); };
+  await t.append("b.log", lines(6, 6));
+  await w.pass();
+  assert.equal(await readFile(outside, "utf8"), "# 밖의 파일\n");
+  assert.ok((await readFile(page(t, "overview.md"), "utf8")).startsWith("<!-- 교체 경고 시작 -->\n"));
+  // a symbolic link where the platform lets us make one: skipped, the target untouched
+  let sym = true;
+  t.hook.onSend = async () => { await rm(page(t, "overview.md")); await symlink(outside, page(t, "overview.md"), "file").catch(() => { sym = false; }); };
+  await t.append("b.log", lines(7, 7));
+  await w.pass();
+  if (sym) assert.equal(await readFile(outside, "utf8"), "# 밖의 파일\n");
+  await rm(page(t, "overview.md"), { force: true });
+  // not a regular file: skipped, logged once however many turns
+  t.hook.onSend = async () => { await rm(page(t, "overview.md"), { force: true, recursive: true }); await mkdir(page(t, "overview.md")); };
+  for (const n of [8, 9]) { await t.append("b.log", lines(n, n)); await w.pass(); }
+  assert.equal(t.logs.filter((l) => l.msg === "overview.md is not a regular file, block skipped").length, 1);
+  assert.ok(!t.logs.some((l) => l.msg === "overview block failed"));
 });

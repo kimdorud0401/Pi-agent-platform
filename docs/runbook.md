@@ -2372,7 +2372,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 | `[start] log-structurer not started (profile "<이름>" not found under NFS_ROOT/agent/profiles; create it, then restart)` | 위키 프로파일이 없습니다 | 위키가 필요하면 프로파일을 만들고 실행기를 다시 시작합니다(14장) |
 | `[start] messenger-bridge not started (BRIDGE_KEY is empty)` | 메신저 키가 없습니다 | 메신저가 필요하면 키를 넣습니다(15장) |
 | 다른 PC에서 로그인하면 POST가 403 | `PUBLIC_URL`이 그 PC가 여는 주소와 다릅니다 | `PUBLIC_URL`을 그 주소로 바꿉니다 |
-| https로 바꿨는데 로그인이 유지되지 않음 | 예시 파일의 `COOKIE_SECURE=false`가 그대로입니다 | `COOKIE_SECURE`를 지우거나(비우면 https일 때 자동으로 켬) `true`로 바꿉니다 |
+| https로 바꿨는데 로그인이 유지되지 않음 | 설정 파일에 `COOKIE_SECURE=false`를 직접 적어 두었습니다(예시 파일은 비어 있어 https면 저절로 켜집니다) | 그 줄을 비우거나 `true`로 바꿉니다 |
 | `EXTRA_PATH_ROOTS: "<경로>" overlaps a folder that must stay private` | 추가 경로 루트가 설치 폴더나 데이터 폴더를 품습니다 | 설치 폴더 밖의 폴더를 루트로 씁니다(19장) |
 
 ### 참고: 설정 파일 (`single-node.env`)
@@ -2391,7 +2391,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
   - 메신저 연결: `BRIDGE_KEY`가 있을 때만. `PORT=<BRIDGE_PORT>`, `GATEWAY_URL`은 `http://127.0.0.1:<GATEWAY_PORT>`로 자동.
   - 빠진 것은 이유를 한 줄 출력합니다.
 - **접속**: `PUBLIC_URL`의 기본은 `http://localhost:<GATEWAY_PORT>`입니다. 다른 PC에서 접속하면 그 주소로 바꿉니다(여럿이면 쉼표로).
-- **`COOKIE_SECURE`**: 파일에서 비우면 `PUBLIC_URL`이 모두 https일 때만 켭니다. 다만 예시 파일에는 `COOKIE_SECURE=false`가 적혀 있어, 처음 만든 파일은 꺼진 상태입니다. https로 바꿀 때는 이 줄을 비우거나 `true`로 바꿉니다.
+- **`COOKIE_SECURE`**: 파일에서 비우면 `PUBLIC_URL`이 모두 https일 때만 켭니다. 예시 파일의 `COOKIE_SECURE=`도 비어 있어, 처음 만든 파일은 `PUBLIC_URL`이 https이면 켜지고 http이면 꺼집니다. 예전 예시 파일로 만든 설정 파일에 `COOKIE_SECURE=false`가 있으면 https로 바꿀 때 그 줄을 비우거나 `true`로 바꿉니다.
 - **로그**: 화면에 `[서비스 이름]`을 앞에 붙여 나오고, `data/run-logs/<서비스>.log`에도 이어 씁니다. 지우거나 나눠 보관하는 것은 운영자가 합니다.
 - **다시 시작**: 서비스가 죽으면 5초 뒤 다시 띄웁니다. 시작 5초 안에 죽으면 설정 오류로 보고 원인 한 줄을 남긴 채 전체를 멈추고 1로 끝납니다.
 - **부팅 시 시작**은 하지 않습니다. 필요하면 Linux는 `start.sh`를 systemd의 `ExecStart`로, Windows는 작업 스케줄러에서 `start.bat`을 실행하게 등록합니다.

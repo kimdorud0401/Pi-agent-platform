@@ -197,7 +197,7 @@
    - 첫 줄은 폴더와 그 안의 모든 것의 소유자를 `ops`, 그룹을 `agentsvc`로 바꿉니다.
    - 둘째 줄은 소유자에게 읽기·쓰기를, 그룹에게 읽기를 주고, 그 밖의 계정에서는 모든 권한을 뺍니다(`X`는 폴더에만 들어가기 권한을 준다는 뜻입니다).
 
-3. 프로파일 폴더의 권한을 정합니다. 아래 세 줄은 함께 실행합니다.
+3. 프로파일 폴더의 권한을 정합니다. 아래 네 줄은 함께 실행합니다.
    ```sh
    chown -R ops <NFS>/agent/profiles
    setfacl -R -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/profiles
@@ -675,7 +675,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 관리자가 관리 화면 **스킬**에서 폴더(`SKILL.md`와 보조 파일)를 올리면 보관함에 저장됩니다. 프로파일 화면의 "스킬"에서 골라 `agent/skills/<이름>/`으로 **복사**합니다. 보관함의 스킬을 다시 올리면 그 스킬을 쓰는 프로파일의 사본도 다시 복사됩니다.
 - 손으로 둔 `agent/skills/` 폴더는 그대로 두며 "프로파일 전용"으로 보입니다. 같은 이름의 손으로 둔 폴더가 있으면 409입니다.
 - 올릴 폴더 이름이 스킬 이름입니다. 보관함에는 스킬을 200개까지 둡니다.
-- 업로드 한도: 파일 50개, 합계 2 MiB, 한 파일 1 MiB, 경로는 6단계 이하이고 `A-Za-z0-9._-`만, 대소문자만 다른 중복 불가, 맨 위에 `SKILL.md` 하나.
+- 업로드 한도: 파일 50개, 합계 2 MiB, 한 파일 1 MiB, 경로는 6단계 이하이고 `A-Za-z0-9._-`만, 대소문자만 다른 중복 불가, 맨 위에 `SKILL.md` 하나. 경로의 마디가 `.`·`..`이거나 `.`으로 끝나거나 Windows 장치 이름(`con`, `nul`, `com1` 등. 확장자가 붙어도)이면 거부하고, 같은 이름이 파일이면서 폴더이면 거부합니다.
 - `SKILL.md` 머리말: 한 줄짜리 `name`(폴더 이름과 같아야 함, 소문자·숫자·하이픈 64자 이하)과 `description`(1024자 이하).
 - `.`으로 시작하는 보관함 폴더는 작업용이라 목록에 나오지 않습니다.
 - 실제 Pi 1.5.2에서 확인한 것: 보관함에서 복사한 스킬이 `get_commands`에 `skill:<이름>`으로 나오고, `/skill:<이름>`이 `<skill>` 블록으로 펼쳐지며, 프롬프트의 스킬 목록에도 들어갑니다. **`description`이 없는 스킬은 Pi가 아예 읽지 않습니다**(명령도 목록도 없음). Pi는 폴더와 다른 `name`이면 머리말의 `name`을 명령 이름으로 쓰고, 대문자, 여러 줄, 1024자가 넘는 description도 받아들입니다. 이 화면이 그런 값을 거부하는 것은 "보관함 폴더 이름 = 명령 이름"을 지키기 위한 더 엄격한 규칙입니다.
@@ -763,6 +763,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | 관문 `WEB_DIR has no index.html: …` | 화면 폴더가 비었습니다 | `npm run build:web`을 하거나 경로를 고칩니다(11장) |
 | 에이전트 서버 `<이름> must be an integer between 1 and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_*`, `SCRIPT_TIMEOUT_SEC` 값이 범위 밖입니다 | 표의 범위로 고칩니다 |
 | 에이전트 서버 `LOG_ROOT must not be, contain or lie inside …` | `LOG_ROOT`가 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`과 겹칩니다 | 따로 떨어진 폴더로 바꿉니다(1장) |
+| 관문·에이전트 서버 `LOT_WIKI_ROOT …`, `LIBRARY_WIKI_ROOT …` | 위키 결과 폴더를 옮기는 값이 틀렸습니다(상대 경로, `NFS_ROOT/agent`·`LOG_ROOT`·실행 폴더·설치 폴더와 겹침 등) | 14장 "위키 저장 위치 바꾸기"의 "값의 규칙"을 봅니다 |
 | 에이전트 서버 `LOCAL_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
 | 에이전트 서버가 비어 있지 않은 `LOCAL_RUN_DIR`을 거부함 | 서버는 시작할 때 이 폴더를 비웁니다. 서비스 전용 폴더라는 표식 파일 `.agent-run-dir`이 없는 폴더는 다른 용도의 폴더일 수 있어 지우지 않고 거부합니다 | 이 서비스 전용의 빈 폴더를 지정합니다 |
 | 에이전트 서버 `another agent server is running as <값>` | 같은 `ADVERTISE_ADDR`의 서버가 이미 돌고 있습니다 | 서버마다 다른 값을 줍니다(7장) |
@@ -811,7 +812,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `DRAIN_SEC` | 아니오 | 60 | 종료 신호를 받은 뒤 진행 중인 답을 기다리는 최대 시간(초, 0~3600). 0이면 기다리지 않고 바로 내립니다. 서비스 관리 도구의 종료 제한(systemd `TimeoutStopSec`)을 이 값보다 20초 이상 크게 둡니다 |
 | `SESSION_RETENTION_DAYS` | 아니오 | 끔 | 정수 1~3650. 마지막 사용(`lastUsedAt`)이 이 일수보다 오래된 세션을 시작할 때와 24시간마다 지웁니다(권장 90). 이 서버가 쓰는 중이거나 다른 서버가 쥔 세션은 건너뜁니다. 손으로 정리하려면 관리 화면 **세션**을 씁니다 |
 | `LOCAL_RUN_DIR` | 아니오 | `<OS 임시 폴더>/agent-run-<PORT>` | 서버 로컬 디스크의 실행 폴더. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생깁니다. 기본값에 포트가 붙으므로 한 호스트에 에이전트 서버를 둘 띄워도 서로의 폴더를 지우지 않습니다(직접 지정할 때는 서버마다 다르게). 이전 버전의 기본 폴더 `agent-run`은 더 쓰지 않으니 업그레이드 뒤 지웁니다(접속 키 복사본이 남아 있을 수 있습니다). **이 서비스 전용 폴더**여야 하고 절대 경로여야 합니다. 시작할 때마다 `.agent-run-dir` 표식이 있는 폴더의 내용만 지우고 권한 700으로 씁니다(없거나 빈 폴더는 첫 시작에 표식을 만듭니다). 표식 없는 비어 있지 않은 폴더는 지우지 않고 시작을 거부합니다 |
-| `EXTRA_PATH_ROOTS` | 아니오 | 끔 | 세션에 붙일 수 있는 추가 경로의 루트 목록. 절대 경로를 OS 경로 구분자(Linux `:`, Windows `;`)로 잇습니다. 비우면 기능이 꺼집니다(추가 경로가 있는 프로파일·세션은 시작할 때 422). 상대 경로이거나, 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 서버 설치 폴더)과 겹치거나, 실제 위치에 구분자 문자가 있으면 시작 실패. 모든 에이전트 서버가 같은 값이어야 합니다(19장) |
+| `EXTRA_PATH_ROOTS` | 아니오 | 끔 | 세션에 붙일 수 있는 추가 경로의 루트 목록. 절대 경로를 OS 경로 구분자(Linux `:`, Windows `;`)로 잇습니다. 비우면 기능이 꺼집니다(추가 경로가 있는 프로파일·세션은 시작할 때 422). 상대 경로이거나, 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 서버 설치 폴더, 옮긴 위키 결과 폴더 `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`)과 겹치거나, 실제 위치에 구분자 문자가 있으면 시작 실패. 모든 에이전트 서버가 같은 값이어야 합니다(19장) |
 | `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 원본 폴더(`source`)가 있을 수 있는 루트 목록(21장). `EXTRA_PATH_ROOTS`와 같은 형식과 검사. 비우면 등록부의 카테고리를 쓰지 않고 처음부터 있는 `lot`만 씁니다. 로그 구조화 서비스와 모든 에이전트 서버에 같은 값을 줍니다 |
 | `LOT_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots` | lot의 결과 폴더(`<lot>/state.json`, `<lot>/wiki/`)를 두는 곳. 절대 경로. 14장 "위키 저장 위치 바꾸기". 관문, 모든 에이전트 서버, 로그 구조화 서비스에 같은 값을 줍니다 |
 | `LIBRARY_WIKI_ROOT` | 아니오 | `<NFS>/agent/library` | 자료 라이브러리 카테고리의 결과 폴더(`<카테고리>/<항목>/state.json`, `wiki/`)를 두는 곳. 규칙은 `LOT_WIKI_ROOT`와 같습니다 |
@@ -819,7 +820,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `CODE_FETCH_SEC` | 아니오 | 300 | 마지막으로 받아 온 뒤 이 초가 지나면 다음 요청이 다시 받아 옵니다. 1~86400 |
 | `CODE_KEEP_DAYS` | 아니오 | 30 | 마지막 요청 뒤 이 일수가 지난 커밋 폴더를 정리합니다. 1~3650 |
 | `CODE_TIMEOUT_SEC` | 아니오 | 300 | `code_at`·`code_pr` 한 번의 제한 시간(초). 1~3600 |
-| `SCRIPT_ROOT` | 아니오 | `<NFS>/agent/run_script` | 스크립트 묶음 폴더들이 있는 스크립트 뿌리(23장). 기본 위치에 폴더가 없으면 묶음이 없는 것으로 보고 정상 시작합니다. 직접 준 값이 절대 경로가 아니거나, 있는 폴더가 아니거나, `EXTRA_PATH_ROOTS`·`LIBRARY_ROOTS`·`LOCAL_RUN_DIR`·세션 폴더·`LOG_ROOT`·lot과 라이브러리 결과 폴더와 겹치면 시작 실패 |
+| `SCRIPT_ROOT` | 아니오 | `<NFS>/agent/run_script` | 스크립트 묶음 폴더들이 있는 스크립트 뿌리(23장). 기본 위치에 폴더가 없으면 묶음이 없는 것으로 보고 정상 시작합니다. 직접 준 값이 절대 경로가 아니거나, 있는 폴더가 아니거나, `EXTRA_PATH_ROOTS`·`LIBRARY_ROOTS`·`LOCAL_RUN_DIR`·세션 폴더·프로파일 폴더·`LOG_ROOT`·lot과 라이브러리 결과 폴더·`code/`와 겹치면 시작 실패 |
 | `SCRIPT_TIMEOUT_SEC` | 아니오 | 300 | `run_script` 한 번의 제한 시간(초). 1~86400. 넘으면 프로세스 트리를 끝냅니다 |
 
 주의: `SESSION_RETENTION_DAYS`를 켜기 전에 관리 화면 **세션**에서 지워질 대상을 확인합니다. 지운 세션은 되돌릴 수 없습니다.
@@ -941,6 +942,15 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
    ```
    응답은 세션 정보(`"model":"vllm-a/qwen"` 포함)입니다. 고를 수 있는 목록은 `GET /v1/profiles`의 그 프로파일 항목 `models`입니다.
 
+8. 답이 도는지 보고, 멈추고, 세션을 지웁니다.
+   ```sh
+   curl -s $GW/v1/sessions/lot-status/<ID> -H "Authorization: Bearer $KEY"
+   curl -s -X POST $GW/v1/sessions/lot-status/<ID>/abort -H "Authorization: Bearer $KEY"
+   curl -s -X DELETE $GW/v1/sessions/lot-status/<ID> -H "Authorization: Bearer $KEY"
+   ```
+   첫 줄은 `{"running":true|false}`(지금 답을 만드는 중인지)를 줍니다. Pi를 띄우지 않습니다. 둘째 줄은 진행 중인 답을 멈추고, 셋째 줄은 세션 폴더를 통째로 지웁니다(돌던 Pi도 내립니다). 둘 다 성공하면 본문 없는 204입니다.
+   10장(종료 확인)을 이어서 할 거라면 셋째 줄은 그 뒤에 실행합니다. 10장이 이 세션을 다시 씁니다.
+
 ### 잘 됐는지 확인하는 방법
 
 3단계에서 `text`가 오고, 6단계의 기록에 질문과 답이 보이면 됩니다.
@@ -952,6 +962,8 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
 | 401 `unauthorized` | 키가 틀렸거나 정지된 사번입니다 | 키를 확인합니다 |
 | 403 | 그 프로파일을 쓸 권한이 없거나 남의 세션입니다 | 키의 `--profiles`를 확인합니다 |
 | 503 `no agent server available` | 받을 에이전트 서버가 없습니다. 떠 있는 서버가 없거나, 모두 `MAX_ACTIVE`(동시 Pi 상한)에 닿았거나, 모두 내리는 중입니다. 관문은 503을 준 서버를 빼고 세 번까지 다른 서버를 시도한 뒤 이 답을 줍니다 | 에이전트 서버를 시작하거나(4장), 잠시 뒤 다시 하거나, 서버를 늘립니다 |
+| 503 `session owner unavailable, retry later` | 그 세션을 맡은 서버(임대 주인)가 등록 파일에 없거나 응답하지 않습니다. 임대가 다른 서버로 넘어가는 중일 수도 있습니다 | 임대 만료(30초) 뒤 다시 보냅니다. 이어지면 그 서버가 살아 있는지 봅니다(7장) |
+| 502 `agent server sent an invalid response`, `agent server closed the stream without a result` | 에이전트 서버의 답이 깨졌거나 결과 없이 끝났습니다(버전이 다른 서버 등) | 에이전트 서버 로그를 보고, 관문과 에이전트 서버의 버전을 맞춥니다 |
 | 504 `request timed out after 600s` | 답이 제한 시간(`timeoutSec`, 기본 600초)을 넘었습니다 | 본문에 `"timeoutSec"`(1~3600)를 크게 줍니다 |
 | 502 `agent failed to start` | Pi가 시작되지 않았습니다 | 2장 "안 될 때"를 봅니다 |
 | 502 `agent process exited` | Pi가 답하는 중에 끝났습니다. Pi가 줄바꿈 없이 한 줄을 64 MiB(문자 수) 넘게 내보내면 에이전트 서버가 그 Pi를 끕니다(서버 메모리 보호. 컨테이너 세션은 컨테이너도 지웁니다). 이 경우를 따로 알리는 로그는 없습니다 | 기록을 확인한 뒤 다시 보냅니다. 같은 세션에서 반복되면 세션이 너무 커진 것이니 새 세션을 씁니다 |
@@ -1103,7 +1115,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
    ```sh
    PI_CLI=<NFS>/agent/runtime/pi/<새 버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js npm run test:pi
    ```
-   실제 Pi를 쓰는 시험(`test/contract/*`, `test/agent-server/pi-adapter.test.ts`)이 모두 통과해야 합니다. 서브에이전트 확장을 쓰는 프로파일이 있으면 그중 `test/contract/subagent-pi.test.ts`(자식 Pi의 경로 차단과 도구 제한)를 꼭 확인합니다. `npm run test:pi`는 실제 Pi를 쓰는 시험 파일만 하나씩 차례로 돌립니다(Windows 11에서 약 2분). `PI_CLI`(시험이 쓸 Pi 실행 파일 경로)를 주지 않으면 `tools/pi-runtime/`의 Pi(`npm run setup:pi`로 설치)를 쓰고, 그것도 없으면 이 시험들은 건너뜁니다. 새 버전을 시험할 때는 위처럼 `PI_CLI`를 꼭 줍니다. `npm test`는 `PI_CLI`가 있을 때만 이 시험들을 돌리고, 다른 시험과 동시에 돌려 시간에 민감한 시험이 가끔 실패할 수 있습니다(`docs/pi-runtime-cautions.md`). 새 버전을 기본으로 삼으려면 `tools/pi-runtime/package.json`의 버전을 바꾸고 `npm --prefix tools/pi-runtime install --ignore-scripts`로 lock 파일을 다시 만듭니다.
+   실제 Pi를 쓰는 시험(`test/contract/*`, `test/agent-server/pi-adapter.test.ts`, `test/agent-server/session-manager.test.ts`)이 모두 통과해야 합니다. 서브에이전트 확장을 쓰는 프로파일이 있으면 그중 `test/contract/subagent-pi.test.ts`(자식 Pi의 경로 차단과 도구 제한)를 꼭 확인합니다. `npm run test:pi`는 실제 Pi를 쓰는 시험 파일만 하나씩 차례로 돌립니다(Windows 11에서 약 2분). `PI_CLI`(시험이 쓸 Pi 실행 파일 경로)를 주지 않으면 `tools/pi-runtime/`의 Pi(`npm run setup:pi`로 설치)를 쓰고, 그것도 없으면 이 시험들은 건너뜁니다. 새 버전을 시험할 때는 위처럼 `PI_CLI`를 꼭 줍니다. `npm test`는 `PI_CLI`가 있을 때만 이 시험들을 돌리고, 다른 시험과 동시에 돌려 시간에 민감한 시험이 가끔 실패할 수 있습니다(`docs/pi-runtime-cautions.md`). 새 버전을 기본으로 삼으려면 `tools/pi-runtime/package.json`의 버전을 바꾸고 `npm --prefix tools/pi-runtime install --ignore-scripts`로 lock 파일을 다시 만듭니다.
 4. 시험용 프로파일 하나의 `profile.json`에서 `runtimeVersion`만 새 버전으로 바꿔 써 봅니다(새로 뜨는 프로세스부터 적용).
 5. 문제가 없으면 다른 프로파일도 같은 방식으로 올립니다. 문제가 생기면 `runtimeVersion`을 되돌립니다.
 6. **내장 provider 목록을 다시 확인합니다.** 모델 서버 등록부가 거부하는 이름 목록(`src/gateway/pi-providers.ts`)은 새 버전의 `node_modules/@earendil-works/pi-ai/dist/types.d.ts`에 있는 `KnownProvider`와 같아야 합니다. 새로 생긴 이름이 있으면 목록에 더합니다. 이미 그 이름으로 등록된 모델 서버가 있으면 이름을 바꿔 다시 등록하고 프로파일에서 다시 고릅니다.
@@ -1259,7 +1271,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 ### 준비물
 
 - 관문 호스트 또는 빌드 PC, 사내 npm 미러.
-- 웹 의존 패키지가 미러에 있어야 합니다: react 18.3.1, react-dom 18.3.1, react-markdown 10.1.0, remark-gfm 4.0.1(표, 취소선, 각주, 자동 링크. 이미지는 계속 차단)과 그 하위 패키지 17개, mermaid 12.2.0과 그 하위 패키지. `web/package-lock.json`의 항목은 모두 299개입니다.
+- 웹 의존 패키지가 미러에 있어야 합니다: react 18.3.1, react-dom 18.3.1, react-markdown 10.1.0, remark-gfm 4.0.1(표, 취소선, 각주, 자동 링크. 이미지는 계속 차단)과 그 하위 패키지 17개, rehype-highlight 7.0.2(코드 블록 색칠)와 그 하위 패키지, mermaid 12.2.0과 그 하위 패키지. `web/package-lock.json`의 항목은 모두 299개입니다.
 - 사용자가 브라우저로 열 주소(`PUBLIC_URL`), 32바이트 이상의 `COOKIE_SECRET`.
 
 ### 순서
@@ -1302,6 +1314,8 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 | 로그인 화면에 "접속 주소(…)가 서버 설정(PUBLIC_URL)과 달라 요청이 거절되었습니다…", 모든 POST가 403 `cross-site request` | 브라우저 주소의 origin이 `PUBLIC_URL`의 어느 것과도 같지 않습니다 | 쓰는 주소를 모두 쉼표로 `PUBLIC_URL`에 적고 관문을 다시 시작합니다 |
 | "정지된 계정입니다" (403 `account disabled`) | 그 사번이 정지되어 있습니다 | 관리자가 **사용자**에서 정지를 끕니다 |
 | 429 `too many attempts, try again later` | 같은 아이디가 5번 연속 틀려 5분간 잠겼습니다 | 5분 기다리거나, 키 로그인으로 들어가거나, 관문을 다시 시작합니다 |
+| 503 `key store unavailable`, `user store unavailable` | 관문이 `auth/keys.json`이나 `auth/users.json`을 읽거나 쓰지 못했습니다. 이때는 요청을 통과시키지 않습니다 | `auth/`의 마운트와 `gw` 권한을 봅니다(1장 7단계) |
+| 400 `cannot remove your own admin access` | 자기 계정의 관리자를 끄거나, 정지하거나, 지우려 했습니다 | 다른 관리자 계정으로 합니다 |
 | 503 `store is busy, try again` | `users.json`이나 `keys.json`의 잠금을 5초 안에 잡지 못했습니다 | 다시 시도합니다. 죽은 프로세스가 남긴 잠금은 30초 뒤 치워집니다 |
 | 채팅 화면이 "채팅 사용 권한이 없습니다", API가 403 `chat not allowed` | 그 사용자의 **채팅** 권한이 꺼져 있습니다 | 관리자가 **사용자**에서 채팅을 켭니다 |
 | 화면 대신 API만 응답함 | `web/dist`가 없습니다 | 1단계 빌드를 합니다 |
@@ -1418,7 +1432,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 ### 참고: 채팅 화면
 
 - **모델 선택**: 프로파일에 모델이 둘 이상이고(Pi 1.5 이상) 그 세션에 쓸 수 있으면 채팅 머리에 **모델** 선택 상자가 나옵니다(이름은 `/` 뒤, 전체 이름은 마우스를 올리면 보임). 바꾸면 바로 저장되고 다음 메시지부터 그 모델로 갑니다. 답을 만드는 중과 저장 중에는 바꿀 수 없고, 저장 중에는 전송도 잠깁니다. 실패하면 원래 값으로 돌아가고 오류를 보여 줍니다. 다른 세션에 갔다 와도 고른 값이 그대로 보입니다.
-- **복사**: 에이전트 답 옆(마우스를 올리거나 포커스하면 보임)의 복사 단추가 답의 원문 Markdown을 클립보드에 넣고 2초간 "복사했습니다"를 보입니다. http 주소처럼 클립보드를 쓸 수 없으면 "복사할 수 없습니다"입니다.
+- **복사**: 에이전트 답 옆(마우스를 올리거나 포커스하면 보임)의 복사 단추가 답의 원문 Markdown을 클립보드에 넣고 2초간 "복사했습니다"를 보입니다. http 주소처럼 클립보드를 쓸 수 없으면 "복사할 수 없습니다"입니다. 답과 위키 안의 코드 블록에는 따로 **복사** 단추가 있어 그 블록의 코드만 넣습니다(2초간 "복사됨" 또는 "실패"). 언어를 적은 코드 블록(` ```ts ` 등)은 색칠해 보여 주고, 언어를 적지 않은 블록은 짐작해 칠하지 않습니다.
 - **내보내기**: 채팅 머리의 **내보내기**는 지금 보이는 대화를 `<세션 이름>.md`로 내려받습니다(답을 만드는 중에는 쓸 수 없음, 파일 이름의 `/:*?"<>|`는 `_`).
 - **오류 안내**: 오류는 원인별 문구로 보입니다. 턴이 실행되지 않은 것이 확실한 경우(503, 409, 연결 실패)에만 **다시 시도**(같은 문장 다시 보내기)를, 실행됐을 수 있는 경우(504, 모델 무응답, 연결 끊김)에는 **대화 다시 불러오기**를 보입니다. 429는 "오늘 사용 한도를 넘었습니다"로 안내합니다.
 - **세션 목록 검색**: 채팅 세션 목록의 "이름·lot·작업 폴더 검색" 칸은 화면에서만 거릅니다(그 프로파일의 세션을 한 번 불러와 이름, lot, ID, 워크스페이스 경로의 부분 일치). 거른 뒤에도 고른 세션은 그대로입니다. `GET /v1/sessions?lot=`은 MCP와 메신저가 그대로 씁니다.
@@ -1611,10 +1625,10 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | `LOCAL_RUN_DIR/<프로파일>/<세션>/agent` (프로파일 복사본) | 읽기·쓰기 |
 | `<세션 폴더>/pi` (Pi 세션 파일, 작업 폴더) | 읽기·쓰기 |
 | `<세션 폴더>/uploads` (첨부 파일, 11장. 시작할 때 없으면 만듭니다. 실제 폴더가 아니면 연결하지 않음) | 읽기 전용 |
-| 모든 세션: lot 결과 폴더 전체(`<NFS>/agent/lots/`, 있을 때만) | 읽기 전용 |
+| 모든 세션: lot 결과 폴더 전체(`<NFS>/agent/lots/` 또는 `LOT_WIKI_ROOT`, 있을 때만) | 읽기 전용 |
 | 모든 세션: 원본 로그 폴더 전체(`LOG_ROOT`, 있을 때만) | 읽기 전용 |
-| 그 프로파일이 볼 수 있는 자료 라이브러리 카테고리: 원본 폴더(`source`)와 결과 폴더(`<NFS>/agent/library/<카테고리>`) (21장) | 읽기 전용 |
-| 코드 저장소를 켠 세션: 도구 확장 파일(`code-tool.ts`)과 `<NFS>/agent/code/<이름>/at/`(켠 저장소마다. 20장) | 읽기 전용 |
+| 그 프로파일이 볼 수 있는 자료 라이브러리 카테고리: 원본 폴더(`source`)와 결과 폴더(`<NFS>/agent/library/<카테고리>`, `LIBRARY_WIKI_ROOT`를 주면 그 아래) (21장) | 읽기 전용 |
+| 코드 저장소를 켠 세션: 도구 확장 파일(`code-tool.ts`)과 `<NFS>/agent/code/<이름>/at/`(켠 저장소마다), `codePullRequests`를 켠 프로파일은 `<NFS>/agent/code/<이름>/pr/`도(20장) | 읽기 전용 |
 | 스크립트 묶음이 배정된 세션: 도구 확장 파일(`script-tool.ts`)만. 스크립트 뿌리는 연결하지 않습니다(스크립트는 호스트에서 돕니다. 23장) | 읽기 전용 |
 | 추가 경로와 워크스페이스(19장) | 경로마다 `write` 값대로(읽기 전용 또는 읽기·쓰기) |
 
@@ -2668,6 +2682,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 
 다음은 루트로도, 추가 경로로도 열 수 없습니다. 그 안이거나 그것을 품은 경로도 마찬가지입니다.
 - `<NFS>/agent/` 전체: 프로파일, 세션, 인증, 감사, 사용량, 서버 등록, 스킬 보관함, lot 결과 폴더(`lots/`), 코드 저장소, 자료 라이브러리.
+- `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT`로 옮긴 위키 결과 폴더(14장 "위키 저장 위치 바꾸기").
 - 등록한 자료 라이브러리 카테고리의 `source`(21장). `LIBRARY_ROOTS`가 없는 서버도 막습니다.
 - `LOG_ROOT`(원본 로그 폴더).
 - `LOCAL_RUN_DIR`(실행 폴더).
@@ -2873,6 +2888,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 2. 서버에 `CODE_REPOS_FILE`이 있는가(없으면 기능 전체가 꺼져 있습니다). 프로파일의 `codeRepos`가 비어 있지 않은가.
 3. 서버 로그에 `profile <이름>: code repository "<n>" is not configured on this server`가 있는가: 그 서버의 설정 파일에 그 이름이 없습니다(서버마다 파일이 다른 경우). 세션은 그 이름만 빼고 시작합니다.
 4. 서버 로그에 `profile <이름>: code repository "<n>" skipped, cannot create its folder: <코드>`가 있는가: `<NFS>/agent/code/`의 쓰기 권한이나 저장소 상태를 봅니다. 그 저장소만 그 세션에서 빠지고 세션은 시작합니다.
+   `code_pr`만 없으면 `profile <이름>: pull requests of "<n>" skipped, cannot create its folder: <코드>`를 봅니다. 그 저장소의 `pr/` 폴더를 만들지 못해 그 저장소의 PR 읽기만 빠졌습니다.
 5. 이미 떠 있는 세션은 다음에 프로세스가 시작될 때부터 반영됩니다.
 
 ### 참고: 설정 파일 (`CODE_REPOS_FILE`)
@@ -2905,7 +2921,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 
 - 프로파일의 `codeRepos`가 비어 있으면 그 프로파일은 꺼진 것입니다(도구도 지시도 허용 폴더도 없습니다).
 - 서버 설정에 없는 이름은 프로파일을 깨뜨리지 않습니다. 세션을 시작할 때 그 이름만 빼고 서버 로그에 남깁니다(위 3번).
-- 켜진 세션은 `<NFS>/agent/code/<이름>/at`만 읽을 수 있고(컨테이너 세션은 읽기 전용 연결), 시스템 지시에 `[코드]` 묶음(저장소 이름 목록과 사용법)이 붙습니다.
+- 켜진 세션은 `<NFS>/agent/code/<이름>/at`만 읽을 수 있고(`codePullRequests`를 켜면 `pr/`도. 아래 "참고: PR 읽기". 컨테이너 세션은 읽기 전용 연결), 시스템 지시에 `[코드]` 묶음(저장소 이름 목록과 사용법)이 붙습니다.
 
 ### 참고: 저장 위치와 디스크 사용
 
@@ -3103,7 +3119,7 @@ lot 밖의 자료를 에이전트에게 읽히고 싶을 때만 씁니다. 쓰�
 
 `LIBRARY_ROOTS`는 카테고리의 `source`가 있을 수 있는 상한입니다. 형식과 검사는 `EXTRA_PATH_ROOTS`와 같습니다(절대 경로 목록, OS 경로 구분자로 잇기). 금지 구역과 겹치는 등 틀리면 시작 실패입니다: `LIBRARY_ROOTS: "<경로>" is not an absolute path`, `LIBRARY_ROOTS: "<경로>" overlaps a folder that must stay private`, `LIBRARY_ROOTS: "<경로>" resolves to a path containing the path list separator`. 서버를 다시 시작해야 바뀝니다.
 - **필요한 서버**: 로그 구조화 서비스와 모든 에이전트 서버. **관문에는 필요 없습니다**(관문은 등록부를 위치 검사 없이 읽고 원본 폴더를 읽지 않습니다). 관리 화면의 저장도 이 목록을 보지 않습니다. **값은 구조화 서비스와 모든 에이전트 서버에서 같게 둡니다.** 다르면 세션이 위키가 있다고 안내하는 카테고리를 아무도 정제하지 않는 일이 생길 수 있습니다.
-- **위치 검사**: `source`의 실제 경로(심볼릭 링크를 따라간 곳)가 그 서버의 `LIBRARY_ROOTS` 루트 하나의 안에 있는 기존 폴더여야 하고, 금지 구역과 겹치면(포함하거나 그 안이면) 안 됩니다. 금지 구역은 구조화 서비스와 에이전트 서버가 **같은 목록**입니다: `<NFS>/agent/` 전체, `LOG_ROOT`, 그 서버의 실행 폴더(구조화 서비스는 `WIKI_RUN_DIR`, 에이전트 서버는 `LOCAL_RUN_DIR`), 프로그램 자신의 설치 폴더.
+- **위치 검사**: `source`의 실제 경로(심볼릭 링크를 따라간 곳)가 그 서버의 `LIBRARY_ROOTS` 루트 하나의 안에 있는 기존 폴더여야 하고, 금지 구역과 겹치면(포함하거나 그 안이면) 안 됩니다. 금지 구역은 구조화 서비스와 에이전트 서버가 **같은 목록**입니다: `<NFS>/agent/` 전체, `LOG_ROOT`, 그 서버의 실행 폴더(구조화 서비스는 `WIKI_RUN_DIR`, 에이전트 서버는 `LOCAL_RUN_DIR`), 프로그램 자신의 설치 폴더, `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`로 옮긴 결과 폴더. 에이전트 서버는 카테고리마다 하는 위치 검사에서 스크립트 뿌리(`SCRIPT_ROOT`, 23장)도 막습니다.
 - 위치 검사는 **서버마다 카테고리 하나씩** 합니다. 걸린 카테고리는 그 서버에서만 빠지고 로그에 한 번 남습니다. 다른 카테고리와 `lot`은 그대로입니다.
 - 변수가 없는 서버는 `lot`만 씁니다(등록부에 카테고리가 있어도 쓰지 않고, 바뀔 때마다 한 번 `library: <N> registered categories are not used on this server because LIBRARY_ROOTS is not set`을 남깁니다). 그런 에이전트 서버도 등록된 `source`를 추가 경로나 워크스페이스로 쓰지 못하게는 막습니다.
 - 심볼릭 링크 때문에 서로 다른 `source` 두 개가 실제로 겹치면(같은 폴더이거나 한쪽이 안에 있으면) 등록부 순서에서 **뒤의** 카테고리가 그 서버에서 빠집니다.

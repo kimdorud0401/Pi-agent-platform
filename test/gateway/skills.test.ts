@@ -69,9 +69,9 @@ test("크기 검증: 51개·1MiB 초과·합계 2MiB 초과·잘못된 base64 �
   assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [{ path: "a", content: "abc" }]))).status, 400);
   assert.equal(snapshot(e), "");
   assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("a", Buffer.alloc(1_048_576)), f("b", Buffer.alloc(900_000))]))).status, 200); // >1.1 MB body passes the route limit
-  // the server may reset the connection while the client is still sending
-  const big = await e.call("PUT", `${U}/s`, e.k.admin, { files: [f("SKILL.md", "x".repeat(4_300_000))] }).then((r) => r.status, (x: any) => (x?.code === "ECONNRESET" ? 413 : Promise.reject(x)));
-  assert.equal(big, 413);
+  // inject: over a socket the server answers 413 from content-length and closes while the client is still writing
+  const big = await e.gw.inject({ method: "PUT", url: `${U}/s`, headers: { authorization: `Bearer ${e.k.admin}` }, payload: { files: [f("SKILL.md", "x".repeat(4_300_000))] } });
+  assert.equal(big.statusCode, 413);
 });
 
 test("SKILL.md 머리말: name·description 없음, 이름 불일치, 연속 하이픈, 1025자, 여러 줄 → 400", async () => {

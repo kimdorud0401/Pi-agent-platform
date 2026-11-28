@@ -958,3 +958,16 @@ test("state.json에서 replaceWarnings를 지우면 다음 턴에 서비스가 o
     assert.equal((await t.state()).replaceWarnings, undefined);
   }
 });
+
+test("붙일 줄을 빈 줄로 감싸 페이지 중간에 넣거나 빈 줄·줄 끝 공백·줄바꿈만 달라지면 교체 경고 없음, 빈 줄이 아닌 줄이 바뀌면 경고", async () => {
+  const { t, w, at } = await replacedWorld();
+  const note = `> 원본 로그 a.log는 교체되어 남아 있지 않다 (교체 ${minuteOf(at)})`;
+  await writeFile(page(t, "issues/x.md"), "# issues/x.md\n\n근거 a.log:2\n조치 대기\n");
+  t.hook.onSend = async () => {
+    if (!t.prompts.at(-1)!.includes("[교체된 로그]")) return;
+    await writeFile(page(t, "issues/x.md"), `# issues/x.md  \r\n\r\n\r\n${note}\r\n\r\n근거 a.log:2\r\n조치 대기\r\n\r\n`); // a markdown quote in the middle, CRLF
+    await writeFile(page(t, "timeline.md"), "# timeline.md\n근거 a.log:2 고침\n");
+  };
+  await w.pass();
+  assert.deepEqual((await t.state()).replaceWarnings!.map((x) => x.pages), [["timeline.md"]]);
+});

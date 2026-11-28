@@ -79,9 +79,10 @@ async function logLine(dir: string, line: string): Promise<void> {
 // ---- 교체된 로그 ----
 // Outside the comparison: the service's own pages and the two the agent is told to refresh every turn (the service also edits overview.md).
 const NOT_COMPARED = ["log.md", "folders.md", "index.md", "overview.md"];
-// The note line the agent is told to add to pages of the 이전 로그 does not count as a change.
+// Only non-blank lines other than the note line (which the agent is told to add to pages of the 이전 로그) count; blank lines, trailing
+// whitespace and line endings do not (a quote line is usually set off by blank lines).
 const pageHash = (text: string, note: string) =>
-  createHash("sha256").update(text.split("\n").filter((l) => l.trimEnd() !== note).join("\n").trimEnd()).digest("hex").slice(0, 16);
+  createHash("sha256").update(text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "" && l !== note).join("\n")).digest("hex").slice(0, 16);
 const iso = (ms: number) => new Date(ms).toISOString();
 const shownOf = (name: string) => { const d = dirOf(name); return d ? name.slice(d.length + 1) : name; }; // the name the agent sees in its folder
 // An open replacement: the 새 로그 up to the size it had when the replacement was noticed is not processed yet.

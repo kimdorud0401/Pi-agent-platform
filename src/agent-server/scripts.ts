@@ -3,7 +3,7 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { inside, resolveReal } from "../shared/extra-paths.ts";
+import { inside, resolveReal, scriptRootPath } from "../shared/extra-paths.ts";
 import { assertName } from "../shared/names.ts";
 
 const WIN = process.platform === "win32";
@@ -56,8 +56,8 @@ const okName = (n: string) => { try { assertName("script bundle", n); return tru
 // SCRIPT_ROOT: unset is <NFS_ROOT>/agent/run_script (a missing folder means no bundles); a set value must be an existing
 // absolute folder that does not overlap any of `others` (extra path and library roots, run and data folders).
 export function scriptRootFrom(raw: string | undefined, nfsRoot: string, others: string[]): string {
-  if (raw === undefined || raw === "") return path.join(nfsRoot, "agent", "run_script");
-  if (!path.isAbsolute(raw)) throw new Error(`SCRIPT_ROOT: "${raw}" is not an absolute path`);
+  const root = scriptRootPath(raw, nfsRoot);
+  if (raw === undefined || raw === "") return root;
   let dir = false;
   try { dir = fs.statSync(raw).isDirectory(); } catch {}
   if (!dir) throw new Error(`SCRIPT_ROOT: "${raw}" is not an existing folder`);

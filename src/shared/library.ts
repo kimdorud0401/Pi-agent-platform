@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { inside, resolveExtraPaths } from "./extra-paths.ts";
+import { inside, overlapsReal, resolveExtraPaths } from "./extra-paths.ts";
 import { assertName, DEVICE_RE } from "./names.ts";
 import { paths } from "./paths.ts";
 
@@ -76,7 +76,8 @@ export function parseLibrary(text: string): RawCategory[] {
   return out;
 }
 
-export type LibraryConfig = { nfsRoot: string; logRoot: string; roots: string[]; forbidden: string[]; log: (m: string) => void };
+// scriptRoot: SCRIPT_ROOT; a category whose source overlaps it is left out with its own warning (its scripts may hold credentials).
+export type LibraryConfig = { nfsRoot: string; logRoot: string; roots: string[]; forbidden: string[]; scriptRoot?: string; log: (m: string) => void };
 export type Library = {
   categories(): Promise<Category[]>;           // builtin lot first; re-reads the file; keeps the last good content on a bad read (logs once per change)
   sources(): Promise<string[]>;               // throws 503 while the file has never been read in this process; sourceRoot of every non-builtin category in the file (shape-valid), for the extra-path forbidden set
@@ -130,6 +131,7 @@ export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
       if (unused) logOnce("noroots", `library: ${unused} registered categories are not used on this server because LIBRARY_ROOTS is not set`); else logged.delete("noroots");
       for (const c of raw) {
         if (c.name === "lot" || cfg.roots.length === 0) continue;
+        if (cfg.scriptRoot && await overlapsReal(c.source!, cfg.scriptRoot)) { logOnce(`cat:${c.name}`, `library category "${c.name}" left out: its source overlaps the script root (SCRIPT_ROOT)`); continue; }
         try {
           const [r] = await resolveExtraPaths([{ path: c.source! }], cfg.roots, cfg.forbidden);
           logged.delete(`cat:${c.name}`);

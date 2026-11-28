@@ -7,7 +7,7 @@ export const MAX_EXTRA_PATHS = 8;
 
 // Folders an extra path may never touch; the install folder holds the guard every session loads.
 // The wiki output roots are inside agent/ unless LOT_WIKI_ROOT / LIBRARY_WIKI_ROOT moved them: a workspace or library source on them could rewrite or re-read the wikis.
-// scriptRoot: the agent server's SCRIPT_ROOT (scripts run on the host; a session that could read or write them would escape its isolation).
+// scriptRoot: SCRIPT_ROOT (scripts run on the host; a session that could read or write them would escape its isolation).
 export const extraForbidden = (nfsRoot: string, logRoot: string, localRunDir: string, scriptRoot?: string): string[] => {
   const p = paths(nfsRoot, logRoot);
   return [path.join(nfsRoot, "agent"), logRoot, localRunDir, path.resolve(import.meta.dirname, "../.."), p.lotsRoot, p.libraryRoot, ...(scriptRoot ? [scriptRoot] : [])];
@@ -51,6 +51,16 @@ export const inside = (child: string, parent: string): boolean => {
   return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
 };
 const overlaps = (real: string, forbiddenReal: string[]) => forbiddenReal.some((f) => inside(real, f) || inside(f, real));
+// The real paths (links followed, as resolveExtraPaths does) of a and b are equal or one holds the other; a missing path compares by its existing ancestor.
+export const overlapsReal = async (a: string, b: string): Promise<boolean> => overlaps(await resolveRealAsync(a), [await resolveRealAsync(b)]);
+
+// SCRIPT_ROOT as the agent server, gateway and log structurer all read it: unset is <NFS_ROOT>/agent/run_script, a set value must be absolute.
+// Whether the folder exists is the agent server's check alone (scripts.ts): it lives on the agent server hosts.
+export function scriptRootPath(raw: string | undefined, nfsRoot: string): string {
+  if (raw === undefined || raw === "") return path.join(nfsRoot, "agent", "run_script");
+  if (!path.isAbsolute(raw)) throw new Error(`SCRIPT_ROOT: "${raw}" is not an absolute path`);
+  return raw;
+}
 
 export function extraPathsShape(v: unknown): string | null {
   if (!Array.isArray(v)) return "must be an array";

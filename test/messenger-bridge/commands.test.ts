@@ -133,7 +133,7 @@ test("나쁜 이름은 관문에 닿지 않음", async () => {
 
 test("기본 프로파일이 없으면 프로파일을 요구", async () => {
   const { h, calls } = mk(e.k.alice, { defaultProfile: undefined });
-  assert.match((await say(h, "/new")).text, /프로파일/);
+  assert.equal((await say(h, "/new")).text, "오류: 프로파일을 지정해 주세요. 예: /new <프로파일>"); // HELP also contains "프로파일"
   assert.equal(calls.length, 0);
 });
 

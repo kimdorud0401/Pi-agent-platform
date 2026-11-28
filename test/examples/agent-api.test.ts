@@ -17,10 +17,11 @@ const srv = http.createServer((req, res) => {
     if (req.method === "DELETE") return void res.writeHead(204).end();
     res.writeHead(200, { "content-type": "text/event-stream" });
     if (req.url!.includes("/bad/")) return void res.end(sse({ type: "error", message: "model down", status: 503 }));
-    // 묶음 경계와 글자 중간에서 끊어 보낸다
+    // 묶음 중간, "안"의 바이트 사이에서 끊어 보낸다
     const all = Buffer.from(": ping\n\n" + sse({ type: "text", delta: "안" }, { type: "tool_start", name: "read" }, { type: "done", text: "안녕", structured: { ok: true }, contextPct: 3, usage: { input: 5, output: 2 } }));
-    res.write(all.subarray(0, 25));
-    setTimeout(() => res.end(all.subarray(25)), 10);
+    const cut = all.indexOf(Buffer.from("안")) + 1;
+    res.write(all.subarray(0, cut));
+    setTimeout(() => res.end(all.subarray(cut)), 10);
   });
 });
 await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
@@ -33,8 +34,8 @@ test("예제 모듈: 키를 Bearer로 보내고, 스트림을 이어 붙여 답�
   const s = await api.createSession("p1", { lot: "L7" });
   assert.deepEqual(JSON.parse(seen.at(-1)!.body), { profile: "p1", lot: "L7" });
   const types: string[] = [];
-  assert.deepEqual(await api.send<{ ok: boolean }>(s, { message: "hi", timeoutSec: 5 }, (e) => void types.push(e.type)), { text: "안녕", structured: { ok: true }, contextPct: 3, usage: { input: 5, output: 2 } });
-  assert.deepEqual(types, ["text", "tool_start", "done"]);
+  assert.deepEqual(await api.send<{ ok: boolean }>(s, { message: "hi", timeoutSec: 5 }, (e) => void types.push(e.type === "text" ? `text:${e.delta}` : e.type)), { text: "안녕", structured: { ok: true }, contextPct: 3, usage: { input: 5, output: 2 } });
+  assert.deepEqual(types, ["text:안", "tool_start", "done"]);
   assert.deepEqual(JSON.parse(seen.at(-1)!.body), { message: "hi", timeoutSec: 5, stream: true });
   assert.equal(seen.at(-1)!.url, "/v1/sessions/p1/s1/messages");
   await api.deleteSession(s);

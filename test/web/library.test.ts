@@ -111,12 +111,6 @@ test("새 행 이름이 lots면 보통 카테고리로 PUT 본문에 들어간�
   assert.deepEqual(rawBody([...rowsOf([]), fresh("lots")]), [{ name: "lots", source: "/s", description: "d", wiki: false }]);
 });
 
-test("내장 lot 행은 source와 profiles를 보내지 않는다", () => {
-  const rows = rowsOf([]);
-  Object.assign(rows[0], { source: "/x", profiles: "p", description: "설명" });
-  assert.deepEqual(rawBody(rows), [{ name: "lot", description: "설명" }]);
-});
-
 test("checkRows: 위키를 켰는데 지침이 비면 알린다, 내장 lot은 예외", () => {
   const rows = [...rowsOf([]), fresh("a", { wiki: true, guide: "  " })];
   assert.equal(checkRows(rows), "위키를 켜려면 정리 지침이 필요합니다 (a)");

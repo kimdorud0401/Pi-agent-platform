@@ -48,12 +48,13 @@ describe("messenger-bridge main", () => {
     }
   });
 
-  it("정상 기동 후 /health가 답하고 SIGTERM으로 끝남", async () => {
+  // On Windows kill() terminates the process at once (exit null/"SIGTERM" even with a handler), so the graceful stop is checked on POSIX only.
+  it("정상 기동 후 /health가 답하고, SIGTERM이면 코드 0으로 끝남(Windows에서는 종료만 확인)", async () => {
     const port = await freePort();
     const child = spawn(process.execPath, [MAIN], {
       env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...OK(), PORT: String(port) },
     });
-    const exited = new Promise<void>((res) => child.on("exit", () => res())); // Windows kill() has no exit code to check
+    const exited = new Promise<[number | null, string | null]>((res) => child.on("exit", (code, signal) => res([code, signal])));
     try {
       const deadline = Date.now() + 5000;
       let status = 0;
@@ -68,6 +69,7 @@ describe("messenger-bridge main", () => {
     } finally {
       child.kill("SIGTERM");
     }
-    await exited;
+    const end = await exited;
+    if (process.platform !== "win32") assert.deepEqual(end, [0, null], "the SIGTERM handler closed the server and exited 0");
   });
 });

@@ -21,7 +21,6 @@ test("한도 초과는 오류", () => {
   assert.ok("error" in toSkillPayload([f("s/SKILL.md"), ...many]));
   assert.ok("error" in toSkillPayload([f("s/SKILL.md"), { relPath: "s/big", bytes: new Uint8Array(1_048_577) }]));
   assert.ok("error" in toSkillPayload([f("s/SKILL.md"), { relPath: "s/a", bytes: new Uint8Array(1_048_576) }, { relPath: "s/b", bytes: new Uint8Array(1_048_576) }]));
-  assert.ok("error" in toSkillPayload([f("s/SKILL.md"), f("s/a b")]));
 });
 
 test("base64 왕복 (1MiB도 스택 오류 없이)", () => {
@@ -30,8 +29,8 @@ test("base64 왕복 (1MiB도 스택 오류 없이)", () => {
   assert.equal(b64(new TextEncoder().encode("한글")), Buffer.from("한글").toString("base64"));
 });
 
-test("서버 규칙 사전 검사: 장치 이름, 끝의 점, 대소문자 중복, 파일/폴더 겹침", () => {
-  for (const bad of [[f("s/SKILL.md"), f("s/nul.txt")], [f("s/SKILL.md"), f("s/x.")], [f("s/SKILL.md"), f("s/A"), f("s/a")], [f("s/SKILL.md"), f("s/d"), f("s/d/e")]])
+test("서버 규칙 사전 검사: 공백, 장치 이름, 끝의 점, 대소문자 중복, 파일/폴더 겹침", () => {
+  for (const bad of [[f("s/SKILL.md"), f("s/a b")], [f("s/SKILL.md"), f("s/nul.txt")], [f("s/SKILL.md"), f("s/x.")], [f("s/SKILL.md"), f("s/A"), f("s/a")], [f("s/SKILL.md"), f("s/d"), f("s/d/e")]])
     assert.ok("error" in toSkillPayload(bad));
 });
 

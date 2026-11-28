@@ -59,6 +59,8 @@ test("짧은 비밀은 거부하고 값을 싣지 않는다", () => {
 
 test("GITHUB_API_URL은 https나 로컬 http만", () => {
   bad({ ...base, GITHUB_API_URL: "http://example" }, /^Error: invalid GITHUB_API_URL$/);
+  // A host that only starts with a local name is not local: the token would go to it over plain http.
+  for (const api of ["http://localhost.evil.example", "http://127.0.0.1.evil.example/api"]) bad({ ...base, GITHUB_API_URL: api }, /^Error: invalid GITHUB_API_URL$/);
   assert.equal(readEnv({ ...base, GITHUB_API_URL: "http://127.0.0.1:9000" }).githubApiUrl, "http://127.0.0.1:9000");
   assert.equal(readEnv({ ...base, GITHUB_API_URL: "http://localhost:9000" }).githubApiUrl, "http://localhost:9000");
 });
@@ -68,8 +70,4 @@ test("틀린 숫자는 거부한다", () => {
   bad({ ...base, REVIEW_TIMEOUT_SEC: "3601" }, /invalid REVIEW_TIMEOUT_SEC: 3601/);
   bad({ ...base, MAX_PARALLEL_REVIEWS: "x" }, /invalid MAX_PARALLEL_REVIEWS: x/);
   assert.equal(readEnv({ ...base, PORT: "9000" }).port, 9000);
-});
-
-test("오류 글은 주소와 비밀을 싣지 않는다", () => {
-  assert.throws(() => readEnv({ ...base, GITHUB_API_URL: "http://secret-host", GITHUB_WEBHOOK_SECRET: S }), (e: any) => /^invalid GITHUB_API_URL$/.test(e.message) && !/secret-host|gw:1/.test(e.message));
 });

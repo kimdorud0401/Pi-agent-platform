@@ -363,9 +363,13 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     }
   });
 
+  // 교체 경고 in state.json (an older file without the field: none). Only time and log file name leave, never page names.
+  const warningsOf = (state: any): { at: string; file: string }[] =>
+    Array.isArray(state?.replaceWarnings) ? state.replaceWarnings.filter((w: any) => typeof w?.at === "string" && typeof w?.file === "string").map((w: any) => ({ at: w.at, file: w.file })) : [];
   // Counts only: lot folders hold wiki pages and log excerpts, which never leave through this route.
   // Per-lot read errors give null fields (screen: unknown). pages/wikiUpdatedAt: readable wiki pages and the newest one's mtime;
-  // unprocessed: chunks given up after repeated wiki failures (state.json).
+  // unprocessed: chunks given up after repeated wiki failures (state.json). replaceWarnings: the lot's 교체 경고 (at most 5),
+  // replaceWarningFiles: their time and log file name, for the screen's tooltip.
   v1.get("/admin/lots", opts(), async () => {
     const lots = (await readdir(p.lotsRoot, { withFileTypes: true }).catch((e) => { if (!missing(e)) throw unreadable(e, "lots folder"); return []; }))
       .filter((d) => d.isDirectory()).map((d) => d.name).sort().slice(0, 500);
@@ -382,7 +386,9 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
         for (const [n, s] of files) backlogBytes += Math.max(0, s.size - (Number(state.files[n]?.offset) || 0));
       }
       const unprocessed = state ? (Number.isInteger(state.unprocessed) ? state.unprocessed : 0) : null;
-      return { lot, pages: pages ? pages.length : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null, unprocessed, backlogBytes };
+      const warned = state ? warningsOf(state) : null;
+      return { lot, pages: pages ? pages.length : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null, unprocessed, backlogBytes,
+        replaceWarnings: warned ? warned.length : null, replaceWarningFiles: warned ?? [] };
     };
     const res: Awaited<ReturnType<typeof one>>[] = [];
     for (let i = 0; i < lots.length; i += 8) res.push(...await Promise.all(lots.slice(i, i + 8).map(one)));
@@ -398,16 +404,17 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const overlapsScriptRoot = await overlapsReal(lot ? cfg.logRoot : c.source!, scriptRoot);
     // Same folders as the public items list: real output folder, directories only, valid names.
     const dirs = !lot && !(await realDir(root)) ? [] : await readdir(root, { withFileTypes: true }).then((l) => l.filter((d) => d.isDirectory() && nameOk(d.name)).map((d) => d.name).sort().slice(0, 500), (e) => (missing(e) || e?.code === "ENOTDIR" ? [] : null));
-    let pages: number | null = 0, newest = 0, unprocessed = 0, withState = 0;
+    let pages: number | null = 0, newest = 0, unprocessed = 0, warnings = 0, withState = 0;
     for (const n of dirs ?? []) {
       const w = await wikiStats(join(root, n));
       pages = pages === null || !w.pages ? null : pages + w.pages.length;
       newest = Math.max(newest, w.newest);
       const st = await readJson<any>(join(root, n, "state.json")).catch(() => null);
-      if (st) { withState++; unprocessed += Number.isInteger(st.unprocessed) ? st.unprocessed : 0; }
+      if (st) { withState++; unprocessed += Number.isInteger(st.unprocessed) ? st.unprocessed : 0; warnings += warningsOf(st).length; }
     }
-    // Items with no state.json yet count nothing; null only when there are items and none has a state.
-    return { category: c.name, kind: lot ? "lot" : "library", wiki: c.wiki ?? lot, items: dirs ? dirs.length : null, pages: dirs ? pages : null, unprocessed: dirs && (dirs.length === 0 || withState) ? unprocessed : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null, overlapsScriptRoot };
+    // Items with no state.json yet count nothing; null only when there are items and none has a state. replaceWarnings: 교체 경고 summed over the items.
+    const known = dirs && (dirs.length === 0 || withState);
+    return { category: c.name, kind: lot ? "lot" : "library", wiki: c.wiki ?? lot, items: dirs ? dirs.length : null, pages: dirs ? pages : null, unprocessed: known ? unprocessed : null, replaceWarnings: known ? warnings : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null, overlapsScriptRoot };
   };
   v1.get("/admin/library", opts(), async () => {
     let categories: RawCategory[] = [], error: string | null = null;

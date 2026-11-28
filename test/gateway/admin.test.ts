@@ -310,14 +310,14 @@ test("lot·메신저 상태: 폴더가 없으면 0, 있으면 개수만", async 
   writeFileSync(path.join(out, "wiki", "log.md"), "# 처리 기록\n"); // newest, but written by the service: not counted
   utimesSync(path.join(out, "wiki", "index.md"), new Date("2026-01-02T03:04:05Z"), new Date("2026-01-02T03:04:05Z"));
   utimesSync(path.join(out, "wiki", "issues", "a.md"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
-  writeFileSync(path.join(out, "state.json"), JSON.stringify({ version: 1, unprocessed: 2, files: { "a.log": { offset: 4 }, "sub/b.log": { offset: 1 } } }));
+  writeFileSync(path.join(out, "state.json"), JSON.stringify({ version: 1, unprocessed: 2, files: { "a.log": { offset: 4 }, "sub/b.log": { offset: 1 } }, replaceWarnings: [{ at: "2026-11-28T14:05:00.000Z", file: "a.log", pages: ["SECRET-PAGE.md"] }, { bad: 1 }] }));
   writeFileSync(path.join(e.p.lotLogs("L1"), "a.log"), "0123456789");
   mkdirSync(path.join(e.p.lotLogs("L1"), "sub")); // subfolders count too, keyed "sub/b.log"
   writeFileSync(path.join(e.p.lotLogs("L1"), "sub", "b.log"), "012");
   const r = await e.call(e.admin, "GET", "/v1/admin/lots");
   assert.deepEqual(r.json.map((l: any) => l.lot), ["L0", "L1"]);
-  assert.deepEqual(r.json[0], { lot: "L0", pages: 0, wikiUpdatedAt: null, unprocessed: null, backlogBytes: null });
-  assert.deepEqual(r.json[1], { lot: "L1", pages: 2, wikiUpdatedAt: "2026-01-02T03:04:05.000Z", unprocessed: 2, backlogBytes: 8 });
+  assert.deepEqual(r.json[0], { lot: "L0", pages: 0, wikiUpdatedAt: null, unprocessed: null, backlogBytes: null, replaceWarnings: null, replaceWarningFiles: [] });
+  assert.deepEqual(r.json[1], { lot: "L1", pages: 2, wikiUpdatedAt: "2026-01-02T03:04:05.000Z", unprocessed: 2, backlogBytes: 8, replaceWarnings: 1, replaceWarningFiles: [{ at: "2026-11-28T14:05:00.000Z", file: "a.log" }] });
   assert.ok(!r.text.includes("SECRET"));
   rmSync(e.p.lotLogs("L1"), { recursive: true }); // state.json without a readable log folder: unknown, not 0
   assert.equal((await e.call(e.admin, "GET", "/v1/admin/lots")).json[1].backlogBytes, null);

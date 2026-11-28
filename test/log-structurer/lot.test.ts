@@ -972,6 +972,17 @@ test("붙일 줄을 빈 줄로 감싸 페이지 중간에 넣거나 빈 줄·줄
   assert.deepEqual((await t.state()).replaceWarnings!.map((x) => x.pages), [["timeline.md"]]);
 });
 
+test("옛 페이지에 머리만 붙이면 교체 경고 없음, 본문 줄이 바뀌면 경고", async () => {
+  const { t, w } = await replacedWorld();
+  t.hook.onSend = async () => {
+    if (!t.prompts.at(-1)!.includes("[교체된 로그]")) return;
+    await writeFile(page(t, "issues/x.md"), "---\ntype: issue\ntitle: x\ndescription: 근거 하나\n---\n# issues/x.md\n근거 a.log:2\n");
+    await writeFile(page(t, "timeline.md"), "---\ntitle: t\n---\n# timeline.md\n근거 a.log:3\n");
+  };
+  await w.pass();
+  assert.deepEqual((await t.state()).replaceWarnings!.map((x) => x.pages), [["timeline.md"]]);
+});
+
 test("라이브러리 카테고리(지침 문구): 붙일 줄은 '원본 자료'이고 그 줄만 더하면 교체 경고 없음", async () => {
   const c = await mk();
   const A = join(c.nfsRoot, "..", "src"), B = join(c.nfsRoot, "agent", "library", "cat");

@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { listLogFiles } from "../shared/log-files.ts";
 import { paths } from "../shared/paths.ts";
 import { scanWiki } from "../shared/wiki.ts";
+import { pageHead } from "../shared/wiki-head.ts";
 import { crossTimeline, rangeMap } from "./range-map.ts";
 import { loadState, MAX_WARNINGS, newFile, newState, saveState, type FileState, type Replaced, type ReplaceWarning } from "./store.ts";
 import { HEAD_BYTES, headHash, LINE_BYTES, readChunk, type Chunk } from "./tail.ts";
@@ -81,9 +82,10 @@ async function logLine(dir: string, line: string): Promise<void> {
 // Outside the comparison: the service's own pages and the two the agent is told to refresh every turn (the service also edits overview.md).
 const NOT_COMPARED = ["log.md", "folders.md", "index.md", "overview.md"];
 // Only non-blank lines other than the note line (which the agent is told to add to pages of the 이전 로그) count; blank lines, trailing
-// whitespace and line endings do not (a quote line is usually set off by blank lines).
+// whitespace and line endings do not (a quote line is usually set off by blank lines). Nor does the page header: giving an old page one is
+// what the agent is told to do.
 const pageHash = (text: string, notes: string[]) =>
-  createHash("sha256").update(text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "" && !notes.includes(l)).join("\n")).digest("hex").slice(0, 16);
+  createHash("sha256").update(pageHead(text).body.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "" && !notes.includes(l)).join("\n")).digest("hex").slice(0, 16);
 // The note in both wordings (로그, a guide's 자료): a category that gains or loses its guide mid-replacement still compares the same.
 const notesOf = (name: string, at: number) => ["로그", "자료"].map((n) => replaceNote(shownOf(name), at, n));
 const iso = (ms: number) => new Date(ms).toISOString();

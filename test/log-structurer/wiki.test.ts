@@ -80,6 +80,7 @@ const PIN_FULL = `[위키 규칙]
 - 틀리면 운영 판단이 바뀌는 사실만 적는다. 정상 반복은 개수와 기간만 적는다.
 - 매번 overview.md를 갱신한다.
 - index.md, log.md, folders.md는 서비스가 쓰는 페이지다. 고치지 않는다.
+- index.md, overview.md, log.md, folders.md를 뺀 모든 페이지는 맨 위에 머리를 둔다: 첫 줄 \`---\`, 그다음 \`type: <[정리 지침]이 정한 종류>\`, \`title: <제목>\`, \`description: <한 줄, 한두 문장. 목차에 그대로 실린다>\` 세 줄, 그다음 \`---\`, 그 아래 \`# <제목>\`. 머리가 없는 페이지를 고칠 때는 머리를 붙인다.
 - 페이지 하나가 64KB를 넘지 않게 나눈다.
 
 [정리 지침]
@@ -138,6 +139,7 @@ const PIN_BARE = `[위키 규칙]
 - 틀리면 운영 판단이 바뀌는 사실만 적는다. 정상 반복은 개수와 기간만 적는다.
 - 매번 overview.md를 갱신한다.
 - index.md, log.md, folders.md는 서비스가 쓰는 페이지다. 고치지 않는다.
+- index.md, overview.md, log.md, folders.md를 뺀 모든 페이지는 맨 위에 머리를 둔다: 첫 줄 \`---\`, 그다음 \`type: <[정리 지침]이 정한 종류>\`, \`title: <제목>\`, \`description: <한 줄, 한두 문장. 목차에 그대로 실린다>\` 세 줄, 그다음 \`---\`, 그 아래 \`# <제목>\`. 머리가 없는 페이지를 고칠 때는 머리를 붙인다.
 - 페이지 하나가 64KB를 넘지 않게 나눈다.
 
 [정리 지침]
@@ -325,7 +327,7 @@ test("교체된 로그: 따로 된 구역과 단계, 구분 표시·붙일 줄�
     const steps = lines.slice(lines.indexOf("[작업 순서]")).filter((l) => /^\d\)/.test(l));
     // the standing steps and the guide that edit existing pages do not apply to them in this turn: only overview.md and the note line
     assert.equal(steps[0], `1) [교체된 ${noun}]의 파일: 이번 턴에 알아낸 것은 구분 표시가 붙은 새 페이지에만 적는다. ` +
-      "새 페이지는 첫 줄 제목에 구분 표시를 붙이고, 구분 표시가 붙은 페이지가 이미 있으면 그 페이지에 이어 쓴다. 지금 있는 페이지는 고치거나 지우지 않는다. " +
+      "새 페이지는 머리의 title과 첫 제목 줄에 구분 표시를 붙이고, 구분 표시가 붙은 페이지가 이미 있으면 그 페이지에 이어 쓴다. 지금 있는 페이지는 고치거나 지우지 않는다. " +
       "아래 단계와 [정리 지침] 중 지금 있는 페이지를 고치는 일은 이번 턴에 지금 있는 페이지에 하지 않고 새 페이지에 적는다. " +
       `예외는 둘뿐이다: overview.md는 평소대로 갱신하고, 이전 ${noun}로 만든 페이지(근거에 그 파일 이름이 있는 페이지)에는 '이전 페이지에 붙일 줄'을 글자 그대로 한 줄로 덧붙인다.`);
     assert.ok(steps[1].startsWith("2) [범위 지도]로 읽을 곳을 정한다."));

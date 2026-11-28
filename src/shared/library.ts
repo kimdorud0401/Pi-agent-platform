@@ -77,7 +77,9 @@ export function parseLibrary(text: string): RawCategory[] {
 }
 
 // scriptRoot: SCRIPT_ROOT; a category whose source overlaps it is left out with its own warning (its scripts may hold credentials).
-export type LibraryConfig = { nfsRoot: string; logRoot: string; roots: string[]; forbidden: string[]; scriptRoot?: string; log: (m: string) => void };
+export type LibraryConfig = { nfsRoot: string; logRoot: string; roots: string[]; forbidden: string[]; scriptRoot?: string; log: (m: string) => void;
+  _pause?: (at: "read" | "build", seq: number) => Promise<void>; // test only: holds a call right after its read and right before its result is kept, to try the read-order guards
+};
 export type Library = {
   categories(): Promise<Category[]>;           // builtin lot first; re-reads the file; keeps the last good content on a bad read (logs once per change)
   sources(): Promise<string[]>;               // throws 503 while the file has never been read in this process; sourceRoot of every non-builtin category in the file (shape-valid), for the extra-path forbidden set
@@ -106,6 +108,7 @@ export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
         if (e?.code === "ENOENT") { text = "[]"; await stat(path.join(path.dirname(p.registryDir), "library.json")).then(() => logOnce("old", "library.json found at the old location agent/library.json; move it to agent/registry/library.json"), () => {}); } else if (e?.code) throw new Error(`read failed (${e.code})`); else throw e;
       }
       const v = parseLibrary(text);
+      await cfg._pause?.("read", my);
       everRead = true;
       if (my > readSeq) { readSeq = my; lastGood = v; }
       logged.delete("file");
@@ -145,6 +148,7 @@ export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
         else if (!dup) logged.delete(`dup:${c.name}`);
         return !dup || c.builtin;
       });
+      await cfg._pause?.("build", my);
       if (my < done.seq) return done.out;
       done = { seq: my, out: kept };
       return kept;

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { extraPathsShape, mergeExtraPaths, parseExtraRoots, resolveExtraPaths } from "../../src/shared/extra-paths.ts";
+import { extraPathsShape, mergeExtraPaths, overlapsReal, parseExtraRoots, resolveExtraPaths, scriptRootPath } from "../../src/shared/extra-paths.ts";
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "extra-paths-")));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -25,6 +25,17 @@ test("extraPathsShape", () => {
 });
 test("mergeExtraPaths: 같은 경로는 한 번, 쓰기가 이김", () => {
   assert.deepEqual(mergeExtraPaths([{ path: abs("a") }], [{ path: abs("a"), write: true }, { path: abs("b") }]), [{ path: abs("a"), write: true }, { path: abs("b") }]);
+});
+test("scriptRootPath: 세 서비스가 같은 기본값, 직접 준 값은 절대 경로만", () => {
+  assert.equal(scriptRootPath(undefined, "/nfs"), path.join("/nfs", "agent", "run_script"));
+  assert.equal(scriptRootPath("", "/nfs"), path.join("/nfs", "agent", "run_script"));
+  assert.equal(scriptRootPath(abs("s"), "/nfs"), abs("s")); // a missing folder is fine: it lives on the agent server hosts
+  assert.throws(() => scriptRootPath("rel/dir", "/nfs"), /^Error: SCRIPT_ROOT: "rel\/dir" is not an absolute path$/);
+});
+test("overlapsReal: 안, 같음, 감쌈은 겹침이고 링크는 실제 경로로, 없는 경로도 비교", async () => {
+  const s = path.join(forbidden, "x");
+  for (const p of [s, path.join(s, "deep", "missing"), forbidden, path.join(roots, "link"), path.join(roots, "link", "sub")]) assert.equal(await overlapsReal(p, s), true, p);
+  for (const p of [path.join(roots, "a"), path.join(forbidden, "xy"), abs("none")]) assert.equal(await overlapsReal(p, s), false, p);
 });
 test("parseExtraRoots", () => {
   assert.deepEqual(parseExtraRoots(undefined, [forbidden]), []);

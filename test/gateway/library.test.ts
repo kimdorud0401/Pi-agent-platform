@@ -125,8 +125,8 @@ const raw = (e: Env) => readFileSync(e.p.libraryFile, "utf8");
 
 test("GET /v1/admin/library: 파일 없음, 올바른 파일, 틀린 파일, 관리자 아님", async () => {
   const e = await mkEnv();
-  const lotRow = { category: "lot", kind: "lot", wiki: true, items: 0, pages: 0, unprocessed: null, wikiUpdatedAt: null, overlapsScriptRoot: false };
-  assert.deepEqual((await e.call("GET", "/v1/admin/library", e.k.admin)).json, { categories: [], error: null, status: [{ ...lotRow, items: 0, unprocessed: 0 }] });
+  const lotRow = { category: "lot", kind: "lot", wiki: true, items: 0, pages: 0, unprocessed: null, replaceWarnings: null, wikiUpdatedAt: null, overlapsScriptRoot: false };
+  assert.deepEqual((await e.call("GET", "/v1/admin/library", e.k.admin)).json, { categories: [], error: null, status: [{ ...lotRow, items: 0, unprocessed: 0, replaceWarnings: 0 }] });
   for (const m of ["GET", "PUT"]) assert.deepEqual([(await e.call(m, "/v1/admin/library", e.k.alice, m === "PUT" ? { categories: [] } : undefined)).status, (await e.call(m, "/v1/admin/library")).status], [403, 401]);
   const cats = [cat(e, "one", { wiki: true, guide: "g", profiles: ["p1"] }), cat(e, "two")];
   lib(e, cats);
@@ -141,14 +141,14 @@ test("GET /v1/admin/library: 파일 없음, 올바른 파일, 틀린 파일, 관
   utimesSync(path.join(w, "p.md"), new Date("2026-03-04T05:06:07Z"), new Date("2026-03-04T05:06:07Z"));
   utimesSync(path.join(w, "index.md"), new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
   mkdirSync(path.join(e.p.libraryRoot, "one", "b"), { recursive: true });
-  writeFileSync(path.join(e.p.libraryRoot, "one", "b", "state.json"), JSON.stringify({ unprocessed: 3 }));
+  writeFileSync(path.join(e.p.libraryRoot, "one", "b", "state.json"), JSON.stringify({ unprocessed: 3, replaceWarnings: [{ at: "2026-11-28T14:05:00.000Z", file: "x.log", pages: ["p.md"] }, { at: "2026-11-28T15:00:00.000Z", file: "y.log", pages: [] }] }));
   const r = (await e.call("GET", "/v1/admin/library", e.k.admin)).json;
   assert.deepEqual(r.categories, cats); // as written, source included
   assert.equal(r.error, null);
   assert.deepEqual(r.status.map((s: any) => s.category), ["lot", "one", "two"]);
-  assert.deepEqual(r.status[0], { category: "lot", kind: "lot", wiki: true, items: 2, pages: 1, unprocessed: 2, wikiUpdatedAt: r.status[0].wikiUpdatedAt, overlapsScriptRoot: false });
-  assert.deepEqual(r.status[1], { category: "one", kind: "library", wiki: true, items: 2, pages: 2, unprocessed: 3, wikiUpdatedAt: "2026-03-04T05:06:07.000Z", overlapsScriptRoot: false });
-  assert.deepEqual(r.status[2], { category: "two", kind: "library", wiki: false, items: 0, pages: 0, unprocessed: 0, wikiUpdatedAt: null, overlapsScriptRoot: false });
+  assert.deepEqual(r.status[0], { category: "lot", kind: "lot", wiki: true, items: 2, pages: 1, unprocessed: 2, replaceWarnings: 0, wikiUpdatedAt: r.status[0].wikiUpdatedAt, overlapsScriptRoot: false });
+  assert.deepEqual(r.status[1], { category: "one", kind: "library", wiki: true, items: 2, pages: 2, unprocessed: 3, replaceWarnings: 2, wikiUpdatedAt: "2026-03-04T05:06:07.000Z", overlapsScriptRoot: false });
+  assert.deepEqual(r.status[2], { category: "two", kind: "library", wiki: false, items: 0, pages: 0, unprocessed: 0, replaceWarnings: 0, wikiUpdatedAt: null, overlapsScriptRoot: false });
   writeFileSync(e.p.libraryFile, "{broken");
   const bad = (await e.call("GET", "/v1/admin/library", e.k.admin)).json;
   assert.deepEqual([bad.categories, bad.error, bad.status.length], [[], "library.json: not valid JSON", 1]);

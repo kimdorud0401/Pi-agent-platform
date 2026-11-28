@@ -95,7 +95,7 @@ async function viaManager(lot: string | undefined, target: (d: { p: ReturnType<t
   const root = mkdtempSync(path.join(tmpdir(), "pg-sm-"));
   const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
   mkdirSync(path.join(p.profileDir("p"), "agent"), { recursive: true });
-  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read", "grep", "find"] }));
+  writeFileSync(path.join(p.profileDir("p"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read", "grep", "find", "ls"] }));
   writeFileSync(path.join(p.profileDir("p"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   mkdirSync(p.lotOut("L1"), { recursive: true });
   mkdirSync(p.lotLogs("L1"), { recursive: true });
@@ -162,6 +162,7 @@ for (const [tool, args] of [["grep", (d: string) => ({ path: d, pattern: MARKER 
       symlinkSync(path.dirname(otherDir), path.join(p.lotLogs("L1"), "link"), "dir");
       return { tool, args: args(p.lotLogs("L1")) };
     });
+    assert.ok(!/Tool \w+ not found/.test(out), `${tool} was not offered, so nothing was proven: ${out}`);
     assert.ok(!out.includes(MARKER), `${tool} leaked through a symlink: ${out}`);
   });
 }

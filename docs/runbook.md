@@ -949,6 +949,7 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
    curl -s -X DELETE $GW/v1/sessions/lot-status/<ID> -H "Authorization: Bearer $KEY"
    ```
    첫 줄은 `{"running":true|false}`(지금 답을 만드는 중인지)를 줍니다. Pi를 띄우지 않습니다. 둘째 줄은 진행 중인 답을 멈추고, 셋째 줄은 세션 폴더를 통째로 지웁니다(돌던 Pi도 내립니다). 둘 다 성공하면 본문 없는 204입니다.
+   10장(종료 확인)을 이어서 할 거라면 셋째 줄은 그 뒤에 실행합니다. 10장이 이 세션을 다시 씁니다.
 
 ### 잘 됐는지 확인하는 방법
 
@@ -961,6 +962,8 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
 | 401 `unauthorized` | 키가 틀렸거나 정지된 사번입니다 | 키를 확인합니다 |
 | 403 | 그 프로파일을 쓸 권한이 없거나 남의 세션입니다 | 키의 `--profiles`를 확인합니다 |
 | 503 `no agent server available` | 받을 에이전트 서버가 없습니다. 떠 있는 서버가 없거나, 모두 `MAX_ACTIVE`(동시 Pi 상한)에 닿았거나, 모두 내리는 중입니다. 관문은 503을 준 서버를 빼고 세 번까지 다른 서버를 시도한 뒤 이 답을 줍니다 | 에이전트 서버를 시작하거나(4장), 잠시 뒤 다시 하거나, 서버를 늘립니다 |
+| 503 `session owner unavailable, retry later` | 그 세션을 맡은 서버(임대 주인)가 등록 파일에 없거나 응답하지 않습니다. 임대가 다른 서버로 넘어가는 중일 수도 있습니다 | 임대 만료(30초) 뒤 다시 보냅니다. 이어지면 그 서버가 살아 있는지 봅니다(7장) |
+| 502 `agent server sent an invalid response`, `agent server closed the stream without a result` | 에이전트 서버의 답이 깨졌거나 결과 없이 끝났습니다(버전이 다른 서버 등) | 에이전트 서버 로그를 보고, 관문과 에이전트 서버의 버전을 맞춥니다 |
 | 504 `request timed out after 600s` | 답이 제한 시간(`timeoutSec`, 기본 600초)을 넘었습니다 | 본문에 `"timeoutSec"`(1~3600)를 크게 줍니다 |
 | 502 `agent failed to start` | Pi가 시작되지 않았습니다 | 2장 "안 될 때"를 봅니다 |
 | 502 `agent process exited` | Pi가 답하는 중에 끝났습니다. Pi가 줄바꿈 없이 한 줄을 64 MiB(문자 수) 넘게 내보내면 에이전트 서버가 그 Pi를 끕니다(서버 메모리 보호. 컨테이너 세션은 컨테이너도 지웁니다). 이 경우를 따로 알리는 로그는 없습니다 | 기록을 확인한 뒤 다시 보냅니다. 같은 세션에서 반복되면 세션이 너무 커진 것이니 새 세션을 씁니다 |
@@ -1311,6 +1314,8 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 | 로그인 화면에 "접속 주소(…)가 서버 설정(PUBLIC_URL)과 달라 요청이 거절되었습니다…", 모든 POST가 403 `cross-site request` | 브라우저 주소의 origin이 `PUBLIC_URL`의 어느 것과도 같지 않습니다 | 쓰는 주소를 모두 쉼표로 `PUBLIC_URL`에 적고 관문을 다시 시작합니다 |
 | "정지된 계정입니다" (403 `account disabled`) | 그 사번이 정지되어 있습니다 | 관리자가 **사용자**에서 정지를 끕니다 |
 | 429 `too many attempts, try again later` | 같은 아이디가 5번 연속 틀려 5분간 잠겼습니다 | 5분 기다리거나, 키 로그인으로 들어가거나, 관문을 다시 시작합니다 |
+| 503 `key store unavailable`, `user store unavailable` | 관문이 `auth/keys.json`이나 `auth/users.json`을 읽거나 쓰지 못했습니다. 이때는 요청을 통과시키지 않습니다 | `auth/`의 마운트와 `gw` 권한을 봅니다(1장 7단계) |
+| 400 `cannot remove your own admin access` | 자기 계정의 관리자를 끄거나, 정지하거나, 지우려 했습니다 | 다른 관리자 계정으로 합니다 |
 | 503 `store is busy, try again` | `users.json`이나 `keys.json`의 잠금을 5초 안에 잡지 못했습니다 | 다시 시도합니다. 죽은 프로세스가 남긴 잠금은 30초 뒤 치워집니다 |
 | 채팅 화면이 "채팅 사용 권한이 없습니다", API가 403 `chat not allowed` | 그 사용자의 **채팅** 권한이 꺼져 있습니다 | 관리자가 **사용자**에서 채팅을 켭니다 |
 | 화면 대신 API만 응답함 | `web/dist`가 없습니다 | 1단계 빌드를 합니다 |
@@ -2883,6 +2888,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 2. 서버에 `CODE_REPOS_FILE`이 있는가(없으면 기능 전체가 꺼져 있습니다). 프로파일의 `codeRepos`가 비어 있지 않은가.
 3. 서버 로그에 `profile <이름>: code repository "<n>" is not configured on this server`가 있는가: 그 서버의 설정 파일에 그 이름이 없습니다(서버마다 파일이 다른 경우). 세션은 그 이름만 빼고 시작합니다.
 4. 서버 로그에 `profile <이름>: code repository "<n>" skipped, cannot create its folder: <코드>`가 있는가: `<NFS>/agent/code/`의 쓰기 권한이나 저장소 상태를 봅니다. 그 저장소만 그 세션에서 빠지고 세션은 시작합니다.
+   `code_pr`만 없으면 `profile <이름>: pull requests of "<n>" skipped, cannot create its folder: <코드>`를 봅니다. 그 저장소의 `pr/` 폴더를 만들지 못해 그 저장소의 PR 읽기만 빠졌습니다.
 5. 이미 떠 있는 세션은 다음에 프로세스가 시작될 때부터 반영됩니다.
 
 ### 참고: 설정 파일 (`CODE_REPOS_FILE`)

@@ -111,9 +111,10 @@ test("새 행 이름이 lots면 보통 카테고리로 PUT 본문에 들어간�
   assert.deepEqual(rawBody([...rowsOf([]), fresh("lots")]), [{ name: "lots", source: "/s", description: "d", wiki: false }]);
 });
 
-test("checkRows: 위키를 켰는데 지침이 비면 알린다, 내장 lot은 예외", () => {
+test("checkRows: 위키를 켜도 지침은 비워 둘 수 있다(기본 지침)", () => {
   const rows = [...rowsOf([]), fresh("a", { wiki: true, guide: "  " })];
-  assert.equal(checkRows(rows), "위키를 켜려면 정리 지침이 필요합니다 (a)");
+  assert.equal(checkRows(rows), "");
+  assert.deepEqual(rawBody(rows), [{ name: "a", source: "/s", description: "d", wiki: true }]); // a blank guide is not sent
   rows[1].guide = "g";
   assert.equal(checkRows(rows), "");
   rows[1].wiki = false; rows[1].guide = "";

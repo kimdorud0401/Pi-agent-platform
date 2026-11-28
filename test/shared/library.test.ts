@@ -55,7 +55,6 @@ test("모양 오류는 library.json:으로 시작하고 규칙을 말하며 경�
     ["DEL", [item({ description: "a" + ch(127) })], "description must be one line"], ["NEL", [item({ description: "a" + ch(0x85) })], "description must be one line"],
     ["LS", [item({ description: "a" + ch(0x2028) })], "description must be one line"], ["PS", [item({ description: "a" + ch(0x2029) })], "description must be one line"],
     ["공백뿐인 설명", [item({ description: "   " })], "description must be one line"], ["201자", [item({ description: "가".repeat(201) })], "description must be one line"],
-    ["wiki인데 guide 없음", [item({ wiki: true })], "guide is required"], ["wiki인데 공백 guide", [item({ wiki: true, guide: " \n " })], "guide is required"],
     ["guide 4001자", [item({ wiki: true, guide: "g".repeat(4001) })], "guide must be a string"], ["guide 제어 문자", [item({ wiki: true, guide: "a" + ch(7) })], "guide must not contain control"],
     ["lot의 빈 guide", [{ name: "lot", guide: "  " }], "guide must not be empty"],
     ["profiles 문자열", [item({ profiles: "p" })], "profiles must be an array"], ["profiles 숫자", [item({ profiles: [1] })], "profiles must be an array"],
@@ -70,6 +69,8 @@ test("모양 오류는 library.json:으로 시작하고 규칙을 말하며 경�
   assert.throws(() => parseLibrary(" ".repeat((1 << 20) + 1)), /larger than 1 MiB/);
   assert.equal(parseLibrary(ch(0xfeff) + J([item()])).length, 1); // BOM
   assert.equal(parseLibrary(J([item({ wiki: true, guide: "a\tb\r\nc" })])).length, 1); // tab and line breaks are fine in a guide
+  assert.equal(parseLibrary(J([item({ wiki: true })])).length, 1); // no guide: the default guide
+  assert.equal(parseLibrary(J([item({ wiki: true, guide: " \n " })])).length, 1);
 });
 
 test("파일 읽기: 1 MiB 초과, 디렉터리는 코드만 기록, BOM", async () => {

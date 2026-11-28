@@ -46,7 +46,6 @@ export function checkRows(rows: Row[]): string {
     if (r.lot) continue;
     if (!r.source.trim()) return `${n}: 자료 위치를 입력하세요`;
     if (!r.description.trim()) return `${n}: 설명을 입력하세요`;
-    if (r.wiki && !r.guide.trim()) return `위키를 켜려면 정리 지침이 필요합니다 (${n})`;
   }
   return "";
 }

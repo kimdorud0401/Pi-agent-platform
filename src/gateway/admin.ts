@@ -214,7 +214,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     })), ...stale];
   });
 
-  // Script bundle names for the profile screen; only agent servers know SCRIPT_ROOT. The union over live servers that answered.
+  // Script bundle names for the profile screen; only agent servers read the folders under SCRIPT_ROOT. The union over live servers that answered.
   v1.get("/admin/scripts", opts(), async () => {
     const names = new Set<string>();
     let answered = 0;

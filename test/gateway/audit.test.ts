@@ -74,6 +74,11 @@ test("조회 라우트: 기본 7일, 검증(from>to·93일·limit 1001·형식)�
   assert.equal(r.status, 200); assert.equal(r.json.entries.length, 1); assert.equal(r.json.truncated, false);
   assert.equal((await e.call("GET", "/v1/admin/audit?subject=carol", e.k.admin)).json.entries.length, 1);
   assert.equal((await e.call("GET", "/v1/admin/audit?subject=zed", e.k.admin)).json.entries.length, 0);
+  // Default range: today and the 6 days before (UTC), not the 7th.
+  const ago = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+  for (const n of [6, 7]) writeFileSync(path.join(e.p.auditDir, `${ago(n)}-old.jsonl`), JSON.stringify({ at: `${ago(n)}T12:00:00.000Z`, event: "admin", subject: "root", method: "PUT", route: "/v1/admin/x", status: 200 }) + "\n");
+  const days = (await e.call("GET", "/v1/admin/audit", e.k.admin)).json.entries.map((x: any) => x.at.slice(0, 10));
+  assert.ok(days.includes(ago(6)) && !days.includes(ago(7)), JSON.stringify(days));
   for (const q of ["from=2026-11-18&to=2026-11-17", "from=2026-01-01&to=2026-04-03", "limit=1001", "from=nope", "from=2026-02-31&to=2026-03-01", "bogus=1"])
     assert.equal((await e.call("GET", `/v1/admin/audit?${q}`, e.k.admin)).status, 400, q);
   const rr = await e.call("GET", "/v1/admin/audit?from=2026-01-01&to=2026-04-02", e.k.admin); assert.equal(rr.status, 200, rr.text); // 92 days

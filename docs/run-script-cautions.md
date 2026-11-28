@@ -68,7 +68,7 @@
 - 실제 Pi가 `run_script`를 부르고 스크립트의 종료 코드와 출력을 도구 결과로 받는 것, 배정 안 된 묶음의 거절, 배정이 없을 때 도구가 선언되지 않는 것(`test/contract/run-script-pi.test.ts`).
 - 거절(배정 안 된 묶음, 목록 밖 파일, 하위 폴더, `..`, `README.md`, 모르는 확장자, 인자 모양), 셸 없는 인자 전달, 세션 폴더 작업 폴더, 서버 환경 변수가 넘어가지 않는 것, 0이 아닌 종료 코드, 64KB 자르기, 시간 초과 때 자식 프로세스까지 끝나는 것, 동시 실행 거절, 중단, `.bat` 인자 거름(`test/agent-server/scripts.test.ts`), 허용 경로·컨테이너 연결에 뿌리가 없는 것, 뿌리 안 추가 경로·워크스페이스 422(`test/agent-server/session-manager.test.ts`, `container-session.test.ts`).
 - 실행기별 실제 실행: `.ps1`, `.py`, `.sh` 각각이 같은 핸들로 돌아 출력, 공백이 든 인자(`a b`), 종료 코드 7을 돌려주는 것(`scripts.test.ts`의 `probe.*` 시험). 이 Windows 기기의 `PATH`에서는 `.ps1`(Windows PowerShell 5.1)과 `.py`(Python 3.14, `PATH` 앞쪽의 깨진 python 바로가기는 건너뜀)가 돌았고, `.sh`는 `PATH`의 `bash`가 WSL(배포판 없음)이라 목록에 나오지 않아 시험을 건너뛰었습니다. Git for Windows의 `bash`가 `PATH`에 있는 셸에서는 `.sh`도 돌았습니다. Linux(Docker `node:22-bookworm`, Node 22.23.5, `node` 사용자)에서는 `.py`(python3)와 `.sh`가 돌았고 `.ps1`은 `pwsh`가 없어 건너뛰었습니다.
-- Linux에서 `scripts.test.ts` 전체(2026-11-28, 위 Docker 환경, 17개 중 15개 통과, 0개 실패, 2개 건너뜀: `.bat`(Windows 전용)과 `.ps1`(`pwsh` 없음)): 묶음 밖을 가리키는 링크의 거절과 링크 이름의 확장자로 실행기를 고르는 것, 시간 초과 때 프로세스 그룹 `SIGKILL`로 자식 프로세스까지 끝나는 것.
+- Linux에서 `scripts.test.ts` 전체(2026-11-28, 위 Docker 환경, 잰 커밋은 기록에 없고 이 문장은 커밋 5d36429에서 적음, 17개 중 15개 통과, 0개 실패, 2개 건너뜀: `.bat`(Windows 전용)과 `.ps1`(`pwsh` 없음)): 묶음 밖을 가리키는 링크의 거절과 링크 이름의 확장자로 실행기를 고르는 것, 시간 초과 때 프로세스 그룹 `SIGKILL`로 자식 프로세스까지 끝나는 것.
 
 확인하지 못한 것:
 

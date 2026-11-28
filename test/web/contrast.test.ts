@@ -47,8 +47,12 @@ for (const [name, vars] of [["dark", dark], ["light", light]] as const) {
   });
 }
 
+// docs/superpowers/specs/2026-11-23-web-console-theme-design.md: 청록 강조색. Hue within 20° of cyan (180°), and not grey.
 test("dark accent is cyan", () => {
   const h = dark["--accent"];
-  const [r, g] = [1, 3].map((i) => parseInt(h.slice(i, i + 2), 16));
-  assert.ok(g > r + 60, `--accent ${h} is not cyan`);
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  assert.ok(d > 60, `--accent ${h} is not saturated`);
+  const hue = max === r ? (60 * (g - b) / d + 360) % 360 : max === g ? 60 * (b - r) / d + 120 : 60 * (r - g) / d + 240;
+  assert.ok(hue >= 160 && hue <= 200, `--accent ${h} hue ${hue.toFixed(0)} is not cyan`);
 });

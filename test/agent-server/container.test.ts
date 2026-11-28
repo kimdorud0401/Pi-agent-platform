@@ -61,7 +61,7 @@ test("이름과 이름표", () => {
   assert.equal(containerName(cfg, "p1", "abc"), `agent-${hash8("srv")}-p1-${hash8("abc")}`);
   const other = { ...cfg, serverTag: hash8("srv2") };
   assert.notEqual(containerName(other, "p1", "abc"), containerName(cfg, "p1", "abc"));
-  assert.notEqual(other.serverTag, cfg.serverTag);
+  assert.equal(hash8("srv"), "5e12afea"); // sha256: a different hash would orphan the containers labelled by an older server
 });
 
 test("parseContainerEnv", () => {

@@ -112,7 +112,7 @@ lot 진행 중 발생하는 로그를 근거로, 사람과 외부 시스템이 A
 <로그 경로>/<lotid>/                 원본 로그. 다른 시스템이 복사해 넣음. 읽기 전용
 ```
 
-위 나무는 지금 코드(`src/shared/paths.ts`) 기준이다. 처음 설계는 세션 파일이 세션 폴더 바로 아래, `lease.json` 하나, `lots/<lotid>/`에 `summary.md`와 `index.jsonl`이었다.
+위 나무는 지금 코드(`src/shared/paths.ts`) 기준이다. 처음 설계는 세션 파일이 세션 폴더 바로 아래, `lease.json` 하나, `lots/<lotid>/`에 `summary.md`와 `index.jsonl`이었다. **[바뀜 2026-11-28]** 위 나무에 없는 `run_script/`(준비된 스크립트 묶음의 기본 위치. `SCRIPT_ROOT`로 옮길 수 있다, `2026-11-28-run-script-design.md`)가 더해졌다. `lots/`와 `library/`는 `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`를 주면 `agent/` 밖의 폴더로 옮겨진다(`src/shared/paths.ts`).
 
 `profile.json` **[제안]**
 
@@ -130,7 +130,7 @@ lot 진행 중 발생하는 로그를 근거로, 사람과 외부 시스템이 A
 ```
 
 - `tools`: 허용 도구 목록. 없으면 읽기·조회만(`read`, `grep`, `find`, `ls`). MCP 도구는 관리 화면의 MCP 등록부에서 고른 서버 것이 `mcpTools`로 더해진다(Pi 1.5 이상)
-- 그 뒤 더해진 항목: `responseSchema`, `piContextFiles`·`piMcp`·`piExtensions`·`piMcpLocal`·`mcpTools`, `modelRefs`·`skills`·`mcpServers`, `extraPaths`·`allowSessionPaths`·`sessionWorkspace`, `codeRepos`·`codePullRequests`. 뜻과 기본값은 `docs/design-overview.html` 표 15에 있다
+- 그 뒤 더해진 항목: `responseSchema`, `piContextFiles`·`piMcp`·`piExtensions`·`piMcpLocal`·`mcpTools`, `modelRefs`·`skills`·`mcpServers`, `extraPaths`·`allowSessionPaths`·`sessionWorkspace`, `codeRepos`·`codePullRequests`, `scripts`(**[바뀜 2026-11-28]** 준비된 스크립트 묶음). 뜻과 기본값은 `docs/design-overview.html` 표 15에 있다
 - `isolation`: `account`(기본) 또는 `container` (7장)
 - 프로파일 수정은 새로 뜨는 세션 프로세스부터 적용된다
 - **프로파일 관리 [결정: 두 방법 모두]**: 관리자가 NFS의 프로파일 폴더를 직접 편집할 수도 있고, 관리 화면과 API(`/v1/admin/profiles`)로 만들고 고칠 수도 있다. 화면과 API는 같은 폴더의 파일을 읽고 쓴다. 별도 저장소를 두지 않으므로 두 방법이 항상 같은 내용을 본다. 동시에 고치면 나중에 저장한 쪽이 남는다
@@ -149,7 +149,7 @@ lot 진행 중 발생하는 로그를 근거로, 사람과 외부 시스템이 A
 
 1. 요청이 오면 관문이 가장 높은 세대의 임대 파일을 보고 담당 서버로 전달한다. 그 주소가 `servers/`에 등록되어 갱신 중일 때만이다(4단계에서 더한 두 번째 방어). 담당이 없으면 `servers/`에서 활성 세션이 가장 적은 서버를 고른다
 2. 에이전트 서버가 임대를 잡고, 프로파일의 `agent/`를 서버 로컬 임시 폴더로 복사한 뒤 프로세스를 띄운다
-   `PI_CODING_AGENT_DIR=<로컬 복사본> PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0 node <runtime>/cli.js --mode rpc --session-dir <세션 폴더> --session-id <ID> --tools <목록> --model <프로파일의 모델> --no-approve -e <경로 차단 확장>` (작업 폴더는 lot 세션이면 lot 산출물 폴더, 작업 폴더를 고른 세션이면 그 폴더, 아니면 세션 폴더. `--session-dir`은 새 세션에서 `<세션 폴더>/pi`. 프로파일 값에 따라 `--no-context-files`·`--no-extensions`·`--no-mcp`가 붙는다)
+   `PI_CODING_AGENT_DIR=<로컬 복사본> PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0 node <runtime>/cli.js --mode rpc --session-dir <세션 폴더> --session-id <ID> --tools <목록> --model <프로파일의 모델> --no-approve -e <경로 차단 확장>` (작업 폴더는 lot 세션이면 lot 산출물 폴더, 작업 폴더를 고른 세션이면 그 폴더, 아니면 세션 폴더. `--session-dir`은 새 세션에서 `<세션 폴더>/pi`. 프로파일 값에 따라 `--no-context-files`·`--no-extensions`·`--no-mcp`가 붙는다. **[바뀜 2026-11-28]** 코드 저장소나 스크립트 묶음을 허용한 세션은 `--tools`에 `code_at`·`code_pr`·`run_script`가 더해지고 그 도구의 확장이 `-e`로 함께 실린다(`src/agent-server/pi-adapter.ts`의 `piArgs`))
    - 모델을 반드시 지정한다. 지정하지 않으면 Pi가 기본 공개 모델을 고른다(실측에서 확인)
    - 프로세스에는 위 변수와 최소한의 환경변수만 넘긴다. 서버 자신의 환경변수(비밀값 포함)를 물려주지 않는다
    - `--no-approve`: lot 폴더는 외부 로그에서 만들어진 내용이므로, 그 안의 Pi 설정 파일을 절대 읽지 않게 한다
@@ -272,7 +272,7 @@ Pi에는 내장 격리가 없다. 자신을 띄운 계정 권한으로 읽고 �
 
 ## 13. 구현 전에 확인할 것
 
-- Linux·NFS에서 세션당 메모리와 기동 시간 (측정 스크립트: `tools/bench/bench-rpc.mjs`, `bench-sdk.mjs`. 메모리 조회 부분이 Windows용이라 Linux에서는 그 한 줄을 바꿔야 함)
+- Linux·NFS에서 세션당 메모리와 기동 시간 (측정 스크립트: `tools/bench/bench-rpc.mjs`, `bench-sdk.mjs`. 메모리 조회 부분이 Windows용이라 Linux에서는 그 한 줄을 바꿔야 함. **[바뀜 2026-11-28]** 지금 `bench-rpc.mjs`는 Linux에서 `/proc/<pid>/status`의 `VmRSS`·`VmHWM`을 읽으므로 고칠 필요가 없다)
 - 운영 NFS의 링크(`link`) 원자성
 - 사내 모델 서버 등록 형식은 실험으로 확인함(아래 14장 앞의 "실험 결과"). 남은 것은 실제 사내 서버의 주소·인증 방식·모델 ID
 - 사내 npm 미러에 `@earendil-works/pi-coding-agent` 1.5.2와 의존 패키지가 있는지

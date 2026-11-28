@@ -254,7 +254,8 @@ test("issue-key 명령은 키를 한 번 출력하고 0으로 끝남", async () 
   const caller = await new KeyStore(path.join(paths(root, root).authDir, "keys.json")).verify(key);
   assert.deepEqual(caller, { subject: "boot", profiles: ["a", "b"], admin: true });
   const bad = spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH }, encoding: "utf8" });
-  assert.notEqual(bad.status, 0);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /^missing required environment variables: NFS_ROOT, LOG_ROOT, INTERNAL_TOKEN$/m); // die(), not a crash
   const opt = spawnSync(process.execPath, [main, "issue-key", "--subject", "x", "--profiles", "a", "--base"], { env: { ...process.env, NFS_ROOT: root, LOG_ROOT: root }, encoding: "utf8" });
   assert.equal(opt.status, 1);
   assert.match(opt.stderr, /^usage: issue-key/);
@@ -310,6 +311,7 @@ test("공개 응답에는 내부 주소 ownerAddr가 없음", async () => {
   const made = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
   assert.equal(made.status, 503); // the owner answers 409 again after the one redirect
   assert.deepEqual(made.json, { error: "session owner unavailable, retry later" });
+  assert.equal(f.hits.n, 2, "the first request and the one redirect, no more");
   assert.ok(!made.text.includes("ownerAddr") && !made.text.includes("127.0.0.1"), made.text);
 });
 
@@ -419,10 +421,14 @@ test("I3: 감사 로그 한 줄에 profile과 id가 들어감", async () => {
 });
 
 test("I5: 소유 서버가 연결 불가이면 503, 주소는 어디에도 없음", async () => {
-  const e = await mkEnv({ maxActive: [5] });
+  // First pick for the message: the fake, which points at a registered owner that refuses connections; any later pick falls
+  // through to the real server, which would answer 200 if the gateway tried a non-owner after the redirect.
+  let first: string | undefined;
+  const e = await mkEnv({ maxActive: [5], pick: () => async (_p, id, ex) => (id && !ex.length ? first : undefined) });
   const c = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
   const dead = `127.0.0.1:${await freePort()}`;
-  announce(e, (await fakeAgent("409", dead)).addr);
+  writeFileSync(path.join(e.p.serversDir, "dead.json"), JSON.stringify({ addr: dead, active: 99, updatedAt: new Date().toISOString() }));
+  first = (await fakeAgent("409", dead)).addr;
   const r = await e.call("POST", `/v1/sessions/p1/${c.json.id}/messages`, e.k.alice, { message: "x" });
   assert.equal(r.status, 503);
   assert.deepEqual(r.json, { error: "session owner unavailable, retry later" });

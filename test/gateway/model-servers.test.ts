@@ -98,19 +98,19 @@ test("쓰이는 모델을 빼거나 쓰이는 서버를 지우면 409와 usedBy,
 test("모델 목록 불러오기: 저장된 키로 Bearer 전송, 다른 origin에는 저장된 키를 보내지 않음, 응답에 키 가림, 리다이렉트·시간 초과는 ok:false, 500개로 자름", async () => {
   const e = await mkEnv();
   const seen: http.IncomingHttpHeaders[] = [];
-  let mode = "ok";
+  let mode = "ok", otherHits = 0;
   const base = await server((q, s) => {
     seen.push(q.headers);
     if (q.url !== "/v1/models") return void s.writeHead(404).end();
     if (mode === "401") return void s.writeHead(401).end(`bad key ${q.headers.authorization} org ${q.headers["x-org"]}`);
-    if (mode === "redirect") return void s.writeHead(302, { location: "http://127.0.0.1:1/x" }).end();
+    if (mode === "redirect") return void s.writeHead(302, { location: `${other}/v1/models` }).end(); // a live target: following it would be seen
     if (mode === "hang") return; // never answers
     if (mode === "google") return void s.writeHead(200).end(JSON.stringify({ models: [{ name: "models/gemini-x" }] }));
     if (mode === "many") return void s.writeHead(200).end(JSON.stringify({ data: Array.from({ length: 600 }, (_, i) => ({ id: `m${String(i).padStart(3, "0")}` })) }));
     if (mode === "bad") return void s.writeHead(200).end("[]");
     s.writeHead(200).end(JSON.stringify({ data: [{ id: "z" }, { id: "a" }, { id: "" }, { id: 5 }] }));
   });
-  const other = await server((q, s) => { seen.push(q.headers); s.writeHead(200).end(JSON.stringify({ data: [] })); });
+  const other = await server((q, s) => { otherHits++; seen.push(q.headers); s.writeHead(200).end(JSON.stringify({ data: [] })); });
   assert.equal((await e.call("POST", URL_, e.k.admin, { name: "s", baseUrl: `${base}/v1/`, apiKey: "SEC$RET-KEY", headers: { "X-Org": "ORG-SECRET" } })).status, 201);
   const fetchM = (body: object) => e.call("POST", `${URL_}/fetch-models`, e.k.admin, body);
   let r = await fetchM({ name: "s" });
@@ -128,8 +128,10 @@ test("모델 목록 불러오기: 저장된 키로 Bearer 전송, 다른 origin�
   assert.equal(r.json.ok, false); assert.equal(r.json.status, 401);
   assert.ok(!r.text.includes("SEC$RET") && !r.text.includes("ORG-SECRET") && r.json.error.includes("***"), r.text);
   mode = "redirect";
+  const otherBefore = otherHits;
   r = await fetchM({ name: "s" });
   assert.equal(r.json.ok, false); assert.equal(r.json.status, null);
+  assert.equal(otherHits, otherBefore, "the redirect target got nothing");
   mode = "many";
   r = await fetchM({ name: "s" });
   assert.equal(r.json.models.length, 500); assert.equal(r.json.models[0], "m000");

@@ -9,12 +9,14 @@ test("maps each row", () => {
   assert.deepEqual(t(new TypeError("Failed to fetch")), { text: "서버에 연결할 수 없습니다", action: "check" });
   assert.equal(t({ status: 504 }).action, "check");
   assert.deepEqual(t({ status: 502, message: "run aborted" }), { text: "중단했습니다", action: null });
-  assert.equal(t({ status: 502, message: "model returned no answer" }).action, "check");
-  assert.equal(t({ status: 502, message: "agent failed to start" }).action, "check");
+  // The 502 fallback also answers "check", so these rows compare the text too.
+  const noAnswer = { text: "모델이 답하지 못했습니다. 계속되면 관리자에게 알리세요", action: "check" };
+  assert.deepEqual(t({ status: 502, message: "model returned no answer" }), noAnswer);
+  assert.deepEqual(t({ status: 502, message: "agent failed to start" }), noAnswer);
   assert.ok(t({ status: 502, message: "agent stream interrupted" }).text.includes("연결이 끊겼습니다"));
   assert.equal(t({ status: 502, message: "agent server connection lost" }).action, "check");
   assert.equal(t({ message: "응답이 중간에 끊겼습니다" }).action, "check");
-  assert.equal(t({ status: 413 }).action, null);
+  assert.deepEqual(t({ status: 413 }), { text: "메시지가 너무 깁니다", action: null }); // errText would also give action null
   assert.ok(t({ status: 404 }).text.includes("세션이 없습니다"));
   assert.equal(t({ status: 404 }).action, null);
   assert.equal(t({ status: 409 }).action, "check");

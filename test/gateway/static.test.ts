@@ -67,7 +67,8 @@ test("path traversal exposes nothing", async () => {
   for (const url of ["/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "/assets/../../secret.txt"]) {
     const r = await get(url);
     assert.ok(!r.text.includes("SECRET"), url);
-    assert.ok(!r.text.includes("INDEX") || r.status === 200, url);
+    assert.equal(r.status, 403, url); // @fastify/static refuses ".." outright
+    assert.deepEqual(JSON.parse(r.text), { error: "Forbidden" }, url);
   }
 });
 test("without webDir nothing is served", async () => {

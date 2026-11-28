@@ -133,7 +133,7 @@ test("나쁜 이름은 관문에 닿지 않음", async () => {
 
 test("기본 프로파일이 없으면 프로파일을 요구", async () => {
   const { h, calls } = mk(e.k.alice, { defaultProfile: undefined });
-  assert.match((await say(h, "/new")).text, /프로파일/);
+  assert.equal((await say(h, "/new")).text, "오류: 프로파일을 지정해 주세요. 예: /new <프로파일>"); // HELP also contains "프로파일"
   assert.equal(calls.length, 0);
 });
 
@@ -142,7 +142,7 @@ test("오류 글", async () => {
   await say(h, "/new");
   const b = (await state.getBinding("c1"))!;
   await e.call("DELETE", `/v1/sessions/${b.profile}/${b.session}`, e.k.admin);
-  assert.match((await say(h, "hi")).text, /\/lot/);
+  assert.equal((await say(h, "hi")).text, "오류: 연결된 세션을 찾지 못했습니다. /lot 또는 /new로 다시 연결해 주세요. (session not found)"); // HELP also contains "/lot"
 
   const e0 = await mkEnv({ maxActive: [] });
   const m0 = mk(e0.k.alice, {}, undefined, "http://127.0.0.1:" + e0.port);

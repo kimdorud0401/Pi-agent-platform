@@ -160,6 +160,7 @@ test("send 50번 후에도 요청별 exit 리스너가 남지 않음", async () 
     for (let i = 0; i < 50; i++) await h.send(`m${i}`, () => {});
     await h.abort();
     assert.equal(h._exitListenerCount, before);
+    assert.equal(h.exitWaiters.size, 0); // each send registers its exit waiter here, not on the process
   } finally { await h.stop(); }
 });
 
@@ -403,7 +404,7 @@ test("M9: get_session_stats가 답하지 않으면 시작과 usage가 제한 시
   try {
     assert.equal(await h.send("hi", () => {}), "echo: hi");
     assert.equal(await h.usage!(), null);
-    assert.ok(Date.now() - t0 < 5000);
+    assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`); // two 200 ms waits plus the start; the default 2 s limit would take over 4 s
   } finally { _stats.ms = old; await h.stop(); }
 });
 

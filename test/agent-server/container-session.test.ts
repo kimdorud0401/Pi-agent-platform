@@ -198,10 +198,10 @@ for (const mode of ["fail", "hang"]) {
     const s = await mkSession(m);
     await m.send("p1", s.id, "x");
     writeFileSync(path.join(state, "rm-mode"), mode);
-    const t0 = Date.now();
+    const t0 = performance.now(); // monotonic: a wall-clock step (WSL2, ~3 s) once made a 2.4 s run read as 5.3 s
     await takeOver(p, s.id);
     await until(() => m.activeCount === 0 && logs.length > 0, 8000);
-    assert.ok(Date.now() - t0 < 4000, `${Date.now() - t0} ms`); // renew notices within ~300 ms; forced rm is capped at 2 s
+    assert.ok(performance.now() - t0 < 4000, `${Math.round(performance.now() - t0)} ms`); // renew notices within ~300 ms; forced rm is capped at 2 s
     assert.match(logs.join("\n"), mode === "fail" ? /container rm agent-\S+ failed: exit code 3: daemon not reachable/ : /failed: timed out after 2000 ms/);
     rmSync(path.join(state, "rm-mode"));
   });

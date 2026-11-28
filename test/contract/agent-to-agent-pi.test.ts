@@ -20,9 +20,6 @@ import { startFakeModel } from "../fixtures/fake-model.mjs";
 const TOKEN = "internal-secret";
 const T = { skip: !process.env.PI_CLI, timeout: 120_000 };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const freePort = () => new Promise<number>((res) => {
-  const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); });
-});
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 type Model = Awaited<ReturnType<typeof startFakeModel>>;
 
@@ -35,15 +32,18 @@ async function stack(o: { maxActive?: number; bCallsBack?: boolean; mcpTimeoutSe
   const models: Record<string, Model> = { a: await startFakeModel(), b: await startFakeModel() };
   const pids = new Set<number>();
   const adapter = { ...piAdapter, start: async (spec: any) => { const h = await piAdapter.start(spec); pids.add((h as any).pid); return h; } };
-  const port = await freePort();
   const maxActive = o.maxActive ?? 10;
   // The default lease (30 s, hang fence at 25 s). A 5 s lease puts the fence at 3.3 s of wall clock, and a clock step of about 3 s (WSL2 does this every ~35 s)
   // reads as a lost lease: the server drops its sessions, which is right, but then this test saw a 503 that has nothing to do with what it proves.
-  const mgr = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "srv", addr: `127.0.0.1:${port}`, maxActive,
-    extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: adapter }, cliPathFor: () => process.env.PI_CLI!, leaseTtlMs: 30_000, renewMs: 500 });
+  const cfg = { nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "srv", addr: "", maxActive,
+    extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: adapter }, cliPathFor: () => process.env.PI_CLI!, leaseTtlMs: 30_000, renewMs: 500 };
+  const mgr = new SessionManager(cfg);
   const app = buildAgentServer(mgr, TOKEN, { maxActive });
+  // Listen on port 0 and keep it, then advertise it (the manager reads addr when it registers): a freed port could be taken before a later listen.
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const port = (app.server.address() as net.AddressInfo).port;
+  cfg.addr = `127.0.0.1:${port}`;
   await mgr.start();
-  await app.listen({ port, host: "127.0.0.1" });
   const gw = buildGateway({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), internalToken: TOKEN, keys, users: new UserStore(path.join(p.authDir, "users.json"), []) });
   await gw.listen({ port: 0, host: "127.0.0.1" });
   const gwPort = (gw.server.address() as net.AddressInfo).port;

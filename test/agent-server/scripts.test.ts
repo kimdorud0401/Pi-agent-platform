@@ -22,7 +22,8 @@ function setup() {
   const touch = `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "x");`;
   writeFileSync(path.join(b1, "echo.mjs"), `console.log(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: process.env }));`);
   writeFileSync(path.join(b1, "fail.js"), `console.log("partial"); console.error("boom"); process.exit(3);`);
-  writeFileSync(path.join(b1, "big.mjs"), `process.stdout.write("A".repeat(100000) + "가".repeat(10) + "END");`);
+  // 90003 bytes of 3-byte characters: the last 64 KB start 2 bytes into a character.
+  writeFileSync(path.join(b1, "big.mjs"), `process.stdout.write("가".repeat(30000) + "END");`);
   writeFileSync(path.join(b1, "slow.mjs"), `setTimeout(() => console.log("slow done"), 400);`);
   writeFileSync(path.join(b1, "tree.mjs"), `import { spawn } from "node:child_process"; import { writeFileSync } from "node:fs";
 const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); writeFileSync("child.pid", String(c.pid)); setInterval(() => {}, 1000);`);
@@ -120,6 +121,7 @@ test("scripts: 출력은 끝 64KB만, 잘린 첫 글자는 버린다", async () 
   assert.ok(text.includes("끝 64KB만"), text.slice(0, 200));
   assert.ok(out.endsWith("가".repeat(10) + "END"));
   assert.ok(Buffer.byteLength(out) <= 64 * 1024 && !out.includes("\ufffd"));
+  assert.ok(out.startsWith("\uac00"));
 });
 
 test("scripts: 시간 초과는 프로세스 트리를 끝내고 결과로 알린다", async () => {
@@ -147,9 +149,14 @@ test("scripts: signal이 중단되면 프로세스를 끝내고 cancelled", asyn
   const ctl = new AbortController();
   const run = scriptHandle(sess())({ bundle: "b1", file: "tree.mjs" }, ctl.signal);
   for (let i = 0; i < 50 && !existsSync(path.join(sessionDir, "child.pid")); i++) await sleep(100);
+  const t0 = Date.now();
   ctl.abort();
   await assert.rejects(run, /cancelled/);
+  assert.ok(Date.now() - t0 < 10_000, `${Date.now() - t0} ms`); // well before the 30 s script timeout would end it
   assert.match(logs[0]!, /exit=cancelled/);
+  const pid = Number(readFileSync(path.join(sessionDir, "child.pid"), "utf8"));
+  for (let i = 0; i < 50 && alive(pid); i++) await sleep(100);
+  assert.equal(alive(pid), false);
 });
 
 test("scripts: .bat은 안전한 인자만 받는다 (Windows)", { skip: process.platform !== "win32" }, async () => {

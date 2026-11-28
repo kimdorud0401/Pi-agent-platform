@@ -113,9 +113,11 @@ test("lot 카테고리의 위키는 /v1/lots/:lot/wiki와 같은 결과", async 
   mkdirSync(w, { recursive: true });
   writeFileSync(path.join(w, "index.md"), "# L1\n본문");
   const a = await e.call("GET", "/v1/library/lot/L1/wiki", e.k.alice), b = await e.call("GET", "/v1/lots/L1/wiki", e.k.alice);
+  assert.deepEqual(a.json.pages.map((x: any) => [x.path, x.title]), [["index.md", "L1"]]); // not two equally empty answers
   assert.deepEqual(a.json, b.json);
-  assert.deepEqual((await e.call("GET", "/v1/library/lot/L1/wiki/index.md", e.k.alice)).json, (await e.call("GET", "/v1/lots/L1/wiki/index.md", e.k.alice)).json);
-  assert.equal(readFileSync(path.join(w, "index.md"), "utf8").length > 0, true);
+  const pa = await e.call("GET", "/v1/library/lot/L1/wiki/index.md", e.k.alice);
+  assert.deepEqual(pa.json, { path: "index.md", content: "# L1\n본문" });
+  assert.deepEqual(pa.json, (await e.call("GET", "/v1/lots/L1/wiki/index.md", e.k.alice)).json);
 });
 
 const raw = (e: Env) => readFileSync(e.p.libraryFile, "utf8");

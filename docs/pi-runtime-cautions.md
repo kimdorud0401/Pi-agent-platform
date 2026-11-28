@@ -8,12 +8,12 @@ Pi 1.5.2의 `dist/bundle/cli.js`는 패키지 폴더만 떼어 둬도 `--version
 
 ## 왜 `npm test`에 넣지 않았나
 
-Windows 11에서 `npm test`가 기본으로 이 Pi를 쓰게 하자(실제 Pi 시험 61개가 더 돎) 전체 실행 열한 번 중 네 번이 시험 하나씩 실패했습니다. 실패한 곳은 매번 달랐습니다: `path-guard-pi`의 Pi 프로세스 종료(502 `agent process exited`), `agent-to-agent-pi`의 MCP 시간 제한 시험, `messenger-bridge/server.test.ts`의 `ECONNRESET`. 실제 Pi 없이 돌린 다섯 번은 모두 통과했습니다. 실제 Pi 시험만 하나씩 차례로 돌린 세 번(`npm run test:pi`, 약 119초)은 모두 통과했습니다(190 통과, 16 건너뜀). 동시에 도는 실제 Pi 프로세스의 부하로 시간에 민감한 시험이 흔들리는 것으로 보지만(추정) 원인은 따로 확인하지 않았습니다. `PI_CLI`를 주고 `npm test`를 돌리면 예전처럼 같은 흔들림이 생길 수 있습니다.
+Windows 11에서 `npm test`가 기본으로 이 Pi를 쓰게 하자(실제 Pi 시험 61개가 더 돎) 전체 실행 열한 번 중 네 번이 시험 하나씩 실패했습니다. 실패한 곳은 매번 달랐습니다: `path-guard-pi`의 Pi 프로세스 종료(502 `agent process exited`), `agent-to-agent-pi`의 MCP 시간 제한 시험, `messenger-bridge/server.test.ts`의 `ECONNRESET`. 실제 Pi 없이 돌린 다섯 번은 모두 통과했습니다. 실제 Pi 시험만 하나씩 차례로 돌린 세 번(`npm run test:pi`, 약 119초)은 모두 통과했습니다(190 통과, 16 건너뜀. 잰 커밋은 기록에 없고 이 문장은 커밋 bb3910a에서 적었습니다). 동시에 도는 실제 Pi 프로세스의 부하로 시간에 민감한 시험이 흔들리는 것으로 보지만(추정) 원인은 따로 확인하지 않았습니다. `PI_CLI`를 주고 `npm test`를 돌리면 예전처럼 같은 흔들림이 생길 수 있습니다.
 
 ## 확인한 것
 
-- Windows 11에서 실제 `tools/pi-runtime`을 임시 `NFS_ROOT`로 복사(약 11초)한 뒤, 복사된 `cli.js`로 `test/contract/path-guard-pi.test.ts`가 통과했습니다(22개 통과, 심볼릭 링크 3개는 Windows라 건너뜀).
-- 2026-11-27 Linux(Docker `node:22-bookworm`, Node 22.23.5, root가 아닌 `node` 사용자, Docker Desktop의 WSL2 커널 6.6, ripgrep 13·fd 8.6): `npm run typecheck` 통과. `npm run setup:pi` 뒤 `npm run test:pi`가 네 번 모두 통과(193 통과, 12 건너뜀: 컨테이너 시험 11개는 `CONTAINER_TEST_*`가 없어서, 1개는 Windows 전용). 실행기가 `/tmp/sn/nfs/agent/runtime/pi/1.5.2`로 복사한 Pi를 `PI_CLI`로 준 `test:pi`도 통과(193 통과). 관문 → 에이전트 서버 → Pi 전체 흐름(`service-pi`)도 그 안에 있습니다.
+- Windows 11에서 실제 `tools/pi-runtime`을 임시 `NFS_ROOT`로 복사(약 11초)한 뒤, 복사된 `cli.js`로 `test/contract/path-guard-pi.test.ts`가 통과했습니다(22개 통과, 심볼릭 링크 3개는 Windows라 건너뜀. 이 문장은 커밋 bb3910a에서 적었습니다).
+- 2026-11-27(잰 커밋은 기록에 없고 이 줄과 다음 줄은 커밋 2b24205에서 적었습니다. 지금 시험 수가 아닙니다) Linux(Docker `node:22-bookworm`, Node 22.23.5, root가 아닌 `node` 사용자, Docker Desktop의 WSL2 커널 6.6, ripgrep 13·fd 8.6): `npm run typecheck` 통과. `npm run setup:pi` 뒤 `npm run test:pi`가 네 번 모두 통과(193 통과, 12 건너뜀: 컨테이너 시험 11개는 `CONTAINER_TEST_*`가 없어서, 1개는 Windows 전용). 실행기가 `/tmp/sn/nfs/agent/runtime/pi/1.5.2`로 복사한 Pi를 `PI_CLI`로 준 `test:pi`도 통과(193 통과). 관문 → 에이전트 서버 → Pi 전체 흐름(`service-pi`)도 그 안에 있습니다.
 - 같은 환경의 `npm test`: `--init` 없이 띄운 컨테이너에서는 `container-session.test.ts`의 "임대를 잃으면 rm -f로 내림"이 매번 실패했습니다(내린 가짜 런타임 프로세스가 좀비로 남아 `kill(pid, 0)`이 살아 있다고 답함. 컨테이너의 1번 프로세스가 자식을 거두지 않기 때문으로 추정). `docker run --init`으로는 세 번 중 두 번 통과(1155 통과)했고, 한 번은 시간에 민감한 시험 2개(`C1: 시간 초과는 504`, 임대 만료 일꾼 시험)가 실패했습니다. 그 파일만 따로 세 번 돌리면 한 번 1개가 실패했습니다. 이 변경과 관계없는 기존 시험이며, 원인은 따로 확인하지 않았습니다.
 - 복사, 이미 있는 폴더를 건드리지 않음, `cli.js` 없는 폴더를 지우지 않음, 원본이 없을 때 안내 한 줄은 `test/tools/single-node.test.ts`에서 가짜 원본으로 시험합니다.
 

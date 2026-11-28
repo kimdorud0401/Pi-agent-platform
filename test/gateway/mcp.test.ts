@@ -143,10 +143,12 @@ test("503·504 안내와 내부 주소 숨김", async () => {
   assert.equal(text(await c0.callTool({ name: "create_session", arguments: { profile: "p1" } })), "error 503: no agent server available Retry later.");
 
   const f = await mkEnv({ maxActive: [] });
-  announce(f, (await fakeAgent("409")).addr);
+  const owner = await fakeAgent("409");
+  announce(f, owner.addr);
   const c1 = await mcpClient(f.port, f.k.alice);
   const r = await c1.callTool({ name: "create_session", arguments: { profile: "p1" } });
   assert.ok(text(r).startsWith("error 503: session owner unavailable, retry later"), text(r));
+  assert.equal(owner.hits.n, 2, "the first request and the one redirect, no more");
   const all = JSON.stringify(r);
   assert.ok(!all.includes("ownerAddr") && !all.includes("127.0.0.1") && !all.includes(OWNER_SECRET), all);
 

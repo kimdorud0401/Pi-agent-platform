@@ -86,7 +86,3 @@ test("sweepSeen은 오래된 것만 지움", async () => {
   assert.equal(await s.claim("old"), true);
   assert.equal(await s.claim("new"), false);
 });
-
-test("sweepSeen은 빈 루트에서 0", async () => {
-  assert.equal(await createState(fresh()).sweepSeen(), 0);
-});

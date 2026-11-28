@@ -8,7 +8,7 @@ import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts"
 import { SCRIPT_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { assertLogRootSeparate, BusyError, cleanName, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
-import { readLease, renewLease } from "../../src/shared/lease.ts";
+import { createGeneration, readLease, renewLease } from "../../src/shared/lease.ts";
 import { createLibrary } from "../../src/shared/library.ts";
 import type { Category } from "../../src/shared/library.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -177,10 +177,11 @@ test("상한을 넘으면 BusyError이고 임대를 남기지 않음, 쉬면 슬
   assert.equal(await readLease(leaseFile(p, a.id)), null);
 });
 
+// A successor generation, as a real takeover makes. Overwriting the current file instead races a renew in flight, whose write would put the old owner back.
 async function takeOver(p: ReturnType<typeof paths>, id: string) {
   const dir = p.sessionDir("p1", id);
   const top = Math.max(...readdirSync(dir).map((f) => Number(/^lease\.json\.(\d+)$/.exec(f)?.[1] ?? 0)));
-  writeFileSync(path.join(dir, `lease.json.${top}`), JSON.stringify({ owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
+  assert.ok(await createGeneration(path.join(dir, "lease.json"), top + 1, { owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
 }
 
 test("임대 갱신에 실패하면 프로세스를 내림", async () => {
@@ -191,7 +192,10 @@ test("임대 갱신에 실패하면 프로세스를 내림", async () => {
   await m.send("p1", s.id, "x");
   assert.equal(m.activeCount, 1);
   await takeOver(p, s.id);
+  // The next renew (every 300 ms) must see the loss; the hang fence alone would only drop it about 2 s after the last good renew.
+  const t0 = performance.now(); // monotonic: WSL2 steps the wall clock by ~3 s now and then
   await until(() => m.activeCount === 0);
+  assert.ok(performance.now() - t0 < 1200, `dropped after ${Math.round(performance.now() - t0)} ms`);
   await until(() => !alive(pids[0]));
 });
 
@@ -491,7 +495,7 @@ test("M8: 임대를 잃으면 유예 없이(0) 프로세스를 내림", async ()
 });
 
 test("I4: shell 도구를 컨테이너 없이 허용한 프로파일은 프로세스가 뜰 때마다 경고 한 줄", async () => {
-  const { mk, prof } = setup({ idleTimeoutSec: 600 });
+  const { mk, prof, pids } = setup({ idleTimeoutSec: 600 });
   writeFileSync(path.join(prof, "profile.json"), JSON.stringify({
     agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", tools: ["read", "bash"], allowShellWithoutContainer: true,
   }));
@@ -500,9 +504,11 @@ test("I4: shell 도구를 컨테이너 없이 허용한 프로파일은 프로�
   await m.start();
   const s = await m.create(plain());
   await m.send("p1", s.id, "a");
-  await m.send("p1", s.id, "b"); // process is gone between calls (idle drop), so each send starts a new one
+  assert.deepEqual(m.restartProfile("p1"), { restarted: 1, busy: 0 }); // the idle process stays up between turns: drop it
+  await m.send("p1", s.id, "b"); // so this send starts a second process
+  assert.equal(pids.length, 2);
   const line = `session p1/${s.id} started with shell tools and no container`;
-  assert.ok(logs.length >= 1 && logs.every((l) => l === line), JSON.stringify(logs));
+  assert.deepEqual(logs, [line, line]);
   const plainProfile = setup();
   writeFileSync(path.join(plainProfile.prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
   const logs2: string[] = [];

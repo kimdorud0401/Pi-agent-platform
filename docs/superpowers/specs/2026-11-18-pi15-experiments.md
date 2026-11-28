@@ -192,7 +192,7 @@ codemode 서버 `my-srv`(`toolExposure {slow: hidden}`), `--tools read,grep,find
 4. 요약(compaction)(컨텍스트 3000, `reserveTokens` 1000, `keepRecentTokens` 100): 2턴 끝에 자동 요약이 돌았고 요약 호출의 사용량이 누적에 들어갔다(2턴 뒤 3×2500 = 7500). 다음 답이 올 때까지 `contextUsage.tokens/percent`는 `null`이다. 메시지가 아주 짧으면 Pi가 "Nothing to compact"로 요약을 건너뛴다.
 5. 다시 확인(요약 응답을 3초 늦추고, 어댑터가 하는 대로 `get_last_assistant_text` 직후 `get_session_stats`를 보냄): 2 ms에 답했고 **요약 호출이 이미 포함**(7500)되며 `contextUsage.percent`는 `null`이었다. 턴 뒤의 읽기는 끝난 요약을 본다 — 막힘 문제 없음.
 
-결론: 통계 읽기는 싸고 항상 답하므로 계획의 기본 설계가 맞다(턴 안에서 읽고, `done` 이벤트에 `contextPct`를 싣고, 5초 시간 제한은 안전장치). `contextPct`는 요약 직후 `null`일 수 있으며, 그때는 에이전트 서버가 `null`을 보내고 meta의 값을 지워 오래된 값 대신 배지를 숨긴다.
+결론: 통계 읽기는 싸고 항상 답하므로 계획의 기본 설계가 맞다(턴 안에서 읽고, `done` 이벤트에 `contextPct`를 싣고, 5초 시간 제한은 안전장치. **[바뀜 2026-11-28]** 지금 코드의 제한은 2초다: `src/agent-server/pi-adapter.ts`의 `_stats.ms`). `contextPct`는 요약 직후 `null`일 수 있으며, 그때는 에이전트 서버가 `null`을 보내고 meta의 값을 지워 오래된 값 대신 배지를 숨긴다.
 
 ## 9. 실험 색인
 

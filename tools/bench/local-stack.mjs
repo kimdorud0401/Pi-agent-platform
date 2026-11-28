@@ -21,7 +21,7 @@ const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
 const p = paths(nfsRoot, logRoot);
 mkdirSync(path.join(p.profileDir("load"), "agent"), { recursive: true });
 writeFileSync(path.join(p.profileDir("load"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake" }));
-const key = (await new KeyStore(path.join(p.authDir, "keys.json")).issue({ subject: "load", profiles: ["load"], admin: true, canWriteBaseSession: true })).key;
+const key = (await new KeyStore(path.join(p.authDir, "keys.json")).issue({ subject: "load", profiles: ["load"], admin: true })).key;
 
 const agentPort = await new Promise((res) => {
 	const s = net.createServer().listen(0, "127.0.0.1", () => { const x = s.address().port; s.close(() => res(x)); });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import http from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -457,6 +457,23 @@ test("PUBLIC_URL이 http://인데 COOKIE_SECURE가 false가 아니면 기동 거
   const r = spawnSync(process.execPath, [main], { env, encoding: "utf8", timeout: 20_000 });
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stderr, /https.*COOKIE_SECURE=false/);
+});
+
+test("main.ts는 SCRIPT_ROOT를 관문 설정으로 넘겨, 그 안의 라이브러리 원본 저장을 422로 거절한다", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gw-sroot-"));
+  dirs.push(root);
+  const scripts = path.join(root, "scripts");
+  const { key } = await new KeyStore(path.join(paths(root, root).authDir, "keys.json")).issue({ subject: "boot", profiles: [], admin: true });
+  const port = await freePort();
+  const main = path.resolve(import.meta.dirname, "../../src/gateway/main.ts");
+  const child = spawn(process.execPath, [main], { env: { PATH: process.env.PATH, NFS_ROOT: root, LOG_ROOT: path.join(root, "logs"), INTERNAL_TOKEN: "t", PORT: String(port), SCRIPT_ROOT: scripts }, stdio: "ignore" });
+  try {
+    const put = (source: string) => fetch(`http://127.0.0.1:${port}/v1/admin/library`, { method: "PUT", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ categories: [{ name: "s", source, description: "d" }] }) });
+    let r: Response | undefined;
+    for (let i = 0; i < 200 && !r; i++) r = await put(path.join(scripts, "b1")).catch(() => sleep(100).then(() => undefined));
+    assert.equal(r!.status, 422);
+    assert.equal((await put(path.join(root, "agent", "run_script", "b1"))).status, 200); // the given value replaces the default <NFS_ROOT>/agent/run_script
+  } finally { child.kill("SIGKILL"); }
 });
 
 test("/v1/admin/servers: 살아 있는 서버는 ok, 응답 없는 등록 서버는 ok:false, 비관리자 403", async () => {

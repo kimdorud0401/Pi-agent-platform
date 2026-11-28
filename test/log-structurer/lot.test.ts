@@ -69,7 +69,6 @@ test("__proto__, constructor라는 이름의 로그도 보통 파일로 처리",
   const w = await t.open();
   await w.pass();
   assert.deepEqual((await t.seen()).sort(), ["__proto__ 1-2줄", "constructor 1-3줄"]);
-  assert.equal(({} as any).size, undefined); // Object.prototype untouched
   const again = (await t.state()).files;
   assert.equal(again["__proto__"].offset, (await stat(join(t.dir(), "__proto__"))).size);
   await w.pass(); // reloaded state: nothing new

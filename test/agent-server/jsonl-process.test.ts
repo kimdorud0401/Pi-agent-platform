@@ -50,7 +50,8 @@ test("여러 조각으로 나뉜 줄을 이어 붙임", async () => {
   assert.deepEqual(got, [{ t: "\uD55C" }, { t: 2 }]);
 });
 
-test("CRLF의 CR 제거", async () => {
+// JSON.parse already ignores a trailing CR, so this checks that CRLF replies are read, not that the CR is cut.
+test("CRLF로 끝난 응답 줄도 응답으로 읽음", async () => {
   const p = spawnNode("function on(m){process.stdout.write(JSON.stringify({id:m.id,ok:true})+'\\r\\n')}" + READER);
   const got = collect(p);
   const r = await p.request({ type: "x" });

@@ -1,5 +1,5 @@
 import http from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -24,6 +24,13 @@ after(async () => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
+// Resolves once fake Pi has taken the prompt `text` (it appends it to the session file): an abort sent before that is lost.
+export async function promptReached(e: { p: ReturnType<typeof paths> }, profile: string, id: string, text: string) {
+  const dir = e.p.sessionDir(profile, id), want = JSON.stringify({ role: "user", content: text });
+  const has = () => { try { return readdirSync(dir, { recursive: true }).some((f) => String(f).endsWith(".jsonl") && readFileSync(path.join(dir, String(f)), "utf8").includes(want)); } catch { return false; } };
+  for (const end = performance.now() + 5000; !has(); await sleep(10)) if (performance.now() > end) throw new Error(`prompt ${text} never reached fake Pi`);
+}
+
 export const freePort = () => new Promise<number>((res) => {
   const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); });
 });
@@ -46,21 +53,30 @@ export async function mkEnv(opts: { maxActive?: number[]; pingMs?: number; scrip
     alice: await issue("alice"),
     bob: await issue("bob"),
   };
-  const agents: Agent[] = [];
-  const ports = (await Promise.all((opts.maxActive ?? []).map(() => freePort()))).map(String).sort(); // string order == pickServer tie order
-  for (const [i, maxActive] of (opts.maxActive ?? []).entries()) {
-    const addr = `127.0.0.1:${ports[i]}`;
-    const mgr = new SessionManager({ ...(opts.scriptRoot ? { scriptRoot: opts.scriptRoot } : {}),
-      nfsRoot, logRoot, serverId: `srv${i}`, addr, maxActive, extraPathRoots: [], localRunDir: path.join(root, `local${i}`),
+  // Each agent server listens on port 0 and keeps it (a port freed and listened on later can be taken meanwhile: EADDRINUSE).
+  // Its address, server id and limit are filled in afterwards, in port order, so maxActive[i] still goes to the i-th server in
+  // pickServer's tie order. SessionManager and buildAgentServer read these config fields when used, not when built.
+  const built = await Promise.all((opts.maxActive ?? []).map(async (_, i) => {
+    const cfg = { ...(opts.scriptRoot ? { scriptRoot: opts.scriptRoot } : {}),
+      nfsRoot, logRoot, serverId: "", addr: "", maxActive: 0, extraPathRoots: [], localRunDir: path.join(root, `local${i}`),
       adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
-    });
-    const app = buildAgentServer(mgr, TOKEN, { maxActive, ...(opts.pingMs ? { pingMs: opts.pingMs } : {}) });
+    };
+    const sopts = { maxActive: 0, ...(opts.pingMs ? { pingMs: opts.pingMs } : {}) };
+    const mgr = new SessionManager(cfg);
+    const app = buildAgentServer(mgr, TOKEN, sopts);
     const hits = { n: 0 };
     app.addHook("onRequest", async () => { hits.n++; });
-    await mgr.start();
-    await app.listen({ port: Number(ports[i]), host: "127.0.0.1" });
+    await app.listen({ port: 0, host: "127.0.0.1" });
     closers.push(async () => { await app.close(); await mgr.stop(); });
-    agents.push({ addr, mgr, hits });
+    return { cfg, sopts, mgr, hits, port: String((app.server.address() as net.AddressInfo).port) };
+  }));
+  built.sort((a, b) => (a.port < b.port ? -1 : a.port > b.port ? 1 : 0)); // string order == pickServer tie order
+  const agents: Agent[] = [];
+  for (const [i, b] of built.entries()) {
+    Object.assign(b.cfg, { serverId: `srv${i}`, addr: `127.0.0.1:${b.port}`, maxActive: opts.maxActive![i] });
+    b.sopts.maxActive = opts.maxActive![i]!;
+    await b.mgr.start();
+    agents.push({ addr: b.cfg.addr, mgr: b.mgr, hits: b.hits });
   }
   const users = new UserStore(path.join(p.authDir, "users.json"), []);
   const audit = createAudit(p.auditDir, "gw");

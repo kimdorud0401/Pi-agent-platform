@@ -78,12 +78,38 @@ test("단일 노드: 서비스가 기동하자마자 죽으면(설정 오류) �
   assert.equal(await status(`http://127.0.0.1:${agent}/internal/health`), 0);
 });
 
-test("단일 노드: 예시 파일은 NFS_ROOT가 비어 있고, 실행기는 그 자리에 플랫폼 기본값(Windows C:/nfs, Linux data/nfs)을 적음", () => {
+// The launcher finds the example and resolves relative paths from its own folder, so a copy in a temp "repo" keeps every folder it makes
+// inside that temp folder. The service scripts are missing there, so it exits 1 right after starting them. process.platform is set by a
+// preload; on a Windows host the "win32" run is left out, because there C:/nfs is an absolute path outside the temp folder.
+async function firstRun(platform: string) {
+  const repo = mkdtempSync(path.join(tmpdir(), "single-node-repo-"));
+  dirs.push(repo);
+  mkdirSync(path.join(repo, "tools"));
+  writeFileSync(path.join(repo, "tools", "single-node.mjs"), readFileSync(LAUNCHER));
+  writeFileSync(path.join(repo, "single-node.env.example"), readFileSync(path.resolve(import.meta.dirname, "../../single-node.env.example")));
+  const preload = "data:text/javascript," + encodeURIComponent(`Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });`);
+  const child = fork(path.join(repo, "tools", "single-node.mjs"), [path.join(repo, "new.env")], { execArgv: [`--import=${preload}`], stdio: ["ignore", "pipe", "pipe", "ipc"],
+    env: { ...process.env, SINGLE_NODE_PI_SRC: path.join(repo, "no-pi") } });
+  let out = "";
+  child.stdout!.on("data", (d) => (out += d));
+  child.stderr!.on("data", (d) => (out += d));
+  const code = await new Promise<number | null>((res) => child.on("exit", (c) => res(c)));
+  return { repo, code, out, env: readFileSync(path.join(repo, "new.env"), "utf8") };
+}
+
+test("단일 노드: 예시 파일은 NFS_ROOT가 비어 있고, 실행기는 그 자리에 플랫폼 기본값(Windows C:/nfs, Linux data/nfs)을 적음", async () => {
   const example = readFileSync(path.resolve(import.meta.dirname, "../../single-node.env.example"), "utf8");
   assert.match(example, /^NFS_ROOT=$/m);
-  const src = readFileSync(LAUNCHER, "utf8");
-  assert.match(src, /process\.platform === "win32" \? "C:\/nfs" : "data\/nfs"/);
-  assert.match(src, /\.replace\(\/\^NFS_ROOT=\\s\*\$\/m, `NFS_ROOT=\$\{DEFAULT_NFS\}`\)/);
+  const runs = process.platform === "win32" ? [["linux", "data/nfs"]] : [["linux", "data/nfs"], ["win32", "C:/nfs"]];
+  for (const [platform, nfs] of runs) {
+    const r = await firstRun(platform!);
+    assert.match(r.env, new RegExp(`^NFS_ROOT=${nfs}$`, "m"), r.out);
+    assert.equal(r.env.match(/^NFS_ROOT=/gm)!.length, 1);
+    assert.ok(existsSync(path.join(r.repo, nfs!, "agent", "profiles")), r.out); // and the launcher uses it
+    assert.equal(r.code, 1, r.out);
+  }
+  // shortcut: the Windows default is checked by text on Windows hosts, as a run there would create C:\nfs; the Linux run covers it.
+  if (process.platform === "win32") assert.match(readFileSync(LAUNCHER, "utf8"), /process\.platform === "win32" \? "C:\/nfs" : "data\/nfs"/);
 });
 
 test("단일 노드: 설정 파일의 NFS_ROOT를 그대로 쓰고 시작 줄에 보여 줌", async () => {

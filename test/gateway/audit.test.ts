@@ -110,7 +110,7 @@ test("하루 한도는 로그인 실패·잠금에만 적용되고 관리 변경
   assert.equal(ev.filter((x) => x === "key_reveal").length, 1);
   assert.equal(ev.filter((x) => x === "lockout").length, 0);
   const f = ev.filter((x) => x === "login_failed").length;
-  assert.ok(f >= 1 && f < 10);
+  assert.equal(f, 2); // each login_failed line is 126 bytes at this clock, so two fit under 300
 });
 
 test("조회는 최신 파일부터 읽고 limit만 남김: 파일 여러 개·줄 많아도 최신 limit줄", async () => {

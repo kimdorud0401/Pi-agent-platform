@@ -8,7 +8,7 @@ import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts"
 import { SCRIPT_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { assertLogRootSeparate, BusyError, cleanName, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
-import { readLease, renewLease } from "../../src/shared/lease.ts";
+import { createGeneration, readLease, renewLease } from "../../src/shared/lease.ts";
 import { createLibrary } from "../../src/shared/library.ts";
 import type { Category } from "../../src/shared/library.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -177,10 +177,11 @@ test("상한을 넘으면 BusyError이고 임대를 남기지 않음, 쉬면 슬
   assert.equal(await readLease(leaseFile(p, a.id)), null);
 });
 
+// A successor generation, as a real takeover makes. Overwriting the current file instead races a renew in flight, whose write would put the old owner back.
 async function takeOver(p: ReturnType<typeof paths>, id: string) {
   const dir = p.sessionDir("p1", id);
   const top = Math.max(...readdirSync(dir).map((f) => Number(/^lease\.json\.(\d+)$/.exec(f)?.[1] ?? 0)));
-  writeFileSync(path.join(dir, `lease.json.${top}`), JSON.stringify({ owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
+  assert.ok(await createGeneration(path.join(dir, "lease.json"), top + 1, { owner: "other", addr: "o:1", expiresAt: Date.now() + 60_000 }));
 }
 
 test("임대 갱신에 실패하면 프로세스를 내림", async () => {
@@ -191,7 +192,10 @@ test("임대 갱신에 실패하면 프로세스를 내림", async () => {
   await m.send("p1", s.id, "x");
   assert.equal(m.activeCount, 1);
   await takeOver(p, s.id);
+  // The next renew (every 300 ms) must see the loss; the hang fence alone would only drop it about 2 s after the last good renew.
+  const t0 = performance.now(); // monotonic: WSL2 steps the wall clock by ~3 s now and then
   await until(() => m.activeCount === 0);
+  assert.ok(performance.now() - t0 < 1200, `dropped after ${Math.round(performance.now() - t0)} ms`);
   await until(() => !alive(pids[0]));
 });
 

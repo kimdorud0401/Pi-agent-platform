@@ -4,7 +4,8 @@ import http from "node:http";
 import type net from "node:net";
 import path from "node:path";
 import { test } from "node:test";
-import { mkEnv, sleep } from "./env.ts";
+import { readLease } from "../../src/shared/lease.ts";
+import { mkEnv, promptReached } from "./env.ts";
 
 const mine = async (e: Awaited<ReturnType<typeof mkEnv>>) => (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id as string;
 
@@ -26,7 +27,8 @@ test("GET /v1/sessions/:profile/:id: 턴을 돌리는 임대 소유 서버에 �
   const id = await mine(e);
   const owner = e.agents[1]!.mgr; // not the server the default pick would choose
   const run = owner.send("p1", id, "__hang__");
-  await sleep(300);
+  await promptReached(e, "p1", id, "__hang__"); // the turn is really running (and the abort below cannot come first)
+  assert.equal((await readLease(path.join(e.p.sessionDir("p1", id), "lease.json")))?.addr, e.agents[1]!.addr);
   assert.deepEqual((await e.call("GET", `/v1/sessions/p1/${id}`, e.k.alice)).json, { running: true });
   await owner.abort("p1", id);
   await run.catch(() => {});

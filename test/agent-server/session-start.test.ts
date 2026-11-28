@@ -57,7 +57,7 @@ test("extra paths: specFor가 프로필과 세션 경로를 합쳐 allowedRoots�
 });
 
 test("extra paths: 지시 줄은 실행 폴더의 SYSTEM.md 또는 APPEND_SYSTEM.md에만 붙고 NFS 원본은 그대로", async () => {
-  const { specFor, load, meta, prof, A, writeProfile } = startSetup();
+  const { specFor, load, meta, prof, p, A, writeProfile } = startSetup();
   writeProfile({ extraPaths: [{ path: A, write: true }] });
   const specs = [await specFor(await load(), meta())];
   const lots = path.join(path.dirname(path.dirname(prof)), "lots", "<lot>");
@@ -65,7 +65,9 @@ test("extra paths: 지시 줄은 실행 폴더의 SYSTEM.md 또는 APPEND_SYSTEM
   assert.ok(got.startsWith(`\n\n[lot 자료]\n- ${lots} (lot별 정제 결과`), got); // 모든 세션에 lot 자료 위치를 알린다
   const line = got;
   assert.ok(line.endsWith(`\n[추가 경로]\n- ${A} (읽기와 쓰기)\n쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.\n`));
-  assert.equal(readFileSync(path.join(specs[0]!.agentDir, "APPEND_SYSTEM.md"), "utf8"), line);
+  // The whole file: the lot block and the extra-path block, nothing between them or doubled.
+  assert.equal(got, `\n\n[lot 자료]\n- ${lots} (lot별 정제 결과. 위키는 그 아래 wiki 폴더. 읽기 전용)\n- ${path.join(p.logRoot, "<lot>")} (lot별 원본 로그. 읽기 전용)\n`
+    + `모든 lot을 읽을 수 있다. lot 목록은 위 폴더의 상위 폴더를 ls로 본다.\n\n[추가 경로]\n- ${A} (읽기와 쓰기)\n쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.\n`);
   assert.equal(existsSync(path.join(prof, "agent", "APPEND_SYSTEM.md")), false);
   writeFileSync(path.join(prof, "agent", "SYSTEM.md"), "base");
   specs.push(await specFor(await load(), meta()));
@@ -83,7 +85,7 @@ test("extra paths: 실행 폴더의 SYSTEM.md를 못 읽으면 시작하지 않�
   const { specFor, load, meta, prof, A, writeProfile } = startSetup();
   writeProfile({ extraPaths: [{ path: A }] });
   mkdirSync(path.join(prof, "agent", "SYSTEM.md")); // readFile fails with EISDIR on every platform
-  await assert.rejects(specFor(await load(), meta()));
+  await assert.rejects(specFor(await load(), meta()), (e: any) => e.code === "EISDIR" && e.syscall === "read"); // the read fails, not the rm after it
 });
 
 test("workspace: 프로파일 읽기 경로와 같으면 allowedRoots에 한 번, 쓰기로 올림", async () => {

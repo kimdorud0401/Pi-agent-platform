@@ -191,7 +191,9 @@ test("등록부에서 없어진 카테고리는 멈춤", async () => {
   await t.runner.stop();
 });
 
-test("확인이 진행 중일 때 stop()을 부르면 아무것도 남지 않음", async () => {
+test("확인이 진행 중일 때 stop()을 부르면 아무것도 남지 않음", async (tc) => {
+  // A fake setInterval: a scan timer started after stop() shows up as more checks below instead of keeping the test process alive.
+  tc.mock.timers.enable({ apis: ["setInterval"] });
   let open!: () => void;
   const gate = new Promise<void>((r) => (open = r));
   const t = scripted([[cat("lot"), cat("a")]], { startGate: gate });
@@ -203,6 +205,10 @@ test("확인이 진행 중일 때 stop()을 부르면 아무것도 남지 않음
   await stopped;
   assert.deepEqual(t.runner.running(), []);
   assert.equal(t.calls.filter((c) => c.startsWith("start")).length, t.calls.filter((c) => c.startsWith("stop")).length);
+  const checks = t.checks();
+  tc.mock.timers.tick(100); // ten scan intervals
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(t.checks(), checks, "no scan runs after stop()");
 });
 
 test("통합: 카테고리 sc의 출력이 outRoot에 생기고, wiki를 껐다 켜도 이어서 처리", async () => {

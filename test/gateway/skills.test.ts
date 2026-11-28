@@ -164,7 +164,8 @@ test("I2: profile.json의 잘못된 스킬 이름은 파일시스템에 닿지 �
   // raw editor and routes: a bad name in skills is refused or ignored
   const pj = pjOf(e);
   const r = await e.call("PUT", "/v1/admin/profiles/m", e.k.admin, { profileJson: { ...pj, skills: [".."] } });
-  assert.ok(r.status === 400 || r.status === 422, String(r.status));
+  assert.equal(r.status, 422, r.text);
+  assert.match(r.json.error, /skills must be library skill names/);
   writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pj, skills: [".."] }));
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: [] })).status, 200);
   assert.deepEqual(readdirSync(path.join(dir, "agent")).filter((x) => x !== "skills").sort(), before.filter((x) => x !== "skills"));

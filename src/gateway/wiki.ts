@@ -7,6 +7,7 @@ import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile } from "../shared/profile.ts";
 import type { Caller } from "../shared/types.ts";
 import { isPagePath, scanWiki, type WikiPage } from "../shared/wiki.ts";
+import { pageTitle } from "../shared/wiki-head.ts";
 import { fail } from "./ops.ts";
 
 const MAX_PAGE_READ = 1024 * 1024;
@@ -30,9 +31,6 @@ async function head(file: string, size: number, refuseOver?: number): Promise<{ 
     return { text: buf.subarray(0, bytesRead).toString("utf8"), bytes: st.size };
   } finally { await fh.close(); }
 }
-
-// A leading BOM (files saved by Windows editors) must not hide a first-line heading.
-const titleOf = (text: string, path: string) => /^# +(.+?)\s*$/m.exec(text.startsWith("﻿") ? text.slice(1) : text)?.[1] ?? path.split("/").pop()!.replace(/\.md$/, "");
 
 // Wiki pages of one item folder (lot or category item) without the service's own log.md; pages null when unreadable.
 // Shared by the item list and the admin status so both count the same way.
@@ -66,7 +64,7 @@ export function registerWiki(v1: FastifyInstance, p: ReturnType<typeof paths>, l
     const out = [];
     for (const pg of (await scanWiki(dir)).pages) {
       const h = await head(join(dir, ...pg.path.split("/")), TITLE_HEAD).catch(() => null);
-      out.push({ path: pg.path, title: titleOf(h?.text ?? "", pg.path), bytes: pg.bytes, updatedAt: new Date(pg.mtimeMs).toISOString() });
+      out.push({ path: pg.path, title: pageTitle(h?.text ?? "", pg.path), bytes: pg.bytes, updatedAt: new Date(pg.mtimeMs).toISOString() });
     }
     return { pages: out };
   };

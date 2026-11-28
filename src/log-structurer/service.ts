@@ -4,7 +4,7 @@ import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
 import { openLot, peekLot, type LotConfig, type LotWorker } from "./lot.ts";
-import { itemDirs, type Wiki } from "./wiki.ts";
+import { isLot, itemDirs, type Wiki } from "./wiki.ts";
 import { loadSystems } from "./store.ts";
 
 export type ServiceConfig = LotConfig & { instanceId: string; wiki: Wiki; scanMs: number; idleScanMs: number; leaseTtlMs: number; renewMs: number; maxLots: number };
@@ -42,7 +42,7 @@ export class Structurer {
   }
 
   async start(): Promise<void> {
-    if (!this.cfg.collection) this.systemOf = await loadSystems(this.p.systemsFile); // 틀리면 기동 실패. systems.json is the lot's: a collection does not use it
+    if (isLot(this.cfg.collection)) this.systemOf = await loadSystems(this.p.systemsFile); // 틀리면 기동 실패. systems.json is the lot's, also when it runs with its own guide
     const margin = this.margin;
     const scan = setInterval(() => void this.tick(), this.cfg.scanMs);
     const renew = setInterval(() => { for (const h of this.held_.values()) this.renew(h); }, this.cfg.renewMs);
@@ -82,7 +82,7 @@ export class Structurer {
   private async doTick(): Promise<void> {
     try {
       try {
-        if (!this.cfg.collection) this.systemOf = await loadSystems(this.p.systemsFile);
+        if (isLot(this.cfg.collection)) this.systemOf = await loadSystems(this.p.systemsFile);
       } catch (e) {
         this.cfg.log({ msg: "systems.json error, keeping previous rules", error: errMsg(e) });
       }

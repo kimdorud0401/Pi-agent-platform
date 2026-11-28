@@ -81,7 +81,7 @@ export function Library() {
           </>}
           <label className="field">설명 (한 줄, {MAX_DESCRIPTION}자까지{lot ? ", 비우면 기본 설명" : ""})<input maxLength={MAX_DESCRIPTION} value={row.description} onChange={(e) => set({ description: e.target.value.replace(/[\r\n]/g, " ") })} /></label>
           <label><input type="checkbox" checked={row.wiki} onChange={(e) => set({ wiki: e.target.checked })} /> 위키 적용 (켜면 자료를 정제해 위키로 만듭니다)</label>
-          <label className="field">정리 지침 (위키를 켤 때 필요, {MAX_GUIDE}자까지{lot ? ", 비우면 기본 지침" : ""})<textarea rows={6} maxLength={MAX_GUIDE} value={row.guide} onChange={(e) => set({ guide: e.target.value })} /></label>
+          <label className="field">정리 지침 ({MAX_GUIDE}자까지, 비우면 기본 지침)<textarea rows={6} maxLength={MAX_GUIDE} value={row.guide} onChange={(e) => set({ guide: e.target.value })} /></label>
           {!lot && <label className="field">볼 수 있는 프로파일 (쉼표로 구분, 비우면 모든 프로파일)<input value={row.profiles} onChange={(e) => set({ profiles: e.target.value })} /></label>}
           {!lot && <div className="actions">
             {askDel

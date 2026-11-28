@@ -587,6 +587,100 @@ test("위키 검사: .md가 아닌 파일은 경고만, 지우지 않음", async
   await stat(join(t.out(), "wiki", "x.txt"));
 });
 
+test("index.md: 서비스가 턴마다 씀. 맨 위 페이지 먼저, 첫 폴더별 묶음, 제목은 머리·첫 제목·파일 이름, 설명은 한 줄로 잘라 괄호를 막음", async () => {
+  const t = await mk();
+  const wiki = join(t.out(), "wiki");
+  await t.write("a.log", lines(1, 3));
+  const tab = String.fromCharCode(9);
+  t.hook.onSend = async () => {
+    await mkdir(join(wiki, "issues", "old"), { recursive: true });
+    await mkdir(join(wiki, "systems"), { recursive: true });
+    await writeFile(join(wiki, "timeline.md"), "---\ntype: timeline\ntitle: 시각순 사건\ndescription: 주요 사건\n---\n# 다른 제목\n");
+    await writeFile(join(wiki, "zz.md"), "# 맨 위 페이지\n");
+    await writeFile(join(wiki, "issues", "b.md"), "---\ntype: issue\ntitle: [가짜](http://x) \\ 링크" + tab + "끝\ndescription: " + "가".repeat(250) + "\n---\n# b\n");
+    await writeFile(join(wiki, "issues", "a.md"), "앞줄\n# 머리 없는 이슈\n");
+    await writeFile(join(wiki, "issues", "old", "c.md"), "본문만\n");
+    await writeFile(join(wiki, "systems", "eq1.md"), "---\ntype: system\ndescription: \"EQ1 상태\"\n---\n# EQ1\n");
+    await writeFile(join(wiki, "index.md"), "# 에이전트가 쓴 목차\n"); // overwritten by the service
+  };
+  await (await t.open()).pass();
+  assert.equal(await readFile(join(wiki, "index.md"), "utf8"), [
+    "# 목차",
+    "",
+    "- [개요](overview.md)",
+    "- [시각순 사건](timeline.md) — 주요 사건",
+    "- [맨 위 페이지](zz.md)",
+    "",
+    "## issues",
+    "",
+    "- [머리 없는 이슈](issues/a.md)",
+    "- [\\[가짜\\](http://x) \\\\ 링크 끝](issues/b.md) — " + "가".repeat(199) + "…",
+    "- [c](issues/old/c.md)",
+    "",
+    "## systems",
+    "",
+    "- [EQ1](systems/eq1.md) — EQ1 상태",
+    "",
+    "- [처리 기록](log.md)",
+    "",
+  ].join("\n"));
+});
+
+test("근거 확인: 이번 턴에 바뀐 페이지의 파일:N과 N-M을 정제한 줄 수와 비교, 이름 경계, 교체 줄이 있는 페이지와 바뀌지 않은 페이지는 건너뜀", async () => {
+  const t = await mk();
+  const wiki = join(t.out(), "wiki");
+  await t.write("a.log", lines(1, 5));
+  await mkdir(wiki, { recursive: true });
+  await writeFile(join(wiki, "old.md"), "a.log:999\n"); // not changed by the turn
+  t.hook.onSend = async () => {
+    await writeFile(join(wiki, "x.md"), "a.log:3, a.log:2-5, a.log:0, (a.log:6) a.log:4-9 sub/a.log:99 ba.log:99 a.log:99999999999999999999999 a.log: 7\n");
+    await writeFile(join(wiki, "y.md"), "> 원본 로그 a.log는 교체되어 남아 있지 않다 (교체 2026-11-28 14:05)\na.log:999\n");
+    await writeFile(join(wiki, "index.md"), "a.log:999\n");
+  };
+  const w = await t.open();
+  await w.pass();
+  assert.deepEqual(t.logs.filter((l) => l.msg === "wiki cites"), [{ lot: "L1", msg: "wiki cites", cites: 6, bad: 4 }]);
+  assert.deepEqual((await t.logAll()).slice(-1), ["  근거 확인: 범위 밖 4개 (a.log:0, a.log:6, a.log:4-9, a.log:1e+23)"]);
+  t.hook.onSend = async () => {};
+  await t.append("a.log", lines(6, 7));
+  await w.pass();
+  assert.deepEqual(t.logs.filter((l) => l.msg === "wiki cites").at(-1), { lot: "L1", msg: "wiki cites", cites: 0, bad: 0 });
+  assert.deepEqual((await t.logAll()).slice(-2), ["a.log 6-7 ok", "  (보고 없음)"]); // no 근거 확인 line when nothing is out of range
+});
+
+test("근거 확인: 하위 폴더의 턴은 그 폴더의 파일 이름(보이는 이름)으로 보고 log.md에는 항목 기준 이름, 실패한 턴은 보지 않음", async () => {
+  const t = await mk();
+  const sub = join(t.out(), "wiki", "folders", "sub");
+  await t.write("sub/a.log", lines(1, 2));
+  t.hook.onSend = async () => { await writeFile(join(sub, "p.md"), "a.log:2 a.log:3\n"); };
+  await (await t.open()).pass();
+  assert.deepEqual(t.logs.filter((l) => l.msg === "wiki cites"), [{ lot: "L1", msg: "wiki cites", cites: 2, bad: 1 }]);
+  assert.deepEqual((await t.logAll()).slice(-1), ["  근거 확인: 범위 밖 1개 (sub/a.log:3)"]);
+  const u = await mk();
+  await u.write("a.log", "x __wikifail__\n");
+  await (await u.open()).pass();
+  assert.ok(!u.logs.some((l) => l.msg === "wiki cites"));
+});
+
+test("index.md: 실패한 턴 뒤에도 쓰고, 하위 폴더 위키는 그 폴더에, 폴더별 위키 줄은 맨 위 위키에 그 파일이 있을 때만", async () => {
+  const t = await mk();
+  const wiki = join(t.out(), "wiki");
+  await t.write("a.log", "x __wikifail__\n");
+  t.hook.before = async () => { await mkdir(wiki, { recursive: true }); await writeFile(join(wiki, "p.md"), "# 페이지\n"); };
+  const r = await (await t.open()).pass();
+  assert.equal(r.failed, true);
+  assert.equal(await readFile(join(wiki, "index.md"), "utf8"), "# 목차\n\n- [페이지](p.md)\n"); // no log.md yet: no line for it
+  const u = await mk();
+  await u.write("sub/a.log", lines(1, 2));
+  const w = await u.open();
+  await w.pass();
+  const uw = join(u.out(), "wiki");
+  assert.equal(await readFile(join(uw, "folders", "sub", "index.md"), "utf8"), "# 목차\n\n- [개요](overview.md)\n");
+  await u.write("b.log", lines(1, 1));
+  await w.pass();
+  assert.equal(await readFile(join(uw, "index.md"), "utf8"), "# 목차\n\n- [개요](overview.md)\n\n- [폴더별 위키](folders.md)\n- [처리 기록](log.md)\n");
+});
+
 test("휴면과 peekLot", async () => {
   const t = await mk();
   await t.write("a.log", lines(1, 3));
@@ -967,6 +1061,17 @@ test("붙일 줄을 빈 줄로 감싸 페이지 중간에 넣거나 빈 줄·줄
     if (!t.prompts.at(-1)!.includes("[교체된 로그]")) return;
     await writeFile(page(t, "issues/x.md"), `# issues/x.md  \r\n\r\n\r\n${note}\r\n\r\n근거 a.log:2\r\n조치 대기\r\n\r\n`); // a markdown quote in the middle, CRLF
     await writeFile(page(t, "timeline.md"), "# timeline.md\n근거 a.log:2 고침\n");
+  };
+  await w.pass();
+  assert.deepEqual((await t.state()).replaceWarnings!.map((x) => x.pages), [["timeline.md"]]);
+});
+
+test("옛 페이지에 머리만 붙이면 교체 경고 없음, 본문 줄이 바뀌면 경고", async () => {
+  const { t, w } = await replacedWorld();
+  t.hook.onSend = async () => {
+    if (!t.prompts.at(-1)!.includes("[교체된 로그]")) return;
+    await writeFile(page(t, "issues/x.md"), "---\ntype: issue\ntitle: x\ndescription: 근거 하나\n---\n# issues/x.md\n근거 a.log:2\n");
+    await writeFile(page(t, "timeline.md"), "---\ntitle: t\n---\n# timeline.md\n근거 a.log:3\n");
   };
   await w.pass();
   assert.deepEqual((await t.state()).replaceWarnings!.map((x) => x.pages), [["timeline.md"]]);

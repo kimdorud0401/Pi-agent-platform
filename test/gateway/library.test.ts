@@ -169,7 +169,7 @@ test("PUT /v1/admin/library: 저장하면 다음 GET에 보이고, 모양 오류
     ["중복 이름", [cat(e, "a"), cat(e, "a")]],
     ["상대 경로", [cat(e, "a", { source: "rel/dir" })]],
     ["201자 설명", [cat(e, "a", { description: "x".repeat(201) })]],
-    ["guide 없는 wiki", [cat(e, "a", { wiki: true })]],
+    ["lot의 빈 guide", [{ name: "lot", guide: "  " }]],
     ["lot의 source", [{ name: "lot", source: path.join(e.root, "x") }]],
   ];
   for (const [why, categories] of bads) {
@@ -183,6 +183,8 @@ test("PUT /v1/admin/library: 저장하면 다음 GET에 보이고, 모양 오류
     assert.equal((await e.call("PUT", "/v1/admin/library", e.k.admin, body)).status, 400, JSON.stringify(body));
     assert.equal(raw(e), before);
   }
+  const bare = [cat(e, "two", { wiki: true })]; // a wiki without a guide runs on the default guide
+  assert.deepEqual((await e.call("PUT", "/v1/admin/library", e.k.admin, { categories: bare })).json, { categories: bare });
 });
 
 test("PUT /v1/admin/library: 스크립트 뿌리와 겹치는 원본(안, 같음, 감쌈, 링크)은 422이고 경로를 싣지 않으며 파일은 그대로", async (t) => {

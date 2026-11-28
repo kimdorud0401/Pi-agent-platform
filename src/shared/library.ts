@@ -58,8 +58,7 @@ export function parseLibrary(text: string): RawCategory[] {
     const g = o.guide;
     if (g !== undefined && (typeof g !== "string" || g.length > MAX_GUIDE)) return bad(`${at}: guide must be a string of at most ${MAX_GUIDE} characters`);
     if (typeof g === "string" && badChar(g, true)) return bad(`${at}: guide must not contain control characters`);
-    // The built-in lot has its own guide, so only other categories need one when the wiki is on; an empty lot guide must never blank it.
-    if (!lot && o.wiki === true && !(g as string | undefined)?.trim()) return bad(`${at}: guide is required when wiki is true`);
+    // A wiki without a guide runs on the default guide of its kind (wikiPrompt); a lot guide, once written, must still not be blank.
     if (lot && g !== undefined && !(g as string).trim()) return bad(`${at}: guide must not be empty`);
     const pr = o.profiles;
     if (pr !== undefined) {

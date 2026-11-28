@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
-import { appendFile, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { writeText } from "../shared/json-file.ts";
 import { basename, join } from "node:path";
 import { listLogFiles } from "../shared/log-files.ts";
 import { paths } from "../shared/paths.ts";
 import { scanWiki } from "../shared/wiki.ts";
+import { pageHead, pageTitle } from "../shared/wiki-head.ts";
 import { crossTimeline, rangeMap } from "./range-map.ts";
 import { loadState, MAX_WARNINGS, newFile, newState, saveState, type FileState, type Replaced, type ReplaceWarning } from "./store.ts";
 import { HEAD_BYTES, headHash, LINE_BYTES, readChunk, type Chunk } from "./tail.ts";
-import { FOLDERS, WARN_BEGIN, WARN_END, WikiStall, folderOf, folderSeg, itemDirs, replaceMarker, replaceNote, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
+import { FOLDERS, WARN_BEGIN, WARN_END, WikiStall, folderOf, folderSeg, isLot, itemDirs, replaceMarker, replaceNote, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
 
 // A group of items (lot: one folder per lot) with its own source and output parents; absent = the lot paths.
 export type Collection = { name: string; sourceRoot: string; outRoot: string; description?: string; guide?: string };
@@ -39,6 +40,39 @@ async function writeFolders(wiki: string, names: string[]): Promise<void> {
   const dirs = [...new Set(names.map(dirOf))].filter(Boolean).sort();
   const text = (d: string) => d.replace(/[\\[\]]/g, "\\$&"); // the folder name is data: it must not end the link text
   await writeFile(join(wiki, "folders.md"), "# 폴더별 위키\n\n" + dirs.map((d) => `- [${text(d)}](${FOLDERS}/${folderSeg(d)}/index.md)\n`).join(""));
+}
+
+const OWN_PAGES = ["index.md", "log.md", "folders.md"]; // written by the service, never by the agent
+const INDEX_HEAD_BYTES = 4096;
+const MAX_CITE_PAGE_BYTES = 1024 * 1024; // shortcut: larger pages (already over the 64 KB rule) are not checked
+async function headOf(file: string): Promise<string> {
+  const fh = await open(file, "r");
+  try {
+    const buf = Buffer.alloc(INDEX_HEAD_BYTES);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    return buf.subarray(0, bytesRead).toString("utf8");
+  } finally { await fh.close(); }
+}
+// The service's index.md of one wiki folder (dir: that folder; pages: relative to it, folders/ already left out; top: the item's wiki/).
+// Titles and descriptions come from pages written from logs: one line, cut, and they cannot end the link text (as in writeFolders).
+export async function writeIndex(dir: string, pages: string[], top: boolean): Promise<void> {
+  const clean = (s: string, n: number) => {
+    const t = [...s.replace(/[\u0000-\u001f\u0080-\u009f\u2028\u2029]/g, " ").replace(/\s+/g, " ").trim()];
+    return (t.length > n ? t.slice(0, n - 1).join("") + "…" : t.join("")).replace(/[\\[\]]/g, "\\$&");
+  };
+  const entry = async (p: string) => {
+    const text = await headOf(join(dir, ...p.split("/"))).catch(() => "");
+    const d = pageHead(text).head.description?.trim();
+    return `- [${clean(pageTitle(text, p), 120)}](${p})${d ? ` — ${clean(d, 200)}` : ""}`;
+  };
+  const groups = new Map<string, string[]>(); // "" = the folder's own pages, first
+  for (const p of pages.filter((x) => !OWN_PAGES.includes(x)).sort()) {
+    const g = p.includes("/") ? p.slice(0, p.indexOf("/")) : "";
+    groups.set(g, [...(groups.get(g) ?? []), await entry(p)]);
+  }
+  const tail = [top && pages.includes("folders.md") && "- [폴더별 위키](folders.md)", pages.includes("log.md") && "- [처리 기록](log.md)"].filter(Boolean);
+  const blocks = [...groups.keys()].sort().map((g) => (g ? `## ${g}\n\n` : "") + groups.get(g)!.join("\n"));
+  await writeText(join(dir, "index.md"), ["# 목차", ...blocks, ...(tail.length ? [tail.join("\n")] : [])].join("\n\n") + "\n");
 }
 
 // The "자세히:"/"훑음:" lines of the answer, for one file (name: path below the item folder, "sub/a.log"): only a-b numbers after its name and inside its range, 20 per kind.
@@ -78,13 +112,14 @@ async function logLine(dir: string, line: string): Promise<void> {
 }
 
 // ---- 교체된 로그 ----
-// Outside the comparison: the service's own pages and the two the agent is told to refresh every turn (the service also edits overview.md).
+// Outside the comparison: the service's own pages (log.md, folders.md, index.md) and overview.md, which the agent refreshes every turn and the service also edits.
 const NOT_COMPARED = ["log.md", "folders.md", "index.md", "overview.md"];
 // Only non-blank lines other than the note line (which the agent is told to add to pages of the 이전 로그) count; blank lines, trailing
-// whitespace and line endings do not (a quote line is usually set off by blank lines).
+// whitespace and line endings do not (a quote line is usually set off by blank lines). Nor does the page header: giving an old page one is
+// what the agent is told to do.
 const pageHash = (text: string, notes: string[]) =>
-  createHash("sha256").update(text.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "" && !notes.includes(l)).join("\n")).digest("hex").slice(0, 16);
-// The note in both wordings (로그, a guide's 자료): a category that gains or loses its guide mid-replacement still compares the same.
+  createHash("sha256").update(pageHead(text).body.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "" && !notes.includes(l)).join("\n")).digest("hex").slice(0, 16);
+// The note in both wordings (로그 for a lot, 자료 for other categories): pages left from either wording, or written by an older build, still compare the same.
 const notesOf = (name: string, at: number) => ["로그", "자료"].map((n) => replaceNote(shownOf(name), at, n));
 const iso = (ms: number) => new Date(ms).toISOString();
 const shownOf = (name: string) => { const d = dirOf(name); return d ? name.slice(d.length + 1) : name; }; // the name the agent sees in its folder
@@ -152,8 +187,40 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
   }, (e) => cfg.log({ lot, msg: "overview block failed", code: e?.code ?? errMsg(e) }));
 
   // A folder's pages, relative to its wiki: a subfolder's wiki/folders/<seg>/, the item folder's everything but folders/.
-  const pagesOf = async (dir: string) =>
-    (await scanWiki(dir ? join(wiki, FOLDERS, folderSeg(dir)) : wiki)).pages.map((x) => x.path).filter((p) => !!dir || !p.startsWith(FOLDERS + "/"));
+  const wikiOf = (dir: string) => (dir ? join(wiki, FOLDERS, folderSeg(dir)) : wiki);
+  const scanOf = async (dir: string) => (await scanWiki(wikiOf(dir))).pages.filter((x) => !!dir || !x.path.startsWith(FOLDERS + "/"));
+  const pagesOf = async (dir: string) => (await scanOf(dir)).map((x) => x.path);
+  // After a successful turn: `name:N` and `name:N-M` in the pages the turn changed (seen: path -> mtime and size before it), for the files of
+  // that folder, against the lines refined so far. Only the range is checked, not what the line says. A page with the 교체 note cites the
+  // 이전 로그, whose numbers do not fit today's file. The log.md line is built from known names and numbers only.
+  const checkCites = async (dir: string, seen: Map<string, string>) => {
+    const files = Object.entries(state.files).filter(([n]) => dirOf(n) === dir).map(([n, f]) => ({ name: n, shown: shownOf(n), lines: f.lines }));
+    let cites = 0;
+    const bad: string[] = [];
+    for (const pg of await scanOf(dir)) {
+      if (OWN_PAGES.includes(pg.path) || seen.get(pg.path) === `${pg.mtimeMs}:${pg.bytes}` || pg.bytes > MAX_CITE_PAGE_BYTES) continue;
+      const text = await readFile(join(wikiOf(dir), ...pg.path.split("/")), "utf8").catch(() => "");
+      if (text.includes("교체되어 남아 있지 않다")) continue;
+      for (const f of files) {
+        for (let i = text.indexOf(f.shown); i >= 0; i = text.indexOf(f.shown, i + 1)) {
+          if (i > 0 && /[\w./-]/.test(text[i - 1])) continue; // same name rule as report(): a.log is not the end of sub/a.log
+          const re = /:(\d+)(?:-(\d+))?/y;
+          re.lastIndex = i + f.shown.length;
+          const m = re.exec(text);
+          if (!m) continue;
+          cites++;
+          const a = Number(m[1]), b = m[2] === undefined ? a : Number(m[2]);
+          if (a < 1 || b > f.lines) bad.push(`${f.name}:${m[2] === undefined ? a : `${a}-${b}`}`); // printed as numbers: a long digit run comes out short
+        }
+      }
+    }
+    cfg.log({ lot, msg: "wiki cites", cites, bad: bad.length });
+    if (bad.length) await logLine(wiki, `  근거 확인: 범위 밖 ${bad.length}개 (${bad.slice(0, 10).join(", ")}${bad.length > 10 ? ", …" : ""})`);
+  };
+  // Like the 교체 경고 block, the index is a service page: an error with it must not undo the turn's bookkeeping.
+  const indexSafe = async (dir: string) => {
+    try { await writeIndex(wikiOf(dir), await pagesOf(dir), !dir); } catch (e: any) { cfg.log({ lot, msg: "index write failed", code: e?.code ?? errMsg(e) }); }
+  };
   const baseOf = (name: string) => { const d = dirOf(name); return d ? `${FOLDERS}/${folderSeg(d)}/` : ""; };
   // The window of one turn of an open replacement: the folder's pages before it (pages: that folder-relative list); keys are wiki-relative.
   const snapshot = async (name: string, rep: Replaced, pages: string[]): Promise<Record<string, string>> => {
@@ -372,13 +439,15 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             await writeFile(file, c.lines.map((l, j) => `${c.firstLine + j}|${c.notes[j] ? `[${c.notes[j]}]` : ""} ${l}\n`).join(""));
             const notes = [c.fallback && `[enc:…] 다른 인코딩으로 읽은 줄 ${c.fallback}개`, c.escaped && `[bytes] 읽지 못한 바이트를 \\xNN으로 남긴 줄 ${c.escaped}개`].filter((x): x is string => !!x);
             const map = rangeMap(c.lines, c.firstLine, { maxBytes: Math.max(1024, Math.floor(8192 / items.length)), notes });
-            ranges.push({ file: shown(name), system: cfg.collection ? null : deps.systemOf(basename(name)), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
+            ranges.push({ file: shown(name), system: isLot(cfg.collection) ? deps.systemOf(basename(name)) : null, first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
             fallback += c.fallback;
             escaped += c.escaped;
           }
           const timeline = crossTimeline(items.map(({ name, chunk: c }) => ({ file: shown(name), lines: c.lines, firstLine: c.firstLine })));
           // Only this folder's pages: a subfolder turn sees wiki/folders/<seg>/, an item-folder turn everything but folders/.
-          const pages = await pagesOf(dir);
+          const scanned = await scanOf(dir);
+          const pages = scanned.map((x) => x.path);
+          const seen = new Map(scanned.map((x) => [x.path, `${x.mtimeMs}:${x.bytes}`])); // what this turn changed, without comparing clocks
           const spans = items.map(({ name }, i) => `${name} ${ranges[i].first}-${ranges[i].last}`);
           // 열린 교체의 턴(늘 혼자): 보내기 바로 전에 페이지를 기억해 state.json에 둔다(창을 연다). 턴이 어떻게 끝나든 바로 비교하고 버린다
           const replaced = rep !== undefined ? state.files[rep].replaced : undefined;
@@ -412,6 +481,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
               failed = true;
               cfg.log({ lot, ranges: spans, stalls: items[0].f.stalls, msg: "stalled", error: errMsg(error) });
               await saveState(out, state);
+              await indexSafe(dir);
               break;
             }
           }
@@ -422,6 +492,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             // 미처리는 혼자 보낸 파일만: 여럿이 함께 실패하면 다음 턴부터 하나씩 따로 시도한다
             if (items.length > 1 || items[0].f.failures! < MAX_FAILURES) {
               await saveState(out, state);
+              await indexSafe(dir);
               break;
             }
             state.unprocessed = (state.unprocessed ?? 0) + 1;
@@ -444,8 +515,10 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             delete f.stalls;
             delete f.stalledSince;
           }
+          if (error === null) await checkCites(dir, seen).catch((e) => cfg.log({ lot, msg: "wiki cites failed", code: e?.code ?? errMsg(e) }));
           if (rep !== undefined && !isOpen(state.files[rep])) delete state.files[rep].replaced; // 알아챈 크기까지 정제했다
           await saveState(out, state);
+          await indexSafe(dir); // every turn, failed ones too: after its log.md lines, so a new wiki links log.md at once
           chunks++;
           if (error !== null || cfg.now() - start >= cfg.passBudgetMs) break;
         }

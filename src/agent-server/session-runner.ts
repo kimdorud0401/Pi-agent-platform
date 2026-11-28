@@ -6,7 +6,8 @@ import type { AgentEvent } from "../shared/types.ts";
 
 // subject: who sent the turn (usage lines); onUsage: the turn's usage, also for turns that failed after the model answered.
 // noWait: an agent's call (another Pi through MCP); it is refused instead of queued while the session has work, see busy().
-export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean };
+// prepare: reads that must be current when the turn starts (it runs inside the turn, so its error fails only this turn); returns the summary file.
+export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean };
 export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; stopReason?: string }; // stopReason: lot wiki only, never sent to chat clients
 
 export class TimeoutError extends Error {
@@ -327,9 +328,10 @@ export class SessionRunner {
 
   private async exchange(message: string, opts: SendOptions, flight: Flight, emit: (e: AgentEvent) => void, timedOut: () => boolean): Promise<SendResult> {
     let body = message;
-    if (opts.summaryFile) {
+    const summaryFile = opts.prepare ? await opts.prepare() : opts.summaryFile;
+    if (summaryFile) {
       try {
-        body = "[lot 현황 요약]\n" + (await readHead(opts.summaryFile, SUMMARY_MAX_BYTES)) + "\n\n[요청]\n" + message;
+        body = "[lot 현황 요약]\n" + (await readHead(summaryFile, SUMMARY_MAX_BYTES)) + "\n\n[요청]\n" + message;
       } catch (e: any) {
         if (e?.code !== "ENOENT") throw e;
       }

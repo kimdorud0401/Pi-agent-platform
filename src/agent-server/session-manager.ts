@@ -441,10 +441,15 @@ export class SessionManager {
 
   private doSend(profile: string, id: string, message: string, opts: SendOptions): Promise<SendResult> {
     return this.use(profile, id, true, async (h) => {
-      const [meta, prof] = await Promise.all([this.get(profile, id), loadProfile(this.p, profile)]);
-      const summaryFile = meta.lot && prof.attachLotSummary ? await lotSummary(this.p.lotOut(meta.lot)) : opts.summaryFile;
+      // Queued before any read, so turns reach the agent in the order the requests came; the reads run when the turn starts, so they are current.
+      let meta!: SessionMeta;
+      const prepare = async () => {
+        const [m, prof] = await Promise.all([this.get(profile, id), loadProfile(this.p, profile)]);
+        meta = m;
+        return m.lot && prof.attachLotSummary ? await lotSummary(this.p.lotOut(m.lot)) : opts.summaryFile;
+      };
       const onUsage = (u: TurnUsage) => this.recordUsage({ at: new Date().toISOString(), profile, sessionId: id, subject: opts.subject ?? "-", ...u });
-      const r = await this.runnerOf(h).send(message, { ...opts, summaryFile, onUsage });
+      const r = await this.runnerOf(h).send(message, { ...opts, prepare, onUsage });
       try {
         // contextPct null (just compacted) clears the old value: a stale high percentage would keep warning.
         // An unnamed session takes its first message as name.

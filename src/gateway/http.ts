@@ -23,6 +23,7 @@ export type GatewayConfig = {
   // without login, cookies and /auth/* are off and only Bearer keys work
   login?: { secret: string; publicUrl: string; ttlMs: number; secure: boolean; keyLogin: boolean };
   webDir?: string; // built browser app, served at /
+  mcpCommandServers?: boolean; // MCP_COMMAND_SERVERS=true: command (stdio) MCP servers can be registered on the admin screen (docs/adr/0002)
   scriptRoot?: string; // SCRIPT_ROOT; absent: the default <NFS_ROOT>/agent/run_script (never "no check")
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
   instance?: string; // audit file name part, e.g. hostname-port
@@ -84,7 +85,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     const event = req.auditEvent ?? (req.caller && req.method !== "GET" && req.method !== "HEAD" && route.startsWith("/v1/admin/") ? "admin" : null);
     if (!event) return;
     const a = req.audit ?? {}, sub = req.caller?.subject ?? a.subject ?? "-";
-    audit.record({ event, subject: sub, method: req.method, route, status, ...(a.target ? { target: a.target } : {}), ...(a.profile ? { profile: a.profile } : {}), ...(a.id ? { id: a.id } : {}), ...(a.lot ? { lot: a.lot } : {}), ...(Array.isArray(a.extraWrite) ? { extraWrite: a.extraWrite } : {}) });
+    audit.record({ event, subject: sub, method: req.method, route, status, ...(a.target ? { target: a.target } : {}), ...(a.command ? { command: a.command } : {}), ...(a.profile ? { profile: a.profile } : {}), ...(a.id ? { id: a.id } : {}), ...(a.lot ? { lot: a.lot } : {}), ...(Array.isArray(a.extraWrite) ? { extraWrite: a.extraWrite } : {}) });
   };
   const logTool = (subject: string, tool: string, audit: Record<string, string | string[]>, status: number, ms: number) =>
     app.log.info({ subject, ...audit, tool, method: "POST", route: "mcp", status, ms }, "request");
@@ -344,7 +345,17 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     const adminOnly = async (req: FastifyRequest) => {
       if (!req.caller!.admin) throw fail(403, "admin only");
     };
-    registerAdmin(v1, cfg, p);
+    registerAdmin(v1, cfg, p, async (req, password) => {
+      const id = req.caller!.subject;
+      if (!password) throw fail(403, "password required");
+      if (locked(id)) throw fail(429, "too many attempts, try again later");
+      const n = attempt(id);
+      let ok: boolean;
+      try { ok = await cfg.users.checkPassword(id, password); } catch { throw fail(503, "user store unavailable"); }
+      // 403, not 401: the web client treats 401 as "logged out".
+      if (!ok) { if (n === MAX_FAILS) req.auditEvent = "lockout"; throw fail(403, "wrong password"); }
+      fails.delete(id);
+    });
     // No roots: the gateway lists the registry as written and never reads a source folder (the location check is per server).
     registerWiki(v1, p, createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots: [], forbidden: [], log: (m) => app.log.warn(m) }));
     registerCommands(v1, p);

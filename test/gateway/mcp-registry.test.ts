@@ -197,3 +197,80 @@ test("도구 불러오기: 시험 서버의 도구 이름, 저장된 토큰은 �
     await s.close();
   }
 });
+
+// Command (stdio) servers (docs/adr/0002): the gateway switch, the caller's password again, and the command in the audit log.
+const PW = "pw-secret1";
+const CMD = { name: "files", command: "node", args: ["C:/x/server.js", "--root", "$HOME"], env: { API_KEY: "a$b", MODE: "!x" }, description: "파일" };
+const cmdSetup = async (on = true) => {
+  const e = await mkEnv({ mcpCommandServers: on });
+  addProfile(e, "m", { runtimeVersion: "1.5.2", piMcp: false, piExtensions: false });
+  await e.users.setPassword("root", PW);
+  return e;
+};
+
+test("명령 서버 등록: 스위치가 꺼져 있으면 403, 비밀번호가 없거나 틀리면 403, env 값은 응답·감사 기록에 없고 명령·인자는 감사 기록에 남음, 종류는 못 바꿈", async () => {
+  const off = await cmdSetup(false);
+  assert.equal((await off.call("POST", U, off.k.admin, { ...CMD, password: PW })).status, 403);
+  assert.equal((await off.call("GET", `${U}/options`, off.k.admin)).json.command, false);
+  const e = await cmdSetup();
+  assert.equal((await e.call("POST", U, e.k.admin, CMD)).status, 403);
+  assert.equal((await e.call("POST", U, e.k.admin, { ...CMD, password: "nope" })).status, 403);
+  assert.equal(existsSync(path.join(e.p.authDir, "mcp-servers.json")), false);
+  assert.equal((await e.call("POST", U, e.k.admin, { ...CMD, password: PW })).status, 201);
+  const r = await e.call("GET", U, e.k.admin);
+  assert.deepEqual([r.json[0].kind, r.json[0].command, r.json[0].args, r.json[0].envNames], ["command", "node", CMD.args, ["API_KEY", "MODE"]]);
+  assert.equal(JSON.stringify(r.json).includes("a$b"), false);
+  const lines = await e.auditLines();
+  assert.ok(lines.some((x: any) => x.target === "files" && x.status === 201 && x.command === "node C:/x/server.js --root $HOME"));
+  assert.equal(JSON.stringify(lines).includes("a$b"), false);
+  // A remote server has no command fields and a command server no url: the kind is fixed.
+  assert.equal((await e.call("PUT", `${U}/files`, e.k.admin, { url: "http://h/mcp", password: PW })).status, 400);
+  assert.equal((await e.call("POST", U, e.k.admin, { name: "r", url: "http://h/mcp", args: ["x"] })).status, 400);
+  assert.equal((await e.call("POST", U, e.k.admin, { name: "r" })).status, 400);
+  // env is the whole set: "" keeps the stored value, a missing name is removed, a new name needs a value.
+  assert.equal((await e.call("PUT", `${U}/files`, e.k.admin, { env: { API_KEY: "", NEW: "" }, password: PW })).status, 400);
+  assert.equal((await e.call("PUT", `${U}/files`, e.k.admin, { env: { API_KEY: "" } })).status, 403);
+  assert.equal((await e.call("PUT", `${U}/files`, e.k.admin, { env: { API_KEY: "" }, password: PW })).status, 200);
+  assert.deepEqual([reg(e).files.env, reg(e).files.args], [{ API_KEY: "a$b" }, CMD.args]);
+  assert.equal((await e.call("POST", `${U}/tools`, e.k.admin, { name: "files" })).status, 400);
+});
+
+test("명령 서버 비밀번호를 다섯 번 틀리면 잠김: 맞는 비밀번호도 429, 감사 기록에 lockout", async () => {
+  const e = await cmdSetup();
+  for (let i = 0; i < 5; i++) assert.equal((await e.call("POST", U, e.k.admin, { ...CMD, password: "nope" })).status, 403);
+  assert.equal((await e.call("POST", U, e.k.admin, { ...CMD, password: PW })).status, 429);
+  assert.ok((await e.auditLines()).some((x: any) => x.event === "lockout" && x.target === "files"));
+});
+
+test("명령 서버 배정: mcp.json에 command·args·env(env만 이스케이프); 손으로 적은 같은 이름은 409; 컨테이너 프로파일에는 422(격리를 바꾸는 저장도)", async () => {
+  const e = await cmdSetup();
+  await e.call("POST", U, e.k.admin, { ...CMD, password: PW });
+  // A hand-written stdio entry of the same name is not ours to overwrite; one with the same command is an interrupted save.
+  writeFileSync(mcpFile(e), JSON.stringify({ mcpServers: { files: { command: "python" } } }));
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: ["files"] })).status, 409);
+  writeFileSync(mcpFile(e), JSON.stringify({ mcpServers: { files: { command: "node" } } }));
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: ["files"] })).status, 200);
+  assert.deepEqual(mcpOf(e).mcpServers.files, { command: "node", args: CMD.args, env: { API_KEY: "a$$b", MODE: "$!x" }, description: "파일", exposure: "direct" });
+  assert.deepEqual([pjOf(e).mcpServers, pjOf(e).mcpTools, pjOf(e).piMcp], [["files"], ["mcp__files__*"], true]);
+  const o = (await e.call("GET", `${U}/options`, e.k.admin)).json;
+  assert.equal(o.command, true);
+  assert.deepEqual(o.profiles.find((x: any) => x.name === "m"), { name: "m", pi15: true, container: false, servers: ["files"] });
+  const c = await e.call("PUT", "/v1/admin/profiles/m", e.k.admin, { profileJson: { ...pjOf(e), isolation: "container" } });
+  assert.equal(c.status, 422); assert.match(c.json.error, /command MCP servers \(files\)/);
+  addProfile(e, "c", { runtimeVersion: "1.5.2", isolation: "container" });
+  const a = await e.call("PUT", "/v1/admin/profiles/c/mcp", e.k.admin, { servers: ["files"] });
+  assert.equal(a.status, 422); assert.match(a.json.error, /container profile/);
+});
+
+test("스위치를 끈 관문: 배정된 명령 서버는 남고 뺄 수 있고 지울 수 있지만, 새 배정과 수정은 403", async () => {
+  const e = await cmdSetup(false);
+  writeFileSync(path.join(e.p.authDir, "mcp-servers.json"), JSON.stringify({ servers: { files: { command: "node", exposure: "direct", updatedAt: "2026-01-01T00:00:00.000Z" } } }));
+  addProfile(e, "m", { runtimeVersion: "1.5.2", piMcp: true, mcpServers: ["files"], mcpTools: ["mcp__files__*"] });
+  addProfile(e, "n", { runtimeVersion: "1.5.2" });
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: ["files"] })).status, 200);
+  assert.equal(mcpOf(e).mcpServers.files.command, "node");
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/n/mcp", e.k.admin, { servers: ["files"] })).status, 403);
+  assert.equal((await e.call("PUT", `${U}/files`, e.k.admin, { description: "x", password: PW })).status, 403);
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/mcp", e.k.admin, { servers: [] })).status, 200);
+  assert.equal((await e.call("DELETE", `${U}/files`, e.k.admin)).status, 204);
+});

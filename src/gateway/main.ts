@@ -69,7 +69,7 @@ if (login && (await users.ensureDefaultAdmin())) console.error(`created default 
 const defaultWeb =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
-const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
+const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
 await app.listen({ port, host: "0.0.0.0" });
 // Not fatal (unlike the default admin, which login needs): a slow or read-only NFS only leaves the library without its defaults. Runs after listen so start is not delayed.
 const defaultSkills = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");

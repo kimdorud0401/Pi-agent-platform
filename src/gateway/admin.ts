@@ -17,7 +17,7 @@ import { registerPiSettings } from "./pi-settings.ts";
 import { registerPrompts } from "./prompts.ts";
 import { localSkills, registerSkills } from "./skills.ts";
 import { registerExtensions } from "./extensions.ts";
-import { localMcp, registerMcpRegistry } from "./mcp-registry.ts";
+import { commandServersIn, localMcp, registerMcpRegistry } from "./mcp-registry.ts";
 import { registerLimits } from "./limits.ts";
 import type { GatewayConfig } from "./http.ts";
 import { checkRefs, loadModelServers, registerModelServers, syncProfileModels } from "./model-servers.ts";
@@ -69,10 +69,12 @@ const modelSchema = {
   },
 } as const;
 // Passed to the feature files that registerAdmin calls (registerModelServers, …).
-export type AdminHelpers = { opts: (schema?: object) => object; fail: typeof fail; dirOf: (name: string) => Promise<string>; agentFile: typeof agentFile; writeText: (file: string, text: string) => Promise<void>; gate: typeof gate };
+export type AdminHelpers = { opts: (schema?: object) => object; fail: typeof fail; dirOf: (name: string) => Promise<string>; agentFile: typeof agentFile; writeText: (file: string, text: string) => Promise<void>; gate: typeof gate; commandMcp: boolean; reauth: Reauth };
+// Checks the caller's own password again (http.ts counts it with the login attempts); throws 403 or 429.
+export type Reauth = (req: FastifyRequest, password: string | undefined) => Promise<void>;
 type ModelInput = { baseUrl: string; id: string; apiKey?: string; contextWindow?: number; maxTokens?: number; api?: string };
 
-export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: ReturnType<typeof paths>): void {
+export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: ReturnType<typeof paths>, reauth: Reauth): void {
   const adminOnly = async (req: FastifyRequest) => {
     if (!req.caller!.admin) throw fail(403, "admin only");
   };
@@ -140,7 +142,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     await mkdir(join(dir, "agent"), { recursive: true });
     await writeJson(file, { ...data, providers });
   };
-  const helpers: AdminHelpers = { opts, fail, dirOf, agentFile, writeText, gate };
+  const helpers: AdminHelpers = { opts, fail, dirOf, agentFile, writeText, gate, commandMcp: cfg.mcpCommandServers === true, reauth };
   registerModelServers(v1, p, helpers);
   registerPiSettings(v1, helpers);
   registerPrompts(v1, helpers);
@@ -494,6 +496,9 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     if (profileJson !== undefined) {
       validateProfile(req.params.name, profileJson, dir); // 422 before anything is written
       gateProfileJson(profileJson);
+      // The other way round (assigning one to a container profile) is refused in mcp-registry.ts.
+      const cmds = (profileJson as any).isolation === "container" ? await commandServersIn(p, (profileJson as any).mcpServers) : [];
+      if (cmds.length) throw fail(422, `take the command MCP servers (${cmds.join(", ")}) out of this profile before switching it to container isolation`);
       const old = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return undefined; });
       if (old !== undefined) keepDerived(old && typeof old === "object" && !Array.isArray(old) ? old : {}, profileJson); // unparsable stored file: nothing to compare
     }

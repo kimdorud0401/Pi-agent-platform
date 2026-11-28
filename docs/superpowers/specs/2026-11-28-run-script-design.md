@@ -90,7 +90,8 @@
 - 거절 기준: 실행할 때마다 묶음을 다시 나열하고, 주어진 파일 이름이 목록의 이름과 정확히 같아야 한다. 목록은 묶음 폴더 바로 아래의 일반 파일 가운데, 실제 경로가 묶음 안이고, 확장자가 표에 있고, 실행기가 있고, 이름에 제어 문자가 없는 것.
 - 시간 초과는 오류가 아니라 결과(`시간 초과: <초>초가 지나 프로세스를 끝냈다.`)로 돌려준다. 중단(사용자 중단, Pi 종료)은 `cancelled` 오류다. 프로세스가 끝난 뒤 자식이 출력 통로를 쥐고 있으면 1초만 기다린다. 끝내기 신호 뒤 5초 안에 끝나지 않아도 실행 자리를 돌려준다.
 - 결과 글: `종료 코드: <코드>` 또는 시간 초과 줄, `걸린 시간: <초>초`, 잘렸으면 `출력이 길어 끝 64KB만 싣는다.`, `출력:` 뒤에 출력.
-- 환경 변수: Windows `PATH`, `PATHEXT`, `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `TEMP`, `TMP`. Linux `PATH`, `LANG`, `TMPDIR`. 그리고 `AGENT_PROFILE`, `AGENT_SESSION_DIR`, `AGENT_LOT`.
+- 환경 변수: Windows `PATH`, `PATHEXT`, `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `TEMP`, `TMP`. Linux `PATH`, `LANG`, `TMPDIR`. 그리고 `AGENT_PROFILE`, `AGENT_SESSION_DIR`, `AGENT_LOT`. Windows에서는 Node(libuv)가 `HOMEDRIVE`, `HOMEPATH`, `LOGONSERVER`, `USERDOMAIN`, `USERNAME`, `USERPROFILE`을 서버 값에서 늘 옮겨 넣는다(막을 수 없다).
+- 실행기는 파일 대상이 아니라 목록의 이름(확장자)으로 고른다. 링크의 대상 확장자가 달라도 같다.
 - `SCRIPT_TIMEOUT_SEC`: 1~86400.
 - 직접 준 `SCRIPT_ROOT`의 겹침 검사 대상: `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `LOCAL_RUN_DIR`, 세션 폴더, 프로파일 폴더, `LOG_ROOT`, lot·라이브러리 결과 폴더, `code/`. 기본 위치는 `<NFS>/agent` 안이라 이미 금지 구역이다.
 - 한 세션 하나: 서버 프로세스 안에서 프로파일/세션 단위로 센다(세션의 Pi 프로세스가 다시 떠도 이어진다).

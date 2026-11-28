@@ -1615,6 +1615,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | 모든 세션: 원본 로그 폴더 전체(`LOG_ROOT`, 있을 때만) | 읽기 전용 |
 | 그 프로파일이 볼 수 있는 자료 라이브러리 카테고리: 원본 폴더(`source`)와 결과 폴더(`<NFS>/agent/library/<카테고리>`) (21장) | 읽기 전용 |
 | 코드 저장소를 켠 세션: 도구 확장 파일(`code-tool.ts`)과 `<NFS>/agent/code/<이름>/at/`(켠 저장소마다. 20장) | 읽기 전용 |
+| 스크립트 묶음이 배정된 세션: 도구 확장 파일(`script-tool.ts`)만. 스크립트 뿌리는 연결하지 않습니다(스크립트는 호스트에서 돕니다. 23장) | 읽기 전용 |
 | 추가 경로와 워크스페이스(19장) | 경로마다 `write` 값대로(읽기 전용 또는 읽기·쓰기) |
 
 연결되지 않는 것: 세션 폴더 자체(`meta.json`, `lease.json.N`), 다른 세션, `auth/`, `servers/`. 컨테이너 안에서 이 파일을 고치려는 시도는 실패하고 호스트 파일은 그대로입니다.
@@ -2566,6 +2567,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 | `bridge/` | 메신저 연결 상태(`conversations/`, `seen/`). 메신저를 쓸 때만 있습니다 |
 | `review/` | 리뷰 연결의 `seen/`(받은 웹훅 전달 ID). PR 자동 리뷰를 쓸 때만 있습니다. 잃으면 7일 안의 같은 전달을 다시 처리할 수 있을 뿐입니다 |
 | `audit/`, `usage/`, `feedback/` | 감사 로그, 사용량(하루 한도 계산에 쓰임), 답 평가 |
+| `run_script/` | 스크립트 묶음(23장). 관리자가 손으로 둔 파일이라 원본이 따로 없으면 백업합니다. `SCRIPT_ROOT`를 NFS 밖에 두었으면 그 폴더를 백업합니다 |
 | `runtime/pi-packages/`, `runtime/mcp/`, `runtime/skill-deps/` | 확장, MCP, 스킬이 쓰는 공용 설치 폴더(`docs/guide-*.md`). 폐쇄망이라 다시 받기 어려우면 `runtime/`을 통째로 백업합니다 |
 
 ### 참고: 백업하지 않을 것
@@ -2670,6 +2672,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 - `LOG_ROOT`(원본 로그 폴더).
 - `LOCAL_RUN_DIR`(실행 폴더).
 - 에이전트 서버의 설치 폴더(서버 코드와 모든 세션이 읽어 들이는 경로 차단 파일이 있는 폴더).
+- 스크립트 뿌리(`SCRIPT_ROOT`, 기본 `<NFS>/agent/run_script`. 23장). 직접 준 `SCRIPT_ROOT`가 `EXTRA_PATH_ROOTS`와 겹치면 서버가 `SCRIPT_ROOT: …`로 시작하지 않습니다.
 
 운영자는 다음도 루트로 고르지 않습니다.
 - 설치 폴더를 품은 폴더. 서버가 시작할 때 거절합니다.
@@ -3429,8 +3432,8 @@ npm run start:review-bridge
 
 ### 참고: 실행 환경
 
-- 작업 폴더는 세션 폴더(`<NFS>/agent/sessions/<프로파일>/<세션>`)입니다. 스크립트가 만든 파일은 세션 폴더에 남고 세션의 에이전트가 읽을 수 있습니다.
-- 환경 변수는 서버 것을 물려주지 않습니다. `PATH`와 OS가 프로세스를 띄우는 데 필요한 값(Windows `PATHEXT`, `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `TEMP`, `TMP`. Linux `LANG`, `TMPDIR`)에 `AGENT_PROFILE`, `AGENT_SESSION_DIR`, `AGENT_LOT`(lot 세션일 때)만 더합니다. Windows는 새 프로세스에 `USERNAME`, `USERPROFILE` 같은 로그인 기본값을 스스로 넣습니다.
+- 작업 폴더는 세션 폴더(`<NFS>/agent/sessions/<프로파일>/<세션>`)입니다. 스크립트가 만든 파일은 세션 폴더에 남습니다. 컨테이너가 아닌 세션의 에이전트는 그 파일을 읽을 수 있지만, 컨테이너 세션에는 세션 폴더 자체가 연결되지 않으므로(13장) 보이지 않습니다. 컨테이너 세션에 보여야 하면 `$AGENT_SESSION_DIR/pi` 아래에 씁니다.
+- 환경 변수는 서버 것을 물려주지 않습니다. `PATH`와 OS가 프로세스를 띄우는 데 필요한 값(Windows `PATHEXT`, `SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `TEMP`, `TMP`. Linux `LANG`, `TMPDIR`)에 `AGENT_PROFILE`, `AGENT_SESSION_DIR`, `AGENT_LOT`(lot 세션일 때)만 더합니다. Windows에서는 Node(libuv)가 새 프로세스를 띄울 때 `HOMEDRIVE`, `HOMEPATH`, `LOGONSERVER`, `USERDOMAIN`, `USERNAME`, `USERPROFILE`을 서버 프로세스의 값에서 늘 옮겨 넣습니다(막을 수 없음).
 - 표준 입력은 비어 있습니다. 표준 출력과 오류를 합쳐 끝에서 64KB만 결과에 싣습니다. 결과는 `종료 코드: <코드>`, `걸린 시간: <초>초`, (잘렸으면) `출력이 길어 끝 64KB만 싣는다.`, `출력:` 줄 뒤에 출력입니다. 종료 코드가 0이 아니어도 오류가 아니라 이 결과로 돌려줍니다.
 - 시간 초과(`SCRIPT_TIMEOUT_SEC`, 기본 300초)와 중단 때는 프로세스 트리를 끝냅니다(Linux는 프로세스 그룹에 `SIGKILL`, Windows는 `taskkill /T /F`). 스크립트가 따로 떼어 낸 프로세스(`setsid`, `nohup` 등)는 남을 수 있습니다.
 - 한 세션에서는 한 번에 하나만 돕니다. 서로 다른 세션은 동시에 돌 수 있습니다.

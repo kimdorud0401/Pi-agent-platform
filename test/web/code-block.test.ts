@@ -27,6 +27,8 @@ test("모르는 언어는 오류 없이 그대로 둔다", () => {
 test("svg·mermaid 원본 블록은 강조하지 않는다", () => {
   assert.doesNotMatch(html(fence("svg", "<div>not svg</div>")), /hljs-/);
   assert.doesNotMatch(html(fence("mermaid", "graph TD\n  A-->B")), /hljs-/);
+  // highlight.js has no mermaid grammar, so a mermaid block left to it gets no spans either, only the "hljs" class.
+  for (const lang of ["svg", "mermaid"]) assert.match(html(fence(lang, "x")), new RegExp(`<code class="language-${lang}">`));
 });
 
 test("복사할 글은 강조 span을 걷어낸 원본이다", () => {

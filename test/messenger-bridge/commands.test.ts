@@ -142,7 +142,7 @@ test("오류 글", async () => {
   await say(h, "/new");
   const b = (await state.getBinding("c1"))!;
   await e.call("DELETE", `/v1/sessions/${b.profile}/${b.session}`, e.k.admin);
-  assert.match((await say(h, "hi")).text, /\/lot/);
+  assert.equal((await say(h, "hi")).text, "오류: 연결된 세션을 찾지 못했습니다. /lot 또는 /new로 다시 연결해 주세요. (session not found)"); // HELP also contains "/lot"
 
   const e0 = await mkEnv({ maxActive: [] });
   const m0 = mk(e0.k.alice, {}, undefined, "http://127.0.0.1:" + e0.port);

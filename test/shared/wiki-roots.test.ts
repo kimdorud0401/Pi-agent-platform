@@ -148,7 +148,7 @@ test("구조화 서비스는 옮긴 폴더에 쓰고, 관문과 세션은 거기
   writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
   const specs: StartSpec[] = [];
   const adapter: AgentAdapter = { start: async (s) => { specs.push(s); return piAdapter.start(s); } };
-  const m = new SessionManager({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, serverId: "s1", addr: "s1:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(e.root, "local"), adapters: { pi: adapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300 });
+  const m = new SessionManager({ scriptRoot: "/no-scripts", nfsRoot: e.nfsRoot, logRoot: e.logRoot, serverId: "s1", addr: "s1:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(e.root, "local"), adapters: { pi: adapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300 });
   closers.push(() => m.stop());
   await m.start();
   const s = await m.create({ profile: "p1", owner: "u1", lot: "L1" });

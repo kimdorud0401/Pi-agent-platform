@@ -8,6 +8,7 @@ import { buildAgentServer } from "./http.ts";
 import { piAdapter } from "./pi-adapter.ts";
 import { SessionManager } from "./session-manager.ts";
 import { pruneUsage } from "./usage.ts";
+import { scriptRootFrom } from "./scripts.ts";
 import { extraForbidden, parseExtraRoots } from "../shared/extra-paths.ts";
 import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { createLibrary } from "../shared/library.ts";
@@ -40,7 +41,14 @@ try { extraPathRoots = parseExtraRoots(env.EXTRA_PATH_ROOTS, extraForbidden(env.
 // Library: categories of data read-only to chat sessions. Without LIBRARY_ROOTS no registered category is usable (roots: []).
 let libraryRoots: string[] = [];
 try { libraryRoots = parseExtraRoots(env.LIBRARY_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir), "LIBRARY_ROOTS"); } catch (e) { fail((e as Error).message); }
-const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir), log: (m) => app.log.warn(m) });
+// Script bundles (run_script): a set SCRIPT_ROOT must be an existing absolute folder apart from every folder a session can reach.
+let scriptRoot = "";
+{
+  const p = paths(env.NFS_ROOT!, env.LOG_ROOT!);
+  try { scriptRoot = scriptRootFrom(env.SCRIPT_ROOT, env.NFS_ROOT!, [...extraPathRoots, ...libraryRoots, localRunDir, p.sessionsBase, p.profilesRoot, p.logRoot, p.lotsRoot, p.libraryRoot, p.codeRoot]); } catch (e) { fail((e as Error).message); }
+}
+const scriptTimeoutSec = intEnv("SCRIPT_TIMEOUT_SEC", 300, 86400);
+const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir, scriptRoot), log: (m) => app.log.warn(m) });
 // Code repositories: unset CODE_REPOS_FILE keeps everything as before; a set but broken one stops the server.
 let codeRepos;
 if (env.CODE_REPOS_FILE) {
@@ -54,7 +62,7 @@ if (env.CODE_REPOS_FILE) {
 }
 const manager = new SessionManager({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
-  localRunDir, extraPathRoots, adapters: { pi: piAdapter },
+  localRunDir, extraPathRoots, scriptRoot, scriptTimeoutSec, adapters: { pi: piAdapter },
   container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), library,
 });
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });

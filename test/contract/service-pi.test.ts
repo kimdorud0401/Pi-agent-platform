@@ -44,7 +44,7 @@ test("실제 Pi: 관문 -> 에이전트 서버 둘 -> Pi 전체 흐름", { skip:
   try {
     for (let i = 0; i < 2; i++) {
       const port = await freePort();
-      const mgr = new SessionManager({
+      const mgr = new SessionManager({ scriptRoot: "/no-scripts",
         nfsRoot, logRoot, serverId: `srv${i}`, addr: `127.0.0.1:${port}`, maxActive: 10, extraPathRoots: [], localRunDir: path.join(root, `local${i}`),
         adapters: { pi: adapter }, cliPathFor: () => process.env.PI_CLI!,
       });

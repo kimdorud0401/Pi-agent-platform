@@ -31,7 +31,7 @@ const key = (await keys.issue({ subject: "live", profiles: [PROFILE], admin: tru
 
 // The manager announces its own address, so the port is picked before it is built.
 const agentPort = await new Promise<number>((res) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const x = (s.address() as AddressInfo).port; s.close(() => res(x)); }); });
-const mgr = new SessionManager({
+const mgr = new SessionManager({ scriptRoot: "/no-scripts",
   nfsRoot, logRoot, serverId: "live", addr: `127.0.0.1:${agentPort}`, maxActive: 20, extraPathRoots: [], localRunDir: path.join(root, "run"),
   adapters: { pi: piAdapter }, cliPathFor: () => path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs"),
 });

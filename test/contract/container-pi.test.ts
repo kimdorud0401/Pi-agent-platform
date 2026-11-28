@@ -53,7 +53,7 @@ async function setup(network = process.env.CONTAINER_TEST_NETWORK ?? "host", ext
   writeFileSync(path.join(p.profileDir("p"), "agent", "models.json"),
     JSON.stringify({ providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
   const logs: string[] = [];
-  const m = new SessionManager({
+  const m = new SessionManager({ scriptRoot: "/no-scripts",
     nfsRoot, logRoot, serverId, addr: "s:1", maxActive: 10, extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
     cliPathFor: () => process.env.PI_CLI!, container: cfg, leaseTtlMs: 5000, renewMs: 300, log: (w) => logs.push(w),
     ...(ex.codeRepos ? { codeRepos: ex.codeRepos } : {}), ...(ex.library ? { library: ex.library } : {}),

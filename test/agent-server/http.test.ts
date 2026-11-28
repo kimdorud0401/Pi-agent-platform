@@ -198,7 +198,7 @@ test("통합: 실제 SessionManager와 fake-pi로 세션 생성 후 메시지", 
   const prof = p.profileDir("p1");
   mkdirSync(path.join(prof, "agent", "skills"), { recursive: true });
   writeFileSync(path.join(prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: 600 }));
-  const manager = new SessionManager({
+  const manager = new SessionManager({ scriptRoot: "/no-scripts",
     nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
     extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
     cliPathFor: () => path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs"), leaseTtlMs: 3000, renewMs: 300,
@@ -258,7 +258,7 @@ test("I4: 시작 실패의 stderr 끝부분은 로그에만 남고 응답 본문
   const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
   mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
   writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
-  const manager = new SessionManager({
+  const manager = new SessionManager({ scriptRoot: "/no-scripts",
     nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
     extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
     cliPathFor: () => path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs"), leaseTtlMs: 3000, renewMs: 300,
@@ -286,7 +286,7 @@ test("I5: cli.js가 없으면 502 'agent failed to start', 경로는 로그에�
   mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
   writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
   const missing = path.join(root, "no-such-runtime", "cli.js");
-  const manager = new SessionManager({
+  const manager = new SessionManager({ scriptRoot: "/no-scripts",
     nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
     extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter }, cliPathFor: () => missing, leaseTtlMs: 3000, renewMs: 300,
   });

@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
 import { CodeError } from "../../src/agent-server/code-repos.ts";
-import { CODE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { CODE_TOOL_PATH, SCRIPT_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { assertLogRootSeparate, BusyError, cleanName, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { readLease, renewLease } from "../../src/shared/lease.ts";
@@ -58,7 +58,7 @@ function setup(opts: { idleTimeoutSec?: number } = {}) {
       return h; },
   };
   const mk = (serverId: string, over: Partial<ManagerConfig> = {}) => {
-    const m = new SessionManager({
+    const m = new SessionManager({ scriptRoot: "/no-scripts",
       nfsRoot, logRoot, serverId, addr: `${serverId}:1`, maxActive: 50, extraPathRoots: [], localRunDir,
       adapters: { pi: adapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300, ...over,
     });
@@ -1274,6 +1274,63 @@ test("code_at: Pi 1.5 미만이고 SYSTEM.md가 없으면 코드 기능을 주�
   assert.ok(!sp.allowedRoots.includes(fake.atDir("r1")));
   assert.equal(logs.filter((l) => l.includes("code repositories skipped")).length, 1, String(logs));
   assert.equal(existsSync(fake.atDir("r1")), false);
+});
+
+// run_script: a real script root holding bundle b1 inside the extra-path area, so a session path on it must be refused.
+function scriptSetup(profileExtra: object = { scripts: ["b1", "gone"] }) {
+  const s = extraSetup();
+  s.writeProfile(profileExtra);
+  const scriptRoot = path.join(s.ext, "scripts");
+  mkdirSync(path.join(scriptRoot, "b1"), { recursive: true });
+  writeFileSync(path.join(scriptRoot, "b1", "hello.mjs"), `console.log("HELLO " + process.argv.slice(2).join("|") + " " + process.env.AGENT_PROFILE);`);
+  writeFileSync(path.join(scriptRoot, "b1", "README.md"), "인사를 출력한다.");
+  const logs: string[] = [];
+  return { ...s, scriptRoot, logs };
+}
+
+test("run_script: 배정되고 폴더가 있는 묶음만 도구·[스크립트] 지시로 열리고, 뿌리는 어떤 허용 경로에도 없다", async () => {
+  const { mk, specs, scriptRoot, logs, roots } = scriptSetup();
+  const m = mk("s1", { scriptRoot, extraPathRoots: roots, log: (w) => logs.push(w) });
+  await m.start();
+  await m.send("p1", (await m.create(plain())).id, "x");
+  const sp = specs[0]!;
+  assert.equal(sp.runScript!.toolPath, SCRIPT_TOOL_PATH);
+  const sys = readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8");
+  assert.ok(sys.indexOf("[스크립트]\n") > sys.indexOf("[lot 자료]"), sys);
+  assert.ok(sys.includes("- b1: hello.mjs\n  설명 (README.md):\n  인사를 출력한다."), sys);
+  assert.ok(!sys.includes("gone"));
+  assert.ok(logs.some((l) => l.includes(`script bundle "gone" skipped`)), String(logs));
+  const real = realpathSync.native(scriptRoot);
+  for (const r of [...sp.allowedRoots, ...(sp.fileWriteRoots ?? [])]) assert.ok(![scriptRoot, real].some((x) => r.startsWith(x) || x.startsWith(r)), r);
+  const out = await sp.runScript!.handle({ bundle: "b1", file: "hello.mjs", args: ["a b", "c"] }, new AbortController().signal);
+  assert.match(out, /^종료 코드: 0\n[\s\S]*HELLO a b\|c p1/);
+  assert.ok(logs.some((l) => /^run_script profile=p1 session=\S+ bundle=b1 file=hello\.mjs exit=0 ms=\d+$/.test(l)), String(logs));
+});
+
+test("run_script: 묶음이 없거나(빈 배정, 모두 없는 폴더) Pi 1.5 미만에 SYSTEM.md가 없으면 도구도 지시도 없다", async () => {
+  for (const [extra, warn] of [[{ scripts: [] }, ""], [{ scripts: ["gone"] }, "no such folder"], [{ runtimeVersion: "1.4.0", scripts: ["b1"] }, "script bundles skipped"]] as const) {
+    const { mk, specs, scriptRoot, logs } = scriptSetup(extra);
+    const m = mk("s1", { scriptRoot, log: (w) => logs.push(w) });
+    await m.start();
+    await m.send("p1", (await m.create(plain())).id, "x");
+    const sp = specs[0]!;
+    assert.equal(sp.runScript, undefined, JSON.stringify(extra));
+    const f = path.join(sp.agentDir, "APPEND_SYSTEM.md");
+    assert.ok(!existsSync(f) || !readFileSync(f, "utf8").includes("[스크립트]"));
+    if (warn) assert.equal(logs.filter((l) => l.includes(warn)).length, 1, String(logs));
+  }
+});
+
+test("run_script: 스크립트 뿌리 안의 추가 경로와 작업 폴더는 422", async () => {
+  const { mk, scriptRoot, roots, writeProfile, A } = scriptSetup();
+  writeProfile({ scripts: ["b1"], allowSessionPaths: true, sessionWorkspace: true });
+  const m = mk("s1", { scriptRoot, extraPathRoots: roots });
+  await m.start();
+  for (const p of [scriptRoot, path.join(scriptRoot, "b1")]) {
+    await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: p }] }), (e: any) => e.statusCode === 422, p);
+    await assert.rejects(m.create({ ...plain(), workspace: p }), (e: any) => e.statusCode === 422, p);
+  }
+  await m.create({ ...plain(), extraPaths: [{ path: A }] }); // the same roots without the script root still work
 });
 
 // Library: a fake registry stands in for src/shared/library.ts.

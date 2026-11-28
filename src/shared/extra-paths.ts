@@ -7,9 +7,10 @@ export const MAX_EXTRA_PATHS = 8;
 
 // Folders an extra path may never touch; the install folder holds the guard every session loads.
 // The wiki output roots are inside agent/ unless LOT_WIKI_ROOT / LIBRARY_WIKI_ROOT moved them: a workspace or library source on them could rewrite or re-read the wikis.
-export const extraForbidden = (nfsRoot: string, logRoot: string, localRunDir: string): string[] => {
+// scriptRoot: the agent server's SCRIPT_ROOT (scripts run on the host; a session that could read or write them would escape its isolation).
+export const extraForbidden = (nfsRoot: string, logRoot: string, localRunDir: string, scriptRoot?: string): string[] => {
   const p = paths(nfsRoot, logRoot);
-  return [path.join(nfsRoot, "agent"), logRoot, localRunDir, path.resolve(import.meta.dirname, "../.."), p.lotsRoot, p.libraryRoot];
+  return [path.join(nfsRoot, "agent"), logRoot, localRunDir, path.resolve(import.meta.dirname, "../.."), p.lotsRoot, p.libraryRoot, ...(scriptRoot ? [scriptRoot] : [])];
 };
 
 const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);

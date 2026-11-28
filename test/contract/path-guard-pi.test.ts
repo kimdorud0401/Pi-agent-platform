@@ -103,7 +103,7 @@ async function viaManager(lot: string | undefined, target: (d: { p: ReturnType<t
   writeFileSync(path.join(p.lotOut("L1"), "summary.md"), INSIDE_TEXT);
   writeFileSync(path.join(p.lotLogs("L1"), "x.log"), INSIDE_TEXT);
   writeFileSync(path.join(p.authDir, "keys.json"), MARKER);
-  const m = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
+  const m = new SessionManager({ scriptRoot: "/no-scripts", nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
     adapters: { pi: piAdapter }, cliPathFor: () => process.env.PI_CLI ?? "", leaseTtlMs: 5000, renewMs: 500,
     ...(cats ? { library: { categories: async () => cats(root, p), sources: async () => [] } } : {}) });
   await m.start();
@@ -180,7 +180,7 @@ test("실제 Pi: MCP 도구의 path 인자는 통과하고 read의 허용 밖 �
   const servers = { "my-srv": { url: srv.url, tokenHeader: "Authorization", token: "Bearer t$$1", description: "E7 test", hiddenTools: ["slow"], timeoutSec: 30, exposure: "direct" as const, updatedAt: "" } };
   await writeProfileMcp(dir, await planProfileMcp(dir, servers, ["my-srv"], []));
   writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", piContextFiles: false, piExtensions: false, piMcp: true, mcpServers: ["my-srv"], mcpTools: computeMcpTools([{ name: "my-srv", exposure: "direct" }]) }));
-  const m = new SessionManager({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
+  const m = new SessionManager({ scriptRoot: "/no-scripts", nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s", addr: "s:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
     adapters: { pi: piAdapter }, cliPathFor: () => process.env.PI_CLI ?? "", leaseTtlMs: 5000, renewMs: 500 });
   await m.start();
   const toolOut = () => JSON.stringify((model.lastBody().messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => x.content));

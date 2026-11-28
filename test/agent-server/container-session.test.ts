@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
 import { containerName, hash8 } from "../../src/agent-server/container.ts";
 import type { ContainerSetup } from "../../src/agent-server/container.ts";
-import { CODE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { CODE_TOOL_PATH, SCRIPT_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { createGeneration, readLease } from "../../src/shared/lease.ts";
@@ -53,7 +53,7 @@ function setup(profile: object = PROFILE) {
   };
   const logs: string[] = [];
   const mk = (over: Partial<ManagerConfig> = {}, container: ContainerSetup | null = cfg) => {
-    const m = new SessionManager({
+    const m = new SessionManager({ scriptRoot: "/no-scripts",
       nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [], localRunDir, adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI,
       leaseTtlMs: 3000, renewMs: 300, log: (w) => logs.push(w), ...(container ? { container } : {}), ...over,
     });
@@ -341,6 +341,19 @@ test("code_at: 컨테이너 세션은 at 폴더와 도구 확장을 읽기 전�
   assert.equal(mount(c, path.join(at, "r1", "at")), `${path.join(at, "r1", "at")}:${path.join(at, "r1", "at")}:ro`);
   assert.equal(mount(c, CODE_TOOL_PATH), `${CODE_TOOL_PATH}:${CODE_TOOL_PATH}:ro`);
   assert.ok(!c.some((a) => a.includes("repo.git")));
+});
+
+test("run_script: 컨테이너 세션은 도구 확장만 읽기 전용으로 붙이고 스크립트 뿌리는 붙이지 않는다", async () => {
+  const { mk, runs } = setup({ ...PROFILE, scripts: ["b1"] });
+  const root = mkdtempSync(path.join(tmpdir(), "cs-scripts-")); dirs.push(root);
+  mkdirSync(path.join(root, "b1"));
+  writeFileSync(path.join(root, "b1", "a.mjs"), "");
+  const m = mk({ scriptRoot: root });
+  await m.start();
+  await m.send("p1", (await mkSession(m)).id, "hi");
+  const c = runs()[0];
+  assert.equal(mount(c, SCRIPT_TOOL_PATH), `${SCRIPT_TOOL_PATH}:${SCRIPT_TOOL_PATH}:ro`);
+  assert.ok(!c.some((a) => a.includes(root) || a.includes(realpathSync.native(root))), String(c));
 });
 
 test("library: 볼 수 있는 카테고리의 원본과 결과 폴더는 읽기 전용으로 붙고, 볼 수 없는 것은 붙지 않는다", async () => {

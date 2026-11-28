@@ -29,9 +29,17 @@ function fake(send?: (...a: any[]) => Promise<any>) {
     history: rec("history", async () => [{ role: "user" }]),
     abort: rec("abort", async () => {}),
     remove: rec("remove", async () => {}),
+    scriptBundles: rec("scriptBundles", async () => ["b1", "b2"]),
   };
   return { manager, calls };
 }
+
+test("GET /internal/scripts는 토큰이 있어야 하고 묶음 이름만 돌려준다", async () => {
+  const app = build(fake());
+  assert.equal((await app.inject({ method: "GET", url: "/internal/scripts" })).statusCode, 401);
+  const r = await app.inject({ method: "GET", url: "/internal/scripts", headers: { "x-internal-token": TOKEN } });
+  assert.deepEqual([r.statusCode, r.json()], [200, { bundles: ["b1", "b2"] }]);
+});
 const build = (f: ReturnType<typeof fake>, opts: any = {}) => buildAgentServer(f.manager, TOKEN, { maxActive: 50, ...opts });
 const sse = (body: string) => body.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
 const post = (app: any, url: string, payload: any, headers: any = H) => app.inject({ method: "POST", url, headers, payload });

@@ -580,6 +580,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - `sessionWorkspace`: 불리언, 기본 `false`. `true`이면 사용자가 세션을 만들 때 허용 루트 안의 폴더 하나를 작업 폴더로 고를 수 있습니다(19장 워크스페이스). 에이전트 서버에 `EXTRA_PATH_ROOTS`가 없으면 켜도 쓸 수 없습니다.
 - `codeRepos`: 저장소 이름의 문자열 배열, 기본 `[]`(꺼짐). 최대 20개, 중복 없음, 이름 규칙은 프로파일 이름과 같습니다. 어기면 422 `profile "<이름>": codeRepos must be an array (max 20, no duplicates) of repository names`. 에이전트 서버의 `CODE_REPOS_FILE`에 있는 이름만 적용됩니다(20장). 관리 화면에서는 프로파일 설정의 "코드 저장소" 칸에 쉼표로 나눠 적습니다.
 - `codePullRequests`: 불리언, 기본 `false`. `true`이면 그 프로파일의 세션이 `codeRepos` 저장소들의 PR(병합 전 코드)을 `code_pr` 도구로 읽습니다(20장 "참고: PR 읽기"). 불리언이 아니면 422 `profile "<이름>": codePullRequests must be a boolean`. `codeRepos`가 비어 있으면 켜도 효과가 없습니다. 관리 화면에서는 "코드 저장소" 칸 아래의 "PR(병합 전 코드) 읽기" 체크 상자입니다.
+- `scripts`: 스크립트 묶음 이름의 문자열 배열, 기본 `[]`(꺼짐). 최대 20개, 중복 없음, 이름 규칙은 프로파일 이름과 같습니다. 어기면 422 `profile "<이름>": scripts must be an array (max 20, no duplicates) of script bundle names`. 에이전트 서버의 `SCRIPT_ROOT` 아래에 그 이름의 폴더가 있을 때만 적용됩니다(23장). 관리 화면에서는 프로파일 설정의 "스크립트 묶음" 체크 상자로 고릅니다.
 - `piContextFiles`, `piMcp`, `piExtensions`: 아래 "Pi 1.5 자동 로드 플래그".
 - `modelRefs`, `skills`, `mcpServers`, `mcpTools`, `piMcp`, `piMcpLocal`: 관리 화면이 쓰는 값입니다. "profile.json 직접 편집"으로는 바꿀 수 없습니다(400).
 
@@ -699,6 +700,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 삭제: `DELETE /v1/admin/profiles/<이름>`(204). 세션 폴더에 세션이 있으면 409.
 - 모델 연결 시험: `POST /v1/admin/profiles/<이름>/model-test`(위 "잘 됐는지 확인하는 방법").
 - 설치된 Pi 버전 목록: `GET /v1/admin/runtimes`.
+- 스크립트 묶음 이름 목록: `GET /v1/admin/scripts` → 200 `{"bundles":["<묶음>",…]}`. 살아 있는 에이전트 서버마다 `GET /internal/scripts`로 그 서버 `SCRIPT_ROOT` 바로 아래 폴더 이름만 물어 합칩니다(파일 이름과 README는 주지 않음). 답한 서버가 하나도 없으면 503 `no agent server answered with its script bundles`. 비관리자는 403(23장).
 
 ## 4. 환경 변수와 실행
 

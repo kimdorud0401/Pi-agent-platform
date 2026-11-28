@@ -94,8 +94,11 @@ test("프로파일 복사: 201, 중복 409, 원본 없음 404, 나쁜 이름 400
 
 test("프로파일 GET: models.json 비노출, SYSTEM.md 저장·읽기", async () => {
   const e = await mk();
+  // The key where the route reads it (the profile's provider), so hasKey proves it was read and not returned.
+  writeFileSync(path.join(e.p.profileDir("p1"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: "http://h/v1", apiKey: "SECRET-MODEL-KEY", models: [{ id: "fake" }] } } }));
   let g = await e.call(e.admin, "GET", "/v1/admin/profiles/p1");
   assert.equal(g.status, 200);
+  assert.equal(g.json.model.hasKey, true);
   assert.ok(!g.text.includes("SECRET-MODEL-KEY"));
   assert.deepEqual(g.json.profileJson, OK); assert.equal(g.json.systemPrompt, "");
   assert.equal((await e.call(e.admin, "PUT", "/v1/admin/profiles/p1", { systemPrompt: "hello 안녕" })).status, 200);

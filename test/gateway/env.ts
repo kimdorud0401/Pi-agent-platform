@@ -28,7 +28,7 @@ after(async () => {
 export async function promptReached(e: { p: ReturnType<typeof paths> }, profile: string, id: string, text: string) {
   const dir = e.p.sessionDir(profile, id), want = JSON.stringify({ role: "user", content: text });
   const has = () => { try { return readdirSync(dir, { recursive: true }).some((f) => String(f).endsWith(".jsonl") && readFileSync(path.join(dir, String(f)), "utf8").includes(want)); } catch { return false; } };
-  while (!has()) await sleep(10);
+  for (const end = performance.now() + 5000; !has(); await sleep(10)) if (performance.now() > end) throw new Error(`prompt ${text} never reached fake Pi`);
 }
 
 export const freePort = () => new Promise<number>((res) => {

@@ -193,7 +193,9 @@ test("임대 갱신에 실패하면 프로세스를 내림", async () => {
   assert.equal(m.activeCount, 1);
   await takeOver(p, s.id);
   // The next renew (every 300 ms) must see the loss; the hang fence alone would only drop it about 2 s after the last good renew.
-  await until(() => m.activeCount === 0, 1200);
+  const t0 = performance.now(); // monotonic: WSL2 steps the wall clock by ~3 s now and then
+  await until(() => m.activeCount === 0);
+  assert.ok(performance.now() - t0 < 1200, `dropped after ${Math.round(performance.now() - t0)} ms`);
   await until(() => !alive(pids[0]));
 });
 

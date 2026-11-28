@@ -239,3 +239,50 @@ test("실제 Pi(폴더별 위키): 하위 폴더의 턴은 wiki/folders/<폴더>
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("실제 Pi(교체된 로그): 교체 구역이 에이전트에 닿고, 이전 로그의 페이지를 덮어쓰면 교체 경고와 overview.md 맨 위 구역", { skip, timeout: 90_000 }, async () => {
+  const m = await startFakeModel();
+  const base = mkdtempSync(path.join(tmpdir(), "wiki-pi-rep-"));
+  try {
+    const nfsRoot = path.join(base, "nfs"), logRoot = path.join(base, "logs"), runDir = path.join(base, "run");
+    const p = paths(nfsRoot, logRoot);
+    const prof = p.profileDir("lot-wiki");
+    mkdirSync(path.join(prof, "agent"), { recursive: true });
+    writeFileSync(path.join(prof, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
+    writeFileSync(path.join(prof, "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: m.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }));
+    mkdirSync(p.lotLogs("L1"), { recursive: true });
+    const log = path.join(p.lotLogs("L1"), "a.log");
+    writeFileSync(log, "10:00 old start\n10:01 old alarm\n");
+    const wiki = path.join(p.lotOut("L1"), "wiki");
+    const range = path.join(runDir, "L1", "range", "r1.txt");
+    const logs: Record<string, unknown>[] = [];
+    const w = createWiki({ nfsRoot, logRoot, profile: "lot-wiki", runDir, timeoutSec: 30, maxConcurrent: 1, instanceId: "contract", log: (o) => void logs.push(o), cliPathFor: () => process.env.PI_CLI! });
+    const lot = await openLot({ nfsRoot, logRoot, rangeBytes: 1 << 20, encodings: ["utf-8"], passBudgetMs: 60_000, tailSettleMs: 300_000, idleStopMs: 86_400_000, now: Date.now, log: (o) => void logs.push(o) },
+      { wiki: w, systemOf: () => null, mayWrite: () => true }, "L1");
+    // the 이전 로그's turn: an issue page and an overview
+    m.queueToolCall("read", { path: range });
+    m.queueToolCall("write", { path: "issues/alarm.md", content: "# 알람\n근거 a.log:2\n" });
+    m.queueToolCall("write", { path: "overview.md", content: "# 개요\n" });
+    assert.equal((await lot.pass()).failed, false, JSON.stringify(logs));
+    const before = m.bodies().length;
+    // a.log replaced: longer, another head. The model reads the 새 로그 and overwrites the old page anyway.
+    writeFileSync(log, "11:00 new start\n11:01 new alarm\n11:02 new end\n");
+    m.queueToolCall("read", { path: range });
+    m.queueToolCall("write", { path: "issues/alarm.md", content: "# 알람 (새 로그로 덮어씀)\n" });
+    m.queueToolCall("write", { path: "overview.md", content: "# 개요 새로\n" });
+    assert.equal((await lot.pass()).failed, false, JSON.stringify(logs));
+    const prompt = JSON.stringify(m.bodies()[before].messages);
+    assert.ok(prompt.includes("[교체된 로그]") && prompt.includes("구분 표시: a.log (교체 ") && prompt.includes("지금 있는 페이지는 고치거나 지우지 않는다"), prompt.slice(0, 400));
+    assert.equal(readFileSync(path.join(wiki, "issues", "alarm.md"), "utf8"), "# 알람 (새 로그로 덮어씀)\n", "nothing is restored");
+    const st = (await loadState(p.lotOut("L1")))!;
+    assert.deepEqual(st.replaceWarnings!.map((x) => [x.file, x.pages]), [["a.log", ["issues/alarm.md"]]]);
+    assert.equal(st.files["a.log"].replaced, undefined);
+    const ov = readFileSync(path.join(wiki, "overview.md"), "utf8");
+    assert.ok(ov.startsWith("<!-- 교체 경고 시작 -->\n") && ov.endsWith("<!-- 교체 경고 끝 -->\n\n# 개요 새로\n"), ov);
+    assert.match(readFileSync(path.join(wiki, "log.md"), "utf8"), /a\.log 교체됨 \(구분 표시: a\.log \(교체 \d{4}-\d\d-\d\d \d\d:\d\d\)\)\n/);
+    assert.deepEqual(logs.filter((l) => l.msg === "replaced log changed old pages"), [{ lot: "L1", file: "a.log", pages: 1, msg: "replaced log changed old pages" }]);
+  } finally {
+    await m.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

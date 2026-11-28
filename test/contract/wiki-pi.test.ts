@@ -272,7 +272,7 @@ test("실제 Pi(교체된 로그): 교체 구역이 에이전트에 닿고, 이�
     m.queueToolCall("write", { path: "overview.md", content: "# 개요 새로\n" });
     assert.equal((await lot.pass()).failed, false, JSON.stringify(logs));
     const prompt = JSON.stringify(m.bodies()[before].messages);
-    assert.ok(prompt.includes("[교체된 로그]") && prompt.includes("구분 표시: a.log (교체 ") && prompt.includes("지금 있는 페이지는 고치거나 지우지 않는다"), prompt.slice(0, 400));
+    assert.ok(prompt.includes("[교체된 로그]") && prompt.includes("구분 표시: a.log (교체 ") && prompt.includes("지금 있는 페이지는 고치거나 지우지 않는다") && prompt.includes("이번 턴에 알아낸 것은 구분 표시가 붙은 새 페이지에만 적는다"), prompt.slice(0, 400));
     assert.equal(readFileSync(path.join(wiki, "issues", "alarm.md"), "utf8"), "# 알람 (새 로그로 덮어씀)\n", "nothing is restored");
     const st = (await loadState(p.lotOut("L1")))!;
     assert.deepEqual(st.replaceWarnings!.map((x) => [x.file, x.pages]), [["a.log", ["issues/alarm.md"]]]);

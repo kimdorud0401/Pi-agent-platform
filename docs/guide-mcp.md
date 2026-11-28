@@ -207,6 +207,7 @@ node "<실행 파일 절대 경로>"
 | 프로파일 저장 시 422 `mcp.json is not valid JSON; fix it on NFS first` | mcp.json 문법이 깨짐 | 쉼표·따옴표·괄호 확인 |
 | 프로파일 저장 시 422 "이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다" | 프로파일이 1.5 미만 | 런타임 버전을 1.5 이상으로 |
 | 프로파일 저장 시 422 `mcp.json server name "…" is longer than 64 characters` | 손으로 적은 서버 이름이 너무 김 | 이름을 줄이거나 손으로 적은 서버를 끔 |
+| 프로파일 저장 시 422 `too many MCP servers for one profile (at most 64 --tools entries)…` | 고른 서버와 손으로 적은 서버로 만든 도구 허용 항목(`mcp__<서버>__*` 등)이 64개를 넘음 | 손으로 적은 서버를 mcp.json에서 빼거나 끔 |
 | 서버 삭제 시 409 `server in use` | 어느 프로파일이 아직 쓰는 중 | 그 프로파일에서 먼저 빼기 |
 | 채팅에서 도구를 안 씀 | 열려 있던 세션 | 새 세션으로 확인 |
 | 손으로 적은 서버만 안 됨 | "손으로 적은 MCP 서버도 사용"이 꺼짐, 또는 mcp.json을 고친 뒤 저장을 안 함 | 3-5 다시 |

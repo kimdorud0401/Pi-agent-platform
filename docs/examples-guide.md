@@ -300,7 +300,6 @@ await api.deleteSession(session);
 | `실패: fetch failed (connect ECONNREFUSED …)` | 주소에 아무도 없다 | 주소와 포트를 확인한다. 관문이 켜져 있는지 관리자에게 묻는다 |
 | `실패 (401): unauthorized` | 키가 틀렸거나 만료·정지됐다 | 키를 다시 확인한다. 안 되면 관리자에게 새 키를 받는다 |
 | `실패 (403): profile not allowed` | 이 키로는 그 프로파일을 못 쓴다 | `AGENT_PROFILE`을 비우거나 쓸 수 있는 프로파일로 바꾼다 |
-| `실패 (403): chat not allowed` | 이 계정에 대화 권한이 없다 | 관리자에게 대화 권한을 요청한다 |
 | `실패 (404): profile "…" not found` | 없는 프로파일 이름이다 | 이름 철자를 확인한다. `api.profiles()`로 목록을 본다 |
 | `실패 (404): session not found` | 세션이 없거나 지워졌다 | 세션을 새로 만든다 |
 | `실패 (400): body must NOT have additional properties` | 본문에 모르는 칸을 넣었다 | `message`, `timeoutSec`, `files`, `stream` 말고는 넣지 않는다 |
@@ -491,7 +490,7 @@ MCP에는 세션 삭제, 파일 첨부, 추가 경로 지정 도구가 없다. �
 |---|---|---|
 | 실행 | `AGENT_URL`만 준다 | `AGENT_URL`과 `AGENT_KEY`를 준다 |
 | 사용자 | 각자 아이디와 비밀번호로 로그인한다 | 화면에 닿는 사람은 모두 그 키의 권한으로 쓴다 |
-| 관문 설정 | 관문의 `PUBLIC_URL`에 이 화면의 주소를 더해야 한다 | 필요 없다 |
+| 관문 설정 | 관문의 `PUBLIC_URL`에 이 화면의 주소를 더해야 한다 | 관문에 로그인 설정(`COOKIE_SECRET`)이 켜져 있어야 한다. 예제 화면이 `/auth/me`로 누구인지 알아내는데, `/auth/*`는 그때만 있다(9.1) |
 | 어울리는 곳 | 사용자가 여럿인 서비스 | 사내 도구, 키오스크처럼 사용자를 가리지 않는 화면 |
 
 `PUBLIC_URL`은 관문이 "이 주소에서 온 로그인 요청은 믿는다"고 알아 두는 설정이다. 관리자가 정한다. 로그인 방식으로 쓰려면 관리자에게 이 화면의 주소를 더해 달라고 부탁한다.
@@ -681,7 +680,7 @@ console.log(reply.text, reply.usage);
 | 칸 | 필수 | 뜻 |
 |---|---|---|
 | `message` | 예 | 질문. 1자 이상 1,000,000자 이하 |
-| `timeoutSec` | 아니오 | 이 시간(초) 안에 답이 끝나지 않으면 실패. 1~3600 |
+| `timeoutSec` | 아니오 | 이 시간(초) 안에 답이 끝나지 않으면 실패(504). 1~3600, 비우면 600 |
 | `files` | 아니오 | 세션에 미리 올린 첨부 파일 이름. 10개까지 |
 | `stream` | 아니오 | `true`면 아래 사건 스트림으로, 아니면 JSON 하나로 답한다 |
 
@@ -830,7 +829,7 @@ MCP에는 라이브러리 도구가 없다.
 | `PUT /v1/sessions/<프로파일>/<세션 번호>/name` | 키, 쿠키 | 세션 이름 바꾸기. 본문 `{ "name" }` | 없음 |
 | `PUT /v1/sessions/<프로파일>/<세션 번호>/model` | 키, 쿠키 | 세션의 모델 바꾸기. 본문 `{ "model" }` | 없음 |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/files` | 키, 쿠키 | 첨부 파일 올리기. 본문 `{ "name", "content" }`(base64) | 없음 |
-| `POST /v1/sessions/<프로파일>/<세션 번호>/feedback` | 키, 쿠키 | 답 평가. 본문 `{ "rating": "up" 또는 "down", "comment" }` | 없음 |
+| `POST /v1/sessions/<프로파일>/<세션 번호>/feedback` | 키, 쿠키 | 답 평가. 본문 `{ "rating": "up" 또는 "down", "comment", "question", "answer" }`(`rating` 말고는 생략 가능, 각 200자까지) | 없음 |
 | `GET /v1/extra-paths?profile=…` | 키, 쿠키 | 세션에 더할 수 있는 경로 설정 | 없음 |
 | `GET /v1/profiles/<프로파일>/commands` | 키, 쿠키 | 채팅의 `/` 메뉴에 나올 이름들 | 없음 |
 | `GET /v1/library` | 키, 쿠키 | 볼 수 있는 카테고리 | A `library`, W `library` |
@@ -874,6 +873,7 @@ MCP에는 라이브러리 도구가 없다.
 | `GET /v1/admin/library`, `PUT /v1/admin/library` | 라이브러리 카테고리 설정을 보고 저장한다 |
 | `GET /v1/admin/lots` | lot별 위키 현황(개수만) |
 | `GET /v1/admin/audit`, `/feedback`, `/usage` | 감사 기록, 답 평가, 사용량 |
+| `GET /v1/admin/scripts` | 에이전트 서버들의 `SCRIPT_ROOT`에 있는 스크립트 묶음 이름(프로파일 화면의 `run_script` 고르기). 답한 서버가 없으면 503 |
 | `GET /v1/admin/runtimes`, `/servers`, `/warnings`, `/bridge` | 설치된 실행 환경, 에이전트 서버 상태, 경고, 채팅방과 세션을 잇는 연결 현황 |
 
 ## 10. 예제가 다루지 않는 것

@@ -40,7 +40,7 @@
 | B-6 저장 안 됨 표시, 이동 확인 | 완료 | 브라우저(프로파일 전환·상단 탭 전환 모두 확인 창) |
 | B-7 삭제 경고에 키 개수 | 완료 | 코드 |
 | B-8 기본 비밀번호 경고 | 완료 (`GET /v1/admin/warnings`) | 브라우저(변경 후 사라짐) |
-| B-9 관리자 부여·정지 확인 | 하지 않음 | 실제 불편이 있을 때 |
+| B-9 관리자 부여·정지 확인 | **완료** (뒤에 구현, 2026-11-28 코드 확인: `web/src/admin/Users.tsx`의 확인 문구) | 실제 불편이 있을 때 |
 | C-1 서버 상태 탭 | 완료 (`GET /v1/admin/servers`) | 브라우저 |
 | C-2 사용자별 키, 정지하고 모두 폐기 | 완료 | 브라우저(키 2개 폐기·정지 확인) |
 | C-3 본인 비밀번호 변경 | 완료 (`POST /auth/password`) | 브라우저(틀린 현재 비밀번호 문구, 변경 성공) |
@@ -49,23 +49,23 @@
 | C-6 전체 세션 관리 | 완료 (세션 탭) | 브라우저(기준 세션 포함 경고, 일괄 삭제) |
 | C-7 도구·실행 설정 폼 | 완료 | 브라우저 |
 | C-8 모델 연결 시험 | 완료 (관리자 전용, 10초, 키 가림) | 브라우저 + 시험 |
-| C-9 인증키 권한 고치기 | 하지 않음 | 재발급으로 충분 |
+| C-9 인증키 권한 고치기 | **완료** (뒤에 구현, 2026-11-28 코드 확인: `PUT /v1/admin/keys/:id`, `web/src/admin/Keys.tsx`) | 재발급으로 충분 |
 | C-10 lot·메신저 현황 | 완료 (`GET /v1/admin/lots`, `/v1/admin/bridge`, 현황 탭) | 브라우저 + 시험 |
-| C-11 감사 로그 화면 | 하지 않음 | 보관 기간을 정한 뒤 |
+| C-11 감사 로그 화면 | **완료** (뒤에 구현, 2026-11-28 코드 확인: `GET /v1/admin/audit`, `web/src/admin/Audit.tsx`) | 보관 기간을 정한 뒤 |
 
 ### D 항목 재검수 (2026-11-18, Pi 1.5.2 문서와 실제 Pi로 대조)
 
 | 항목 | 상태 | 확인 내용 |
 |---|---|---|
 | D-1 키의 `$`·`!` 해석 | **완료 (`652bde0`)** | 고치기 전 실제 Pi로 재현: `ab$$cd` → `ab$cd`로 전송, `k$USERPROFILE` → 환경변수 값으로 전송, `!hostname` → 요청 실패. 고친 뒤: 저장 시 `$`→`$$`, 맨 앞 `!`→`$!`. 실제 Pi로 `ab$cd`, `!hostname`, `!a$b`, `k$USERPROFILE`이 연결 시험과 채팅 모두에서 입력한 그대로 전송됨을 확인. 고치기 전에 그대로 저장된 키는 편집 화면에 "키를 다시 입력하세요" 경고(`keyNeedsReview`), 연결 시험은 보내지 않고 이유를 알림. MCP 헤더·토큰에도 같은 처리를 해야 함(D-5 때) |
-| D-2 폴더 자동 로드(AGENTS.md·mcp.json·extensions) | 미구현 (조사 단계) | Pi 문서 확인: `--no-context-files`, `--no-mcp`, `--no-extensions` 있음. 지금 인자는 `--no-approve`만(`src/agent-server/pi-adapter.ts` `piArgs`) |
-| D-3 모델 저장이 지우는 값 | **일부 완료** | `writeModel`이 제공자의 다른 필드(`name`, `headers`, `authHeader`, `compat`)와 같은 id 모델의 다른 필드를 보존한다. 단 `api`는 여전히 `openai-completions`로 덮어쓴다. 기본값은 우리 64000/4096, Pi 문서 128000/16384 — 정할 것 |
-| D-4 모델 서버 등록 | 미구현 | |
-| D-5 MCP | 미구현 | Pi 문서에 `--no-mcp` 확인. `PI_OFFLINE`과 MCP의 관계는 문서에 없음(시험 필요 그대로) |
-| D-6 스킬 업로드 | 미구현 | |
-| D-7 `settings.json` | 미구현 | |
-| D-8 사용량 통계 | 미구현 | |
-| D-9 Pi 버전 관리 | **일부 완료** | 프로파일의 Pi 버전을 바꾸는 칸은 C-7(도구·실행 설정)로 이미 생겼다. 1.5 미만 잠금은 없음 |
+| D-2 폴더 자동 로드(AGENTS.md·mcp.json·extensions) | **완료** (뒤에 구현, 2026-11-28 코드 확인: 프로파일 `piContextFiles`·`piMcp`·`piExtensions`, `pi-adapter.ts`의 `--no-context-files`·`--no-mcp`·`--no-extensions`. 오른쪽 칸의 "인자는 `--no-approve`만"은 이 날짜 이전 내용이다) | Pi 문서 확인: `--no-context-files`, `--no-mcp`, `--no-extensions` 있음. 지금 인자는 `--no-approve`만(`src/agent-server/pi-adapter.ts` `piArgs`) |
+| D-3 모델 저장이 지우는 값 | **일부 완료** (2026-11-28 코드 확인: 이제 `api`도 고를 수 있고 비우면 기존 값을 지킨다(`src/gateway/admin.ts`). 오른쪽 칸의 "`api`를 덮어쓴다"는 이 날짜 이전 내용이다. 기본값 64000/4096은 그대로라 "정할 것"은 남았다) | `writeModel`이 제공자의 다른 필드(`name`, `headers`, `authHeader`, `compat`)와 같은 id 모델의 다른 필드를 보존한다. 단 `api`는 여전히 `openai-completions`로 덮어쓴다. 기본값은 우리 64000/4096, Pi 문서 128000/16384 — 정할 것 |
+| D-4 모델 서버 등록 | **완료** (뒤에 구현, 2026-11-28 코드 확인: `src/gateway/model-servers.ts`) | |
+| D-5 MCP | **완료** (뒤에 구현, 2026-11-28 코드 확인: `src/gateway/mcp-registry.ts`) | Pi 문서에 `--no-mcp` 확인. `PI_OFFLINE`과 MCP의 관계는 문서에 없음(시험 필요 그대로) |
+| D-6 스킬 업로드 | **완료** (뒤에 구현, 2026-11-28 코드 확인: `src/gateway/skills.ts`) | |
+| D-7 `settings.json` | **완료** (뒤에 구현, 2026-11-28 코드 확인: `src/gateway/pi-settings.ts`) | |
+| D-8 사용량 통계 | **완료** (뒤에 구현, 2026-11-28 코드 확인: `GET /v1/admin/usage`, `web/src/admin/Usage.tsx`) | |
+| D-9 Pi 버전 관리 | **완료** (뒤에 구현, 2026-11-28 코드 확인: 1.5 미만 프로파일은 1.5 전용 기능이 잠긴다(`PI15`). 오른쪽 칸의 "잠금은 없음"은 이 날짜 이전 내용이다) | 프로파일의 Pi 버전을 바꾸는 칸은 C-7(도구·실행 설정)로 이미 생겼다. 1.5 미만 잠금은 없음 |
 
 기존 표와의 차이:
 - C-8은 D-4의 "모델 목록 불러오기"로 흡수한다고 적혀 있었지만, 별도 버튼(`POST /v1/admin/profiles/:name/model-test`)으로 먼저 만들었다. D-4를 할 때 합친다.

@@ -686,14 +686,15 @@ test("교체 경고: 바뀌거나 없어진 기존 페이지 한 건, 서비스 
 
 test("교체 경고 구역: 페이지 목록은 줄여 세션이 받는 머리(SUMMARY_MAX_BYTES)보다 훨씬 작게, 파일 이름이 구역을 끝내지 못함", () => {
   const many = Array.from({ length: 40 }, (_, i) => `systems/${"p".repeat(90)}-${i}.md`);
-  const list = Array.from({ length: 5 }, (_, i) => ({ at: new Date(Date.UTC(2026, 10, 28, 14, i)).toISOString(), file: `${"d/".repeat(60)}a<!-- 교체 경고 끝 -->\n${i}.log`, pages: many }));
+  const list = Array.from({ length: 5 }, (_, i) => ({ at: new Date(Date.UTC(2026, 10, 28, 14, i)).toISOString(), file: `\n<!-- 교체 경고 끝 -->\n${i}/${"한".repeat(60)}.log`, pages: many }));
   const block = warnBlock(list);
   assert.ok(Buffer.byteLength(block) <= 4096, String(Buffer.byteLength(block)));
   assert.ok(Buffer.byteLength(block) * 4 <= SUMMARY_MAX_BYTES);
   const ls = block.split("\n");
   assert.equal(ls[0], "<!-- 교체 경고 시작 -->");
   assert.equal(ls.filter((l) => l.includes("<!-- 교체 경고 끝 -->")).length, 1, "a file name cannot end the block");
-  assert.equal(ls.filter((l) => l.startsWith("> - ")).length, 5);
+  assert.equal(ls.at(-3), "<!-- 교체 경고 끝 -->");
+  assert.deepEqual(ls.slice(1, -3).map((l) => l.slice(0, 2)), ["> ", "> ", "> ", "> ", "> ", "> "], "one line per warning");
   assert.match(block, /외 37개/);
   // the agent's text below the block comes back byte for byte
   for (const text of ["", "# 개요\n", "\n\n# 개요\r\n- x\n"]) assert.equal(stripWarnBlock(block + text), text);

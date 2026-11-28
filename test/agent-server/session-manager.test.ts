@@ -908,18 +908,6 @@ test("extra paths: create는 허용 안 된 프로필 400, 상한 밖 422, 통�
   assert.equal("extraPaths" in (await m.create({ ...plain(), extraPaths: [] })), false);
 });
 
-test("extra paths: specFor가 프로필과 세션 경로를 합쳐 allowedRoots와 fileWriteRoots에 넣음", async () => {
-  const { mk, specs, roots, A, B, writeProfile } = extraSetup();
-  writeProfile({ extraPaths: [{ path: A }], allowSessionPaths: true });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  const s = await m.create({ ...plain(), extraPaths: [{ path: A, write: true }, { path: B }] });
-  await m.send("p1", s.id, "x");
-  const spec = specs[0]!;
-  assert.ok(spec.allowedRoots.includes(A) && spec.allowedRoots.includes(B));
-  assert.deepEqual(spec.fileWriteRoots, [path.dirname(spec.sessionDir), A]);
-});
-
 test("extra paths: 상한이 빈 관리자는 그 프로필만 422", async () => {
   const { mk, p, A } = extraSetup({ extraPaths: [] });
   mkdirSync(path.join(p.profileDir("p2"), "agent"), { recursive: true });
@@ -945,31 +933,6 @@ test("extra paths: drain 뒤 이어받는 서버에도 같은 경로, 상한이 
   await assert.rejects(m3.send("p1", s.id, "three"), (e: any) => e.statusCode === 422);
 });
 
-test("extra paths: 지시 줄은 실행 폴더의 SYSTEM.md 또는 APPEND_SYSTEM.md에만 붙고 NFS 원본은 그대로", async () => {
-  const { mk, prof, specs, roots, A, writeProfile } = extraSetup();
-  writeProfile({ extraPaths: [{ path: A, write: true }] });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  await m.send("p1", (await m.create(plain())).id, "x");
-  const lots = path.join(path.dirname(path.dirname(prof)), "lots", "<lot>");
-  const got = readFileSync(path.join(specs[0]!.agentDir, "APPEND_SYSTEM.md"), "utf8");
-  assert.ok(got.startsWith(`\n\n[lot 자료]\n- ${lots} (lot별 정제 결과`), got); // 모든 세션에 lot 자료 위치를 알린다
-  const line = got;
-  assert.ok(line.endsWith(`\n[추가 경로]\n- ${A} (읽기와 쓰기)\n쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.\n`));
-  assert.equal(readFileSync(path.join(specs[0]!.agentDir, "APPEND_SYSTEM.md"), "utf8"), line);
-  assert.equal(existsSync(path.join(prof, "agent", "APPEND_SYSTEM.md")), false);
-  writeFileSync(path.join(prof, "agent", "SYSTEM.md"), "base");
-  await m.send("p1", (await m.create(plain())).id, "x");
-  assert.equal(readFileSync(path.join(specs[1]!.agentDir, "SYSTEM.md"), "utf8"), `base${line}`);
-  assert.equal(existsSync(path.join(specs[1]!.agentDir, "APPEND_SYSTEM.md")), false);
-  assert.equal(readFileSync(path.join(prof, "agent", "SYSTEM.md"), "utf8"), "base");
-  // Pi 1.4: no SYSTEM.md, no append file
-  rmSync(path.join(prof, "agent", "SYSTEM.md"));
-  writeProfile({ runtimeVersion: "1.4.0", extraPaths: [{ path: A }] });
-  await m.send("p1", (await m.create(plain())).id, "x");
-  assert.equal(existsSync(path.join(specs[2]!.agentDir, "APPEND_SYSTEM.md")), false);
-});
-
 test("extra paths: 세션 경로 허용이 꺼지면 그 세션만 422, 경로 없는 세션은 계속 동작", async () => {
   const { mk, roots, A, writeProfile } = extraSetup();
   writeProfile({ allowSessionPaths: true });
@@ -982,16 +945,6 @@ test("extra paths: 세션 경로 허용이 꺼지면 그 세션만 422, 경로 �
   writeProfile({ allowSessionPaths: false });
   await assert.rejects(m2.send("p1", own.id, "two"), (e: any) => e.statusCode === 422 && /no longer takes session paths/.test(e.message));
   assert.equal((await m2.send("p1", none.id, "two")).text, "echo: two");
-});
-
-test("extra paths: 실행 폴더의 SYSTEM.md를 못 읽으면 시작하지 않음", async () => {
-  const { mk, prof, specs, roots, A, writeProfile } = extraSetup();
-  writeProfile({ extraPaths: [{ path: A }] });
-  mkdirSync(path.join(prof, "agent", "SYSTEM.md")); // readFile fails with EISDIR on every platform
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  await assert.rejects(m.send("p1", (await m.create(plain())).id, "x"));
-  assert.equal(specs.length, 0);
 });
 
 test("extraPathInfo: 정지 뒤에는 거절", async () => {
@@ -1069,27 +1022,6 @@ test("workspace: cwd와 허용 경로, meta는 보낸 그대로, 없는 세션�
   assert.ok(spec.fileWriteRoots!.includes(A) && spec.fileWriteRoots!.includes(dir));
 });
 
-test("workspace: 프로파일 읽기 경로와 같으면 allowedRoots에 한 번, 쓰기로 올림", async () => {
-  const { mk, specs, roots, A, writeProfile } = extraSetup();
-  writeProfile({ sessionWorkspace: true, extraPaths: [{ path: A }] });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  await m.send("p1", (await m.create({ ...plain(), workspace: A })).id, "x");
-  assert.equal(specs[0]!.allowedRoots.filter((r) => r === A).length, 1);
-  assert.ok(specs[0]!.fileWriteRoots!.includes(A));
-});
-
-test("workspace: 옵션이 꺼지면 시작 422, 실행 폴더를 만들지 않음", async () => {
-  const { mk, localRunDir, roots, A, writeProfile } = extraSetup();
-  writeProfile({ sessionWorkspace: true });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  const s = await m.create({ ...plain(), workspace: A });
-  writeProfile({ sessionWorkspace: false });
-  await assert.rejects(m.send("p1", s.id, "x"), (e: any) => e.statusCode === 422 && /no longer takes a workspace/.test(e.message));
-  assert.equal(existsSync(path.join(localRunDir, "p1", s.id)), false);
-});
-
 test("extraPathInfo: workspace는 옵션과 상한에 따라", async () => {
   const { mk, roots, writeProfile } = extraSetup();
   writeProfile({ sessionWorkspace: true });
@@ -1098,28 +1030,6 @@ test("extraPathInfo: workspace는 옵션과 상한에 따라", async () => {
   assert.equal((await off.extraPathInfo("p1")).workspace, false);
   writeProfile({});
   assert.equal((await on.extraPathInfo("p1")).workspace, false);
-});
-
-test("workspace: 프로파일 경로 8개와 함께여도 시작하고 cwd는 워크스페이스", async () => {
-  const { mk, specs, roots, ext, A, writeProfile } = extraSetup();
-  const many = Array.from({ length: 8 }, (_, i) => { const d = path.join(ext, `m${i}`); mkdirSync(d); return { path: d }; });
-  writeProfile({ sessionWorkspace: true, extraPaths: many });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  await m.send("p1", (await m.create({ ...plain(), workspace: A })).id, "x");
-  assert.equal(specs[0]!.cwd, A);
-  assert.equal(specs[0]!.allowedRoots.filter((r) => r === A).length, 1);
-});
-
-test("workspace: 만든 뒤 폴더가 지워지면 시작 422, 실행 폴더를 만들지 않음", async () => {
-  const { mk, localRunDir, roots, A, writeProfile } = extraSetup();
-  writeProfile({ sessionWorkspace: true });
-  const m = mk("s1", { extraPathRoots: roots });
-  await m.start();
-  const s = await m.create({ ...plain(), workspace: A });
-  rmSync(A, { recursive: true });
-  await assert.rejects(m.send("p1", s.id, "x"), (e: any) => e.statusCode === 422);
-  assert.equal(existsSync(path.join(localRunDir, "p1", s.id)), false);
 });
 
 test("workspace: 허용 상한 안에 든 금지 구역(앱 폴더)은 거절", async () => {

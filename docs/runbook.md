@@ -761,7 +761,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | 관문 `invalid PUBLIC_URL (need http:// or https://): …` | 주소 모양이 틀렸습니다 | `https://...` 모양으로 씁니다 |
 | 관문 `PUBLIC_URL is http:// but cookies are Secure: …` | 로그인 쿠키는 https에서만 브라우저가 보내도록 표시되어 있는데 주소는 http라서 로그인이 유지되지 않습니다 | https 주소를 쓰거나, 로컬 개발에서만 `COOKIE_SECURE=false`를 넣습니다 |
 | 관문 `WEB_DIR has no index.html: …` | 화면 폴더가 비었습니다 | `npm run build:web`을 하거나 경로를 고칩니다(11장) |
-| 에이전트 서버 `<이름> must be an integer between 1 and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_*`, `SCRIPT_TIMEOUT_SEC` 값이 범위 밖입니다 | 표의 범위로 고칩니다 |
+| 에이전트 서버 `<이름> must be an integer between <최소> and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_*`, `SCRIPT_TIMEOUT_SEC` 값이 범위 밖입니다(최소는 1이고 `DRAIN_SEC`만 0) | 표의 범위로 고칩니다 |
 | 에이전트 서버 `LOG_ROOT must not be, contain or lie inside …` | `LOG_ROOT`가 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`과 겹칩니다 | 따로 떨어진 폴더로 바꿉니다(1장) |
 | 관문·에이전트 서버 `LOT_WIKI_ROOT …`, `LIBRARY_WIKI_ROOT …` | 위키 결과 폴더를 옮기는 값이 틀렸습니다(상대 경로, `NFS_ROOT/agent`·`LOG_ROOT`·실행 폴더·설치 폴더와 겹침 등) | 14장 "위키 저장 위치 바꾸기"의 "값의 규칙"을 봅니다 |
 | 에이전트 서버 `LOCAL_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
@@ -1780,7 +1780,7 @@ lot 위키가 필요할 때만 씁니다. 쓰지 않아도 1장의 `lots/` 폴�
 | 시작 실패 `WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys` | 실행 폴더가 NFS 안입니다 | 로컬 디스크의 폴더로 바꿉니다 |
 | 시작 실패 `WIKI_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
 | 시작 실패 `WIKI_RUN_DIR <경로> is not empty and has no .lot-wiki-run-dir marker; refusing to clear it` | 표시 없는 비어 있지 않은 폴더입니다 | 이 서비스 전용의 빈 폴더를 씁니다 |
-| 시작 실패 `<이름> must be an integer between 1 and <최대>, got "<값>"` | 정수 변수가 범위 밖입니다 | 표의 범위로 고칩니다 |
+| 시작 실패 `<이름> must be an integer between <최소> and <최대>, got "<값>"` | 정수 변수가 범위 밖입니다 | 표의 범위로 고칩니다 |
 | 시작 실패 `LOG_ENCODINGS/LOG_ENCODING: not a supported encoding: "<값>"`, `... is detected by BOM or NUL bytes; do not list it` | 모르는 인코딩이거나 UTF-16을 적었습니다 | 이름을 고치고 UTF-16은 빼냅니다 |
 | 시작 실패 `start failed: <이유>` | 처음부터 있는 `lot`을 시작하지 못했습니다(`systems.json` 오류 등) | 이유를 고칩니다 |
 | `wiki turn failed`(`error: range not read`) | 에이전트가 범위 파일을 한 번도 읽지 않았습니다 | 모델이 도구 호출을 제대로 하는지 봅니다 |
@@ -2920,7 +2920,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 | `CODE_KEEP_DAYS` | 30 | 1~3650 | 마지막 요청 뒤 이 일수가 지난 커밋 폴더를 정리합니다 |
 | `CODE_TIMEOUT_SEC` | 300 | 1~3600 | `code_at`·`code_pr` 한 번의 제한 시간이자 git 로컬 명령 하나의 제한 시간 |
 
-숫자가 범위를 벗어나면 `<변수> must be an integer between 1 and <최대>, got "<값>"`으로 시작 실패입니다. `single-node.env.example`에도 같은 변수가 주석으로 있습니다.
+숫자가 범위를 벗어나면 `<변수> must be an integer between <최소> and <최대>, got "<값>"`으로 시작 실패입니다. `single-node.env.example`에도 같은 변수가 주석으로 있습니다.
 
 ### 참고: 프로파일에서 켜기
 

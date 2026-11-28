@@ -1038,3 +1038,11 @@ test("overview.md 구역은 임시 파일과 이름 바꾸기로 쓰고 링크�
   assert.equal(t.logs.filter((l) => l.msg === "overview.md is not a regular file, block skipped").length, 1);
   assert.ok(!t.logs.some((l) => l.msg === "overview block failed"));
 });
+
+test("교체 경고 구역의 이름: C1 제어 문자와 U+2028·U+2029는 바꾸고, 자를 때 서로게이트 쌍을 가르지 않음", () => {
+  const block = warnBlock([{ at: "2026-11-28T14:05:00.000Z", file: "a\u0085b\u2028c\u2029d\u009f.log", pages: ["x" + "😀".repeat(70) + ".md"] }]);
+  assert.ok(!/[\u0080-\u009f\u2028\u2029]/.test(block), JSON.stringify(block));
+  assert.ok(block.includes("a_b_c_d_.log"));
+  assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(block), "no lone surrogate");
+  assert.ok(block.includes("😀…"));
+});

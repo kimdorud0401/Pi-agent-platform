@@ -92,9 +92,10 @@ const shownOf = (name: string) => { const d = dirOf(name); return d ? name.slice
 const isOpen = (f: FileState) => !!f.replaced && f.offset < f.replaced.size;
 
 // The service's block at the top of wiki/overview.md: one line per 교체 경고, page lists cut so the block stays far below the head
-// (SUMMARY_MAX_BYTES, 16 KiB) that sessions receive. Names are data: control characters, <, > and ` cannot end the block or break the line.
+// (SUMMARY_MAX_BYTES, 16 KiB) that sessions receive. Names are data: control characters (C0, C1), line and paragraph separators, <, > and `
+// cannot end the block or break the line. Cut by code point, so a surrogate pair is never split.
 export function warnBlock(list: ReplaceWarning[]): string {
-  const clean = (s: string, n: number) => { const t = s.replace(/[\u0000-\u001f<>`]/g, "_"); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
+  const clean = (s: string, n: number) => { const t = [...s.replace(/[\u0000-\u001f\u0080-\u009f\u2028\u2029<>`]/g, "_")]; return t.length > n ? t.slice(0, n - 1).join("") + "…" : t.join(""); };
   const entry = (w: ReplaceWarning) =>
     `> - ${w.at.slice(0, 16).replace("T", " ")} UTC ${clean(w.file, 80)}: 바뀐 기존 페이지 ${w.pages.length}개 (${w.pages.slice(0, 3).map((p) => clean(p, 60)).join(", ")}${w.pages.length > 3 ? ` 외 ${w.pages.length - 3}개` : ""})`;
   return [

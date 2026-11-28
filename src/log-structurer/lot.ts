@@ -8,7 +8,7 @@ import { scanWiki } from "../shared/wiki.ts";
 import { crossTimeline, rangeMap } from "./range-map.ts";
 import { loadState, MAX_WARNINGS, newFile, newState, saveState, type FileState, type Replaced, type ReplaceWarning } from "./store.ts";
 import { HEAD_BYTES, headHash, LINE_BYTES, readChunk, type Chunk } from "./tail.ts";
-import { FOLDERS, WARN_BEGIN, WARN_END, WikiStall, folderOf, folderSeg, itemDirs, replaceMarker, replaceNote, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
+import { FOLDERS, WARN_BEGIN, WARN_END, WikiStall, folderOf, folderSeg, isLot, itemDirs, replaceMarker, replaceNote, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
 
 // A group of items (lot: one folder per lot) with its own source and output parents; absent = the lot paths.
 export type Collection = { name: string; sourceRoot: string; outRoot: string; description?: string; guide?: string };
@@ -372,7 +372,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
             await writeFile(file, c.lines.map((l, j) => `${c.firstLine + j}|${c.notes[j] ? `[${c.notes[j]}]` : ""} ${l}\n`).join(""));
             const notes = [c.fallback && `[enc:…] 다른 인코딩으로 읽은 줄 ${c.fallback}개`, c.escaped && `[bytes] 읽지 못한 바이트를 \\xNN으로 남긴 줄 ${c.escaped}개`].filter((x): x is string => !!x);
             const map = rangeMap(c.lines, c.firstLine, { maxBytes: Math.max(1024, Math.floor(8192 / items.length)), notes });
-            ranges.push({ file: shown(name), system: cfg.collection ? null : deps.systemOf(basename(name)), first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
+            ranges.push({ file: shown(name), system: isLot(cfg.collection) ? deps.systemOf(basename(name)) : null, first: c.firstLine, last: c.firstLine + c.lines.length - 1, enc: c.enc, path: file, map });
             fallback += c.fallback;
             escaped += c.escaped;
           }

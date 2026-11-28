@@ -484,3 +484,16 @@ test("collection: 로그 줄에 collection 이름, 원본이 없으면 그 메�
   assert.deepEqual(miss, { collection: "c2", msg: "collection source not found" });
   assert.ok(!e.logs.some((l) => l.msg === "LOG_ROOT not found"));
 });
+
+test("운영자가 guide를 적은 lot(collection 이름 lot)도 systems.json을 읽어 [시스템]을 붙임", async () => {
+  const e = await env();
+  await mkdir(join(e.nfsRoot, "agent"), { recursive: true });
+  await writeFile(e.systemsFile, JSON.stringify([{ pattern: "a\\.log$", system: "S1" }]));
+  await e.write("L1", "a.log", e.text(5));
+  const real = fakeWiki(e.nfsRoot, e.logRoot, join(e.base, "run-G"));
+  const seen: string[] = [];
+  const wiki: Wiki = { open: async (item, signal, where) => { const r = await real.open(item, signal, where); return { ...r, send: (p, i) => (seen.push(p), r.send(p, i)) }; } };
+  const s = await e.svc("G", { collection: { name: "lot", sourceRoot: e.logRoot, outRoot: join(e.nfsRoot, "agent", "lots"), guide: "이슈만 모은다." }, wiki });
+  await s.tick(); await s.idle();
+  assert.ok(seen.length > 0 && seen.every((p) => p.includes("[시스템]\n- a.log: S1\n") && p.includes("[정리 지침]\n이슈만 모은다.\n")), seen[0]);
+});

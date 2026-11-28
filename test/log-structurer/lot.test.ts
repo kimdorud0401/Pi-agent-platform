@@ -922,3 +922,12 @@ test("A1 거짓 교체 경고: 교체가 열린 동안 파일이 잠시 사라�
   assert.equal((await t.state()).files["a.log"].offset, Buffer.byteLength(text));
   assert.equal((await t.state()).replaceWarnings, undefined);
 });
+
+test("같은 교체의 여러 턴이 같은 기존 페이지를 고치면 교체 경고는 한 건, 서비스 로그도 한 줄", async () => {
+  const { t, w, at } = await replacedWorld({ rangeBytes: 20 });
+  t.hook.onSend = async () => { if (t.prompts.at(-1)!.includes("[교체된 로그]")) await appendFile(page(t, "issues/x.md"), "또 고침\n"); };
+  await w.pass();
+  assert.ok(t.prompts.filter((p) => p.includes("[교체된 로그]")).length >= 2, "several turns");
+  assert.deepEqual((await t.state()).replaceWarnings, [{ at: new Date(at).toISOString(), file: "a.log", pages: ["issues/x.md"] }]);
+  assert.equal(t.logs.filter((l) => l.msg === "replaced log changed old pages").length, 1);
+});

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { checkSkillFiles, parseSkillMd, syncProfileSkills } from "../../src/gateway/skills.ts";
-import { addProfile, mkEnv } from "./env.ts";
+import { paths } from "../../src/shared/paths.ts";
+import { checkSkillFiles, parseSkillMd, seedDefaultSkills, syncProfileSkills } from "../../src/gateway/skills.ts";
+import { addProfile, dirs, mkEnv } from "./env.ts";
 
 type Env = Awaited<ReturnType<typeof mkEnv>>;
 const md = (name: string, desc = "Does a thing") => `---\nname: ${name}\ndescription: ${desc}\n---\n# Body\n`;
@@ -200,4 +203,104 @@ test("M4/M8/M12: 읽을 수 없는 profile.json이 있으면 삭제 409, 보관�
   const l = (await e.call("GET", U, e.k.admin)).json.find((x: any) => x.name === "one");
   assert.equal(l.valid, false);
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: ["one"] })).status, 400);
+});
+
+// ---- 기본 스킬 ----
+const seedEnv = (defs: Record<string, string | Record<string, string>>) => {
+  const root = mkdtempSync(path.join(tmpdir(), "gw-seed-")); dirs.push(root);
+  const src = path.join(root, "src-skills");
+  mkdirSync(src);
+  for (const [n, v] of Object.entries(defs)) {
+    if (typeof v === "string") { writeFileSync(path.join(src, n), v); continue; }
+    for (const [rel, text] of Object.entries(v)) { mkdirSync(path.dirname(path.join(src, n, rel)), { recursive: true }); writeFileSync(path.join(src, n, rel), text); }
+  }
+  const warns: string[] = [];
+  return { p: paths(root, root), src, warns, run: () => seedDefaultSkills(paths(root, root), src, (m) => warns.push(m)) };
+};
+
+test("기본 스킬: 보관함에 없는 것만 올리고, 있는 것은 덮어쓰지 않으며, 지워도 다시 옴", async () => {
+  const s = seedEnv({ aa: { "SKILL.md": md("aa"), "ref/x.md": "X" }, "README.md": "not a folder" });
+  assert.equal(await s.run(), 1);
+  assert.equal(readFileSync(path.join(s.p.skillLibrary, "aa/ref/x.md"), "utf8"), "X");
+  assert.deepEqual(readdirSync(s.p.skillLibrary), ["aa"]);
+  writeFileSync(path.join(s.p.skillLibrary, "aa/SKILL.md"), md("aa", "edited"));
+  assert.equal(await s.run(), 0);
+  assert.match(readFileSync(path.join(s.p.skillLibrary, "aa/SKILL.md"), "utf8"), /edited/);
+  rmSync(path.join(s.p.skillLibrary, "aa"), { recursive: true });
+  assert.equal(await s.run(), 1);
+  assert.deepEqual(s.warns, []);
+});
+
+test("기본 스킬: 검증에 걸린 것은 경고 한 줄과 함께 건너뛰고 나머지는 올림", async () => {
+  const s = seedEnv({
+    good: { "SKILL.md": md("good") },
+    "bad-name": { "SKILL.md": md("other") },
+    "no-md": { "a.txt": "x" },
+    "Upper": { "SKILL.md": md("Upper") },
+    big: { "SKILL.md": md("big"), "b.bin": "x".repeat(1_048_577) },
+  });
+  assert.equal(await s.run(), 1);
+  assert.deepEqual(readdirSync(s.p.skillLibrary), ["good"]);
+  assert.equal(s.warns.length, 4);
+  assert.ok(s.warns.some((w) => w.includes('"bad-name"') && w.includes("다릅니다")));
+  assert.ok(s.warns.some((w) => w.includes('"no-md"') && w.includes("SKILL.md")));
+});
+
+test("기본 스킬: skills 폴더가 없거나 비어 있어도 조용히 0", async () => {
+  const s = seedEnv({});
+  assert.equal(await s.run(), 0);
+  rmSync(s.src, { recursive: true });
+  assert.equal(await s.run(), 0);
+  assert.deepEqual(s.warns, []);
+  assert.equal(existsSync(s.p.skillLibrary), false);
+});
+
+test("기본 스킬: 링크(폴더·파일)는 따라가지 않고 경고", async (t) => {
+  const s = seedEnv({ real: { "SKILL.md": md("real") }, hasl: { "SKILL.md": md("hasl") } });
+  const outside = path.join(s.p.skillLibrary, "..", "outside"); mkdirSync(outside, { recursive: true });
+  writeFileSync(path.join(outside, "SKILL.md"), md("lnk"));
+  let made = 0;
+  try { symlinkSync(outside, path.join(s.src, "lnk"), "junction"); made++; } catch {}
+  try { symlinkSync(path.join(outside, "SKILL.md"), path.join(s.src, "hasl", "link.md")); made++; } catch {}
+  if (!made) { t.skip("symlink not permitted"); return; }
+  await s.run();
+  assert.ok(existsSync(path.join(s.p.skillLibrary, "real")) && !existsSync(path.join(s.p.skillLibrary, "lnk")) && !existsSync(path.join(s.p.skillLibrary, "hasl", "link.md")));
+  assert.equal(s.warns.length, made);
+});
+
+test("기본 스킬: 보관함이 200개로 가득 차면 나머지는 경고하고 건너뜀", async () => {
+  const s = seedEnv({ extra: { "SKILL.md": md("extra") } });
+  for (let i = 0; i < 200; i++) mkdirSync(path.join(s.p.skillLibrary, `s${i}`), { recursive: true });
+  assert.equal(await s.run(), 0);
+  assert.equal(existsSync(path.join(s.p.skillLibrary, "extra")), false);
+  assert.equal(s.warns.length, 1); assert.match(s.warns[0]!, /extra.*가득/);
+});
+
+test("기본 스킬: 두 관문이 동시에 시작해도 한 번만 올라가고 내용이 온전함", async () => {
+  const s = seedEnv({ aa: { "SKILL.md": md("aa"), "ref/x.md": "X".repeat(5000) }, bb: { "SKILL.md": md("bb") } });
+  const r = await Promise.all([s.run(), s.run(), s.run()]);
+  assert.equal(r.reduce((a, b) => a + b, 0), 2);
+  assert.deepEqual(s.warns, []);
+  assert.deepEqual(readdirSync(s.p.skillLibrary).sort(), ["aa", "bb"]);
+  assert.equal(readFileSync(path.join(s.p.skillLibrary, "aa/ref/x.md"), "utf8"), "X".repeat(5000));
+});
+
+test("main.ts: 시작하면 skills/의 code-review가 보관함에 들어가고, 고친 뒤 다시 시작해도 그대로", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gw-boot-seed-")); dirs.push(root);
+  const main = path.resolve(import.meta.dirname, "../../src/gateway/main.ts");
+  const file = path.join(paths(root, root).skillLibrary, "code-review", "SKILL.md");
+  const boot = async () => {
+    const port = String(20_000 + Math.floor(Math.random() * 20_000));
+    const child = spawn(process.execPath, [main], { env: { PATH: process.env.PATH, NFS_ROOT: root, LOG_ROOT: root, INTERNAL_TOKEN: "t", PORT: port }, stdio: ["ignore", "pipe", "pipe"] });
+    let err = ""; child.stderr.on("data", (d) => (err += d)); child.stdout.on("data", () => {});
+    for (let i = 0; i < 200 && !(await fetch(`http://127.0.0.1:${port}/healthz`).then(() => true, () => false)); i++) await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 500));
+    child.kill(); await new Promise((r) => child.once("exit", r));
+    return err;
+  };
+  assert.match(await boot(), /added 1 default skill\(s\) to the skill library/);
+  assert.match(readFileSync(file, "utf8"), /name: code-review/);
+  writeFileSync(file, md("code-review", "mine"));
+  assert.doesNotMatch(await boot(), /default skill/);
+  assert.match(readFileSync(file, "utf8"), /mine/);
 });

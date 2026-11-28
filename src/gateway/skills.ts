@@ -144,6 +144,54 @@ export async function localSkills(dir: string, skills: string[]): Promise<string
   try { return (await readdir(join(dir, "agent", "skills"), { withFileTypes: true })).filter((e) => e.isDirectory() && !skills.includes(e.name)).map((e) => e.name).sort(); } catch { return []; }
 }
 
+// Writes the files to a dot folder and renames it into place (replacing `final` when had), so a reader never sees a half-written skill.
+async function installSkill(lib: string, name: string, files: { path: string; data: Buffer }[], had: boolean): Promise<void> {
+  const final = join(lib, name), id = `${Date.now()}-${randomUUID()}`, inc = join(lib, `.incoming-${id}`), old = join(lib, `.old-${id}`);
+  try {
+    for (const f of files) { const t = join(inc, f.path); await mkdir(dirname(t), { recursive: true }); await writeFile(t, f.data); }
+    if (had) await rename(final, old);
+    try { await rename(inc, final); } catch (e) { if (had) await rename(old, final).catch(() => {}); throw e; }
+  } catch (e) { await rm(inc, { recursive: true, force: true }).catch(() => {}); throw e; }
+  await rm(old, { recursive: true, force: true }).catch(() => {});
+}
+
+// Reads a source folder without following links; anything but plain files and folders (or too many or too big files) throws.
+async function readSkillDir(root: string, rel = "", acc: SkillFile[] = []): Promise<SkillFile[]> {
+  for (const e of await readdir(join(root, rel), { withFileTypes: true })) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) await readSkillDir(root, r, acc);
+    else if (!e.isFile()) throw new Error(`일반 파일이 아닌 항목이 있습니다: ${r}`);
+    else {
+      if (acc.length >= MAX_FILES || (await lstat(join(root, r))).size > MAX_FILE) throw new Error(`파일이 너무 많거나 1MiB를 넘습니다: ${r}`);
+      acc.push({ path: r, content: (await readFile(join(root, r))).toString("base64") });
+    }
+  }
+  return acc;
+}
+
+// Adds each folder of `src` to the library unless the library already has that name (never overwrites). Returns how many were added.
+// A bad skill is skipped with one warning. Two gateways may run this at once: the loser's rename fails because the folder now exists, and it skips quietly.
+export async function seedDefaultSkills(p: Paths, src: string, warn: (m: string) => void = console.error): Promise<number> {
+  const lib = p.skillLibrary;
+  const entries = await readdir(src, { withFileTypes: true }).catch((e) => { if (e?.code !== "ENOENT") throw e; return []; });
+  let added = 0;
+  for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (e.name.startsWith(".")) continue;
+    if (e.isSymbolicLink()) { warn(`default skill "${e.name}" skipped: 링크는 따라가지 않습니다`); continue; }
+    if (!e.isDirectory()) continue;
+    try {
+      if (!NAME_RE.test(e.name) || e.name.length > 64) throw new Error("폴더 이름이 스킬 이름 규칙에 맞지 않습니다");
+      if (await exists(join(lib, e.name))) continue;
+      const files = checkSkillFiles(e.name, await readSkillDir(join(src, e.name)));
+      await mkdir(lib, { recursive: true });
+      const have = (await readdir(lib, { withFileTypes: true })).filter((x) => !x.name.startsWith(".") && x.isDirectory()).length;
+      if (have >= MAX_SKILLS) { warn(`default skill "${e.name}" skipped: 보관함이 가득 찼습니다(${MAX_SKILLS}개)`); continue; }
+      try { await installSkill(lib, e.name, files, false); added++; } catch (err) { if (!(await exists(join(lib, e.name)))) throw err; }
+    } catch (err) { warn(`default skill "${e.name}" skipped: ${(err as Error).message}`); }
+  }
+  return added;
+}
+
 export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): void {
   const { opts, fail, dirOf, gate } = h;
   const lib = p.skillLibrary;
@@ -193,13 +241,7 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     await clean();
     const final = join(lib, name), had = await exists(final);
     if (!had && (await names()).length >= MAX_SKILLS) throw fail(409, `at most ${MAX_SKILLS} skills in the library`);
-    const id = `${Date.now()}-${randomUUID()}`, inc = join(lib, `.incoming-${id}`), old = join(lib, `.old-${id}`);
-    try {
-      for (const f of files) { const t = join(inc, f.path); await mkdir(dirname(t), { recursive: true }); await writeFile(t, f.data); }
-      if (had) await rename(final, old);
-      try { await rename(inc, final); } catch (e) { if (had) await rename(old, final).catch(() => {}); throw e; }
-    } catch (e) { await rm(inc, { recursive: true, force: true }).catch(() => {}); throw e; }
-    await rm(old, { recursive: true, force: true }).catch(() => {});
+    await installSkill(lib, name, files, had);
     const users = (await profilesUsing(p, "skills")).uses.filter((u) => u.values.includes(name));
     const r = await fanOut(users.map((u) => u.profile), async (profile) => {
       await syncProfileSkills(p.profileDir(profile), p, [name], [name]); // only the uploaded skill

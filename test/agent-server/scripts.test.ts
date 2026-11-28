@@ -211,6 +211,7 @@ test("에이전트 서버는 잘못 준 SCRIPT_ROOT와 SCRIPT_TIMEOUT_SEC로 시
     [{ SCRIPT_ROOT: path.join(root, "b1"), EXTRA_PATH_ROOTS: root }, /SCRIPT_ROOT: .* overlaps EXTRA_PATH_ROOTS/],
     [{ SCRIPT_ROOT: root, LIBRARY_ROOTS: path.join(root, "b1") }, /SCRIPT_ROOT: .* overlaps/],
     [{ SCRIPT_TIMEOUT_SEC: "0" }, /SCRIPT_TIMEOUT_SEC must be an integer between 1 and 86400/],
+    [{ DRAIN_SEC: "3601" }, /DRAIN_SEC must be an integer between 0 and 3600, got "3601"/],
   ] as const) {
     const r = run(extra as Record<string, string>);
     assert.equal(r.status, 1, r.stderr);

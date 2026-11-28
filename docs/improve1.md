@@ -59,7 +59,7 @@
 |---|---|---|
 | D-1 키의 `$`·`!` 해석 | **완료 (`652bde0`)** | 고치기 전 실제 Pi로 재현: `ab$$cd` → `ab$cd`로 전송, `k$USERPROFILE` → 환경변수 값으로 전송, `!hostname` → 요청 실패. 고친 뒤: 저장 시 `$`→`$$`, 맨 앞 `!`→`$!`. 실제 Pi로 `ab$cd`, `!hostname`, `!a$b`, `k$USERPROFILE`이 연결 시험과 채팅 모두에서 입력한 그대로 전송됨을 확인. 고치기 전에 그대로 저장된 키는 편집 화면에 "키를 다시 입력하세요" 경고(`keyNeedsReview`), 연결 시험은 보내지 않고 이유를 알림. MCP 헤더·토큰에도 같은 처리를 해야 함(D-5 때) |
 | D-2 폴더 자동 로드(AGENTS.md·mcp.json·extensions) | **완료** (뒤에 구현, 2026-11-28 코드 확인: 프로파일 `piContextFiles`·`piMcp`·`piExtensions`, `pi-adapter.ts`의 `--no-context-files`·`--no-mcp`·`--no-extensions`. 오른쪽 칸의 "인자는 `--no-approve`만"은 이 날짜 이전 내용이다) | Pi 문서 확인: `--no-context-files`, `--no-mcp`, `--no-extensions` 있음. 지금 인자는 `--no-approve`만(`src/agent-server/pi-adapter.ts` `piArgs`) |
-| D-3 모델 저장이 지우는 값 | **일부 완료** (2026-11-28 코드 확인: 이제 `api`도 고를 수 있고 비우면 기존 값을 지킨다(`src/gateway/admin.ts`). 오른쪽 칸의 "`api`를 덮어쓴다"는 이 날짜 이전 내용이다. 기본값 64000/4096은 그대로라 "정할 것"은 남았다) | `writeModel`이 제공자의 다른 필드(`name`, `headers`, `authHeader`, `compat`)와 같은 id 모델의 다른 필드를 보존한다. 단 `api`는 여전히 `openai-completions`로 덮어쓴다. 기본값은 우리 64000/4096, Pi 문서 128000/16384 — 정할 것 |
+| D-3 모델 저장이 지우는 값 | **완료** (2026-11-28 코드 확인: 제공자의 다른 필드와 같은 id 모델의 다른 필드를 보존하고, `api`도 고를 수 있으며 비우면 기존 값을 지킨다(`src/gateway/admin.ts`). 기본값은 우리 64000/4096으로 정했고 `src/gateway/admin.ts`와 `web/src/admin/Profiles.tsx`에 있다) | `writeModel`이 제공자의 다른 필드(`name`, `headers`, `authHeader`, `compat`)와 같은 id 모델의 다른 필드를 보존한다. `api`는 보낸 값, 없으면 기존 값, 그것도 없으면 `openai-completions`다. 기본값은 우리 64000/4096(Pi 문서는 128000/16384)으로 두기로 했다 |
 | D-4 모델 서버 등록 | **완료** (뒤에 구현, 2026-11-28 코드 확인: `src/gateway/model-servers.ts`) | |
 | D-5 MCP | **완료** (뒤에 구현, 2026-11-28 코드 확인: `src/gateway/mcp-registry.ts`) | Pi 문서에 `--no-mcp` 확인. `PI_OFFLINE`과 MCP의 관계는 문서에 없음(시험 필요 그대로) |
 | D-6 스킬 업로드 | **완료** (뒤에 구현, 2026-11-28 코드 확인: `src/gateway/skills.ts`) | |
@@ -325,7 +325,9 @@ Pi 실행 인자는 `src/agent-server/pi-adapter.ts:22-25`에 있다. 지금은 
 - 제공자: `name`, `api`(지금 `openai-completions`로 고정), `headers`, `authHeader`, `compat`
 - 모델: `name`, `reasoning`, `thinkingLevelMap`, `input`(이미지), `samplingParams`, `cost`, `compat`
 
-A-1을 고칠 때 "보낸 값만 바꾸고 나머지는 보존"으로 한다. Pi의 기본값은 `contextWindow` 128000, `maxTokens` 16384이고, 우리 기본값(64000, 4096)과 다르다. 어느 쪽을 쓸지 정한다.
+A-1을 고칠 때 "보낸 값만 바꾸고 나머지는 보존"으로 한다. Pi의 기본값은 `contextWindow` 128000, `maxTokens` 16384이고, 우리 기본값(64000, 4096)과 다르다.
+
+**완료 (2026-11-28 코드 확인).** 보존은 구현됐다. 기본값은 우리 값 64000/4096을 그대로 쓰기로 했다: 새 모델에만 적용되고(`writeModel`의 `m.contextWindow ?? prev?.contextWindow ?? 64000`, `m.maxTokens ?? prev?.maxTokens ?? 4096`, `src/gateway/admin.ts`), 관리 화면(`web/src/admin/Profiles.tsx`)이 같은 값을 안내한다. 기존 모델의 값은 비우면 유지된다.
 
 ### D-4. 모델 서버 등록과 프로파일 모델 선택 (새 기능, 합의됨)
 

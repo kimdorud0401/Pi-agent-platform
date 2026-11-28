@@ -8,7 +8,7 @@ Pi 1.5.2의 `dist/bundle/cli.js`는 패키지 폴더만 떼어 둬도 `--version
 
 ## 왜 `npm test`에 넣지 않았나
 
-Windows 11에서 `npm test`가 기본으로 이 Pi를 쓰게 하자(실제 Pi 시험 61개가 더 돎) 전체 실행 열한 번 중 네 번이 시험 하나씩 실패했습니다. 실패한 곳은 매번 달랐습니다: `path-guard-pi`의 Pi 프로세스 종료(502 `agent process exited`), `agent-to-agent-pi`의 MCP 시간 제한 시험, `messenger-bridge/server.test.ts`의 `ECONNRESET`. 실제 Pi 없이 돌린 다섯 번은 모두 통과했습니다. 실제 Pi 시험만 하나씩 차례로 돌린 세 번(`npm run test:pi`, 약 119초)은 모두 통과했습니다(190 통과, 16 건너뜀. 잰 커밋은 기록에 없고 이 문장은 커밋 bb3910a에서 적었습니다). 동시에 도는 실제 Pi 프로세스의 부하로 시간에 민감한 시험이 흔들리는 것으로 보지만(추정) 원인은 따로 확인하지 않았습니다. `PI_CLI`를 주고 `npm test`를 돌리면 예전처럼 같은 흔들림이 생길 수 있습니다.
+Windows 11에서 `npm test`가 기본으로 이 Pi를 쓰게 하자(실제 Pi 시험 61개가 더 돎) 전체 실행 열한 번 중 네 번이 시험 하나씩 실패했습니다. 실패한 곳은 매번 달랐습니다: `path-guard-pi`의 Pi 프로세스 종료(502 `agent process exited`), `agent-to-agent-pi`의 MCP 시간 제한 시험, `messenger-bridge/server.test.ts`의 `ECONNRESET`. 실제 Pi 없이 돌린 다섯 번은 모두 통과했습니다. 실제 Pi 시험만 하나씩 차례로 돌린 세 번(`npm run test:pi`, 약 119초)은 모두 통과했습니다(190 통과, 16 건너뜀. 잰 커밋은 기록에 없고 이 문장은 커밋 bb3910a에서 적었습니다). 동시에 도는 실제 Pi 프로세스의 부하로 시간에 민감한 시험이 흔들리는 것으로 보지만(추정) 원인은 따로 확인하지 않았습니다. `PI_CLI`를 주고 `npm test`를 돌리면 예전처럼 같은 흔들림이 생길 수 있습니다. 이 흔들림과 별개로, 실제 Pi 없이도 20개 스레드 Windows PC에서 기본 동시성(최대 약 90개 node 프로세스)으로 `npm test`를 돌리면 둘에 한 번꼴로 시험이 매번 다른 곳에서 실패했고, 하나씩 따로 돌리면 모두 통과했습니다. 그래서 `npm test`는 `--test-concurrency=8`로 동시에 도는 시험 파일을 8개로 제한합니다(8·6·12개로 각각 여섯 번 돌려 모두 통과했고 8개가 가장 빨랐습니다). `PI_CLI`를 준 `npm test`는 이 제한으로도 위의 흔들림이 없어졌는지 확인하지 않았습니다.
 
 ## 확인한 것
 

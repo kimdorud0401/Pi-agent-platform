@@ -82,13 +82,13 @@ const realish = (p: string): string => { // realpath of the deepest existing anc
     try { return path.join(realpathSync(cur), ...tail.reverse()); } catch { if (path.dirname(cur) === cur) return path.resolve(p); tail.push(path.basename(cur)); }
   }
 };
-export function assertLogRootSeparate(logRoot: string, nfsRoot: string, localRunDir: string): void {
+export function assertLogRootSeparate(logRoot: string, nfsRoot: string, localRunDir: string, runDirName = "LOCAL_RUN_DIR"): void {
   if (!path.isAbsolute(logRoot)) throw new Error("LOG_ROOT must be an absolute path");
   const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
   const log = fold(realish(logRoot));
   const within = (a: string, b: string) => { const r = path.relative(a, b); return !r.startsWith("..") && !path.isAbsolute(r); }; // equal counts as within
   const overlaps = (a: string, b: string) => within(a, b) || within(b, a);
-  for (const [name, dir] of [["NFS_ROOT/agent", path.join(nfsRoot, "agent")], ["LOCAL_RUN_DIR", localRunDir]] as const)
+  for (const [name, dir] of [["NFS_ROOT/agent", path.join(nfsRoot, "agent")], [runDirName, localRunDir]] as const)
     if (overlaps(log, fold(realish(dir)))) throw new Error(`LOG_ROOT must not be, contain or lie inside ${name}: every session can read LOG_ROOT`);
 }
 

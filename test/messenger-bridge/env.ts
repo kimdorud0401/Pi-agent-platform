@@ -55,6 +55,22 @@ export function post(port: number, msg: object | string, o: { secret?: string; t
   });
 }
 
+// The server answers 413 from content-length and closes without reading the body, so send only the headers,
+// read the answer, and then drop the request: the result must not depend on how fast the body could be written.
+export function postOversized(port: number, size: number) {
+  return new Promise<{ status: number }>((res, rej) => {
+    const r = http.request({ host: "127.0.0.1", port, method: "POST", path: "/messenger/webhook",
+      headers: { "content-type": "application/json", "content-length": size, "x-timestamp": String(Math.floor(Date.now() / 1000)), "x-signature": "0" } }, (m) => {
+      m.resume();
+      res({ status: m.statusCode! });
+      r.destroy();
+    });
+    r.on("error", rej);
+    r.setTimeout(3000, () => r.destroy(new Error("no answer before the body was sent")));
+    r.flushHeaders();
+  });
+}
+
 export const waitFor = async (cond: () => boolean, ms = 5000) => {
   const end = Date.now() + ms;
   while (!cond()) {

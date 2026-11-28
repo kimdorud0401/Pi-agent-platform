@@ -100,6 +100,7 @@ async function firstRun(platform: string) {
 test("단일 노드: 예시 파일은 NFS_ROOT가 비어 있고, 실행기는 그 자리에 플랫폼 기본값(Windows C:/nfs, Linux data/nfs)을 적음", async () => {
   const example = readFileSync(path.resolve(import.meta.dirname, "../../single-node.env.example"), "utf8");
   assert.match(example, /^NFS_ROOT=$/m);
+  assert.match(example, /^COOKIE_SECURE=$/m); // empty: an https PUBLIC_URL turns Secure cookies on (tools/single-node.mjs)
   const runs = process.platform === "win32" ? [["linux", "data/nfs"]] : [["linux", "data/nfs"], ["win32", "C:/nfs"]];
   for (const [platform, nfs] of runs) {
     const r = await firstRun(platform!);

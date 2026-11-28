@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { HELP } from "../../src/messenger-bridge/commands.ts";
 import { createState, fileKey } from "../../src/messenger-bridge/state.ts";
 import { mkEnv } from "../gateway/env.ts";
-import { fakeMessenger, mkBridge, post, SECRET, waitFor } from "./env.ts";
+import { fakeMessenger, mkBridge, post, postOversized, SECRET, waitFor } from "./env.ts";
 
 const e = await mkEnv({ maxActive: [5] });
 const m = await fakeMessenger();
@@ -184,7 +184,7 @@ test("로그에 본문·키가 없음", async () => {
 
 test("다른 경로와 본문 크기", async () => {
   assert.equal((await post(b.port, msg("x", "y"), { path: "/messenger/other" })).status, 404);
-  assert.equal((await post(b.port, "x".repeat(1_200_000))).status, 413);
+  assert.equal((await postOversized(b.port, 1_200_000)).status, 413);
   const r = await new Promise<number>((res) => { const q = http.request({ host: "127.0.0.1", port: b.port, method: "POST", path: "/messenger/webhook" }, (x) => { x.resume(); res(x.statusCode!); }); q.end(); });
   assert.equal(r, 401);
 });

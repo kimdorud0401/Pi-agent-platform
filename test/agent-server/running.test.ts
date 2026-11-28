@@ -15,9 +15,17 @@ const root = mkdtempSync(path.join(tmpdir(), "running-test-"));
 const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
 mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
 writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake" }));
+// Resolves when the hanging turn reaches the agent: each send reads meta before it queues, so two sends may queue in either order.
+let hangReached!: () => void;
+const hangAtAgent = new Promise<void>((r) => (hangReached = r));
+const adapter = { start: async (s: any) => {
+  const h = await piAdapter.start(s), send = h.send.bind(h);
+  h.send = (msg, cb) => { if (msg === "__hang__") hangReached(); return send(msg, cb); };
+  return h;
+} };
 const m = new SessionManager({
   nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "s1", addr: "s1:1", maxActive: 5, extraPathRoots: [], localRunDir: path.join(root, "local"),
-  adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
+  adapters: { pi: adapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
 });
 const app = buildAgentServer(m, TOKEN);
 after(async () => { await app.close(); await m.stop(); rmSync(root, { recursive: true, force: true }); });
@@ -34,6 +42,7 @@ test("running: 턴 동안만 true, 프로세스가 살아 있어도 끝나면 fa
   assert.equal((await get(id)).running, false);
 
   const hang = m.send("p1", id, "__hang__");
+  await hangAtAgent;
   const queued = m.send("p1", id, "next"); // waits behind the hanging turn
   await sleep(200);
   assert.equal(m.running("p1", id), true);

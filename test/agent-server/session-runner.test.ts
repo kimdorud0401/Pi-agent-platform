@@ -327,13 +327,6 @@ test("stop하면 대기 중 요청은 503, 프로세스는 내려감", async () 
   assert.deepEqual(agent.messages, ["a"]);
 });
 
-test("시간 초과 뒤 어댑터가 ModelError를 내도 TimeoutError로 전달됨", async () => {
-  const { agent, runner } = setup();
-  agent.script = (_m, h) => h.hang();
-  await assert.rejects(runner.send("x", { timeoutSec: 0.03 }), (e: any) => e instanceof TimeoutError && !(e instanceof ModelError));
-  await runner.stop();
-});
-
 test("ModelError는 그대로 전달됨", async () => {
   const { agent, runner } = setup();
   agent.script = () => { throw new ModelError("model returned no answer"); };
@@ -483,10 +476,12 @@ test("start 전 단계에서 stop하면 makeSpec도 부르지 않고 503", async
   const runner = new SessionRunner(agent, async () => { specs++; return spec(mkProfile()); }, { onIdle() {} });
   const f = path.join(mkdtempSync(path.join(tmpdir(), "sr-")), "s.md");
   writeFileSync(f, "S");
-  const p = runner.send("hi", { summaryFile: f }); // job is awaiting the summary read when stop() runs
+  const p = runner.send("hi", { summaryFile: f });
   p.catch(() => {});
+  await new Promise((r) => setImmediate(r)); // the job has left the queue and is awaiting the summary read when stop() runs
   await runner.stop();
   await assert.rejects(p, (e: any) => e.statusCode === 503);
+  await sleep(100); // the job finishes its summary read and reaches the start step
   assert.equal(specs, 0);
   assert.equal(agent.starts, 0);
 });

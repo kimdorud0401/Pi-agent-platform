@@ -124,6 +124,7 @@ test("tool_call: 허용 안 read는 통과", async () => {
 
 test("tool_call: 허용 밖 read는 block", async () => {
   const { root, outside } = makeFixture();
+  fs.writeFileSync(path.join(outside, "x.log"), "x"); // exists, so only the root check can block it
   await withEnv(root, async () => {
     const result = await loadHandler()({ toolName: "read", input: { path: path.join(outside, "x.log") } }, {});
     assert.deepEqual(result, BLOCK);
@@ -168,6 +169,7 @@ test("tool_call: find의 pattern에 ..이 있으면 block", async () => {
 
 test("tool_call: 환경변수가 없으면 read를 block", async () => {
   const { root } = makeFixture();
+  fs.writeFileSync(path.join(root, "a.log"), "x"); // exists, so the missing-file rule cannot be what blocks
   await withEnv(undefined, async () => {
     const result = await loadHandler()({ toolName: "read", input: { path: path.join(root, "a.log") } }, {});
     assert.deepEqual(result, BLOCK);
@@ -176,6 +178,7 @@ test("tool_call: 환경변수가 없으면 read를 block", async () => {
 
 test("tool_call: 환경변수가 비어 있으면 read를 block", async () => {
   const { root } = makeFixture();
+  fs.writeFileSync(path.join(root, "a.log"), "x"); // exists, so the missing-file rule cannot be what blocks
   await withEnv("", async () => {
     const result = await loadHandler()({ toolName: "read", input: { path: path.join(root, "a.log") } }, {});
     assert.deepEqual(result, BLOCK);
@@ -215,12 +218,16 @@ test("isReinterpreted: win32에서만 MSYS/WSL 드라이브 경로를 막음", (
 
 test("tool_call: ~ 와 @ 로 시작하는 path는 block", async () => {
   const { root } = makeFixture();
-  fs.writeFileSync(path.join(root, "a.txt"), "x");
+  // Read literally these files exist inside root; Pi reads ~ as the home folder and drops the @, so only the prefix check can block.
+  fs.mkdirSync(path.join(root, "~", ".ssh"), { recursive: true });
+  fs.writeFileSync(path.join(root, "~", ".ssh", "id_rsa"), "x");
+  fs.writeFileSync(path.join(root, "@a.txt"), "x");
   await withEnv(root, async () => {
     const handler = loadHandler();
     await withCwd(root, async () => {
       assert.deepEqual(await handler({ toolName: "read", input: { path: "~/.ssh/id_rsa" } }, {}), BLOCK);
-      assert.deepEqual(await handler({ toolName: "read", input: { path: "@" + path.join(root, "a.txt") } }, {}), BLOCK);
+      assert.deepEqual(await handler({ toolName: "read", input: { path: "@a.txt" } }, {}), BLOCK);
+      assert.deepEqual(await handler({ toolName: "ls", input: { path: "~" } }, {}), BLOCK);
     });
   });
 });

@@ -88,8 +88,8 @@ export default function (pi: any): void {
       });
       if (!ok) return DENY;
     }
-    // MCP tools: registry servers are remote HTTP, so a path argument is not a local path (E7-4: the guard blocked them all).
-    // Hand-written stdio servers in agent/mcp.json are skipped too: they are trusted NFS config and run only when piMcpLocal is on.
+    // MCP tools: a remote server's path argument is not a local path (E7-4: the guard blocked them all).
+    // Command (stdio) servers are skipped too: an admin registered them (docs/adr/0002) or wrote them into agent/mcp.json on NFS (run only when piMcpLocal is on).
     if (typeof event.toolName === "string" && event.toolName.startsWith("mcp__")) return undefined;
     const roots = (process.env.AGENT_ALLOWED_ROOTS ?? "").split(path.delimiter).filter(Boolean);
     // Non-container sessions: the shell has no mount confinement, so check the command text (fail closed if the field is missing).

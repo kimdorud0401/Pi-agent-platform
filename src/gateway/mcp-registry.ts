@@ -1,12 +1,12 @@
-// D-5: registry of streamable-HTTP MCP servers that agents use (not the gateway's own /mcp endpoint, see mcp.ts).
+// D-5: registry of MCP servers that agents use: remote (streamable HTTP) and command (stdio, docs/adr/0002). Not the gateway's own /mcp endpoint (mcp.ts).
 import { mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import type { paths } from "../shared/paths.ts";
-import { runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
+import { listProfiles, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import type { AdminHelpers } from "./admin.ts";
 import { agentFile, fail } from "./admin.ts";
 import { fromPiLiteral, piLiteral, REVIEW_REASON } from "./pi-literal.ts";
@@ -14,7 +14,14 @@ import { sameOrigin, scrubber } from "./probe.ts";
 import { fanOut, profilesUsing } from "./profile-refs.ts";
 
 type Paths = ReturnType<typeof paths>;
-export type McpServer = { url: string; tokenHeader: string; token?: string; description?: string; exposure: "direct" | "codemode"; hiddenTools?: string[]; timeoutSec?: number; updatedAt: string };
+type Common = { description?: string; exposure: "direct" | "codemode"; hiddenTools?: string[]; timeoutSec?: number; updatedAt: string };
+type RemoteMcp = Common & { url: string; tokenHeader: string; token?: string };
+// args and env are stored as typed; env values never leave the server and get piLiteral when written to mcp.json.
+type CommandMcp = Common & { command: string; args?: string[]; env?: Record<string, string> };
+export type McpServer = RemoteMcp | CommandMcp;
+// The kind is which field the entry has; it never changes after registration.
+export const isCommand = (s: McpServer): s is CommandMcp => "command" in s;
+const strs = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string"));
 
 const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (o && Object.hasOwn(o, k) ? o[k] : undefined);
 const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -27,8 +34,10 @@ export async function loadMcpServers(p: Paths): Promise<Record<string, McpServer
   if (d === null) return {};
   if (!isObj(d) || !isObj(d.servers)) throw fail(500, "mcp-servers.json has no servers object; fix it on NFS");
   for (const [n, s] of Object.entries<any>(d.servers))
-    if (!isObj(s) || typeof s.url !== "string" || typeof s.tokenHeader !== "string" || (s.exposure !== "direct" && s.exposure !== "codemode"))
-      throw fail(500, `mcp-servers.json: server "${n}" must be an object with url, tokenHeader and exposure direct|codemode; fix it on NFS`);
+    if (!isObj(s) || (s.exposure !== "direct" && s.exposure !== "codemode") || !(s.command === undefined
+      ? typeof s.url === "string" && typeof s.tokenHeader === "string"
+      : typeof s.command === "string" && s.url === undefined && strs(s.args) && (s.env === undefined || (isObj(s.env) && strs(Object.values(s.env))))))
+      throw fail(500, `mcp-servers.json: server "${n}" must be an object with exposure direct|codemode and either url and tokenHeader, or command (args, env); fix it on NFS`);
   return d.servers;
 }
 // shortcut: two admins saving at once can lose one update (same as keys.json); upgrade with a lock file if edits become frequent.
@@ -49,10 +58,16 @@ export function computeMcpTools(selected: { name: string; exposure: string }[], 
 
 // Every managed entry marks its calls as an agent's (ops.ts AGENT_CALL_HEADER): a gateway of this system then refuses instead of queueing
 // a message to a busy session, which is what a self or circular call would deadlock on. Other MCP servers ignore the header.
+// Pi resolves $NAME and a leading ! in env and headers values only (its mcp.md), so env values are escaped and command and args are not.
 const entryOf = (s: McpServer) => ({
-  url: s.url, headers: { "X-Agent-Call": "1", ...(s.token ? { [s.tokenHeader]: s.token } : {}) }, ...(s.description ? { description: s.description } : {}), exposure: s.exposure,
+  ...(isCommand(s)
+    ? { command: s.command, ...(s.args?.length ? { args: s.args } : {}), ...(s.env ? { env: Object.fromEntries(Object.entries(s.env).map(([k, v]) => [k, piLiteral(v)])) } : {}) }
+    : { url: s.url, headers: { "X-Agent-Call": "1", ...(s.token ? { [s.tokenHeader]: s.token } : {}) } }),
+  ...(s.description ? { description: s.description } : {}), exposure: s.exposure,
   ...(s.hiddenTools?.length ? { toolExposure: Object.fromEntries(s.hiddenTools.map((t) => [t, "hidden"])) } : {}), ...(s.timeoutSec ? { timeout: s.timeoutSec } : {}),
 });
+// Whether an mcp.json entry is the one an earlier save wrote for this registry server. A command alone ("node") says nothing: the args must match too.
+const ours = (e: any, s: McpServer) => (isCommand(s) ? e?.url === undefined && e?.command === s.command && JSON.stringify(e?.args ?? []) === JSON.stringify(s.args ?? []) : e?.url === s.url);
 
 // Marks a hand-written entry that the gateway switched off (E7-8: Pi accepts the extra key, and enabled:false keeps a stdio server from starting).
 const OFF = "x-agent-gateway";
@@ -69,8 +84,8 @@ export async function planProfileMcp(dir: string, servers: Record<string, McpSer
     const s = own(servers, name);
     if (!s) throw fail(400, `unknown MCP server "${name}"`);
     const clash = Object.keys(entries).find((k) => norm(k) === norm(name));
-    // Same url as the registry entry: left by an interrupted earlier save, so it is ours to replace.
-    if (clash !== undefined && !(clash === name && entries[clash]?.url === s.url)) throw fail(409, `mcp.json already has a server named "${clash}" that the registry does not manage; rename or remove that entry in the profile's agent/mcp.json on NFS (if it is left from an interrupted save, deleting it is safe), then save again`);
+    // Same url (or command) as the registry entry: left by an interrupted earlier save, so it is ours to replace.
+    if (clash !== undefined && !(clash === name && ours(entries[clash], s))) throw fail(409, `mcp.json already has a server named "${clash}" that the registry does not manage; rename or remove that entry in the profile's agent/mcp.json on NFS (if it is left from an interrupted save, deleting it is safe), then save again`);
     entries[name] = entryOf(s);
   }
   const managed = new Set(next);
@@ -142,8 +157,17 @@ const fields = {
   exposure: { enum: ["direct", "codemode"] },
   hiddenTools: { type: "array", maxItems: 100, uniqueItems: true, items: { type: "string", pattern: "^[A-Za-z0-9_.*-]{1,100}$" } },
   timeoutSec: { type: ["integer", "null"], minimum: 1, maximum: 600 },
+  command: { type: "string", minLength: 1, maxLength: 500, pattern: "^[^\\x00-\\x1f\\x7f]+$" },
+  args: { type: "array", maxItems: 50, items: { type: "string", maxLength: 2000, pattern: "^[^\\x00-\\x1f\\x7f]*$" } },
+  // The whole set of names: "" keeps the stored value, a name left out is removed.
+  env: { type: "object", maxProperties: 50, propertyNames: { pattern: "^[A-Za-z_][A-Za-z0-9_]{0,63}$" }, additionalProperties: { type: "string", maxLength: 4000, pattern: "^[^\\x00-\\x1f\\x7f]*$" } },
+  // The caller's own password, asked again for a command server.
+  password: { type: "string", minLength: 1, maxLength: 200 },
 } as const;
-type Body = { url?: string; tokenHeader?: string; token?: string | null; description?: string; exposure?: "direct" | "codemode"; hiddenTools?: string[]; timeoutSec?: number | null };
+type Body = { url?: string; tokenHeader?: string; token?: string | null; description?: string; exposure?: "direct" | "codemode"; hiddenTools?: string[]; timeoutSec?: number | null; command?: string; args?: string[]; env?: Record<string, string>; password?: string };
+const COMMAND_OFF = "command MCP servers are switched off on this gateway (MCP_COMMAND_SERVERS=true turns them on)";
+// What the audit log keeps of a command server: the command and its args, never env values.
+const commandLine = (s: McpServer): Record<string, string> => (isCommand(s) ? { command: [s.command, ...(s.args ?? [])].join(" ").slice(0, 500) } : {});
 
 const checkName = (n: string) => { if (!NAME_RE.test(n)) throw fail(400, "server name: lowercase letters, digits and - (max 32), starting with a letter or digit"); };
 const checkUrl = (u: string) => { let x: URL; try { x = new URL(u); } catch { throw fail(400, "url is not a valid URL"); } if (x.protocol !== "http:" && x.protocol !== "https:") throw fail(400, "url must be http or https"); if (x.username || x.password) throw fail(400, "url must not contain a user name or password; use the token field"); };
@@ -151,6 +175,23 @@ const checkUrl = (u: string) => { let x: URL; try { x = new URL(u); } catch { th
 const headerValue = (header: string, token: string) => (header.toLowerCase() === "authorization" && !token.includes(" ") ? `Bearer ${token}` : token);
 
 function apply(old: McpServer | undefined, b: Body): McpServer {
+  const cmd = old ? isCommand(old) : b.command !== undefined;
+  if (cmd ? b.url !== undefined || b.token !== undefined || b.tokenHeader !== undefined : b.command !== undefined || b.args !== undefined || b.env !== undefined)
+    throw fail(400, old ? "a server's kind (remote or command) cannot be changed; delete it and register it again" : "give either url (remote) or command, not both");
+  const timeoutSec = b.timeoutSec === null ? undefined : b.timeoutSec ?? old?.timeoutSec;
+  const description = b.description ?? old?.description;
+  const hiddenTools = b.hiddenTools ?? old?.hiddenTools;
+  const common = { ...(description ? { description } : {}), exposure: b.exposure ?? old?.exposure ?? "direct", ...(hiddenTools?.length ? { hiddenTools } : {}), ...(timeoutSec ? { timeoutSec } : {}), updatedAt: new Date().toISOString() };
+  if (cmd) {
+    const o = old as CommandMcp | undefined;
+    const args = b.args ?? o?.args;
+    const env = b.env ? Object.entries(b.env).map(([k, v]) => { const val = v || own(o?.env, k); if (!val) throw fail(400, `env ${k} needs a value`); return [k, val]; }) : Object.entries(o?.env ?? {});
+    return { command: b.command ?? o!.command, ...(args?.length ? { args } : {}), ...(env.length ? { env: Object.fromEntries(env) } : {}), ...common };
+  }
+  return { ...applyRemote(old as RemoteMcp | undefined, b), ...common };
+}
+
+function applyRemote(old: RemoteMcp | undefined, b: Body) {
   const url = b.url ?? old!.url;
   checkUrl(url);
   const tokenHeader = b.tokenHeader ?? old?.tokenHeader ?? "Authorization";
@@ -158,19 +199,26 @@ function apply(old: McpServer | undefined, b: Body): McpServer {
   if (old?.token && b.tokenHeader !== undefined && b.tokenHeader.toLowerCase() !== old.tokenHeader.toLowerCase() && b.token === undefined) throw fail(400, "tokenHeader changed: enter the token again (or send token: null to remove it)");
   // Bearer first, then piLiteral over the whole value (E7-0: $$ and $! are Pi's escapes in mcp.json headers too).
   const token = b.token === null ? undefined : b.token ? piLiteral(headerValue(tokenHeader, b.token)) : old?.token;
-  const timeoutSec = b.timeoutSec === null ? undefined : b.timeoutSec ?? old?.timeoutSec;
-  const description = b.description ?? old?.description;
-  const hiddenTools = b.hiddenTools ?? old?.hiddenTools;
-  return {
-    url, tokenHeader, ...(token ? { token } : {}), ...(description ? { description } : {}), exposure: b.exposure ?? old?.exposure ?? "direct",
-    ...(hiddenTools?.length ? { hiddenTools } : {}), ...(timeoutSec ? { timeoutSec } : {}), updatedAt: new Date().toISOString(),
-  };
+  return { url, tokenHeader, ...(token ? { token } : {}) };
+}
+
+// Command servers of this registry among a profile's selection (admin.ts refuses container isolation while there are any).
+export async function commandServersIn(p: Paths, selected: unknown): Promise<string[]> {
+  const sel = names(selected);
+  if (!sel.length) return [];
+  const servers = await loadMcpServers(p);
+  return sel.filter((n) => { const s = own(servers, n); return !!s && isCommand(s); });
 }
 
 const TOOLS_TIMEOUT_MS = 10_000;
 
 export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpers): void {
   const { opts, dirOf, gate } = h;
+  // A command server runs on the agent server host in every session of its profiles: off unless the gateway is started with it, and the caller's password again.
+  const guardCommand = async (req: FastifyRequest, password: string | undefined) => {
+    if (!h.commandMcp) throw fail(403, COMMAND_OFF);
+    await h.reauth(req, password);
+  };
   const usedBy = async (name: string) => (await profilesUsing(p, "mcpServers")).uses.filter((u) => u.values.includes(name)).map((u) => u.profile);
 
   v1.get("/admin/mcp-servers", opts(), async () => {
@@ -178,19 +226,34 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
     const { uses } = await profilesUsing(p, "mcpServers");
     return Object.keys(servers).sort().map((name) => {
       const s = servers[name];
-      return { name, url: s.url, tokenHeader: s.tokenHeader, hasToken: !!s.token, description: s.description ?? "", exposure: s.exposure, hiddenTools: s.hiddenTools ?? [], ...(s.timeoutSec ? { timeoutSec: s.timeoutSec } : {}), updatedAt: s.updatedAt, usedBy: uses.filter((u) => u.values.includes(name)).map((u) => u.profile) };
+      return {
+        name, ...(isCommand(s) ? { kind: "command", command: s.command, args: s.args ?? [], envNames: Object.keys(s.env ?? {}) } : { kind: "remote", url: s.url, tokenHeader: s.tokenHeader, hasToken: !!s.token }),
+        description: s.description ?? "", exposure: s.exposure, hiddenTools: s.hiddenTools ?? [], ...(s.timeoutSec ? { timeoutSec: s.timeoutSec } : {}), updatedAt: s.updatedAt, usedBy: uses.filter((u) => u.values.includes(name)).map((u) => u.profile),
+      };
     });
   });
 
+  // What the MCP screen needs besides the list: whether command servers can be registered, and each profile's selection so a server can be assigned from there.
+  v1.get("/admin/mcp-servers/options", opts(), async () => ({
+    command: h.commandMcp,
+    profiles: await Promise.all((await listProfiles(p)).map(async (name) => {
+      const pj = await readJson<any>(join(p.profileDir(name), "profile.json")).catch(() => null);
+      return { name, pi15: runtimeAtLeast15(pj?.runtimeVersion), container: pj?.isolation === "container", servers: names(pj?.mcpServers) };
+    })),
+  }));
+
   v1.post<{ Body: Body & { name: string } }>("/admin/mcp-servers", opts({
-    body: { type: "object", additionalProperties: false, required: ["name", "url"], properties: { name: { type: "string", minLength: 1, maxLength: 32 }, ...fields } },
+    body: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 32 }, ...fields } },
   }), async (req, reply) => {
-    const { name, ...b } = req.body;
+    const { name, password, ...b } = req.body;
     checkName(name);
-    req.audit = { target: name };
+    if (b.url === undefined && b.command === undefined) throw fail(400, "url (remote) or command required");
+    const next = apply(undefined, b);
+    req.audit = { target: name, ...commandLine(next) };
+    if (isCommand(next)) await guardCommand(req, password);
     const servers = await loadMcpServers(p);
     if (Object.hasOwn(servers, name)) throw fail(409, `server "${name}" already exists`);
-    await saveMcpServers(p, { ...servers, [name]: apply(undefined, b) });
+    await saveMcpServers(p, { ...servers, [name]: next });
     return reply.code(201).send({ name });
   });
 
@@ -203,7 +266,11 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
     const servers = await loadMcpServers(p);
     const old = own(servers, name);
     if (!old) throw fail(404, `server "${name}" not found`);
-    const all = { ...servers, [name]: apply(old, req.body) };
+    const { password, ...b } = req.body;
+    const next = apply(old, b);
+    req.audit = { target: name, ...commandLine(next) };
+    if (isCommand(next)) await guardCommand(req, password);
+    const all = { ...servers, [name]: next };
     await saveMcpServers(p, all);
     // An empty body still re-runs the fan-out: "다시 저장하면 재시도합니다".
     return { ok: true, ...await fanOut(await usedBy(name), async (profile) => {
@@ -232,12 +299,15 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
     body: { type: "object", additionalProperties: false, properties: { name: { type: "string", minLength: 1, maxLength: 32 }, url: fields.url, token: { type: "string", maxLength: 2000, pattern: "^[\\x20-\\x7e]*$" }, tokenHeader: fields.tokenHeader } },
   }), async (req) => {
     const b = req.body;
-    let stored: McpServer | undefined;
+    let stored: RemoteMcp | undefined;
     if (b.name !== undefined) {
       checkName(b.name);
       req.audit = { target: b.name };
-      stored = own(await loadMcpServers(p), b.name);
-      if (!stored) throw fail(404, `server "${b.name}" not found`);
+      const found = own(await loadMcpServers(p), b.name);
+      if (!found) throw fail(404, `server "${b.name}" not found`);
+      // The gateway may not be the host that runs it, so a command server is never started from here.
+      if (isCommand(found)) throw fail(400, "a command server's tools cannot be listed from the gateway");
+      stored = found;
     }
     const url = b.url ?? stored?.url;
     if (!url) throw fail(400, "url or name required");
@@ -287,7 +357,12 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
     if (next.length || req.body.local === true) gate(pj);
     const servers = await loadMcpServers(p);
     for (const n of next) if (!NAME_RE.test(n) || !own(servers, n)) throw fail(400, `unknown MCP server "${n}"`);
-    await applyProfile(dir, req.params.name, servers, next, names(pj.mcpServers), pj, req.body.local);
+    const prev = names(pj.mcpServers), cmds = next.filter((n) => isCommand(servers[n]));
+    // Not verified to start inside a session container (docs/adr/0002).
+    if (cmds.length && pj.isolation === "container") throw fail(422, `command MCP servers (${cmds.join(", ")}) cannot be assigned to a container profile`);
+    // Switched off: what is assigned stays and can be taken out, nothing new goes in.
+    if (!h.commandMcp && cmds.some((n) => !prev.includes(n))) throw fail(403, COMMAND_OFF);
+    await applyProfile(dir, req.params.name, servers, next, prev, pj, req.body.local);
     return { ok: true };
   });
 }

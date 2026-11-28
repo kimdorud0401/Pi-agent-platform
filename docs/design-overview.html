@@ -522,7 +522,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>F47</td><td>모델 서버를 한 곳에 등록하고 프로파일은 그중에서 모델을 고른다(바꾸면 쓰는 프로파일 모두 반영)</td><td><span class="bd gray">개선 목록 D-4</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F48</td><td>채팅 중 모델 바꾸기(관문이 프로파일의 허용 목록으로 검사)</td><td><span class="bd gray">개선 목록 D-4</span></td><td><span class="bd done">✅</span> (웹·REST만. MCP·메신저 없음)</td></tr>
 <tr><td>F49</td><td>Pi가 폴더에서 자동으로 읽는 지시문·MCP·확장을 프로파일별로 끄기, Pi 1.5 미만 프로파일에는 1.5 기능 잠금</td><td><span class="bd gray">개선 목록 D-2·D-9</span></td><td><span class="bd done">✅</span></td></tr>
-<tr><td>F50</td><td>MCP 서버 등록부(HTTP만, 고정 토큰), 프로파일에서 고르기, 숨길 도구</td><td><span class="bd gray">개선 목록 D-5</span></td><td><span class="bd done">✅</span></td></tr>
+<tr><td>F50</td><td>MCP 서버 등록부(HTTP와 고정 토큰, 스위치를 켠 관문에서는 명령(stdio) 서버도), 프로파일에 배정(MCP 화면과 프로파일 화면 양쪽), 숨길 도구</td><td><span class="bd gray">개선 목록 D-5</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F51</td><td>스킬 보관함에 올리고(Pi 규칙 검사) 프로파일에서 골라 복사. 저장소 <code>skills/</code>의 기본 스킬은 관문 시작 때 보관함에 없는 것만 채움(붙이기는 수동)</td><td><span class="bd gray">개선 목록 D-6</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F52</td><td>프로파일별 Pi 설정(<code>settings.json</code> 6항목), 시스템 프롬프트 대체/덧붙이기, 프롬프트 템플릿</td><td><span class="bd gray">개선 목록 D-7</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F53</td><td>턴마다 토큰·비용 기록(400일), 프로파일·사용자별 합계 화면, 채팅의 컨텍스트 %</td><td><span class="bd gray">개선 목록 D-8</span></td><td><span class="bd done">✅</span></td></tr>
@@ -565,7 +565,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>데이터베이스</td><td>인증키·사용자·세션 목록은 NFS 파일로 <span class="bd dec">결정</span>. 세션이 수만 개가 되어 느려지면 그때 옮긴다</td></tr>
 <tr><td>쿠버네티스 배포 설정</td><td>옮길 때 추가</td></tr>
 <tr><td>여러 에이전트가 서로 대화하는 협업, 사용량 과금</td><td>범위 밖. 한 세션 안에서 자식 Pi에 일을 나눠 맡기는 서브에이전트 확장만 있다(F64). 사용량은 집계해 보여 주고 하루 한도로 막을 수 있으나(F59) 과금은 하지 않는다</td></tr>
-<tr><td>명령을 실행하는(stdio) MCP 서버 등록, MCP OAuth 로그인</td><td>등록부는 HTTP 서버와 고정 토큰만 받는다 <span class="bd gray">개선 목록 D-5</span>. stdio 서버는 NFS의 <code>mcp.json</code>에 손으로 적고 관리자가 명시적으로 켤 때만 돈다</td></tr>
+<tr><td>MCP OAuth 로그인, 컨테이너 프로파일의 명령(stdio) MCP 서버</td><td>등록부는 고정 토큰의 HTTP 서버와, <code>MCP_COMMAND_SERVERS=true</code>인 관문에서 명령 서버를 받는다(<code>docs/adr/0002-admin-web-registers-command-mcp-servers.md</code>). 명령 서버는 컨테이너 프로파일에 배정할 수 없다(컨테이너 안 동작 미확인)</td></tr>
 <tr><td>등록부(모델 서버·MCP·스킬) 저장 잠금</td><td>읽고-쓰기만 한다. 두 관리자가 동시에 저장하면 하나가 사라질 수 있다(알려진 한계)</td></tr>
 <tr><td>메신저·MCP에서 모델 바꾸기, 확장·패키지가 등록한 명령을 채팅의 <code>/</code> 목록에 보이기</td><td>범위에서 뺌 <span class="bd mine">구현 판정</span>. 채팅에서 <code>/</code>를 치면 프롬프트 템플릿(<code>/이름</code>)과 스킬(<code>/skill:이름</code>)은 목록으로 뜬다(1.1판 때는 없어서 직접 입력했다. 개선 목록 2-3). 이 목록은 프로파일 폴더의 파일만 읽어 만들므로 확장이 등록한 명령은 빠진다</td></tr>
 <tr><td>로그 수집, 로그 형식별 해석기, 검색 엔진, 메시지 큐</td><td>각 시스템이 이미 NFS에 쓴다. 색인이 커져 느려지면 그때 검색 엔진(지금은 색인 대신 lot 위키)</td></tr>
@@ -696,7 +696,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>에이전트 설정 › 프로파일 관리</td><td>목록, 새로 만들기(모델 서버에서 고르기 또는 직접 입력)·복사·삭제(세션이 있으면 409), 그리고 한 프로파일의 편집 구역: 사용할 모델, 프로파일 전용 모델 설정과 연결 시험, 시스템 프롬프트(대체/덧붙이기), 도구·실행 설정(도구, 격리, Pi 버전, 자동 로드 세 가지, 추가 경로·워크스페이스, 코드 저장소·PR 읽기, 스크립트 묶음 체크 상자), Pi 설정, 프롬프트 템플릿, 스킬, MCP 서버, 고급 <code>profile.json</code> 직접 편집</td><td>A-1, B-6, C-5, C-7, C-8, D-2~D-7, D-9</td></tr>
 <tr><td>에이전트 설정 › 모델 서버</td><td>사내 모델 서버 등록·수정·삭제(쓰이면 409), 서버별 모델 목록, "모델 목록 불러오기", 쓰는 프로파일 표시</td><td>D-3, D-4</td></tr>
 <tr><td>에이전트 설정 › 스킬</td><td>스킬 보관함: 폴더 올리기(검사), 보기, 삭제(쓰이면 막힘)</td><td>D-6</td></tr>
-<tr><td>에이전트 설정 › MCP</td><td>MCP 서버 등록부: 주소, 토큰, 설명, 노출 방식, 숨길 도구, "도구 불러오기"</td><td>D-5</td></tr>
+<tr><td>에이전트 설정 › MCP</td><td>MCP 서버 등록부: 주소, 토큰, 설명과 접힌 "고급 설정"(토큰 헤더, 노출 방식, 숨길 도구, 시간 제한), "연결 확인 · 도구 불러오기", "배정할 프로파일". 스위치를 켠 관문에서는 명령 서버(명령, 인자, 환경 변수, 내 비밀번호)</td><td>D-5</td></tr>
 <tr><td>에이전트 설정 › 라이브러리</td><td>자료 카테고리 등록·수정·삭제: 이름(저장 뒤 변경 불가), 자료 위치, 설명, 위키 적용, 정리 지침, 볼 수 있는 프로파일. 내장 <code>lot</code> 행은 항상 맨 위(설명·위키·지침만). 위키를 새로 켜는 저장과 삭제는 확인을 받는다</td><td>—</td></tr>
 <tr><td>운영 현황 › 세션</td><td>프로파일별 전체 세션을 소유자·마지막 사용 시각 순으로 보고 골라 지우기</td><td>C-6</td></tr>
 <tr><td>운영 현황 › 서버</td><td>살아 있는 에이전트 서버의 주소, 활성 세션 수, 상한, 응답 여부</td><td>C-1</td></tr>
@@ -767,8 +767,9 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <div class="tbl"><table><caption>표 43. 관리자 전용 API: 모델 서버·MCP 서버·스킬 등록부</caption><thead><tr><th>이렇게 보내면</th><th>이렇게 된다</th><th>돌아오는 것</th></tr></thead><tbody>
 <tr><td><code>GET</code>·<code>POST /v1/admin/model-servers</code>, <code>PUT</code>·<code>DELETE …/model-servers/:name</code></td><td>모델 서버 등록부. 목록에는 키·헤더 값이 없고 <code>hasKey</code>, <code>headerNames</code>, <code>usedBy</code>만. 바꾸면 쓰는 프로파일을 모두 다시 쓴다. 쓰이는 서버·모델을 지우면 409</td><td>200 / 201 / 200 <code>{ok, rewritten, failed}</code> / 204</td></tr>
 <tr><td><code>POST /v1/admin/model-servers/fetch-models</code></td><td><code>&lt;주소&gt;/models</code>를 직접 조회(10초, 리다이렉트는 실패). 저장된 키는 같은 출처에만 보낸다</td><td>200 <code>{ok, status, ms, models?, error?}</code></td></tr>
-<tr><td><code>GET</code>·<code>POST /v1/admin/mcp-servers</code>, <code>PUT</code>·<code>DELETE …/mcp-servers/:name</code></td><td>MCP 서버 등록부(HTTP만). 토큰은 "설정됨"만. 바꾸면 쓰는 프로파일의 <code>mcp.json</code>을 모두 다시 쓴다</td><td>200 / 201 / 200 / 204</td></tr>
-<tr><td><code>POST /v1/admin/mcp-servers/tools</code></td><td>MCP 서버에 붙어 도구 목록을 받는다(10초, 최대 500개). 숨길 도구를 고를 때</td><td>200</td></tr>
+<tr><td><code>GET</code>·<code>POST /v1/admin/mcp-servers</code>, <code>PUT</code>·<code>DELETE …/mcp-servers/:name</code></td><td>MCP 서버 등록부(HTTP, 스위치를 켠 관문에서는 명령 서버도). 토큰과 환경 변수 값은 돌려주지 않는다. 명령 서버의 등록·수정은 본문에 호출자의 <code>password</code>가 있어야 한다(틀리면 403, 다섯 번이면 429). 바꾸면 배정된 프로파일의 <code>mcp.json</code>을 모두 다시 쓴다</td><td>200 / 201 / 200 / 204</td></tr>
+<tr><td><code>POST /v1/admin/mcp-servers/tools</code></td><td>원격 MCP 서버에 붙어 도구 목록을 받는다(10초, 최대 500개). 숨길 도구를 고를 때. 명령 서버는 400</td><td>200</td></tr>
+<tr><td><code>GET /v1/admin/mcp-servers/options</code></td><td>명령 서버 스위치가 켜졌는지와, MCP 화면의 "배정할 프로파일"에 쓰는 프로파일별 배정</td><td>200</td></tr>
 <tr><td><code>GET /v1/admin/skills</code>, <code>GET</code>·<code>PUT</code>·<code>DELETE …/skills/:name</code></td><td>스킬 보관함. 올리기는 <code>{files: [{path, content(base64)}]}</code>로, 다시 올리면 쓰는 프로파일의 사본도 다시 복사. 쓰이면 삭제 409</td><td>200 / 204</td></tr>
 </tbody></table></div></div>
 <div class="tabpanel" data-tab="로그인"><h4 class="tabt">로그인</h4>
@@ -852,7 +853,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>모델 서버·MCP·스킬 등록부, 감사 로그·사용량 보기</td><td class="c no">❌</td><td class="c yes">✅</td><td class="c no">❌</td></tr>
 <tr><td>권한 밖 프로파일 쓰기</td><td class="c no">❌ 403</td><td class="c no">❌ 403</td><td class="c no">❌ 403</td></tr>
 </tbody></table></div>
-<div class="co warn"><b>주의: 관리자 권한은 무겁습니다</b>관리자는 화면에서 <code>profile.json</code>을 고쳐 <code>allowShellWithoutContainer</code>(격리 없이 셸 허용)를 켤 수 있습니다. 또 등록부를 통해 모든 프로파일의 모델 키·MCP 토큰을 바꿀 수 있고, MCP 화면의 "손으로 적은 MCP 서버도 사용"을 켜면 NFS의 <code>mcp.json</code>에 적힌 명령형(stdio) 서버가 경로 차단 밖에서 에이전트 서버 계정으로 실행됩니다. 키 원문도 다시 볼 수 있습니다. 그러니 관리자 권한은 이것까지 맡길 수 있는 사람에게만 줍니다. <code>ADMIN_SUBJECTS</code>에 적힌 사번은 정지·관리자 해제가 적용되지 않으며(아무도 관리하지 못하는 상황 방지), 자기 자신의 관리자 권한은 API로 뺄 수 없습니다.</div>
+<div class="co warn"><b>주의: 관리자 권한은 무겁습니다</b>관리자는 화면에서 <code>profile.json</code>을 고쳐 <code>allowShellWithoutContainer</code>(격리 없이 셸 허용)를 켤 수 있습니다. 또 등록부를 통해 모든 프로파일의 모델 키·MCP 토큰을 바꿀 수 있고, MCP 화면의 "손으로 적은 MCP 서버도 사용"을 켜면 NFS의 <code>mcp.json</code>에 적힌 명령형(stdio) 서버가 경로 차단 밖에서 에이전트 서버 계정으로 실행됩니다. 관문을 <code>MCP_COMMAND_SERVERS=true</code>로 띄웠으면 MCP 화면에서 명령 서버를 직접 등록할 수도 있습니다(비밀번호를 다시 묻고 감사 로그에 명령이 남습니다). 키 원문도 다시 볼 수 있습니다. 그러니 관리자 권한은 이것까지 맡길 수 있는 사람에게만 줍니다. <code>ADMIN_SUBJECTS</code>에 적힌 사번은 정지·관리자 해제가 적용되지 않으며(아무도 관리하지 못하는 상황 방지), 자기 자신의 관리자 권한은 API로 뺄 수 없습니다.</div>
 
 <h3 id="s2-prof">프로파일 설정 항목</h3>
 <p><a class="term" href="#g-9" data-term="프로파일">프로파일</a>은 "어떤 에이전트가, 어떤 모델로, 어떤 도구를 쓰고, 얼마나 격리되어 답하나"를 정한 묶음입니다. NFS의 <code>profiles/&lt;이름&gt;/</code> 폴더 하나가 프로파일 하나입니다(이름은 영문·숫자·<code>.</code>·<code>_</code>·<code>-</code>, 최대 64자).</p>
@@ -935,7 +936,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>감사 로그 하루 상한</td><td>64MiB. 로그인 실패·잠금 줄에만 적용(관리 변경 줄은 항상 씀)</td><td>고정</td></tr>
 <tr><td>사용량 보관 / 조회</td><td>400일(에이전트 서버가 정리) / 최대 366일, 파일당 끝 64MiB, 묶음 5,000개(넘으면 "(기타)")</td><td>고정</td></tr>
 <tr><td>모델 서버 등록부</td><td>이름 영문 소문자·숫자로 시작, 최대 32자(Pi 내장 제공자 이름은 거절) · 서버당 모델 200개 · 헤더 20개 · 프로파일당 고르는 모델 50개</td><td>고정</td></tr>
-<tr><td>MCP 등록부</td><td>이름 최대 32자(<code>_</code> 불가) · 토큰 2,000자 · 설명 300자 · 숨길 도구 100개 · 서버 시간 제한 1~600초 · 프로파일당 20개 · <code>--tools</code> MCP 항목 64개</td><td>고정</td></tr>
+<tr><td>MCP 등록부</td><td>명령 500자 · 인자 50개(각 2,000자) · 환경 변수 50개(이름 64자, 값 4,000자) · 이름 최대 32자(<code>_</code> 불가) ·토큰 2,000자 · 설명 300자 · 숨길 도구 100개 · 서버 시간 제한 1~600초 · 프로파일당 20개 · <code>--tools</code> MCP 항목 64개</td><td>고정</td></tr>
 <tr><td>스킬 보관함</td><td>스킬당 파일 50개·파일 1MiB·합계 2MiB(요청 본문 4MiB) · 보관함 200개 · 프로파일당 50개</td><td>고정</td></tr>
 <tr><td>모델 목록·MCP 도구 불러오기, 연결 시험</td><td>10초, 리다이렉트는 실패, 응답 1MiB까지(모델 목록)</td><td>고정</td></tr>
 <tr><td>사용량 읽기(턴마다)</td><td>2초. 못 읽으면 그 턴은 기록 없이 지나감</td><td>고정</td></tr>

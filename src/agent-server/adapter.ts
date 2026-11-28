@@ -13,6 +13,8 @@ export type StartSpec = {
   // handlePr: the code_pr tool for profiles with codePullRequests; absent: the tool is not offered
   codeAt?: { toolPath: string; handle: (args: { repo?: unknown; time?: unknown }, signal: AbortSignal) => Promise<string>;
     handlePr?: (args: { repo?: unknown; number?: unknown; base?: unknown; head?: unknown }, signal: AbortSignal) => Promise<string> };
+  // run_script session tool: toolPath is the Pi extension (script-tool.ts); handle runs one prepared script, failures throw Error(message shown to the session)
+  runScript?: { toolPath: string; handle: (args: { bundle?: unknown; file?: unknown; args?: unknown }, signal: AbortSignal) => Promise<string> };
   container?: { config: ContainerConfig; mounts: Mount[]; log?: (warning: string) => void }; // log: failed runtime calls
 };
 // One turn's usage: deltas of Pi's session-cumulative totals; inputTokens includes cache read/write. contextPct null: unknown (e.g. right after a compaction).

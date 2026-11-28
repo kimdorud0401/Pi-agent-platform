@@ -559,3 +559,29 @@ test("code_pr 요청은 handlePr로 가고, handlePr가 없으면 unknown reposi
   assert.deepEqual((await uiResponses(noPr.cwd)).map((x) => x.value), ['{"ok":false,"error":"unknown repository"}']);
   await h2.stop();
 });
+
+test("run_script: runScript가 있으면 --tools에 run_script와 -e toolPath, 없으면 없다", () => {
+  const spec = fakeSpec({ runScript: { toolPath: "/x/script-tool.ts", handle: async () => "" } });
+  const a = piArgs(spec);
+  assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls,run_script");
+  assert.deepEqual(a.slice(-4), ["-e", spec.guardPath, "-e", "/x/script-tool.ts"]);
+  const both = piArgs(fakeSpec({ codeAt: { toolPath: "/x/code-tool.ts", handle: async () => "" }, runScript: { toolPath: "/x/script-tool.ts", handle: async () => "" } }));
+  assert.equal(both[both.indexOf("--tools") + 1], "read,grep,find,ls,code_at,run_script");
+  assert.ok(!piArgs(fakeSpec()).includes("run_script"));
+});
+
+test("run_script 요청은 runScript.handle로 가고, code_at 요청은 codeAt 없이는 답하지 않는다", async () => {
+  const calls: any[] = [];
+  let n = 0;
+  const spec = fakeSpec({ runScript: { toolPath: "x", handle: async (a) => { calls.push(a); if (n++ === 1) throw "secret /path"; return "script-out"; } } });
+  const h = await piAdapter.start(spec);
+  const RS = (ph: string) => REQ(ph, { title: "agent-server:run_script" });
+  await h.send(RS('{"bundle":"b1","file":"a.sh","args":["x"]}'), () => {});
+  await h.send(RS('{"bundle":"b1","file":"a.sh"}'), () => {});
+  await h.send(REQ('{"repo":"r1"}'), () => {});
+  await sleep(300);
+  const r = await uiResponses(spec.cwd, 2);
+  assert.deepEqual(calls[0], { bundle: "b1", file: "a.sh", args: ["x"] });
+  assert.deepEqual(r.map((x) => x.value), ['{"ok":true,"text":"script-out"}', '{"ok":false,"error":"script not available"}']);
+  await h.stop();
+});

@@ -74,7 +74,7 @@ test("조회 라우트: 기본 7일, 검증(from>to·93일·limit 1001·형식)�
   assert.equal(r.status, 200); assert.equal(r.json.entries.length, 1); assert.equal(r.json.truncated, false);
   assert.equal((await e.call("GET", "/v1/admin/audit?subject=carol", e.k.admin)).json.entries.length, 1);
   assert.equal((await e.call("GET", "/v1/admin/audit?subject=zed", e.k.admin)).json.entries.length, 0);
-  for (const q of ["from=2026-11-18&to=2026-11-17", "from=2026-01-01&to=2026-04-04", "limit=1001", "from=nope", "from=2026-02-31&to=2026-03-01", "bogus=1"])
+  for (const q of ["from=2026-11-18&to=2026-11-17", "from=2026-01-01&to=2026-04-03", "limit=1001", "from=nope", "from=2026-02-31&to=2026-03-01", "bogus=1"])
     assert.equal((await e.call("GET", `/v1/admin/audit?${q}`, e.k.admin)).status, 400, q);
   const rr = await e.call("GET", "/v1/admin/audit?from=2026-01-01&to=2026-04-02", e.k.admin); assert.equal(rr.status, 200, rr.text); // 92 days
   assert.equal((await e.call("GET", "/v1/admin/audit", e.k.alice)).status, 403);
@@ -93,6 +93,7 @@ test("하루 한도는 로그인 실패·잠금에만 적용되고 관리 변경
   const dir = tmp(), logs: string[] = [];
   const a = createAudit(dir, "h:1", { maxBytesPerDay: 300, log: (m) => logs.push(m), now: () => Date.parse("2026-11-18T00:00:00Z") });
   for (let i = 0; i < 10; i++) a.record({ event: "login_failed", subject: "-", method: "POST", route: "/auth/key-login", status: 401 });
+  for (let i = 0; i < 3; i++) a.record({ event: "lockout", subject: "-", method: "POST", route: "/auth/password-login", status: 401 }); // after the cap: dropped too
   for (let i = 0; i < 3; i++) a.record({ event: "admin", subject: "root", method: "PUT", route: "/v1/admin/x", status: 200 });
   a.record({ event: "key_reveal", subject: "root", method: "GET", route: "/v1/admin/keys/:id/key", status: 200 });
   await a.flush();
@@ -102,6 +103,7 @@ test("하루 한도는 로그인 실패·잠금에만 적용되고 관리 변경
   const ev = readFileSync(path.join(dir, files[0]), "utf8").trim().split("\n").map((l) => JSON.parse(l).event);
   assert.equal(ev.filter((x) => x === "admin").length, 3);
   assert.equal(ev.filter((x) => x === "key_reveal").length, 1);
+  assert.equal(ev.filter((x) => x === "lockout").length, 0);
   const f = ev.filter((x) => x === "login_failed").length;
   assert.ok(f >= 1 && f < 10);
 });

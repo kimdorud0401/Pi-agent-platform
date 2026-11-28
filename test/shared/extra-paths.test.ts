@@ -39,7 +39,8 @@ test("resolveExtraPaths", async () => {
   await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "a") }], [], [forbidden]), is422); // feature off
   await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "missing") }], [roots], [forbidden]), is422);
   await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "a", "file.txt") }], [roots], [forbidden]), is422); // a file
-  await assert.rejects(resolveExtraPaths([{ path: tmp }], [roots], [forbidden]), is422); // outside the roots
+  fs.mkdirSync(abs("elsewhere"), { recursive: true });
+  await assert.rejects(resolveExtraPaths([{ path: abs("elsewhere") }], [roots], [forbidden]), is422); // outside the roots (and clear of forbidden)
   await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "a", "..", "..", "forbidden") }], [roots], [forbidden]), is422);
   await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "link") }], [roots], [forbidden]), is422); // junction into forbidden
 });

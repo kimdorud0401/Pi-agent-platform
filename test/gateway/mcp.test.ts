@@ -53,6 +53,20 @@ test("도구는 6개뿐", async () => {
   for (const t of tools) { assert.equal(t.inputSchema.type, "object"); assert.ok(t.outputSchema, t.name); }
 });
 
+test("create_session: 자유 프로파일 세션은 감사 파일에 session_paths(free \"1\", route mcp)로 남고 결과에 free가 없음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const f = await fakeAgent("extra");
+  announce(e, f.addr);
+  f.hits.reply = { id: "s7", profile: "p1", owner: "alice", free: true };
+  const c = await mcpClient(e.port, e.k.alice);
+  const cs: any = await c.callTool({ name: "create_session", arguments: { profile: "p1" } });
+  assert.deepEqual(cs.structuredContent, { id: "s7", profile: "p1", owner: "alice" });
+  assert.equal((await c.callTool({ name: "create_session", arguments: { profile: "p1", lot: "L1" } })).isError, undefined);
+  const l = (await e.auditLines()).filter((x) => x.event === "session_paths");
+  assert.deepEqual(l.map((x) => [x.profile, x.id, x.free, x.route, x.status]), [["p1", "s7", "1", "mcp", 200], ["p1", "s7", "1", "mcp", 200]]);
+  assert.equal(l[1]!.lot, "L1");
+});
+
 test("6개 도구 실행", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const c = await mcpClient(e.port, e.k.alice);

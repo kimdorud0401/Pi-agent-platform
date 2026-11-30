@@ -49,6 +49,8 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const [busy, setBusy] = useState(false);
   const [cmds, setCmds] = useState<Cmd[]>([]); // "/" menu; a failed lookup just leaves it empty
   useEffect(() => { let live = true; api<Cmd[]>(`/v1/profiles/${encodeURIComponent(session.profile)}/commands`).then((c) => live && setCmds(c), () => {}); return () => { live = false; }; }, [session.profile]);
+  const [free, setFree] = useState(false); // the profile runs unconfined on the server; a failed lookup shows no mark
+  useEffect(() => { let live = true; setFree(false); api<{ free?: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(session.profile)}`).then((x) => live && setFree(x.free === true), () => {}); return () => { live = false; }; }, [session.profile]);
   const [act, setAct] = useState(0), [shut, setShut] = useState(""); // active option; the input Esc closed the menu for
   const sm = shut === input ? [] : slashMatches(input, cmds);
   const pick = (c: Cmd) => { setInput(`/${c.name} `); setAct(0); box.current?.focus(); };
@@ -213,6 +215,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       <header className="chat-head">
         <h2>{session.name || session.lot || session.id}</h2>
         {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
+        {free && <span className="badge warn" title="자유 프로파일: 경로 차단과 도구 제한 없이 서버 계정 권한으로 동작합니다">자유</span>}
         {typeof ctx === "number" && <span className={ctx >= 80 ? "badge err" : "badge"} title={ctx >= 80 ? "곧 이전 대화가 요약됩니다" : "모델 컨텍스트 창 사용량(Pi 추정)"}>컨텍스트 {ctx}%</span>}
         <button type="button" className="sm" disabled={busy} onClick={exportMd}>내보내기</button>
         {session.lot && <button type="button" className="sm wiki-btn" ref={wikiBtn} onClick={() => setWiki(true)}>위키</button>}

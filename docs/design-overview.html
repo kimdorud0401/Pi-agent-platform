@@ -1558,7 +1558,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>로그인 성공(비밀번호·키)</td><td><code>login</code></td></tr>
 <tr><td>로그인 실패, 정지된 계정의 로그인, 다섯 번째 실패</td><td><code>login_failed</code>, <code>lockout</code></td></tr>
 <tr><td>자기 비밀번호 변경 성공·실패</td><td><code>password_change</code>, <code>password_change_failed</code></td></tr>
-<tr><td>키 원문 보기(GET이지만 비밀을 내주므로)</td><td><code>key_reveal</code></td></tr><tr><td>쓰기 경로(워크스페이스 또는 <code>write</code> 추가 경로)가 든 세션 만들기</td><td><code>session_paths</code> (쓰기 경로는 <code>extraWrite</code> 칸)</td></tr><tr><td>세션에 파일 올리기</td><td><code>upload</code></td></tr>
+<tr><td>키 원문 보기(GET이지만 비밀을 내주므로)</td><td><code>key_reveal</code></td></tr><tr><td>쓰기 경로(워크스페이스 또는 <code>write</code> 추가 경로)가 든 세션, 또는 자유 프로파일의 세션 만들기(MCP <code>create_session</code> 포함)</td><td><code>session_paths</code> (쓰기 경로는 <code>extraWrite</code> 칸, 자유 프로파일이면 <code>free</code> 칸이 <code>"1"</code>)</td></tr><tr><td>세션에 파일 올리기</td><td><code>upload</code></td></tr>
 </tbody></table></div>
 <pre>{"at":"2026-11-18T09:14:02.120Z","event":"admin","subject":"admin","method":"PUT","route":"/v1/admin/model-servers/:name","status":200,"target":"srv-a"}
 {"at":"2026-11-18T09:15:40.003Z","event":"login_failed","subject":"-","method":"POST","route":"/auth/password-login","status":401,"target":"E12345"}</pre>

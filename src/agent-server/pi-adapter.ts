@@ -33,25 +33,32 @@ export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   const pr = spec.profile;
   // The D-2 flags are Pi 1.5 options: a hand-edited profile below 1.5 never passes them (an older Pi may reject them).
   const v15 = runtimeAtLeast15(pr.runtimeVersion);
-  // Pi's --no-extensions also drops the built-in MCP/codemode/tool-search extensions: load them explicitly (the path guard always loads).
+  // Pi's --no-extensions also drops the built-in MCP/codemode/tool-search extensions: load them explicitly (the path guard loads unless the spec is unconfined).
   const builtin = !v15 || pr.piExtensions || !pr.piMcp ? [] : ["builtin:mcp", ...(pr.mcpTools.includes("codemode") ? ["builtin:codemode"] : []), ...(pr.mcpTools.includes("tool_search") ? ["builtin:tool-search"] : [])];
+  // Unconfined: "*" turns on every registered tool (Pi's default without --tools is only read, bash, edit, write); no guard.
   return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
-    "--tools", [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : []), ...(spec.codeAt?.handlePr ? ["code_pr"] : []), ...(spec.runScript ? ["run_script"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
+    "--tools", spec.unconfined ? "*" : [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : []), ...(spec.codeAt?.handlePr ? ["code_pr"] : []), ...(spec.runScript ? ["run_script"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
     ...(!v15 || pr.piContextFiles ? [] : ["--no-context-files"]), ...(!v15 || pr.piExtensions ? [] : ["--no-extensions"]),
-    ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), "-e", spec.guardPath, ...(spec.codeAt ? ["-e", spec.codeAt.toolPath] : []), ...(spec.runScript ? ["-e", spec.runScript.toolPath] : []), ...extra];
+    ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), ...(spec.unconfined ? [] : ["-e", spec.guardPath]), ...(spec.codeAt ? ["-e", spec.codeAt.toolPath] : []), ...(spec.runScript ? ["-e", spec.runScript.toolPath] : []), ...extra];
 }
 
 export function piEnv(spec: StartSpec): Record<string, string> {
   // The guard splits these lists on the separator, so a root holding it would become two roots; an NFS root or session folder with ":" on Linux fails here on purpose.
-  if ([...spec.allowedRoots, ...(spec.writeRoots ?? []), ...(spec.fileWriteRoots ?? [])].some((r) => r.includes(path.delimiter))) throw new Error("a root contains the path separator");
-  const env: Record<string, string> = {
-    PI_CODING_AGENT_DIR: spec.agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
+  // Wiki runs confine writes; an unconfined spec with write roots is a caller bug, never a silently unguarded wiki run.
+  if (spec.unconfined && spec.writeRoots) throw new Error("an unconfined session cannot have write roots");
+  if (!spec.unconfined && [...spec.allowedRoots, ...(spec.writeRoots ?? []), ...(spec.fileWriteRoots ?? [])].some((r) => r.includes(path.delimiter))) throw new Error("a root contains the path separator");
+  // Unconfined: none of the guard's variables, so a child Pi of extensions/subagent loads no guard either (with roots but no guard path it would refuse to start).
+  const guard: Record<string, string> = spec.unconfined ? {} : {
     AGENT_ALLOWED_ROOTS: spec.allowedRoots.join(path.delimiter),
     AGENT_GUARD_PATH: spec.guardPath, // a Pi that an extension spawns (extensions/subagent) loads the same guard
     ...(spec.container ? {} : { AGENT_SHELL_CHECK: "1" }), // a container's mounts confine the shell; elsewhere the guard checks the command text
     // An empty list must still reach the guard (deny all writes): a lone delimiter, since an empty value may not survive on Windows.
     ...(spec.writeRoots ? { AGENT_WRITE_ROOTS: spec.writeRoots.join(path.delimiter) || path.delimiter } : {}),
     ...(spec.fileWriteRoots ? { AGENT_FILE_WRITE_ROOTS: spec.fileWriteRoots.join(path.delimiter) || path.delimiter } : {}),
+  };
+  const env: Record<string, string> = {
+    PI_CODING_AGENT_DIR: spec.agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
+    ...guard,
     ...(spec.codeAt?.handlePr ? { AGENT_CODE_PR: "1" } : {}), // code-tool.ts registers code_pr only then
   };
   const keys = ["PATH", ...(process.platform === "win32" ? ["SystemRoot", "USERPROFILE", "TEMP", "TMP"] : [])];

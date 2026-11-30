@@ -11,6 +11,7 @@ import { ProfileMcp } from "./ProfileMcp.tsx";
 import { ProfileSettings } from "./ProfileSettings.tsx";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
 import { PageHeader } from "../ui.tsx";
+import { Confirm } from "./Confirm.tsx";
 
 type P = { name: string; valid: boolean; error?: string };
 type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean; keyNeedsReview?: boolean };
@@ -83,10 +84,10 @@ function RuntimeWarning({ version }: { version: string }) {
 
 
 const RO = ["read", "grep", "find", "ls"], RW = ["bash", "powershell", "write", "edit"];
-type ToolsForm = { iso: string; tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string; ctx: boolean; mcp: boolean; ext: boolean; paths: ExtraPath[]; allowSp: boolean; ws: boolean; prs: boolean; repos: string; scripts: string[] };
+type ToolsForm = { iso: string; tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string; ctx: boolean; mcp: boolean; ext: boolean; paths: ExtraPath[]; allowSp: boolean; ws: boolean; prs: boolean; repos: string; scripts: string[]; free: boolean };
 const toolsOf = (pj: unknown): ToolsForm => {
   const o = (pj && typeof pj === "object" ? pj : {}) as Record<string, unknown>;
-  return { iso: typeof o.isolation === "string" ? o.isolation : "account", tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "", ctx: o.piContextFiles !== false, mcp: o.piMcp !== false, ext: o.piExtensions !== false, paths: Array.isArray(o.extraPaths) ? o.extraPaths.filter((x): x is ExtraPath => !!x && typeof x.path === "string") : [], allowSp: o.allowSessionPaths === true, ws: o.sessionWorkspace === true, prs: o.codePullRequests === true, repos: reposText(o), scripts: scriptsOf(o) };
+  return { iso: typeof o.isolation === "string" ? o.isolation : "account", tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "", ctx: o.piContextFiles !== false, mcp: o.piMcp !== false, ext: o.piExtensions !== false, paths: Array.isArray(o.extraPaths) ? o.extraPaths.filter((x): x is ExtraPath => !!x && typeof x.path === "string") : [], allowSp: o.allowSessionPaths === true, ws: o.sessionWorkspace === true, prs: o.codePullRequests === true, repos: reposText(o), scripts: scriptsOf(o), free: o.free === true };
 };
 
 // A flag is written when it is false or already in the file, so profiles that never had it stay byte-for-byte as they were.
@@ -191,16 +192,23 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const pi15 = atLeast15(runtime.version);
   const isoWarn = softIsolationWarning(tf.iso === "container", tf.paths, tf.allowSp || tf.ws);
   const needShell = tf.tools.some((t) => !RO.includes(t));
+  const [freeAsk, setFreeAsk] = useState(false);
   const saveTools = (e: React.FormEvent) => {
     e.preventDefault();
+    // Turning a profile free asks once; saving one that is already free does not.
+    if (tf.free && !(JSON.parse(orig.tools) as ToolsForm).free) { setFreeAsk(true); return; }
+    return writeTools();
+  };
+  const writeTools = () => {
+    setFreeAsk(false);
     const idle = Number(tf.idle);
-    if (needShell && !tf.shell && tf.iso === "account") { setMsg(""); setErr("bash·write·edit 등은 ‘셸 도구 허용’을 켜야 저장할 수 있습니다"); return; }
+    if (needShell && !tf.shell && tf.iso === "account" && !tf.free) { setMsg(""); setErr("bash·write·edit 등은 ‘셸 도구 허용’을 켜야 저장할 수 있습니다"); return; }
     if (!(idle > 0)) { setMsg(""); setErr("유휴 종료 시간은 0보다 큰 숫자여야 합니다"); return; }
     if (!tf.rv) { setMsg(""); setErr("런타임 버전을 고르세요"); return; }
     // Merge into the server's current profile.json (not an editor baseline), so other fields such as model are never reverted.
     return latestJson().then((o) => {
       if (!o) { setErr("profile.json을 읽을 수 없습니다"); return; }
-      return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: needShell && tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv, ...flag(o, "piContextFiles", tf.ctx), ...flag(o, "piExtensions", tf.ext), ...(tf.paths.length || "extraPaths" in o ? { extraPaths: tf.paths } : {}), ...(tf.allowSp || "allowSessionPaths" in o ? { allowSessionPaths: tf.allowSp } : {}), ...(tf.ws || "sessionWorkspace" in o ? { sessionWorkspace: tf.ws } : {}), ...(tf.prs || "codePullRequests" in o ? { codePullRequests: tf.prs } : {}), ...withRepos(o, tf.repos), ...withScripts(o, tf.scripts, Array.isArray(bundles)) } }, () => { setWarn(""); load("tools"); });
+      return save(base, { profileJson: { ...o, tools: tf.tools, allowShellWithoutContainer: needShell && tf.shell, attachLotSummary: tf.attach, idleTimeoutSec: idle, runtimeVersion: tf.rv, ...flag(o, "piContextFiles", tf.ctx), ...flag(o, "piExtensions", tf.ext), ...(tf.paths.length || "extraPaths" in o ? { extraPaths: tf.paths } : {}), ...(tf.allowSp || "allowSessionPaths" in o ? { allowSessionPaths: tf.allowSp } : {}), ...(tf.ws || "sessionWorkspace" in o ? { sessionWorkspace: tf.ws } : {}), ...(tf.prs || "codePullRequests" in o ? { codePullRequests: tf.prs } : {}), ...withRepos(o, tf.repos), ...withScripts(o, tf.scripts, Array.isArray(bundles)), ...(tf.free || "free" in o ? { free: tf.free } : {}) } }, () => { setWarn(""); load("tools"); });
     }, (e) => { setErr(errText(e)); });
   };
   const flip = (t: string, on: boolean) => setTf({ ...tf, tools: on ? [...tf.tools, t] : tf.tools.filter((x) => x !== t) });
@@ -253,11 +261,13 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       </details>
       <form className="editor" aria-label="도구·실행 설정" onSubmit={saveTools}>
         <h4>도구·실행 설정</h4>
-        <fieldset><legend>도구</legend>
+        <label><input type="checkbox" checked={tf.free} disabled={tf.iso === "container"} title={tf.iso === "container" ? "컨테이너 프로파일은 자유 프로파일이 될 수 없음" : undefined} onChange={(e) => setTf({ ...tf, free: e.target.checked })} /> 자유 프로파일</label>
+        {tf.free && <p className="alert">이 프로파일의 세션은 경로 차단과 도구 제한 없이 서버 계정 권한으로 모든 파일과 명령을 씁니다. 아래 도구 목록, 셸 도구 허용, 추가 경로, 워크스페이스 설정은 쓰이지 않습니다. 에이전트 서버에 ALLOW_FREE_PROFILES=1이 없으면 세션 시작이 422로 거절됩니다.</p>}
+        <fieldset disabled={tf.free}><legend>도구</legend>
           {[...RO, ...RW, ...tf.tools.filter((t) => ![...RO, ...RW].includes(t))].map((t) => <label key={t}><input type="checkbox" checked={tf.tools.includes(t)} onChange={(e) => flip(t, e.target.checked)} /> {t}{RO.includes(t) ? "" : " (쓰기·실행)"}</label>)}
         </fieldset>
-        {needShell && <p className="alert">쓰기·실행 도구는 서버 계정 권한으로 동작합니다. 경로 차단이 셸을 막지 못하므로 신뢰하는 프로파일에만 켜세요.</p>}
-        <label><input type="checkbox" checked={tf.shell} onChange={(e) => setTf({ ...tf, shell: e.target.checked })} /> 셸 도구 허용 (컨테이너 없이 — 경로 차단이 셸을 막지 못함)</label>
+        {needShell && !tf.free && <p className="alert">쓰기·실행 도구는 서버 계정 권한으로 동작합니다. 경로 차단이 셸을 막지 못하므로 신뢰하는 프로파일에만 켜세요.</p>}
+        <label><input type="checkbox" checked={tf.shell} disabled={tf.free} onChange={(e) => setTf({ ...tf, shell: e.target.checked })} /> 셸 도구 허용 (컨테이너 없이 — 경로 차단이 셸을 막지 못함)</label>
         <label className="field">격리<select disabled title="profile.json에서만 바꿀 수 있음" value={tf.iso}><option>{tf.iso}</option></select></label>
         <label><input type="checkbox" checked={tf.attach} onChange={(e) => setTf({ ...tf, attach: e.target.checked })} /> lot 요약 첨부</label>
         <fieldset disabled={!atLeast15(tf.rv)} title={atLeast15(tf.rv) ? undefined : PI15}><legend>Pi 1.5 자동 로드</legend>
@@ -269,7 +279,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
           {tf.ext && atLeast15(tf.rv) && <p className="alert">확장은 에이전트 서버에서 코드로 실행됩니다.</p>}
         </fieldset>
         {!atLeast15(tf.rv) && (!tf.ctx || !tf.ext) && <p className="alert">1.5 미만으로 바꾸려면 먼저 지시문 파일 읽기와 확장 자동 로드를 켜고 저장하세요(MCP 사용은 1.5 미만에서 쓰이지 않음).</p>}
-        <fieldset><legend>추가 경로</legend>
+        <fieldset disabled={tf.free}><legend>추가 경로</legend>
           {xp && !xp.roots.length && <p className="alert">서버에 <code>EXTRA_PATH_ROOTS</code>가 설정되지 않아 지금은 적용되지 않습니다</p>}
           <ul className="list">{tf.paths.map((x, i) => (
             <li key={i}><span>{x.path}</span> <span className="badge">{x.write ? "쓰기" : "읽기"}</span>
@@ -296,7 +306,9 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         </fieldset>
         <label className="field">유휴 종료 시간 (초)<input type="number" min={1} value={tf.idle} onChange={(e) => setTf({ ...tf, idle: e.target.value })} /></label>
         <label className="field">런타임 버전<select value={tf.rv} onChange={(e) => setTf({ ...tf, rv: e.target.value })}>{[...new Set([...runtimes, tf.rv])].filter(Boolean).map((v) => <option key={v}>{v}</option>)}</select></label>
-        <div className="actions">{dTools && <Unsaved />}<button className="primary">도구·실행 설정 저장</button></div>
+        <div className="actions">{dTools && <Unsaved />}{freeAsk
+          ? <Confirm text="이 프로파일의 세션은 서버 계정 권한으로 모든 파일과 명령을 씁니다" yes={() => void writeTools()} no={() => setFreeAsk(false)} />
+          : <button className="primary">도구·실행 설정 저장</button>}</div>
       </form>
       <ProfileSettings base={base} pi15={pi15} reasoning={minfo.some((m) => m.reasoning)} contextWindow={minfo.find((m) => m.ref === pick.def)?.contextWindow} onDirty={setDSet} />
       <section className="editor" aria-label="시스템 프롬프트">

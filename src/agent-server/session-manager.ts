@@ -15,7 +15,7 @@ import type { AgentAdapter, StartSpec, TurnUsage } from "./adapter.ts";
 import { appendUsage } from "./usage.ts";
 import type { UsageLine } from "./usage.ts";
 import { cleanupContainers } from "./container.ts";
-import { createSessionStart, piFilesDir, uploadsState } from "./session-start.ts";
+import { createSessionStart, FREE_OFF, piFilesDir, uploadsState } from "./session-start.ts";
 import type { StartConfig } from "./session-start.ts";
 import { SessionRunner } from "./session-runner.ts";
 import { bundleNames } from "./scripts.ts";
@@ -351,12 +351,13 @@ export class SessionManager {
     return this.sessionStart.specFor(profile, meta);
   }
 
-  async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean }> {
+  // free: the profile's sessions run unconfined here (profile.free and ALLOW_FREE_PROFILES); they take any existing folder as workspace and no extra paths.
+  async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean }> {
     this.notStopped();
     assertName("profile", profile);
     const pr = await loadProfile(this.p, profile);
-    const roots = this.cfg.extraPathRoots;
-    return { roots, sessionPaths: roots.length > 0 && pr.allowSessionPaths, container: pr.isolation === "container", workspace: roots.length > 0 && pr.sessionWorkspace };
+    const roots = this.cfg.extraPathRoots, free = pr.free && !!this.cfg.allowFreeProfiles;
+    return { roots, sessionPaths: !free && roots.length > 0 && pr.allowSessionPaths, container: pr.isolation === "container", workspace: free || (roots.length > 0 && pr.sessionWorkspace), free };
   }
 
   scriptBundles(): Promise<string[]> { return this.cfg.scriptRoot ? bundleNames(this.cfg.scriptRoot) : Promise.resolve([]); }
@@ -372,22 +373,26 @@ export class SessionManager {
     return { restarted, busy };
   }
 
-  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[]; workspace?: string }): Promise<SessionMeta> {
+  // The answer is the meta plus free: true for a free profile's session (for the gateway's audit; never written to meta.json).
+  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[]; workspace?: string }): Promise<SessionMeta & { free?: true }> {
     this.notStopped();
     assertName("profile", input.profile);
     if (input.lot !== undefined) assertName("lot", input.lot);
     const id = input.id ?? randomUUID();
     assertName("session", id);
     const profile = await loadProfile(this.p, input.profile); // 404 / 422 for an unknown or unusable profile
+    const free = profile.free;
+    if (free && !this.cfg.allowFreeProfiles) throw Object.assign(new Error(FREE_OFF), { statusCode: 422 }); // fast error; every start checks again
     const extra = input.extraPaths ?? [];
     if (extra.length) {
-      if (!profile.allowSessionPaths) throw Object.assign(new Error("this profile does not take session paths"), { statusCode: 400 });
+      if (free || !profile.allowSessionPaths) throw Object.assign(new Error("this profile does not take session paths"), { statusCode: 400 });
       await this.sessionStart.resolveExtra(extra, input.profile); // checked now for a fast error; the session meta keeps the paths as sent
     }
     if (input.workspace) {
-      if (!profile.sessionWorkspace) throw Object.assign(new Error("this profile does not take a workspace"), { statusCode: 400 });
+      if (!free && !profile.sessionWorkspace) throw Object.assign(new Error("this profile does not take a workspace"), { statusCode: 400 });
       if (input.lot) throw Object.assign(new Error("a workspace session cannot have a lot"), { statusCode: 400 });
-      await this.sessionStart.resolveExtra([{ path: input.workspace, write: true }], input.profile); // fast error; the meta keeps the value as sent
+      // Fast error; the meta keeps the value as sent.
+      if (free) await this.sessionStart.freeWorkspace(input.workspace); else await this.sessionStart.resolveExtra([{ path: input.workspace, write: true }], input.profile);
     }
     if (await readJson<SessionMeta>(this.metaFile(input.profile, id))) throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
     const now = new Date().toISOString();
@@ -398,7 +403,7 @@ export class SessionManager {
     };
     await mkdir(piFilesDir(this.p.sessionDir(input.profile, id), meta), { recursive: true });
     await writeJson(this.metaFile(input.profile, id), meta);
-    return meta;
+    return free ? { ...meta, free: true } : meta;
   }
 
   async list(profile: string): Promise<SessionMeta[]> {

@@ -63,7 +63,7 @@ if (env.CODE_REPOS_FILE) {
 const manager = new SessionManager({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
   localRunDir, extraPathRoots, scriptRoot, scriptTimeoutSec, adapters: { pi: piAdapter },
-  container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), library,
+  container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), library, allowFreeProfiles: env.ALLOW_FREE_PROFILES === "1",
 });
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });
 await manager.start();

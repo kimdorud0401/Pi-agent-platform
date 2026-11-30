@@ -38,6 +38,33 @@ test("piArgs", () => {
   assert.deepEqual(piArgs(spec, ["--fork", "f"]).slice(-2), ["--fork", "f"]);
 });
 
+test("unconfined: --tools *, 가드 -e 없음, 가드 환경변수 없음; 확장 도구 -e는 남음", () => {
+  const spec = fakeSpec({ unconfined: true, fileWriteRoots: ["/w"], codeAt: { toolPath: "/code-tool.ts", handle: async () => "" }, runScript: { toolPath: "/script-tool.ts", handle: async () => "" } });
+  spec.profile = { ...spec.profile, free: true, tools: ["read"] };
+  const a = piArgs(spec);
+  assert.equal(a[a.indexOf("--tools") + 1], "*");
+  assert.ok(!a.includes(spec.guardPath));
+  assert.deepEqual(a.slice(a.indexOf("--no-approve") + 1), ["-e", "/code-tool.ts", "-e", "/script-tool.ts"]);
+  const env = piEnv(spec);
+  for (const k of ["AGENT_ALLOWED_ROOTS", "AGENT_GUARD_PATH", "AGENT_SHELL_CHECK", "AGENT_FILE_WRITE_ROOTS", "AGENT_WRITE_ROOTS"]) assert.equal(env[k], undefined, k);
+  assert.equal(env.PI_CODING_AGENT_DIR, spec.agentDir);
+  // A wiki run (writeRoots) is never unconfined.
+  assert.throws(() => piEnv({ ...spec, writeRoots: ["/w"] }), /unconfined session cannot have write roots/);
+});
+
+test("free 프로파일이어도 unconfined가 없는 spec(위키 실행 등)은 가드와 그 루트를 그대로 받음", () => {
+  const spec = fakeSpec({ writeRoots: ["/w"] });
+  spec.profile = { ...spec.profile, free: true };
+  const a = piArgs(spec);
+  assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls");
+  assert.deepEqual(a.slice(-2), ["-e", spec.guardPath]);
+  const env = piEnv(spec);
+  assert.equal(env.AGENT_ALLOWED_ROOTS, spec.allowedRoots.join(path.delimiter));
+  assert.equal(env.AGENT_GUARD_PATH, spec.guardPath);
+  assert.equal(env.AGENT_SHELL_CHECK, "1");
+  assert.equal(env.AGENT_WRITE_ROOTS, "/w");
+});
+
 test("piArgs: 플래그 false면 --no-context-files/--no-extensions/--no-mcp, 순서 고정", () => {
   const spec = fakeSpec();
   spec.profile = { ...spec.profile, piContextFiles: false, piMcp: false, piExtensions: false, mcpTools: ["codemode"] };

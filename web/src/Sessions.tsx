@@ -14,19 +14,21 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const [list, setList] = useState<SessionMeta[]>([]);
   const [err, setErr] = useState("");
   const [newLot, setNewLot] = useState("");
-  const [xp, setXp] = useState<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean } | null>(null);
+  const [xp, setXp] = useState<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean } | null>(null);
   const [paths, setPaths] = useState<ExtraPath[]>([]);
   const [root, setRoot] = useState(""), [sub, setSub] = useState(""), [subW, setSubW] = useState(false), [pathErr, setPathErr] = useState("");
   useEffect(() => {
     let live = true;
     setPaths([]); setSub(""); setSubW(false); setPathErr(""); setXp(null); setRoot(""); setWsRoot(""); setWsSub(""); setWsErr("");
-    api<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(profile)}`).then((x) => { if (live) { setXp(x); setRoot(x.roots[0] ?? ""); } }, () => { if (live) setXp(null); });
+    api<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(profile)}`).then((x) => { if (live) { setXp(x); setRoot(x.roots[0] ?? ""); } }, () => { if (live) setXp(null); });
     return () => { live = false; };
   }, [profile]);
   const [wsRoot, setWsRoot] = useState(""), [wsSub, setWsSub] = useState(""), [wsErr, setWsErr] = useState("");
-  const wsOn = !!xp?.workspace && xp.roots.length > 0;
-  const hasWs = wsOn && wsRoot !== "";
-  const isoWarn = xp ? softIsolationWarning(xp.container, hasWs ? [{ path: wsRoot, write: true }, ...paths] : paths, false) : "";
+  // A free profile takes any absolute folder: typed whole, no root to pick.
+  const free = !!xp?.free;
+  const wsOn = !!xp?.workspace && (free || xp.roots.length > 0);
+  const hasWs = wsOn && (free ? wsSub.trim() !== "" : wsRoot !== "");
+  const isoWarn = xp && !free ? softIsolationWarning(xp.container, hasWs ? [{ path: wsRoot, write: true }, ...paths] : paths, false) : "";
   const addPath = () => {
     const full = joinUnder(root, sub);
     if (full === null) { setPathErr("하위 경로는 상대 경로여야 하고 ..를 쓸 수 없습니다"); return; }
@@ -46,7 +48,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     try { const s = await f(); reload(); if (s) onSelect(s); } catch (e) { setErr(errText(e)); }
   };
   const create = () => {
-    const ws = hasWs ? workspacePath(wsRoot, wsSub) : undefined;
+    const ws = !hasWs ? undefined : free ? wsSub.trim() : workspacePath(wsRoot, wsSub);
     if (ws === null) { setWsErr("하위 경로는 상대 경로여야 하고 ..를 쓸 수 없습니다"); return; }
     setWsErr("");
     return run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(ws ? { workspace: ws } : newLot ? { lot: newLot } : {}), ...(paths.length ? { extraPaths: paths } : {}) } }).then((s) => { setNewLot(""); setPaths([]); setWsRoot(""); setWsSub(""); return s; }));
@@ -121,7 +123,8 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       )}
       <div className="new">
         <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" disabled={hasWs} title={hasWs ? "작업 폴더 세션은 lot에 묶을 수 없습니다" : undefined} value={newLot} onChange={(e) => setNewLot(e.target.value)} />
-        {wsOn && (
+        {wsOn && free && <input aria-label="작업 폴더 절대 경로" placeholder="작업 폴더 절대 경로 (선택)" value={wsSub} onChange={(e) => setWsSub(e.target.value)} />}
+        {wsOn && !free && (
           <>
             <select aria-label="작업 폴더 상위 폴더" value={wsRoot} onChange={(e) => { setWsRoot(e.target.value); setWsErr(""); }}><option value="">작업 폴더 없음</option>{xp!.roots.map((r) => <option key={r}>{r}</option>)}</select>
             <input aria-label="작업 폴더 하위 경로" placeholder="작업 폴더 하위 경로 (선택)" disabled={!hasWs} value={wsSub} onChange={(e) => { setWsSub(e.target.value); setWsErr(""); }} />

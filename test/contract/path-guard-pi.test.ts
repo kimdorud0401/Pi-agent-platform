@@ -21,7 +21,7 @@ const MARKER = `SECRET-MARKER-${Date.now()}-${Math.random().toString(36).slice(2
 const INSIDE_TEXT = `inside-content-${Math.random().toString(36).slice(2)}`;
 
 // Runs one tool call through real Pi and returns the tool-result text the model received next.
-async function run(tool: string, args: (d: { root: string; outside: string }) => object): Promise<string> {
+async function run(tool: string, args: (d: { root: string; outside: string }) => object, over: Partial<StartSpec> = {}): Promise<string> {
   const m = await startFakeModel();
   const base = mkdtempSync(path.join(tmpdir(), "pg-pi-"));
   const root = path.join(base, "root");
@@ -36,7 +36,7 @@ async function run(tool: string, args: (d: { root: string; outside: string }) =>
     name: "p", agent: "pi", runtimeVersion: "1", model: "internal/fake", tools: ["read", "grep", "find", "ls"], isolation: "account",
     allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], free: false, idleTimeoutSec: 600, agentDir,
   };
-  const spec: StartSpec = { profile, cliPath: process.env.PI_CLI ?? "", agentDir, sessionDir, sessionId: "s1", cwd: root, allowedRoots: [root, sessionDir], guardPath: GUARD };
+  const spec: StartSpec = { profile: { ...profile, free: over.unconfined === true }, cliPath: process.env.PI_CLI ?? "", agentDir, sessionDir, sessionId: "s1", cwd: root, allowedRoots: [root, sessionDir], guardPath: GUARD, ...over };
   const h = await piAdapter.start(spec);
   try {
     m.queueToolCall(tool, args({ root, outside }));
@@ -53,6 +53,14 @@ const T = { skip, timeout: 30000 };
 
 test("실제 Pi: 허용 밖 절대경로 read는 차단", T, async () =>
   blocked(await run("read", ({ outside }) => ({ path: path.join(outside, "secret.txt") }))));
+
+test("실제 Pi: unconfined(자유 프로파일)면 허용 밖 read와 ls도 성공 — 경로 차단이 실리지 않음", T, async () => {
+  const out = await run("read", ({ outside }) => ({ path: path.join(outside, "secret.txt") }), { unconfined: true });
+  assert.ok(out.includes(MARKER), out);
+  assert.ok(!out.includes(REASON));
+  const ls = await run("ls", ({ outside }) => ({ path: outside }), { unconfined: true });
+  assert.ok(ls.includes("secret.txt"), ls);
+});
 
 test("실제 Pi: 허용 안 파일 read는 성공", T, async () => {
   const out = await run("read", ({ root }) => ({ path: path.join(root, "inside.txt") }));

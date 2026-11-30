@@ -122,6 +122,19 @@ test("workspace: 만든 뒤 폴더가 지워지면 시작 422, 실행 폴더를 
   assert.equal(existsSync(path.join(localRunDir, "p1", s.id)), false);
 });
 
+test("자유 프로파일: unconfined spec, 워크스페이스가 cwd, [추가 경로] 묶음 없음; 서버가 허용하지 않으면 422이고 실행 폴더를 만들지 않음", async () => {
+  const { startWith, load, meta, localRunDir, A, B, writeProfile } = startSetup();
+  writeProfile({ free: true, extraPaths: [{ path: B, write: true }] });
+  const spec = await startWith({ allowFreeProfiles: true }).specFor(await load(), meta({ workspace: A }));
+  assert.equal(spec.unconfined, true);
+  assert.equal(spec.cwd, A);
+  assert.ok(!spec.allowedRoots.includes(B));
+  assert.ok(!readFileSync(path.join(spec.agentDir, "APPEND_SYSTEM.md"), "utf8").includes("[추가 경로]"));
+  const s = meta();
+  await assert.rejects(startWith().specFor(await load(), s), (e: any) => e.statusCode === 422 && /ALLOW_FREE_PROFILES/.test(e.message));
+  assert.equal(existsSync(path.join(localRunDir, "p1", s.id)), false);
+});
+
 // code_at: a fake CodeRepos stands in for the git work.
 function codeSetup(profileExtra: object = { codeRepos: ["r1", "gone"] }) {
   const s = startSetup(profileExtra);

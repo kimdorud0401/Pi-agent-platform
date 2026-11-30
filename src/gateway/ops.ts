@@ -53,7 +53,7 @@ export const schemas = {
 export type Up = { status: number; type: string; body: AsyncIterable<Buffer | string> };
 export type OpResult = { status: number; body?: unknown };
 // agentCall: the request carries AGENT_CALL_HEADER (a Pi session calling through MCP); its messages and history reads never queue.
-export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string; extraWrite?: string[] }) => void; agentCall?: boolean };
+export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string; extraWrite?: string[]; free?: "1" }) => void; agentCall?: boolean };
 export const AGENT_CALL_HEADER = "x-agent-call";
 export type SessionRef = { profile: string; id: string };
 export type MessageArgs = SessionRef & { message: string; timeoutSec?: number; files?: string[] };
@@ -98,9 +98,10 @@ export function publicBlock(block: string): string {
 }
 
 // Upstream status as is; the parsed JSON body loses the internal ownerAddr, an empty body stays undefined.
-// The one place a session's metadata leaves the gateway: the agent server's extraPaths stay inside (it keeps and uses them).
+// The one place a session's metadata leaves the gateway: the agent server's extraPaths stay inside (it keeps and uses them),
+// and so does the create answer's free (read for the audit only).
 export function publicSession(r: OpResult): OpResult {
-  const strip = (m: unknown) => (m && typeof m === "object" ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== "extraPaths")) : m);
+  const strip = (m: unknown) => (m && typeof m === "object" ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== "extraPaths" && k !== "free")) : m);
   return r.status === 200 && r.body !== undefined ? { ...r, body: Array.isArray(r.body) ? r.body.map(strip) : strip(r.body) } : r;
 }
 
@@ -271,14 +272,16 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
       profileOk(c, profile);
       const r = await toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { ...(lot ? { lot } : {}), ...(name ? { name } : {}), ...(workspace ? { workspace } : {}), ...(extraPaths?.length ? { extraPaths } : {}) }));
       // ctx.audit replaces the entry, so the name and lot checked above are passed again.
-      const made = r.status >= 200 && r.status < 300 ? (r.body as { id?: unknown; workspace?: unknown; extraPaths?: unknown } | undefined) : undefined;
+      const made = r.status >= 200 && r.status < 300 ? (r.body as { id?: unknown; workspace?: unknown; extraPaths?: unknown; free?: unknown } | undefined) : undefined;
       const sent = made?.extraPaths;
       // The workspace is audited from the response: that is the path the agent server actually set.
       const extraWrite = [...new Set([
         ...(typeof made?.workspace === "string" ? [made.workspace] : []),
         ...(Array.isArray(sent) ? (sent as { path: string; write?: boolean }[]).filter((x) => x.write === true).map((x) => x.path) : []),
       ])];
-      if (extraWrite.length) ctx.audit({ profile, ...(lot !== undefined ? { lot } : {}), ...(typeof made?.id === "string" ? { id: made.id } : {}), extraWrite });
+      // A free profile's session is audited without any path too (it can write anywhere); the agent server's answer says so.
+      const free = made?.free === true;
+      if (extraWrite.length || free) ctx.audit({ profile, ...(lot !== undefined ? { lot } : {}), ...(typeof made?.id === "string" ? { id: made.id } : {}), ...(extraWrite.length ? { extraWrite } : {}), ...(free ? { free: "1" as const } : {}) });
       return publicSession(r); // after the audit above, which reads the paths from the answer
     },
 

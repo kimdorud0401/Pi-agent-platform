@@ -574,6 +574,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 - `isolation`: `"account"`(기본) 또는 `"container"`. `"container"`는 세션을 컨테이너 안에서 실행합니다(13장). 에이전트 서버에 컨테이너 설정(`CONTAINER_*`)이 없으면 세션을 시작할 때 422로 거절됩니다.
 - `allowShellWithoutContainer`: 불리언, 기본 `false`.
+- `free`: 불리언, 기본 `false`. 자유 프로파일입니다. `true`이고 에이전트 서버에 `ALLOW_FREE_PROFILES=1`이 있으면 세션이 경로 차단과 도구 제한 없이 돕니다. `"isolation": "container"`와 함께 쓰면 422입니다(19장 "자유 프로파일").
 - `attachLotSummary`: 불리언, 기본 `true`. lot 세션의 메시지마다 lot 요약을 붙입니다(6장).
 - `idleTimeoutSec`: 양수, 기본 600. 요청이 없으면 이 시간(초) 뒤 Pi 프로세스를 내립니다.
 - `responseSchema`: 선택, JSON Schema 객체. 넣으면 답은 이 형식에 맞는 JSON이어야 합니다. 맞지 않으면 서버가 형식을 알려 주며 한 번 다시 묻고, 그래도 맞지 않으면 502 `agent response does not match the response schema`로 끝납니다. MCP `send_message`의 결과에는 `structured`로도 옵니다.
@@ -826,6 +827,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `CODE_TIMEOUT_SEC` | 아니오 | 300 | `code_at`·`code_pr` 한 번의 제한 시간(초). 1~3600 |
 | `SCRIPT_ROOT` | 아니오 | `<NFS>/agent/run_script` | 스크립트 묶음 폴더들이 있는 스크립트 뿌리(23장). 기본 위치에 폴더가 없으면 묶음이 없는 것으로 보고 정상 시작합니다. 직접 준 값이 절대 경로가 아니거나, 있는 폴더가 아니거나, `EXTRA_PATH_ROOTS`·`LIBRARY_ROOTS`·`LOCAL_RUN_DIR`·세션 폴더·프로파일 폴더·`LOG_ROOT`·lot과 라이브러리 결과 폴더·`code/`와 겹치면 시작 실패. 관문과 로그 구조화 서비스도 이 값을 읽어 겹치는 라이브러리 원본을 막으므로 세 서비스에 같은 값을 줍니다(23장) |
 | `SCRIPT_TIMEOUT_SEC` | 아니오 | 300 | `run_script` 한 번의 제한 시간(초). 1~86400. 넘으면 프로세스 트리를 끝냅니다 |
+| `ALLOW_FREE_PROFILES` | 아니오 | 끔 | `1`이면 이 서버에서 자유 프로파일(`profile.json`의 `"free": true`)의 세션이 시작됩니다. 다른 값이거나 없으면 그 세션을 만들 때와 시작할 때 422입니다(19장 "자유 프로파일"). 모든 에이전트 서버에 같은 값을 줍니다 |
 
 주의: `SESSION_RETENTION_DAYS`를 켜기 전에 관리 화면 **세션**에서 지워질 대상을 확인합니다. 지운 세션은 되돌릴 수 없습니다.
 
@@ -1375,7 +1377,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 ### 참고: 감사 로그
 
-- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로(event `session_paths`, 19장).
+- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장).
 - 본문, 키, 비밀번호는 기록하지 않습니다.
 - 파일은 `<NFS>/agent/audit/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`입니다(날짜는 UTC, 관문마다 파일이 따로라 여러 대가 한 파일에 덧붙이지 않습니다). 한 줄이 JSON 하나입니다.
 - 90일이 지난 파일은 시작할 때와 하루마다 지웁니다.
@@ -2756,7 +2758,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 ### 잘 됐는지 확인하는 방법
 
-- `GET /v1/extra-paths?profile=<프로파일>`이 `{ roots, sessionPaths, container, workspace }`를 줍니다. `roots`에 루트가 보이면 서버에 적용된 것입니다.
+- `GET /v1/extra-paths?profile=<프로파일>`이 `{ roots, sessionPaths, container, workspace, free }`를 줍니다. `roots`에 루트가 보이면 서버에 적용된 것입니다.
 - 그 프로파일로 새 세션을 만들면 시스템 지시에 `[추가 경로]` 목록이 붙고, 에이전트가 그 폴더를 읽을 수 있습니다.
 
 ### 안 될 때
@@ -2823,7 +2825,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 - `allowSessionPaths`가 `true`이면 사용자가 세션을 만들 때 루트를 고르고 그 아래 경로를 입력합니다(최대 8개, 같은 모양).
 - 웹과 API에서 세션을 만들 때만 할 수 있습니다. MCP `create_session` 도구로는 붙일 수 없습니다(12장).
-- `GET /v1/extra-paths?profile=<프로파일>`은 호출자가 그 프로파일을 쓸 수 있을 때 `{ roots, sessionPaths, container, workspace }`를 돌려줍니다. `sessionPaths`는 서버에 루트가 있고 프로파일의 `allowSessionPaths`가 `true`일 때만 `true`입니다. `container`는 그 프로파일이 컨테이너에서 도는지 알려 줍니다. `workspace`는 아래 워크스페이스 절에 있습니다.
+- `GET /v1/extra-paths?profile=<프로파일>`은 호출자가 그 프로파일을 쓸 수 있을 때 `{ roots, sessionPaths, container, workspace, free }`를 돌려줍니다. `sessionPaths`는 서버에 루트가 있고 프로파일의 `allowSessionPaths`가 `true`이며 자유 프로파일이 아닐 때만 `true`입니다. `container`는 그 프로파일이 컨테이너에서 도는지 알려 줍니다. `workspace`는 아래 워크스페이스 절에, `free`는 아래 "자유 프로파일" 절에 있습니다.
 - `POST /v1/sessions`는 `extraPaths` 필드를 받습니다. 세션의 추가 경로는 요청에만 있고, 세션 응답(`POST`·`GET /v1/sessions`, 이름·모델 바꾸기의 답, MCP `list_sessions`·`create_session`)에는 담기지 않습니다. 응답에는 `workspace`가 그대로 남습니다. 에이전트 서버와 `meta.json`은 경로를 그대로 저장하고 씁니다.
 - `allowSessionPaths`를 나중에 끄면, 그 설정으로 만들어진 세션은 다음 시작 때 422 `this profile no longer takes session paths; create a new session`으로 거절됩니다. 그 세션은 새로 만들어야 합니다.
 
@@ -2846,6 +2848,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 ### 참고: 감사 기록
 
 - 세션을 만들 때 그 세션 자신에게 붙인 쓰기 경로가 하나 이상 있으면 감사 로그에 `session_paths` 이벤트가 남습니다. 사용자, 프로파일, 세션 id, 쓰기 경로(`extraWrite`, 경로마다 200자까지)가 들어갑니다.
+- 자유 프로파일의 세션을 만들면 경로가 없어도 `session_paths` 이벤트가 남고 `"free": "1"`이 붙습니다. MCP `create_session`으로 만든 것도 남습니다(`route`가 `mcp`). 관리 화면 **감사 로그**의 대상 칸에는 "자유 프로파일"이 붙습니다.
 - 읽기 전용 경로는 기록하지 않습니다. 프로파일에서 오는 쓰기 경로는 세션마다 기록하지 않습니다. 프로파일을 바꾼 것이 관리 변경으로 기록됩니다.
 - 관리 화면 **감사 로그**에서는 "세션 쓰기 경로"로 보입니다.
 
@@ -2875,7 +2878,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 웹 화면: 새 세션 칸의 "작업 폴더"에서 루트를 고르고 하위 경로를 적습니다(비우면 루트 폴더 자체가 작업 폴더입니다). "작업 폴더 없음"을 고르면 보통 세션입니다.
 - API: `POST /v1/sessions`에 `workspace`를 절대 경로로 보냅니다(1024자 이하). 예: `{"profile":"lot-status","name":"tool","workspace":"/data/work/tool"}`.
 - 목록: 세션은 워크스페이스 경로별로 묶입니다. 폴더 줄의 `+`는 같은 폴더에 새 세션을 만듭니다. 묶음은 세션에 저장된 값에서 만들어지므로, 세션이 하나도 없는 폴더는 목록에 나오지 않습니다. 검색("이름·lot·작업 폴더 검색")은 워크스페이스 경로도 봅니다.
-- `GET /v1/extra-paths?profile=<프로파일>` 응답의 `workspace`가 `true`이면(서버에 루트가 있고 프로파일의 `sessionWorkspace`가 `true`) 그 프로파일에서 워크스페이스를 쓸 수 있습니다.
+- `GET /v1/extra-paths?profile=<프로파일>` 응답의 `workspace`가 `true`이면(서버에 루트가 있고 프로파일의 `sessionWorkspace`가 `true`, 또는 `free`가 `true`) 그 프로파일에서 워크스페이스를 쓸 수 있습니다.
 - 감사 기록: 워크스페이스 경로는 `session_paths` 이벤트의 쓰기 경로(`extraWrite`)에 남습니다.
 
 #### 거절되는 경우
@@ -2902,6 +2905,42 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 6. 여러 서버로 늘리면 모든 에이전트 서버에서 같은 경로로 그 폴더가 보여야 합니다.
 
 `piContextFiles`가 켜진 프로파일이면 Pi는 작업 폴더와 그 위의 모든 상위 폴더에서 `AGENTS.md`·`CLAUDE.md`를 읽어 프롬프트에 넣습니다. 워크스페이스 바깥 상위 폴더의 파일도 들어간다는 뜻입니다. 워크스페이스의 `.pi` 폴더(확장, 설정)는 싣지 않습니다. 둘 다 Pi 1.5.2 코드를 읽어 확인했고, 실제로 돌려 확인하지는 않았습니다.
+
+### 자유 프로파일
+
+세션을 가두는 제약이 하나도 없는 프로파일입니다. 그 세션은 서버 계정이 닿는 모든 폴더와 모든 도구를 씁니다. 받아들인 위험과 운영자가 할 일은 `docs/free-profile-cautions.md`에, 결정은 `docs/adr/0004-free-profile-runs-without-the-path-guard.md`에 있습니다.
+
+#### 켜는 법
+
+1. 에이전트 서버 환경 변수에 `ALLOW_FREE_PROFILES=1`을 적고 다시 시작합니다. 모든 에이전트 서버에 같은 값을 줍니다. 이 값이 없는 서버는 자유 프로파일의 세션을 만들지도 시작하지도 않습니다.
+2. 프로파일 `profile.json`에 `"free": true`를 적습니다. 관리 화면에서는 프로파일의 "도구·실행 설정"에서 "자유 프로파일"을 켜고 저장합니다. 켜서 저장할 때 확인 문구 "이 프로파일의 세션은 서버 계정 권한으로 모든 파일과 명령을 씁니다"가 한 번 나옵니다.
+3. 이 프로파일은 믿을 수 있는 키와 사용자에게만 줍니다.
+
+#### 달라지는 것
+
+- 경로 차단 확장(`path-guard.ts`)을 싣지 않습니다. 읽기·쓰기 경로와 셸 명령 글을 검사하지 않습니다. 확장(`extensions/subagent`)이 띄우는 자식 Pi에도 경로 차단이 없습니다.
+- Pi에 `--tools *`를 넘겨 등록된 도구가 모두 켜집니다. `tools`는 쓰이지 않고 `allowShellWithoutContainer`가 없어도 됩니다. MCP 서버와 스크립트 묶음은 배정한 것만 있습니다.
+- 프로파일의 `extraPaths`, `allowSessionPaths`, `sessionWorkspace`는 쓰이지 않습니다. 세션을 만들 때 `extraPaths`를 보내면 400 `this profile does not take session paths`입니다.
+- 워크스페이스는 `sessionWorkspace`와 `EXTRA_PATH_ROOTS`에 상관없이 받습니다. 있는 절대 경로 폴더면 어디든 됩니다(금지 구역 검사 없음). 시스템 지시에 `[추가 경로]` 묶음은 붙지 않습니다. MCP `create_session`은 여전히 워크스페이스를 받지 않습니다.
+- 기본 작업 폴더는 그대로입니다(세션 폴더, lot 세션은 lot 결과 폴더).
+- `--no-approve`는 그대로라 작업 폴더의 프로젝트 파일(`.pi`)은 자동으로 싣지 않습니다.
+- `GET /v1/extra-paths?profile=<프로파일>` 응답의 `free`가 `true`입니다(프로파일이 `"free": true`이고 그 서버에 `ALLOW_FREE_PROFILES=1`이 있을 때). 이때 `workspace`는 `true`, `sessionPaths`는 `false`입니다. 웹 채팅 화면은 세션 머리에 "자유" 표시를 보여 주고, 새 세션 칸에서 작업 폴더를 절대 경로로 받습니다.
+- 에이전트 서버 로그에 세션을 시작할 때마다 `session <프로파일>/<id> started as a free profile: no path guard, every tool` 한 줄이 남습니다.
+- 세션 만들기는 감사 로그에 `session_paths`(`"free": "1"`)로 남습니다. 웹, `POST /v1/sessions`, MCP `create_session`, 메신저 연결 모두 같습니다.
+- 위키 실행(로그 구조화 서비스)은 자유 프로파일을 써도 경로 차단을 그대로 받습니다.
+
+#### 거절되는 경우
+
+| 언제 | 상태 | 메시지 | 뜻과 조치 |
+|---|---|---|---|
+| 프로파일 저장 | 422 | `profile "<이름>": free cannot be used with isolation "container"` | 컨테이너 프로파일은 자유 프로파일이 될 수 없습니다 |
+| 프로파일 저장 | 422 | `profile "<이름>": free must be a boolean` | `free`는 `true`나 `false`만 씁니다 |
+| 만들 때, 시작할 때 | 422 | `free profiles are not allowed on this server (ALLOW_FREE_PROFILES)` | 그 에이전트 서버에 `ALLOW_FREE_PROFILES=1`이 없습니다. 프로파일 저장은 됩니다 |
+| 만들 때, 시작할 때 | 422 | `workspace "<경로>" is not an existing directory` | 절대 경로가 아니거나 없는 폴더입니다 |
+
+#### 일반 프로파일로 되돌릴 때
+
+이미 있는 세션은 그대로 두고, 다음에 시작할 때 새 설정을 따릅니다. 자유 프로파일일 때 잡은 워크스페이스가 일반 규칙에 맞지 않으면(루트 밖, 금지 구역, 또는 `sessionWorkspace`가 꺼짐) 위 워크스페이스 절 "거절되는 경우"의 시작할 때 422(`this profile no longer takes a workspace; create a new session` 또는 `extra path "<경로>" is not an existing directory inside an allowed root`)로 시작하지 않습니다. 그 세션은 새로 만듭니다. 일반 프로파일을 자유 프로파일로 바꾸면 그 전에 만든 세션에는 `free` 감사 줄이 없습니다.
 
 ## 20. 코드 저장소 읽기 (`code_at`, `code_pr`)
 
@@ -3559,7 +3598,7 @@ npm run start:review-bridge
 
 ### 참고: 보호
 
-- 스크립트 뿌리는 세션의 허용 경로, 쓰기 경로, 컨테이너 연결 폴더 어디에도 들어가지 않습니다. 컨테이너에는 도구 확장 파일(`src/agent-server/script-tool.ts`) 하나만 읽기 전용으로 붙습니다.
+- 스크립트 뿌리는 세션의 허용 경로, 쓰기 경로, 컨테이너 연결 폴더 어디에도 들어가지 않습니다. 컨테이너에는 도구 확장 파일(`src/agent-server/script-tool.ts`) 하나만 읽기 전용으로 붙습니다. 자유 프로파일(19장 "자유 프로파일")의 세션은 예외로, 경로 차단이 없어 스크립트 뿌리도 읽고 고칠 수 있습니다.
 - 스크립트 뿌리는 추가 경로, 워크스페이스, 라이브러리 원본의 금지 구역에 들어갑니다. 그 안의 경로를 붙이려 하면 422입니다.
 - 라이브러리 원본: 관문은 스크립트 뿌리와 겹치는(그 안, 같은 곳, 그것을 품은 곳. 심볼릭 링크는 따라간 실제 경로로) 자료 위치의 저장을 422로 거절합니다. 이미 등록된 그런 카테고리는 로그 구조화 서비스가 정제하지 않고(로그에 카테고리마다 한 번 경고), 에이전트 서버도 세션에 붙이지 않으며, 현황 화면에 경고가 보입니다. 세 서비스 모두 `SCRIPT_ROOT`를 읽고, 값이 없으면 기본 위치 `<NFS>/agent/run_script`를 씁니다. 에이전트 서버만 폴더가 있는지와 다른 폴더와의 겹침을 검사합니다. 관문과 로그 구조화 서비스는 절대 경로인지만 봅니다(스크립트 뿌리는 에이전트 서버 호스트에 있을 수 있어 그 호스트에서는 없을 수 있습니다). 로그 구조화 서비스는 `LOG_ROOT`와 겹치는 값으로는 시작하지 않습니다.
 

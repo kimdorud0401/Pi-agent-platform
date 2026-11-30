@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
 import { AgentStartError, ModelError, _stats, piAdapter, piArgs, piEnv } from "../../src/agent-server/pi-adapter.ts";
+import { confinementArgs } from "../../extensions/subagent/gateway-args.ts";
 import type { Profile } from "../../src/shared/profile.ts";
 import type { AgentEvent } from "../../src/shared/types.ts";
 import { startFakeModel } from "../fixtures/fake-model.mjs";
@@ -16,7 +17,7 @@ const tmp = () => mkdtempSync(path.join(tmpdir(), "pi-adapter-"));
 
 const profile = (agentDir: string, model = "internal/m"): Profile => ({
   name: "p", agent: "pi", runtimeVersion: "1.5.2", model, tools: ["read", "grep", "find", "ls"], isolation: "account",
-  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], idleTimeoutSec: 600, agentDir,
+  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], free: false, idleTimeoutSec: 600, agentDir,
 });
 const mkSpec = (cliPath: string, over: Partial<StartSpec> = {}): StartSpec => {
   const root = tmp();
@@ -36,6 +37,36 @@ test("piArgs", () => {
   assert.deepEqual(piArgs(spec), ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", "s1",
     "--tools", "read,grep,find,ls", "--model", "internal/m", "--no-approve", "-e", spec.guardPath]);
   assert.deepEqual(piArgs(spec, ["--fork", "f"]).slice(-2), ["--fork", "f"]);
+});
+
+test("unconfined: --tools *, 가드 -e 없음, 가드 환경변수 없음; 확장 도구 -e는 남음", () => {
+  const spec = fakeSpec({ unconfined: true, fileWriteRoots: ["/w"], codeAt: { toolPath: "/code-tool.ts", handle: async () => "" }, runScript: { toolPath: "/script-tool.ts", handle: async () => "" } });
+  spec.profile = { ...spec.profile, free: true, tools: ["read"] };
+  const a = piArgs(spec);
+  assert.equal(a[a.indexOf("--tools") + 1], "*");
+  assert.ok(!a.includes(spec.guardPath));
+  assert.deepEqual(a.slice(a.indexOf("--no-approve") + 1), ["-e", "/code-tool.ts", "-e", "/script-tool.ts"]);
+  const env = piEnv(spec);
+  for (const k of ["AGENT_ALLOWED_ROOTS", "AGENT_GUARD_PATH", "AGENT_SHELL_CHECK", "AGENT_FILE_WRITE_ROOTS", "AGENT_WRITE_ROOTS"]) assert.equal(env[k], undefined, k);
+  assert.equal(env.PI_CODING_AGENT_DIR, spec.agentDir);
+  // A child Pi of extensions/subagent gets no guard from this env (and does not refuse to start); a confined parent's child does.
+  assert.deepEqual(confinementArgs(a, env), ["--no-extensions", "--no-mcp", "--no-approve"]);
+  assert.deepEqual(confinementArgs(piArgs(fakeSpec()), piEnv(fakeSpec())).slice(-2), ["-e", GUARD]);
+  // A wiki run (writeRoots) is never unconfined.
+  assert.throws(() => piEnv({ ...spec, writeRoots: ["/w"] }), /unconfined session cannot have write roots/);
+});
+
+test("free 프로파일이어도 unconfined가 없는 spec(위키 실행 등)은 가드와 그 루트를 그대로 받음", () => {
+  const spec = fakeSpec({ writeRoots: ["/w"] });
+  spec.profile = { ...spec.profile, free: true };
+  const a = piArgs(spec);
+  assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls");
+  assert.deepEqual(a.slice(-2), ["-e", spec.guardPath]);
+  const env = piEnv(spec);
+  assert.equal(env.AGENT_ALLOWED_ROOTS, spec.allowedRoots.join(path.delimiter));
+  assert.equal(env.AGENT_GUARD_PATH, spec.guardPath);
+  assert.equal(env.AGENT_SHELL_CHECK, "1");
+  assert.equal(env.AGENT_WRITE_ROOTS, "/w");
 });
 
 test("piArgs: 플래그 false면 --no-context-files/--no-extensions/--no-mcp, 순서 고정", () => {

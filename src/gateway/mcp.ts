@@ -22,6 +22,7 @@ const { message, timeoutSec } = schemas.message.properties;
 const out = (required: string[], properties: object = {}) => ({ type: "object", required, properties });
 const sessionOut = out(["id", "profile", "owner"]);
 // Same as the HTTP create schema but without extraPaths and workspace: MCP sessions never get either (their writes would go unaudited).
+// A free profile's session made here reaches every folder anyway; logTool audits its creation (session_paths with free).
 const { extraPaths: _noExtraPaths, workspace: _noWorkspace, ...createProps } = schemas.create.properties;
 const createSession = { ...schemas.create, properties: createProps };
 

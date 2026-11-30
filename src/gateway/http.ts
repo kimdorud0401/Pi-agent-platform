@@ -85,10 +85,13 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     const event = req.auditEvent ?? (req.caller && req.method !== "GET" && req.method !== "HEAD" && route.startsWith("/v1/admin/") ? "admin" : null);
     if (!event) return;
     const a = req.audit ?? {}, sub = req.caller?.subject ?? a.subject ?? "-";
-    audit.record({ event, subject: sub, method: req.method, route, status, ...(a.target ? { target: a.target } : {}), ...(a.command ? { command: a.command } : {}), ...(a.profile ? { profile: a.profile } : {}), ...(a.id ? { id: a.id } : {}), ...(a.lot ? { lot: a.lot } : {}), ...(Array.isArray(a.extraWrite) ? { extraWrite: a.extraWrite } : {}) });
+    audit.record({ event, subject: sub, method: req.method, route, status, ...(a.target ? { target: a.target } : {}), ...(a.command ? { command: a.command } : {}), ...(a.profile ? { profile: a.profile } : {}), ...(a.id ? { id: a.id } : {}), ...(a.lot ? { lot: a.lot } : {}), ...(Array.isArray(a.extraWrite) ? { extraWrite: a.extraWrite } : {}), ...(a.free === "1" ? { free: "1" as const } : {}) });
   };
-  const logTool = (subject: string, tool: string, audit: Record<string, string | string[]>, status: number, ms: number) =>
-    app.log.info({ subject, ...audit, tool, method: "POST", route: "mcp", status, ms }, "request");
+  // MCP tool calls reach the app log only; a free profile's session made by create_session also gets an audit line.
+  const logTool = (subject: string, tool: string, a: Record<string, string | string[]>, status: number, ms: number) => {
+    app.log.info({ subject, ...a, tool, method: "POST", route: "mcp", status, ms }, "request");
+    if (a.free === "1") audit.record({ event: "session_paths", subject, method: "POST", route: "mcp", status, ...(typeof a.profile === "string" ? { profile: a.profile } : {}), ...(typeof a.id === "string" ? { id: a.id } : {}), ...(typeof a.lot === "string" ? { lot: a.lot } : {}), free: "1" });
+  };
   app.addHook("onRequest", async (req) => { req.t0 = Date.now(); });
   // onResponse also fires for hijacked replies; a handler that writes its own lines sets selfLog.
   app.addHook("onResponse", async (req, reply) => { if (!req.selfLog) logLine(req, reply.statusCode); });
@@ -252,7 +255,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     };
     v1.post<{ Body: { profile: string; lot?: string; name?: string; workspace?: string; extraPaths?: { path: string; write?: boolean }[] } }>("/sessions", { schema: { body: schemas.create }, preValidation: noCoerce }, async (req, reply) => {
       const r = await ops.createSession(ctxOf(req), req.body);
-      if (Array.isArray(req.audit?.extraWrite)) req.auditEvent = "session_paths"; // set only for a created session with write paths
+      if (Array.isArray(req.audit?.extraWrite) || req.audit?.free === "1") req.auditEvent = "session_paths"; // set only for a created session with write paths or of a free profile
       return reply.code(r.status).send(r.body);
     });
 

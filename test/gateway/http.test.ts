@@ -595,7 +595,7 @@ test("GET /v1/extra-paths: 에이전트 서버에 추가 경로가 꺼져 있으
   const e = await mkEnv({ maxActive: [5] }); // real agent server with extraPathRoots: []
   const g = await e.call("GET", "/v1/extra-paths?profile=p1", e.k.alice);
   assert.equal(g.status, 200);
-  assert.deepEqual(g.json, { roots: [], sessionPaths: false, container: false, workspace: false });
+  assert.deepEqual(g.json, { roots: [], sessionPaths: false, container: false, workspace: false, free: false });
 });
 
 test("POST /v1/sessions의 workspace는 1~1024자 문자열만 받아 그대로 전달, 성공하면 session_paths 감사", async () => {
@@ -638,6 +638,18 @@ test("감사의 extraWrite는 요청이 아니라 응답 meta의 쓰기 경로�
   assert.ok(!("extraPaths" in r.json));
   const l = await e.auditLines();
   assert.deepEqual(l.map((x) => [x.event, x.id, x.extraWrite]), [["session_paths", "s9", ["/data/work/r"]]]);
+});
+
+test("자유 프로파일 세션 생성: 경로가 없어도 session_paths 감사에 free \"1\", 응답에는 free가 없음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const f = await fakeAgent("extra");
+  announce(e, f.addr);
+  f.hits.reply = { id: "s7", profile: "p1", owner: "alice", free: true };
+  const r = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { id: "s7", profile: "p1", owner: "alice" });
+  const l = await e.auditLines();
+  assert.deepEqual(l.map((x) => [x.event, x.profile, x.id, x.extraWrite, x.free, x.route]), [["session_paths", "p1", "s7", undefined, "1", "/v1/sessions"]]);
 });
 
 test("GET /v1/sessions 목록: owner도 admin도 extraPaths 없이 받고 workspace 등 나머지는 그대로", async () => {

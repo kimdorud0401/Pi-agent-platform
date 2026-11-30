@@ -71,6 +71,17 @@ test("allowShellWithoutContainer면 허용", async () => {
   assert.equal(p.allowShellWithoutContainer, true);
 });
 
+test("자유 프로파일: 기본은 false, 셸 도구에 allowShellWithoutContainer가 없어도 되고, 컨테이너와 함께면 422", async () => {
+  await put("pf0", ok);
+  assert.equal((await loadProfile(P, "pf0")).free, false);
+  await put("pf1", { ...ok, free: true, tools: ["read", "bash"] });
+  const p = await loadProfile(P, "pf1");
+  assert.equal(p.free, true);
+  assert.equal(p.allowShellWithoutContainer, false);
+  await assert422("pf2", { ...ok, free: true, isolation: "container" }, 'free cannot be used with isolation "container"');
+  await assert422("pf3", { ...ok, free: "yes" }, "free must be a boolean");
+});
+
 test("isolation container는 allowShellWithoutContainer 없이 셸 도구 허용", async () => {
   await put("p4", { ...ok, isolation: "container", tools: ["bash"] });
   const p = await loadProfile(P, "p4");

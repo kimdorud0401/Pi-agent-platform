@@ -45,6 +45,7 @@ export type Profile = {
   codePullRequests: boolean;
   codeRepos: string[]; // names from the server's CODE_REPOS_FILE
   scripts: string[]; // script bundle names: folders directly under the agent server's SCRIPT_ROOT
+  free: boolean; // no path guard and every tool; a session starts only where the agent server has ALLOW_FREE_PROFILES=1
   agentDir: string;
 };
 
@@ -95,8 +96,10 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   const bad = tools.find((t) => !TOOL_NAME_RE.test(t));
   if (bad !== undefined) return fail(`profile "${name}": tool name ${JSON.stringify(bad)} is invalid (lowercase letters, digits, _ and - only)`);
   const allowShell = raw.allowShellWithoutContainer ?? false;
-  // Allow-list: every tool beyond the read-only defaults can change or run things.
-  if (isolation === "account" && tools.some((t) => !DEFAULT_TOOLS.includes(t)) && allowShell !== true) {
+  if (raw.free !== undefined && typeof raw.free !== "boolean") return fail(`profile "${name}": free must be a boolean`);
+  if (raw.free === true && isolation === "container") return fail(`profile "${name}": free cannot be used with isolation "container"`);
+  // Allow-list: every tool beyond the read-only defaults can change or run things. A free profile's tools are not used.
+  if (raw.free !== true && isolation === "account" &&tools.some((t) => !DEFAULT_TOOLS.includes(t)) && allowShell !== true) {
     return fail(`profile "${name}": tools other than read, grep, find and ls need allowShellWithoutContainer: true`);
   }
   if (raw.attachLotSummary !== undefined && typeof raw.attachLotSummary !== "boolean") {
@@ -162,6 +165,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     codePullRequests: raw.codePullRequests ?? false,
     codeRepos: codeRepos as string[],
     scripts: scripts as string[],
+    free: raw.free === true,
     agentDir: join(dir, "agent"),
   };
 }

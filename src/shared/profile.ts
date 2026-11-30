@@ -99,7 +99,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   if (raw.free !== undefined && typeof raw.free !== "boolean") return fail(`profile "${name}": free must be a boolean`);
   if (raw.free === true && isolation === "container") return fail(`profile "${name}": free cannot be used with isolation "container"`);
   // Allow-list: every tool beyond the read-only defaults can change or run things. A free profile's tools are not used.
-  if (raw.free !== true && isolation === "account" &&tools.some((t) => !DEFAULT_TOOLS.includes(t)) && allowShell !== true) {
+  if (raw.free !== true && isolation === "account" && tools.some((t) => !DEFAULT_TOOLS.includes(t)) && allowShell !== true) {
     return fail(`profile "${name}": tools other than read, grep, find and ls need allowShellWithoutContainer: true`);
   }
   if (raw.attachLotSummary !== undefined && typeof raw.attachLotSummary !== "boolean") {

@@ -574,6 +574,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 - `isolation`: `"account"`(기본) 또는 `"container"`. `"container"`는 세션을 컨테이너 안에서 실행합니다(13장). 에이전트 서버에 컨테이너 설정(`CONTAINER_*`)이 없으면 세션을 시작할 때 422로 거절됩니다.
 - `allowShellWithoutContainer`: 불리언, 기본 `false`.
+- `free`: 불리언, 기본 `false`. 자유 프로파일입니다. `true`이고 에이전트 서버에 `ALLOW_FREE_PROFILES=1`이 있으면 세션이 경로 차단과 도구 제한 없이 돕니다. `"isolation": "container"`와 함께 쓰면 422입니다(19장 "자유 프로파일").
 - `attachLotSummary`: 불리언, 기본 `true`. lot 세션의 메시지마다 lot 요약을 붙입니다(6장).
 - `idleTimeoutSec`: 양수, 기본 600. 요청이 없으면 이 시간(초) 뒤 Pi 프로세스를 내립니다.
 - `responseSchema`: 선택, JSON Schema 객체. 넣으면 답은 이 형식에 맞는 JSON이어야 합니다. 맞지 않으면 서버가 형식을 알려 주며 한 번 다시 묻고, 그래도 맞지 않으면 502 `agent response does not match the response schema`로 끝납니다. MCP `send_message`의 결과에는 `structured`로도 옵니다.
@@ -2939,7 +2940,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 #### 일반 프로파일로 되돌릴 때
 
-이미 있는 세션은 그대로 두고, 다음에 시작할 때 새 설정을 따릅니다. 자유 프로파일일 때 잡은 워크스페이스가 일반 규칙에 맞지 않으면(루트 밖, 금지 구역, 또는 `sessionWorkspace`가 꺼짐) 위 "거절되는 경우"의 422로 시작하지 않습니다. 그 세션은 새로 만듭니다. 일반 프로파일을 자유 프로파일로 바꾸면 그 전에 만든 세션에는 `free` 감사 줄이 없습니다.
+이미 있는 세션은 그대로 두고, 다음에 시작할 때 새 설정을 따릅니다. 자유 프로파일일 때 잡은 워크스페이스가 일반 규칙에 맞지 않으면(루트 밖, 금지 구역, 또는 `sessionWorkspace`가 꺼짐) 위 워크스페이스 절 "거절되는 경우"의 시작할 때 422(`this profile no longer takes a workspace; create a new session` 또는 `extra path "<경로>" is not an existing directory inside an allowed root`)로 시작하지 않습니다. 그 세션은 새로 만듭니다. 일반 프로파일을 자유 프로파일로 바꾸면 그 전에 만든 세션에는 `free` 감사 줄이 없습니다.
 
 ## 20. 코드 저장소 읽기 (`code_at`, `code_pr`)
 

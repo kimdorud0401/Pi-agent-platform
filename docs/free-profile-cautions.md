@@ -43,6 +43,6 @@
 
 ## 확인한 것과 확인하지 않은 것
 
-- 확인함(실제 Pi 1.5.2, `tools/pi-runtime`): 자유 프로파일의 시작 인자로 띄운 Pi에서 `read`, `bash`, `powershell`, `edit`, `write`, `grep`, `find`, `ls`, `code_at`, `code_pr`, `run_script`가 모두 켜지고(확장 자동 로드를 켠 프로파일은 `codemode`, `tool_search`도), 경로 차단 확장과 그 환경 변수가 없습니다. 가짜 모델로 허용 밖 파일의 `read`와 `ls`가 성공했습니다(`test/contract/path-guard-pi.test.ts`).
+- 확인함(실제 Pi 1.5.2, `tools/pi-runtime/node_modules/@earendil-works/pi-coding-agent/package.json`의 버전): 자유 프로파일의 시작 인자로 띄운 Pi에서 `read`, `bash`, `powershell`, `edit`, `write`, `grep`, `find`, `ls`, `code_at`, `code_pr`, `run_script`가 모두 켜지고(확장 자동 로드를 켠 프로파일은 `codemode`, `tool_search`도), 경로 차단 확장과 그 환경 변수가 없습니다. 가짜 모델로 허용 밖 파일의 `read`와 `ls`가 성공했습니다(`test/contract/path-guard-pi.test.ts`).
 - 확장 자동 로드를 끈 프로파일(`piExtensions: false`)에서는 `codemode`·`tool_search`가 MCP 화면에서 그것을 고른 경우에만 실립니다. 지금처럼 `mcpTools`를 따릅니다.
-- 확인하지 않음: 실제 MCP 서버의 도구가 `--tools *`에서 모두 켜지는지(Pi 도움말의 "목록 항목이 `mcp__`로 시작하지 않으면 MCP 도구를 유지한다"에 기댐), 자식 Pi(`extensions/subagent`)를 실제로 띄워 경로 차단이 없는지(단위 시험만), 실제 모델로 돌린 세션, Linux와 여러 서버 구성, 셸 명령이 서버 밖 폴더를 고치는 경우.
+- 확인하지 않음: 실제 MCP 서버의 도구가 `--tools *`에서 모두 켜지는지(Pi 도움말의 "목록 항목이 `mcp__`로 시작하지 않으면 MCP 도구를 유지한다"에 기댐), 자식 Pi(`extensions/subagent`)를 실제로 띄워 경로 차단이 없는지(단위 시험만), 실제 모델로 돌린 세션, Linux와 여러 서버 구성, 셸 명령이 서버 밖 폴더를 고치는 경우, 관리 화면과 채팅 화면(자유 프로파일 체크 상자, 확인 문구, "자유" 표시, 작업 폴더 입력)은 형식 검사와 빌드만 했고 브라우저로 열어 보지 않았습니다.

@@ -1,0 +1,80 @@
+import { realpath, stat } from "node:fs/promises";
+import path from "node:path";
+import { extraForbidden, mergeExtraPaths, resolveExtraPaths } from "../shared/extra-paths.ts";
+import type { ExtraPath } from "../shared/extra-paths.ts";
+import type { Profile } from "../shared/profile.ts";
+import type { SessionMeta } from "../shared/types.ts";
+import type { StartConfig } from "./session-start.ts";
+
+export const FREE_OFF = "free profiles are not allowed on this server (ALLOW_FREE_PROFILES)";
+const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
+
+export type ConfinementConfig = Pick<StartConfig, "nfsRoot" | "logRoot" | "localRunDir" | "extraPathRoots" | "library" | "scriptRoot" | "allowFreeProfiles" | "log">;
+
+// The one module that decides what a session may reach beyond its own folders: whether a free profile runs unconfined here, and whether it takes session paths or a workspace.
+// The screen (offer), the creation pre-check (checkCreate) and every start (forStart) ask it; the start spec only copies the answer.
+export function createConfinement(cfg: ConfinementConfig) {
+  const allowFree = !!cfg.allowFreeProfiles;
+
+  async function resolveExtra(items: ExtraPath[], profile: string): Promise<ExtraPath[]> {
+    if (!items.length) return [];
+    // Registered library sources are read through the library only, and the registry can change, so they are read per call.
+    const base = extraForbidden(cfg.nfsRoot, cfg.logRoot, cfg.localRunDir, cfg.scriptRoot);
+    const sources = cfg.library ? await cfg.library.sources() : [];
+    try {
+      return await resolveExtraPaths(items, cfg.extraPathRoots, [...base, ...sources]);
+    } catch (e: any) {
+      // The caller sees the same refusal either way; the admin log says when a library source was the reason (no path value).
+      if (sources.length && e?.statusCode === 422 && await resolveExtraPaths(items, cfg.extraPathRoots, base).then(() => true, () => false)) {
+        cfg.log?.(`profile ${profile}: an extra path overlaps a library source`);
+      }
+      throw e;
+    }
+  }
+
+  // A free profile's workspace: any existing absolute folder, no root or forbidden-folder check (its session reaches everything anyway).
+  async function freeWorkspace(ws: string): Promise<string> {
+    const real = path.isAbsolute(ws) ? await realpath(ws).catch(() => "") : "";
+    if (!real || !(await stat(real)).isDirectory()) throw fail(422, `workspace "${ws}" is not an existing directory`);
+    return real;
+  }
+
+  // What the screen may offer. Never throws: a free profile on a server that does not allow it is answered as a normal profile.
+  function offer(profile: Profile) {
+    const roots = cfg.extraPathRoots, free = profile.free && allowFree;
+    return { roots, sessionPaths: !free && roots.length > 0 && profile.allowSessionPaths, workspace: free || (roots.length > 0 && profile.sessionWorkspace), free };
+  }
+
+  // Fast errors at creation; every start checks again. The session meta keeps the paths and the workspace as sent.
+  async function checkCreate(profile: Profile, input: { extraPaths: ExtraPath[]; workspace?: string | undefined; lot?: string | undefined }): Promise<{ free: boolean }> {
+    const free = profile.free;
+    if (free && !allowFree) throw fail(422, FREE_OFF);
+    if (input.extraPaths.length) {
+      if (free || !profile.allowSessionPaths) throw fail(400, "this profile does not take session paths");
+      await resolveExtra(input.extraPaths, profile.name);
+    }
+    if (input.workspace) {
+      if (!free && !profile.sessionWorkspace) throw fail(400, "this profile does not take a workspace");
+      if (input.lot) throw fail(400, "a workspace session cannot have a lot");
+      if (free) await freeWorkspace(input.workspace); else await resolveExtra([{ path: input.workspace, write: true }], profile.name);
+    }
+    return { free };
+  }
+
+  // At every start (a session handed over to another server meets that server's roots). unconfined is true only for a free profile on a server that allows it.
+  // A free profile ignores extra paths (its own and the session's) and takes any existing folder as workspace.
+  async function forStart(profile: Profile, meta: SessionMeta): Promise<{ unconfined: boolean; extra: ExtraPath[] }> {
+    const free = profile.free;
+    if (free && !allowFree) throw fail(422, FREE_OFF);
+    const own = free ? [] : meta.extraPaths ?? [];
+    if (own.length && !profile.allowSessionPaths) throw fail(422, "this profile no longer takes session paths; create a new session");
+    if (meta.workspace && !free && !profile.sessionWorkspace) throw fail(422, "this profile no longer takes a workspace; create a new session");
+    // The workspace is resolved alone (it does not count toward the item cap) and goes first: extra[0] is its real path.
+    const [ws] = !meta.workspace ? [] : free ? [{ path: await freeWorkspace(meta.workspace), write: true }] : await resolveExtra([{ path: meta.workspace, write: true }], profile.name);
+    const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+    const extra = [...(ws ? [ws] : []), ...(free ? [] : await resolveExtra(mergeExtraPaths(profile.extraPaths, own), profile.name)).filter((x) => !ws || fold(x.path) !== fold(ws.path))];
+    return { unconfined: free, extra };
+  }
+
+  return { offer, checkCreate, forStart };
+}

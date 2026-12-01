@@ -7,7 +7,7 @@ export type StartSpec = {
   cwd: string; allowedRoots: string[]; guardPath: string;
   writeRoots?: string[]; // lot wiki runs: write/edit only inside these (AGENT_WRITE_ROOTS); absent: chat sessions, unchanged
   fileWriteRoots?: string[]; // chat sessions: write/edit only inside these (AGENT_FILE_WRITE_ROOTS); bash and MCP unaffected
-  unconfined?: true; // a free profile's session where the server allows it (set only in session-start.ts): no path guard, every tool; the roots above are not passed
+  unconfined?: true; // a free profile's session where the server allows it (decided only in confinement.ts, copied here by session-start.ts): no path guard, every tool; the roots above are not passed
   model?: string; // the session's chosen provider/id; absent: profile.model
   log?: (warning: string) => void; // operator-facing warnings of the running process (e.g. usage unavailable)
   // code_at session tool: toolPath is the Pi extension; handle answers one call with the result text, failures throw Error(message shown to the session)

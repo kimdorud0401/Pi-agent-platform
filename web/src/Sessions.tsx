@@ -26,7 +26,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const [wsRoot, setWsRoot] = useState(""), [wsSub, setWsSub] = useState(""), [wsErr, setWsErr] = useState("");
   // A free profile takes any absolute folder: typed whole, no root to pick.
   const free = !!xp?.free;
-  const wsOn = !!xp?.workspace && (free || xp.roots.length > 0);
+  const wsOn = !!xp?.workspace;
   const hasWs = wsOn && (free ? wsSub.trim() !== "" : wsRoot !== "");
   const isoWarn = xp && !free ? softIsolationWarning(xp.container, hasWs ? [{ path: wsRoot, write: true }, ...paths] : paths, false) : "";
   const addPath = () => {
@@ -131,7 +131,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
             {wsErr && <p role="alert" className="alert">{wsErr}</p>}
           </>
         )}
-        {xp?.sessionPaths && xp.roots.length > 0 && (
+        {xp?.sessionPaths && (
           <>
             {paths.length > 0 && <ul className="list">{paths.map((x, i) => (
               <li key={i}><span>{x.path}</span> <span className="badge">{x.write ? "쓰기" : "읽기"}</span>

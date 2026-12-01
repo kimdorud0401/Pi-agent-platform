@@ -26,7 +26,7 @@
 ## 구조
 
 - `Profile.free`(`src/shared/profile.ts`).
-- `StartSpec.unconfined?: true`(`src/agent-server/adapter.ts`). 붙이는 곳은 `session-start.ts`의 `specFor` 하나다. `profile.free`이고 `StartConfig.allowFreeProfiles`일 때만 붙인다. `piArgs`와 `piEnv`는 `profile.free`가 아니라 이 표시만 본다. 위키 실행(`src/log-structurer/wiki.ts`)처럼 다른 곳에서 만든 명세는 프로파일이 `free`여도 경로 차단을 받는다.
+- `StartSpec.unconfined?: true`(`src/agent-server/adapter.ts`). 붙이는 곳은 `session-start.ts`의 `specFor` 하나이고, 붙일지는 `confinement.ts`의 `forStart`가 정한다. `profile.free`이고 `StartConfig.allowFreeProfiles`일 때만 붙인다. `piArgs`와 `piEnv`는 `profile.free`가 아니라 이 표시만 본다. 위키 실행(`src/log-structurer/wiki.ts`)처럼 다른 곳에서 만든 명세는 프로파일이 `free`여도 경로 차단을 받는다.
 - `piArgs`: `--tools *`, 경로 차단의 `-e`를 뺀다. `code_at`·`run_script` 확장의 `-e`는 그대로다.
 - `piEnv`: `AGENT_ALLOWED_ROOTS`, `AGENT_GUARD_PATH`, `AGENT_SHELL_CHECK`, `AGENT_FILE_WRITE_ROOTS`, `AGENT_WRITE_ROOTS`를 넘기지 않는다. 자식 Pi(`extensions/subagent/gateway-args.ts`)는 이 둘이 없으면 경로 차단을 싣지 않는다. `unconfined`와 `writeRoots`가 함께 오면 던진다.
 - 공개 응답: `GET /v1/extra-paths`에 `free`를 더한다(프로파일이 `free`이고 그 서버가 허용할 때 `true`). 그때 `workspace`는 `true`, `sessionPaths`는 `false`. 에이전트 서버의 세션 만들기 답에 `free: true`가 붙고(`meta.json`에는 쓰지 않음), 관문은 그것으로 감사한 뒤 응답에서 뺀다. 그래서 `POST /v1/sessions`와 MCP `create_session`의 응답 모양은 바뀌지 않는다. MCP 도구 호출은 앱 로그에만 남으므로 자유 프로파일의 `create_session`은 감사 파일에 따로 한 줄 쓴다.

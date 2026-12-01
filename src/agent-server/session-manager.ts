@@ -16,7 +16,8 @@ import type { AgentAdapter, StartSpec, TurnUsage } from "./adapter.ts";
 import { appendUsage } from "./usage.ts";
 import type { UsageLine } from "./usage.ts";
 import { cleanupContainers } from "./container.ts";
-import { createSessionStart, FREE_OFF, piFilesDir, uploadsState } from "./session-start.ts";
+import { createConfinement } from "./confinement.ts";
+import { createSessionStart, piFilesDir, uploadsState } from "./session-start.ts";
 import type { StartConfig } from "./session-start.ts";
 import { SessionRunner } from "./session-runner.ts";
 import { bundleNames } from "./scripts.ts";
@@ -97,6 +98,7 @@ export class SessionManager {
   private cfg: ManagerConfig;
   private p: ReturnType<typeof paths>;
   private sessionStart: ReturnType<typeof createSessionStart>;
+  private confinement: ReturnType<typeof createConfinement>;
   private ttl: number;
   private renewMs: number;
   private leases: LeaseHolder;
@@ -117,6 +119,7 @@ export class SessionManager {
     this.cfg = cfg;
     this.p = paths(cfg.nfsRoot, cfg.logRoot);
     this.sessionStart = createSessionStart(cfg);
+    this.confinement = createConfinement(cfg);
     this.ttl = cfg.leaseTtlMs ?? 30_000;
     this.renewMs = cfg.renewMs ?? 10_000;
     this.leases = new LeaseHolder({ owner: cfg.serverId, ttlMs: this.ttl, renewMs: this.renewMs, unref: true, renew: cfg._renew });
@@ -322,13 +325,12 @@ export class SessionManager {
     return this.sessionStart.specFor(profile, meta);
   }
 
-  // free: the profile's sessions run unconfined here (profile.free and ALLOW_FREE_PROFILES); they take any existing folder as workspace and no extra paths.
+  // What the screen may offer, as confinement.ts answers; free: the profile's sessions run unconfined here.
   async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean }> {
     this.notStopped();
     assertName("profile", profile);
     const pr = await loadProfile(this.p, profile);
-    const roots = this.cfg.extraPathRoots, free = pr.free && !!this.cfg.allowFreeProfiles;
-    return { roots, sessionPaths: !free && roots.length > 0 && pr.allowSessionPaths, container: pr.isolation === "container", workspace: free || (roots.length > 0 && pr.sessionWorkspace), free };
+    return { ...this.confinement.offer(pr), container: pr.isolation === "container" };
   }
 
   scriptBundles(): Promise<string[]> { return this.cfg.scriptRoot ? bundleNames(this.cfg.scriptRoot) : Promise.resolve([]); }
@@ -352,19 +354,8 @@ export class SessionManager {
     const id = input.id ?? randomUUID();
     assertName("session", id);
     const profile = await loadProfile(this.p, input.profile); // 404 / 422 for an unknown or unusable profile
-    const free = profile.free;
-    if (free && !this.cfg.allowFreeProfiles) throw Object.assign(new Error(FREE_OFF), { statusCode: 422 }); // fast error; every start checks again
+    const { free } = await this.confinement.checkCreate(profile, { extraPaths: input.extraPaths ?? [], workspace: input.workspace, lot: input.lot });
     const extra = input.extraPaths ?? [];
-    if (extra.length) {
-      if (free || !profile.allowSessionPaths) throw Object.assign(new Error("this profile does not take session paths"), { statusCode: 400 });
-      await this.sessionStart.resolveExtra(extra, input.profile); // checked now for a fast error; the session meta keeps the paths as sent
-    }
-    if (input.workspace) {
-      if (!free && !profile.sessionWorkspace) throw Object.assign(new Error("this profile does not take a workspace"), { statusCode: 400 });
-      if (input.lot) throw Object.assign(new Error("a workspace session cannot have a lot"), { statusCode: 400 });
-      // Fast error; the meta keeps the value as sent.
-      if (free) await this.sessionStart.freeWorkspace(input.workspace); else await this.sessionStart.resolveExtra([{ path: input.workspace, write: true }], input.profile);
-    }
     if (await readJson<SessionMeta>(this.metaFile(input.profile, id))) throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
     const now = new Date().toISOString();
     const meta: SessionMeta = {

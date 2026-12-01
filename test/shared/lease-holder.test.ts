@@ -151,3 +151,19 @@ test("stopRenewing stops renew calls and keeps the lease", async () => {
     assert.equal(await owner(), "A");
   } finally { await done(); }
 });
+
+test("a lost lease: release does not wait for the hung renew", async () => {
+  let lostCalls = 0, renews = 0;
+  const { holder, file, clk, owner, done } = await setup({ renew: () => { renews++; return new Promise<boolean>(() => {}); } });
+  try {
+    const l = await holder.acquire(file, "a:1", () => lostCalls++);
+    holder.start();
+    await until(() => renews === 1);
+    clk.t = 2000; // the fence trips while the renew hangs
+    await until(() => lostCalls === 1);
+    const t = Date.now();
+    await l!.release();
+    assert.ok(Date.now() - t < 1000, "did not wait for ttl");
+    assert.equal(await owner(), "A");
+  } finally { await done(); }
+});

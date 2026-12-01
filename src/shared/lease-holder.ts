@@ -9,7 +9,7 @@ export type LeaseHolderOpts = {
 export type LeaseHandle = {
   readonly lost: boolean;
   fresh(): boolean; // not lost, not stopped and still inside ttl - margin: safe to write now
-  // Stops renewing and waits for a renew in flight (at most one ttl). False = it hung: the lease just expires, never release it.
+  // Stops renewing and waits for a renew in flight (at most one ttl). False = it hung or the lease is lost: never release it.
   stopRenewing(): Promise<boolean>;
   release(): Promise<void>; // stopRenewing, then give the lease back unless it was lost
 };
@@ -27,6 +27,7 @@ class HeldLease implements LeaseHandle {
   async stopRenewing() {
     this.stopped = true;
     this.h.forget(this);
+    if (this.lost) return false; // lost: nothing to wait for, never released
     if (!this.renewing) return true;
     let t: NodeJS.Timeout | undefined;
     const waited = await Promise.race([this.renewing.then(() => true), new Promise<boolean>((r) => { t = setTimeout(() => r(false), this.h.o.ttlMs); t.unref(); })]);

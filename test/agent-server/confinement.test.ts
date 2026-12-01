@@ -99,6 +99,17 @@ test("forStart: extra paths and workspace", async () => {
   await assert.rejects(on.forStart(ws, meta({ workspace: outside })), (e: any) => e.statusCode === 422);
 });
 
+test("the item cap is per list at creation and at start: a full profile list does not eat into the session's eight", async () => {
+  const many = Array.from({ length: 17 }, (_, i) => { const d = path.join(ext, "m" + i); mkdirSync(d); return { path: realpathSync.native(d) }; });
+  const full = profile({ allowSessionPaths: true, extraPaths: many.slice(0, 8) });
+  const c = make(), own = many.slice(8, 16);
+  await c.checkCreate(full, { extraPaths: own });
+  assert.equal((await c.forStart(full, meta({ extraPaths: own }))).extra.length, 16);
+  const nine = many.slice(8, 17);
+  await assert.rejects(c.checkCreate(full, { extraPaths: nine }), status(422, "extra paths: must have at most 8 items"));
+  await assert.rejects(c.forStart(full, meta({ extraPaths: nine })), status(422, "extra paths: must have at most 8 items"));
+});
+
 test("forStart: a free profile ignores its own and the session's extra paths and takes any existing folder as workspace", async () => {
   const on = make({ allowFreeProfiles: true });
   assert.deepEqual(await on.forStart(free, meta({ extraPaths: [{ path: A }, { path: outside }] })), { unconfined: true, extra: [] }); // no error, no paths

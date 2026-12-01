@@ -576,6 +576,8 @@ test("LOG_ROOT는 절대 경로이고 NFS agent 폴더·LOCAL_RUN_DIR와 겹치�
   bad(path.join(nfs, "agent", "lots"));            // inside
   bad(path.join(base, "run", "logs"));             // inside LOCAL_RUN_DIR
   bad(base);                                       // contains both
+  bad(path.join(nfs, "agent", "..logs"));          // a child whose name starts with ".." is still inside
+  bad(path.join(run, "..x"));
   assert.throws(() => assertLogRootSeparate(path.join(run, "logs"), nfs, run), (e: Error) => e.message === "LOG_ROOT must not be, contain or lie inside LOCAL_RUN_DIR: every session can read LOG_ROOT");
   assert.throws(() => assertLogRootSeparate(path.join(run, "logs"), nfs, run, "WIKI_RUN_DIR"), /inside WIKI_RUN_DIR:/);
   assert.doesNotThrow(() => assertLogRootSeparate(path.join(base, "logs"), nfs, run));

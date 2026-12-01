@@ -4,7 +4,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { extraPathsShape, mergeExtraPaths, overlapsReal, parseExtraRoots, resolveExtraPaths, scriptRootPath } from "../../src/shared/extra-paths.ts";
+import { isAllowed } from "../../src/agent-server/path-guard.ts";
+import { extraPathsShape, inside, mergeExtraPaths, overlap, overlapsReal, parseExtraRoots, resolveExtraPaths, scriptRootPath } from "../../src/shared/extra-paths.ts";
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "extra-paths-")));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -116,4 +117,14 @@ test("parseExtraRoots: the error names the variable it was given (default EXTRA_
   assert.throws(() => parseExtraRoots("rel", [forbidden]), /^Error: EXTRA_PATH_ROOTS: /);
   assert.throws(() => parseExtraRoots("rel", [forbidden], "LIBRARY_ROOTS"), /^Error: LIBRARY_ROOTS: /);
   assert.throws(() => parseExtraRoots(path.join(forbidden, "x"), [forbidden], "LIBRARY_ROOTS"), /^Error: LIBRARY_ROOTS: .*private/);
+});
+
+test("inside: a name that starts with .. is a child; the path guard's own copy (Pi loads it, so it cannot import this one) answers the same", () => {
+  const r = path.join(roots, "a");
+  for (const [child, want] of [[r, true], [path.join(r, "sub"), true], [path.join(r, "..logs"), true], [path.join(r, "..", "..a"), false], [roots, false], [r + "b", false], [forbidden, false]] as const) {
+    assert.equal(inside(child, r), want, child);
+    assert.equal(isAllowed(child, tmp, [r]), want, "guard: " + child);
+  }
+  assert.equal(overlap(roots, r), true);
+  assert.equal(overlap(r, forbidden), false);
 });

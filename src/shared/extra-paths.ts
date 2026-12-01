@@ -13,7 +13,7 @@ export const extraForbidden = (nfsRoot: string, logRoot: string, localRunDir: st
   return [path.join(nfsRoot, "agent"), logRoot, localRunDir, path.resolve(import.meta.dirname, "../.."), p.lotsRoot, p.libraryRoot, ...(scriptRoot ? [scriptRoot] : [])];
 };
 
-const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+export const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 
 // Real path via the native realpath everywhere (the JS one keeps win32 8.3 short names); a path that does not exist yet
 // resolves its deepest existing ancestor and re-appends the tail.
@@ -50,7 +50,9 @@ export const inside = (child: string, parent: string): boolean => {
   const rel = path.relative(fold(parent), fold(child));
   return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
 };
-const overlaps = (real: string, forbiddenReal: string[]) => forbiddenReal.some((f) => inside(real, f) || inside(f, real));
+// Equal, or one holds the other. Both sides must already be real paths (resolveReal) where links matter.
+export const overlap = (a: string, b: string): boolean => inside(a, b) || inside(b, a);
+const overlaps = (real: string, forbiddenReal: string[]) => forbiddenReal.some((f) => overlap(real, f));
 // The real paths (links followed, as resolveExtraPaths does) of a and b are equal or one holds the other; a missing path compares by its existing ancestor.
 export const overlapsReal = async (a: string, b: string): Promise<boolean> => overlaps(await resolveRealAsync(a), [await resolveRealAsync(b)]);
 

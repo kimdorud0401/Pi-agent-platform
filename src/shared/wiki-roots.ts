@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
-import { inside, resolveReal } from "./extra-paths.ts";
+import { inside, overlap, resolveReal } from "./extra-paths.ts";
 import { paths } from "./paths.ts";
 
 // Start check for LOT_WIKI_ROOT and LIBRARY_WIKI_ROOT (paths.ts). Throws on a value no service may run with; returns warnings to log.
@@ -9,7 +9,6 @@ import { paths } from "./paths.ts";
 export function checkWikiRoots(nfsRoot: string, logRoot: string, priv: string[] = [], env: NodeJS.ProcessEnv = process.env): string[] {
   const p = paths(nfsRoot, logRoot);
   const set = ([["LOT_WIKI_ROOT", p.lotsRoot, p.lotsDefault], ["LIBRARY_WIKI_ROOT", p.libraryRoot, p.libraryDefault]] as const).filter(([name, dir, dflt]) => env[name]?.trim() && dir !== dflt); // naming the default place changes nothing
-  const overlap = (a: string, b: string) => inside(a, b) || inside(b, a);
   const warnings: string[] = [];
   for (const [name, dir, dflt] of set) {
     const raw = env[name]!.trim();

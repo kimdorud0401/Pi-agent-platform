@@ -764,7 +764,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | 관문 `PUBLIC_URL is http:// but cookies are Secure: …` | 로그인 쿠키는 https에서만 브라우저가 보내도록 표시되어 있는데 주소는 http라서 로그인이 유지되지 않습니다 | https 주소를 쓰거나, 로컬 개발에서만 `COOKIE_SECURE=false`를 넣습니다 |
 | 관문 `WEB_DIR has no index.html: …` | 화면 폴더가 비었습니다 | `npm run build:web`을 하거나 경로를 고칩니다(11장) |
 | 에이전트 서버 `<이름> must be an integer between <최소> and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_*`, `SCRIPT_TIMEOUT_SEC` 값이 범위 밖입니다(최소는 1이고 `DRAIN_SEC`만 0) | 표의 범위로 고칩니다 |
-| 에이전트 서버 `LOG_ROOT must not be, contain or lie inside …` | `LOG_ROOT`가 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`과 겹칩니다 | 따로 떨어진 폴더로 바꿉니다(1장) |
+| 에이전트 서버 `LOG_ROOT must not be, contain or lie inside …` | `LOG_ROOT`가 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`과 겹칩니다(같은 폴더, 그 안, 그것을 품은 폴더. 링크는 풀어서 실제 위치로 봅니다) | 따로 떨어진 폴더로 바꿉니다(1장) |
 | 관문·에이전트 서버 `LOT_WIKI_ROOT …`, `LIBRARY_WIKI_ROOT …` | 위키 결과 폴더를 옮기는 값이 틀렸습니다(상대 경로, `NFS_ROOT/agent`·`LOG_ROOT`·실행 폴더·설치 폴더와 겹침 등) | 14장 "위키 저장 위치 바꾸기"의 "값의 규칙"을 봅니다 |
 | 에이전트 서버 `LOCAL_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
 | 에이전트 서버가 비어 있지 않은 `LOCAL_RUN_DIR`을 거부함 | 서버는 시작할 때 이 폴더를 비웁니다. 서비스 전용 폴더라는 표식 파일 `.agent-run-dir`이 없는 폴더는 다른 용도의 폴더일 수 있어 지우지 않고 거부합니다 | 이 서비스 전용의 빈 폴더를 지정합니다 |
@@ -1781,7 +1781,7 @@ lot 위키가 필요할 때만 씁니다. 쓰지 않아도 1장의 `lots/` 폴�
 |---|---|---|
 | `wiki unavailable` (시작 때 한 번, 그 뒤 확인 주기마다) | 위키 프로파일이 없거나 `profile.json`이 틀렸거나 Pi 1.5 미만(`profile "<이름>" runs Pi …; the lot wiki needs Pi 1.5 or later`)이거나 `cli.js`를 읽지 못합니다(`Pi runtime not readable: …`) | 관리 화면에서 프로파일을 고칩니다. 다음 확인 주기에 이어집니다 |
 | 시작 실패 `LOG_ROOT must not be, contain or lie inside NFS_ROOT/agent` 또는 `... inside WIKI_RUN_DIR` | `LOG_ROOT`가 `NFS_ROOT/agent`나 실행 폴더(`WIKI_RUN_DIR`)와 겹칩니다 | 겹치지 않게 바꿉니다 |
-| 시작 실패 `WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys` | 실행 폴더가 NFS 안입니다 | 로컬 디스크의 폴더로 바꿉니다 |
+| 시작 실패 `WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys` | 실행 폴더가 NFS 안입니다. 링크는 풀어서 실제 위치로 봅니다 | 로컬 디스크의 폴더로 바꿉니다 |
 | 시작 실패 `WIKI_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
 | 시작 실패 `WIKI_RUN_DIR <경로> is not empty and has no .lot-wiki-run-dir marker; refusing to clear it` | 표시 없는 비어 있지 않은 폴더입니다 | 이 서비스 전용의 빈 폴더를 씁니다 |
 | 시작 실패 `<이름> must be an integer between <최소> and <최대>, got "<값>"` | 정수 변수가 범위 밖입니다 | 표의 범위로 고칩니다 |
@@ -2823,7 +2823,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 ### 참고: 세션에 붙이기
 
-- `allowSessionPaths`가 `true`이면 사용자가 세션을 만들 때 루트를 고르고 그 아래 경로를 입력합니다(최대 8개, 같은 모양).
+- `allowSessionPaths`가 `true`이면 사용자가 세션을 만들 때 루트를 고르고 그 아래 경로를 입력합니다(최대 8개, 같은 모양). 프로파일의 8개와 세션의 8개는 따로 셉니다. 같은 폴더를 양쪽에 적으면 하나로 합쳐집니다.
 - 웹과 API에서 세션을 만들 때만 할 수 있습니다. MCP `create_session` 도구로는 붙일 수 없습니다(12장).
 - `GET /v1/extra-paths?profile=<프로파일>`은 호출자가 그 프로파일을 쓸 수 있을 때 `{ roots, sessionPaths, container, workspace, free }`를 돌려줍니다. `sessionPaths`는 서버에 루트가 있고 프로파일의 `allowSessionPaths`가 `true`이며 자유 프로파일이 아닐 때만 `true`입니다. `container`는 그 프로파일이 컨테이너에서 도는지 알려 줍니다. `workspace`는 아래 워크스페이스 절에, `free`는 아래 "자유 프로파일" 절에 있습니다.
 - `POST /v1/sessions`는 `extraPaths` 필드를 받습니다. 세션의 추가 경로는 요청에만 있고, 세션 응답(`POST`·`GET /v1/sessions`, 이름·모델 바꾸기의 답, MCP `list_sessions`·`create_session`)에는 담기지 않습니다. 응답에는 `workspace`가 그대로 남습니다. 에이전트 서버와 `meta.json`은 경로를 그대로 저장하고 씁니다.

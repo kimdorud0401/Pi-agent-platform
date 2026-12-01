@@ -2290,7 +2290,7 @@ Get-ChildItem "$ROOT\conf\*.env" | Select-Object Name, Length</code></pre></div>
 <ul>
 <li><code>COOKIE_SECURE=false</code>는 <code>$PUB</code>가 <code>http://</code>일 때만 둡니다. https 앞단을 두면(14.11절) 이 줄을 지웁니다.</li>
 <li>구조화 서비스의 모델·키는 환경 파일이 아니라 <code>lot-wiki</code> 프로파일의 <code>agent\models.json</code>에 둡니다(14.12절 끝). 그 프로파일이 없으면 구조화 서비스는 프로파일이 생길 때까지 <code>wiki unavailable</code>을 남기며 기다립니다(처리는 하지 않습니다).</li>
-<li>구조화 서비스의 실행 폴더(<code>WIKI_RUN_DIR</code>)는 적지 않습니다. 기본값은 서비스 계정의 임시 폴더 아래 <code>lot-wiki-run</code>입니다. 이 폴더에는 모델 키 사본이 생기므로 <code>NFS_ROOT</code>(<code>$ROOT</code>) 안에 두면 구조화 서비스가 <code>WIKI_RUN_DIR must not be or lie inside NFS_ROOT</code>로 시작을 거부합니다. 직접 정하려면 <code>$ROOT</code> 밖의, 서비스 계정만 쓰는 폴더를 줍니다.</li>
+<li>구조화 서비스의 실행 폴더(<code>WIKI_RUN_DIR</code>)는 적지 않습니다. 기본값은 서비스 계정의 임시 폴더 아래 <code>lot-wiki-run</code>입니다. 이 폴더에는 모델 키 사본이 생기므로 <code>NFS_ROOT</code>(<code>$ROOT</code>) 안에 두면 구조화 서비스가 <code>WIKI_RUN_DIR must not be or lie inside NFS_ROOT</code>로 시작을 거부합니다. <code>$ROOT</code> 안을 가리키는 링크도 실제 위치로 보아 거부합니다. 직접 정하려면 <code>$ROOT</code> 밖의, 서비스 계정만 쓰는 폴더를 줍니다.</li>
 <li><code>ADVERTISE_ADDR=127.0.0.1:8081</code>: 관문과 에이전트 서버가 같은 호스트이므로 바깥 주소가 필요 없습니다. 변수 뜻과 허용 값은 5.3~5.5절 표와 같습니다.</li>
 <li>파일은 <code>$ROOT</code> 권한을 물려받아 서비스 계정과 관리자만 읽습니다. Linux처럼 root만 읽게 할 수는 없습니다. 서비스가 직접 파일을 읽기 때문입니다.</li>
 </ul>

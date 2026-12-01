@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
-import { readJson, writeJson } from "../shared/json-file.ts";
+import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
 import type { paths } from "../shared/paths.ts";
 import { validateProfile } from "../shared/profile.ts";
@@ -10,7 +10,7 @@ import { agentFile, fail } from "./admin.ts";
 import { PI_BUILTIN_PROVIDERS } from "./pi-providers.ts";
 import { fromPiLiteral, piLiteral, REVIEW_REASON } from "./pi-literal.ts";
 import { readHead, sameOrigin, scrubber } from "./probe.ts";
-import { fanOut, profilesUsing } from "./profile-refs.ts";
+import { fanOut, profileLock, profilesUsing } from "./profile-refs.ts";
 
 type Paths = ReturnType<typeof paths>;
 export type RegModel = { id: string; name?: string; contextWindow?: number; maxTokens?: number; reasoning?: boolean; input?: ("text" | "image")[]; samplingParams?: object; cost?: { input: number; output: number; cacheRead: number; cacheWrite: number }; [k: string]: unknown };
@@ -30,7 +30,7 @@ export async function loadModelServers(p: Paths): Promise<Record<string, RegServ
       throw fail(500, `model-servers.json: server "${n}" must be an object with baseUrl, api, apiKey and a models array; fix it on NFS`);
   return d.servers;
 }
-// shortcut: two admins saving at once can lose one update (same as keys.json); upgrade with a lock file if edits become frequent.
+// Callers hold withLock(fileOf(p)) from the load to this save.
 async function saveModelServers(p: Paths, servers: Record<string, RegServer>): Promise<void> {
   await mkdir(p.authDir, { recursive: true });
   await writeJson(fileOf(p), { servers });
@@ -169,9 +169,12 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
     checkName(name);
     if (name === "internal" || PI_BUILTIN_PROVIDERS.includes(name)) throw fail(400, `"${name}" is a reserved provider name`);
     req.audit = { target: name };
-    const servers = await loadModelServers(p);
-    if (Object.hasOwn(servers, name)) throw fail(409, `server "${name}" already exists`);
-    await saveModelServers(p, { ...servers, [name]: apply(undefined, b) });
+    const next = apply(undefined, b);
+    await withLock(fileOf(p), async () => {
+      const servers = await loadModelServers(p);
+      if (Object.hasOwn(servers, name)) throw fail(409, `server "${name}" already exists`);
+      await saveModelServers(p, { ...servers, [name]: next });
+    });
     return reply.code(201).send({ name });
   });
 
@@ -181,36 +184,46 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
     const { name } = req.params;
     checkName(name);
     req.audit = { target: name };
-    const servers = await loadModelServers(p);
-    const old = own(servers, name);
-    if (!old) throw fail(404, `server "${name}" not found`);
-    const next = apply(old, req.body);
-    const { uses } = await profilesUsing(p, "modelRefs");
-    if (req.body.models) {
-      const kept = new Set(next.models.map((m) => m.id));
-      const dropped = new Set(old.models.map((m) => m.id).filter((id) => !kept.has(id)));
-      const usedBy = usedByOf(uses, name, dropped);
-      if (usedBy.length) return reply.code(409).send({ error: "model in use", usedBy });
-    }
-    const all = { ...servers, [name]: next };
-    await saveModelServers(p, all);
-    return { ok: true, ...await fanOut(usedByOf(uses, name).map((u) => u.profile), async (profile) => {
-      const pj = await readJson<any>(join(p.profileDir(profile), "profile.json"));
-      const refs = Array.isArray(pj?.modelRefs) ? pj.modelRefs : [];
-      await syncProfileModels(p.profileDir(profile), all, refs, refs);
-    }) };
+    // Registry first, then the profiles in name order (each under its own lock).
+    return withLock(fileOf(p), async () => {
+      const servers = await loadModelServers(p);
+      const old = own(servers, name);
+      if (!old) throw fail(404, `server "${name}" not found`);
+      const next = apply(old, req.body);
+      const { uses } = await profilesUsing(p, "modelRefs");
+      if (req.body.models) {
+        const kept = new Set(next.models.map((m) => m.id));
+        const dropped = new Set(old.models.map((m) => m.id).filter((id) => !kept.has(id)));
+        const usedBy = usedByOf(uses, name, dropped);
+        if (usedBy.length) return reply.code(409).send({ error: "model in use", usedBy });
+      }
+      const all = { ...servers, [name]: next };
+      await saveModelServers(p, all);
+      return { ok: true, ...await fanOut(usedByOf(uses, name).map((u) => u.profile).sort(), (profile) => {
+        const dir = p.profileDir(profile);
+        return profileLock(dir, async () => {
+          const pj = await readJson<any>(join(dir, "profile.json"));
+          const refs = Array.isArray(pj?.modelRefs) ? pj.modelRefs : [];
+          await syncProfileModels(dir, all, refs, refs);
+        });
+      }) };
+    });
   });
 
   v1.delete<{ Params: { name: string } }>("/admin/model-servers/:name", opts(), async (req, reply) => {
     const { name } = req.params;
     checkName(name);
     req.audit = { target: name };
-    const servers = await loadModelServers(p);
-    if (!own(servers, name)) throw fail(404, `server "${name}" not found`);
-    const usedBy = usedByOf((await profilesUsing(p, "modelRefs")).uses, name);
-    if (usedBy.length) return reply.code(409).send({ error: "server in use", usedBy });
-    const { [name]: _gone, ...rest } = servers;
-    await saveModelServers(p, rest);
+    const usedBy = await withLock(fileOf(p), async () => {
+      const servers = await loadModelServers(p);
+      if (!own(servers, name)) throw fail(404, `server "${name}" not found`);
+      const usedBy = usedByOf((await profilesUsing(p, "modelRefs")).uses, name);
+      if (usedBy.length) return usedBy;
+      const { [name]: _gone, ...rest } = servers;
+      await saveModelServers(p, rest);
+      return null;
+    });
+    if (usedBy) return reply.code(409).send({ error: "server in use", usedBy });
     return reply.code(204).send();
   });
 
@@ -266,24 +279,26 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
   }), async (req) => {
     const dir = await dirOf(req.params.name);
     req.audit = { target: req.params.name };
-    const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
-    if (!isObj(pj)) throw fail(422, "profile.json is not valid; fix it first");
     const { refs, default: def } = req.body;
-    if (refs.length > 0) gate(pj);
-    const prev: string[] = Array.isArray(pj.modelRefs) ? pj.modelRefs.filter((r: unknown) => typeof r === "string") : [];
-    const servers = await loadModelServers(p);
-    checkRefs(servers, refs);
-    if (!refs.includes(def)) {
-      // Otherwise only a hand-made provider's model already in models.json; a provider that the old or new selection manages is rewritten below.
-      const managed = new Set([...refs, ...prev].map((r) => splitRef(r)?.provider));
-      await agentFile(dir, "models.json");
-      if (managed.has(splitRef(def)?.provider) || !(await listModelRefs(join(dir, "agent"))).includes(def)) throw fail(400, `default model "${def}" is not in the chosen models or models.json`);
-    }
-    const { modelRefs: _old, ...rest } = pj;
-    const next = { ...rest, model: def, ...(refs.length ? { modelRefs: refs } : {}) };
-    validateProfile(req.params.name, next, dir);
-    await syncProfileModels(dir, servers, refs, prev);
-    await writeJson(join(dir, "profile.json"), next);
+    await profileLock(dir, async () => {
+      const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+      if (!isObj(pj)) throw fail(422, "profile.json is not valid; fix it first");
+      if (refs.length > 0) gate(pj);
+      const prev: string[] = Array.isArray(pj.modelRefs) ? pj.modelRefs.filter((r: unknown) => typeof r === "string") : [];
+      const servers = await loadModelServers(p);
+      checkRefs(servers, refs);
+      if (!refs.includes(def)) {
+        // Otherwise only a hand-made provider's model already in models.json; a provider that the old or new selection manages is rewritten below.
+        const managed = new Set([...refs, ...prev].map((r) => splitRef(r)?.provider));
+        await agentFile(dir, "models.json");
+        if (managed.has(splitRef(def)?.provider) || !(await listModelRefs(join(dir, "agent"))).includes(def)) throw fail(400, `default model "${def}" is not in the chosen models or models.json`);
+      }
+      const { modelRefs: _old, ...rest } = pj;
+      const next = { ...rest, model: def, ...(refs.length ? { modelRefs: refs } : {}) };
+      validateProfile(req.params.name, next, dir);
+      await syncProfileModels(dir, servers, refs, prev);
+      await writeJson(join(dir, "profile.json"), next);
+    });
     return { ok: true };
   });
 }

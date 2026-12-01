@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { readJson } from "../shared/json-file.ts";
+import { readJson, withLock } from "../shared/json-file.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles } from "../shared/profile.ts";
 
@@ -26,3 +26,7 @@ export async function fanOut(names: string[], fn: (profile: string) => Promise<v
   }
   return { rewritten, failed };
 }
+
+// One lock per profile for profile.json, agent/settings.json, agent/models.json and agent/mcp.json: keyed by profile.json so no lock folder appears inside the agent/ that Pi reads.
+// Take it once, at the outermost point of a route handler: withLock queues per key, so locking the same profile again inside never finishes.
+export const profileLock = <T>(dir: string, fn: () => Promise<T>): Promise<T> => withLock(join(dir, "profile.json"), fn);

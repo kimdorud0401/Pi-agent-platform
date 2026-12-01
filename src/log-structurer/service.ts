@@ -2,7 +2,8 @@ import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
-import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
+import { readLease } from "../shared/lease.ts";
+import { LeaseHolder, type LeaseHandle } from "../shared/lease-holder.ts";
 import { openLot, peekLot, type LotConfig, type LotWorker } from "./lot.ts";
 import { isLot, itemDirs, type Wiki } from "./wiki.ts";
 import { loadSystems } from "./store.ts";
@@ -10,8 +11,8 @@ import { loadSystems } from "./store.ts";
 export type ServiceConfig = LotConfig & { instanceId: string; wiki: Wiki; scanMs: number; idleScanMs: number; leaseTtlMs: number; renewMs: number; maxLots: number };
 
 type Held = {
-  lot: string; file: string; lastOk: number; lost: boolean; dead: boolean; abort: AbortController;
-  renewing?: Promise<void>; running?: Promise<void>; worker?: LotWorker; dropP?: Promise<void>;
+  lot: string; file: string; lease: LeaseHandle; dead: boolean; abort: AbortController;
+  running?: Promise<void>; worker?: LotWorker; dropP?: Promise<void>;
 };
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -28,11 +29,13 @@ export class Structurer {
   private p: ReturnType<typeof paths>;
 
   private cfg: ServiceConfig;
+  private leases: LeaseHolder;
 
   constructor(cfg: ServiceConfig) {
     const c = cfg.collection;
     this.cfg = c ? { ...cfg, log: (o) => cfg.log({ collection: c.name, ...o }) } : cfg; // every log line says which collection it is about
     this.p = paths(cfg.nfsRoot, cfg.logRoot);
+    this.leases = new LeaseHolder({ owner: cfg.instanceId, ttlMs: cfg.leaseTtlMs, renewMs: cfg.renewMs });
   }
 
   private outOf = (item: string) => itemDirs(this.p, item, this.cfg.collection).out;
@@ -43,15 +46,10 @@ export class Structurer {
 
   async start(): Promise<void> {
     if (isLot(this.cfg.collection)) this.systemOf = await loadSystems(this.p.systemsFile); // 틀리면 기동 실패. systems.json is the lot's, also when it runs with its own guide
-    const margin = this.margin;
     const scan = setInterval(() => void this.tick(), this.cfg.scanMs);
-    const renew = setInterval(() => { for (const h of this.held_.values()) this.renew(h); }, this.cfg.renewMs);
-    // 갱신 호출이 멈춰도 임대가 끝나기 전에 쓰기를 멈춘다
-    const fence = setInterval(() => {
-      for (const h of this.held_.values()) if (!h.lost && Date.now() - h.lastOk >= this.cfg.leaseTtlMs - margin) this.lose(h);
-    }, Math.min(1000, this.cfg.renewMs));
+    this.leases.start(); // 갱신과 fence(갱신 호출이 멈춰도 임대가 끝나기 전에 쓰기를 멈춘다)
     // unref하지 않는다: 이 타이머가 프로세스를 살려 둔다. 끝내려면 stop()
-    this.timers.push(scan, renew, fence);
+    this.timers.push(scan);
     await this.tick();
   }
 
@@ -69,14 +67,11 @@ export class Structurer {
     this.stopping = true;
     for (const t of this.timers.slice(0, 1)) clearInterval(t); // 확인 타이머. 갱신·fence는 마지막에 푼다
     await this.ticking;
-    for (const h of this.held_.values()) { h.dead = true; h.abort.abort(); }
+    for (const h of this.held_.values()) { h.dead = true; void h.lease.stopRenewing(); h.abort.abort(); }
     await Promise.allSettled([...this.runs]);
     await Promise.all([...this.held_.values()].map((h) => this.drop(h)));
     for (const t of this.timers.splice(0)) clearInterval(t);
-  }
-
-  private get margin() {
-    return Math.min(5000, this.cfg.leaseTtlMs / 3);
+    this.leases.stop();
   }
 
   private async doTick(): Promise<void> {
@@ -123,9 +118,9 @@ export class Structurer {
             continue;
           }
           await mkdir(this.outOf(lot), { recursive: true });
-          const t0 = Date.now();
-          if (!(await acquireLease(file, this.cfg.instanceId, this.cfg.instanceId, this.cfg.leaseTtlMs))) continue;
-          const h: Held = { lot, file, lastOk: t0, lost: false, dead: false, abort: new AbortController() };
+          const lease = await this.leases.acquire(file, this.cfg.instanceId, () => this.lose(h));
+          if (!lease) continue;
+          const h: Held = { lot, file, lease, dead: false, abort: new AbortController() };
           this.held_.set(lot, h);
           try {
             // 갱신은 openLot 동안에도 돈다
@@ -149,7 +144,7 @@ export class Structurer {
   }
 
   private mayWrite(h: Held) {
-    return !h.lost && !h.dead && Date.now() - h.lastOk < this.cfg.leaseTtlMs - this.margin;
+    return !h.dead && h.lease.fresh();
   }
 
   private startRun(h: Held) {
@@ -179,26 +174,8 @@ export class Structurer {
     }
   }
 
-  private renew(h: Held) {
-    if (h.renewing || h.dead) return;
-    const p = (async () => {
-      const t0 = Date.now(); // 실제 만료는 호출 전부터 센다
-      try {
-        if (await renewLease(h.file, this.cfg.instanceId, this.cfg.leaseTtlMs)) {
-          if (!h.lost) h.lastOk = t0;
-        } else this.lose(h);
-      } catch {
-        // 예외(NFS 순간 오류)는 성공도 상실도 아니다: lastOk는 그대로, 다음 주기에 다시 하고 만료 전에는 fence가 끊는다
-      }
-    })();
-    h.renewing = p;
-    void p.finally(() => { if (h.renewing === p) h.renewing = undefined; });
-  }
-
   // 잃은 임대는 반환 없이 내려놓는다
   private lose(h: Held) {
-    if (h.lost) return;
-    h.lost = true;
     h.dead = true;
     this.held_.delete(h.lot);
     h.abort.abort();
@@ -211,12 +188,6 @@ export class Structurer {
     h.dead = true;
     h.abort.abort();
     if (this.held_.get(h.lot) === h) this.held_.delete(h.lot);
-    return (h.dropP = (async () => {
-      if (h.lost) return;
-      let t: NodeJS.Timeout | undefined;
-      const waited = await Promise.race([h.renewing?.then(() => true), new Promise<boolean>((r) => { t = setTimeout(() => r(false), this.cfg.leaseTtlMs); t.unref(); })]);
-      clearTimeout(t);
-      if (waited !== false && !h.lost) await releaseLease(h.file, this.cfg.instanceId).catch(() => {});
-    })());
+    return (h.dropP = h.lease.release()); // 잃은 임대는 반환하지 않는다
   }
 }

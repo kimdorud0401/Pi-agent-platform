@@ -3,7 +3,8 @@ import { realpathSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { acquireLease, readLease, releaseLease, renewLease } from "../shared/lease.ts";
+import { readLease, renewLease } from "../shared/lease.ts";
+import { LeaseHolder, type LeaseHandle } from "../shared/lease-holder.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import type { ExtraPath } from "../shared/extra-paths.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
@@ -15,7 +16,8 @@ import type { AgentAdapter, StartSpec, TurnUsage } from "./adapter.ts";
 import { appendUsage } from "./usage.ts";
 import type { UsageLine } from "./usage.ts";
 import { cleanupContainers } from "./container.ts";
-import { createSessionStart, FREE_OFF, piFilesDir, uploadsState } from "./session-start.ts";
+import { createConfinement } from "./confinement.ts";
+import { createSessionStart, piFilesDir, uploadsState } from "./session-start.ts";
 import type { StartConfig } from "./session-start.ts";
 import { SessionRunner } from "./session-runner.ts";
 import { bundleNames } from "./scripts.ts";
@@ -56,8 +58,8 @@ export class BusyError extends Error {
 // A lease this server holds, with everything that must stop before it is released.
 type Held = {
   key: string; profile: string; id: string; file: string;
-  lastOk: number; renewing?: Promise<void>; runner?: SessionRunner;
-  ops: number; counted: boolean; reserving: boolean; lost: boolean; noRelease: boolean; dead: boolean; dropP?: Promise<void>;
+  lease: LeaseHandle; runner?: SessionRunner;
+  ops: number; counted: boolean; reserving: boolean; noRelease: boolean; dead: boolean; dropP?: Promise<void>;
   metaQ?: Promise<unknown>; // serializes meta.json read-modify-writes; never rejects
   uploadQ?: Promise<unknown>; // serializes uploads, so two cannot both pass the limit check; never rejects
 };
@@ -96,8 +98,10 @@ export class SessionManager {
   private cfg: ManagerConfig;
   private p: ReturnType<typeof paths>;
   private sessionStart: ReturnType<typeof createSessionStart>;
+  private confinement: ReturnType<typeof createConfinement>;
   private ttl: number;
   private renewMs: number;
+  private leases: LeaseHolder;
   private held = new Map<string, Held>();
   private acquiring = new Map<string, Promise<Held>>();
   private releasing = new Map<string, Promise<void>>();
@@ -115,8 +119,10 @@ export class SessionManager {
     this.cfg = cfg;
     this.p = paths(cfg.nfsRoot, cfg.logRoot);
     this.sessionStart = createSessionStart(cfg);
+    this.confinement = createConfinement(cfg);
     this.ttl = cfg.leaseTtlMs ?? 30_000;
     this.renewMs = cfg.renewMs ?? 10_000;
+    this.leases = new LeaseHolder({ owner: cfg.serverId, ttlMs: this.ttl, renewMs: this.renewMs, unref: true, renew: cfg._renew });
     const pick = (s: StartSpec) => {
       const a = cfg.adapters[s.profile.agent];
       if (!a) throw new Error(`no adapter for agent "${s.profile.agent}"`);
@@ -210,15 +216,10 @@ export class SessionManager {
         this.writeBusy = true;
         this.writing = this.writeServer().catch(() => {}).finally(() => { this.writeBusy = false; });
       }
-      for (const h of this.held.values()) this.renew(h);
     }, this.renewMs);
-    // Hang fence: a renew call stuck on NFS must not keep a process alive past the lease.
-    const margin = Math.min(5000, this.ttl / 3);
-    const fence = setInterval(() => {
-      for (const h of this.held.values()) if (!h.lost && Date.now() - h.lastOk >= this.ttl - margin) this.lost(h);
-    }, Math.min(1000, this.renewMs));
-    tick.unref(); fence.unref();
-    this.timers.push(tick, fence);
+    tick.unref();
+    this.timers.push(tick);
+    this.leases.start();
   }
 
   async stop(): Promise<void> {
@@ -228,47 +229,21 @@ export class SessionManager {
     await Promise.all([...this.held.values()].map((h) => this.drop(h)));
     await Promise.all([...this.releasing.values()]);
     for (const t of this.timers.splice(0)) clearInterval(t);
+    this.leases.stop();
     await Promise.race([this.usageQ, new Promise((r) => setTimeout(r, 5000).unref())]); // a hung NFS append must not block shutdown
     await this.writing; // an in-flight tick must not recreate the file after we delete it
     await rm(this.serverFile(), { force: true });
-  }
-
-  private renew(h: Held) {
-    if (h.renewing || h.dead || h.lost) return;
-    const p = (async () => {
-      const t0 = Date.now(); // the real expiry is measured from before the call
-      try {
-        if (await (this.cfg._renew ?? renewLease)(h.file, this.cfg.serverId, this.ttl)) {
-          if (!h.lost) h.lastOk = t0;
-        } else this.lost(h);
-      } catch {
-        // A throw (an NFS blip) is never success, but not a loss either: lastOk stays, the next tick retries and the fence drops the process before expiry.
-      }
-    })();
-    h.renewing = p;
-    void p.finally(() => { if (h.renewing === p) h.renewing = undefined; });
-  }
-
-  private lost(h: Held) {
-    if (h.lost) return;
-    h.lost = true;
-    void this.drop(h, 0); // the lease is gone: no grace for the process
   }
 
   // Stops the process and renewing, then gives the lease back (unless lost or the folder is being deleted).
   private drop(h: Held, graceMs?: number): Promise<void> {
     if (h.dropP) return h.dropP;
     h.dead = true;
+    void h.lease.stopRenewing(); // renewing stops now, not after the process is stopped
     if (this.held.get(h.key) === h) this.held.delete(h.key);
     const p = (async () => {
       try { await h.runner?.stop(graceMs === undefined ? {} : { graceMs }); } catch {}
-      if (!h.lost) {
-        // Never overlap renew and release; a renew hung on NFS is waited for at most one ttl, then the lease just expires.
-        let t: NodeJS.Timeout | undefined;
-        const waited = await Promise.race([h.renewing?.then(() => true), new Promise<boolean>((r) => { t = setTimeout(() => r(false), this.ttl); t.unref(); })]);
-        clearTimeout(t);
-        if (waited !== false && !h.noRelease) await releaseLease(h.file, this.cfg.serverId).catch(() => {});
-      }
+      await (h.noRelease ? h.lease.stopRenewing() : h.lease.release()); // a lost lease is never released
       await rm(path.join(this.cfg.localRunDir, h.profile, h.id), { recursive: true, force: true }).catch(() => {});
     })();
     h.dropP = p;
@@ -303,10 +278,9 @@ export class SessionManager {
     if (have) return have;
     if (!(await readJson<SessionMeta>(this.metaFile(profile, id)))) throw new NotFoundError(`session "${id}" not found`);
     const file = path.join(this.p.sessionDir(profile, id), "lease.json");
-    const t = Date.now();
-    const ok = await acquireLease(file, this.cfg.serverId, this.cfg.addr, this.ttl).catch(() => false);
-    if (!ok) throw new NotOwnerError((await readLease(file).catch(() => null))?.addr ?? "");
-    const h: Held = { key, profile, id, file, lastOk: t, ops: 0, counted: false, reserving: false, lost: false, noRelease: false, dead: false };
+    const lease = await this.leases.acquire(file, this.cfg.addr, () => void this.drop(h, 0)).catch(() => null); // lost: no grace for the process
+    if (!lease) throw new NotOwnerError((await readLease(file).catch(() => null))?.addr ?? "");
+    const h: Held = { key, profile, id, file, lease, ops: 0, counted: false, reserving: false, noRelease: false, dead: false };
     h.runner = new SessionRunner(this.adapter, () => this.makeSpec(h.profile, h.id), {
       onActive: () => { this.active++; h.counted = true; this.unreserve(h); },
       onIdle: () => { this.active--; h.counted = false; if (h.ops === 0) void this.drop(h); },
@@ -351,13 +325,12 @@ export class SessionManager {
     return this.sessionStart.specFor(profile, meta);
   }
 
-  // free: the profile's sessions run unconfined here (profile.free and ALLOW_FREE_PROFILES); they take any existing folder as workspace and no extra paths.
+  // What the screen may offer, as confinement.ts answers; free: the profile's sessions run unconfined here.
   async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean }> {
     this.notStopped();
     assertName("profile", profile);
     const pr = await loadProfile(this.p, profile);
-    const roots = this.cfg.extraPathRoots, free = pr.free && !!this.cfg.allowFreeProfiles;
-    return { roots, sessionPaths: !free && roots.length > 0 && pr.allowSessionPaths, container: pr.isolation === "container", workspace: free || (roots.length > 0 && pr.sessionWorkspace), free };
+    return { ...this.confinement.offer(pr), container: pr.isolation === "container" };
   }
 
   scriptBundles(): Promise<string[]> { return this.cfg.scriptRoot ? bundleNames(this.cfg.scriptRoot) : Promise.resolve([]); }
@@ -381,19 +354,8 @@ export class SessionManager {
     const id = input.id ?? randomUUID();
     assertName("session", id);
     const profile = await loadProfile(this.p, input.profile); // 404 / 422 for an unknown or unusable profile
-    const free = profile.free;
-    if (free && !this.cfg.allowFreeProfiles) throw Object.assign(new Error(FREE_OFF), { statusCode: 422 }); // fast error; every start checks again
+    const { free } = await this.confinement.checkCreate(profile, { extraPaths: input.extraPaths ?? [], workspace: input.workspace, lot: input.lot });
     const extra = input.extraPaths ?? [];
-    if (extra.length) {
-      if (free || !profile.allowSessionPaths) throw Object.assign(new Error("this profile does not take session paths"), { statusCode: 400 });
-      await this.sessionStart.resolveExtra(extra, input.profile); // checked now for a fast error; the session meta keeps the paths as sent
-    }
-    if (input.workspace) {
-      if (!free && !profile.sessionWorkspace) throw Object.assign(new Error("this profile does not take a workspace"), { statusCode: 400 });
-      if (input.lot) throw Object.assign(new Error("a workspace session cannot have a lot"), { statusCode: 400 });
-      // Fast error; the meta keeps the value as sent.
-      if (free) await this.sessionStart.freeWorkspace(input.workspace); else await this.sessionStart.resolveExtra([{ path: input.workspace, write: true }], input.profile);
-    }
     if (await readJson<SessionMeta>(this.metaFile(input.profile, id))) throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
     const now = new Date().toISOString();
     const meta: SessionMeta = {

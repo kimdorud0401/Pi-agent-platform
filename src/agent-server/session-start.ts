@@ -1,7 +1,5 @@
-import { cp, lstat, mkdir, opendir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, opendir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { extraForbidden, mergeExtraPaths, resolveExtraPaths } from "../shared/extra-paths.ts";
-import type { ExtraPath } from "../shared/extra-paths.ts";
 import { visibleTo } from "../shared/library.ts";
 import type { Category, Library } from "../shared/library.ts";
 import { listModelRefs } from "../shared/models.ts";
@@ -11,6 +9,7 @@ import type { Profile } from "../shared/profile.ts";
 import type { SessionMeta } from "../shared/types.ts";
 import type { StartSpec } from "./adapter.ts";
 import type { ContainerSetup, Mount } from "./container.ts";
+import { createConfinement } from "./confinement.ts";
 import { CodeError, type CodeAtResult } from "./code-repos.ts";
 import type { CodeRepos } from "./code-repos.ts";
 import { CODE_TOOL_PATH, SCRIPT_TOOL_PATH } from "./pi-adapter.ts";
@@ -30,9 +29,6 @@ export type StartConfig = {
   allowFreeProfiles?: boolean; // ALLOW_FREE_PROFILES=1; absent: a free profile's sessions are refused (422)
 };
 
-export const FREE_OFF = "free profiles are not allowed on this server (ALLOW_FREE_PROFILES)";
-const freeOff = () => Object.assign(new Error(FREE_OFF), { statusCode: 422 });
-
 // The session's uploads folder: true a real folder, null missing, false anything else (a symlink, a file).
 export const uploadsState = (dir: string) => lstat(dir).then((s) => s.isDirectory(), (e) => { if (e.code === "ENOENT") return null; throw e; });
 const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
@@ -46,6 +42,7 @@ export function createSessionStart(cfg: StartConfig) {
   const codeCreated = new Map<string, number>(); // new commit folders per session (profile/id), for the process lifetime
   const scriptsRunning = new Set<string>(); // sessions (profile/id) with a script running now: one at a time, also across process restarts
   const scriptTimeoutSec = cfg.scriptTimeoutSec ?? 300;
+  const confinement = createConfinement(cfg);
 
   async function specFor(profile: Profile, meta: SessionMeta): Promise<StartSpec> {
     const sessionDir = p.sessionDir(profile.name, meta.id);
@@ -60,19 +57,9 @@ export function createSessionStart(cfg: StartConfig) {
       }
       if (meta.filesDir !== "pi") throw Object.assign(new Error("session predates container isolation; create a new session"), { statusCode: 422 });
     }
-    // The one place a spec becomes unconfined: a free profile on a server that allows it. Every other spec keeps the guard.
-    const free = profile.free;
-    if (free && !cfg.allowFreeProfiles) throw freeOff();
-    // Checked before any copying; also at every start: a session handed over to another server meets that server's roots.
-    // A free profile ignores extra paths (its own and the session's) and takes any existing folder as workspace.
-    const own = free ? [] : meta.extraPaths ?? [];
-    if (own.length && !profile.allowSessionPaths) throw Object.assign(new Error("this profile no longer takes session paths; create a new session"), { statusCode: 422 });
-    if (meta.workspace && !free && !profile.sessionWorkspace) throw Object.assign(new Error("this profile no longer takes a workspace; create a new session"), { statusCode: 422 });
-    // The workspace is resolved alone (it does not count toward the item cap) and goes first: extra[0] is its real path.
-    const [ws] = !meta.workspace ? [] : free ? [{ path: await freeWorkspace(meta.workspace), write: true }] : await resolveExtra([{ path: meta.workspace, write: true }], profile.name);
-    const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
-    const extra = [...(ws ? [ws] : []), ...(free ? [] : await resolveExtra(mergeExtraPaths(profile.extraPaths, own), profile.name)).filter((x) => !ws || fold(x.path) !== fold(ws.path))];
-    if (free) cfg.log?.(`session ${profile.name}/${meta.id} started as a free profile: no path guard, every tool`);
+    // Free, session paths and the workspace are decided in confinement.ts, before any copying; here the answer is only copied into the spec.
+    const { unconfined, extra } = await confinement.forStart(profile, meta);
+    if (unconfined) cfg.log?.(`session ${profile.name}/${meta.id} started as a free profile: no path guard, every tool`);
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     await cp(profile.agentDir, agentDir, { recursive: true, force: true });
@@ -170,7 +157,7 @@ export function createSessionStart(cfg: StartConfig) {
         libBlock = `\n[자료 라이브러리]\nlot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.\n${lines.join("\n")}\n`;
       }
     }
-    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(free ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}) };
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
       const mounts: Mount[] = [
@@ -246,7 +233,7 @@ ${libBlock}${codeNames.length ? `
 - lot의 로그가 발생한 시점의 코드가 필요하면, 그 lot의 로그와 위키에서 작업·발생 시각을 확인해 time으로 준다.
 - 시각이 여럿이거나, 날짜가 없거나, 시간대를 알 수 없으면 사용자에게 물어 확정한 뒤 부른다.
 - 시점 코드는 그 시각에 배포 브랜치 맨 앞에 있던 커밋으로 고른 추정이다. 답에 커밋과 추정임을 밝힌다.
-${prNames.length ? "- PR(병합 전 코드)을 보려면 code_pr 도구에 저장소 이름과 PR 번호를 준다. 돌려받은 변경분 파일과 코드 경로를 읽는다.\n" : ""}` : ""}${bundles.length ? scriptBlock(bundles, scriptTimeoutSec) : ""}${extra.length && !free ? `
+${prNames.length ? "- PR(병합 전 코드)을 보려면 code_pr 도구에 저장소 이름과 PR 번호를 준다. 돌려받은 변경분 파일과 코드 경로를 읽는다.\n" : ""}` : ""}${bundles.length ? scriptBlock(bundles, scriptTimeoutSec) : ""}${extra.length && !unconfined ? `
 [추가 경로]
 ${lines}
 쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.
@@ -256,30 +243,7 @@ ${lines}
     return spec;
   }
 
-  async function resolveExtra(items: ExtraPath[], profile: string): Promise<ExtraPath[]> {
-    if (!items.length) return [];
-    // Registered library sources are read through the library only, and the registry can change, so they are read per call.
-    const base = extraForbidden(cfg.nfsRoot, cfg.logRoot, cfg.localRunDir, cfg.scriptRoot);
-    const sources = cfg.library ? await cfg.library.sources() : [];
-    try {
-      return await resolveExtraPaths(items, cfg.extraPathRoots, [...base, ...sources]);
-    } catch (e: any) {
-      // The caller sees the same refusal either way; the admin log says when a library source was the reason (no path value).
-      if (sources.length && e?.statusCode === 422 && await resolveExtraPaths(items, cfg.extraPathRoots, base).then(() => true, () => false)) {
-        cfg.log?.(`profile ${profile}: an extra path overlaps a library source`);
-      }
-      throw e;
-    }
-  }
-
-  // A free profile's workspace: any existing absolute folder, no root or forbidden-folder check (its session reaches everything anyway).
-  async function freeWorkspace(ws: string): Promise<string> {
-    const real = path.isAbsolute(ws) ? await realpath(ws).catch(() => "") : "";
-    if (!real || !(await stat(real)).isDirectory()) throw Object.assign(new Error(`workspace "${ws}" is not an existing directory`), { statusCode: 422 });
-    return real;
-  }
-
   const forget = (profile: string, id: string): void => { codeCreated.delete(`${profile}/${id}`); };
 
-  return { specFor, resolveExtra, freeWorkspace, forget };
+  return { specFor, forget };
 }

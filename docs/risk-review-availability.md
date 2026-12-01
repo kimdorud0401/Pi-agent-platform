@@ -121,7 +121,7 @@
 
 | 대상 | 방식 | 근거 |
 |---|---|---|
-| 세션(대화 기록, `meta.json`, 첨부) | 세션마다 임대, 한 서버만 쓴다 | `src/shared/lease.ts`, `src/agent-server/session-manager.ts:255-271` |
+| 세션(대화 기록, `meta.json`, 첨부) | 세션마다 임대, 한 서버만 쓴다 | `src/shared/lease.ts`, `src/shared/lease-holder.ts` |
 | lot 처리와 위키 | lot마다 임대 | `src/log-structurer/service.ts:112-124` |
 | 감사 로그, 사용량, 피드백 | 서버마다 다른 파일에 덧붙인다 | `src/gateway/audit.ts:14-37`, `src/agent-server/usage.ts:15` |
 | 서버 등록 | 서버마다 자기 파일 | `src/agent-server/session-manager.ts:136-143` |

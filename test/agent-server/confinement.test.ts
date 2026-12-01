@@ -114,3 +114,14 @@ test("an extra path that overlaps a library source is logged, with no path value
   await assert.rejects(c.checkCreate(paths, { extraPaths: [{ path: A }] }), (e: any) => e.statusCode === 422);
   assert.deepEqual(logs, ["profile p1: an extra path overlaps a library source"]);
 });
+
+test("a free profile's workspace may be a forbidden folder; create checks session paths before the workspace", async () => {
+  const on = make({ allowFreeProfiles: true });
+  const forbidden = path.join(base.nfsRoot, "agent");
+  mkdirSync(forbidden, { recursive: true });
+  const real = realpathSync.native(forbidden);
+  assert.deepEqual(await on.checkCreate(free, { extraPaths: [], workspace: forbidden }), { free: true });
+  assert.deepEqual(await on.forStart(free, meta({ workspace: forbidden })), { unconfined: true, extra: [{ path: real, write: true }] });
+  // Both invalid: the session-paths 400 wins over the workspace 422.
+  await assert.rejects(on.checkCreate(ws, { extraPaths: [{ path: A }], workspace: outside }), status(400, "this profile does not take session paths"));
+});

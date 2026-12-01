@@ -167,3 +167,20 @@ test("a lost lease: release does not wait for the hung renew", async () => {
     assert.equal(await owner(), "A");
   } finally { await done(); }
 });
+
+test("release waits for a renew in flight and that renew answers false: lost once, never released", async () => {
+  let lostCalls = 0, answer!: (v: boolean) => void;
+  const { holder, file, owner, done } = await setup({ renew: () => new Promise<boolean>((r) => { answer = r; }) });
+  try {
+    const l = await holder.acquire(file, "a:1", () => lostCalls++);
+    holder.start();
+    await until(() => !!answer);
+    const p = l!.release();
+    await sleep(50);
+    answer(false);
+    await p;
+    assert.equal(lostCalls, 1);
+    assert.equal(l!.lost, true);
+    assert.equal(await owner(), "A"); // the re-check after the wait kept release from expiring it
+  } finally { await done(); }
+});

@@ -105,6 +105,7 @@ export class SessionManager {
   private stopped = false;
   private usageQ: Promise<void> = Promise.resolve(); // never rejects
   private usageWarnAt = -Infinity;
+  private metaCache = new Map<string, { key: string; meta: SessionMeta }>(); // `profile/id`; list() only, never trusted without a stat (other servers write meta.json over NFS)
 
   constructor(cfg: ManagerConfig) {
     this.cfg = cfg;
@@ -369,7 +370,23 @@ export class SessionManager {
       if (e.code === "ENOENT") return [];
       throw e;
     }
-    const metas = await Promise.all(names.map((n) => readJson<SessionMeta>(path.join(this.p.sessionsRoot(profile), n, "meta.json")).catch(() => null)));
+    const root = this.p.sessionsRoot(profile);
+    const metas = await Promise.all(names.map(async (n) => {
+      const ck = `${profile}/${n}`;
+      try {
+        const file = path.join(root, n, "meta.json");
+        const st = await stat(file);
+        const key = `${st.mtimeMs}:${st.size}:${st.ino}`; // writeJson renames, so the inode changes on every write
+        const hit = this.metaCache.get(ck);
+        if (hit?.key === key) return hit.meta;
+        const meta = await readJson<SessionMeta>(file);
+        if (!meta) { this.metaCache.delete(ck); return null; }
+        this.metaCache.set(ck, { key, meta });
+        return meta;
+      } catch { this.metaCache.delete(ck); return null; }
+    }));
+    const live = new Set(names.map((n) => `${profile}/${n}`));
+    for (const k of this.metaCache.keys()) if (k.startsWith(`${profile}/`) && !live.has(k)) this.metaCache.delete(k);
     return metas.filter((m): m is SessionMeta => !!m).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 

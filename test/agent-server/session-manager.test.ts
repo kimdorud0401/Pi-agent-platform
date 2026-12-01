@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, utimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -100,6 +100,40 @@ test("세션 생성 후 목록에 보임", async () => {
   assert.deepEqual(list.map((s) => s.id), [a.id, b.id]);
   assert.deepEqual(await m.get("p1", a.id), a);
   assert.deepEqual(await m.list("none"), []);
+});
+
+test("list: meta.json is re-read only when mtime, size or inode changed", async () => {
+  const { mk, p } = setup();
+  const m = mk("s1");
+  await m.start();
+  const a = await m.create({ ...plain(), name: "AAAA" });
+  const b = await m.create({ ...plain(), name: "BBBB" });
+  const cache = (m as any).metaCache as Map<string, unknown>;
+  const fa = path.join(p.sessionDir("p1", a.id), "meta.json");
+  utimesSync(fa, new Date(1_700_000_000_000), new Date(1_700_000_000_000)); // whole seconds, so utimes can restore it exactly
+  assert.deepEqual((await m.list("p1")).map((s) => s.name), ["AAAA", "BBBB"]);
+  // same length, same mtime, same inode: the stat key is equal, so the cached meta must be served without a read
+  const before = statSync(fa);
+  writeFileSync(fa, readFileSync(fa, "utf8").replace("AAAA", "XXXX"));
+  utimesSync(fa, before.atime, before.mtime);
+  assert.equal(statSync(fa).mtimeMs, before.mtimeMs);
+  assert.deepEqual((await m.list("p1")).map((s) => s.name), ["AAAA", "BBBB"]);
+  // another server rewrites the file with rename (new inode): picked up
+  const tmp = `${fa}.other.tmp`;
+  writeFileSync(tmp, readFileSync(fa, "utf8").replace("XXXX", "YYYYYY"));
+  renameSync(tmp, fa);
+  assert.deepEqual((await m.list("p1")).map((s) => s.name), ["YYYYYY", "BBBB"]);
+  // an in-place rewrite with a later mtime is picked up too
+  writeFileSync(fa, readFileSync(fa, "utf8").replace("YYYYYY", "ZZ"));
+  utimesSync(fa, new Date(), new Date(Date.now() + 5000));
+  assert.deepEqual((await m.list("p1")).map((s) => s.name), ["ZZ", "BBBB"]);
+  // a deleted session disappears with its cache entry; an unparsable meta.json is skipped and uncached
+  rmSync(p.sessionDir("p1", b.id), { recursive: true });
+  assert.deepEqual((await m.list("p1")).map((s) => s.id), [a.id]);
+  assert.equal(cache.has(`p1/${b.id}`), false);
+  writeFileSync(fa, "{not json");
+  assert.deepEqual(await m.list("p1"), []);
+  assert.equal(cache.has(`p1/${a.id}`), false);
 });
 
 test("send가 답을 돌려주고 lastUsedAt이 갱신됨", async () => {

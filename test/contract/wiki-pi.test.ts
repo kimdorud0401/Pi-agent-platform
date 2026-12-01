@@ -32,7 +32,7 @@ test("실제 Pi: 범위 파일 read는 되고 write/edit는, agent/auth.json rea
     m.queueToolCall("write", { path: range, content: "no" });
     m.queueToolCall("edit", { path: range, oldText: "start", newText: "no" });
     m.queueToolCall("read", { path: path.join(runDir, "L1", "agent", "auth.json") });
-    m.queueToolCall("write", { path: "index.md", content: "# 목차\n- [개요](overview.md)\n" });
+    m.queueToolCall("write", { path: "notes.md", content: "# 메모\n" });
     m.queueToolCall("write", { path: path.join(p.lotLogs("L1"), "x.md"), content: "no" });
     m.queueToolCall("bash", { command: "echo hi > pwned.md" });
     const logs: Record<string, unknown>[] = [];
@@ -42,7 +42,8 @@ test("실제 Pi: 범위 파일 read는 되고 write/edit는, agent/auth.json rea
     const r = await lot.pass();
     assert.equal(r.failed, false, JSON.stringify(logs));
     assert.equal(r.chunks, 1);
-    assert.equal(readFileSync(path.join(wiki, "index.md"), "utf8"), "# 목차\n- [개요](overview.md)\n");
+    assert.equal(readFileSync(path.join(wiki, "notes.md"), "utf8"), "# 메모\n");
+    assert.equal(readFileSync(path.join(wiki, "index.md"), "utf8"), "# 목차\n\n- [메모](notes.md)\n\n- [처리 기록](log.md)\n"); // the service writes index.md after the turn
     assert.ok(!existsSync(path.join(p.lotLogs("L1"), "x.md")), "write into LOG_ROOT blocked");
     assert.ok(!existsSync(path.join(wiki, "pwned.md")), "no shell");
     const st = (await loadState(p.lotOut("L1")))!;
@@ -212,7 +213,7 @@ test("실제 Pi(폴더별 위키): 하위 폴더의 턴은 wiki/folders/<폴더>
     writeFileSync(path.join(wiki, "root.md"), "SECRET-ROOT-PAGE");
     const calls: [string, object][] = [
       ["read", { path: path.join(runDir, "L1", "range", "r1.txt") }],
-      ["write", { path: "index.md", content: "# sub\n" }],
+      ["write", { path: "notes.md", content: "# sub\n" }],
       ["read", { path: path.join(logs1, "sub", "a.log") }],
       ["write", { path: path.join(wiki, "index.md"), content: "no" }],
       ["read", { path: path.join(wiki, "root.md") }],
@@ -226,7 +227,7 @@ test("실제 Pi(폴더별 위키): 하위 폴더의 턴은 wiki/folders/<폴더>
     const r = await lot.pass();
     assert.equal(r.failed, false, JSON.stringify(logs));
     assert.equal(r.chunks, 1);
-    assert.equal(readFileSync(path.join(wiki, "folders", "sub", "index.md"), "utf8"), "# sub\n");
+    assert.equal(readFileSync(path.join(wiki, "folders", "sub", "notes.md"), "utf8"), "# sub\n");
     assert.ok(!existsSync(path.join(wiki, "index.md")), "wiki root not writable from a folder turn");
     assert.equal(readFileSync(path.join(wiki, "folders.md"), "utf8"), "# 폴더별 위키\n\n- [other](folders/other/index.md)\n- [sub](folders/sub/index.md)\n");
     const results: string[] = (m.bodies().at(-1).messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => JSON.stringify(x.content));

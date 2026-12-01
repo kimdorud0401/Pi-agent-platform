@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { existsSync, writeFileSync } from "node:fs";
+import { mock, test } from "node:test";
+import { syncBuiltinESMExports } from "node:module";
+import fsp from "node:fs/promises";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { access, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -374,4 +376,133 @@ test("임대 파일을 읽다 난 오류는 '손상'이 아니라 예외(갱신 
     assert.equal(await readLease(f), null);
     assert.equal(await acquireLease(f, "B", "B:1"), false); // a corrupt highest generation still blocks acquisition
   } finally { await done(); }
+});
+
+// ---- generation pruning ----
+
+const names = (dir: string) => readdir(dir).then((x) => x.sort());
+// Takes over at clock t with ttl 30_000: callers step t by more than that, so the previous holder has expired.
+const takeover = (f: string, o: string, t: number) => acquireLease(f, o, `${o}:1`, 30_000, () => t);
+
+// Runs `hook` once around the first readFile of a path matching `re`: right after the real read returns (a server stalled between that
+// read and its next step) or, with before, right before it (the file may be gone when the read happens).
+function afterRead(re: RegExp, hook: () => Promise<void>, before = false): () => void {
+  const real = fsp.readFile as (...a: unknown[]) => Promise<unknown>;
+  let armed = true;
+  const m = mock.method(fsp, "readFile", async (...a: unknown[]) => {
+    const hit = armed && re.test(String(a[0]));
+    if (hit) armed = false;
+    if (hit && before) await hook();
+    const r = await real(...a);
+    if (hit && !before) await hook();
+    return r;
+  });
+  syncBuiltinESMExports();
+  return () => { m.mock.restore(); syncBuiltinESMExports(); };
+}
+
+test("세대 파일은 반복 인수 뒤에도 최신 둘만 남음", async () => {
+  const { f, dir, done } = await setup();
+  try {
+    await takeover(f, "O0", 0);
+    for (let i = 1; i <= 6; i++) {
+      assert.equal(await takeover(f, `O${i}`, i * 40_000), true);
+      assert.deepEqual(await names(dir), [`lease.json.${i}`, `lease.json.${i + 1}`]);
+    }
+    assert.equal((await readLease(f, () => 6 * 40_000 + 1))?.owner, "O6");
+  } finally {
+    await done();
+  }
+});
+
+test("멈췄던 획득자가 지워진 번호를 다시 만들어도 임대를 얻지 못함", async () => {
+  const { f, dir, done } = await setup();
+  let restore = () => {};
+  try {
+    await takeover(f, "A", 0);
+    // S reads generation 1 (expired at its clock), then stalls while B, C, D take gens 2..4; gen 4 prunes 1 and 2. S then links the pruned number 2.
+    restore = afterRead(/lease\.json\.1$/, async () => {
+      await takeover(f, "B", 40_000);
+      await takeover(f, "C", 80_000);
+      assert.equal(await takeover(f, "D", 120_000), true);
+    });
+    assert.equal(await takeover(f, "S", 30_001), false);
+    restore();
+    assert.equal((await readLease(f, () => 120_001))?.owner, "D");
+    assert.equal(await exists(`${f}.2`), true); // S's file reappeared, below the highest, and is never current
+    assert.equal(await takeover(f, "E", 160_000), true);
+    assert.deepEqual(await names(dir), ["lease.json.4", "lease.json.5"]);
+  } finally {
+    restore();
+    await done();
+  }
+});
+
+test("갱신: 후임 n+1이 이미 지워졌어도 더 높은 세대가 있으면 실패", async () => {
+  const { f, done } = await setup();
+  try {
+    await acquireLease(f, "R", "r:1", 30_000, () => 0);
+    // Between R's read of gen 1 and its successor check, gens 2..4 happened and gen 4's sweep removed 2 (1 is still there).
+    // R's own write rewrites gen 1, so only a listing, not a look at file 2, shows that the lease moved on.
+    let calls = 0;
+    const now = () => {
+      if (calls++ === 0) {
+        writeFileSync(`${f}.3`, JSON.stringify(lease("C", 60_000)));
+        writeFileSync(`${f}.4`, JSON.stringify(lease("D", 1e12)));
+      }
+      return 10; // far from R's expiry: the clock cannot be what fails the renew
+    };
+    assert.equal(await renewLease(f, "R", 30_000, now), false);
+    assert.equal((await readLease(f, () => 10))?.owner, "D");
+  } finally {
+    await done();
+  }
+});
+
+test("읽는 중 최고 세대가 지워지면 다시 읽어 실제 임대를 돌려줌", async () => {
+  const { f, done } = await setup();
+  let restore = () => {};
+  try {
+    await takeover(f, "A", 0);
+    await takeover(f, "B", 40_000); // files 1, 2
+    restore = afterRead(/lease\.json\.2$/, async () => {
+      await takeover(f, "C", 80_000);
+      await takeover(f, "D", 120_000); // prunes 1 and 2 after the reader listed, before it reads
+    }, true);
+    assert.equal((await readLease(f, () => 120_001))?.owner, "D");
+  } finally {
+    restore();
+    await done();
+  }
+});
+
+test("최고 세대가 계속 사라지면 손상이 아니라 예외", async () => {
+  const { f, done } = await setup();
+  const real = fsp.readFile as (...a: unknown[]) => Promise<unknown>;
+  const m = mock.method(fsp, "readFile", (...a: unknown[]) =>
+    /lease\.json\.1$/.test(String(a[0])) ? Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" })) : real(...a));
+  syncBuiltinESMExports();
+  try {
+    await writeFile(`${f}.1`, JSON.stringify(lease("A")));
+    await assert.rejects(readLease(f), /keep vanishing/);
+  } finally {
+    m.mock.restore();
+    syncBuiltinESMExports();
+    await done();
+  }
+});
+
+test("지우기가 실패해도 획득은 성공", async () => {
+  const { f, done } = await setup();
+  try {
+    await takeover(f, "A", 0);
+    await takeover(f, "B", 40_000);
+    rmSync(`${f}.1`);
+    mkdirSync(`${f}.1`); // unlink on a folder fails (EPERM/EISDIR)
+    assert.equal(await takeover(f, "C", 80_000), true);
+    assert.equal((await readLease(f, () => 80_001))?.owner, "C");
+    assert.equal(existsSync(`${f}.1`), true);
+  } finally {
+    await done();
+  }
 });

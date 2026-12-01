@@ -175,3 +175,11 @@
 - 관문이 실제 NFS의 `agent/registry/`에 `library.json`을 쓰는 것(임시 파일 만들기와 이름 바꾸기, 권한). 로컬 디스크의 임시 폴더에서만 시험했습니다. 관문 계정의 `library/`, `lots/` 읽기 권한도 실제 NFS에서는 확인하지 않았습니다.
 - 웹 화면(라이브러리, 관리 화면의 라이브러리, 현황의 카테고리 표)의 자동 시험은 없습니다. 순수 도우미만 시험했습니다. 확인하지 않은 것: 스크린샷으로 본 배치, 화면에서 `code` 카테고리 보기, 좁은 폭의 메뉴를 포함한 일반 사용자 메뉴의 세부.
 - 진짜 Pi와 진짜 모델로 관리 화면에서 위키를 켜고 정제가 끝나 화면에서 읽히는 데까지의 전체 흐름. 조각(관문 엔드포인트, 구조화 서비스, 세션)은 따로 확인했습니다.
+
+
+## 2026-12-01: 폴더 겹침 판정을 한 곳으로 모은 뒤
+
+- 폴더가 다른 폴더 안에 있는지, 겹치는지는 이제 `src/shared/extra-paths.ts`의 `inside`와 `overlap`만 판정합니다. 경로 차단 확장(`src/agent-server/path-guard.ts`)은 Pi가 직접 읽는 파일이라 자기 사본을 그대로 두었고, 두 판정이 같은 답을 내는지는 `test/shared/extra-paths.test.ts`가 봅니다.
+- 고친 것: 이름이 `..`로 시작하는 하위 폴더(예: `<NFS_ROOT>/agent/..logs`)를 `LOG_ROOT`로 주면 시작 검사를 통과했습니다. 지금은 거절합니다(`test/agent-server/session-manager.test.ts`로 확인).
+- 확인하지 않은 것: `WIKI_RUN_DIR`이 `NFS_ROOT` 안인지 볼 때 링크를 풀어 실제 위치로 비교하게 바꿨지만, 이 검사는 `src/log-structurer/main.ts`의 시작 코드에 있어 자동 시험이 없습니다. 링크를 둔 실제 환경에서 돌려 보지 않았습니다.
+- 확인하지 않은 것: Windows에서 `LOG_ROOT` 검사가 8.3 짧은 이름을 긴 이름으로 풀어 비교하게 됐습니다. 추가 경로 쪽의 같은 동작은 시험이 있지만(`win32: forbidden path in 8.3 short form still overlaps`), `LOG_ROOT` 쪽은 따로 시험하지 않았습니다.

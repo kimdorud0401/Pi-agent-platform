@@ -36,11 +36,13 @@ try { container = parseContainerEnv(env, env.ADVERTISE_ADDR!); } catch (e) { fai
 // LOCAL_RUN_DIR defaults per port: two servers on one host must not empty each other's folder.
 const localRunDir = env.LOCAL_RUN_DIR ?? path.join(os.tmpdir(), `agent-run-${port}`);
 try { for (const w of checkWikiRoots(env.NFS_ROOT!, env.LOG_ROOT!, [localRunDir])) console.error(w); } catch (e) { fail((e as Error).message); }
+// SCRIPT_ROOT joins the private folders below, once it is known: its own check needs these roots first.
+const forbidden = extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir);
 let extraPathRoots: string[] = [];
-try { extraPathRoots = parseExtraRoots(env.EXTRA_PATH_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir)); } catch (e) { fail((e as Error).message); }
+try { extraPathRoots = parseExtraRoots(env.EXTRA_PATH_ROOTS, forbidden); } catch (e) { fail((e as Error).message); }
 // Library: categories of data read-only to chat sessions. Without LIBRARY_ROOTS no registered category is usable (roots: []).
 let libraryRoots: string[] = [];
-try { libraryRoots = parseExtraRoots(env.LIBRARY_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir), "LIBRARY_ROOTS"); } catch (e) { fail((e as Error).message); }
+try { libraryRoots = parseExtraRoots(env.LIBRARY_ROOTS, forbidden, "LIBRARY_ROOTS"); } catch (e) { fail((e as Error).message); }
 // Script bundles (run_script): a set SCRIPT_ROOT must be an existing absolute folder apart from every folder a session can reach.
 let scriptRoot = "";
 {
@@ -48,7 +50,7 @@ let scriptRoot = "";
   try { scriptRoot = scriptRootFrom(env.SCRIPT_ROOT, env.NFS_ROOT!, [...extraPathRoots, ...libraryRoots, localRunDir, p.sessionsBase, p.profilesRoot, p.logRoot, p.lotsRoot, p.libraryRoot, p.codeRoot]); } catch (e) { fail((e as Error).message); }
 }
 const scriptTimeoutSec = intEnv("SCRIPT_TIMEOUT_SEC", 300, 86400);
-const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, localRunDir, scriptRoot), scriptRoot, log: (m) => app.log.warn(m) });
+const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: [...forbidden, scriptRoot], scriptRoot, log: (m) => app.log.warn(m) });
 // Code repositories: unset CODE_REPOS_FILE keeps everything as before; a set but broken one stops the server.
 let codeRepos;
 if (env.CODE_REPOS_FILE) {

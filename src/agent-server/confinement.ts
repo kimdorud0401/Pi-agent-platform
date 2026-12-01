@@ -1,6 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import { extraForbidden, mergeExtraPaths, resolveExtraPaths } from "../shared/extra-paths.ts";
+import { extraForbidden, fold, mergeExtraPaths, resolveExtraPaths } from "../shared/extra-paths.ts";
 import type { ExtraPath } from "../shared/extra-paths.ts";
 import type { Profile } from "../shared/profile.ts";
 import type { SessionMeta } from "../shared/types.ts";
@@ -69,10 +69,10 @@ export function createConfinement(cfg: ConfinementConfig) {
     const own = free ? [] : meta.extraPaths ?? [];
     if (own.length && !profile.allowSessionPaths) throw fail(422, "this profile no longer takes session paths; create a new session");
     if (meta.workspace && !free && !profile.sessionWorkspace) throw fail(422, "this profile no longer takes a workspace; create a new session");
+    // The profile's paths and the session's are resolved apart: the item cap is per list, as at creation.
     // The workspace is resolved alone (it does not count toward the item cap) and goes first: extra[0] is its real path.
     const [ws] = !meta.workspace ? [] : free ? [{ path: await freeWorkspace(meta.workspace), write: true }] : await resolveExtra([{ path: meta.workspace, write: true }], profile.name);
-    const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
-    const extra = [...(ws ? [ws] : []), ...(free ? [] : await resolveExtra(mergeExtraPaths(profile.extraPaths, own), profile.name)).filter((x) => !ws || fold(x.path) !== fold(ws.path))];
+    const extra = [...(ws ? [ws] : []), ...(free ? [] : mergeExtraPaths(await resolveExtra(profile.extraPaths, profile.name), await resolveExtra(own, profile.name))).filter((x) => !ws || fold(x.path) !== fold(ws.path))];
     return { unconfined: free, extra };
   }
 

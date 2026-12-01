@@ -3,7 +3,7 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { inside, resolveReal, scriptRootPath } from "../shared/extra-paths.ts";
+import { inside, overlap, resolveReal, scriptRootPath } from "../shared/extra-paths.ts";
 import { assertName } from "../shared/names.ts";
 
 const WIN = process.platform === "win32";
@@ -62,7 +62,7 @@ export function scriptRootFrom(raw: string | undefined, nfsRoot: string, others:
   try { dir = fs.statSync(raw).isDirectory(); } catch {}
   if (!dir) throw new Error(`SCRIPT_ROOT: "${raw}" is not an existing folder`);
   const real = resolveReal(raw);
-  if (others.map(resolveReal).some((o) => inside(real, o) || inside(o, real))) throw new Error(`SCRIPT_ROOT: "${raw}" overlaps EXTRA_PATH_ROOTS, LIBRARY_ROOTS, the run folder or a data folder`);
+  if (others.map(resolveReal).some((o) => overlap(real, o))) throw new Error(`SCRIPT_ROOT: "${raw}" overlaps EXTRA_PATH_ROOTS, LIBRARY_ROOTS, the run folder or a data folder`);
   return raw;
 }
 

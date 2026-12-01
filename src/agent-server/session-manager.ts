@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { readLease, renewLease } from "../shared/lease.ts";
 import { LeaseHolder, type LeaseHandle } from "../shared/lease-holder.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
+import { overlap, resolveReal } from "../shared/extra-paths.ts";
 import type { ExtraPath } from "../shared/extra-paths.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
 import { assertName, ATTACH_MARK, uploadName } from "../shared/names.ts";
@@ -78,20 +78,11 @@ const lotSummary = async (lotOut: string): Promise<string | undefined> => {
 };
 
 // Every session reads all of LOG_ROOT: it must not be, hold or sit inside the NFS agent folder (auth/, other sessions) or LOCAL_RUN_DIR (profile copies with keys).
-const realish = (p: string): string => { // realpath of the deepest existing ancestor plus the missing tail
-  const tail: string[] = [];
-  for (let cur = path.resolve(p); ; cur = path.dirname(cur)) {
-    try { return path.join(realpathSync(cur), ...tail.reverse()); } catch { if (path.dirname(cur) === cur) return path.resolve(p); tail.push(path.basename(cur)); }
-  }
-};
 export function assertLogRootSeparate(logRoot: string, nfsRoot: string, localRunDir: string, runDirName = "LOCAL_RUN_DIR"): void {
   if (!path.isAbsolute(logRoot)) throw new Error("LOG_ROOT must be an absolute path");
-  const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
-  const log = fold(realish(logRoot));
-  const within = (a: string, b: string) => { const r = path.relative(a, b); return !r.startsWith("..") && !path.isAbsolute(r); }; // equal counts as within
-  const overlaps = (a: string, b: string) => within(a, b) || within(b, a);
+  const log = resolveReal(logRoot);
   for (const [name, dir] of [["NFS_ROOT/agent", path.join(nfsRoot, "agent")], [runDirName, localRunDir]] as const)
-    if (overlaps(log, fold(realish(dir)))) throw new Error(`LOG_ROOT must not be, contain or lie inside ${name}: every session can read LOG_ROOT`);
+    if (overlap(log, resolveReal(dir))) throw new Error(`LOG_ROOT must not be, contain or lie inside ${name}: every session can read LOG_ROOT`);
 }
 
 export class SessionManager {

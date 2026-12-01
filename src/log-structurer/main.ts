@@ -4,7 +4,7 @@ import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { assertLogRootSeparate } from "../agent-server/session-manager.ts";
-import { extraForbidden, overlapsReal, parseExtraRoots, scriptRootPath } from "../shared/extra-paths.ts";
+import { extraForbidden, inside, overlapsReal, parseExtraRoots, resolveReal, scriptRootPath } from "../shared/extra-paths.ts";
 import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { createLibrary, type Category } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
@@ -59,9 +59,7 @@ try {
   if (await overlapsReal(scriptRoot, env.LOG_ROOT!)) throw new Error(`SCRIPT_ROOT: "${scriptRoot}" overlaps LOG_ROOT`);
   for (const w of checkWikiRoots(env.NFS_ROOT!, env.LOG_ROOT!, [runDir])) log({ msg: w });
   // The run folder holds copies of auth.json/models.json: never on NFS.
-  const fold = (x: string) => (process.platform === "win32" ? x.toLowerCase() : x);
-  const rel = path.relative(fold(path.resolve(env.NFS_ROOT!)), fold(path.resolve(runDir)));
-  if (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel)) throw new Error("WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys");
+  if (inside(resolveReal(runDir), resolveReal(env.NFS_ROOT!))) throw new Error("WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys");
   // The library folders are read by the wiki agent: never the private ones.
   libraryRoots.push(...parseExtraRoots(env.LIBRARY_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, runDir), "LIBRARY_ROOTS"));
   await prepareRunDir(runDir);

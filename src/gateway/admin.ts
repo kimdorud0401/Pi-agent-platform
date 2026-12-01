@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
@@ -20,6 +20,7 @@ import { registerExtensions } from "./extensions.ts";
 import { commandServersIn, localMcp, registerMcpRegistry } from "./mcp-registry.ts";
 import { registerLimits } from "./limits.ts";
 import type { GatewayConfig } from "./http.ts";
+import { profileLock } from "./profile-refs.ts";
 import { checkRefs, loadModelServers, registerModelServers, syncProfileModels } from "./model-servers.ts";
 import { fromPiLiteral, piLiteral } from "./pi-literal.ts";
 import { readHead, sameOrigin, scrubber } from "./probe.ts";
@@ -288,7 +289,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     await mkdir(p.profilesRoot, { recursive: true });
     try { await mkdir(dst); } catch (e: any) { throw e.code === "EEXIST" ? fail(409, `profile "${name}" already exists`) : e; }
     try {
-      if (!fresh) await cp(src, dst, { recursive: true, force: false });
+      if (!fresh) await cp(src, dst, { recursive: true, force: false, filter: (f) => basename(f) !== "profile.json.lock" }); // the source's lock folder is not ours
       else {
         if (refs) await syncProfileModels(dst, servers, refs, []); else await writeModel(dst, model!);
         await writeText(join(dst, "agent", "SYSTEM.md"), systemPrompt ?? "");
@@ -304,12 +305,14 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   v1.put<{ Params: { name: string }; Body: ModelInput }>("/admin/profiles/:name/model", opts({ body: modelSchema }), async (req) => {
     target(req, req.params.name);
     const dir = await dirOf(req.params.name);
-    const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
-    if (!pj || typeof pj !== "object" || Array.isArray(pj)) throw fail(422, "profile.json is not valid; fix it first");
-    const next = { ...pj, model: `${PROVIDER}/${req.body.id}` };
-    validateProfile(req.params.name, next, dir);
-    await writeModel(dir, req.body);
-    if (pj.model !== next.model) await writeJson(join(dir, "profile.json"), next);
+    await profileLock(dir, async () => {
+      const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+      if (!pj || typeof pj !== "object" || Array.isArray(pj)) throw fail(422, "profile.json is not valid; fix it first");
+      const next = { ...pj, model: `${PROVIDER}/${req.body.id}` };
+      validateProfile(req.params.name, next, dir);
+      await writeModel(dir, req.body);
+      if (pj.model !== next.model) await writeJson(join(dir, "profile.json"), next);
+    });
     return { ok: true };
   });
 
@@ -493,36 +496,38 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
     target(req, req.params.name);
     const dir = await dirOf(req.params.name);
-    if (profileJson !== undefined) {
-      validateProfile(req.params.name, profileJson, dir); // 422 before anything is written
-      gateProfileJson(profileJson);
-      // The other way round (assigning one to a container profile) is refused in mcp-registry.ts.
-      const cmds = (profileJson as any).isolation === "container" ? await commandServersIn(p, (profileJson as any).mcpServers) : [];
-      if (cmds.length) throw fail(422, `take the command MCP servers (${cmds.join(", ")}) out of this profile before switching it to container isolation`);
-      const old = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return undefined; });
-      if (old !== undefined) keepDerived(old && typeof old === "object" && !Array.isArray(old) ? old : {}, profileJson); // unparsable stored file: nothing to compare
-    }
-    // Refuse a symlink and decide the target file before writing anything.
-    let write: { file: string; text: string; remove?: string } | null = null;
-    if (systemPrompt !== undefined || promptMode !== undefined) {
-      const cur = await promptFiles(dir), mode = promptModeOf(cur);
-      if (promptMode === undefined) {
-        if (mode === "append") gate(profileJson ?? await readJson<any>(join(dir, "profile.json")).catch(() => null)); // APPEND_SYSTEM.md is a 1.5 feature
-        write = { file: mode === "append" ? cur.appendFile : cur.sysFile, text: systemPrompt! };
+    await profileLock(dir, async () => { // profileJson is the whole file from the screen: locked, but the last save wins
+      if (profileJson !== undefined) {
+        validateProfile(req.params.name, profileJson, dir); // 422 before anything is written
+        gateProfileJson(profileJson);
+        // The other way round (assigning one to a container profile) is refused in mcp-registry.ts.
+        const cmds = (profileJson as any).isolation === "container" ? await commandServersIn(p, (profileJson as any).mcpServers) : [];
+        if (cmds.length) throw fail(422, `take the command MCP servers (${cmds.join(", ")}) out of this profile before switching it to container isolation`);
+        const old = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return undefined; });
+        if (old !== undefined) keepDerived(old && typeof old === "object" && !Array.isArray(old) ? old : {}, profileJson); // unparsable stored file: nothing to compare
       }
-      else {
-        if (mode === "both") throw fail(409, "SYSTEM.md and APPEND_SYSTEM.md both exist; remove one on NFS");
-        if (promptMode === "append") gate(profileJson ?? await readJson<any>(join(dir, "profile.json")).catch(() => null));
-        const text = systemPrompt ?? (mode === "append" ? cur.append! : cur.system ?? "");
-        write = promptMode === "append" ? { file: cur.appendFile, text, ...(cur.system !== null ? { remove: cur.sysFile } : {}) } : { file: cur.sysFile, text, ...(cur.append !== null ? { remove: cur.appendFile } : {}) };
+      // Refuse a symlink and decide the target file before writing anything.
+      let write: { file: string; text: string; remove?: string } | null = null;
+      if (systemPrompt !== undefined || promptMode !== undefined) {
+        const cur = await promptFiles(dir), mode = promptModeOf(cur);
+        if (promptMode === undefined) {
+          if (mode === "append") gate(profileJson ?? await readJson<any>(join(dir, "profile.json")).catch(() => null)); // APPEND_SYSTEM.md is a 1.5 feature
+          write = { file: mode === "append" ? cur.appendFile : cur.sysFile, text: systemPrompt! };
+        }
+        else {
+          if (mode === "both") throw fail(409, "SYSTEM.md and APPEND_SYSTEM.md both exist; remove one on NFS");
+          if (promptMode === "append") gate(profileJson ?? await readJson<any>(join(dir, "profile.json")).catch(() => null));
+          const text = systemPrompt ?? (mode === "append" ? cur.append! : cur.system ?? "");
+          write = promptMode === "append" ? { file: cur.appendFile, text, ...(cur.system !== null ? { remove: cur.sysFile } : {}) } : { file: cur.sysFile, text, ...(cur.append !== null ? { remove: cur.appendFile } : {}) };
+        }
       }
-    }
-    if (profileJson !== undefined) await writeJson(join(dir, "profile.json"), profileJson);
-    if (write) {
-      await mkdir(join(dir, "agent"), { recursive: true });
-      await writeText(write.file, write.text);
-      if (write.remove) await unlink(write.remove).catch((e) => { if (!missing(e)) throw e; }); // a failure here leaves both files: visible and safe
-    }
+      if (profileJson !== undefined) await writeJson(join(dir, "profile.json"), profileJson);
+      if (write) {
+        await mkdir(join(dir, "agent"), { recursive: true });
+        await writeText(write.file, write.text);
+        if (write.remove) await unlink(write.remove).catch((e) => { if (!missing(e)) throw e; }); // a failure here leaves both files: visible and safe
+      }
+    });
     return { ok: true };
   });
 

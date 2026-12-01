@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName } from "../shared/names.ts";
 import type { AdminHelpers } from "./admin.ts";
+import { profileLock } from "./profile-refs.ts";
 
 type AgentFile = AdminHelpers["agentFile"];
 const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -17,7 +18,7 @@ export async function readSettings(dir: string, agentFile: AgentFile): Promise<{
   return { file, data };
 }
 
-// shortcut: unlocked read-modify-write (like keys.json); two concurrent saves of one profile can drop one, admin-only and rare.
+// Callers hold profileLock(dir) (profile-refs.ts) from before this read to the write.
 // The one writer of <dir>/agent/settings.json: null deletes a key, nested objects merge one level (an emptied one is removed), every other key is kept.
 export async function mergeSettings(dir: string, patch: Record<string, unknown>, agentFile: AgentFile): Promise<void> {
   const { file, data } = await readSettings(dir, agentFile);
@@ -89,16 +90,18 @@ export function registerPiSettings(v1: FastifyInstance, h: AdminHelpers): void {
       if (ok) try { new URL(b.httpProxy); } catch { ok = false; }
       if (!ok) throw fail(400, "httpProxy must be an http(s) address without control characters");
     }
-    gate(await pj(dir));
     const has = (k: keyof Body) => b[k] !== undefined;
     const compaction = { ...(has("reserveTokens") && { reserveTokens: b.reserveTokens }), ...(has("keepRecentTokens") && { keepRecentTokens: b.keepRecentTokens }) };
-    await mergeSettings(dir, {
-      ...(Object.keys(compaction).length > 0 && { compaction }),
-      ...(has("maxRetries") && { retry: { maxRetries: b.maxRetries } }),
-      ...(has("httpIdleTimeoutMs") && { httpIdleTimeoutMs: b.httpIdleTimeoutMs }),
-      ...(has("defaultThinkingLevel") && { defaultThinkingLevel: b.defaultThinkingLevel }),
-      ...(has("httpProxy") && { httpProxy: b.httpProxy }),
-    }, agentFile);
+    await profileLock(dir, async () => {
+      gate(await pj(dir));
+      await mergeSettings(dir, {
+        ...(Object.keys(compaction).length > 0 && { compaction }),
+        ...(has("maxRetries") && { retry: { maxRetries: b.maxRetries } }),
+        ...(has("httpIdleTimeoutMs") && { httpIdleTimeoutMs: b.httpIdleTimeoutMs }),
+        ...(has("defaultThinkingLevel") && { defaultThinkingLevel: b.defaultThinkingLevel }),
+        ...(has("httpProxy") && { httpProxy: b.httpProxy }),
+      }, agentFile);
+    });
     return { ok: true };
   });
 }

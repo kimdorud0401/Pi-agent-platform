@@ -4,14 +4,14 @@ import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { readJson, writeJson } from "../shared/json-file.ts";
+import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import type { AdminHelpers } from "./admin.ts";
 import { agentFile, fail } from "./admin.ts";
 import { fromPiLiteral, piLiteral, REVIEW_REASON } from "./pi-literal.ts";
 import { sameOrigin, scrubber } from "./probe.ts";
-import { fanOut, profilesUsing } from "./profile-refs.ts";
+import { fanOut, profileLock, profilesUsing } from "./profile-refs.ts";
 
 type Paths = ReturnType<typeof paths>;
 type Common = { description?: string; exposure: "direct" | "codemode"; hiddenTools?: string[]; timeoutSec?: number; updatedAt: string };
@@ -40,7 +40,7 @@ export async function loadMcpServers(p: Paths): Promise<Record<string, McpServer
       throw fail(500, `mcp-servers.json: server "${n}" must be an object with exposure direct|codemode and either url and tokenHeader, or command (args, env); fix it on NFS`);
   return d.servers;
 }
-// shortcut: two admins saving at once can lose one update (same as keys.json); upgrade with a lock file if edits become frequent.
+// Callers hold withLock(fileOf(p)) from the load to this save.
 async function saveMcpServers(p: Paths, servers: Record<string, McpServer>): Promise<void> {
   await mkdir(p.authDir, { recursive: true });
   await writeJson(fileOf(p), { servers });
@@ -251,9 +251,11 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
     const next = apply(undefined, b);
     req.audit = { target: name, ...commandLine(next) };
     if (isCommand(next)) await guardCommand(req, password);
-    const servers = await loadMcpServers(p);
-    if (Object.hasOwn(servers, name)) throw fail(409, `server "${name}" already exists`);
-    await saveMcpServers(p, { ...servers, [name]: next });
+    await withLock(fileOf(p), async () => {
+      const servers = await loadMcpServers(p);
+      if (Object.hasOwn(servers, name)) throw fail(409, `server "${name}" already exists`);
+      await saveMcpServers(p, { ...servers, [name]: next });
+    });
     return reply.code(201).send({ name });
   });
 
@@ -263,34 +265,43 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
     const { name } = req.params;
     checkName(name);
     req.audit = { target: name };
-    const servers = await loadMcpServers(p);
-    const old = own(servers, name);
-    if (!old) throw fail(404, `server "${name}" not found`);
     const { password, ...b } = req.body;
-    const next = apply(old, b);
-    req.audit = { target: name, ...commandLine(next) };
-    if (isCommand(next)) await guardCommand(req, password);
-    const all = { ...servers, [name]: next };
-    await saveMcpServers(p, all);
-    // An empty body still re-runs the fan-out: "다시 저장하면 재시도합니다".
-    return { ok: true, ...await fanOut(await usedBy(name), async (profile) => {
-      const dir = p.profileDir(profile);
-      const pj = await readJson<any>(join(dir, "profile.json"));
-      const sel = names(pj?.mcpServers);
-      await applyProfile(dir, profile, all, sel, sel, pj);
-    }) };
+    // Registry first, then the profiles in name order (each under its own lock).
+    return withLock(fileOf(p), async () => {
+      const servers = await loadMcpServers(p);
+      const old = own(servers, name);
+      if (!old) throw fail(404, `server "${name}" not found`);
+      const next = apply(old, b);
+      req.audit = { target: name, ...commandLine(next) };
+      if (isCommand(next)) await guardCommand(req, password);
+      const all = { ...servers, [name]: next };
+      await saveMcpServers(p, all);
+      // An empty body still re-runs the fan-out: "다시 저장하면 재시도합니다".
+      return { ok: true, ...await fanOut((await usedBy(name)).sort(), (profile) => {
+        const dir = p.profileDir(profile);
+        return profileLock(dir, async () => {
+          const pj = await readJson<any>(join(dir, "profile.json"));
+          const sel = names(pj?.mcpServers);
+          await applyProfile(dir, profile, all, sel, sel, pj);
+        });
+      }) };
+    });
   });
 
   v1.delete<{ Params: { name: string } }>("/admin/mcp-servers/:name", opts(), async (req, reply) => {
     const { name } = req.params;
     checkName(name);
     req.audit = { target: name };
-    const servers = await loadMcpServers(p);
-    if (!own(servers, name)) throw fail(404, `server "${name}" not found`);
-    const used = await usedBy(name);
-    if (used.length) return reply.code(409).send({ error: "server in use", usedBy: used });
-    const { [name]: _gone, ...rest } = servers;
-    await saveMcpServers(p, rest);
+    const used = await withLock(fileOf(p), async () => {
+      const servers = await loadMcpServers(p);
+      if (!own(servers, name)) throw fail(404, `server "${name}" not found`);
+      const used = await usedBy(name);
+      if (used.length) return used;
+      const { [name]: _gone, ...rest } = servers;
+      await saveMcpServers(p, rest);
+      return null;
+    });
+    if (used) return reply.code(409).send({ error: "server in use", usedBy: used });
     return reply.code(204).send();
   });
 
@@ -351,18 +362,20 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
   }), async (req) => {
     const dir = await dirOf(req.params.name);
     req.audit = { target: req.params.name };
-    const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
-    if (!isObj(pj)) throw fail(422, "profile.json is not valid; fix it first");
     const next = req.body.servers;
-    if (next.length || req.body.local === true) gate(pj);
-    const servers = await loadMcpServers(p);
-    for (const n of next) if (!NAME_RE.test(n) || !own(servers, n)) throw fail(400, `unknown MCP server "${n}"`);
-    const prev = names(pj.mcpServers), cmds = next.filter((n) => isCommand(servers[n]));
-    // Not verified to start inside a session container (docs/adr/0002).
-    if (cmds.length && pj.isolation === "container") throw fail(422, `command MCP servers (${cmds.join(", ")}) cannot be assigned to a container profile`);
-    // Switched off: what is assigned stays and can be taken out, nothing new goes in.
-    if (!h.commandMcp && cmds.some((n) => !prev.includes(n))) throw fail(403, COMMAND_OFF);
-    await applyProfile(dir, req.params.name, servers, next, prev, pj, req.body.local);
+    await profileLock(dir, async () => {
+      const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+      if (!isObj(pj)) throw fail(422, "profile.json is not valid; fix it first");
+      if (next.length || req.body.local === true) gate(pj);
+      const servers = await loadMcpServers(p);
+      for (const n of next) if (!NAME_RE.test(n) || !own(servers, n)) throw fail(400, `unknown MCP server "${n}"`);
+      const prev = names(pj.mcpServers), cmds = next.filter((n) => isCommand(servers[n]));
+      // Not verified to start inside a session container (docs/adr/0002).
+      if (cmds.length && pj.isolation === "container") throw fail(422, `command MCP servers (${cmds.join(", ")}) cannot be assigned to a container profile`);
+      // Switched off: what is assigned stays and can be taken out, nothing new goes in.
+      if (!h.commandMcp && cmds.some((n) => !prev.includes(n))) throw fail(403, COMMAND_OFF);
+      await applyProfile(dir, req.params.name, servers, next, prev, pj, req.body.local);
+    });
     return { ok: true };
   });
 }

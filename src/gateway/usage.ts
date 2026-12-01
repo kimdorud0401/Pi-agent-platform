@@ -4,11 +4,11 @@ import { join } from "node:path";
 // Reads the agent servers' usage files (<YYYY-MM>-<serverId>.jsonl, written by src/agent-server/usage.ts).
 export type UsageRow = { key: string; turns: number; inputTokens: number; outputTokens: number; cost: number };
 
-const NAME = /^(\d{4}-\d{2})-[A-Za-z0-9._-]{1,120}\.jsonl$/;
-const READ_CAP = 64 * 1024 * 1024;
+export const NAME = /^(\d{4}-\d{2})-[A-Za-z0-9._-]{1,120}\.jsonl$/;
+export const READ_CAP = 64 * 1024 * 1024;
 const MAX_KEYS = 5000;
 const OTHER = "(기타)";
-const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+export const num =(x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
 
 export async function readUsage(dir: string, q: { from: string; to: string; groupBy: "profile" | "subject"; readCap?: number }): Promise<{ rows: UsageRow[]; total: Omit<UsageRow, "key">; truncated: boolean }> {
   const cap = q.readCap ?? READ_CAP;

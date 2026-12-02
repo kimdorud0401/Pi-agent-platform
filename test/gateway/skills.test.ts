@@ -111,6 +111,18 @@ test("프로파일 선택: 복사, 해제하면 그 폴더만 삭제, 손으로 
   assert.equal("skills" in pjOf(e), false);
 });
 
+test("서로 다른 선택 두 개를 동시에 저장하면 하나만 성공하고 agent/skills는 profile.json과 같다", async () => {
+  const e = await setup();
+  await e.call("PUT", `${U}/one`, e.k.admin, body("one"));
+  await e.call("PUT", `${U}/two`, e.k.admin, body("two"));
+  const P = "/v1/admin/profiles/m/skills";
+  const rs = await Promise.all([e.call("PUT", P, e.k.admin, { skills: ["one"] }), e.call("PUT", P, e.k.admin, { skills: ["two"] })]);
+  assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409]);
+  assert.match(rs.find((r) => r.status === 409)!.json.error, /changed meanwhile/);
+  const sk = path.join(e.p.profileDir("m"), "agent", "skills");
+  assert.deepEqual(readdirSync(sk).filter((n) => !n.startsWith(".")), pjOf(e).skills);
+});
+
 test("갱신하면 사본이 바뀌고 rewritten에 나옴, 쓰이는 스킬 삭제는 409", async () => {
   const e = await setup();
   await e.call("PUT", `${U}/one`, e.k.admin, body("one", [f("a.txt", "v1")]));

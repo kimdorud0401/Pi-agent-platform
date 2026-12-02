@@ -279,8 +279,14 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     for (const n of next) if (!NAME_RE.test(n) || !have.includes(n) || !(await inspect(n)).valid) throw fail(400, `unknown skill "${n}"`);
     const prev = validNames(pj.skills);
     const created = await syncProfileSkills(dir, p, next, prev);
-    // The slow copy above ran outside the lock; profile.json is read again inside it, so a save made meanwhile is kept.
-    try { await profileLock(dir, async () => { const { skills: _s, ...rest } = await readPj(); await writeJson(pjFile, next.length ? { ...rest, skills: next } : rest); }); } catch (e) { await undoSkills(dir, created); throw e; }
+    // The slow copy above ran outside the lock, from `prev`. profile.json is read again inside it: a save made meanwhile is kept, and this one backs out.
+    try {
+      await profileLock(dir, async () => {
+        const { skills: now, ...rest } = await readPj();
+        if (JSON.stringify(validNames(now)) !== JSON.stringify(prev)) throw fail(409, "profile skills changed meanwhile; save again");
+        await writeJson(pjFile, next.length ? { ...rest, skills: next } : rest);
+      });
+    } catch (e) { await undoSkills(dir, created); throw e; }
     return { ok: true };
   });
 }

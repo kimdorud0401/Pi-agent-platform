@@ -3372,7 +3372,7 @@ lot 밖의 자료를 에이전트에게 읽히고 싶을 때만 씁니다. 쓰�
 - **동시 실행 상한**: 서비스 전체 상한(`WIKI_MAX_CONCURRENT`)은 모든 카테고리에 그대로 걸리고, `wikiMaxConcurrent`는 그 안에서 그 카테고리가 동시에 돌리는 실행 수를 한 번 더 제한합니다. 한 카테고리가 자기 상한에 닿아 기다리는 동안 다른 카테고리는 빈 자리를 씁니다(앞에서 기다리는 카테고리가 뒤를 막지 않습니다). 기다리다 멈추라는 신호를 받으면 자리를 쥔 적이 없으므로 아무것도 놓지 않습니다. 이 상한도 서비스 한 대(프로세스) 안의 수입니다. 서비스를 여러 대 띄우면 대수만큼 늘어납니다.
 - **사용량**: 사용량 줄의 `profile`은 실제로 쓴 프로파일(카테고리의 것, 없으면 `WIKI_PROFILE`)입니다.
 - 등록부는 확인 주기마다 다시 읽습니다. `wikiProfile`이나 `wikiMaxConcurrent`를 고치면 다음 확인 때 그 카테고리의 정제가 다시 시작됩니다(`guide`나 `description`을 고칠 때와 같습니다. 하던 위키 실행은 중단되고 `state.json`의 진행 위치에서 이어 갑니다). 다른 카테고리는 그대로 돕니다. `lot`은 `description`만 고치면 다시 시작하지 않습니다.
-- **올리는 순서**: `wikiProfile`이나 `wikiMaxConcurrent`를 `library.json`에 적기 전에 로그 구조화 서비스와 모든 에이전트 서버를 먼저 새 빌드로 올립니다. 이전 빌드는 모르는 키가 있는 `library.json` 전체를 거부합니다(`library.json: item N (이름): unknown key`). 이전 빌드의 서비스와 서버는 서버 로그에 `library file unreadable, keeping last good: library.json: item N (이름): unknown key`를 남기고 마지막 올바른 내용을 계속 쓰며, 올바른 파일을 한 번도 읽지 못한 서버는 내장 `lot`만 가집니다.
+- **올리는 순서**: `wikiProfile`이나 `wikiMaxConcurrent`를 `library.json`에 적기 전에 로그 구조화 서비스와 모든 에이전트 서버를 먼저 새 빌드로 올립니다. 이전 빌드는 모르는 키가 있는 `library.json` 전체를 거부합니다(`library.json: item N (이름): unknown key`). 이전 빌드의 서비스와 서버는 서버 로그에 `library file unreadable, keeping last good: library.json: item N (이름): unknown key`를 남기고 마지막 올바른 내용을 계속 쓰며, 올바른 파일을 한 번도 읽지 못한 서버는 내장 `lot`만 가집니다.
 
 ### 참고: 위키를 켜고 끄기, 등록부를 고칠 때 (로그 구조화 서비스)
 

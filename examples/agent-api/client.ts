@@ -35,6 +35,12 @@ export type WikiPageInfo = { path: string; title: string; bytes: number; updated
 export type SearchHit = { category: string; item: string; path: string; title: string; line: number; text: string };
 /** truncated: 한도(50건, 한 페이지 5건, 페이지 2,000개, 3초)에 닿아 덜 찾았다 */
 export type SearchResult = { results: SearchHit[]; truncated: boolean };
+/** 위키가 꺼진 카테고리의 원본 파일 하나. path는 항목 폴더 기준(/ 포함 가능) */
+export type SourceFileInfo = { path: string; bytes: number; updatedAt: string };
+/** truncated: 2,000개나 8단계 아래 폴더에서 잘렸다 */
+export type SourceFileList = { files: SourceFileInfo[]; truncated: boolean };
+/** 원본 파일의 글. bytes: 파일 전체 크기, truncated: 앞 256 KiB만 왔다 */
+export type SourceText = { path: string; bytes: number; content: string; truncated: boolean };
 /** HTTP 오류 본문 */
 export type ErrorBody = { error: string };
 
@@ -82,6 +88,11 @@ export function agentClient(o: { url: string; key: string }) {
     /** 볼 수 있는 위키에서 q(2~100자, 글자 그대로, 대소문자 무시)가 든 줄을 찾는다. 관문이 바쁘면 503 ApiError */
     searchWiki: (q: string, opt: { category?: string; item?: string } = {}) =>
       json<SearchResult>("GET", `/v1/library/search?${new URLSearchParams(Object.entries({ q, ...opt }).filter((e): e is [string, string] => e[1] !== undefined))}`),
+    /** 위키가 꺼진 카테고리의 항목 원본 파일 목록. 관문에 LIBRARY_ROOTS가 없으면 404 ApiError(source view is off) */
+    sourceFiles: (category: string, item: string) => json<SourceFileList>("GET", `/v1/library/${enc(category)}/${enc(item)}/files`),
+    /** 원본 파일의 앞 256 KiB를 글로. 글 파일이 아니면 415 ApiError(not a text file) */
+    sourceFile: (category: string, item: string, path: string) =>
+      json<SourceText>("GET", `/v1/library/${enc(category)}/${enc(item)}/files/${path.split("/").map(enc).join("/")}`),
     /**
      * 메시지(문자열 또는 MessageRequest)를 보내고 MessageReply를 돌려준다. onEvent를 주면 글자·도구 호출이 오는 대로 받는다.
      * 항상 스트림으로 받는다: 한 번에 받는 방식은 답이 300초를 넘으면 fetch가 먼저 끊는다.

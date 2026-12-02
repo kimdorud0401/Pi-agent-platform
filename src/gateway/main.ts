@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { scriptRootPath } from "../shared/extra-paths.ts";
+import { extraForbidden, parseExtraRoots, scriptRootPath } from "../shared/extra-paths.ts";
 import { paths } from "../shared/paths.ts";
 import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { hostname } from "node:os";
@@ -47,6 +47,9 @@ try { for (const w of checkWikiRoots(env.NFS_ROOT!, env.LOG_ROOT!)) console.erro
 // Library sources overlapping the agent servers' script root are refused; the folder lives on their hosts, so only its form is checked here.
 let scriptRoot = "";
 try { scriptRoot = scriptRootPath(env.SCRIPT_ROOT, env.NFS_ROOT!); } catch (e) { die((e as Error).message); }
+// The source view of wiki-less categories: off without LIBRARY_ROOTS; checked like the agent server's, the script root kept out too.
+let libraryRoots: string[] = [];
+try { libraryRoots = parseExtraRoots(env.LIBRARY_ROOTS, extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, undefined, scriptRoot), "LIBRARY_ROOTS"); } catch (e) { die((e as Error).message); }
 const port = Number(env.PORT ?? 8080);
 if (!Number.isInteger(port) || port < 1 || port > 65535) die(`invalid PORT: ${env.PORT}`);
 const sessionHours = Number(env.SESSION_HOURS ?? 8);
@@ -69,7 +72,7 @@ if (login && (await users.ensureDefaultAdmin())) console.error(`created default 
 const defaultWeb =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
-const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
+const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, libraryRoots, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
 await app.listen({ port, host: "0.0.0.0" });
 // Not fatal (unlike the default admin, which login needs): a slow or read-only NFS only leaves the library without its defaults. Runs after listen so start is not delayed.
 const defaultSkills = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");

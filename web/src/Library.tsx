@@ -4,6 +4,7 @@ import { fmt } from "./admin/time.ts";
 import { inMonth, LIST_CAP, monthGroups, pickMonth, SEARCH_MAX, searchable, searchUrl } from "./library.ts";
 import { MonthPick } from "./MonthPick.tsx";
 import { PageHeader } from "./ui.tsx";
+import { SourceDialog } from "./Source.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 
 type Category = { name: string; description: string; kind: "lot" | "library" | "code"; wiki: boolean };
@@ -20,10 +21,13 @@ export function Library() {
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<{ results: Hit[]; truncated: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [source, setSource] = useState<{ category: string; item: string } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => { api<{ categories: Category[] }>("/v1/library").then((r) => { setErr(""); setCats(r.categories); setSel(r.categories[0]?.name ?? ""); }, (e) => { setErr(errText(e)); setCats([]); }); }, []);
   const cat = cats?.find((c) => c.name === sel);
-  const needsItems = !!cat && (cat.wiki || cat.kind === "code");
+  // A wiki-less library category lists its source items when the gateway has the source view on; a wiki-off lot has none.
+  const needsItems = !!cat && (cat.wiki || cat.kind !== "lot");
+  const raw = cat?.kind === "library" && !cat.wiki;
   useEffect(() => {
     setItems(null); setErr(""); setMonth(""); // an items error belongs to the category that failed
     if (!cat || !needsItems) return;
@@ -32,6 +36,7 @@ export function Library() {
     return () => { live = false; };
   }, [cat?.name, needsItems]);
   const closeWiki = () => { setWiki(null); opener.current?.focus(); };
+  const closeSource = () => { setSource(null); opener.current?.focus(); };
   const search = () => {
     setBusy(true); setErr("");
     api<{ results: Hit[]; truncated: boolean }>(searchUrl(q)).then(setHits, (e) => { setErr(errText(e)); setHits(null); }).finally(() => setBusy(false));
@@ -41,7 +46,7 @@ export function Library() {
   const shown = pickMonth(monthGroups(names), month);
   return (
     <>
-      <PageHeader title="라이브러리" desc="정리된 자료를 카테고리별로 봅니다. 위키가 있는 항목은 눌러서 읽습니다." />
+      <PageHeader title="라이브러리" desc="정리된 자료를 카테고리별로 봅니다. 위키가 있는 항목은 눌러서 읽고, 위키가 없는 카테고리는 원본 파일을 봅니다." />
       {!!cats?.length && <form className="toolbar" role="search" onSubmit={(e) => { e.preventDefault(); if (searchable(q)) search(); }}>
         <input type="search" aria-label="위키 검색" placeholder="위키에서 찾을 글 (2자 이상)" maxLength={SEARCH_MAX} value={q} onChange={(e) => setQ(e.target.value)} />
         <button type="submit" disabled={busy || !searchable(q)}>찾기</button>
@@ -75,10 +80,11 @@ export function Library() {
           {cat.kind === "code" && items && (items.length
             ? <><p>세션에서 code_at 도구로 읽습니다.</p><ul>{items.map((i) => <li key={i.name}>{i.name}</li>)}</ul></>
             : <p className="muted">세션에서 code_at 도구로 읽습니다. 쓸 수 있는 저장소가 없습니다.</p>)}
-          {cat.kind !== "code" && !cat.wiki && <p className="muted">이 카테고리는 원본만 있습니다. 세션에서 읽을 수 있습니다.</p>}
-          {cat.kind !== "code" && cat.wiki && !items && <p className="muted">불러오는 중…</p>}
+          {cat.kind !== "code" && !cat.wiki && (!raw || (!!items && !items.length)) && <p className="muted">이 카테고리는 원본만 있습니다. 세션에서 읽을 수 있습니다.</p>}
+          {raw && !!items?.length && <p className="muted">위키가 없는 카테고리입니다. 항목을 누르면 원본 파일을 봅니다.</p>}
+          {cat.kind !== "code" && needsItems && !items && <p className="muted">불러오는 중…</p>}
           {cat.kind !== "code" && cat.wiki && !!items && !items.length && <p className="muted">{onlyLot ? "아직 자료가 없습니다. 관리자가 카테고리를 등록하면 여기에 나타납니다." : "아직 정제된 항목이 없습니다."}</p>}
-          {cat.kind !== "code" && cat.wiki && !!items?.length && <div className="toolbar">
+          {cat.kind !== "code" && (cat.wiki || raw) && !!items?.length && <div className="toolbar">
             <MonthPick names={names} value={month} onChange={setMonth} />
             {items.length >= LIST_CAP && <span className="muted">이름순으로 {LIST_CAP}개까지만 불러옵니다. 그 뒤의 항목은 여기에 나오지 않습니다.</span>}
           </div>}
@@ -92,9 +98,13 @@ export function Library() {
               </tr>)}</tbody>
             </table>
           </div>}
+          {raw && !!items?.length && <ul className="source-items">{items.filter((i) => inMonth(i.name, shown)).map((i) => <li key={i.name}>
+            <button type="button" className="sm" onClick={(e) => { opener.current = e.currentTarget; setSource({ category: cat.name, item: i.name }); }}>{i.name}</button>
+          </li>)}</ul>}
         </section>}
       </div>}
       {wiki && <WikiDialog category={wiki.category} item={wiki.item} page={wiki.page} onClose={closeWiki} />}
+      {source && <SourceDialog category={source.category} item={source.item} onClose={closeSource} />}
     </>
   );
 }

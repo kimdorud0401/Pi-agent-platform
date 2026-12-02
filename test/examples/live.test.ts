@@ -28,6 +28,12 @@ mkdirSync(path.join(p.profileDir(PROFILE), "agent"), { recursive: true });
 writeFileSync(path.join(p.profileDir(PROFILE), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1", model: "internal/fake" }));
 const keys = new KeyStore(path.join(p.authDir, "keys.json"));
 const key = (await keys.issue({ subject: "live", profiles: [PROFILE], admin: true })).key;
+// A wiki-less category "docs" under LIBRARY_ROOTS, so the gateway's source view is on.
+const srcRoot = path.join(root, "src");
+mkdirSync(path.join(srcRoot, "docs", "manual", "ch1"), { recursive: true });
+writeFileSync(path.join(srcRoot, "docs", "manual", "ch1", "안내.txt"), "첫 줄\n둘째 줄\n");
+mkdirSync(path.dirname(p.libraryFile), { recursive: true });
+writeFileSync(p.libraryFile, JSON.stringify([{ name: "docs", source: path.join(srcRoot, "docs"), description: "문서" }]));
 
 // The manager announces its own address, so the port is picked before it is built.
 const agentPort = await new Promise<number>((res) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const x = (s.address() as AddressInfo).port; s.close(() => res(x)); }); });
@@ -39,7 +45,7 @@ const agent = buildAgentServer(mgr, TOKEN, { maxActive: 20 });
 await mgr.start();
 await agent.listen({ port: agentPort, host: "127.0.0.1" });
 const gw = buildGateway({
-  nfsRoot, logRoot, internalToken: TOKEN, keys, users: new UserStore(path.join(p.authDir, "users.json"), [PROFILE]),
+  nfsRoot, logRoot, internalToken: TOKEN, keys, users: new UserStore(path.join(p.authDir, "users.json"), [PROFILE]), libraryRoots: [srcRoot],
   login: { secret: randomBytes(32).toString("hex"), publicUrl: "http://127.0.0.1", ttlMs: 3_600_000, secure: false, keyLogin: true },
 });
 await gw.listen({ port: 0, host: "127.0.0.1" });
@@ -132,6 +138,14 @@ test("agent-api: 라이브러리와 lot 위키 목록·본문, 없는 카테고�
   assert.deepEqual(await api.searchWiki("하위 페이"), { results: [{ category: "lot", item: LOT, path: "sub/page2.md", title: "하위 페이지", line: 1, text: "# 하위 페이지" }], truncated: false });
   await assert.rejects(api.searchWiki("x"), (e: any) => e instanceof ApiError && e.status === 400);
   await assert.rejects(api.searchWiki("하위", { category: "nope" }), (e: any) => e instanceof ApiError && e.status === 404 && e.message === "category not found");
+  assert.deepEqual(await api.libraryItems("docs"), [{ name: "manual", pages: null, wikiUpdatedAt: null }]);
+  const src = await api.sourceFiles("docs", "manual");
+  const doc = "첫 줄\n둘째 줄\n";
+  assert.deepEqual([src.files.map((f) => [f.path, f.bytes]), src.truncated], [[["ch1/안내.txt", Buffer.byteLength(doc)]], false]);
+  isStr(src.files[0].updatedAt);
+  assert.deepEqual(await api.sourceFile("docs", "manual", "ch1/안내.txt"), { path: "ch1/안내.txt", bytes: Buffer.byteLength(doc), content: doc, truncated: false });
+  await assert.rejects(api.sourceFile("docs", "manual", "none.txt"), (e: any) => e instanceof ApiError && e.status === 404 && e.message === "file not found");
+  await assert.rejects(api.sourceFiles("lot", LOT), (e: any) => e instanceof ApiError && e.status === 404 && e.message === "category not found");
 
   await assert.rejects(api.libraryItems("nope"), (e: any) => e instanceof ApiError && e.status === 404);
   await assert.rejects(api.wikiPage("lot", LOT, "missing.md"), (e: any) => e.status === 404);
@@ -215,6 +229,9 @@ test("web-client: server.mjs가 화면을 내고 /v1을 넘기며, agent-web.js�
   writeFileSync(path.join(p.lotsRoot, LOT, "wiki/sub/page2.md"), "# 하위 페이지\n내용\n");
   assert.deepEqual(await w.searchWiki("하위 페이", { category: "lot" }), { results: [{ category: "lot", item: LOT, path: "sub/page2.md", title: "하위 페이지", line: 1, text: "# 하위 페이지" }], truncated: false });
   await assert.rejects(w.searchWiki("x"), (e: any) => e instanceof WebApiError && e.status === 400);
+  assert.deepEqual((await w.sourceFiles("docs", "manual")).files.map((f: any) => f.path), ["ch1/안내.txt"]);
+  assert.equal((await w.sourceFile("docs", "manual", "ch1/안내.txt")).content, "첫 줄\n둘째 줄\n");
+  await assert.rejects(w.sourceFile("docs", "manual", "a\\b"), (e: any) => e instanceof WebApiError && e.status === 400 && e.message === "invalid file path");
   await assert.rejects(w.libraryItems("nope"), (e: any) => e instanceof WebApiError && e.status === 404);
   await w.deleteSession(s);
   await assert.rejects(w.send(s, "x"), (e: any) => e.status === 404);

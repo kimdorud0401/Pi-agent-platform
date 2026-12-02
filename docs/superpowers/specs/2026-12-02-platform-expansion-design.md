@@ -142,6 +142,15 @@
 - 쓰기는 없다. MCP 도구도 두지 않는다.
 - 웹의 라이브러리 화면에서 위키가 꺼진 카테고리의 항목을 누르면 파일 목록과 글 보기가 나온다.
 
+### 구현에서 정한 것
+
+- 검색의 한도는 결과 수, 페이지당 수, 페이지 수, 마감 시각을 한 묶음(`Budget`)으로 두고 한 곳에서 본다. `truncated`는 남은 것이 있는데 멈췄을 때만 `true`다(정확히 50건으로 끝나면 `false`). 1 MiB를 넘어 건너뛴 페이지도 페이지 수에 든다. `item`만 주면 모든 카테고리에서 그 이름의 항목을 본다. 위키를 끈 카테고리를 `category`로 주면 빈 결과다.
+- 맞춤은 양쪽을 `toLowerCase`로 바꾼 뒤 글자 그대로 찾는다. 유니코드 정규화는 없다(NFD 한글은 NFC 검색어와 맞지 않는다). `text`의 200자는 코드 포인트로 센다.
+- 감사 기록(요청 기록 한 줄)은 검색이 `chars`와 준 `category`, 원본 글 읽기가 `category`·`item`·`path`다.
+- 원본 보기가 켜진 관문에서 위키를 끈 카테고리의 항목 목록(`GET /v1/library/:category/items`)은 원본 폴더의 하위 폴더를 준다(`pages`·`wikiUpdatedAt`은 `null`). 화면이 항목을 고를 길이 따로 없어서다. 끄면 전과 같다.
+- 위키가 켜진 카테고리, `lot`, `code`의 원본 보기는 404 `category not found`다. 꺼진 원본 보기는 카테고리를 찾기 전에 404 `source view is off`로 답한다. 없는 항목, 심볼릭 링크 항목, 관문의 위치 검사에 걸린 카테고리는 빈 목록이고 그 파일은 404 `file not found`다. 경로가 틀리면 400 `invalid file path`다.
+- 글로 바꾸기: UTF-16 BOM이면 UTF-16으로 읽고, 그 밖에 앞 8 KiB에 NUL이 있으면 415다(BOM 없는 UTF-16도 415). 나머지는 로그 구조화 서비스의 디코더로 UTF-8과 CP949 가운데 고른다.
+
 ### 같이 고치는 것
 
 공개 경로가 셋 늘어난다. `examples/agent-api/`, `examples/web-client/`(넘기는 경로 포함), `examples/mcp-client/`(`search_wiki`), `test/examples/`, 운영 문서를 같은 커밋에서 고친다.

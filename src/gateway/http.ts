@@ -9,6 +9,7 @@ import { registerAdmin } from "./admin.ts";
 import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
 import { liveServers } from "./route.ts";
+import { extraForbidden, scriptRootPath } from "../shared/extra-paths.ts";
 import { createLibrary } from "../shared/library.ts";
 import { createWiki, registerWiki } from "./wiki.ts";
 import { registerCommands } from "./commands.ts";
@@ -25,6 +26,7 @@ export type GatewayConfig = {
   webDir?: string; // built browser app, served at /
   mcpCommandServers?: boolean; // MCP_COMMAND_SERVERS=true: command (stdio) MCP servers can be registered on the admin screen (docs/adr/0002)
   scriptRoot?: string; // SCRIPT_ROOT; absent: the default <NFS_ROOT>/agent/run_script (never "no check")
+  libraryRoots?: string[]; // LIBRARY_ROOTS, already checked (parseExtraRoots); empty or absent: the source view is off
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
   instance?: string; // audit file name part, e.g. hostname-port
   _audit?: ReturnType<typeof createAudit>; // test seam
@@ -103,8 +105,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   });
 
   const ops = createOps(cfg, p, (m) => app.log.warn(m));
-  // No roots: the gateway lists the registry as written and never reads a source folder (the location check is per server).
-  const wiki = createWiki(p, createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots: [], forbidden: [], log: (m) => app.log.warn(m) }));
+  // Everything but the source view lists the registry as written (registry()). The source view reads a source folder only
+  // through categories(), the agent server's location check against this gateway's LIBRARY_ROOTS and private folders.
+  const scriptRoot = scriptRootPath(cfg.scriptRoot, cfg.nfsRoot), roots = cfg.libraryRoots ?? [];
+  const library = createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots, forbidden: extraForbidden(cfg.nfsRoot, cfg.logRoot, undefined, scriptRoot), scriptRoot, log: (m) => app.log.warn(m) });
+  const wiki = createWiki(p, library, roots.length ? { source: library } : {});
   type Params = { Params: { profile: string; id: string } };
 
   // PUBLIC_URL may list several addresses (comma-separated): the same gateway behind more than one proxy name.

@@ -10,6 +10,7 @@ import { isPagePath, scanWiki, type WikiPage } from "../shared/wiki.ts";
 import { pageTitle } from "../shared/wiki-head.ts";
 import { fail, str } from "./ops.ts";
 import type { OpResult } from "./ops.ts";
+import { isSourcePath, listSource, readSource } from "./source.ts";
 
 const MAX_PAGE_READ = 1024 * 1024;
 const TITLE_HEAD = 4096;
@@ -55,7 +56,7 @@ export async function wikiStats(itemDir: string): Promise<{ pages: WikiPage[] | 
 // Same scope as lot output for chat sessions: login and the chat permission (the /v1 hook), no per-lot rights; a category may be limited to profiles.
 // What the wiki functions need of a call: who asks, and where to note category and item for the log.
 // signal: the caller went away, so a search stops reading.
-export type WikiCtx = { caller: Caller; audit: (a: { category?: string; item?: string; chars?: string }) => void; signal?: AbortSignal };
+export type WikiCtx = { caller: Caller; audit: (a: { category?: string; item?: string; chars?: string; path?: string }) => void; signal?: AbortSignal };
 export type WikiOps = {
   listLibrary(ctx: WikiCtx): Promise<OpResult>;
   listItems(ctx: WikiCtx, a: { category: string }): Promise<OpResult>;
@@ -63,17 +64,23 @@ export type WikiOps = {
   readWikiPage(ctx: WikiCtx, a: { category: string; item: string; path: string }): Promise<OpResult>;
   searchWiki(ctx: WikiCtx, a: { q: string; category?: string; item?: string }): Promise<OpResult>;
 };
-export type Wiki = WikiOps & { listPages(item: string): Promise<{ pages: unknown[] }>; readPage(item: string, rel: string): Promise<{ path: string; content: string }> };
+// The source view is HTTP only: no MCP tool reads source, so these stay out of WikiOps.
+export type Wiki = WikiOps & {
+  listPages(item: string): Promise<{ pages: unknown[] }>; readPage(item: string, rel: string): Promise<{ path: string; content: string }>;
+  listFiles(ctx: WikiCtx, a: { category: string; item: string }): Promise<OpResult>;
+  readFile(ctx: WikiCtx, a: { category: string; item: string; path: string }): Promise<OpResult>;
+};
 // HTTP routes and MCP tools both call these; the lot routes share the page helpers.
-// now: the clock of the search deadline (a test seam).
-export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry, o: { now?: () => number } = {}): Wiki {
+// now: the clock of the search deadline (a test seam). source: the library with the location check (LIBRARY_ROOTS on the
+// gateway); absent, the source view is off and the gateway reads no source folder.
+export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry, o: { now?: () => number; source?: { categories(): Promise<Category[]> } } = {}): Wiki {
   const now = o.now ?? Date.now;
   // The wiki root and every folder on the way must be real folders and the page a regular file; anything else is 404.
   // shortcut: lstat then open is not atomic; the wiki agent has no tool that makes symlinks, so a swap in between needs NFS write access.
-  const checkChain = async (dir: string, segs: string[]) => {
+  const checkChain = async (dir: string, segs: string[], missing = "page not found") => {
     for (let i = 0; i <= segs.length; i++) {
       const st = await lstat(join(dir, ...segs.slice(0, i))).catch((e) => { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null; throw e; });
-      if (!st || st.isSymbolicLink() || (i === segs.length ? !st.isFile() : !st.isDirectory())) throw fail(404, "page not found");
+      if (!st || st.isSymbolicLink() || (i === segs.length ? !st.isFile() : !st.isDirectory())) throw fail(404, missing);
     }
   };
   // item: the folder that holds wiki/ (lotOut(lot), or <category out>/<item>).
@@ -98,7 +105,7 @@ export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry
     return { path: rel, content: h.text };
   };
 
-  // The gateway reads the file as written (no location check) and never touches a source folder.
+  // The registry as written (no location check) decides what a caller sees; only the source view below reads a source folder.
   const mayUse = (c: Caller, cat: Category) => c.admin || cat.profiles.length === 0 || c.profiles.some((pr) => visibleTo(cat, pr));
   const codeRepos = async (c: Caller) => {
     const names = c.admin ? await listProfiles(p).catch(() => [] as string[]) : c.profiles;
@@ -128,6 +135,14 @@ export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry
     return false;
   };
   let searching = 0;
+  // The checked source root of a wiki-off library category the caller may see, as the agent server would give it to a session;
+  // undefined when this gateway's check left the category out. Off is answered before anything is looked up.
+  const sourceRoot = async (c: Caller, name: string) => {
+    if (!o.source) throw fail(404, "source view is off");
+    const cat = await category(c, name);
+    if (cat.builtin || cat.wiki) throw notFound(); // the lot, a wiki-on category and code have no source view
+    return (await o.source.categories()).find((x) => x.name === cat.name)?.sourceRoot;
+  };
 
   const ok = (body: unknown): OpResult => ({ status: 200, body });
   return {
@@ -146,6 +161,10 @@ export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry
       }
       const cat = await category(ctx.caller, name);
       ctx.audit({ category: name });
+      if (o.source && !cat.builtin && !cat.wiki) { // with the source view on, a wiki-less category lists its source items
+        const root = (await o.source.categories()).find((x) => x.name === cat.name)?.sourceRoot;
+        return ok({ items: root ? (await itemDirs(root)).slice(0, MAX_ITEMS).map((n) => ({ name: n, pages: null, wikiUpdatedAt: null })) : [] });
+      }
       if (!cat.builtin && !(await realDir(cat.outRoot))) return ok({ items: [] });
       const dirs = (await itemDirs(cat.outRoot)).slice(0, MAX_ITEMS);
       const items = [];
@@ -209,6 +228,28 @@ export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry
         return ok({ results, truncated: b.truncated });
       } finally { searching--; }
     },
+    // A missing item, a symlinked item and a category left out here all list as empty, so nothing tells them apart.
+    // shortcut: each call re-runs categories() (a realpath per category); cache it if the registry grows large.
+    async listFiles(ctx, a) {
+      const root = await sourceRoot(ctx.caller, a.category);
+      assertName("lot", a.item);
+      ctx.audit({ category: a.category, item: a.item });
+      if (!root || !(await realDir(join(root, a.item)))) return ok({ files: [], truncated: false });
+      return ok(await listSource(join(root, a.item)));
+    },
+    // Every step from the item folder to the file must be a real folder or file (the chain the wiki pages get); anything else is 404.
+    // shortcut: a folder on the way swapped for a link between the check and the open is followed (O_NOFOLLOW covers only the file);
+    // that needs write access to the source, upgrade to an fd-relative walk if untrusted writers share it.
+    async readFile(ctx, a) {
+      const root = await sourceRoot(ctx.caller, a.category);
+      assertName("lot", a.item);
+      if (!isSourcePath(a.path)) throw fail(400, "invalid file path");
+      ctx.audit({ category: a.category, item: a.item, path: a.path });
+      if (!root) throw fail(404, "file not found");
+      const segs = [a.item, ...a.path.split("/")];
+      await checkChain(root, segs, "file not found");
+      return ok({ path: a.path, ...(await readSource(join(root, ...segs))) });
+    },
   };
 }
 
@@ -238,4 +279,6 @@ export function registerWiki(v1: FastifyInstance, p: ReturnType<typeof paths>, w
   v1.get<{ Params: { category: string } }>("/library/:category/items", (req) => body(wiki.listItems(ctx(req), req.params)));
   v1.get<{ Params: { category: string; item: string } }>("/library/:category/:item/wiki", (req) => body(wiki.listWikiPages(ctx(req), req.params)));
   v1.get<{ Params: { category: string; item: string; "*": string } }>("/library/:category/:item/wiki/*", (req) => body(wiki.readWikiPage(ctx(req), { category: req.params.category, item: req.params.item, path: req.params["*"] })));
+  v1.get<{ Params: { category: string; item: string } }>("/library/:category/:item/files", (req) => body(wiki.listFiles(ctx(req), req.params)));
+  v1.get<{ Params: { category: string; item: string; "*": string } }>("/library/:category/:item/files/*", (req) => body(wiki.readFile(ctx(req), { category: req.params.category, item: req.params.item, path: req.params["*"] })));
 }

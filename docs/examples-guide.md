@@ -803,7 +803,7 @@ const found = await api.searchWiki("하위 페이", { category: "lot" });  // { 
 알아 둘 것은 아래와 같다.
 
 - `kind`는 `lot`, `library`, `code` 셋 중 하나다. `code`는 코드 저장소 이름만 돌려주는 카테고리다. `pages`와 `wikiUpdatedAt`이 `null`이고 위키가 없으므로 `wikiPages`는 404다.
-- `wiki`가 `false`인 카테고리는 관문의 원본 보기가 꺼져 있으면(`LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 함께 있어야 켜진다) `libraryItems`가 빈 목록이다. 있으면 원본 폴더의 항목(`pages`·`wikiUpdatedAt`은 `null`)을 주고, 아래 "원본 보기"로 파일을 읽는다.
+- `wiki`가 `false`인 카테고리는 관문의 원본 보기가 꺼져 있으면(`LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 함께 있어야 켜진다) `libraryItems`가 빈 목록이다. 켜져 있으면 원본 폴더의 항목(`pages`·`wikiUpdatedAt`은 `null`)을 주고, 아래 "원본 보기"로 파일을 읽는다.
 - 항목의 `pages`는 `log.md`를 뺀 쪽수다. 그런데 `wikiPages`가 주는 목록에는 `log.md`도 들어 있다. 시험에서 `pages`는 2인데 `wikiPages`는 3개(`log.md`, `overview.md`, `sub/page2.md`)를 돌려주었다. 숫자가 다르다고 놀라지 않아도 된다.
 - 페이지 경로(`path`)는 `sub/page2.md`처럼 `/`가 들어갈 수 있다. `wikiPage`가 알아서 조각마다 주소용 글자로 바꿔 부른다.
 - 키로 볼 수 없는 카테고리는 "없는 카테고리"와 똑같이 404로 답한다. 있는지 없는지 알려 주지 않으려는 것이다.

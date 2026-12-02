@@ -143,11 +143,11 @@ test("관문 시작: LIBRARY_SOURCE_VIEW=true일 때만 LIBRARY_ROOTS를 읽고,
   const root = mkdtempSync(path.join(tmpdir(), "gw-roots-"));
   dirs.push(root);
   const main = path.resolve(import.meta.dirname, "../../src/gateway/main.ts");
-  const run = (v: string, extra: Record<string, string> = { LIBRARY_SOURCE_VIEW: "true" }, port = "65532") => spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH, NFS_ROOT: path.join(root, "nfs"), LOG_ROOT: path.join(root, "logs"), INTERNAL_TOKEN: "t", PORT: port, LIBRARY_ROOTS: v, ...extra }, encoding: "utf8", timeout: 20_000 });
+  const run = (v: string, extra: Record<string, string> = { LIBRARY_SOURCE_VIEW: "true" }, port = "65532") => spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP, NFS_ROOT: path.join(root, "nfs"), LOG_ROOT: path.join(root, "logs"), INTERNAL_TOKEN: "t", PORT: port, LIBRARY_ROOTS: v, ...extra }, encoding: "utf8", timeout: 20_000 });
   const priv = (p: string) => `LIBRARY_ROOTS: "${p}" overlaps a folder that must stay private`;
   const agentRun = path.join(root, "agent-run"), wikiRun = path.join(root, "wiki-run"), defaultWikiRun = path.join(tmpdir(), "lot-wiki-run", "x");
   for (const [v, msg, extra] of [["rel/dir", `LIBRARY_ROOTS: "rel/dir" is not an absolute path`], [path.join(root, "nfs", "agent", "x"), priv(path.join(root, "nfs", "agent", "x"))], [path.join(root, "logs"), priv(path.join(root, "logs"))], [path.join(root, "nfs", "agent", "run_script"), priv(path.join(root, "nfs", "agent", "run_script"))],
-    [path.join(agentRun, "x"), priv(path.join(agentRun, "x")), { LOCAL_RUN_DIR: agentRun }], [root, priv(root), { WIKI_RUN_DIR: wikiRun }], [defaultWikiRun, priv(defaultWikiRun)]] as [string, string, Record<string, string>?][]) {
+    [path.join(agentRun, "x"), priv(path.join(agentRun, "x")), { LOCAL_RUN_DIR: agentRun }], [path.join(wikiRun, "x"), priv(path.join(wikiRun, "x")), { WIKI_RUN_DIR: wikiRun }], [defaultWikiRun, priv(defaultWikiRun)]] as [string, string, Record<string, string>?][]) {
     const r = run(v, { LIBRARY_SOURCE_VIEW: "true", ...extra });
     assert.equal(r.status, 1, v);
     assert.ok(r.stderr.split(/\r?\n/).includes(msg), r.stderr);

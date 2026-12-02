@@ -51,7 +51,7 @@ export async function listSource(dir: string): Promise<{ files: SourceFile[]; tr
       } else if (d.isFile()) {
         if (files.length >= SOURCE.files) { truncated = true; return; }
         const s = await lstat(join(dir, r)).catch(() => null); // gone or swapped since the listing: left out
-        if (s?.isFile() && s.nlink === 1) files.push({ path: r, bytes: s.size, updatedAt: new Date(s.mtimeMs).toISOString() });
+        if (s?.isFile() && s.nlink <= 1) files.push({ path: r, bytes: s.size, updatedAt: new Date(s.mtimeMs).toISOString() });
       }
       if (truncated && files.length >= SOURCE.files) return;
     }
@@ -83,7 +83,7 @@ export async function readSource(file: string): Promise<{ bytes: number; content
   try {
     const st = await fh.stat();
     // A second hard link can make a file outside the item look like one inside it.
-    if (!st.isFile() || st.nlink !== 1) throw fail(404, "file not found");
+    if (!st.isFile() || st.nlink > 1) throw fail(404, "file not found");
     const buf = Buffer.alloc(Math.min(SOURCE.read, st.size));
     const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
     const truncated = st.size > bytesRead;

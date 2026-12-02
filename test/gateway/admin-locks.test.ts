@@ -76,3 +76,24 @@ test("D6: 프로파일을 복사해도 원본의 profile.json.lock 폴더는 따
   assert.equal(existsSync(path.join(e.p.profileDir("copy"), "profile.json")), true);
   assert.equal(existsSync(path.join(e.p.profileDir("copy"), "profile.json.lock")), false);
 });
+
+// Either "assigned, and the delete answered 409" or "deleted, and the assign answered 400": never a profile naming a missing server.
+test("D6: 프로파일에 서버를 배정하는 것과 서버 삭제가 동시에 와도 없는 서버를 가리키는 프로파일이 남지 않는다", async () => {
+  const e = await setup();
+  for (let i = 0; i < 8; i++) {
+    const n = `s${i}`, prof = `r${i}`;
+    addProfile(e, prof, { runtimeVersion: "1.5.2", piMcp: false, piExtensions: false });
+    assert.equal((await e.call("POST", "/v1/admin/mcp-servers", A(e), { name: n, url: `http://h/${n}` })).status, 201);
+    assert.equal((await e.call("POST", "/v1/admin/model-servers", A(e), { name: n, baseUrl: `http://h/${n}`, models: [{ id: "q" }] })).status, 201);
+    const [a, d, ma, md] = await Promise.all([
+      e.call("PUT", `/v1/admin/profiles/${prof}/mcp`, A(e), { servers: [n] }),
+      e.call("DELETE", `/v1/admin/mcp-servers/${n}`, A(e)),
+      e.call("PUT", `/v1/admin/profiles/${prof}/models`, A(e), { refs: [`${n}/q`], default: `${n}/q` }),
+      e.call("DELETE", `/v1/admin/model-servers/${n}`, A(e)),
+    ]);
+    assert.ok((a.status === 200 && d.status === 409) || (a.status === 400 && d.status === 204), `mcp ${a.status}/${d.status}`);
+    assert.ok((ma.status === 200 && md.status === 409) || (ma.status === 400 && md.status === 204), `models ${ma.status}/${md.status}`);
+    const pj = json(path.join(e.p.profileDir(prof), "profile.json"));
+    assert.deepEqual([pj.mcpServers?.includes(n) ?? false, pj.modelRefs?.includes(`${n}/q`) ?? false], [a.status === 200, ma.status === 200]);
+  }
+});

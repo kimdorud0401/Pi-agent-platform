@@ -363,7 +363,8 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
     const dir = await dirOf(req.params.name);
     req.audit = { target: req.params.name };
     const next = req.body.servers;
-    await profileLock(dir, async () => {
+    // Registry lock first, then the profile's: the order of the registry fan-out, so a delete or edit cannot slip between the read and the write.
+    await withLock(fileOf(p), () => profileLock(dir, async () => {
       const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
       if (!isObj(pj)) throw fail(422, "profile.json is not valid; fix it first");
       if (next.length || req.body.local === true) gate(pj);
@@ -375,7 +376,7 @@ export function registerMcpRegistry(v1: FastifyInstance, p: Paths, h: AdminHelpe
       // Switched off: what is assigned stays and can be taken out, nothing new goes in.
       if (!h.commandMcp && cmds.some((n) => !prev.includes(n))) throw fail(403, COMMAND_OFF);
       await applyProfile(dir, req.params.name, servers, next, prev, pj, req.body.local);
-    });
+    }));
     return { ok: true };
   });
 }

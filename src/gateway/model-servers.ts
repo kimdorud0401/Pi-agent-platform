@@ -280,7 +280,8 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
     const dir = await dirOf(req.params.name);
     req.audit = { target: req.params.name };
     const { refs, default: def } = req.body;
-    await profileLock(dir, async () => {
+    // Registry lock first, then the profile's: the order of the registry fan-out, so a delete or edit cannot slip between the read and the write.
+    await withLock(fileOf(p), () => profileLock(dir, async () => {
       const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
       if (!isObj(pj)) throw fail(422, "profile.json is not valid; fix it first");
       if (refs.length > 0) gate(pj);
@@ -298,7 +299,7 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
       validateProfile(req.params.name, next, dir);
       await syncProfileModels(dir, servers, refs, prev);
       await writeJson(join(dir, "profile.json"), next);
-    });
+    }));
     return { ok: true };
   });
 }

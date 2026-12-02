@@ -7,7 +7,7 @@ import { AgentStartError, piAdapter, type PiDetail } from "../agent-server/pi-ad
 import { SessionRunner, TimeoutError } from "../agent-server/session-runner.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import { appendUsage } from "../agent-server/usage.ts";
-import { inside } from "../shared/extra-paths.ts";
+import { inside, RUN_DIR_MARKERS } from "../shared/extra-paths.ts";
 import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import type { Collection } from "./lot.ts";
@@ -48,7 +48,7 @@ export const unavailable = (msg: string | undefined) =>
 
 export const WIKI_TOOLS = ["read", "ls", "grep", "find", "write", "edit"];
 const GUARD_PATH = path.resolve(import.meta.dirname, "../agent-server/path-guard.ts");
-const RUN_DIR_MARKER = ".lot-wiki-run-dir";
+const RUN_DIR_MARKER = RUN_DIR_MARKERS.wiki;
 const aborted = () => Object.assign(new Error("aborted"), { name: "AbortError" });
 
 export const wikiDir = (lotOut: string) => path.join(lotOut, "wiki");

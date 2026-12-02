@@ -779,7 +779,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | 에이전트 서버 `LOCAL_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
 | 에이전트 서버가 비어 있지 않은 `LOCAL_RUN_DIR`을 거부함 | 서버는 시작할 때 이 폴더를 비웁니다. 서비스 전용 폴더라는 표식 파일 `.agent-run-dir`이 없는 폴더는 다른 용도의 폴더일 수 있어 지우지 않고 거부합니다 | 이 서비스 전용의 빈 폴더를 지정합니다 |
 | 에이전트 서버 `another agent server is running as <값>` | 같은 `ADVERTISE_ADDR`의 서버가 이미 돌고 있습니다 | 서버마다 다른 값을 줍니다(7장) |
-| 에이전트 서버 `EXTRA_PATH_ROOTS: …`, `LIBRARY_ROOTS: …` | 루트 목록이 틀렸습니다 | 19장, 21장을 봅니다 |
+| 에이전트 서버 `EXTRA_PATH_ROOTS: …`, `LIBRARY_ROOTS: …`, 관문 `LIBRARY_ROOTS: …` | 루트 목록이 틀렸습니다 | 19장, 21장을 봅니다 |
 | 에이전트 서버 `CODE_REPOS_FILE: …` | 코드 저장소 설정이 틀렸습니다 | 20장을 봅니다 |
 | 에이전트 서버 `SCRIPT_ROOT: …` | 직접 준 스크립트 뿌리가 절대 경로가 아니거나, 있는 폴더가 아니거나, 세션이 닿는 폴더와 겹칩니다 | 23장을 봅니다 |
 | 관문·로그 구조화 서비스 `SCRIPT_ROOT: …` | 직접 준 스크립트 뿌리가 절대 경로가 아닙니다. 구조화 서비스는 `LOG_ROOT`와 겹쳐도 멈춥니다 | 23장을 봅니다 |
@@ -815,6 +815,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots`, `<NFS>/agent/library` | lot과 자료 라이브러리의 결과 폴더(위키와 `state.json`)를 두는 곳. 관문은 위키 API와 현황 화면에서 이곳을 읽습니다. 에이전트 서버, 로그 구조화 서비스와 같은 값을 줍니다(14장 "위키 저장 위치 바꾸기") |
 | `BRIDGE_URL` | 아니오 | 끔 | 메신저 연결의 주소(예: `http://127.0.0.1:8083`). 예약의 답을 그 서비스의 `POST /internal/send`로 넘깁니다(24장). 비우면 대화방을 적은 예약의 저장이 422 `conversation needs BRIDGE_URL and BRIDGE_SEND_TOKEN on the gateway`입니다. `http://`나 `https://`가 아니거나 경로·질의·조각이 있으면 시작 실패 `invalid BRIDGE_URL (need http:// or https:// with no path, query or fragment)`. 있으면 `BRIDGE_SEND_TOKEN`도 있어야 합니다(없으면 시작 실패 `BRIDGE_SEND_TOKEN is required when BRIDGE_URL is set`) |
 | `BRIDGE_SEND_TOKEN` | `BRIDGE_URL`이 있으면 예 | 없음 | 메신저 연결의 `/internal/send`에 보내는 비밀값. 32바이트 이상(아니면 시작 실패 `BRIDGE_SEND_TOKEN must be at least 32 bytes`). 메신저 연결에 같은 값을 줍니다. 관문과 메신저 연결 말고는 어디에도 주지 않습니다(`INTERNAL_TOKEN`과 다른 값) |
+| `LIBRARY_ROOTS` | 아니오 | 끔 | **[바뀜 2026-12-02]** `LIBRARY_SOURCE_VIEW=true`와 함께 주면 위키 없는 카테고리의 원본 보기(21장 "원본 보기")를 켭니다. 그때만 읽고 검사합니다. 에이전트 서버와 같은 형식·검사·문구(`LIBRARY_ROOTS: "<경로>" is not an absolute path` 등)이고, 관문은 스크립트 뿌리(`SCRIPT_ROOT`)와 실행 폴더(관문에 준 `LOCAL_RUN_DIR`·`WIKI_RUN_DIR`, 그리고 `<임시 폴더>/lot-wiki-run`)와 겹치는 루트도 거절합니다. 켜면 관문 계정에 그 폴더의 읽기 권한이 필요합니다. 스위치가 없으면 이 값을 읽지 않고(틀린 값이어도 시작합니다) 원본 보기 두 경로가 404 `source view is off`이며 나머지는 전과 같습니다 |
+| `LIBRARY_SOURCE_VIEW` | 아니오 | 끔 | **[바뀜 2026-12-02]** 원본 보기의 스위치입니다. 정확히 `true`일 때만 켜지고(`MCP_COMMAND_SERVERS`와 같은 규칙, `1`·`TRUE`는 꺼짐) `LIBRARY_ROOTS`도 있어야 합니다. 단일 노드는 한 설정 파일을 모든 서비스에 넘기므로, 세션용으로 `LIBRARY_ROOTS`만 적은 설치에서는 켜지지 않습니다 |
 
 ### 참고: 에이전트 서버 환경 변수 (`agent` 계정, 서버마다)
 
@@ -1532,9 +1534,9 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | `error 409: session is busy` | 에이전트가 부른 호출(헤더 `X-Agent-Call`)인데 대상 세션이 바쁩니다(17장) | 다시 시도하거나 다른 세션을 씁니다 |
 | 하루 한도 429 | 사용 한도에 닿았습니다(11장 "사용 한도") | 관리자에게 한도를 확인합니다 |
 
-### 참고: 도구 10개
+### 참고: 도구 11개
 
-이 표는 `/mcp`가 주는 도구입니다. 세션 삭제와 관리 기능은 MCP에 없으므로 REST나 화면을 씁니다. 아래 위키 읽기 도구 넷(`list_library` 이하)은 세션을 만들지 않고 읽습니다.
+이 표는 `/mcp`가 주는 도구입니다. 세션 삭제와 관리 기능은 MCP에 없으므로 REST나 화면을 씁니다. 아래 위키 도구 다섯(`list_library` 이하)은 세션을 만들지 않고 읽습니다.
 
 | 도구 | 입력 | 결과 |
 |---|---|---|
@@ -1548,18 +1550,19 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | `list_library_items` | `category` | 항목 `items`(`name`, `pages`, `wikiUpdatedAt`). `GET /v1/library/<카테고리>/items`와 같음 |
 | `list_wiki_pages` | `category`, `item` | 위키 페이지 `pages`(`path`, `title`, `bytes`, `updatedAt`). `GET /v1/library/<카테고리>/<항목>/wiki`와 같음 |
 | `read_wiki_page` | `category`, `item`, `path` | `{ path, content }`. `path`는 항목의 `wiki/` 폴더 기준 경로(`list_wiki_pages`가 준 값). `GET …/wiki/<경로>`와 같음 |
+| `search_wiki` | `q`(2~100자), 선택 `category`, `item` | `{ results: [{ category, item, path, title, line, text }], truncated }`. 볼 수 있는 위키에서 `q`가 든 줄. `GET /v1/library/search`와 같음(21장 "관문 엔드포인트") |
 
 ### 참고: 동작 규칙
 
 - **주소**: `<관문>/mcp`. streamable HTTP 방식이고 POST만 받습니다(GET, DELETE는 405).
 - **인증**: `Authorization: Bearer <인증키>`만 받습니다(쿠키 로그인 불가). 권한은 REST의 Bearer 호출과 같고, 정지된 사번은 401입니다.
 - **오류**: 도구 오류(`isError`)로 오며, 글이 `error <상태>: <이유>`로 시작합니다.
-- **위키 읽기 도구**: 경로 처리기와 같은 함수를 부르므로 권한, 오류 문구, 1 MiB 상한, 항목 500개 상한이 라이브러리 엔드포인트(아래 "관문 엔드포인트")와 같습니다. 볼 수 없는 카테고리는 없는 카테고리와 같은 `error 404: category not found`입니다. 안 맞는 `path`는 `error 400: invalid page path`, 없는 페이지는 `error 404: page not found`입니다. lot의 위키는 `category`를 `lot`으로, `item`을 lot 이름으로 줍니다(`lot` 전용 도구는 없습니다). 쓰기 도구와 원본 파일 읽기 도구는 없습니다.
+- **위키 도구**: 경로 처리기와 같은 함수를 부르므로 권한, 오류 문구, 1 MiB 상한, 항목 500개 상한, 검색 한도가 라이브러리 엔드포인트(21장 "관문 엔드포인트")와 같습니다. 볼 수 없는 카테고리는 없는 카테고리와 같은 `error 404: category not found`입니다. 안 맞는 `path`는 `error 400: invalid page path`, 없는 페이지는 `error 404: page not found`입니다. lot의 위키는 `category`를 `lot`으로, `item`을 lot 이름으로 줍니다(`lot` 전용 도구는 없습니다). 검색이 관문 하나에서 이미 넷 돌고 있으면 `error 503: search is busy, try again Retry later.`입니다. 쓰기 도구와 원본 파일 읽기 도구는 없습니다.
 - **입력 규칙이 먼저입니다**: 도구의 입력 규칙(글자 수 상한, 필수 칸)에 안 맞는 인자는 위키 규칙을 적용하기 전에 `error 400: invalid arguments: …`로 끝납니다. 그래서 200자를 넘는 카테고리나 항목 이름은 HTTP의 404 `category not found`나 400 `invalid lot name`과 달리 400으로 답합니다.
 - **긴 응답**: `send_message`는 답이 끝날 때까지 기다립니다. `resetTimeoutOnProgress`(진행 알림이 오면 시간 제한을 다시 세는 설정)만으로는 부족합니다. 진행 알림은 글 조각과 도구 시작 때만 나가므로, 도구 하나가 60초 넘게 조용히 돌면 클라이언트가 먼저 시간 초과됩니다. 진행 알림은 클라이언트가 `progressToken`을 보낼 때만 오며, 250 ms마다 묶어 보냅니다. 알림 글은 미리보기라 쌓인 글의 마지막 2,000자만 담고 그 앞의 글은 알림에서 빠집니다. 답 전체는 결과에 그대로 옵니다.
 - **연결이 끊겨도 작업은 계속됩니다.** 다시 보내기 전에 `get_history`로 확인합니다. 클라이언트 쪽 취소는 서버 작업을 멈추지 않습니다. 멈추려면 `abort` 도구를 씁니다. 예외: 다른 에이전트가 부른 호출(헤더 `X-Agent-Call`)은 연결이 끊기면 관문이 불린 세션의 턴을 중단합니다(17장).
 - **여러 대**: MCP 세션을 쓰지 않으므로 로드밸런서에 고정(sticky) 설정이 필요 없습니다. 어느 관문이든 어떤 요청이든 처리합니다.
-- **기록**: 도구 호출마다 관문의 요청 로그(표준 출력의 JSON 줄)에 한 줄이 남습니다: `route: "mcp"`, `tool`, 그리고 있으면 `profile`·`id`·`lot`(위키 읽기 도구는 `category`·`item`). 메시지 본문과 인증키는 남지 않습니다. 감사 로그 파일(`audit/`)에는 쓰지 않습니다. MCP로 만든 세션은 추가 경로와 워크스페이스를 받을 수 없으므로(19장) 감사할 쓰기 경로가 생기지 않습니다.
+- **기록**: 도구 호출마다 관문의 요청 로그(표준 출력의 JSON 줄)에 한 줄이 남습니다: `route: "mcp"`, `tool`, 그리고 있으면 `profile`·`id`·`lot`(위키 도구는 `category`·`item`, `search_wiki`는 찾은 글 대신 글자 수 `chars`와 준 `category`만). 메시지 본문과 인증키는 남지 않습니다. 감사 로그 파일(`audit/`)에는 쓰지 않습니다. MCP로 만든 세션은 추가 경로와 워크스페이스를 받을 수 없으므로(19장) 감사할 쓰기 경로가 생기지 않습니다.
 
 ## 13. 컨테이너 격리
 
@@ -2494,7 +2497,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 - 형식은 `KEY=VALUE` 한 줄에 하나입니다. 값에 따옴표를 쓰지 않습니다. 상대 경로는 저장소 폴더 기준입니다. 메모장이 붙이는 BOM은 실행기가 무시합니다.
 - 리뷰 연결 서비스(22장)는 이 실행기가 띄우지 않습니다. 따로 실행하고, `GITHUB_TOKEN` 같은 그 서비스의 값은 이 파일에 넣지 않습니다(아래처럼 모든 서비스에 넘어갑니다).
-- 파일의 모든 값이 모든 서비스에 환경 변수로 넘어갑니다. 그래서 4장, 13장, 14장, 15장, 19~21장, 23장의 변수(`MAX_ACTIVE`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CODE_REPOS_FILE`, `SCRIPT_ROOT`, `WIKI_*`, `BRIDGE_*` 등)를 이 파일에 적으면 됩니다. 예시 파일에 주석으로 들어 있는 것도 있습니다.
+- 파일의 모든 값이 모든 서비스에 환경 변수로 넘어갑니다. 그래서 4장, 13장, 14장, 15장, 19~21장, 23장의 변수(`MAX_ACTIVE`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CODE_REPOS_FILE`, `SCRIPT_ROOT`, `WIKI_*`, `BRIDGE_*` 등)를 이 파일에 적으면 됩니다. 예시 파일에 주석으로 들어 있는 것도 있습니다. **[바뀜 2026-12-02]** `LIBRARY_ROOTS`도 관문에 넘어가지만 관문의 원본 보기(21장)는 `LIBRARY_SOURCE_VIEW=true`를 함께 적어야 켜집니다. `LIBRARY_ROOTS`만 적어 둔 채로 올리면 원본 보기는 꺼진 채입니다.
 - **`NFS_ROOT`** 기본값은 Windows `C:/nfs`, Linux `data/nfs`(저장소 기준)이고 처음 만들 때 파일에 적힙니다. 다른 폴더(예: `D:/agent-nfs`, `/srv/nfs`)로 바꾸면 다음 실행부터 그곳을 씁니다. 기존 데이터는 옮기지 않으니 직접 옮깁니다. 값을 비우면 다시 기본값을 씁니다.
 - `LOG_ROOT`, `RUN_LOG_DIR`(서비스 로그 폴더)의 기본은 저장소 아래 `data/lot-logs`, `data/run-logs`입니다.
 - 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`와 로그 폴더)는 실행기가 만듭니다.
@@ -2635,7 +2638,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 ### 참고: 에이전트끼리 대화 (관문 자신이나 다른 시스템의 관문을 등록)
 
 - 주소에 `http://<관문>/mcp`(다른 시스템이면 그쪽 관문), 토큰에 그 관문에서 발급한 키를 넣고 프로파일에 고르면, 그 프로파일의 Pi가 `create_session`·`send_message`·`get_history`로 다른 세션에 묻고 답을 도구 결과로 받습니다.
-- **위키도 읽힙니다**: 관문의 `/mcp`를 등록한 프로파일의 Pi는 위키 읽기 도구 넷(`list_library`, `list_library_items`, `list_wiki_pages`, `read_wiki_page`)도 씁니다. 위키 도구는 세션의 프로파일이 아니라 등록한 키가 허용한 프로파일(또는 관리자 권한)로 볼 수 있는 카테고리를 정하므로, 키가 다른 프로파일도 허용하면 그 세션이 그 프로파일 카테고리의 위키까지 읽습니다. 관문 MCP 서버가 이미 배정된 프로파일은 새 도구 넷(`mcp__<이름>__*`)을 자동으로 받습니다. 막으려면 그 서버 항목의 `hiddenTools`에 넷을 넣습니다.
+- **위키도 읽힙니다**: 관문의 `/mcp`를 등록한 프로파일의 Pi는 위키 도구 다섯(`list_library`, `list_library_items`, `list_wiki_pages`, `read_wiki_page`, `search_wiki`)도 씁니다. 위키 도구는 세션의 프로파일이 아니라 등록한 키가 허용한 프로파일(또는 관리자 권한)로 볼 수 있는 카테고리를 정하므로, 키가 다른 프로파일도 허용하면 그 세션이 그 프로파일 카테고리의 위키까지 읽습니다. 관문 MCP 서버가 이미 배정된 프로파일은 새 도구(`mcp__<이름>__*`)를 자동으로 받습니다. **[바뀜 2026-12-02]** `search_wiki`도 그렇게 붙습니다. 막으려면 그 서버 항목의 `hiddenTools`에 그 도구들을 넣습니다.
 - 키는 부를 프로파일만 허용하고 관리자 권한을 주지 않습니다. 자기 프로파일을 허용하지 않으면 자기 호출이 아예 막힙니다.
 - **바쁜 세션은 바로 거절합니다.** 등록 목록이 쓰는 `mcp.json` 항목에는 모두 헤더 `X-Agent-Call: 1`이 붙습니다. 이 헤더가 있는 메시지 보내기와 기록 읽기는, 대상 세션에 진행 중이거나 기다리는 작업이 있으면 줄을 서지 않고 **409 `session is busy`**로 끝납니다(사람과 외부 시스템의 요청은 줄을 섭니다).
   - 이유: 세션이 자기를 부르거나 A가 B를 부르고 B가 다시 A를 부르면, 줄을 섰을 때 호출한 쪽의 MCP 시간 제한까지 멈춘 뒤 실패한 줄 알았던 메시지가 나중에 한 턴으로 실행되었습니다(실제 Pi로 확인).
@@ -3202,14 +3205,14 @@ lot 밖의 자료를 에이전트에게 읽히고 싶을 때만 씁니다. 쓰�
    - 로그 구조화 서비스가 그 아래 카테고리·항목 폴더에 위키를 씁니다.
    - 에이전트 서버는 세션을 시작할 때 `library/<카테고리>/`가 없으면 만들고, 그 밖에는 읽기만 합니다.
    - `<NFS>/agent/`는 `ops` 소유라 서비스가 `library/` 자체를 만들 수 없습니다. 그래서 운영자가 만듭니다.
-4. 로그 구조화 서비스 계정과 에이전트 서버 계정에 `source` 폴더의 읽기 권한을 줍니다. 서비스는 `source`에 아무것도 쓰지 않습니다.
+4. 로그 구조화 서비스 계정과 에이전트 서버 계정에 `source` 폴더의 읽기 권한을 줍니다. 서비스는 `source`에 아무것도 쓰지 않습니다. **[바뀜 2026-12-02]** 관문에 `LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`를 주어 원본 보기를 켜면(아래 "원본 보기") 관문 계정(`gw`)에도 그 `source` 폴더의 읽기 권한을 줍니다(예: `setfacl -R -m u:gw:rX <source> && setfacl -R -d -m u:gw:rX <source>`. 실제 NFS에서 확인하지 않았습니다). 관문은 위키가 꺼진 카테고리의 원본만 읽고 쓰지 않습니다.
 5. `<NFS>/agent/registry/` 폴더를 1장 6단계의 명령으로 만듭니다.
    - `<NFS>/agent/`는 `ops` 소유라 관문이 이 폴더를 만들 수 없습니다. 관문 계정에는 `<NFS>/agent/` 전체의 쓰기를 주지 않습니다.
    - `library.json`은 관리 화면에서 처음 저장할 때 관문이 이 폴더 안에 만듭니다(손으로 만들어도 됩니다).
    - 관문 계정(`gw`)에는 `registry/`의 읽기·쓰기를 줍니다. 임시 파일을 만들고 이름을 바꾸므로 파일만이 아니라 폴더 쓰기가 필요합니다.
    - 로그 구조화 서비스와 에이전트 서버 계정에는 읽기만 줍니다(세션은 `agent/`를 읽을 수 없습니다).
    - 예전 위치 `<NFS>/agent/library.json`에 파일을 만들었다면 `<NFS>/agent/registry/library.json`으로 옮깁니다. 서비스는 예전 위치에만 파일이 있으면 `library.json found at the old location agent/library.json; move it to agent/registry/library.json`을 한 번 기록하고 그 파일을 읽지 않습니다(`lot`만 보입니다).
-6. **관문 계정(`gw`)의 읽기 권한.** 관문은 `registry/library.json`, `library/`, `lots/`를 읽습니다(목록과 위키를 보여 주려고). 읽기는 `lots/`와 같이 `<NFS>/agent/library`에 줍니다.
+6. **관문 계정(`gw`)의 읽기 권한.** 관문은 `registry/library.json`, `library/`, `lots/`를 읽습니다(목록과 위키를 보여 주려고). 원본 보기를 켰으면 4번의 `source`도 읽습니다. 읽기는 `lots/`와 같이 `<NFS>/agent/library`에 줍니다.
    ```sh
    setfacl -R -m u:gw:rX <NFS>/agent/library && setfacl -R -d -m u:gw:rX <NFS>/agent/library
    ```
@@ -3250,7 +3253,7 @@ lot 밖의 자료를 에이전트에게 읽히고 싶을 때만 씁니다. 쓰�
 |---|---|---|
 | 1. 세션 지시에 자료 목록이 없고, 서버 로그에 `profile <프로파일>: [자료 라이브러리] block skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry it` | 런타임이 Pi 1.5 미만이고 프로파일에 `SYSTEM.md`가 없어 자료 목록을 쓸 수 없습니다. 읽기 경로는 주지만 에이전트는 자료가 있는 줄 모릅니다 | **먼저 이것을 봅니다.** `SYSTEM.md`를 두거나 런타임을 1.5 이상으로 올립니다 |
 | 2. 관리 화면에는 카테고리가 있는데 그 서버의 세션이 못 보고 위키도 생기지 않음, 로그 `library: <N> registered categories are not used on this server because LIBRARY_ROOTS is not set` | 그 서버(구조화 서비스나 에이전트 서버)에 `LIBRARY_ROOTS`가 없습니다. 관문은 이 줄을 남기지 않습니다 | 그 서버에 `LIBRARY_ROOTS`를 주고 다시 시작합니다 |
-| 3. 관리 화면에는 카테고리가 있는데 세션과 위키에 없음, 로그 `library category "<이름>" left out: its source is not an existing folder inside the library roots, or overlaps a private folder` | 저장은 성공(200)했지만 그 서버의 위치 검사에 걸렸습니다. 관문은 `source` 위치를 전혀 검사하지 않으므로 `LIBRARY_ROOTS` 밖의 경로도 저장됩니다 | 그 서버의 `LIBRARY_ROOTS`, 폴더가 있는지, 금지 구역과 겹치는지 봅니다. 화면은 이것을 알려 주지 않습니다 |
+| 3. 관리 화면에는 카테고리가 있는데 세션과 위키에 없음, 로그 `library category "<이름>" left out: its source is not an existing folder inside the library roots, or overlaps a private folder` | 저장은 성공(200)했지만 그 서버의 위치 검사에 걸렸습니다. 관리 화면의 저장은 `source` 위치를 검사하지 않으므로 `LIBRARY_ROOTS` 밖의 경로도 저장됩니다. 원본 보기를 켠 관문도 원본을 읽을 때 같은 검사를 하고 같은 줄을 남깁니다 | 그 서버의 `LIBRARY_ROOTS`, 폴더가 있는지, 금지 구역과 겹치는지 봅니다. 화면은 이것을 알려 주지 않습니다 |
 | 4. 로그 `library category "<이름>" left out: its source overlaps the one of "<다른 이름>"` | 심볼릭 링크로 두 `source`가 겹칩니다. 등록부에서 뒤의 것이 빠집니다 | `source`를 겹치지 않게 바꿉니다 |
 | 5. 로그 `library file unreadable, keeping last good: library.json: <이유>` | 등록부가 틀렸거나 읽지 못했습니다. 직전 올바른 내용을 씁니다 | 이유가 가리키는 항목을 고칩니다. 다음 세션 시작부터 반영됩니다 |
 | 6. 세션을 만들거나 시작할 때 503 `library registry is not readable` | 이 서버가 시작 뒤 등록부를 한 번도 읽지 못했습니다(추가 경로나 워크스페이스가 있는 세션만 해당) | 5번을 고치거나 `<NFS>/agent/registry/library.json`을 읽을 수 있게 합니다 |
@@ -3261,10 +3264,13 @@ lot 밖의 자료를 에이전트에게 읽히고 싶을 때만 씁니다. 쓰�
 | 11. 관리 화면이 503 `library.json is not readable by the gateway account` | 관문 계정이 `registry/library.json`을 읽을 수 없습니다 | 1장 6단계의 ACL을 다시 줍니다 |
 | 12. 로그 `library.json found at the old location ...`이고 카테고리가 `lot`뿐 | 파일이 예전 위치 `<NFS>/agent/library.json`에 있습니다 | `registry/`로 옮깁니다 |
 | 13. 저장했는데 한 서버의 세션이나 정제에만 그 카테고리가 없음 | 그 서버의 `LIBRARY_ROOTS`가 다르거나 `source`가 그 서버에서 보이지 않습니다 | 2~3번 로그를 그 서버에서 봅니다 |
-| 14. 사용자가 라이브러리 화면에서 카테고리를 못 봄 | 채팅 권한이 없거나("채팅 사용 권한이 없습니다"), 카테고리의 `profiles`에 그 사용자의 프로파일이 없거나, 파일이 틀려 마지막 올바른 내용이 쓰입니다 | 차례로 확인합니다. 위키 없는 카테고리는 이름만 있고 항목 목록이 없습니다 |
+| 14. 사용자가 라이브러리 화면에서 카테고리를 못 봄 | 채팅 권한이 없거나("채팅 사용 권한이 없습니다"), 카테고리의 `profiles`에 그 사용자의 프로파일이 없거나, 파일이 틀려 마지막 올바른 내용이 쓰입니다 | 차례로 확인합니다. 위키 없는 카테고리는 관문의 원본 보기가 꺼져 있으면(`LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 함께 있어야 켜집니다) 이름만 있고 항목 목록이 없습니다(아래 "원본 보기") |
 | 15. 로그 `category start failed, will retry` (구조화 서비스) | 그 카테고리를 시작하지 못했습니다(`category`, `error`) | 다음 확인 때 다시 합니다. 이어지면 `error`를 봅니다 |
 | 16. 로그 `collection source not found` (구조화 서비스) | 위키를 켠 카테고리의 `source`가 없습니다(`collection`에 카테고리 이름) | 폴더를 확인합니다 |
 | 17. 관리 화면에 "등록 파일이 올바르지 않아 비어 있는 상태로 시작합니다…" | 파일이 틀렸습니다(아래 "관리 화면에서 등록하기") | 저장하기 전에 파일을 백업합니다 |
+| 18. 위키 없는 카테고리의 원본 대화상자에 "이 관문은 원본 보기가 꺼져 있습니다. 세션에서 읽을 수 있습니다." (404 `source view is off`) | 관문에 `LIBRARY_SOURCE_VIEW=true`나 `LIBRARY_ROOTS`가 없습니다 | 원본 보기를 쓰려면 관문에 둘 다 주고 `gw`에 읽기 권한을 준 뒤 다시 시작합니다 |
+| 19. 원본 보기를 켰는데 위키 없는 카테고리의 항목이 비어 있음 | 관문의 위치 검사에 걸렸거나(관문 로그 `library category "<이름>" left out: …`), `source`나 그 위 폴더에 실행 폴더 표시 파일(`.agent-run-dir`, `.lot-wiki-run-dir`)이 있습니다(이때는 로그가 없습니다) | 관문의 `LIBRARY_ROOTS`와 `source` 위치를 봅니다. 표시 파일이 있는 폴더는 모델 키 사본이 생기는 실행 폴더이므로 자료를 다른 곳으로 옮깁니다 |
+| 20. 원본 보기의 항목 목록·파일 목록·글이 500 `internal error`, 관문 로그 `unhandled error`에 `EACCES` | `gw`가 `source`(또는 그 아래 폴더·파일)를 읽지 못합니다 | 위 "준비" 4번의 `gw` 읽기 권한을 줍니다 |
 
 ### 참고: 등록부 (`<NFS>/agent/registry/library.json`)
 
@@ -3305,7 +3311,7 @@ lot 밖의 자료를 에이전트에게 읽히고 싶을 때만 씁니다. 쓰�
 ### 참고: `LIBRARY_ROOTS`와 위치 검사
 
 `LIBRARY_ROOTS`는 카테고리의 `source`가 있을 수 있는 상한입니다. 형식과 검사는 `EXTRA_PATH_ROOTS`와 같습니다(절대 경로 목록, OS 경로 구분자로 잇기). 금지 구역과 겹치는 등 틀리면 시작 실패입니다: `LIBRARY_ROOTS: "<경로>" is not an absolute path`, `LIBRARY_ROOTS: "<경로>" overlaps a folder that must stay private`, `LIBRARY_ROOTS: "<경로>" resolves to a path containing the path list separator`. 서버를 다시 시작해야 바뀝니다.
-- **필요한 서버**: 로그 구조화 서비스와 모든 에이전트 서버. **관문에는 필요 없습니다**(관문은 등록부를 위치 검사 없이 읽고 원본 폴더를 읽지 않습니다. 스크립트 뿌리와 겹치는지만 봅니다). 관리 화면의 저장도 이 목록을 보지 않습니다. **값은 구조화 서비스와 모든 에이전트 서버에서 같게 둡니다.** 다르면 세션이 위키가 있다고 안내하는 카테고리를 아무도 정제하지 않는 일이 생길 수 있습니다.
+- **필요한 서버**: 로그 구조화 서비스와 모든 에이전트 서버. **[바뀜 2026-12-02]** 관문에는 원본 보기(아래)를 쓸 때만 `LIBRARY_SOURCE_VIEW=true`와 함께 줍니다(스위치가 없으면 관문은 이 값을 읽지 않습니다). 그때 관문은 에이전트 서버와 같은 함수(`createLibrary`의 위치 검사)로 원본 위치를 검사하고, 금지 구역은 `<NFS>/agent/` 전체, `LOG_ROOT`, 설치 폴더, 결과 폴더, 스크립트 뿌리, 그리고 에이전트 서버와 구조화 서비스의 실행 폴더(관문에 준 `LOCAL_RUN_DIR`·`WIKI_RUN_DIR`, 그리고 `<임시 폴더>/lot-wiki-run`)입니다. 에이전트 서버의 기본 실행 폴더(`<임시 폴더>/agent-run-<포트>`)는 관문이 그 포트를 모르므로 목록에 없고, 대신 실행 폴더 표시 파일로 막습니다(아래 "원본 보기"). 원본 보기 밖의 일(목록, 위키, 검색, 관리 화면)은 지금처럼 등록부를 위치 검사 없이 읽고 원본을 읽지 않습니다. 관리 화면의 저장도 이 목록을 보지 않습니다. **값은 구조화 서비스와 모든 에이전트 서버에서 같게 둡니다.** 다르면 세션이 위키가 있다고 안내하는 카테고리를 아무도 정제하지 않는 일이 생길 수 있습니다.
 - **위치 검사**: `source`의 실제 경로(심볼릭 링크를 따라간 곳)가 그 서버의 `LIBRARY_ROOTS` 루트 하나의 안에 있는 기존 폴더여야 하고, 금지 구역과 겹치면(포함하거나 그 안이면) 안 됩니다. 금지 구역은 구조화 서비스와 에이전트 서버가 **같은 목록**입니다: `<NFS>/agent/` 전체, `LOG_ROOT`, 그 서버의 실행 폴더(구조화 서비스는 `WIKI_RUN_DIR`, 에이전트 서버는 `LOCAL_RUN_DIR`), 프로그램 자신의 설치 폴더, `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`로 옮긴 결과 폴더. 에이전트 서버는 카테고리마다 하는 위치 검사에서 스크립트 뿌리(`SCRIPT_ROOT`, 23장)도 막습니다.
 - **스크립트 뿌리와 겹치는 원본**: 로그 구조화 서비스와 에이전트 서버는 `source`의 실제 경로가 스크립트 뿌리(`SCRIPT_ROOT`, 기본 `<NFS>/agent/run_script`)와 겹치면(그 안, 같은 곳, 그것을 품은 곳) 그 카테고리를 빼고 로그에 한 번 `library category "<이름>" left out: its source overlaps the script root (SCRIPT_ROOT)`를 남깁니다. 스크립트에 든 접속 정보가 위키로 정제되지 않게 하려는 것입니다. 관문은 그런 저장을 422로 거절하고(아래 "관문 엔드포인트"), 이미 등록된 것은 현황 화면에 경고로 보입니다. 이미 만들어진 위키 폴더는 지우지 않습니다. 지우는 방법은 23장 "스크립트 폴더로 만들어진 위키 지우기"를 봅니다.
 - 위치 검사는 **서버마다 카테고리 하나씩** 합니다. 걸린 카테고리는 그 서버에서만 빠지고 로그에 한 번 남습니다. 다른 카테고리와 `lot`은 그대로입니다.
@@ -3343,33 +3349,51 @@ lot 밖의 자료를 에이전트에게 읽히고 싶을 때만 씁니다. 쓰�
 채팅 권한이 있는 사용자는 왼쪽 메뉴 "채팅" 아래의 **라이브러리**(주소 끝 `#library`)에서 카테고리를 봅니다. 왼쪽 메뉴는 관리자이거나 채팅 권한이 있는 모든 사용자에게 어느 화면에서나 있습니다(프로파일이 없어도 보입니다. 일반 사용자는 "채팅"과 "라이브러리"만 봅니다).
 - 왼쪽에 카테고리 목록(이름, 배지 "위키 있음"/"위키 없음", 마우스를 올리면 설명), 오른쪽에 고른 카테고리의 설명과 내용이 나옵니다. 볼 수 있는 카테고리만 나옵니다.
 - **위키가 있는 카테고리**: 항목 표(이름, 페이지 수, 마지막 갱신). 항목이 여럿의 달에 걸쳐 있으면 표 위에 **기간** 선택이 나옵니다. 이름의 3~8번째 글자가 날짜(`??YYMMDD???`, 예: `AB261123001` → 2026년 11월)인 항목을 년·월로 묶고, 처음에는 가장 최근 달만 보여 줍니다. "전체"와 "기타"(날짜가 없는 이름)도 고를 수 있습니다. 목록은 서버가 이름순으로 500개까지만 주므로 500개가 차면 그 안내가 함께 나옵니다. 이름을 누르면 위키 대화상자가 열리고 제목은 `lot`이면 "<lot> 위키", 다른 카테고리는 "<카테고리> / <항목> 위키"입니다. 페이지 수를 읽지 못한 항목은 "알 수 없음". 항목이 없으면 "아직 정제된 항목이 없습니다."이고, 볼 수 있는 카테고리가 `lot` 하나뿐이면 "아직 자료가 없습니다. 관리자가 카테고리를 등록하면 여기에 나타납니다."입니다.
-- **위키가 없는 카테고리**: 설명과 "이 카테고리는 원본만 있습니다. 세션에서 읽을 수 있습니다."만 나옵니다. **관문은 원본 폴더를 읽지 않으므로 항목 목록이 없습니다.** 위키를 켰다가 껐다면 예전에 만든 위키가 디스크에 남아 있어도 화면에는 이 안내만 나옵니다(`GET /v1/library/<카테고리>/items`로는 남은 항목이 보입니다).
+- **위키가 없는 카테고리** (**[바뀜 2026-12-02]**): 화면이 항목 목록을 부릅니다. 관문의 원본 보기가 켜져 있으면(아래 "원본 보기") 원본 폴더의 항목이 이름 단추로 나오고 "위키가 없는 카테고리입니다. 항목을 누르면 원본 파일을 봅니다."가 붙습니다. 누르면 "<카테고리> / <항목> 원본" 대화상자가 열려 왼쪽에 파일 목록, 오른쪽에 고른 파일의 글이 나옵니다. 잘린 목록은 "파일이 많거나 폴더가 깊어 2,000개, 8단계까지만 보입니다.", 잘린 글은 "파일 앞 256 KiB만 보입니다(전체 N B).", 글 파일이 아니면 "글 파일이 아니라 보여 줄 수 없습니다.", 파일이 없으면 "이 항목에는 보여 줄 파일이 없습니다."입니다. 항목이 없으면 전처럼 "이 카테고리는 원본만 있습니다. 세션에서 읽을 수 있습니다."입니다. 원본 보기가 꺼져 있으면 항목 목록은 전처럼 결과 폴더에서 오므로 보통 비어 이 안내만 나옵니다. 위키를 켰다가 껐으면 예전 항목이 나오고, 누르면 "이 관문은 원본 보기가 꺼져 있습니다. 세션에서 읽을 수 있습니다."입니다.
 - **`code` 카테고리**: "세션에서 code_at 도구로 읽습니다."와 저장소 이름 목록만 나옵니다(코드나 주소는 나오지 않습니다).
+- **위키 검색**(카테고리 목록 위의 "위키 검색" 칸과 **찾기** 단추): 볼 수 있는 모든 카테고리 가운데 위키가 켜진 것의 페이지에서 적은 글이 든 줄을 찾습니다(2자 이상 100자 이하, 글자 그대로, 대소문자 무시. 원본은 찾지 않습니다). 결과는 "검색 결과 N건"과 줄마다 "<카테고리> / <항목> / <페이지 제목>" 단추, 경로와 "N번째 줄", 그 줄의 글입니다. 단추를 누르면 그 위키 대화상자가 그 페이지로 열립니다. 한도에 닿으면 "한도(50건, 한 페이지 5건, 페이지 2,000개, 3초)에 닿아 일부만 찾았습니다. 더 긴 글로 찾아 보세요.", 하나도 없으면 "위키에서 찾지 못했습니다. 원본은 찾지 않습니다."가 나옵니다. **결과 닫기**로 결과를 치웁니다. 관문이 바쁘면(503) "잠시 후 다시 시도하세요 (503)"입니다.
 - 채팅 머리의 위키 단추와 **현황** 화면의 lot 위키도 같은 대화상자이고, `/v1/library/lot/<lot>/wiki`를 부릅니다(`/v1/lots/<lot>/wiki`도 그대로 됩니다).
 
 ### 참고: 관문 엔드포인트
 
-조회는 로그인과 채팅 권한(`/v1` 공통 검사. Bearer 키 호출에는 채팅 권한 검사가 없고 키의 프로파일로 판정합니다)이면 됩니다. 관리 엔드포인트는 관리자만 씁니다(아니면 403 `admin only`). 관문은 등록부를 **위치 검사 없이** 읽고 원본 폴더를 읽지 않습니다(저장과 `status`에서 스크립트 뿌리와 겹치는지만 경로로 비교합니다). 항목과 위키는 결과 폴더(`lot`은 `<NFS>/agent/lots`, 그 밖은 `<NFS>/agent/library/<카테고리>`)에서만 읽습니다. 그래서 관문에는 `LIBRARY_ROOTS`가 필요 없습니다. 기존 `/v1/lots/<lot>/wiki*`와 `/v1/admin/lots`, MCP 도구는 그대로입니다.
+조회는 로그인과 채팅 권한(`/v1` 공통 검사. Bearer 키 호출에는 채팅 권한 검사가 없고 키의 프로파일로 판정합니다)이면 됩니다. 관리 엔드포인트는 관리자만 씁니다(아니면 403 `admin only`). 관문은 등록부를 **위치 검사 없이** 읽습니다(저장과 `status`에서 스크립트 뿌리와 겹치는지만 경로로 비교합니다). 항목과 위키는 결과 폴더(`lot`은 `<NFS>/agent/lots`, 그 밖은 `<NFS>/agent/library/<카테고리>`)에서 읽습니다. **[바뀜 2026-12-02]** 원본 폴더는 원본 보기(아래)만 읽고, 그것은 관문에 `LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 함께 있을 때만 켜집니다. 기존 `/v1/lots/<lot>/wiki*`와 `/v1/admin/lots`, MCP 도구는 그대로입니다.
 
-이 표는 라이브러리의 공개 엔드포인트 여섯 개(조회 넷, 관리 둘)입니다. 조회 넷은 MCP 도구 `list_library`, `list_library_items`, `list_wiki_pages`, `read_wiki_page`로도 같은 본문이 나옵니다(12장).
+이 표는 라이브러리의 공개 엔드포인트 아홉 개(조회 일곱, 관리 둘)입니다. 원본 보기 둘은 MCP 도구가 없습니다. 조회 다섯은 MCP 도구 `list_library`, `list_library_items`, `list_wiki_pages`, `read_wiki_page`, `search_wiki`로도 같은 본문이 나옵니다(12장). 단 `list_library_items`는 원본 보기가 켜져 있어도 위키가 꺼진 카테고리에서 결과 폴더의 항목을 줍니다. 원본 항목의 이름은 MCP로 나가지 않습니다.
 
 | 엔드포인트 | 성공 응답과 오류 |
 |---|---|
 | `GET /v1/library` | 200 `{"categories":[{"name","description","kind","wiki"}]}`. `kind`는 `lot`, `library`, `code`. 순서는 `lot`, 등록부의 카테고리(파일 순서), 마지막에 `code`(호출자가 쓸 수 있는 프로파일에 `codeRepos`가 있을 때만) |
-| `GET /v1/library/<카테고리>/items` | 200 `{"items":[{"name","pages","wikiUpdatedAt"}]}`. 결과 폴더의 하위 폴더(이름 규칙에 맞는 것, 심볼릭 링크 제외), 이름순, 카테고리마다 500개까지. 카테고리의 결과 폴더(`<NFS>/agent/library/<카테고리>`) 자체가 심볼릭 링크이면 따라가지 않고 항목도 페이지도 없는 것으로 답합니다(`lot`의 `lots/`는 해당 없음). `pages`는 `log.md`를 뺀 위키 페이지 수(읽지 못하면 `null`), `wikiUpdatedAt`은 가장 최근 페이지의 수정 시각(없으면 `null`). `code`는 저장소 이름들(`pages`·`wikiUpdatedAt`은 `null`). 없거나 볼 수 없는 카테고리는 404 `category not found` |
+| `GET /v1/library/<카테고리>/items` | 200 `{"items":[{"name","pages","wikiUpdatedAt"}]}`. **[바뀜 2026-12-02]** 원본 보기가 켜진 관문에서 위키가 꺼진 카테고리는 결과 폴더 대신 검사한 원본 폴더의 하위 폴더(같은 이름 규칙, 심볼릭 링크와 실행 폴더 표시 파일이 있는 폴더 제외, 500개까지)를 주고 `pages`·`wikiUpdatedAt`은 `null`입니다(관문의 위치 검사에 걸렸거나 원본이 실행 폴더 안인 카테고리는 빈 목록). 이것은 이 HTTP 경로만이고 MCP `list_library_items`는 언제나 결과 폴더를 봅니다. 그 밖에는 결과 폴더의 하위 폴더(이름 규칙에 맞는 것, 심볼릭 링크 제외), 이름순, 카테고리마다 500개까지. 카테고리의 결과 폴더(`<NFS>/agent/library/<카테고리>`) 자체가 심볼릭 링크이면 따라가지 않고 항목도 페이지도 없는 것으로 답합니다(`lot`의 `lots/`는 해당 없음). `pages`는 `log.md`를 뺀 위키 페이지 수(읽지 못하면 `null`), `wikiUpdatedAt`은 가장 최근 페이지의 수정 시각(없으면 `null`). `code`는 저장소 이름들(`pages`·`wikiUpdatedAt`은 `null`). 없거나 볼 수 없는 카테고리는 404 `category not found` |
 | `GET /v1/library/<카테고리>/<항목>/wiki` | 200 `{"pages":[{"path","title","bytes","updatedAt"}]}`(`/v1/lots/<lot>/wiki`와 같은 모양). 위키나 항목이 없으면 빈 목록. 항목 이름이 규칙에 맞지 않으면 400 `invalid lot name` |
 | `GET /v1/library/<카테고리>/<항목>/wiki/<경로>` | 200 `{"path","content"}`. 400 `invalid page path`, 404 `page not found`, 413 `page too large`(1 MiB 초과). `lot` 카테고리는 `/v1/lots/<lot>/wiki/<경로>`와 같은 결과. `code`는 404 `category not found` |
+| `GET /v1/library/<카테고리>/<항목>/files` | 원본 보기. 200 `{"files":[{"path","bytes","updatedAt"}],"truncated":false}`. 항목 폴더 아래 일반 파일(이름순, 폴더 안까지), 8단계 아래 폴더와 2,000개를 넘는 파일은 빼고 `truncated: true`. 심볼릭 링크 파일·폴더는 따라가지도 보여 주지도 않습니다. 하드 링크가 둘 이상인 파일과 실행 폴더 표시 파일이 있는 폴더(그 아래 전부)도 빠집니다. 없는 항목, 심볼릭 링크 항목, 관문의 위치 검사에 걸린 카테고리는 모두 빈 목록. 아래 "원본 보기"의 오류 |
+| `GET /v1/library/<카테고리>/<항목>/files/<경로>` | 원본 보기. 200 `{"path","bytes","content","truncated"}`. 파일 앞 256 KiB를 글로 바꾼 것(`bytes`는 파일 전체 크기, 잘렸으면 `truncated: true`). 글 파일이 아니면 415 `not a text file`, 경로 모양이 틀리면 400 `invalid file path`, 없는 파일·폴더·심볼릭 링크가 낀 경로, 하드 링크가 둘 이상인 파일, 일반 파일이 아닌 것(FIFO·장치), 실행 폴더 표시 파일이 있는 폴더를 지나는 경로는 404 `file not found`. 아래 "원본 보기" |
+| `GET /v1/library/search?q=<글>&category=<선택>&item=<선택>` | 200 `{"results":[{"category","item","path","title","line","text"}],"truncated":false}`. 아래 "위키 검색". `q`가 없거나 2자 미만·100자 초과이거나 모르는 칸이 있으면 400(`querystring/q must NOT have fewer than 2 characters` 같은 문구). 볼 수 없거나 없는 `category`와 `code`는 404 `category not found`, 규칙에 맞지 않는 `item`은 400 `invalid lot name`. 관문 하나에서 검색이 이미 넷 돌고 있으면 503 `search is busy, try again` |
 | `GET /v1/admin/library` | 200 `{"categories":[...],"error":null,"status":[...]}`. `categories`는 파일에 적힌 그대로(파일이 없으면 `[]`). 파일이 틀리면 `categories`는 `[]`이고 `error`에 `library.json: <이유>`(읽다가 모르는 오류면 `library.json: unreadable`). 관문 계정이 읽을 수 없으면 503 `library.json is not readable by the gateway account`. 1 MiB를 넘는 파일은 읽지 않고 `error`에 `library.json: file is larger than 1 MiB` |
 | `PUT /v1/admin/library` | 본문 `{"categories":[...]}`(파일과 같은 형식의 배열). 200 `{"categories":[...]}`(저장한 내용). 모양 오류는 400 `library.json: <이유>`이고 파일은 그대로. 본문이 이 모양이 아니어도 400. `source`의 실제 경로가 스크립트 뿌리(관문의 `SCRIPT_ROOT`, 기본 `<NFS>/agent/run_script`)와 겹치면 422 `library.json: item <번호> (<이름>): source overlaps the script root (SCRIPT_ROOT)`이고 파일은 그대로. 그 밖의 `source` 위치는 검사하지 않습니다 |
 
 - **볼 수 있는 범위**: `profiles`를 제한한 카테고리는 그 프로파일 가운데 하나를 쓸 수 있는 호출자와 관리자만 봅니다. 볼 수 없으면 목록에서도 빠지고, 직접 부르면 **없는 카테고리와 같은 404** `category not found`입니다. 카테고리 이름이 이름 규칙에 맞지 않아도 같은 404입니다. 관리자는 `profiles`와 상관없이 모두 봅니다.
 - **`code` 카테고리**: `{"name":"code","description":"git 저장소 코드. 세션에서 code_at 도구로 읽는다.","kind":"code","wiki":false}`. 호출자가 쓸 수 있는 프로파일(관리자는 모든 프로파일)의 `codeRepos` 합집합의 이름만 줍니다. 프로파일을 읽지 못하면 건너뜁니다.
-- **`status`**: `lot`과 등록부의 카테고리마다 한 줄 `{"category","kind","wiki","items","pages","unprocessed","backlogBytes","replaceWarnings","wikiUpdatedAt","overlapsScriptRoot"}`. `overlapsScriptRoot`는 원본(`lot`은 `LOG_ROOT`)의 실제 경로가 관문이 아는 스크립트 뿌리와 겹치면 `true`입니다(경로 값은 담지 않습니다). `kind`는 `lot` 또는 `library`, `items`는 결과 폴더의 항목 수(공개 항목 목록과 같은 규칙, 500개까지만 셈, 읽을 수 없으면 `null`), `pages`는 모든 항목의 위키 페이지 합(읽지 못한 항목이 있으면 `null`), `unprocessed`는 항목들의 `state.json`의 `unprocessed` 합(항목이 있는데 읽은 `state.json`이 하나도 없으면 `null`), `replaceWarnings`는 항목들의 교체 경고 수 합(항목마다 `state.json`의 `replaceWarnings`에서 모양이 맞는 최근 5건까지 셈. `null`이 되는 경우는 `unprocessed`와 같음. 14장 "교체된 로그"), `wikiUpdatedAt`은 가장 최근 갱신. `backlogBytes`는 항목들의 `state.json`에 적힌 파일마다 `size - offset`(0보다 작으면 0)의 합으로, 로그 구조화 서비스가 **마지막으로 훑었을 때**의 값입니다(관문은 원본 폴더를 읽지 않으므로 지금 원본의 크기가 아닙니다. 서비스가 멈춰 있으면 낡은 값입니다. 반대로 실제보다 클 수도 있습니다: 원본에서 지운 파일도 다 처리하기 전에 지웠으면 `state.json`에 항목이 남아 계속 셉니다. lot 표의 "남은 로그"에는 이런 일이 없습니다). `null`이 되는 경우는 `unprocessed`와 같습니다. lot 표의 "남은 로그"(`GET /v1/admin/lots`의 `backlogBytes`)는 로그 폴더를 직접 재는 값으로 따로 있습니다. `source`가 응답에 나가는 곳은 `categories`(관리 엔드포인트)뿐입니다.
+- **`status`**: `lot`과 등록부의 카테고리마다 한 줄 `{"category","kind","wiki","items","pages","unprocessed","backlogBytes","replaceWarnings","wikiUpdatedAt","overlapsScriptRoot"}`. `overlapsScriptRoot`는 원본(`lot`은 `LOG_ROOT`)의 실제 경로가 관문이 아는 스크립트 뿌리와 겹치면 `true`입니다(경로 값은 담지 않습니다). `kind`는 `lot` 또는 `library`, `items`는 결과 폴더의 항목 수(공개 항목 목록과 같은 규칙, 500개까지만 셈, 읽을 수 없으면 `null`), `pages`는 모든 항목의 위키 페이지 합(읽지 못한 항목이 있으면 `null`), `unprocessed`는 항목들의 `state.json`의 `unprocessed` 합(항목이 있는데 읽은 `state.json`이 하나도 없으면 `null`), `replaceWarnings`는 항목들의 교체 경고 수 합(항목마다 `state.json`의 `replaceWarnings`에서 모양이 맞는 최근 5건까지 셈. `null`이 되는 경우는 `unprocessed`와 같음. 14장 "교체된 로그"), `wikiUpdatedAt`은 가장 최근 갱신. `backlogBytes`는 항목들의 `state.json`에 적힌 파일마다 `size - offset`(0보다 작으면 0)의 합으로, 로그 구조화 서비스가 **마지막으로 훑었을 때**의 값입니다(관문은 현황을 셀 때 원본 폴더를 읽지 않으므로 지금 원본의 크기가 아닙니다. 서비스가 멈춰 있으면 낡은 값입니다. 반대로 실제보다 클 수도 있습니다: 원본에서 지운 파일도 다 처리하기 전에 지웠으면 `state.json`에 항목이 남아 계속 셉니다. lot 표의 "남은 로그"에는 이런 일이 없습니다). `null`이 되는 경우는 `unprocessed`와 같습니다. lot 표의 "남은 로그"(`GET /v1/admin/lots`의 `backlogBytes`)는 로그 폴더를 직접 재는 값으로 따로 있습니다. `source`가 응답에 나가는 곳은 `categories`(관리 엔드포인트)뿐입니다.
 - 쓰기는 파일 잠금 아래에서 `<NFS>/agent/registry/library.json`을 임시 파일과 이름 바꾸기로 바꿉니다. 그래서 관문 계정이 그 폴더(`<NFS>/agent/registry/`)에 쓸 수 있어야 합니다. 쓸 수 없으면(EACCES·EPERM·EROFS) 500 `library registry is not writable`이고 파일은 그대로입니다(위 "준비" 5번).
 
 주의: 두 관리자가 동시에 저장하면 쓰기가 뒤섞이지는 않지만 **나중에 저장한 쪽이 먼저 저장한 내용을 말없이 덮어씁니다**(합치지도 충돌을 알리지도 않습니다. 화면은 저장 전에 다시 읽지 않습니다). 한 번에 한 사람만 고칩니다.
 
-- 읽기 요청은 감사 로그에 남지 않습니다. 관문의 요청 기록 한 줄에 `category`, `item`이 들어갑니다.
+- **위키 검색**(`GET /v1/library/search`): 호출자가 볼 수 있는 카테고리 가운데 위키가 켜진 것(`lot` 포함)의 위키 페이지를 요청마다 훑습니다. 색인은 없습니다.
+  - `q`는 2자 이상 100자 이하(글자 수)이고 글자 그대로 찾습니다(정규식이나 `*` 같은 기호를 풀지 않습니다). 대소문자는 양쪽을 소문자로 바꿔(`toLowerCase`) 비교하므로 가리지 않습니다. 한글은 그대로 비교합니다. 유니코드 정규화는 하지 않으므로 조합형(NFD) 한글은 완성형(NFC) 글과 맞지 않습니다.
+  - `log.md`, `code`, 위키를 끈 카테고리(예전에 만든 위키가 남아 있어도), 원본은 찾지 않습니다. `category`를 주면 그 카테고리만, `item`을 주면 그 이름의 항목만 봅니다. 위키를 끈 카테고리를 `category`로 주면 빈 결과입니다.
+  - 순서는 카테고리 목록 순서(`lot` 먼저), 항목 이름순, 페이지 경로순, 줄 순서입니다. `line`은 1부터 세는 줄 번호, `title`은 페이지 제목(목록의 `title`과 같은 규칙), `text`는 맞은 줄의 앞 200자(줄 끝의 CR은 뺍니다)입니다.
+  - **한도**: 결과 50건, 한 페이지에서 5건, 읽은 페이지 2,000개, 3초 가운데 먼저 닿는 데서 멈추고 `"truncated": true`로 답합니다. 남은 것이 없어 끝까지 찾았으면 `false`입니다. 1 MiB를 넘는 페이지는 읽지 않고 건너뜁니다(읽은 페이지 수에는 듭니다). 한 위키에서 2,000개를 넘는 파일·폴더 뒤의 페이지는 찾지 않으며 `truncated`에 드러나지 않습니다.
+  - 관문 하나가 동시에 도는 검색은 4건까지입니다. 다섯째는 503 `search is busy, try again`입니다(관문이 여러 대면 대마다 4건). 호출자가 연결을 끊으면 읽기를 멈춥니다.
+  - `q`는 주소의 질의 문자열에 실리므로 앞단 프록시의 접근 로그에는 남을 수 있습니다. 관문 자신의 기록에는 남지 않습니다(아래).
+- **원본 보기**(`…/files`, `…/files/<경로>`, **[바뀜 2026-12-02]**): 위키가 꺼진 카테고리의 원본 파일을 사람이 읽는 길입니다. 쓰기는 없고 MCP 도구도 없습니다. MCP `list_library_items`도 원본 항목을 주지 않습니다.
+  - 관문에 `LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 함께 있지 않으면 두 경로는 카테고리가 무엇이든 404 `source view is off`입니다. 스위치가 없으면 관문은 원본 폴더를 확인하지도 훑지도 않습니다.
+  - 켜져 있으면 권한은 다른 라이브러리 경로와 같습니다. 볼 수 없거나 없는 카테고리, 위키가 켜진 카테고리, `lot`, `code`는 404 `category not found`입니다. 항목 이름이 규칙에 맞지 않으면 400 `invalid lot name`.
+  - 원본 위치는 에이전트 서버와 같은 검사를 거친 `source`입니다(위 "`LIBRARY_ROOTS`와 위치 검사"). 항목 폴더부터 파일까지 모든 단계가 실제 폴더·파일이어야 하고(위키 페이지와 같은 검사), 심볼릭 링크가 끼면 404 `file not found`입니다. 경로는 `/`로 나눈 이름들이고 빈 이름, `.`, `..`, `\`, 제어 문자(Windows는 `:`도)가 있거나 폴더가 8단계를 넘으면 400 `invalid file path`입니다.
+  - 실행 폴더: 에이전트 서버(`LOCAL_RUN_DIR`, 기본 `<임시 폴더>/agent-run-<포트>`)와 구조화 서비스(`WIKI_RUN_DIR`, 기본 `<임시 폴더>/lot-wiki-run`)의 실행 폴더에는 모델 키 사본(`auth.json`, `models.json`)이 있습니다. 두 서비스가 그 폴더에 두는 표시 파일(`.agent-run-dir`, `.lot-wiki-run-dir`)이 카테고리의 `source`나 그 위 폴더에 있으면 그 카테고리는 원본 보기에서 빈 목록이고 파일은 404 `file not found`입니다. 항목 폴더나 그 아래 폴더에 있으면 그 폴더는 목록에 나오지 않고 그 안의 파일은 404입니다.
+  - 하드 링크가 둘 이상인 파일은 목록에 없고 읽으면 404입니다(하드 링크는 항목 밖의 파일을 가리킬 수 있습니다). 파일은 `O_NONBLOCK`으로 열고 일반 파일이 아니면 404이므로, 확인 뒤 FIFO나 장치로 바뀌어도 기다리지 않습니다(Windows에는 이 플래그가 없습니다).
+  - 글로 바꾸기: 파일이 UTF-16 BOM으로 시작하면 UTF-16으로 읽습니다. 그 밖에는 앞 8 KiB에 NUL 바이트가 있으면 글 파일이 아닌 것(415)으로 봅니다(BOM 없는 UTF-16도 415). 나머지는 로그 구조화 서비스와 같은 디코더로 UTF-8과 CP949(`euc-kr`) 가운데 줄이 덜 깨지는 쪽으로 읽습니다(UTF-8 BOM은 떼어 냅니다). 256 KiB에서 자를 때 마지막 글자를 반으로 자르지 않습니다.
+- 읽기 요청은 감사 로그에 남지 않습니다. 관문의 요청 기록 한 줄에 `category`, `item`이 들어갑니다. 검색은 찾은 글을 남기지 않고 글자 수 `chars`와 준 `category`만 남깁니다. 원본 글 읽기는 `path`도 남깁니다.
 - 예:
   ```sh
   curl -s -H "Authorization: Bearer <키>" <관문 주소>/v1/library
@@ -3486,7 +3510,7 @@ lot이 아닌 카테고리(와 `guide`를 적은 `lot`)의 구조화 로그에�
 
 ### 참고: 한계와 아직 없는 것
 
-- **위키 없는 카테고리의 원본을 사람이 볼 화면은 없습니다.** 관문이 원본 폴더를 읽지 않으므로 라이브러리 화면에는 설명과 안내만 나옵니다. 원본은 세션의 에이전트가 읽습니다.
+- **위키 없는 카테고리의 원본은 관문에 `LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 있을 때만 화면에서 봅니다**(**[바뀜 2026-12-02]**, 위 "원본 보기"). 글 파일의 앞 256 KiB까지이고, 원본을 찾는 검색은 없습니다. 없으면 원본은 세션의 에이전트만 읽습니다.
 - **카테고리 이름은 저장한 뒤 바꿀 수 없습니다.** 지우고 다시 만들면 새 이름은 처음부터 정제하고(모델 비용), 옛 이름의 위키(`<NFS>/agent/library/<옛 이름>`)는 디스크에 남습니다.
 - **현황**의 카테고리 표의 "밀린 양"은 로그 구조화 서비스가 마지막으로 훑었을 때 `state.json`에 적은 크기와 읽은 위치의 차이므로, 서비스가 멈춰 있거나 새 파일이 아직 훑이지 않았으면 실제보다 작거나 낡았습니다. 실제 원본 크기는 읽지 않습니다. lot 표의 "남은 로그"는 로그 폴더를 직접 잰 값입니다.
 - 카테고리별 모델은 칸이 따로 없고 `wikiProfile`로 고른 프로파일의 모델을 씁니다. 그 프로파일이 없거나 틀리거나 Pi 1.5 미만이면 그 카테고리의 실행만 실패합니다(위 "카테고리별 위키 프로파일과 동시 실행 상한").

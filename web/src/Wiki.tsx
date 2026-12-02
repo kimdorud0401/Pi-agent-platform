@@ -8,7 +8,8 @@ import { wikiView } from "./wiki-head.ts";
 
 type Page = { path: string; title: string; bytes: number; updatedAt: string };
 
-export function Wiki({ category, item }: { category: string; item: string }) {
+// page: the page to open first (a search hit); the first page of the list when it is not there.
+export function Wiki({ category, item, page }: { category: string; item: string; page?: string }) {
   const [pages, setPages] = useState<Page[] | null>(null);
   const [open, setOpen] = useState<string | undefined>();
   const [text, setText] = useState<string | null>(null);
@@ -18,9 +19,9 @@ export function Wiki({ category, item }: { category: string; item: string }) {
   useEffect(() => {
     let live = true;
     setPages(null); setOpen(undefined); setText(null); setErr("");
-    api<{ pages: Page[] }>(wikiUrl(category, item)).then((r) => { if (!live) return; const ps = r.pages.filter((p) => p.path !== "log.md"); setPages(ps); setOpen(firstPage(ps.map((p) => p.path))); }, (e) => live && setErr(errText(e)));
+    api<{ pages: Page[] }>(wikiUrl(category, item)).then((r) => { if (!live) return; const ps = r.pages.filter((p) => p.path !== "log.md"); setPages(ps); setOpen(page && ps.some((p) => p.path === page) ? page : firstPage(ps.map((p) => p.path))); }, (e) => live && setErr(errText(e)));
     return () => { live = false; };
-  }, [category, item]);
+  }, [category, item, page]);
   useEffect(() => {
     if (!open) return;
     let live = true;
@@ -60,13 +61,13 @@ export function Wiki({ category, item }: { category: string; item: string }) {
 }
 
 // Modal viewer: Esc and the close button close it, focus goes back to the opener (native <dialog>).
-export function WikiDialog({ category, item, onClose }: { category: string; item: string; onClose: () => void }) {
+export function WikiDialog({ category, item, page, onClose }: { category: string; item: string; page?: string; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
   return (
     <dialog ref={ref} className="wiki-dialog" aria-label={wikiTitle(category, item)} onClose={onClose}>
       <header><h3>{wikiTitle(category, item)}</h3><button type="button" onClick={() => ref.current?.close()}>닫기</button></header>
-      <Wiki category={category} item={item} />
+      <Wiki category={category} item={item} page={page} />
     </dialog>
   );
 }

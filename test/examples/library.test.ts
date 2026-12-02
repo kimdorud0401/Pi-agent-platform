@@ -13,6 +13,10 @@ const canned: Record<string, unknown> = {
   "/v1/library/my%20cat/items": { items: [{ name: "a b", pages: 2, wikiUpdatedAt: "2026-01-01T00:00:00.000Z" }] },
   "/v1/library/my%20cat/a%20b/wiki": { pages: [{ path: "issues/a b.md", title: "t", bytes: 3, updatedAt: "2026-01-01T00:00:00.000Z" }] },
   "/v1/library/my%20cat/a%20b/wiki/issues/a%20b.md": { path: "issues/a b.md", content: "hi" },
+  "/v1/library/search?q=%EC%98%A8%EB%8F%84+a%26b%3F": { results: [{ category: "lot", item: "L1", path: "index.md", title: "t", line: 3, text: "온도 a&b?" }], truncated: false },
+  "/v1/library/search?q=%EC%98%A8%EB%8F%84+a%26b%3F&category=my+cat&item=a+b": { results: [], truncated: true },
+  "/v1/library/my%20cat/a%20b/files": { files: [{ path: "로그/a b.txt", bytes: 3, updatedAt: "2026-01-01T00:00:00.000Z" }], truncated: false },
+  "/v1/library/my%20cat/a%20b/files/%EB%A1%9C%EA%B7%B8/a%20b.txt": { path: "로그/a b.txt", bytes: 3, content: "abc", truncated: false },
 };
 const gw = http.createServer((req, res) => {
   urls.push(req.url!);
@@ -35,6 +39,12 @@ for (const [name, make, Err] of [
     assert.deepEqual(await api.wikiPages("my cat", "a b"), (canned["/v1/library/my%20cat/a%20b/wiki"] as any).pages);
     assert.deepEqual(await api.wikiPage("my cat", "a b", "issues/a b.md"), { path: "issues/a b.md", content: "hi" });
     assert.deepEqual(urls.splice(0), ["/v1/library", "/v1/library/my%20cat/items", "/v1/library/my%20cat/a%20b/wiki", "/v1/library/my%20cat/a%20b/wiki/issues/a%20b.md"]);
+    assert.deepEqual(await api.searchWiki("온도 a&b?"), canned["/v1/library/search?q=%EC%98%A8%EB%8F%84+a%26b%3F"]);
+    assert.deepEqual(await api.searchWiki("온도 a&b?", { category: "my cat", item: "a b" }), { results: [], truncated: true });
+    assert.deepEqual(await api.searchWiki("온도 a&b?", { category: undefined }), canned["/v1/library/search?q=%EC%98%A8%EB%8F%84+a%26b%3F"]); // an unset option is left out
+    assert.deepEqual(await api.sourceFiles("my cat", "a b"), canned["/v1/library/my%20cat/a%20b/files"]);
+    assert.deepEqual(await api.sourceFile("my cat", "a b", "로그/a b.txt"), { path: "로그/a b.txt", bytes: 3, content: "abc", truncated: false });
+    assert.deepEqual(urls.splice(0).slice(-2), ["/v1/library/my%20cat/a%20b/files", "/v1/library/my%20cat/a%20b/files/%EB%A1%9C%EA%B7%B8/a%20b.txt"]);
   });
 
   test(`${name} 예제: 라이브러리 404는 ApiError`, async () => {

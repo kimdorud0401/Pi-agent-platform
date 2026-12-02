@@ -12,6 +12,7 @@ import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
 import { bridgeSender, createScheduler, registerSchedules, scheduleStore, type Scheduler, type SchedulerDeps } from "./schedules.ts";
 import { liveServers } from "./route.ts";
+import { extraForbidden, scriptRootPath } from "../shared/extra-paths.ts";
 import { createLibrary } from "../shared/library.ts";
 import { createWiki, registerWiki } from "./wiki.ts";
 import { registerCommands } from "./commands.ts";
@@ -30,6 +31,8 @@ export type GatewayConfig = {
   scriptRoot?: string; // SCRIPT_ROOT; absent: the default <NFS_ROOT>/agent/run_script (never "no check")
   // BRIDGE_URL and BRIDGE_SEND_TOKEN: the messenger bridge a schedule sends its answer through; either absent: schedules with a conversation are refused
   bridgeUrl?: string; bridgeSendToken?: string;
+  libraryRoots?: string[]; // LIBRARY_ROOTS, given only with LIBRARY_SOURCE_VIEW=true and already checked (parseExtraRoots); empty or absent: the source view is off
+  runDirs?: string[]; // the agent server's and the structurer's run folders (LOCAL_RUN_DIR, WIKI_RUN_DIR, <tmp>/lot-wiki-run): no source may touch them
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
   instance?: string; // audit file name part, e.g. hostname-port
   _audit?: ReturnType<typeof createAudit>; // test seam
@@ -46,6 +49,8 @@ declare module "fastify" {
 
 const WEB_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 export { validSubject };
+// The folders no source of the source view may touch: the agent server's private ones (no run folder of its own here), plus the run folders.
+export const sourceForbidden = (nfsRoot: string, logRoot: string, scriptRoot: string, runDirs: string[]) => [...extraForbidden(nfsRoot, logRoot, undefined, scriptRoot), ...runDirs];
 // ISO date-time only: Date.parse alone accepts "12/31" or "2027", which would silently expire a key.
 const isoDateTime = { type: "string", minLength: 1, maxLength: 200, pattern: "^\\d{4}-\\d{2}-\\d{2}T" } as const;
 const issueSchema = {
@@ -109,9 +114,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   });
 
   const ops = createOps(cfg, p, (m) => app.log.warn(m));
-  // No roots: the gateway lists the registry as written and never reads a source folder (the location check is per server).
-  const library = createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots: [], forbidden: [], log: (m) => app.log.warn(m) });
-  const wiki = createWiki(p, library);
+  // Everything but the source view lists the registry as written (registry()). The source view reads a source folder only
+  // through categories(), the agent server's location check against this gateway's LIBRARY_ROOTS and private folders.
+  const scriptRoot = scriptRootPath(cfg.scriptRoot, cfg.nfsRoot), roots = cfg.libraryRoots ?? [];
+  const library = createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots, forbidden: sourceForbidden(cfg.nfsRoot, cfg.logRoot, scriptRoot, cfg.runDirs ?? []), scriptRoot, log: (m) => app.log.warn(m) });
+  const wiki = createWiki(p, library, roots.length ? { source: library } : {});
   const schedules = scheduleStore(p.schedulesDir);
   const scheduler = createScheduler({
     store: schedules, dir: p.schedulesDir, ops: cfg._scheduler?.ops ?? ops, users: cfg.users, instance: cfg.instance ?? "gw", log: (m) => app.log.warn(m), audit: (e) => audit.record(e),

@@ -45,11 +45,11 @@ const INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVe
 const errStatus = (r: any) => (r.isError ? Number(/^error (\d+):/.exec(r.content[0].text)?.[1]) : 200);
 const text = (r: any) => r.content[0].text as string;
 
-test("도구는 10개뿐", async () => {
+test("도구는 11개뿐", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const c = await mcpClient(e.port, e.k.alice);
   const { tools } = await c.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["abort", "create_session", "get_history", "list_library", "list_library_items", "list_profiles", "list_sessions", "list_wiki_pages", "read_wiki_page", "send_message"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["abort", "create_session", "get_history", "list_library", "list_library_items", "list_profiles", "list_sessions", "list_wiki_pages", "read_wiki_page", "search_wiki", "send_message"]);
   for (const t of tools) { assert.equal(t.inputSchema.type, "object"); assert.ok(t.outputSchema, t.name); }
 });
 
@@ -357,7 +357,7 @@ test("관문 두 대를 번갈아 써도 동작", async () => {
   const c = new Client({ name: "test", version: "0.0.0" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${e.port}/mcp`), { fetch: fetchAlt, requestInit: { headers: { authorization: "Bearer " + e.k.alice } } }));
   clients.push(c);
-  assert.equal((await c.listTools()).tools.length, 10);
+  assert.equal((await c.listTools()).tools.length, 11);
   const id = await mkSess(c);
   await c.callTool({ name: "send_message", arguments: { profile: "p1", id, message: "hi" } });
   assert.ok(JSON.stringify(((await c.callTool({ name: "get_history", arguments: { profile: "p1", id } })) as any).structuredContent).includes("echo: hi"));
@@ -478,4 +478,19 @@ test("list_wiki_pages·read_wiki_page: 경로와 같은 본문과 오류 문구"
     assert.equal(text(r), `error ${status}: ${h.json.error}`, path_);
   }
   assert.equal(errStatus(await wikiCall(c, "read_wiki_page", { category: "one", item: "..", path: "index.md" })), 400);
+});
+
+test("search_wiki: 경로와 같은 본문, 감사 줄에는 글자 수만, 안 보이는 카테고리는 없는 것과 같음", async () => {
+  const { e, c } = await wikiEnv();
+  const lines: any[] = [];
+  (e.gw.log as any).info = (o: any) => lines.push(o);
+  const r = await wikiCall(c, "search_wiki", { q: "본문" });
+  assert.deepEqual(r.structuredContent, { results: [{ category: "one", item: "a", path: "index.md", title: "목차", line: 2, text: "본문" }], truncated: false });
+  assert.deepEqual(r.structuredContent, (await e.call("GET", "/v1/library/search?q=" + encodeURIComponent("본문"), e.k.alice)).json);
+  assert.deepEqual((await wikiCall(c, "search_wiki", { q: "본문", category: "one", item: "a" })).structuredContent, r.structuredContent);
+  const l = lines.find((x) => x.tool === "search_wiki");
+  assert.equal(l.chars, "2");
+  assert.ok(!JSON.stringify(lines).includes("본문"), JSON.stringify(lines));
+  for (const category of ["two", "nope", "code"]) assert.equal(text(await wikiCall(c, "search_wiki", { q: "본문", category })), "error 404: category not found", category);
+  for (const q of ["x", "x".repeat(101)]) assert.equal(errStatus(await wikiCall(c, "search_wiki", { q })), 400);
 });

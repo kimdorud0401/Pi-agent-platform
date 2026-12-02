@@ -37,7 +37,7 @@ export const freePort = () => new Promise<number>((res) => {
 
 type Agent = { addr: string; mgr: SessionManager; hits: { n: number } };
 type Pick = (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
-export async function mkEnv(opts: { gw?: object; mcpCommandServers?: boolean; maxActive?: number[]; pingMs?: number; scriptRoot?: string; gatewayScriptRoot?: string; pick?: (agents: Agent[]) => Pick } = {}) {
+export async function mkEnv(opts: { gw?: object; mcpCommandServers?: boolean; maxActive?: number[]; pingMs?: number; scriptRoot?: string; gatewayScriptRoot?: string; libraryRoots?: string[]; pick?: (agents: Agent[]) => Pick } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "gw-test-"));
   dirs.push(root);
   const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
@@ -81,7 +81,7 @@ export async function mkEnv(opts: { gw?: object; mcpCommandServers?: boolean; ma
   const users = new UserStore(path.join(p.authDir, "users.json"), []);
   const audit = createAudit(p.auditDir, "gw");
   const auditLines = async () => { await audit.flush(); return (await readAudit(p.auditDir, { from: "2000-01-01", to: "2999-12-31", limit: 1000 })).entries.reverse(); };
-  const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, users, _audit: audit, mcpCommandServers: opts.mcpCommandServers === true, ...(opts.gatewayScriptRoot ? { scriptRoot: opts.gatewayScriptRoot } : {}), ...(opts.pick ? { _pick: opts.pick(agents) } : {}), ...opts.gw,
+  const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, users, _audit: audit, mcpCommandServers: opts.mcpCommandServers === true, ...(opts.gatewayScriptRoot ? { scriptRoot: opts.gatewayScriptRoot } : {}), ...(opts.libraryRoots ? { libraryRoots: opts.libraryRoots } : {}), ...(opts.pick ? { _pick: opts.pick(agents) } : {}), ...opts.gw,
     _scheduler: { ticks: false, ...(opts.gw as { _scheduler?: object } | undefined)?._scheduler } } as any); // the schedules wake only when a test ticks them
   await gw.listen({ port: 0, host: "127.0.0.1" });
   closers.push(() => gw.close());

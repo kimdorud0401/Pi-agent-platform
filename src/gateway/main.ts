@@ -3,12 +3,12 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { scriptRootPath } from "../shared/extra-paths.ts";
+import { parseExtraRoots, scriptRootPath } from "../shared/extra-paths.ts";
 import { paths } from "../shared/paths.ts";
 import { checkWikiRoots } from "../shared/wiki-roots.ts";
-import { hostname } from "node:os";
+import os, { hostname } from "node:os";
 import { pruneAudit } from "./audit.ts";
-import { buildGateway, validSubject } from "./http.ts";
+import { buildGateway, sourceForbidden, validSubject } from "./http.ts";
 import type { GatewayConfig } from "./http.ts";
 import { KeyStore } from "./keys.ts";
 import { seedDefaultSkills } from "./skills.ts";
@@ -47,6 +47,14 @@ try { for (const w of checkWikiRoots(env.NFS_ROOT!, env.LOG_ROOT!)) console.erro
 // Library sources overlapping the agent servers' script root are refused; the folder lives on their hosts, so only its form is checked here.
 let scriptRoot = "";
 try { scriptRoot = scriptRootPath(env.SCRIPT_ROOT, env.NFS_ROOT!); } catch (e) { die((e as Error).message); }
+// The source view of wiki-less categories: on only with LIBRARY_SOURCE_VIEW=true and LIBRARY_ROOTS. The single node feeds one
+// settings file to every service, so LIBRARY_ROOTS alone (set for the sessions) must not turn it on; off, it is not even read.
+// Checked like the agent server's, with the script root and the run folders (copies of model keys) kept out too. The agent
+// server's default run folder (<tmp>/agent-run-<its port>) is not known here; its marker file keeps it out (source.ts inRunDir).
+const sourceView = env.LIBRARY_SOURCE_VIEW === "true";
+const runDirs = [env.LOCAL_RUN_DIR, env.WIKI_RUN_DIR, path.join(os.tmpdir(), "lot-wiki-run")].filter((d): d is string => !!d).map((d) => path.resolve(d));
+let libraryRoots: string[] = [];
+if (sourceView) try { libraryRoots = parseExtraRoots(env.LIBRARY_ROOTS, sourceForbidden(env.NFS_ROOT!, env.LOG_ROOT!, scriptRoot, runDirs), "LIBRARY_ROOTS"); } catch (e) { die((e as Error).message); }
 const port = Number(env.PORT ?? 8080);
 if (!Number.isInteger(port) || port < 1 || port > 65535) die(`invalid PORT: ${env.PORT}`);
 const sessionHours = Number(env.SESSION_HOURS ?? 8);
@@ -76,7 +84,7 @@ if (login && (await users.ensureDefaultAdmin())) console.error(`created default 
 const defaultWeb =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
-const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(bridgeUrl ? { bridgeUrl, bridgeSendToken } : {}), ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
+const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, libraryRoots, runDirs, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(bridgeUrl ? { bridgeUrl, bridgeSendToken } : {}), ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
 await app.listen({ port, host: "0.0.0.0" });
 // Not fatal (unlike the default admin, which login needs): a slow or read-only NFS only leaves the library without its defaults. Runs after listen so start is not delayed.
 const defaultSkills = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");

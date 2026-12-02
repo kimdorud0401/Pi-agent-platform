@@ -26,7 +26,8 @@ export type GatewayConfig = {
   webDir?: string; // built browser app, served at /
   mcpCommandServers?: boolean; // MCP_COMMAND_SERVERS=true: command (stdio) MCP servers can be registered on the admin screen (docs/adr/0002)
   scriptRoot?: string; // SCRIPT_ROOT; absent: the default <NFS_ROOT>/agent/run_script (never "no check")
-  libraryRoots?: string[]; // LIBRARY_ROOTS, already checked (parseExtraRoots); empty or absent: the source view is off
+  libraryRoots?: string[]; // LIBRARY_ROOTS, given only with LIBRARY_SOURCE_VIEW=true and already checked (parseExtraRoots); empty or absent: the source view is off
+  runDirs?: string[]; // the agent server's and the structurer's run folders (LOCAL_RUN_DIR, WIKI_RUN_DIR, <tmp>/lot-wiki-run): no source may touch them
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
   instance?: string; // audit file name part, e.g. hostname-port
   _audit?: ReturnType<typeof createAudit>; // test seam
@@ -41,6 +42,8 @@ declare module "fastify" {
 
 const WEB_CSP = "default-src 'self'; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 export { validSubject };
+// The folders no source of the source view may touch: the agent server's private ones (no run folder of its own here), plus the run folders.
+export const sourceForbidden = (nfsRoot: string, logRoot: string, scriptRoot: string, runDirs: string[]) => [...extraForbidden(nfsRoot, logRoot, undefined, scriptRoot), ...runDirs];
 // ISO date-time only: Date.parse alone accepts "12/31" or "2027", which would silently expire a key.
 const isoDateTime = { type: "string", minLength: 1, maxLength: 200, pattern: "^\\d{4}-\\d{2}-\\d{2}T" } as const;
 const issueSchema = {
@@ -108,7 +111,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   // Everything but the source view lists the registry as written (registry()). The source view reads a source folder only
   // through categories(), the agent server's location check against this gateway's LIBRARY_ROOTS and private folders.
   const scriptRoot = scriptRootPath(cfg.scriptRoot, cfg.nfsRoot), roots = cfg.libraryRoots ?? [];
-  const library = createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots, forbidden: extraForbidden(cfg.nfsRoot, cfg.logRoot, undefined, scriptRoot), scriptRoot, log: (m) => app.log.warn(m) });
+  const library = createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots, forbidden: sourceForbidden(cfg.nfsRoot, cfg.logRoot, scriptRoot, cfg.runDirs ?? []), scriptRoot, log: (m) => app.log.warn(m) });
   const wiki = createWiki(p, library, roots.length ? { source: library } : {});
   type Params = { Params: { profile: string; id: string } };
 

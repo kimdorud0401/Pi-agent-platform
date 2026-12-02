@@ -10,7 +10,7 @@ import { isPagePath, scanWiki, type WikiPage } from "../shared/wiki.ts";
 import { pageTitle } from "../shared/wiki-head.ts";
 import { fail, str } from "./ops.ts";
 import type { OpResult } from "./ops.ts";
-import { isSourcePath, listSource, readSource } from "./source.ts";
+import { hasMarker, inRunDir, isSourcePath, listSource, readSource } from "./source.ts";
 
 const MAX_PAGE_READ = 1024 * 1024;
 const TITLE_HEAD = 4096;
@@ -64,15 +64,16 @@ export type WikiOps = {
   readWikiPage(ctx: WikiCtx, a: { category: string; item: string; path: string }): Promise<OpResult>;
   searchWiki(ctx: WikiCtx, a: { q: string; category?: string; item?: string }): Promise<OpResult>;
 };
-// The source view is HTTP only: no MCP tool reads source, so these stay out of WikiOps.
+// The source view is HTTP only: MCP gets WikiOps alone, so its item list stays the output folder and no tool reads source.
 export type Wiki = WikiOps & {
   listPages(item: string): Promise<{ pages: unknown[] }>; readPage(item: string, rel: string): Promise<{ path: string; content: string }>;
+  listItemsWithSource(ctx: WikiCtx, a: { category: string }): Promise<OpResult>; // the HTTP item list
   listFiles(ctx: WikiCtx, a: { category: string; item: string }): Promise<OpResult>;
   readFile(ctx: WikiCtx, a: { category: string; item: string; path: string }): Promise<OpResult>;
 };
 // HTTP routes and MCP tools both call these; the lot routes share the page helpers.
-// now: the clock of the search deadline; scan: scanWiki (test seams). source: the library with the location check (LIBRARY_ROOTS on the
-// gateway); absent, the source view is off and the gateway reads no source folder.
+// now: the clock of the search deadline; scan: scanWiki (test seams). source: the library with the location check (LIBRARY_ROOTS
+// on the gateway, given only with LIBRARY_SOURCE_VIEW=true); absent, the source view is off and the gateway reads no source folder.
 export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry, o: { now?: () => number; scan?: typeof scanWiki; source?: { categories(): Promise<Category[]> } } = {}): Wiki {
   const now = o.now ?? Date.now, scan = o.scan ?? scanWiki;
   // The wiki root and every folder on the way must be real folders and the page a regular file; anything else is 404.
@@ -135,18 +136,37 @@ export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry
     return false;
   };
   let searching = 0;
-  // The checked source root of a wiki-off library category the caller may see, as the agent server would give it to a session;
-  // undefined when this gateway's check left the category out. Off is answered before anything is looked up.
+  // The checked source root of cat (a wiki-off library category the caller may see), as the agent server would give it to a
+  // session; undefined when this gateway's check left the category out or the root is, or lies in, a run folder (inRunDir).
+  // Permission and wiki-off are checked again on the entry categories() returns, so an admin edit between the two reads
+  // cannot serve a new source under an old permission.
+  const checkedRoot = async (c: Caller, cat: Category) => {
+    const now = (await o.source!.categories()).find((x) => x.name === cat.name);
+    if (now && (now.builtin || now.wiki || !mayUse(c, now))) throw notFound();
+    return now && !(await inRunDir(now.sourceRoot)) ? now.sourceRoot : undefined;
+  };
+  // Off is answered before anything is looked up.
   const sourceRoot = async (c: Caller, name: string) => {
     if (!o.source) throw fail(404, "source view is off");
     const cat = await category(c, name);
     if (cat.builtin || cat.wiki) throw notFound(); // the lot, a wiki-on category and code have no source view
-    return (await o.source.categories()).find((x) => x.name === cat.name)?.sourceRoot;
+    return checkedRoot(c, cat);
   };
 
   const ok = (body: unknown): OpResult => ({ status: 200, body });
-  return {
+  const wiki: Wiki = {
     listPages, readPage,
+    // With the source view on, a wiki-off category lists its source items (an item holding a run-folder marker left out);
+    // anything else is listItems. HTTP only: MCP calls listItems, so source item names never travel over MCP.
+    async listItemsWithSource(ctx, a) {
+      const cat = o.source && a.category !== "code" ? await category(ctx.caller, a.category) : undefined;
+      if (!cat || cat.builtin || cat.wiki) return wiki.listItems(ctx, a);
+      ctx.audit({ category: a.category });
+      const root = await checkedRoot(ctx.caller, cat);
+      const names = root ? (await itemDirs(root)).slice(0, MAX_ITEMS) : [];
+      const shown = await Promise.all(names.map(async (n) => ((await hasMarker(join(root!, n))) ? [] : [{ name: n, pages: null, wikiUpdatedAt: null }])));
+      return ok({ items: shown.flat() });
+    },
     async listLibrary(ctx) {
       const c = ctx.caller;
       const cats = (await library.registry()).filter((x) => mayUse(c, x)).map((x) => ({ name: x.name, description: x.description, kind: x.builtin ? "lot" : "library", wiki: x.wiki }));
@@ -161,10 +181,6 @@ export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry
       }
       const cat = await category(ctx.caller, name);
       ctx.audit({ category: name });
-      if (o.source && !cat.builtin && !cat.wiki) { // with the source view on, a wiki-less category lists its source items
-        const root = (await o.source.categories()).find((x) => x.name === cat.name)?.sourceRoot;
-        return ok({ items: root ? (await itemDirs(root)).slice(0, MAX_ITEMS).map((n) => ({ name: n, pages: null, wikiUpdatedAt: null })) : [] });
-      }
       if (!cat.builtin && !(await realDir(cat.outRoot))) return ok({ items: [] });
       const dirs = (await itemDirs(cat.outRoot)).slice(0, MAX_ITEMS);
       const items = [];
@@ -250,9 +266,12 @@ export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry
       if (!root) throw fail(404, "file not found");
       const segs = [a.item, ...a.path.split("/")];
       await checkChain(root, segs, "file not found");
+      // no folder on the way (the root and above were checked in checkedRoot) may hold a run-folder marker
+      for (let i = 1; i < segs.length; i++) if (await hasMarker(join(root, ...segs.slice(0, i)))) throw fail(404, "file not found");
       return ok({ path: a.path, ...(await readSource(join(root, ...segs))) });
     },
   };
+  return wiki;
 }
 
 export function registerWiki(v1: FastifyInstance, p: ReturnType<typeof paths>, wiki: Wiki): void {
@@ -278,7 +297,7 @@ export function registerWiki(v1: FastifyInstance, p: ReturnType<typeof paths>, w
     reply.raw.once("close", () => ac.abort()); // also fires after the answer is sent, when nothing reads any more
     return body(wiki.searchWiki({ ...ctx(req), signal: ac.signal }, req.query));
   });
-  v1.get<{ Params: { category: string } }>("/library/:category/items", (req) => body(wiki.listItems(ctx(req), req.params)));
+  v1.get<{ Params: { category: string } }>("/library/:category/items", (req) => body(wiki.listItemsWithSource(ctx(req), req.params)));
   v1.get<{ Params: { category: string; item: string } }>("/library/:category/:item/wiki", (req) => body(wiki.listWikiPages(ctx(req), req.params)));
   v1.get<{ Params: { category: string; item: string; "*": string } }>("/library/:category/:item/wiki/*", (req) => body(wiki.readWikiPage(ctx(req), { category: req.params.category, item: req.params.item, path: req.params["*"] })));
   v1.get<{ Params: { category: string; item: string } }>("/library/:category/:item/files", (req) => body(wiki.listFiles(ctx(req), req.params)));

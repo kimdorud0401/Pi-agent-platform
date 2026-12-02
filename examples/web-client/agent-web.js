@@ -79,7 +79,7 @@ export function agentWeb(o = {}) {
      * @param {string} q @param {{ category?: string, item?: string }} [opt] @returns {Promise<SearchResult>}
      */
     searchWiki: (q, opt = {}) => json("GET", `/v1/library/search?${new URLSearchParams(Object.entries({ q, ...opt }).filter((e) => e[1] !== undefined))}`),
-    /** 위키가 꺼진 카테고리의 항목 원본 파일 목록. 관문에 LIBRARY_ROOTS가 없으면 404 ApiError(source view is off). @param {string} category @param {string} item @returns {Promise<SourceFileList>} */
+    /** 위키가 꺼진 카테고리의 항목 원본 파일 목록. 관문의 원본 보기가 꺼져 있으면(LIBRARY_SOURCE_VIEW=true와 LIBRARY_ROOTS가 함께 있어야 켜짐) 404 ApiError(source view is off). @param {string} category @param {string} item @returns {Promise<SourceFileList>} */
     sourceFiles: (category, item) => json("GET", `/v1/library/${enc(category)}/${enc(item)}/files`),
     /** 원본 파일의 앞 256 KiB를 글로. 글 파일이 아니면 415 ApiError(not a text file). @param {string} category @param {string} item @param {string} path @returns {Promise<SourceText>} */
     sourceFile: (category, item, path) => json("GET", `/v1/library/${enc(category)}/${enc(item)}/files/${path.split("/").map(enc).join("/")}`),

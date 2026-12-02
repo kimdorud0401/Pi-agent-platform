@@ -331,7 +331,7 @@ await api.deleteSession(session);
 | `read_wiki_page` | 위키 페이지 본문 | `category`, `item`, `path`(항목의 `wiki/` 폴더 기준) |
 | `search_wiki` | 볼 수 있는 위키에서 글이 든 줄 찾기 | `q`(2~100자), `category`(선택), `item`(선택) |
 
-위키 도구 다섯은 세션을 만들지 않고, `agent-api`의 `library`·`libraryItems`·`wikiPages`·`wikiPage`·`searchWiki`와 같은 권한·본문·오류 문구를 쓴다. 쓰기 도구와 원본 읽기 도구는 없다.
+위키 도구 다섯은 세션을 만들지 않고, `agent-api`의 `library`·`libraryItems`·`wikiPages`·`wikiPage`·`searchWiki`와 같은 권한·본문·오류 문구를 쓴다. 단 `list_library_items`는 관문의 원본 보기가 켜져 있어도 위키가 꺼진 카테고리에서 결과 폴더의 항목을 준다(`libraryItems`는 원본 항목). 쓰기 도구와 원본 읽기 도구는 없다.
 
 ### 5.2 파일 구성
 
@@ -803,13 +803,13 @@ const found = await api.searchWiki("하위 페이", { category: "lot" });  // { 
 알아 둘 것은 아래와 같다.
 
 - `kind`는 `lot`, `library`, `code` 셋 중 하나다. `code`는 코드 저장소 이름만 돌려주는 카테고리다. `pages`와 `wikiUpdatedAt`이 `null`이고 위키가 없으므로 `wikiPages`는 404다.
-- `wiki`가 `false`인 카테고리는 관문에 `LIBRARY_ROOTS`가 없으면 `libraryItems`가 빈 목록이다. 있으면 원본 폴더의 항목(`pages`·`wikiUpdatedAt`은 `null`)을 주고, 아래 "원본 보기"로 파일을 읽는다.
+- `wiki`가 `false`인 카테고리는 관문의 원본 보기가 꺼져 있으면(`LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 함께 있어야 켜진다) `libraryItems`가 빈 목록이다. 있으면 원본 폴더의 항목(`pages`·`wikiUpdatedAt`은 `null`)을 주고, 아래 "원본 보기"로 파일을 읽는다.
 - 항목의 `pages`는 `log.md`를 뺀 쪽수다. 그런데 `wikiPages`가 주는 목록에는 `log.md`도 들어 있다. 시험에서 `pages`는 2인데 `wikiPages`는 3개(`log.md`, `overview.md`, `sub/page2.md`)를 돌려주었다. 숫자가 다르다고 놀라지 않아도 된다.
 - 페이지 경로(`path`)는 `sub/page2.md`처럼 `/`가 들어갈 수 있다. `wikiPage`가 알아서 조각마다 주소용 글자로 바꿔 부른다.
 - 키로 볼 수 없는 카테고리는 "없는 카테고리"와 똑같이 404로 답한다. 있는지 없는지 알려 주지 않으려는 것이다.
 - `searchWiki`는 위키가 켜진 카테고리의 위키에서만 찾는다(`log.md`, `code`, 원본은 찾지 않는다). `q`는 2~100자이고 글자 그대로(정규식 아님), 대소문자를 가리지 않는다. `line`은 1부터 세는 줄 번호, `text`는 그 줄의 앞 200자다. 결과 50건, 한 페이지 5건, 페이지 2,000개, 3초 가운데 먼저 닿으면 멈추고 `truncated`가 `true`다. 찾은 줄은 `wikiPage(category, item, path)`로 연다.
 
-**원본 보기**: 위키가 꺼진 카테고리의 원본 파일은 `agent-api`와 `web-client`의 두 함수로 읽는다. 관문에 `LIBRARY_ROOTS`가 있을 때만 된다. MCP 도구는 없다.
+**원본 보기**: 위키가 꺼진 카테고리의 원본 파일은 `agent-api`와 `web-client`의 두 함수로 읽는다. 관문에 `LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 있을 때만 된다. MCP 도구는 없고, MCP `list_library_items`는 원본 보기가 켜져 있어도 결과 폴더의 항목을 준다.
 
 ```ts
 const { files, truncated } = await api.sourceFiles("raw", "srv01");   // [{ path, bytes, updatedAt }]
@@ -837,7 +837,7 @@ const text = await api.sourceFile("raw", "srv01", "logs/cp949.txt");  // { path,
 | `page too large`(413) | 페이지가 1 MiB를 넘는다 | 관리자에게 알린다 |
 | `querystring/q must NOT have fewer than 2 characters`(400) | 검색 글이 2자보다 짧다(100자를 넘으면 `more than 100`) | 2~100자로 찾는다 |
 | `search is busy, try again`(503) | 그 관문에서 검색이 이미 넷 돌고 있다 | 잠시 뒤 다시 찾는다 |
-| `source view is off`(404) | 관문에 `LIBRARY_ROOTS`가 없어 원본 보기가 꺼져 있다 | 관리자에게 알리거나 세션에서 읽는다 |
+| `source view is off`(404) | 관문에 `LIBRARY_SOURCE_VIEW=true`나 `LIBRARY_ROOTS`가 없어 원본 보기가 꺼져 있다 | 관리자에게 알리거나 세션에서 읽는다 |
 | `category not found`(404, 원본 보기) | 위키가 켜진 카테고리, `lot`, `code`이거나 없는(볼 수 없는) 카테고리 | `wiki`가 `false`인 카테고리에만 쓴다 |
 | `file not found`(404) | 파일이 없거나 길에 심볼릭 링크가 있다 | `sourceFiles()`가 준 `path`를 쓴다 |
 | `invalid file path`(400) | 경로 모양이 틀렸다(`..`, 빈 이름, `\` 등) | `sourceFiles()`가 준 `path`를 쓴다 |

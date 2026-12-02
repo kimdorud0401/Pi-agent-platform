@@ -14,6 +14,10 @@ export const extraForbidden = (nfsRoot: string, logRoot: string, localRunDir?: s
   return [path.join(nfsRoot, "agent"), logRoot, ...(localRunDir ? [localRunDir] : []), path.resolve(import.meta.dirname, "../.."), p.lotsRoot, p.libraryRoot, ...(scriptRoot ? [scriptRoot] : [])];
 };
 
+// The files the agent server (LOCAL_RUN_DIR) and the log structurer (WIKI_RUN_DIR) drop in their run folders, which hold
+// copies of auth.json and models.json; the gateway's source view never reads a folder that holds one (or lies in one).
+export const RUN_DIR_MARKERS = { agent: ".agent-run-dir", wiki: ".lot-wiki-run-dir" } as const;
+
 export const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 
 // Real path via the native realpath everywhere (the JS one keeps win32 8.3 short names); a path that does not exist yet

@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { SOURCE, sourceText } from "../../src/gateway/source.ts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { readSource, SOURCE, sourceText } from "../../src/gateway/source.ts";
+import { createWiki } from "../../src/gateway/wiki.ts";
+import { RUN_DIR_MARKERS } from "../../src/shared/extra-paths.ts";
+import type { Category } from "../../src/shared/library.ts";
+import { paths } from "../../src/shared/paths.ts";
 import { addProfile, dirs, mkEnv } from "./env.ts";
 
 type Env = Awaited<ReturnType<typeof mkEnv>>;
@@ -133,14 +139,92 @@ test("sourceText: UTF-16 BOM 파일을 자르면 짝 잃은 대리 문자를 버
   assert.equal(sourceText(Buffer.concat([Buffer.from("x".repeat(SOURCE.head)), Buffer.from([0])]), false), "x".repeat(SOURCE.head) + "\0");
 });
 
-test("관문 시작: LIBRARY_ROOTS 검사는 에이전트 서버와 같은 문구", () => {
+test("관문 시작: LIBRARY_SOURCE_VIEW=true일 때만 LIBRARY_ROOTS를 읽고, 검사는 에이전트 서버와 같은 문구에 실행 폴더도 막음", () => {
   const root = mkdtempSync(path.join(tmpdir(), "gw-roots-"));
   dirs.push(root);
   const main = path.resolve(import.meta.dirname, "../../src/gateway/main.ts");
-  const run = (v: string) => spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH, NFS_ROOT: path.join(root, "nfs"), LOG_ROOT: path.join(root, "logs"), INTERNAL_TOKEN: "t", PORT: "65532", LIBRARY_ROOTS: v }, encoding: "utf8", timeout: 20_000 });
-  for (const [v, msg] of [["rel/dir", `LIBRARY_ROOTS: "rel/dir" is not an absolute path`], [path.join(root, "nfs", "agent", "x"), `LIBRARY_ROOTS: "${path.join(root, "nfs", "agent", "x")}" overlaps a folder that must stay private`], [path.join(root, "logs"), `LIBRARY_ROOTS: "${path.join(root, "logs")}" overlaps a folder that must stay private`], [path.join(root, "nfs", "agent", "run_script"), `LIBRARY_ROOTS: "${path.join(root, "nfs", "agent", "run_script")}" overlaps a folder that must stay private`]]) {
-    const r = run(v);
+  const run = (v: string, extra: Record<string, string> = { LIBRARY_SOURCE_VIEW: "true" }, port = "65532") => spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH, NFS_ROOT: path.join(root, "nfs"), LOG_ROOT: path.join(root, "logs"), INTERNAL_TOKEN: "t", PORT: port, LIBRARY_ROOTS: v, ...extra }, encoding: "utf8", timeout: 20_000 });
+  const priv = (p: string) => `LIBRARY_ROOTS: "${p}" overlaps a folder that must stay private`;
+  const agentRun = path.join(root, "agent-run"), wikiRun = path.join(root, "wiki-run"), defaultWikiRun = path.join(tmpdir(), "lot-wiki-run", "x");
+  for (const [v, msg, extra] of [["rel/dir", `LIBRARY_ROOTS: "rel/dir" is not an absolute path`], [path.join(root, "nfs", "agent", "x"), priv(path.join(root, "nfs", "agent", "x"))], [path.join(root, "logs"), priv(path.join(root, "logs"))], [path.join(root, "nfs", "agent", "run_script"), priv(path.join(root, "nfs", "agent", "run_script"))],
+    [path.join(agentRun, "x"), priv(path.join(agentRun, "x")), { LOCAL_RUN_DIR: agentRun }], [root, priv(root), { WIKI_RUN_DIR: wikiRun }], [defaultWikiRun, priv(defaultWikiRun)]] as [string, string, Record<string, string>?][]) {
+    const r = run(v, { LIBRARY_SOURCE_VIEW: "true", ...extra });
     assert.equal(r.status, 1, v);
     assert.ok(r.stderr.split(/\r?\n/).includes(msg), r.stderr);
+  }
+  // Without the switch (or with any other value) LIBRARY_ROOTS is not read: start goes on to the next check, here a bad PORT.
+  for (const extra of [{}, { LIBRARY_SOURCE_VIEW: "1" }, { LIBRARY_SOURCE_VIEW: "TRUE" }, { LIBRARY_SOURCE_VIEW: "" }] as Record<string, string>[]) {
+    const r = run("rel/dir", extra, "0");
+    assert.equal(r.status, 1, JSON.stringify(extra));
+    assert.ok(r.stderr.includes("invalid PORT: 0") && !r.stderr.includes("LIBRARY_ROOTS"), r.stderr);
+  }
+});
+
+test("원본 보기: 실행 폴더 표시 파일이 있는 폴더는 뿌리·항목·하위 폴더 어디서든 읽지 않음", async () => {
+  const { e, raw, srcRoot } = await env();
+  // a category whose source root holds a marker, and one whose root lies inside a marked folder
+  file(path.join(srcRoot, "runcat", RUN_DIR_MARKERS.agent), "");
+  file(path.join(srcRoot, "runcat", "a", "auth.json"), "{\"key\":1}");
+  file(path.join(srcRoot, "runbox", RUN_DIR_MARKERS.wiki), "");
+  file(path.join(srcRoot, "runbox", "inner", "a", "models.json"), "{}");
+  writeFileSync(e.p.libraryFile, JSON.stringify([{ name: "raw", source: raw, description: "d" }, { name: "runcat", source: path.join(srcRoot, "runcat"), description: "d" }, { name: "inrun", source: path.join(srcRoot, "runbox", "inner"), description: "d" }]));
+  for (const c of ["runcat", "inrun"]) {
+    assert.deepEqual(await get(e, `/v1/library/${c}/items`), [200, { items: [] }], c);
+    assert.deepEqual(await get(e, `/v1/library/${c}/a/files`), [200, { files: [], truncated: false }], c);
+    assert.deepEqual(await get(e, `/v1/library/${c}/a/files/${c === "runcat" ? "auth.json" : "models.json"}`), [404, { error: "file not found" }], c);
+  }
+  // an item that is a run folder, and a run folder below an item
+  file(path.join(raw, "m", RUN_DIR_MARKERS.agent), "");
+  file(path.join(raw, "m", "auth.json"), "{}");
+  file(path.join(raw, "a", "keys", RUN_DIR_MARKERS.wiki), "");
+  file(path.join(raw, "a", "keys", "auth.json"), "{}");
+  assert.deepEqual((await get(e, "/v1/library/raw/items"))[1].items.map((i: any) => i.name), ["a", "b"]);
+  assert.deepEqual(await get(e, "/v1/library/raw/m/files"), [200, { files: [], truncated: false }]);
+  assert.deepEqual(await get(e, "/v1/library/raw/m/files/auth.json"), [404, { error: "file not found" }]);
+  assert.deepEqual((await get(e, "/v1/library/raw/a/files"))[1].files.map((f: any) => f.path), ["readme.txt", "sub/deep.log"]);
+  assert.deepEqual(await get(e, "/v1/library/raw/a/files/keys/auth.json"), [404, { error: "file not found" }]);
+});
+
+test("원본 보기는 HTTP에만: 보기가 켜져도 MCP list_library_items는 출력 폴더의 항목", async () => {
+  const { e } = await env();
+  mkdirSync(path.join(e.p.libraryRoot, "raw", "outitem"), { recursive: true });
+  assert.deepEqual((await get(e, "/v1/library/raw/items"))[1].items.map((i: any) => i.name), ["a", "b"]);
+  const c = new Client({ name: "test", version: "0.0.0" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${e.port}/mcp`), { requestInit: { headers: { authorization: "Bearer " + e.k.alice } } }));
+  try {
+    const r: any = await c.callTool({ name: "list_library_items", arguments: { category: "raw" } });
+    assert.deepEqual(r.structuredContent.items.map((i: any) => i.name), ["outitem"]);
+  } finally { await c.close(); }
+});
+
+test("원본 보기: 하드 링크가 더 있는 파일은 목록에 없고 읽으면 404", async (t) => {
+  const { e, raw, srcRoot } = await env();
+  try { linkSync(path.join(srcRoot, "hide", "a", "x.txt"), path.join(raw, "a", "hard.txt")); } catch { return t.skip("하드 링크를 만들 수 없는 환경"); }
+  assert.deepEqual((await get(e, "/v1/library/raw/a/files"))[1].files.map((f: any) => f.path), ["readme.txt", "sub/deep.log"]);
+  assert.deepEqual(await get(e, "/v1/library/raw/a/files/hard.txt"), [404, { error: "file not found" }]);
+});
+
+test("readSource: 검사 뒤 바뀐 FIFO도 기다리지 않고 404", { timeout: 10_000 }, async (t) => {
+  if (process.platform === "win32") return t.skip("Windows에는 FIFO와 O_NONBLOCK이 없음");
+  const d = mkdtempSync(path.join(tmpdir(), "gw-fifo-"));
+  dirs.push(d);
+  if (spawnSync("mkfifo", [path.join(d, "p")]).status !== 0) return t.skip("mkfifo를 쓸 수 없는 환경");
+  await assert.rejects(readSource(path.join(d, "p")), (err: any) => err.statusCode === 404 && err.message === "file not found");
+});
+
+test("원본 보기: 두 번째 등록부 읽기에서 권한이 줄거나 위키가 켜졌으면 없는 카테고리와 같은 404", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gw-src2-"));
+  dirs.push(root);
+  file(path.join(root, "src", "a", "x.txt"), "x");
+  const first: Category = { name: "raw", description: "d", wiki: false, profiles: [], builtin: false, sourceRoot: path.join(root, "src"), outRoot: path.join(root, "out") };
+  let second: Category = first;
+  const w = createWiki(paths(path.join(root, "nfs"), path.join(root, "logs")), { registry: async () => [first] }, { source: { categories: async () => [second] } });
+  const ctx = { caller: { subject: "u", profiles: ["p1"], admin: false }, audit: () => {} };
+  assert.equal(((await w.readFile(ctx, { category: "raw", item: "a", path: "x.txt" })).body as any).content, "x");
+  for (const changed of [{ profiles: ["p2"] }, { wiki: true }]) {
+    second = { ...first, ...changed };
+    for (const call of [() => w.listFiles(ctx, { category: "raw", item: "a" }), () => w.readFile(ctx, { category: "raw", item: "a", path: "x.txt" }), () => w.listItemsWithSource(ctx, { category: "raw" })]) {
+      await assert.rejects(call(), (err: any) => err.statusCode === 404 && err.message === "category not found", JSON.stringify(changed));
+    }
   }
 });

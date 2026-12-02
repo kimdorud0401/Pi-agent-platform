@@ -88,7 +88,7 @@ export function agentClient(o: { url: string; key: string }) {
     /** 볼 수 있는 위키에서 q(2~100자, 글자 그대로, 대소문자 무시)가 든 줄을 찾는다. 관문이 바쁘면 503 ApiError */
     searchWiki: (q: string, opt: { category?: string; item?: string } = {}) =>
       json<SearchResult>("GET", `/v1/library/search?${new URLSearchParams(Object.entries({ q, ...opt }).filter((e): e is [string, string] => e[1] !== undefined))}`),
-    /** 위키가 꺼진 카테고리의 항목 원본 파일 목록. 관문에 LIBRARY_ROOTS가 없으면 404 ApiError(source view is off) */
+    /** 위키가 꺼진 카테고리의 항목 원본 파일 목록. 관문의 원본 보기가 꺼져 있으면(LIBRARY_SOURCE_VIEW=true와 LIBRARY_ROOTS가 함께 있어야 켜짐) 404 ApiError(source view is off) */
     sourceFiles: (category: string, item: string) => json<SourceFileList>("GET", `/v1/library/${enc(category)}/${enc(item)}/files`),
     /** 원본 파일의 앞 256 KiB를 글로. 글 파일이 아니면 415 ApiError(not a text file) */
     sourceFile: (category: string, item: string, path: string) =>

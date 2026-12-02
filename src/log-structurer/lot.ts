@@ -422,7 +422,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
               // 프로파일·실행 폴더 문제: 범위 탓이 아니므로 세지 않고 다음 확인에 다시 한다
               if (!deps.mayWrite()) return result(true);
               failed = true;
-              cfg.log({ lot, ...(cfg.collection ? { collection: cfg.collection.name, profile: cfg.collection.wikiProfile } : {}), msg: "wiki unavailable", error: errMsg(e) });
+              cfg.log({ lot, ...(cfg.collection?.wikiProfile ? { profile: cfg.collection.wikiProfile } : {}), msg: "wiki unavailable", error: errMsg(e) });
               break;
             }
           }

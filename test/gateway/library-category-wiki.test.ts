@@ -32,3 +32,14 @@ test("admin library: backlogBytes는 state.json의 size-offset 합(음수는 0),
   const st = (await e.call("GET", "/v1/admin/library", e.k.admin)).json.status;
   assert.deepEqual(st.map((s: any) => [s.category, s.backlogBytes]), [["lot", 0], ["one", 60], ["two", null]]);
 });
+
+test("admin library: backlogBytes는 state.json의 NaN·1e400을 0으로 세고 지운 파일의 항목도 그대로 센다", async () => {
+  const e = await mkEnv();
+  writeFileSync((mkdirSync(path.dirname(e.p.libraryFile), { recursive: true }), e.p.libraryFile), JSON.stringify([cat(e, "one")]));
+  const dir = path.join(e.p.libraryRoot, "one", "a");
+  mkdirSync(dir, { recursive: true });
+  // negative offset counts as is (105), "NaN" and 1e400 size count 0, 1e400 offset counts 0, a deleted-source entry (50-10) still counts 40
+  writeFileSync(path.join(dir, "state.json"), '{"version":1,"files":{"neg.log":{"size":100,"offset":-5},"nan.log":{"size":"NaN","offset":0},"big.log":{"size":1e400,"offset":0},"off.log":{"size":100,"offset":1e400},"gone.log":{"size":50,"offset":10}}}');
+  const st = (await e.call("GET", "/v1/admin/library", e.k.admin)).json.status;
+  assert.equal(st.find((s: any) => s.category === "one").backlogBytes, 145);
+});

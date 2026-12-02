@@ -74,7 +74,7 @@ export function Library() {
         </div>
         {row && <section className="card editor" aria-label="카테고리 편집">
           <h3>{lot ? "lot (내장)" : row.name.trim() || "새 카테고리"}</h3>
-          {lot && <p className="muted">내장 카테고리라 지울 수 없고 자료 위치와 프로파일은 바꿀 수 없습니다. 비워 두면 기본 설명과 정리 지침을 씁니다.</p>}
+          {lot && <p className="muted">내장 카테고리라 지울 수 없고 자료 위치와 "볼 수 있는 프로파일" 목록은 바꿀 수 없습니다. 비워 두면 기본 설명과 정리 지침을 씁니다.</p>}
           {!lot && <>
             <label className="field">이름 (영문자·숫자·.·_·-, 만든 뒤에는 바꿀 수 없음. code는 쓸 수 없음)<input ref={nameInput} readOnly={!row.fresh} maxLength={64} pattern="[A-Za-z0-9._\-]+" value={row.name} onChange={(e) => set({ name: e.target.value })} /></label>
             <label className="field">자료 위치 (원본 폴더의 절대 경로)<input className="mono" value={row.source} onChange={(e) => set({ source: e.target.value })} /></label>

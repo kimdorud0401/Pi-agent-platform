@@ -419,7 +419,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       const st = await readJson<any>(join(root, n, "state.json")).catch(() => null);
       if (st) { withState++; unprocessed += Number.isInteger(st.unprocessed) ? st.unprocessed : 0; warnings += warningsOf(st).length;
         // As of the structurer's last scan: size and offset come from state.json, the source folder is not read.
-        if (st.files && typeof st.files === "object") for (const f of Object.values<any>(st.files)) backlog += Math.max(0, (Number(f?.size) || 0) - (Number(f?.offset) || 0));
+        if (st.files && typeof st.files === "object") for (const f of Object.values<any>(st.files)) { const sz = Number(f?.size), off = Number(f?.offset ?? 0); if (Number.isFinite(sz) && Number.isFinite(off)) backlog += Math.max(0, sz - off); } // a hand-edited non-finite entry counts 0
       }
     }
     // Items with no state.json yet count nothing; null only when there are items and none has a state. replaceWarnings: 교체 경고 summed over the items.

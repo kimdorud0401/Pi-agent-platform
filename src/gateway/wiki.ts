@@ -1,6 +1,6 @@
 import { lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { visibleTo, type Category, type LibraryRegistry } from "../shared/library.ts";
 import { assertName } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
@@ -9,6 +9,7 @@ import type { Caller } from "../shared/types.ts";
 import { isPagePath, scanWiki, type WikiPage } from "../shared/wiki.ts";
 import { pageTitle } from "../shared/wiki-head.ts";
 import { fail } from "./ops.ts";
+import type { OpResult } from "./ops.ts";
 
 const MAX_PAGE_READ = 1024 * 1024;
 const TITLE_HEAD = 4096;
@@ -45,7 +46,17 @@ export async function wikiStats(itemDir: string): Promise<{ pages: WikiPage[] | 
 
 // Wiki pages are written by the lot agent from untrusted logs: names are checked, every segment is lstat'ed (no symlinks), reads are capped.
 // Same scope as lot output for chat sessions: login and the chat permission (the /v1 hook), no per-lot rights; a category may be limited to profiles.
-export function registerWiki(v1: FastifyInstance, p: ReturnType<typeof paths>, library: LibraryRegistry): void {
+// What the wiki functions need of a call: who asks, and where to note category and item for the log.
+export type WikiCtx = { caller: Caller; audit: (a: { category: string; item?: string }) => void };
+export type WikiOps = {
+  listLibrary(ctx: WikiCtx): Promise<OpResult>;
+  listItems(ctx: WikiCtx, a: { category: string }): Promise<OpResult>;
+  listWikiPages(ctx: WikiCtx, a: { category: string; item: string }): Promise<OpResult>;
+  readWikiPage(ctx: WikiCtx, a: { category: string; item: string; path: string }): Promise<OpResult>;
+};
+export type Wiki = WikiOps & { listPages(item: string): Promise<{ pages: unknown[] }>; readPage(item: string, rel: string): Promise<{ path: string; content: string }> };
+// HTTP routes and MCP tools both call these; the lot routes share the page helpers.
+export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry): Wiki {
   // The wiki root and every folder on the way must be real folders and the page a regular file; anything else is 404.
   // shortcut: lstat then open is not atomic; the wiki agent has no tool that makes symlinks, so a swap in between needs NFS write access.
   const checkChain = async (dir: string, segs: string[]) => {
@@ -76,19 +87,6 @@ export function registerWiki(v1: FastifyInstance, p: ReturnType<typeof paths>, l
     return { path: rel, content: h.text };
   };
 
-  v1.get<{ Params: { lot: string } }>("/lots/:lot/wiki", async (req) => {
-    assertName("lot", req.params.lot);
-    req.audit = { lot: req.params.lot };
-    return listPages(p.lotOut(req.params.lot));
-  });
-  v1.get<{ Params: { lot: string; "*": string } }>("/lots/:lot/wiki/*", async (req) => {
-    assertName("lot", req.params.lot);
-    const rel = req.params["*"];
-    if (!isPagePath(rel)) throw fail(400, "invalid page path");
-    req.audit = { lot: req.params.lot };
-    return readPage(p.lotOut(req.params.lot), rel);
-  });
-
   // The gateway reads the file as written (no location check) and never touches a source folder.
   const mayUse = (c: Caller, cat: Category) => c.admin || cat.profiles.length === 0 || c.profiles.some((pr) => visibleTo(cat, pr));
   const codeRepos = async (c: Caller) => {
@@ -105,50 +103,73 @@ export function registerWiki(v1: FastifyInstance, p: ReturnType<typeof paths>, l
     return cat;
   };
 
-  v1.get("/library", async (req) => {
-    const c = req.caller!;
-    const cats = (await library.registry()).filter((x) => mayUse(c, x)).map((x) => ({ name: x.name, description: x.description, kind: x.builtin ? "lot" : "library", wiki: x.wiki }));
-    return { categories: [...cats, ...((await codeRepos(c)).length ? [CODE] : [])] };
-  });
+  const ok = (body: unknown): OpResult => ({ status: 200, body });
+  return {
+    listPages, readPage,
+    async listLibrary(ctx) {
+      const c = ctx.caller;
+      const cats = (await library.registry()).filter((x) => mayUse(c, x)).map((x) => ({ name: x.name, description: x.description, kind: x.builtin ? "lot" : "library", wiki: x.wiki }));
+      return ok({ categories: [...cats, ...((await codeRepos(c)).length ? [CODE] : [])] });
+    },
+    async listItems(ctx, { category: name }) {
+      if (name === "code") {
+        const repos = await codeRepos(ctx.caller);
+        if (!repos.length) throw notFound();
+        ctx.audit({ category: name });
+        return ok({ items: repos.slice(0, MAX_ITEMS).map((n) => ({ name: n, pages: null, wikiUpdatedAt: null })) });
+      }
+      const cat = await category(ctx.caller, name);
+      ctx.audit({ category: name });
+      if (!cat.builtin && !(await realDir(cat.outRoot))) return ok({ items: [] });
+      // withFileTypes marks a symlinked folder as a link, not a directory, so links never become items.
+      const dirs = (await readdir(cat.outRoot, { withFileTypes: true }).catch((e) => { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return []; throw e; }))
+        .filter((d) => d.isDirectory() && nameOk(d.name)).map((d) => d.name).sort().slice(0, MAX_ITEMS);
+      const items = [];
+      for (let i = 0; i < dirs.length; i += 8) {
+        items.push(...await Promise.all(dirs.slice(i, i + 8).map(async (n) => {
+          const { pages, newest } = await wikiStats(join(cat.outRoot, n));
+          return { name: n, pages: pages ? pages.length : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null };
+        })));
+      }
+      return ok({ items });
+    },
+    async listWikiPages(ctx, a) {
+      const cat = await category(ctx.caller, a.category);
+      assertName("lot", a.item);
+      ctx.audit({ category: cat.name, item: a.item });
+      if (!cat.builtin && !(await realDir(cat.outRoot))) return ok({ pages: [] });
+      return ok(await listPages(join(cat.outRoot, a.item)));
+    },
+    async readWikiPage(ctx, a) {
+      const cat = await category(ctx.caller, a.category);
+      assertName("lot", a.item);
+      if (!isPagePath(a.path)) throw fail(400, "invalid page path");
+      ctx.audit({ category: cat.name, item: a.item });
+      if (!cat.builtin && !(await realDir(cat.outRoot))) throw fail(404, "page not found");
+      return ok(await readPage(join(cat.outRoot, a.item), a.path));
+    },
+  };
+}
 
-  v1.get<{ Params: { category: string } }>("/library/:category/items", async (req) => {
-    const name = req.params.category;
-    if (name === "code") {
-      const repos = await codeRepos(req.caller!);
-      if (!repos.length) throw notFound();
-      req.audit = { category: name };
-      return { items: repos.slice(0, MAX_ITEMS).map((n) => ({ name: n, pages: null, wikiUpdatedAt: null })) };
-    }
-    const cat = await category(req.caller!, name);
-    req.audit = { category: name };
-    if (!cat.builtin && !(await realDir(cat.outRoot))) return { items: [] };
-    // withFileTypes marks a symlinked folder as a link, not a directory, so links never become items.
-    const dirs = (await readdir(cat.outRoot, { withFileTypes: true }).catch((e) => { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return []; throw e; }))
-      .filter((d) => d.isDirectory() && nameOk(d.name)).map((d) => d.name).sort().slice(0, MAX_ITEMS);
-    const items = [];
-    for (let i = 0; i < dirs.length; i += 8) {
-      items.push(...await Promise.all(dirs.slice(i, i + 8).map(async (n) => {
-        const { pages, newest } = await wikiStats(join(cat.outRoot, n));
-        return { name: n, pages: pages ? pages.length : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null };
-      })));
-    }
-    return { items };
+export function registerWiki(v1: FastifyInstance, p: ReturnType<typeof paths>, wiki: Wiki): void {
+  const ctx = (req: FastifyRequest): WikiCtx => ({ caller: req.caller!, audit: (a) => { req.audit = a; } });
+  const body = async (r: Promise<OpResult>) => (await r).body;
+  v1.get<{ Params: { lot: string } }>("/lots/:lot/wiki", async (req) => {
+    assertName("lot", req.params.lot);
+    req.audit = { lot: req.params.lot };
+    return wiki.listPages(p.lotOut(req.params.lot));
   });
-
-  v1.get<{ Params: { category: string; item: string } }>("/library/:category/:item/wiki", async (req) => {
-    const cat = await category(req.caller!, req.params.category);
-    assertName("lot", req.params.item);
-    req.audit = { category: cat.name, item: req.params.item };
-    if (!cat.builtin && !(await realDir(cat.outRoot))) return { pages: [] };
-    return listPages(join(cat.outRoot, req.params.item));
-  });
-  v1.get<{ Params: { category: string; item: string; "*": string } }>("/library/:category/:item/wiki/*", async (req) => {
-    const cat = await category(req.caller!, req.params.category);
-    assertName("lot", req.params.item);
+  v1.get<{ Params: { lot: string; "*": string } }>("/lots/:lot/wiki/*", async (req) => {
+    assertName("lot", req.params.lot);
     const rel = req.params["*"];
     if (!isPagePath(rel)) throw fail(400, "invalid page path");
-    req.audit = { category: cat.name, item: req.params.item };
-    if (!cat.builtin && !(await realDir(cat.outRoot))) throw fail(404, "page not found");
-    return readPage(join(cat.outRoot, req.params.item), rel);
+    req.audit = { lot: req.params.lot };
+    return wiki.readPage(p.lotOut(req.params.lot), rel);
   });
+
+
+  v1.get("/library", (req) => body(wiki.listLibrary(ctx(req))));
+  v1.get<{ Params: { category: string } }>("/library/:category/items", (req) => body(wiki.listItems(ctx(req), req.params)));
+  v1.get<{ Params: { category: string; item: string } }>("/library/:category/:item/wiki", (req) => body(wiki.listWikiPages(ctx(req), req.params)));
+  v1.get<{ Params: { category: string; item: string; "*": string } }>("/library/:category/:item/wiki/*", (req) => body(wiki.readWikiPage(ctx(req), { category: req.params.category, item: req.params.item, path: req.params["*"] })));
 }

@@ -4,6 +4,7 @@ import { join } from "node:path";
 // Wiki pages are written by an agent that reads untrusted logs: every reader walks them with these bounds.
 export const MAX_DEPTH = 4; // folders below the wiki root
 const MAX_ENTRIES = 2000;
+export const MAX_PATH = (MAX_DEPTH + 1) * 100 + MAX_DEPTH; // longest path isPagePath accepts: 5 segments of 100 plus 4 slashes
 const SEG = /^[A-Za-z0-9._-]{1,100}$/;
 
 export type WikiPage = { path: string; bytes: number; mtimeMs: number }; // path: "/"-separated, relative to the wiki root

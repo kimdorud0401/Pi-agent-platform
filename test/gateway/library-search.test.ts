@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createWiki, SEARCH } from "../../src/gateway/wiki.ts";
 import type { Category } from "../../src/shared/library.ts";
 import { paths } from "../../src/shared/paths.ts";
+import { scanWiki } from "../../src/shared/wiki.ts";
 import { addProfile, dirs, mkEnv } from "./env.ts";
 
 type Env = Awaited<ReturnType<typeof mkEnv>>;
@@ -83,16 +84,41 @@ test("검색 한도: 한 페이지 5건, 모두 50건, 페이지 2,000개에서 
 });
 
 // A wiki of one category on disk with a registry and clock the test controls.
-function unit(o: { now?: () => number; hold?: Promise<void> } = {}) {
+function unit(o: { now?: () => number; hold?: Promise<void>; scan?: typeof scanWiki; registry?: () => Promise<Category[]> } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "gw-search-"));
   dirs.push(root);
   const out = path.join(root, "out", "one");
   for (const item of ["a", "b", "c"]) page(path.join(out, item, "wiki"), "index.md", "needle");
   const one: Category = { name: "one", description: "d", wiki: true, profiles: [], builtin: false, sourceRoot: path.join(root, "src"), outRoot: out };
-  const w = createWiki(paths(path.join(root, "nfs"), path.join(root, "logs")), { registry: async () => { await o.hold; return [one]; } }, { now: o.now });
+  const w = createWiki(paths(path.join(root, "nfs"), path.join(root, "logs")), { registry: o.registry ?? (async () => { await o.hold; return [one]; }) }, { now: o.now, scan: o.scan });
   const ctx = (signal?: AbortSignal) => ({ caller: { subject: "u", profiles: ["p1"], admin: false }, audit: () => {}, signal });
-  return { w, ctx };
+  return { w, ctx, root, one };
 }
+
+test("검색: 읽을 수 없는 항목·카테고리는 페이지가 없는 것으로 보고 다른 항목의 결과는 그대로", async (t) => {
+  const denied = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+  // item b's wiki cannot be read (or a sub-folder vanished mid-scan): scanWiki throws for it alone
+  const { w, ctx } = unit({ scan: (d) => (d.includes(`${path.sep}b${path.sep}`) ? Promise.reject(denied) : scanWiki(d)) });
+  assert.deepEqual(((await w.searchWiki(ctx(), { q: "needle" })).body as any).results.map((x: any) => x.item), ["a", "c"]);
+  // a whole category whose output folder cannot be listed: the other category still answers (POSIX permissions only)
+  if (process.platform === "win32" || process.getuid?.() === 0) return t.diagnostic("chmod cannot deny a folder here: the category case was not run");
+  const u = unit();
+  const two: Category = { ...u.one, name: "two", outRoot: path.join(u.root, "out", "two") };
+  page(path.join(two.outRoot, "x", "wiki"), "index.md", "needle");
+  chmodSync(u.one.outRoot, 0);
+  t.after(() => chmodSync(u.one.outRoot, 0o755));
+  const w2 = createWiki(paths(path.join(u.root, "nfs"), path.join(u.root, "logs")), { registry: async () => [u.one, two] });
+  assert.deepEqual(((await w2.searchWiki(u.ctx(), { q: "needle" })).body as any).results.map((x: any) => [x.category, x.item]), [["two", "x"]]);
+});
+
+test("검색: 실패한 검색도 자리를 돌려주므로 다섯 번 연달아 실패해도 503이 아님", async () => {
+  let fail = true;
+  const { w, ctx, one } = unit({ registry: async () => { if (fail) throw new Error("registry unreadable"); return [one]; } });
+  for (let i = 0; i < 5; i++) await assert.rejects(w.searchWiki(ctx(), { q: "needle" }), /registry unreadable/);
+  fail = false;
+  for (let i = 0; i < 5; i++) await assert.rejects(w.searchWiki(ctx(), { q: "needle", category: "nope" }), (e: any) => e.statusCode === 404);
+  assert.equal(((await w.searchWiki(ctx(), { q: "needle" })).body as any).results.length, 3);
+});
 
 test("검색 한도: 3초가 지나면(주입한 시계) 멈추고 truncated, 끊긴 호출도 읽기를 멈춤", async () => {
   let t = 0;

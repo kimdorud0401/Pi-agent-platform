@@ -71,10 +71,10 @@ export type Wiki = WikiOps & {
   readFile(ctx: WikiCtx, a: { category: string; item: string; path: string }): Promise<OpResult>;
 };
 // HTTP routes and MCP tools both call these; the lot routes share the page helpers.
-// now: the clock of the search deadline (a test seam). source: the library with the location check (LIBRARY_ROOTS on the
+// now: the clock of the search deadline; scan: scanWiki (test seams). source: the library with the location check (LIBRARY_ROOTS on the
 // gateway); absent, the source view is off and the gateway reads no source folder.
-export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry, o: { now?: () => number; source?: { categories(): Promise<Category[]> } } = {}): Wiki {
-  const now = o.now ?? Date.now;
+export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry, o: { now?: () => number; scan?: typeof scanWiki; source?: { categories(): Promise<Category[]> } } = {}): Wiki {
+  const now = o.now ?? Date.now, scan = o.scan ?? scanWiki;
   // The wiki root and every folder on the way must be real folders and the page a regular file; anything else is 404.
   // shortcut: lstat then open is not atomic; the wiki agent has no tool that makes symlinks, so a swap in between needs NFS write access.
   const checkChain = async (dir: string, segs: string[], missing = "page not found") => {
@@ -204,18 +204,20 @@ export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry
         const results: SearchHit[] = [];
         search: for (const cat of cats.filter((x) => x.wiki)) {
           if (!cat.builtin && !(await realDir(cat.outRoot))) continue;
-          for (const item of a.item !== undefined ? [a.item] : await itemDirs(cat.outRoot)) {
+          // A category or item that cannot be read (no access, removed mid-scan) has no pages, as wikiStats counts it; the search goes on.
+          for (const item of a.item !== undefined ? [a.item] : await itemDirs(cat.outRoot).catch(() => [])) {
             if (!go(b, ctx.signal)) break search;
             const dir = join(cat.outRoot, item, "wiki");
             if (!(await realDir(join(cat.outRoot, item))) || !(await realDir(dir))) continue;
             // shortcut: scanWiki stops after 2,000 entries of one wiki without saying so; pages past them are never searched.
-            for (const pg of (await scanWiki(dir)).pages) {
+            for (const pg of (await scan(dir).catch(() => null))?.pages ?? []) {
               if (pg.path === "log.md") continue;
               if (!go(b, ctx.signal, "pages")) break search;
               if (pg.bytes > MAX_PAGE_READ) continue;
               const h = await head(join(dir, ...pg.path.split("/")), MAX_PAGE_READ, MAX_PAGE_READ).catch(() => null); // grew past the cap or went away: skipped
-              if (!h || !h.text.toLowerCase().includes(q)) continue;
-              const lines = h.text.split("\n"), low = h.text.toLowerCase().split("\n"); // toLowerCase never adds or removes a line break
+              const lower = h?.text.toLowerCase();
+              if (!h || !lower?.includes(q)) continue;
+              const lines = h.text.split("\n"), low = lower.split("\n"); // toLowerCase never adds or removes a line break
               const title = pageTitle(Buffer.from(h.text).subarray(0, TITLE_HEAD).toString("utf8"), pg.path); // the list's rule: the first TITLE_HEAD bytes
               for (let i = 0; i < low.length; i++) {
                 if (!low[i].includes(q)) continue;

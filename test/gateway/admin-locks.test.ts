@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { profileLock } from "../../src/gateway/profile-refs.ts";
 import { addProfile, mkEnv } from "./env.ts";
 
 type Env = Awaited<ReturnType<typeof mkEnv>>;
@@ -75,6 +76,16 @@ test("D6: 프로파일을 복사해도 원본의 profile.json.lock 폴더는 따
   assert.equal((await e.call("POST", "/v1/admin/profiles", A(e), { name: "copy", from: "m" })).status, 201);
   assert.equal(existsSync(path.join(e.p.profileDir("copy"), "profile.json")), true);
   assert.equal(existsSync(path.join(e.p.profileDir("copy"), "profile.json.lock")), false);
+});
+
+test("D6: 지워진 프로파일에 profileLock을 걸면 404이고 폴더를 되살리지 않는다. 안쪽 함수의 ENOENT는 그대로 나온다", async () => {
+  const e = await setup();
+  const dir = e.p.profileDir("m");
+  assert.equal((await e.call("DELETE", "/v1/admin/profiles/m", A(e))).status, 204);
+  await assert.rejects(profileLock(dir, async () => "never"), (x: any) => x.statusCode === 404 && x.message === 'profile "m" not found');
+  assert.equal(existsSync(dir), false);
+  mkdirSync(dir, { recursive: true });
+  await assert.rejects(profileLock(dir, async () => { throw Object.assign(new Error("inner"), { code: "ENOENT" }); }), (x: any) => x.statusCode === undefined && x.message === "inner");
 });
 
 // Either "assigned, and the delete answered 409" or "deleted, and the assign answered 400": never a profile naming a missing server.

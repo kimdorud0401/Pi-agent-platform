@@ -84,13 +84,13 @@ test("검색 한도: 한 페이지 5건, 모두 50건, 페이지 2,000개에서 
 });
 
 // A wiki of one category on disk with a registry and clock the test controls.
-function unit(o: { now?: () => number; hold?: Promise<void>; scan?: typeof scanWiki; registry?: () => Promise<Category[]> } = {}) {
+function unit(o: { now?: () => number; hold?: Promise<void>; scan?: typeof scanWiki; registry?: () => Promise<Category[]>; log?: (m: string) => void } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "gw-search-"));
   dirs.push(root);
   const out = path.join(root, "out", "one");
   for (const item of ["a", "b", "c"]) page(path.join(out, item, "wiki"), "index.md", "needle");
   const one: Category = { name: "one", description: "d", wiki: true, profiles: [], builtin: false, sourceRoot: path.join(root, "src"), outRoot: out };
-  const w = createWiki(paths(path.join(root, "nfs"), path.join(root, "logs")), { registry: o.registry ?? (async () => { await o.hold; return [one]; }) }, { now: o.now, scan: o.scan });
+  const w = createWiki(paths(path.join(root, "nfs"), path.join(root, "logs")), { registry: o.registry ?? (async () => { await o.hold; return [one]; }) }, { now: o.now, scan: o.scan, log: o.log });
   const ctx = (signal?: AbortSignal) => ({ caller: { subject: "u", profiles: ["p1"], admin: false }, audit: () => {}, signal });
   return { w, ctx, root, one };
 }
@@ -109,6 +109,16 @@ test("검색: 읽을 수 없는 항목·카테고리는 페이지가 없는 것�
   t.after(() => chmodSync(u.one.outRoot, 0o755));
   const w2 = createWiki(paths(path.join(u.root, "nfs"), path.join(u.root, "logs")), { registry: async () => [u.one, two] });
   assert.deepEqual(((await w2.searchWiki(u.ctx(), { q: "needle" })).body as any).results.map((x: any) => [x.category, x.item]), [["two", "x"]]);
+});
+
+test("검색: 읽을 수 없는 폴더는 카테고리마다 한 번만 기록하고 코드와 카테고리 이름만(검색어·경로 없음)", async () => {
+  const lines: string[] = [];
+  const { w, ctx, root } = unit({ log: (m) => lines.push(m), scan: (d) => (d.includes(`${path.sep}b${path.sep}`) || d.includes(`${path.sep}c${path.sep}`) ? Promise.reject(Object.assign(new Error(`EACCES: permission denied, scandir '${d}'`), { code: "EACCES" })) : scanWiki(d)) });
+  assert.deepEqual(((await w.searchWiki(ctx(), { q: "needle" })).body as any).results.map((x: any) => x.item), ["a"]);
+  assert.equal(lines.length, 1); // b and c both fail: once for the category
+  assert.match(lines[0]!, /"one"/);
+  assert.match(lines[0]!, /EACCES/);
+  assert.ok(!lines[0]!.includes("needle") && !lines[0]!.includes(root) && !lines[0]!.includes("scandir"), lines[0]);
 });
 
 test("검색: 실패한 검색도 자리를 돌려주므로 다섯 번 연달아 실패해도 503이 아님", async () => {

@@ -61,11 +61,12 @@ export function due(s: Schedule, st: ScheduleState, now: number, o: Observed): {
     if (st.armedAt !== s.armedAt) return { state: armed({ seen: { ...o.items }, last: {} }), run: null };
     // shortcut: seen/last keep entries of items that went away; prune them if a category churns through thousands of items.
     const last = { ...st.last };
-    let run: Job | null = null, changed = false;
+    // Of the eligible items the one that ran longest ago (never ran first, ties by name), so early names cannot starve later ones.
+    let run: Job | null = null, changed = false, since = Infinity;
     for (const item of Object.keys(o.items).sort()) {
-      const m = o.items[item]!, l = last[item];
+      const m = o.items[item]!, l = last[item], ran = st.ran?.[item] ?? -Infinity;
       if (l?.m !== m) { last[item] = { m, at: now }; changed = true; }
-      else if (!run && !o.running && m > (st.seen?.[item] ?? 0) && now - l.at >= SETTLE_MS && now - (st.ran?.[item] ?? -Infinity) >= ITEM_GAP_MS) run = { item, mtime: m };
+      else if (!o.running && m > (st.seen?.[item] ?? 0) && now - l.at >= SETTLE_MS && now - ran >= ITEM_GAP_MS && (!run || ran < since)) { run = { item, mtime: m }; since = ran; }
     }
     return { state: changed ? { ...st, last } : st, run };
   }
@@ -214,7 +215,8 @@ export function createScheduler(d: SchedulerDeps) {
     try {
       h = await acquire(s.id, () => run.lost());
       const token = randomUUID();
-      if (!h || !(await store.change(s.id, (st) => begin(st, job, token, now())))) { await h?.release(); busy.delete(s.id); return false; }
+      // stopped again after each wait: a shutdown that began meanwhile gets the lease back and no run (a mark begin made is recorded as interrupted by the next tick)
+      if (!h || stopped || !(await store.change(s.id, (st) => begin(st, job, token, now()))) || stopped) { await h?.release(); busy.delete(s.id); return false; }
       busy.set(s.id, h);
       void execute(s, job, token, h, run).finally(() => busy.delete(s.id));
       return true;
@@ -265,7 +267,8 @@ export function createScheduler(d: SchedulerDeps) {
     d.audit({ event: "schedule_run", subject: s.owner, method: "POST", route: "schedule", status, target: s.id, profile: s.profile, ...(r.session ? { id: r.session } : {}), ...(lot ? { lot } : {}) });
     try {
       // The item's wiki time now: what this run wrote is not a new version for it. Unreadable: the time taken at the start stays.
-      const mtime = wiki && item && r.session ? (await d.items(wiki).catch(() => null))?.[item] : undefined; // no session: nothing wrote, nothing read
+      // A manual run (no mtime in its job) records none: it takes no wiki version.
+      const mtime = wiki && item && r.session && "mtime" in job ? (await d.items(wiki).catch(() => null))?.[item] : undefined; // no session: nothing wrote, nothing read
       if (await held()) await store.change(s.id, (st) => finish(st, token, r, mtime !== undefined ? { item: item!, mtime } : undefined));
       else d.log(`schedule ${s.id}: lease not held at the end of the run, result not recorded`);
     } catch (e) { d.log(`schedule ${s.id}: result not recorded (${why(e)})`); }
@@ -353,15 +356,16 @@ export function registerSchedules(v1: FastifyInstance, o: ScheduleRoutes): void 
     req.audit = { target: id };
     return s;
   };
-  const check = async (b: Body) => {
+  // exists false (a PUT that switches off): the profile and the category may be gone and the schedule must still be switchable off; shapes are always checked.
+  const check = async (b: Body, exists = true) => {
     assertName("profile", b.profile);
-    if (!(await o.profileExists(b.profile))) throw fail(422, `profile "${b.profile}" not found`);
+    if (exists && !(await o.profileExists(b.profile))) throw fail(422, `profile "${b.profile}" not found`);
     if (b.wake.kind === "wiki") {
       const name = b.wake.category;
       assertName("category", name);
-      const cat = (await o.categories()).find((c) => c.name === name);
-      if (!cat) throw fail(422, `category "${name}" not found`);
-      if (!cat.wiki) throw fail(422, `category "${name}" has its wiki off`);
+      const cat = exists ? (await o.categories()).find((c) => c.name === name) : undefined;
+      if (exists && !cat) throw fail(422, `category "${name}" not found`);
+      if (exists && !cat!.wiki) throw fail(422, `category "${name}" has its wiki off`);
     }
     if (b.conversation !== undefined && !o.bridge) throw fail(422, "conversation needs BRIDGE_URL and BRIDGE_SEND_TOKEN on the gateway");
   };
@@ -396,7 +400,7 @@ export function registerSchedules(v1: FastifyInstance, o: ScheduleRoutes): void 
 
   v1.put<{ Params: { id: string }; Body: Body }>("/admin/schedules/:id", opts({ body }), async (req) => {
     await load(req, req.params.id);
-    await check(req.body);
+    await check(req.body, req.body.enabled);
     const t = new Date().toISOString();
     const s = await write(req, () => o.store.update(req.params.id, (old) => {
       const { conversation: _c, ...kept } = old; // a body without conversation removes it

@@ -102,6 +102,28 @@ test("BRIDGE_URL과 BRIDGE_SEND_TOKEN이 있으면 대화방이 있는 예약을
   assert.equal(put.json.conversation, undefined); // a body without it removes it
 });
 
+test("끄는 저장은 카테고리의 위키가 꺼졌거나 프로필이 없어져도 받고, 켜는 저장은 거절하며, 모양 검사는 그대로", async () => {
+  const { e } = await setup();
+  mkdirSync(path.dirname(e.p.libraryFile), { recursive: true });
+  const lib = (wiki: boolean) => writeFileSync(e.p.libraryFile, JSON.stringify([{ name: "docs", source: path.join(e.root, "src-docs"), description: "문서", wiki }]));
+  lib(true);
+  const wikiWake = { ...daily, wake: { kind: "wiki", category: "docs" } };
+  const id = (await e.call("POST", "/v1/admin/schedules", e.k.admin, wikiWake)).json.id, put = (b: object) => e.call("PUT", `/v1/admin/schedules/${id}`, e.k.admin, b);
+  lib(false); // the category's wiki is switched off
+  assert.deepEqual(await put(wikiWake).then((r) => [r.status, r.json.error]), [422, 'category "docs" has its wiki off']);
+  const off = await put({ ...wikiWake, enabled: false });
+  assert.deepEqual([off.status, off.json.enabled], [200, false]);
+  writeFileSync(e.p.libraryFile, "[]"); // the category is gone
+  assert.equal((await put({ ...wikiWake, enabled: false, name: "다시" })).status, 200);
+  assert.deepEqual(await put(wikiWake).then((r) => [r.status, r.json.error]), [422, 'category "docs" not found']);
+  // the profile is gone
+  assert.equal((await put({ ...daily, enabled: false, profile: "gone" })).status, 200);
+  assert.deepEqual(await put({ ...daily, profile: "gone" }).then((r) => [r.status, r.json.error]), [422, 'profile "gone" not found']);
+  // shapes are still checked when switching off
+  assert.equal((await put({ ...daily, enabled: false, profile: "../x" })).status, 400);
+  assert.equal((await put({ ...wikiWake, enabled: false, wake: { kind: "wiki", category: "../x" } })).status, 400);
+});
+
 test("위키 깨움 끝까지: 켤 때 있던 페이지는 실행하지 않고, 페이지가 새로워져 두 번 같게 보이면 그 항목으로 lot 아닌 세션을 만듦", async () => {
   const { e, list, tick, sch } = await setup();
   mkdirSync(path.dirname(e.p.libraryFile), { recursive: true });

@@ -74,7 +74,7 @@ export type Wiki = WikiOps & {
 // HTTP routes and MCP tools both call these; the lot routes share the page helpers.
 // now: the clock of the search deadline; scan: scanWiki (test seams). source: the library with the location check (LIBRARY_ROOTS
 // on the gateway, given only with LIBRARY_SOURCE_VIEW=true); absent, the source view is off and the gateway reads no source folder.
-export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry, o: { now?: () => number; scan?: typeof scanWiki; source?: { categories(): Promise<Category[]> } } = {}): Wiki {
+export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry, o: { now?: () => number; scan?: typeof scanWiki; source?: { categories(): Promise<Category[]> }; log?: (m: string) => void } = {}): Wiki {
   const now = o.now ?? Date.now, scan = o.scan ?? scanWiki;
   // The wiki root and every folder on the way must be real folders and the page a regular file; anything else is 404.
   // shortcut: lstat then open is not atomic; the wiki agent has no tool that makes symlinks, so a swap in between needs NFS write access.
@@ -164,7 +164,10 @@ export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry
       ctx.audit({ category: a.category });
       const root = await checkedRoot(ctx.caller, cat);
       const names = root ? (await itemDirs(root)).slice(0, MAX_ITEMS) : [];
-      const shown = await Promise.all(names.map(async (n) => ((await hasMarker(join(root!, n))) ? [] : [{ name: n, pages: null, wikiUpdatedAt: null }])));
+      const shown = [];
+      for (let i = 0; i < names.length; i += 8) {
+        shown.push(...await Promise.all(names.slice(i, i + 8).map(async (n) => ((await hasMarker(join(root!, n))) ? [] : [{ name: n, pages: null, wikiUpdatedAt: null }]))));
+      }
       return ok({ items: shown.flat() });
     },
     async listLibrary(ctx) {
@@ -218,15 +221,18 @@ export function createWiki(p: ReturnType<typeof paths>, library: LibraryRegistry
         ctx.audit({ ...(a.category !== undefined ? { category: a.category } : {}), chars: String([...a.q].length) }); // never the text itself
         const q = a.q.toLowerCase(), b: Budget = { results: SEARCH.results, perPage: 0, pages: SEARCH.pages, deadline: now() + SEARCH.ms, truncated: false };
         const results: SearchHit[] = [];
+        // Only the error code and the category name: never the search text or a path. Once per category per search.
+        const noted = new Set<string>();
+        const unreadable = (cat: string, e: any) => { if (!noted.has(cat)) { noted.add(cat); o.log?.(`wiki search: category "${cat}" not readable (${e?.code ?? "error"})`); } };
         search: for (const cat of cats.filter((x) => x.wiki)) {
           if (!cat.builtin && !(await realDir(cat.outRoot))) continue;
           // A category or item that cannot be read (no access, removed mid-scan) has no pages, as wikiStats counts it; the search goes on.
-          for (const item of a.item !== undefined ? [a.item] : await itemDirs(cat.outRoot).catch(() => [])) {
+          for (const item of a.item !== undefined ? [a.item] : await itemDirs(cat.outRoot).catch((e) => { unreadable(cat.name, e); return [] as string[]; })) {
             if (!go(b, ctx.signal)) break search;
             const dir = join(cat.outRoot, item, "wiki");
             if (!(await realDir(join(cat.outRoot, item))) || !(await realDir(dir))) continue;
             // shortcut: scanWiki stops after 2,000 entries of one wiki without saying so; pages past them are never searched.
-            for (const pg of (await scan(dir).catch(() => null))?.pages ?? []) {
+            for (const pg of (await scan(dir).catch((e) => { unreadable(cat.name, e); return null; }))?.pages ?? []) {
               if (pg.path === "log.md") continue;
               if (!go(b, ctx.signal, "pages")) break search;
               if (pg.bytes > MAX_PAGE_READ) continue;

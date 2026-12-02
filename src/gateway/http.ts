@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import fastifyStatic from "@fastify/static";
 import Fastify, { LogController } from "fastify";
@@ -8,6 +10,7 @@ import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
 import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
+import { bridgeSender, createScheduler, registerSchedules, scheduleStore, type Scheduler } from "./schedules.ts";
 import { liveServers } from "./route.ts";
 import { createLibrary } from "../shared/library.ts";
 import { createWiki, registerWiki } from "./wiki.ts";
@@ -25,11 +28,13 @@ export type GatewayConfig = {
   webDir?: string; // built browser app, served at /
   mcpCommandServers?: boolean; // MCP_COMMAND_SERVERS=true: command (stdio) MCP servers can be registered on the admin screen (docs/adr/0002)
   scriptRoot?: string; // SCRIPT_ROOT; absent: the default <NFS_ROOT>/agent/run_script (never "no check")
+  bridgeUrl?: string; // BRIDGE_URL: the messenger bridge a schedule sends its answer through; absent: schedules with a conversation are refused
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
   instance?: string; // audit file name part, e.g. hostname-port
   _audit?: ReturnType<typeof createAudit>; // test seam
   _now?: () => number; // test seam: the clock of the login attempt limit
   _streamIdleMs?: number; // test seam: how long a message stream may stay silent
+  _scheduler?: { now?: () => number; take?: (s: Scheduler) => void }; // test seam: the schedules' clock, and the scheduler to tick by hand
   _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
 };
 
@@ -104,7 +109,23 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
 
   const ops = createOps(cfg, p, (m) => app.log.warn(m));
   // No roots: the gateway lists the registry as written and never reads a source folder (the location check is per server).
-  const wiki = createWiki(p, createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots: [], forbidden: [], log: (m) => app.log.warn(m) }));
+  const library = createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots: [], forbidden: [], log: (m) => app.log.warn(m) });
+  const wiki = createWiki(p, library);
+  const schedules = scheduleStore(p.schedulesDir);
+  const scheduler = createScheduler({
+    store: schedules, dir: p.schedulesDir, ops, users: cfg.users, instance: cfg.instance ?? "gw", log: (m) => app.log.warn(m), audit: (e) => audit.record(e),
+    ...(cfg._scheduler?.now ? { now: cfg._scheduler.now } : {}),
+    ...(cfg.bridgeUrl ? { send: bridgeSender(cfg.bridgeUrl, cfg.internalToken) } : {}),
+    // The public items listing (the gateway never reads a source folder); a check that could not read every item's wiki is not used.
+    // shortcut: the listing stops at the first 500 items by name, later ones never wake; page it if a category grows past that.
+    items: async (category) => {
+      const { items } = (await wiki.listItems({ caller: { subject: "scheduler", profiles: [], admin: true }, audit: () => {} }, { category })).body as { items: { name: string; pages: number | null; wikiUpdatedAt: string | null }[] };
+      return items.some((i) => i.pages === null) ? null : Object.fromEntries(items.map((i) => [i.name, i.wikiUpdatedAt ? Date.parse(i.wikiUpdatedAt) : 0]));
+    },
+  });
+  cfg._scheduler?.take?.(scheduler);
+  app.addHook("onReady", async () => scheduler.start());
+  app.addHook("onClose", () => scheduler.stop());
   type Params = { Params: { profile: string; id: string } };
 
   // PUBLIC_URL may list several addresses (comma-separated): the same gateway behind more than one proxy name.
@@ -360,6 +381,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       // 403, not 401: the web client treats 401 as "logged out".
       if (!ok) { if (n === MAX_FAILS) req.auditEvent = "lockout"; throw fail(403, "wrong password"); }
       fails.delete(id);
+    });
+    registerSchedules(v1, {
+      adminOnly, store: schedules, scheduler, users: cfg.users, bridge: !!cfg.bridgeUrl,
+      profileExists: (n) => stat(join(p.profileDir(n), "profile.json")).then((s) => s.isFile(), () => false),
+      categories: async () => (await library.registry()).map((c) => c.name),
     });
     registerWiki(v1, p, wiki);
     registerCommands(v1, p);

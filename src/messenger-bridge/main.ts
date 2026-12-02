@@ -40,7 +40,7 @@ try { adapter = createAdapter(adapterName, env); } catch (e) { die((e as Error).
 const { app } = buildBridge({
   nfsRoot: env.NFS_ROOT!, gatewayUrl: env.GATEWAY_URL!, bridgeKey: env.BRIDGE_KEY!,
   adapterName, adapter: adapter!, ...(defaultProfile ? { defaultProfile } : {}),
-  allowedUsers, maxReplyChars, replyTimeoutSec, logger: true,
+  allowedUsers, maxReplyChars, replyTimeoutSec, logger: true, ...(env.INTERNAL_TOKEN ? { internalToken: env.INTERNAL_TOKEN } : {}),
 });
 await app.listen({ port, host: "0.0.0.0" });
 

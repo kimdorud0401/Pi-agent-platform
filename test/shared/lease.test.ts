@@ -438,6 +438,50 @@ test("멈췄던 획득자가 지워진 번호를 다시 만들어도 임대를 �
   }
 });
 
+test("지워진 번호를 다시 만들었는데 목록이 옛것이라 더 높은 파일이 안 보여도 n-1이 없으면 실패", async () => {
+  const { f, dir, done } = await setup();
+  let restore = () => {}, unmock = () => {};
+  try {
+    await takeover(f, "A", 0);
+    restore = afterRead(/lease\.json\.1$/, async () => {
+      await takeover(f, "B", 40_000);
+      await takeover(f, "C", 80_000);
+      assert.equal(await takeover(f, "D", 120_000), true); // prunes 1 and 2
+      const real = fsp.readdir as (...a: unknown[]) => Promise<string[]>;
+      const m = mock.method(fsp, "readdir", async (...a: unknown[]) => (await real(...a)).filter((x) => !/\.(3|4)$/.test(x))); // a stale listing: the higher files are hidden
+      syncBuiltinESMExports();
+      unmock = () => { m.mock.restore(); syncBuiltinESMExports(); };
+    });
+    assert.equal(await takeover(f, "S", 30_001), false); // links 2: the listing then shows no higher file, but 1 is gone
+    unmock();
+    restore();
+    assert.equal(await exists(`${f}.2`), true);
+    assert.equal((await readLease(f, () => 120_001))?.owner, "D");
+    assert.deepEqual(await names(dir), ["lease.json.2", "lease.json.3", "lease.json.4"]);
+  } finally {
+    unmock();
+    restore();
+    await done();
+  }
+});
+
+test("한 번 이기면 옛 세대 파일은 100개까지만 지우고 나머지는 다음 승리 때 지운다", async () => {
+  const { f, dir, done } = await setup();
+  try {
+    for (let i = 1; i <= 250; i++) writeFileSync(`${f}.${i}`, JSON.stringify(lease("old", 1)));
+    assert.equal(await takeover(f, "A", 10), true); // gen 251 prunes 1..100 of the 249 candidates
+    assert.equal((await names(dir)).length, 151);
+    assert.equal(await exists(`${f}.100`), false);
+    assert.equal(await exists(`${f}.101`), true);
+    assert.equal(await takeover(f, "B", 40_000), true); // gen 252: 101..200
+    assert.equal((await names(dir)).length, 52);
+    assert.equal(await takeover(f, "C", 80_000), true); // gen 253: the last 51
+    assert.deepEqual(await names(dir), ["lease.json.252", "lease.json.253"]);
+  } finally {
+    await done();
+  }
+});
+
 test("갱신: 후임 n+1이 이미 지워졌어도 더 높은 세대가 있으면 실패", async () => {
   const { f, done } = await setup();
   try {

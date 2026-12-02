@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, readdir, unlink, writeFile } from "node:fs/promises";
+import { access, link, readdir, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { readJson, writeJson } from "./json-file.ts";
 
@@ -14,6 +14,7 @@ export type Lease = { owner: string; addr: string; expiresAt: number };
 // until an operator removes it.
 // shortcut: tmp files orphaned by a crash stay in the session folder and go away with it.
 
+const PRUNE_MAX = 100;
 const gen = (file: string, n: number) => `${file}.${n}`;
 const expired = (l: Lease, t: number) => t >= l.expiresAt;
 const valid = (l: any): l is Lease =>
@@ -72,9 +73,13 @@ async function current(file: string): Promise<Current> {
 // Also give up if acquiring took >= ttl/3: with renew every ttl/3 the first renew must land before expiry.
 async function created(file: string, n: number, l: Lease, t: number, ttlMs: number, now: () => number): Promise<boolean> {
   if (!(await createGeneration(file, n, l))) return false;
+  // A winner of n read n-1 as the highest, and only a winner of n+1 or more prunes n-1 (and then we lose anyway). So a missing n-1 means n
+  // was pruned and reused, and a stale directory listing may hide the higher files that would say so.
+  if (n > 1) try { await access(gen(file, n - 1)); } catch (e) { if ((e as { code?: string }).code === "ENOENT") return false; throw e; }
   const g = await gens(file);
   if (Math.max(0, ...g) !== n) return false;
-  await Promise.all(g.filter((x) => x <= n - 2).map((x) => unlink(gen(file, x)).catch(() => {})));
+  // At most PRUNE_MAX per win, oldest first: the first win on a folder with thousands of old files must not stall the renew. The rest goes on later wins.
+  await Promise.all(g.filter((x) => x <= n - 2).sort((a, b) => a - b).slice(0, PRUNE_MAX).map((x) => unlink(gen(file, x)).catch(() => {})));
   if (now() - t < ttlMs / 3) return true;
   await writeJson(gen(file, n), { ...l, expiresAt: 0 });
   return false;

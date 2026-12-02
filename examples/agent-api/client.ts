@@ -31,6 +31,10 @@ export type LibraryCategory = { name: string; description: string; kind: "lot" |
 /** pages: log.md를 뺀 위키 페이지 수. 읽지 못하면 null(code 카테고리는 항상 null) */
 export type LibraryItem = { name: string; pages: number | null; wikiUpdatedAt: string | null };
 export type WikiPageInfo = { path: string; title: string; bytes: number; updatedAt: string };
+/** 검색에 걸린 위키 줄 하나. line: 1부터 세는 줄 번호, text: 그 줄(200자까지) */
+export type SearchHit = { category: string; item: string; path: string; title: string; line: number; text: string };
+/** truncated: 한도(50건, 한 페이지 5건, 페이지 2,000개, 3초)에 닿아 덜 찾았다 */
+export type SearchResult = { results: SearchHit[]; truncated: boolean };
 /** HTTP 오류 본문 */
 export type ErrorBody = { error: string };
 
@@ -75,6 +79,9 @@ export function agentClient(o: { url: string; key: string }) {
     /** 위키 페이지 본문. path는 wikiPages가 준 경로(/ 포함 가능) */
     wikiPage: (category: string, item: string, path: string) =>
       json<{ path: string; content: string }>("GET", `${wikiAt(category, item)}/${path.split("/").map(enc).join("/")}`),
+    /** 볼 수 있는 위키에서 q(2~100자, 글자 그대로, 대소문자 무시)가 든 줄을 찾는다. 관문이 바쁘면 503 ApiError */
+    searchWiki: (q: string, opt: { category?: string; item?: string } = {}) =>
+      json<SearchResult>("GET", `/v1/library/search?${new URLSearchParams(Object.entries({ q, ...opt }).filter((e): e is [string, string] => e[1] !== undefined))}`),
     /**
      * 메시지(문자열 또는 MessageRequest)를 보내고 MessageReply를 돌려준다. onEvent를 주면 글자·도구 호출이 오는 대로 받는다.
      * 항상 스트림으로 받는다: 한 번에 받는 방식은 답이 300초를 넘으면 fetch가 먼저 끊는다.

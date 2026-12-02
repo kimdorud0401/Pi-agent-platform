@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "./api.ts";
 import { fmt } from "./admin/time.ts";
-import { inMonth, LIST_CAP, monthGroups, pickMonth } from "./library.ts";
+import { inMonth, LIST_CAP, monthGroups, pickMonth, SEARCH_MAX, searchable, searchUrl } from "./library.ts";
 import { MonthPick } from "./MonthPick.tsx";
 import { PageHeader } from "./ui.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 
 type Category = { name: string; description: string; kind: "lot" | "library" | "code"; wiki: boolean };
 type Item = { name: string; pages: number | null; wikiUpdatedAt: string | null };
+type Hit = { category: string; item: string; path: string; title: string; line: number; text: string };
 
 export function Library() {
   const [cats, setCats] = useState<Category[] | null>(null);
@@ -15,7 +16,10 @@ export function Library() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [err, setErr] = useState("");
   const [month, setMonth] = useState(""); // "" = the newest month
-  const [wiki, setWiki] = useState<{ category: string; item: string } | null>(null);
+  const [wiki, setWiki] = useState<{ category: string; item: string; page?: string } | null>(null);
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState<{ results: Hit[]; truncated: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => { api<{ categories: Category[] }>("/v1/library").then((r) => { setErr(""); setCats(r.categories); setSel(r.categories[0]?.name ?? ""); }, (e) => { setErr(errText(e)); setCats([]); }); }, []);
   const cat = cats?.find((c) => c.name === sel);
@@ -28,13 +32,32 @@ export function Library() {
     return () => { live = false; };
   }, [cat?.name, needsItems]);
   const closeWiki = () => { setWiki(null); opener.current?.focus(); };
+  const search = () => {
+    setBusy(true); setErr("");
+    api<{ results: Hit[]; truncated: boolean }>(searchUrl(q)).then(setHits, (e) => { setErr(errText(e)); setHits(null); }).finally(() => setBusy(false));
+  };
   const onlyLot = !!cats && cats.length === 1 && cats[0].kind === "lot";
   const names = (items ?? []).map((i) => i.name);
   const shown = pickMonth(monthGroups(names), month);
   return (
     <>
       <PageHeader title="라이브러리" desc="정리된 자료를 카테고리별로 봅니다. 위키가 있는 항목은 눌러서 읽습니다." />
+      {!!cats?.length && <form className="toolbar" role="search" onSubmit={(e) => { e.preventDefault(); if (searchable(q)) search(); }}>
+        <input type="search" aria-label="위키 검색" placeholder="위키에서 찾을 글 (2자 이상)" maxLength={SEARCH_MAX} value={q} onChange={(e) => setQ(e.target.value)} />
+        <button type="submit" disabled={busy || !searchable(q)}>찾기</button>
+        {hits && <button type="button" className="ghost" onClick={() => setHits(null)}>결과 닫기</button>}
+      </form>}
       {err && <p role="alert" className="alert">{err}</p>}
+      {hits && <section className="card" aria-label="위키 검색 결과">
+        <h3>검색 결과 {hits.results.length}건</h3>
+        {hits.truncated && <p className="muted">한도(50건, 한 페이지 5건, 페이지 2,000개, 3초)에 닿아 일부만 찾았습니다. 더 긴 글로 찾아 보세요.</p>}
+        {!hits.results.length && !hits.truncated && <p className="muted">위키에서 찾지 못했습니다. 원본은 찾지 않습니다.</p>}
+        {!!hits.results.length && <ul className="hits">{hits.results.map((h) => <li key={`${h.category}/${h.item}/${h.path}:${h.line}`}>
+          <button type="button" className="sm" onClick={(e) => { opener.current = e.currentTarget; setWiki({ category: h.category, item: h.item, page: h.path }); }}>{h.category} / {h.item} / {h.title}</button>
+          <small className="muted"> {h.path} {h.line}번째 줄</small>
+          <div className="hit-text">{h.text}</div>
+        </li>)}</ul>}
+      </section>}
       {!cats && !err && <p className="muted">불러오는 중…</p>}
       {!!cats?.length && <div className="split">
         <ul className="list card" aria-label="카테고리 목록">
@@ -71,7 +94,7 @@ export function Library() {
           </div>}
         </section>}
       </div>}
-      {wiki && <WikiDialog category={wiki.category} item={wiki.item} onClose={closeWiki} />}
+      {wiki && <WikiDialog category={wiki.category} item={wiki.item} page={wiki.page} onClose={closeWiki} />}
     </>
   );
 }

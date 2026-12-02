@@ -391,6 +391,8 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .page-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
 .toolbar > input[type="search"] { flex: 1 1 200px; }
+.hits { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.hit-text { margin-top: var(--s-1); font: var(--fs-sm)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); }
 .empty-state { padding: var(--s-5); border: 1px dashed var(--border-strong); border-radius: var(--r-lg); text-align: center; color: var(--text-muted); font-size: var(--fs-sm); }
 /* Card: header (first h3) / body / footer (last .actions: status left, buttons right) */
 .card { display: grid; gap: var(--s-3); align-content: start; min-width: 0; padding: var(--s-4); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-sm), var(--glow); }

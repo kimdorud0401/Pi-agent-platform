@@ -9,6 +9,7 @@ import type { Caller } from "../shared/types.ts";
 import { MAX_PATH } from "../shared/wiki.ts";
 import { AGENT_CALL_HEADER, fail, schemas, str } from "./ops.ts";
 import type { OpCtx, OpResult, Ops } from "./ops.ts";
+import { searchInput } from "./wiki.ts";
 import type { WikiCtx, WikiOps } from "./wiki.ts";
 
 export type McpDeps = {
@@ -41,6 +42,7 @@ export const TOOLS: ReadonlyArray<{ name: string; description: string; inputSche
   { name: "list_library_items", description: "List the items of a library category with their wiki page count and last wiki update (category code lists the code repositories of your profiles).", inputSchema: obj({ category: str }, ["category"]), outputSchema: out(["items"], { items: { type: "array" } }) },
   { name: "list_wiki_pages", description: "List the wiki pages of one item (path, title, bytes, updatedAt). Use category lot for a lot.", inputSchema: obj(wikiRef, ["category", "item"]), outputSchema: out(["pages"], { pages: { type: "array" } }) },
   { name: "read_wiki_page", description: "Read one wiki page as written (up to 1 MiB). path is relative to the item wiki folder, as list_wiki_pages gives it.", inputSchema: obj({ ...wikiRef, path: { type: "string", minLength: 1, maxLength: MAX_PATH } }, ["category", "item", "path"]), outputSchema: out(["path", "content"], { path: { type: "string" }, content: { type: "string" } }) },
+  { name: "search_wiki", description: "Find the wiki lines that contain q (2 to 100 characters, taken literally, case-insensitive) in the wiki-on categories you may read, optionally only one category or item. Gives category, item, path, title, line and text; open a hit with read_wiki_page. At most 50 hits, 5 per page; truncated is true when a limit stopped the search.", inputSchema: searchInput, outputSchema: out(["results", "truncated"], { results: { type: "array" }, truncated: { type: "boolean" } }) },
 ];
 
 const ajv = new Ajv({ allErrors: true, strict: false, addUsedSchema: false });
@@ -71,6 +73,7 @@ const run = (ops: Ops, wiki: WikiOps, ctx: OpCtx, wctx: WikiCtx, name: string, a
     case "list_library_items": return wiki.listItems(wctx, a as any);
     case "list_wiki_pages": return wiki.listWikiPages(wctx, a as any);
     case "read_wiki_page": return wiki.readWikiPage(wctx, a as any);
+    case "search_wiki": return wiki.searchWiki(wctx, a as any);
     default: return ops.abort(ctx, a as any);
   }
 };
@@ -123,7 +126,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                 else if (e.type === "tool_start") { flush(); notify("tool: " + String(e.name)); }
               };
               const setAudit = (x: object) => { audit = x as Record<string, string | string[]>; };
-              const wctx: WikiCtx = { caller, audit: setAudit };
+              const wctx: WikiCtx = { caller, audit: setAudit, signal: extra.signal };
               const ctx: OpCtx = { caller, audit: setAudit, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined };
               // An agent that gave up on send_message (its MCP timeout, or its own turn aborted) never reads the answer: stop the callee's turn.
               // noWait made this call the session's only work, so the abort normally hits this turn. People's calls keep running, as before.

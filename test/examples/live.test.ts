@@ -128,6 +128,10 @@ test("agent-api: 라이브러리와 lot 위키 목록·본문, 없는 카테고�
   assert.equal(pages.find((x) => x.path === "overview.md")!.title, "L7 개요");
   const pg = await api.wikiPage("lot", LOT, "sub/page2.md");
   assert.deepEqual(pg, { path: "sub/page2.md", content: "# 하위 페이지\n내용\n" });
+  assert.deepEqual(await api.searchWiki("하위 페이", { category: "lot", item: LOT }), { results: [{ category: "lot", item: LOT, path: "sub/page2.md", title: "하위 페이지", line: 1, text: "# 하위 페이지" }], truncated: false });
+  assert.deepEqual(await api.searchWiki("하위 페이"), { results: [{ category: "lot", item: LOT, path: "sub/page2.md", title: "하위 페이지", line: 1, text: "# 하위 페이지" }], truncated: false });
+  await assert.rejects(api.searchWiki("x"), (e: any) => e instanceof ApiError && e.status === 400);
+  await assert.rejects(api.searchWiki("하위", { category: "nope" }), (e: any) => e instanceof ApiError && e.status === 404 && e.message === "category not found");
 
   await assert.rejects(api.libraryItems("nope"), (e: any) => e instanceof ApiError && e.status === 404);
   await assert.rejects(api.wikiPage("lot", LOT, "missing.md"), (e: any) => e.status === 404);
@@ -138,7 +142,7 @@ test("mcp-client: 도구 이름과 모든 함수가 진짜 관문에서 동작�
   const mcp = await connectAgentMcp({ url, key });
   try {
     const tools = await mcp.tools();
-    assert.deepEqual(tools.map((t) => t.name).sort(), ["abort", "create_session", "get_history", "list_library", "list_library_items", "list_profiles", "list_sessions", "list_wiki_pages", "read_wiki_page", "send_message"]);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ["abort", "create_session", "get_history", "list_library", "list_library_items", "list_profiles", "list_sessions", "list_wiki_pages", "read_wiki_page", "search_wiki", "send_message"]);
     for (const t of tools) { isStr(t.description); assert.equal(t.inputSchema.type, "object"); }
     profileShape(await mcp.profiles());
     const s = await mcp.createSession(PROFILE, { name: "m", lot: LOT });
@@ -165,6 +169,8 @@ test("mcp-client: 도구 이름과 모든 함수가 진짜 관문에서 동작�
     assert.ok(pages.some((x) => x.path === "sub/page2.md"));
     for (const x of pages) { isStr(x.title); assert.equal(typeof x.bytes, "number"); isStr(x.updatedAt); }
     assert.deepEqual(await mcp.wikiPage("lot", LOT, "sub/page2.md"), { path: "sub/page2.md", content: "# 하위 페이지\n내용\n" });
+    assert.deepEqual(await mcp.searchWiki("하위 페이", { category: "lot" }), { results: [{ category: "lot", item: LOT, path: "sub/page2.md", title: "하위 페이지", line: 1, text: "# 하위 페이지" }], truncated: false });
+    await assert.rejects(mcp.searchWiki("하위", { category: "nope" }), (e) => e instanceof ToolError && /404: category not found/.test(e.message));
     await assert.rejects(mcp.libraryItems("nope"), (e) => e instanceof ToolError && /404/.test(e.message));
     await assert.rejects(mcp.wikiPage("lot", LOT, "missing.md"), (e) => e instanceof ToolError && /404: page not found/.test(e.message));
     await assert.rejects(mcp.history({ profile: PROFILE, id: "nope" }), (e) => e instanceof ToolError && /404/.test(e.message));
@@ -205,6 +211,10 @@ test("web-client: server.mjs가 화면을 내고 /v1을 넘기며, agent-web.js�
   const cats = await w.library();
   cats.forEach(catShape);
   assert.ok((await w.libraryItems("lot")).every((i: any) => typeof i.name === "string"));
+  mkdirSync(path.join(p.lotsRoot, LOT, "wiki/sub"), { recursive: true });
+  writeFileSync(path.join(p.lotsRoot, LOT, "wiki/sub/page2.md"), "# 하위 페이지\n내용\n");
+  assert.deepEqual(await w.searchWiki("하위 페이", { category: "lot" }), { results: [{ category: "lot", item: LOT, path: "sub/page2.md", title: "하위 페이지", line: 1, text: "# 하위 페이지" }], truncated: false });
+  await assert.rejects(w.searchWiki("x"), (e: any) => e instanceof WebApiError && e.status === 400);
   await assert.rejects(w.libraryItems("nope"), (e: any) => e instanceof WebApiError && e.status === 404);
   await w.deleteSession(s);
   await assert.rejects(w.send(s, "x"), (e: any) => e.status === 404);

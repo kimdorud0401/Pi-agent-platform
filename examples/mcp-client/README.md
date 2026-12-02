@@ -21,8 +21,11 @@
 | `list_library_items` | 카테고리의 항목과 위키 페이지 수 | `category` |
 | `list_wiki_pages` | 한 항목의 위키 페이지 목록 | `category`, `item` |
 | `read_wiki_page` | 위키 페이지 본문 | `category`, `item`, `path`(항목의 `wiki/` 폴더 기준) |
+| `search_wiki` | 볼 수 있는 위키에서 글이 든 줄 찾기 | `q`(2~100자), `category`(선택), `item`(선택) |
 
-위키 읽기 도구 넷은 세션을 만들지 않고, HTTP의 `GET /v1/library…` 넷과 같은 권한·본문·오류 문구를 쓴다. 보이지 않는 카테고리는 없는 카테고리와 똑같이 `error 404: category not found`로 답한다. lot의 위키는 `category`를 `lot`으로 준다. 쓰기와 원본 파일 읽기 도구는 없다.
+위키 도구 다섯은 세션을 만들지 않고, HTTP의 `GET /v1/library…` 다섯과 같은 권한·본문·오류 문구를 쓴다. 보이지 않는 카테고리는 없는 카테고리와 똑같이 `error 404: category not found`로 답한다. lot의 위키는 `category`를 `lot`으로 준다. 쓰기와 원본 파일 읽기 도구는 없다.
+
+`search_wiki`는 `q`를 글자 그대로(정규식 아님), 대소문자를 가리지 않고 찾는다. 위키가 켜진 카테고리의 페이지만 보고 `log.md`와 `code`는 뺀다. 답은 `{ results: [{ category, item, path, title, line, text }], truncated }`이고, 결과 50건, 한 페이지 5건, 페이지 2,000개, 3초 가운데 먼저 닿는 데서 멈추면 `truncated`가 `true`다. 관문 하나에서 검색이 이미 넷 돌고 있으면 `error 503: search is busy, try again`이다. 찾은 줄은 `read_wiki_page`로 연다.
 
 ## 에이전트에 등록하기
 
@@ -56,6 +59,7 @@ const session = await mcp.createSession("my-profile", { lot: "L7" });
 const answer = await mcp.send(session, "현재 이슈를 요약해줘", (p) => console.error(p)); // 진행을 받으려면 세 번째 인자
 const pages = await mcp.wikiPages("lot", "L7"); // 세션 없이 위키 읽기
 const page = await mcp.wikiPage("lot", "L7", pages[0].path);
+const { results } = await mcp.searchWiki("온도 이탈", { category: "lot" }); // [{ category, item, path, title, line, text }]
 await mcp.close();
 ```
 

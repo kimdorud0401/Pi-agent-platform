@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkRows, newlyWikiOn, parseProfiles, rawBody, rowsOf, showMenu, wikiTitle, wikiUrl } from "../../web/src/library.ts";
+import { checkRows, newlyWikiOn, parseProfiles, rawBody, rowsOf, searchable, searchUrl, showMenu, wikiTitle, wikiUrl } from "../../web/src/library.ts";
 import type { Row } from "../../web/src/library.ts";
 
 test("wikiUrl: lot도 새 라이브러리 주소를 쓴다", () => {
   assert.equal(wikiUrl("lot", "L1"), "/v1/library/lot/L1/wiki");
   assert.equal(wikiUrl("docs", "a b", "x/y z.md"), "/v1/library/docs/a%20b/wiki/x/y%20z.md");
+});
+
+test("searchUrl·searchable: 검색 글은 그대로 인코딩, 2~100자(글자 수)", () => {
+  assert.equal(searchUrl("온도 a&b?#"), "/v1/library/search?q=%EC%98%A8%EB%8F%84+a%26b%3F%23");
+  assert.deepEqual(["a", "ab", "가나", "😀", "😀😀", "x".repeat(100), "x".repeat(101)].map(searchable), [false, true, true, false, true, true, false]);
 });
 
 test("wikiTitle: lot은 항목 이름만", () => {

@@ -118,7 +118,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   // through categories(), the agent server's location check against this gateway's LIBRARY_ROOTS and private folders.
   const scriptRoot = scriptRootPath(cfg.scriptRoot, cfg.nfsRoot), roots = cfg.libraryRoots ?? [];
   const library = createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots, forbidden: sourceForbidden(cfg.nfsRoot, cfg.logRoot, scriptRoot, cfg.runDirs ?? []), scriptRoot, log: (m) => app.log.warn(m) });
-  const wiki = createWiki(p, library, roots.length ? { source: library } : {});
+  const wiki = createWiki(p, library, { log: (m) => app.log.warn(m), ...(roots.length ? { source: library } : {}) });
   const schedules = scheduleStore(p.schedulesDir);
   const scheduler = createScheduler({
     store: schedules, dir: p.schedulesDir, ops: cfg._scheduler?.ops ?? ops, users: cfg.users, instance: cfg.instance ?? "gw", log: (m) => app.log.warn(m), audit: (e) => audit.record(e),
@@ -136,8 +136,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   app.addHook("preClose", async () => scheduler.halt()); // no new run while requests drain; runs going on finish normally meanwhile
   // One hook, so the order is fixed: the leases go back first, then the audit lines of runs that ended until then are flushed.
   app.addHook("onClose", async () => {
-    try { await scheduler.stop(); }
-    finally { await Promise.race([audit.flush(), new Promise((r) => setTimeout(r, 5000).unref())]); } // a hung NFS write must not block shutdown
+    const bound = new Promise((r) => setTimeout(r, 5000).unref()); // one bound for both: a hung NFS write or lease release must not block shutdown
+    try { await Promise.race([scheduler.stop(), bound]); }
+    finally { await Promise.race([audit.flush(), bound]); }
   });
   type Params = { Params: { profile: string; id: string } };
 

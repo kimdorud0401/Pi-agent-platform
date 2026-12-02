@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { begin, createScheduler, due, finish, ITEM_GAP_MS, KEEP_RUNS, scheduleStore, slotAt, type Job, type Observed, type Schedule, type Scheduler, type SchedulerDeps, type ScheduleState } from "../../src/gateway/schedules.ts";
-import { renewLease } from "../../src/shared/lease.ts";
+import { readLease, renewLease } from "../../src/shared/lease.ts";
 import { createOps } from "../../src/gateway/ops.ts";
 import { writeJson } from "../../src/shared/json-file.ts";
 import type { Caller } from "../../src/shared/types.ts";
@@ -407,4 +407,67 @@ test("위키 깨움: 주인이 관리자가 아니면 그 카테고리 목록을
   await s.tick("wiki");
   assert.equal(listed, 1);
   await s.stop();
+});
+
+test("due 위키: 일찍 정렬되는 항목이 늘 바뀌어도 모든 항목이 돌아가며 실행(이름순으로 첫 항목만 고르던 굶김)", () => {
+  // a–h change every 3 minutes, a run takes 2 minutes, 3 hours, a check every minute (measured: a–d ran 15 times each, e–h never)
+  const names = ["a", "b", "c", "d", "e", "f", "g", "h"], T = at(10, 0), MIN = 60_000;
+  let st: ScheduleState = { armedAt: wikiS.armedAt, seen: {}, last: {}, runs: [] };
+  let busyUntil = 0, token = 0, cur: { item: string; token: string } | null = null;
+  const count: Record<string, number> = Object.fromEntries(names.map((n) => [n, 0]));
+  for (let t = 1; t <= 180; t++) {
+    const now = T + t * MIN, m = T + Math.floor(t / 3) * 3 * MIN, items = Object.fromEntries(names.map((n) => [n, m]));
+    if (cur && now >= busyUntil) { st = finish(st, cur.token, { ok: true }, { item: cur.item, mtime: m })!; cur = null; }
+    const r = due(wikiS, st, now, { running: !!cur, items });
+    st = r.state;
+    if (r.run && "mtime" in r.run) { const item = r.run.item, tk = String(++token); cur = { item, token: tk }; st = begin(st, r.run, tk, now)!; busyUntil = now + 2 * MIN; count[item]!++; }
+  }
+  assert.ok(names.every((n) => count[n]! > 0), JSON.stringify(count));
+  const c = Object.values(count);
+  assert.ok(Math.max(...c) - Math.min(...c) <= 1, JSON.stringify(count));
+});
+
+test("due 위키: 가장 오래 전에 실행한 항목을 먼저(실행한 적 없는 항목이 첫째, 같으면 이름순)", () => {
+  const last = { a: { m: 200, at: at(10, 2) }, b: { m: 200, at: at(10, 2) }, c: { m: 200, at: at(10, 2) } }, items = { a: 200, b: 200, c: 200 };
+  const run = (ran: Record<string, number>) => due(wikiS, wst({ seen: {}, ran, last }), at(10, 30), { running: false, items }).run;
+  assert.deepEqual(run({ a: at(10, 1), b: at(10, 0) }), { item: "c", mtime: 200 }); // c never ran
+  assert.deepEqual(run({ a: at(10, 1), b: at(10, 0), c: at(10, 2) }), { item: "b", mtime: 200 });
+  assert.deepEqual(run({}), { item: "a", mtime: 200 });
+});
+
+test("지금 실행은 위키 시각을 본 것으로 적지 않음: 그 앞의 아직 가라앉지 않은 갱신이 뒤에 깨움", async () => {
+  const dir = tmp(), store = scheduleStore(dir), wiki = sched({ kind: "wiki", category: "docs" }, at(10, 0));
+  await store.save(wiki);
+  await store.change(ID, () => ({ armedAt: wiki.armedAt, seen: { a: 100 }, last: {}, runs: [] }));
+  const f = fakeOps();
+  let clock = at(10, 1);
+  const s = mkScheduler(dir, { ops: f.ops, now: () => clock, items: async () => ({ a: 200 }) });
+  await s.tick("wiki"); // first sight of 200
+  await s.runNow(wiki, "a");
+  await settled(s);
+  assert.equal(f.made.length, 1);
+  const st = await store.state(ID);
+  assert.equal(st.seen!.a, 100); // the manual run took no version
+  assert.equal(st.runs[0]!.manual, true);
+  clock = at(10, 1) + ITEM_GAP_MS + 60_000;
+  await s.tick("wiki");
+  await settled(s);
+  assert.equal(f.made.length, 2);
+  assert.equal((await store.state(ID)).seen!.a, 200);
+  await s.stop();
+});
+
+test("멈춤이 시작되면 임대를 기다리던 차례는 표시도 세션도 만들지 않고 임대를 돌려줌", async () => {
+  const dir = tmp(), store = scheduleStore(dir), s1 = every5;
+  await store.save(s1);
+  await store.change(ID, () => armed5(at(10, 0)));
+  const f = fakeOps();
+  const s = mkScheduler(dir, { ops: f.ops, now: () => at(10, 5, 10) });
+  const started = s.runNow(s1).then(() => "started", (e) => e.statusCode); // awaiting the lease when stop() begins
+  await s.stop();
+  assert.equal(await started, 409);
+  assert.equal(f.made.length, 0);
+  const st = await store.state(ID);
+  assert.deepEqual([st.running, st.slot, st.runs], [undefined, at(10, 0), []]);
+  assert.equal(await readLease(path.join(dir, `${ID}.lease.json`)), null); // the lease went back
 });

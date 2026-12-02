@@ -503,6 +503,32 @@ test("갱신: 후임 n+1이 이미 지워졌어도 더 높은 세대가 있으�
   }
 });
 
+test("갱신: 목록이 후임 n+1을 숨겨도 n+1 파일을 직접 확인해 실패", async () => {
+  const { f, done } = await setup();
+  let m: { mock: { restore(): void } } | undefined;
+  const unmock = () => { m?.mock.restore(); m = undefined; syncBuiltinESMExports(); };
+  try {
+    await acquireLease(f, "R", "r:1", 30_000, () => 0);
+    // After R's read of gen 1, gen 2 appears but R's directory listing is stale and hides it: only a lookup of file 2 finds it.
+    let calls = 0;
+    const now = () => {
+      if (calls++ === 0) {
+        writeFileSync(`${f}.2`, JSON.stringify(lease("B", 1e12)));
+        const real = fsp.readdir as (...a: unknown[]) => Promise<string[]>;
+        m = mock.method(fsp, "readdir", async (...a: unknown[]) => (await real(...a)).filter((x) => !/\.2$/.test(x)));
+        syncBuiltinESMExports();
+      }
+      return 10;
+    };
+    assert.equal(await renewLease(f, "R", 30_000, now), false);
+    unmock();
+    assert.equal((await readLease(f, () => 10))?.owner, "B");
+  } finally {
+    unmock();
+    await done();
+  }
+});
+
 test("읽는 중 최고 세대가 지워지면 다시 읽어 실제 임대를 돌려줌", async () => {
   const { f, done } = await setup();
   let restore = () => {};

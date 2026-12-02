@@ -114,8 +114,13 @@ export async function renewLease(
   if (!cur.lease || cur.lease === "corrupt" || cur.lease.owner !== owner || expired(cur.lease, t)) return false;
   const own = gen(file, cur.gen);
   await writeJson(own, { ...cur.lease, expiresAt: t + ttlMs });
-  // A listing, not a check of file n+1: n+1 is pruned once n+3 exists, which is still higher than n. A read error throws and never lets renew succeed.
-  const successor = (await highestGen(file)) > cur.gen;
+  // Both checks: n+1 is pruned once n+3 exists (only the listing sees that), and an NFS client can serve a stale listing while a lookup of
+  // one name still reaches the server (only the n+1 lookup sees that). Only ENOENT means "not there"; any other error throws so renew does not succeed.
+  const next = await access(gen(file, cur.gen + 1)).then(() => true, (e) => {
+    if ((e as { code?: string }).code === "ENOENT") return false;
+    throw e;
+  });
+  const successor = next || (await highestGen(file)) > cur.gen;
   // If we stalled past the old expiry while writing, someone may have taken over: give the lease up.
   if (successor || now() >= cur.lease.expiresAt) {
     if (!successor) await writeJson(own, { ...cur.lease, expiresAt: 0 });

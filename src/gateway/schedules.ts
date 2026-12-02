@@ -265,7 +265,7 @@ export function createScheduler(d: SchedulerDeps) {
     d.audit({ event: "schedule_run", subject: s.owner, method: "POST", route: "schedule", status, target: s.id, profile: s.profile, ...(r.session ? { id: r.session } : {}), ...(lot ? { lot } : {}) });
     try {
       // The item's wiki time now: what this run wrote is not a new version for it. Unreadable: the time taken at the start stays.
-      const mtime = wiki && item ? (await d.items(wiki).catch(() => null))?.[item] : undefined;
+      const mtime = wiki && item && r.session ? (await d.items(wiki).catch(() => null))?.[item] : undefined; // no session: nothing wrote, nothing read
       if (await held()) await store.change(s.id, (st) => finish(st, token, r, mtime !== undefined ? { item: item!, mtime } : undefined));
       else d.log(`schedule ${s.id}: lease not held at the end of the run, result not recorded`);
     } catch (e) { d.log(`schedule ${s.id}: result not recorded (${why(e)})`); }

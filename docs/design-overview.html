@@ -924,7 +924,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>에이전트 유휴 종료</td><td>기본 600초</td><td>프로파일 <code>idleTimeoutSec</code></td></tr>
 <tr><td><a class="term" href="#g-10" data-term="임대">임대</a> 만료 / 갱신 주기</td><td>30초 / 10초 (약 25초 갱신 실패 시 스스로 중단)</td><td>고정</td></tr>
 <tr><td>로그인 유지</td><td>기본 8시간</td><td><code>SESSION_HOURS</code></td></tr>
-<tr><td>로그인 쿠키·웹훅 비밀값 길이</td><td>32바이트 이상</td><td><code>COOKIE_SECRET</code>, <code>BRIDGE_WEBHOOK_SECRET</code></td></tr>
+<tr><td>로그인 쿠키·웹훅 비밀값 길이</td><td>32바이트 이상</td><td><code>COOKIE_SECRET</code>, <code>BRIDGE_WEBHOOK_SECRET</code>, <code>BRIDGE_SEND_TOKEN</code></td></tr>
 <tr><td>실시간 흐름 연결 유지 신호</td><td>15초마다</td><td>고정</td></tr>
 <tr><td>관문의 재시도</td><td>다른 서버로 최대 3번, 담당 서버 안내(409)는 한 번 따라감</td><td>고정</td></tr>
 <tr><td>컨테이너 메모리 / 프로세스 수</td><td><code>1g</code> / 256</td><td><code>CONTAINER_MEMORY</code> / <code>CONTAINER_PIDS</code></td></tr>
@@ -1650,10 +1650,10 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 
 <h3 id="s5-acct">계정과 권한 배치</h3>
 <div class="tbl"><table><caption>표 33. 서비스 계정 (이름·번호는 예시, 모든 호스트에서 같은 uid/gid)</caption><thead><tr><th>계정</th><th>쓰는 곳</th><th>로그인</th><th>NFS에서 쓰는 곳</th><th>환경 파일의 비밀값</th></tr></thead><tbody>
-<tr><td><code>gw</code></td><td>관문</td><td>없음</td><td><code>auth/</code>(혼자: 키·사용자·모델 서버·MCP 등록부·하루 한도 <code>limits.json</code>), <code>audit/</code>·<code>feedback/</code>·<code>skill-library/</code>·<code>schedules/</code>(혼자),<code>registry/</code>(자료 라이브러리 등록부 쓰기), <code>profiles/</code>(관리 화면 저장), <code>usage/</code> 읽기</td><td><code>INTERNAL_TOKEN</code>, <code>COOKIE_SECRET</code>(쿠키 서명 + 키 암호화)</td></tr>
+<tr><td><code>gw</code></td><td>관문</td><td>없음</td><td><code>auth/</code>(혼자: 키·사용자·모델 서버·MCP 등록부·하루 한도 <code>limits.json</code>), <code>audit/</code>·<code>feedback/</code>·<code>skill-library/</code>·<code>schedules/</code>(혼자),<code>registry/</code>(자료 라이브러리 등록부 쓰기), <code>profiles/</code>(관리 화면 저장), <code>usage/</code> 읽기</td><td><code>INTERNAL_TOKEN</code>, <code>COOKIE_SECRET</code>(쿠키 서명 + 키 암호화), <code>BRIDGE_SEND_TOKEN</code>(예약을 메신저로 보낼 때)</td></tr>
 <tr><td><code>agent</code></td><td>에이전트 서버</td><td>없음</td><td><code>sessions/</code>, <code>servers/</code>, <code>usage/</code>, <code>code/</code>(코드 저장소를 켤 때), lot·카테고리 폴더 만들기만</td><td><code>INTERNAL_TOKEN</code></td></tr>
 <tr><td><code>structurer</code></td><td>로그 구조화</td><td>없음</td><td><code>lots/</code>, <code>library/</code>(카테고리 위키), <code>usage/</code></td><td>위키 프로파일의 <code>models.json</code>(읽기)</td></tr>
-<tr><td><code>bridge</code></td><td>메신저 연결</td><td>없음</td><td><code>bridge/</code></td><td><code>BRIDGE_KEY</code>, <code>BRIDGE_WEBHOOK_SECRET</code></td></tr>
+<tr><td><code>bridge</code></td><td>메신저 연결</td><td>없음</td><td><code>bridge/</code></td><td><code>BRIDGE_KEY</code>, <code>BRIDGE_WEBHOOK_SECRET</code>, <code>BRIDGE_SEND_TOKEN</code>(예약의 답을 받을 때. <code>INTERNAL_TOKEN</code>은 받지 않음)</td></tr>
 <tr><td><code>review</code>(쓸 때만)</td><td>리뷰 연결</td><td>없음</td><td><code>review/</code></td><td><code>REVIEW_KEY</code>, <code>GITHUB_TOKEN</code>, <code>GITHUB_WEBHOOK_SECRET</code>/<code>REVIEW_TRIGGER_KEY</code></td></tr>
 <tr><td><code>ops</code></td><td>운영자(사람)</td><td>있음</td><td><code>runtime/</code>, <code>profiles/</code>, <code>systems.json</code>, <code>run_script/</code>(준비된 스크립트를 쓸 때. agent는 읽기·실행만)</td><td>—</td></tr>
 <tr><td>그룹 <code>agentsvc</code></td><td><code>gw</code>와 <code>agent</code>만</td><td>—</td><td><code>runtime/</code> 읽기용</td><td>—</td></tr>

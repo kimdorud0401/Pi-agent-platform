@@ -399,6 +399,10 @@ test("위키 깨움: 주인이 관리자가 아니면 그 카테고리 목록을
   const s = mkScheduler(dir, { ops: fakeOps().ops, now: () => at(10, 1), resolve: async () => ({ ...admin, admin: isAdmin }), items: async () => { listed++; return { a: 1 }; } });
   await s.tick("wiki");
   assert.equal(listed, 0);
+  await s.runNow(wiki, "a"); // fails on the owner check; its end reads no listing either
+  await settled(s);
+  assert.equal((await store.state(ID)).runs[0]!.error, "owner is no longer an admin");
+  assert.equal(listed, 0);
   isAdmin = true;
   await s.tick("wiki");
   assert.equal(listed, 1);

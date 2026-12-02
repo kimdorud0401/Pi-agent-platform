@@ -136,6 +136,20 @@ test("list: meta.json is re-read only when mtime, size or inode changed", async 
   assert.equal(cache.has(`p1/${a.id}`), false);
 });
 
+test("list: when the profile's sessions folder is gone, its cache entries go too", async () => {
+  const { mk, p } = setup();
+  const m = mk("s1");
+  await m.start();
+  const a = await m.create(plain());
+  const cache = (m as any).metaCache as Map<string, unknown>;
+  cache.set("other/x", { key: "k", meta: {} }); // another profile's entry stays
+  assert.equal((await m.list("p1")).length, 1);
+  assert.equal(cache.has(`p1/${a.id}`), true);
+  rmSync(p.sessionsRoot("p1"), { recursive: true });
+  assert.deepEqual(await m.list("p1"), []);
+  assert.deepEqual([...cache.keys()], ["other/x"]);
+});
+
 test("send가 답을 돌려주고 lastUsedAt이 갱신됨", async () => {
   const { mk } = setup();
   const m = mk("s1");

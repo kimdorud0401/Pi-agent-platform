@@ -367,8 +367,8 @@ export class SessionManager {
     try {
       names = await readdir(this.p.sessionsRoot(profile));
     } catch (e: any) {
-      if (e.code === "ENOENT") return [];
-      throw e;
+      if (e.code !== "ENOENT") throw e;
+      names = []; // falls through to the sweep below: the folder is gone, so are its cache entries
     }
     const root = this.p.sessionsRoot(profile);
     const metas = await Promise.all(names.map(async (n) => {

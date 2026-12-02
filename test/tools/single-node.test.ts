@@ -40,6 +40,7 @@ test("단일 노드: 비밀값을 채우고 관문·에이전트 서버를 띄�
     const saved = readFileSync(l.file, "utf8");
     assert.match(saved, /^INTERNAL_TOKEN=\S{40,}$/m);
     assert.match(saved, /^COOKIE_SECRET=\S{40,}$/m);
+    assert.match(saved, /^BRIDGE_SEND_TOKEN=\S{40,}$/m);
     assert.ok(existsSync(path.join(l.root, "nfs", "agent", "servers")));
     assert.ok(existsSync(path.join(l.root, "run", "gateway.log")));
     assert.match(l.out(), /log-structurer not started \(profile "lot-wiki" not found/);
@@ -50,6 +51,22 @@ test("단일 노드: 비밀값을 채우고 관문·에이전트 서버를 띄�
   assert.equal(await l.exited, 0);
   assert.equal(await status(`http://127.0.0.1:${gw}/auth/me`), 0);
   assert.equal(await status(`http://127.0.0.1:${agent}/internal/health`), 0);
+});
+
+test("단일 노드: 메신저 연결을 띄우면 관문(BRIDGE_URL 자동)과 메신저 연결이 파일의 BRIDGE_SEND_TOKEN을 받음", async () => {
+  const gw = await freePort(), agent = await freePort(), bridge = await freePort();
+  const l = launch(`GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nBRIDGE_PORT=${bridge}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\nBRIDGE_KEY=k\nBRIDGE_WEBHOOK_SECRET=${"w".repeat(32)}\nBRIDGE_REPLY_URL=http://127.0.0.1:1/r\nBRIDGE_SEND_TOKEN=\n`);
+  const send = (token: string) => fetch(`http://127.0.0.1:${bridge}/internal/send`, { method: "POST", headers: { "content-type": "application/json", "x-bridge-token": token }, body: "{}" }).then((r) => r.status, () => 0);
+  try {
+    // The gateway refuses to start with BRIDGE_URL and no BRIDGE_SEND_TOKEN, so its being up shows it got the value.
+    await until(async () => (await status(`http://127.0.0.1:${gw}/auth/me`)) === 401);
+    const token = /^BRIDGE_SEND_TOKEN=(\S+)$/m.exec(readFileSync(l.file, "utf8"))![1]!;
+    await until(async () => (await send("t")) === 401);
+    assert.equal(await send(token), 400); // past the token check: only the empty body is refused
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
 });
 
 test("단일 노드: WIKI_PROFILE 프로파일이 있으면 로그 구조화 서비스도 띄움", async () => {

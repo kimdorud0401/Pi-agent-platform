@@ -23,6 +23,7 @@ const paths = {
   sessions: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01",
   servers: "M2.5 3h11v4h-11V3ZM2.5 9h11v4h-11V9ZM5 5h.01M5 11h.01",
   status: "M1.5 8h3l2-4.5 3 9 2-4.5h3",
+  clock: "M8 14a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM8 4.75V8l2.25 1.5",
   usage: "M2.5 13.5h11M4.5 11V8M8 11V4M11.5 11V6.5",
   audit: "M5.5 2.5h5v2h-5v-2ZM5.5 3.5h-2v10h9v-10h-2M5.5 8h5M5.5 10.5h3",
   chevron: "M9.5 4 5.5 8l4 4",

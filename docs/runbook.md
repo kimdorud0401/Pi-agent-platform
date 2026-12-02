@@ -80,6 +80,8 @@
 | 자료 라이브러리 | lot 말고도 다른 자료 폴더를 등록해 세션이 읽게 하는 기능(21장) |
 | 카테고리 | 자료 라이브러리에 등록한 자료 폴더 하나. 그 바로 아래 폴더 하나하나가 **항목**입니다. `lot`은 처음부터 있는 카테고리입니다 |
 | 등록부 | 카테고리 목록 파일(`registry/library.json`) |
+| 예약 | 정해진 때에 정해진 프로파일로 세션을 하나 만들어 정해진 글을 보내고, 답을 정해진 곳에 전하는 약속 하나. 관리자만 만들고 고칩니다(24장) |
+| 깨움 | 예약을 실행하게 하는 일. 정해진 시각이 되는 것(매일 몇 시, N분마다)과 한 카테고리의 항목 위키가 갱신되는 것 두 가지가 있습니다 |
 | 추가 경로 | 세션이 자기 세션 폴더 밖에서 읽거나 쓸 수 있게 허락한 폴더(19장) |
 | 워크스페이스 | 세션의 작업 폴더를 세션 폴더 대신 정한 폴더(19장) |
 | 코드 저장소 | 세션이 `code_at` 도구로 읽는 git 저장소(20장) |
@@ -183,7 +185,7 @@
 1. 폴더를 모두 만듭니다.
    ```sh
    # 중괄호 { } 로 여러 이름을 한 번에 쓰는 것은 bash 문법입니다(sh, dash에서는 중괄호가 든 이름 하나가 그대로 생깁니다)
-   mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,feedback}
+   mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,feedback,schedules}
    ```
    `<NFS>/agent/` 아래에 필요한 폴더 열두 개를 만듭니다. `<NFS>`는 공유 저장소를 마운트한 경로로 바꿉니다.
 
@@ -239,14 +241,15 @@
    - 셋째 줄은 앞으로 생길 `library.json`에 같은 권한이 붙게 합니다.
    `<NFS>/agent/` 자체에는 `gw`의 쓰기를 주지 않습니다.
 
-7. 관문만 쓰는 폴더 네 개를 `gw`에 줍니다.
+7. 관문만 쓰는 폴더 다섯 개를 `gw`에 줍니다.
    ```sh
    chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
    chown gw:gw        <NFS>/agent/audit && chmod 700 <NFS>/agent/audit
    chown gw:gw        <NFS>/agent/feedback && chmod 700 <NFS>/agent/feedback
    chown gw:gw        <NFS>/agent/skill-library && chmod 700 <NFS>/agent/skill-library
+   chown gw:gw        <NFS>/agent/schedules && chmod 700 <NFS>/agent/schedules
    ```
-   차례대로 인증 정보, 감사 로그, 답 평가, 스킬 보관함입니다. 관문만 읽고 씁니다. 스킬은 프로파일로 복사되므로 `agent` 계정은 스킬 보관함에 접근할 필요가 없습니다.
+   차례대로 인증 정보, 감사 로그, 답 평가, 스킬 보관함, 예약(24장)입니다. 관문만 읽고 씁니다. 스킬은 프로파일로 복사되므로 `agent` 계정은 스킬 보관함에 접근할 필요가 없습니다.
 
 8. 사용량 폴더를 만듭니다.
    ```sh
@@ -350,6 +353,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `skill-library/` (`<스킬>/SKILL.md` 외) | 관문 | 관문만(스킬은 프로파일로 복사되므로 `agent` 계정은 접근할 필요가 없습니다) |
+| `schedules/` (`<id>.json`: 예약 내용, `<id>.state.json`: 실행 기록, `<id>.lease.json.<n>`: 임대. 24장) | 관문(관리 화면의 저장과 실행 기록. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
 | `code/` (`<이름>/repo.git`, `at/`, `pr/`, `tmp/` 등. 20장) | 에이전트 서버 | 에이전트 서버. 세션은 `code/<이름>/at/`만 읽고, `codePullRequests`를 켠 프로파일의 세션은 `code/<이름>/pr/`도 읽습니다(`repo.git`·`tmp/`는 허용 목록에도 컨테이너 연결에도 없음) |
 | `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도), 로그 구조화 서비스 | 관문(사용량 화면). 세션의 읽기 도구는 경로 차단에 막힙니다(어느 허용 목록에도, 컨테이너 연결 폴더에도 없음) |
 | `bridge/` (`conversations/`, `seen/`. 15장) | 메신저 연결 | 메신저 연결, 관문(파일 수만) |
@@ -452,6 +456,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 1. 한 대에 SIGTERM(종료해 달라는 신호)을 보냅니다. 그 서버는 비우기 종료를 합니다(7장). 그 서버에서 처리 중이던 요청은 503으로 끝날 수 있으므로 호출하는 쪽은 다시 시도해야 합니다.
 2. 관문은 그동안 다른 서버로 보냅니다. 임대는 지금 이 세션을 맡은 서버가 누구인지 적어 둔 파일입니다. 내려간 서버는 그 임대를 반환합니다. 그러면 다음 요청을 받은 다른 서버가 세션 파일로 이어서 처리합니다.
 3. 그 서버가 완전히 다시 뜬 것을 `/internal/health` 응답(7장)으로 확인한 뒤 다음 대로 넘어갑니다.
+
+주의: 예약(24장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/schedules/`를 만들어 `gw`에 줍니다(1장 7단계). 관문 계정은 이 폴더를 스스로 만들지 못해, 없으면 예약의 첫 저장이 500 `schedule store is not writable`입니다.
 
 아래 두 경우는 롤링으로 하지 않습니다. 오래된 버전에서 올릴 때만 해당합니다.
 
@@ -763,6 +769,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | 관문 `COOKIE_SECRET must be at least 32 bytes` | 비밀값이 짧습니다 | 32바이트 이상으로 바꿉니다 |
 | 관문 `PUBLIC_URL is required when COOKIE_SECRET is set` | 로그인을 켰는데 주소가 없습니다 | `PUBLIC_URL`을 넣습니다 |
 | 관문 `invalid PUBLIC_URL (need http:// or https://): …` | 주소 모양이 틀렸습니다 | `https://...` 모양으로 씁니다 |
+| 관문 `invalid BRIDGE_URL (need http:// or https:// with no path, query or fragment)` | 메신저 연결 주소의 모양이 틀렸거나 경로·질의·조각이 붙었습니다. 값은 찍지 않습니다 | `http://<호스트>:<포트>` 모양으로 쓰거나 비웁니다(24장) |
+| 관문 `BRIDGE_SEND_TOKEN is required when BRIDGE_URL is set`, `BRIDGE_SEND_TOKEN must be at least 32 bytes` | `BRIDGE_URL`에 짝이 되는 비밀값이 없거나 짧습니다 | 메신저 연결과 같은 32바이트 이상의 값을 넣습니다(24장) |
 | 관문 `PUBLIC_URL is http:// but cookies are Secure: …` | 로그인 쿠키는 https에서만 브라우저가 보내도록 표시되어 있는데 주소는 http라서 로그인이 유지되지 않습니다 | https 주소를 쓰거나, 로컬 개발에서만 `COOKIE_SECURE=false`를 넣습니다 |
 | 관문 `WEB_DIR has no index.html: …` | 화면 폴더가 비었습니다 | `npm run build:web`을 하거나 경로를 고칩니다(11장) |
 | 에이전트 서버 `<이름> must be an integer between <최소> and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_*`, `SCRIPT_TIMEOUT_SEC` 값이 범위 밖입니다(최소는 1이고 `DRAIN_SEC`만 0) | 표의 범위로 고칩니다 |
@@ -805,6 +813,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `MCP_COMMAND_SERVERS` | 아니오 | false | `true`면 관리 화면 **MCP**에서 명령(stdio) MCP 서버를 등록할 수 있습니다. 에이전트 서버에서 명령이 실행되므로 필요한 설치에서만 켭니다(17장 "참고: 명령 서버") |
 | `WEB_DIR` | 아니오 | `<저장소>/web/dist`(있을 때) | 화면 파일 폴더. 지정했는데 `index.html`이 없으면 시작 실패 |
 | `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots`, `<NFS>/agent/library` | lot과 자료 라이브러리의 결과 폴더(위키와 `state.json`)를 두는 곳. 관문은 위키 API와 현황 화면에서 이곳을 읽습니다. 에이전트 서버, 로그 구조화 서비스와 같은 값을 줍니다(14장 "위키 저장 위치 바꾸기") |
+| `BRIDGE_URL` | 아니오 | 끔 | 메신저 연결의 주소(예: `http://127.0.0.1:8083`). 예약의 답을 그 서비스의 `POST /internal/send`로 넘깁니다(24장). 비우면 대화방을 적은 예약의 저장이 422 `conversation needs BRIDGE_URL and BRIDGE_SEND_TOKEN on the gateway`입니다. `http://`나 `https://`가 아니거나 경로·질의·조각이 있으면 시작 실패 `invalid BRIDGE_URL (need http:// or https:// with no path, query or fragment)`. 있으면 `BRIDGE_SEND_TOKEN`도 있어야 합니다(없으면 시작 실패 `BRIDGE_SEND_TOKEN is required when BRIDGE_URL is set`) |
+| `BRIDGE_SEND_TOKEN` | `BRIDGE_URL`이 있으면 예 | 없음 | 메신저 연결의 `/internal/send`에 보내는 비밀값. 32바이트 이상(아니면 시작 실패 `BRIDGE_SEND_TOKEN must be at least 32 bytes`). 메신저 연결에 같은 값을 줍니다. 관문과 메신저 연결 말고는 어디에도 주지 않습니다(`INTERNAL_TOKEN`과 다른 값) |
 | `LIBRARY_ROOTS` | 아니오 | 끔 | **[바뀜 2026-12-02]** `LIBRARY_SOURCE_VIEW=true`와 함께 주면 위키 없는 카테고리의 원본 보기(21장 "원본 보기")를 켭니다. 그때만 읽고 검사합니다. 에이전트 서버와 같은 형식·검사·문구(`LIBRARY_ROOTS: "<경로>" is not an absolute path` 등)이고, 관문은 스크립트 뿌리(`SCRIPT_ROOT`)와 실행 폴더(관문에 준 `LOCAL_RUN_DIR`·`WIKI_RUN_DIR`, 그리고 `<임시 폴더>/lot-wiki-run`)와 겹치는 루트도 거절합니다. 켜면 관문 계정에 그 폴더의 읽기 권한이 필요합니다. 스위치가 없으면 이 값을 읽지 않고(틀린 값이어도 시작합니다) 원본 보기 두 경로가 404 `source view is off`이며 나머지는 전과 같습니다 |
 | `LIBRARY_SOURCE_VIEW` | 아니오 | 끔 | **[바뀜 2026-12-02]** 원본 보기의 스위치입니다. 정확히 `true`일 때만 켜지고(`MCP_COMMAND_SERVERS`와 같은 규칙, `1`·`TRUE`는 꺼짐) `LIBRARY_ROOTS`도 있어야 합니다. 단일 노드는 한 설정 파일을 모든 서비스에 넘기므로, 세션용으로 `LIBRARY_ROOTS`만 적은 설치에서는 켜지지 않습니다 |
 
@@ -2337,6 +2347,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `ALLOWED_USERS` | 아니오 | 비움(전원) | 쉼표로 나눈 메신저 사용자 ID. 앞뒤 공백과 빈 항목은 버립니다 |
 | `MAX_REPLY_CHARS` | 아니오 | 4000 | 답을 이 글자 수 이하로 나눠 보냅니다. 2 이상 정수 |
 | `REPLY_TIMEOUT_SEC` | 아니오 | 600 | 관문에 넘기는 `timeoutSec`. 1~3600 정수. 관문 호출의 소켓 제한은 이 값 + 30초 |
+| `BRIDGE_SEND_TOKEN` | 아니오 | 끔 | 관문과 같은 값(32바이트 이상, 짧으면 시작 실패 `BRIDGE_SEND_TOKEN must be at least 32 bytes`). 있으면 관문의 예약이 답을 보내는 내부 경로 `POST /internal/send`가 켜집니다(아래 "참고: 관문이 보내는 글"). 비우면 그 경로가 없습니다(404). 이 서비스는 `INTERNAL_TOKEN`을 읽지 않으니 주지 않습니다 |
 
 ### 참고: 키에 대해
 
@@ -2351,6 +2362,17 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 헤더: `X-Timestamp`는 유닉스 초(10진 정수, 서비스 시각과 ±300초 안). `X-Signature: sha256=<hex>`는 `<timestamp>.<원본 본문>`에 대한 HMAC-SHA256(비밀값 `BRIDGE_WEBHOOK_SECRET`)입니다. 본문은 보낸 바이트 그대로 서명합니다.
 - 응답: 200(받음, 무시, 중복, `ALLOWED_USERS` 밖의 사용자. 본문은 빈 값), 401 `{"error":"unauthorized"}`(서명·시각·헤더 문제), 503 `{"error":"state store unavailable"}`(NFS 상태 저장소 오류. 같은 요청을 다시 보내면 그때 처리됩니다).
 - 답: `BRIDGE_REPLY_URL`에 `POST {"conversation","text"}`를 같은 방식으로 서명해 보냅니다(`x-timestamp`, `x-signature`). 제한 시간 10초. 2xx가 아니면 실패로 남습니다.
+
+### 참고: 관문이 보내는 글 (`/internal/send`)
+
+관문의 예약(24장)이 답을 대화방에 보낼 때 쓰는 내부 경로입니다. 이 서비스에 `BRIDGE_SEND_TOKEN`이 있을 때만 있습니다. 이 서비스는 바깥 웹훅을 받는 곳이라, 에이전트 서버가 어떤 호출자로든 받아 주는 `INTERNAL_TOKEN` 대신 관문과 이 서비스만 아는 값을 씁니다.
+
+- 받는 주소: `POST <서비스 주소>/internal/send`. 헤더 `x-bridge-token`이 `BRIDGE_SEND_TOKEN`과 같아야 합니다(시간이 일정한 비교).
+- 본문(JSON): `{"conversation","text"}`. `conversation`은 1~200자, `text`는 빈 글이 아니어야 합니다.
+- 답: 204(보냄), 401 `{"error":"unauthorized"}`(토큰이 없거나 틀림), 400 `{"error":"conversation and text required"}`(본문 모양), 502 `{"error":"messenger send failed"}`(메신저의 답 주소가 실패. 남은 조각은 보내지 않습니다).
+- 긴 글은 채팅의 답과 같이 `MAX_REPLY_CHARS` 단위로 나눠 차례로 보냅니다. 연결된 세션과 상관없이 적힌 대화방으로 보냅니다.
+- 로그: 보내면 `"internal send"` 한 줄에 대화방과 글자 수(`chars`)만, 실패하면 `"internal send failed"`에 대화방, 글자 수, 오류 코드만 남깁니다. 글 내용은 남기지 않습니다.
+- 대화방의 채팅 차례와 섞일 수 있습니다. 예약의 답이 질문과 그 답 사이에 끼어 올 수 있습니다.
 
 ### 참고: 명령
 
@@ -2434,7 +2456,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
    실행기(`tools/single-node.mjs`)는 Node와 `node_modules`가 있는지 먼저 보고, 없으면 이유를 출력하고 끝납니다.
    `tools/pi-runtime/`에 Pi가 설치되어 있고 `<NFS_ROOT>/agent/runtime/pi/<버전>` 폴더가 아직 없으면, 그 폴더를 통째로 복사하고 `[start] installed Pi <버전> to <경로>`를 출력합니다(처음 한 번, 수십 초 걸릴 수 있습니다). 옆 폴더(`<버전>.tmp-<pid>`)에 복사한 뒤 이름을 바꾸므로, 중간에 끊겨도 반쯤 된 폴더가 설치된 것으로 보이지 않습니다. 버전 폴더가 이미 있으면 건드리지 않습니다.
 
-2. 처음 실행하면 저장소에 `single-node.env`가 생깁니다. 실행기가 `single-node.env.example`을 복사하고, `NFS_ROOT` 기본값을 적고, 비어 있는 `INTERNAL_TOKEN`·`COOKIE_SECRET`을 무작위 값으로 채웁니다.
+2. 처음 실행하면 저장소에 `single-node.env`가 생깁니다. 실행기가 `single-node.env.example`을 복사하고, `NFS_ROOT` 기본값을 적고, 비어 있는 `INTERNAL_TOKEN`·`COOKIE_SECRET`·`BRIDGE_SEND_TOKEN`을 무작위 값으로 채웁니다.
 
 주의: `single-node.env`에는 비밀값이 들어 있습니다. git에 올리지 않습니다(`.gitignore`에 있습니다). 다른 사람과 나누지 않습니다.
 
@@ -2478,11 +2500,11 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 파일의 모든 값이 모든 서비스에 환경 변수로 넘어갑니다. 그래서 4장, 13장, 14장, 15장, 19~21장, 23장의 변수(`MAX_ACTIVE`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CODE_REPOS_FILE`, `SCRIPT_ROOT`, `WIKI_*`, `BRIDGE_*` 등)를 이 파일에 적으면 됩니다. 예시 파일에 주석으로 들어 있는 것도 있습니다. **[바뀜 2026-12-02]** `LIBRARY_ROOTS`도 관문에 넘어가지만 관문의 원본 보기(21장)는 `LIBRARY_SOURCE_VIEW=true`를 함께 적어야 켜집니다. `LIBRARY_ROOTS`만 적어 둔 채로 올리면 원본 보기는 꺼진 채입니다.
 - **`NFS_ROOT`** 기본값은 Windows `C:/nfs`, Linux `data/nfs`(저장소 기준)이고 처음 만들 때 파일에 적힙니다. 다른 폴더(예: `D:/agent-nfs`, `/srv/nfs`)로 바꾸면 다음 실행부터 그곳을 씁니다. 기존 데이터는 옮기지 않으니 직접 옮깁니다. 값을 비우면 다시 기본값을 씁니다.
 - `LOG_ROOT`, `RUN_LOG_DIR`(서비스 로그 폴더)의 기본은 저장소 아래 `data/lot-logs`, `data/run-logs`입니다.
-- 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`와 로그 폴더)는 실행기가 만듭니다.
+- 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`와 로그 폴더)는 실행기가 만듭니다.
 - **포트**: `GATEWAY_PORT`(기본 8080), `AGENT_PORT`(기본 8081), `BRIDGE_PORT`(기본 8083). 밖에서 접속하는 것은 관문뿐입니다.
 - **띄우는 것**:
   - 에이전트 서버: `PORT=<AGENT_PORT>`, `ADVERTISE_ADDR=127.0.0.1:<AGENT_PORT>`, `DRAIN_SEC`은 파일에 없으면 10초(실행기의 15초 종료 대기 안에 끝나도록).
-  - 관문: `PORT=<GATEWAY_PORT>`.
+  - 관문: `PORT=<GATEWAY_PORT>`, 파일의 `BRIDGE_SEND_TOKEN`. 메신저 연결도 띄우면(`BRIDGE_KEY`가 있으면) `BRIDGE_URL`을 `http://127.0.0.1:<BRIDGE_PORT>`로 자동(파일에 `BRIDGE_URL`이 있으면 그 값). 메신저 연결도 파일의 `BRIDGE_SEND_TOKEN`을 받으므로 예약의 답을 대화방에 보낼 수 있습니다(24장). `BRIDGE_SEND_TOKEN`은 관문과 메신저 연결에만 넘기고, 그 밖의 설정은 비밀값을 포함해 모든 서비스가 같이 받습니다.
   - 로그 구조화 서비스: `NFS_ROOT/agent/profiles/<WIKI_PROFILE>/profile.json`(기본 `lot-wiki`)이 있을 때만. 실행 중에 프로파일을 만들면 실행기를 다시 시작합니다.
   - 메신저 연결: `BRIDGE_KEY`가 있을 때만. `PORT=<BRIDGE_PORT>`, `GATEWAY_URL`은 `http://127.0.0.1:<GATEWAY_PORT>`로 자동.
   - 빠진 것은 이유를 한 줄 출력합니다.
@@ -2665,7 +2687,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
    이 명령은 백업을 `<NFS>/agent/` 아래로 복사합니다. `<백업 위치>`는 백업을 둔 폴더입니다.
    - `-aAX`는 권한, ACL, 확장 속성을 그대로 옮깁니다.
    - `--numeric-ids`는 계정을 이름 대신 번호로 맞춥니다. 복구하는 호스트에서 계정 번호가 달라도 소유자가 바뀌지 않습니다.
-3. **1장의 소유자와 ACL을 다시 적용합니다**(`auth/`·`audit/`·`feedback/`·`skill-library/`는 `gw` 700, `sessions/`는 `agent`, `usage/`는 2750 등).
+3. **1장의 소유자와 ACL을 다시 적용합니다**(`auth/`·`audit/`·`feedback/`·`skill-library/`·`schedules/`는 `gw` 700, `sessions/`는 `agent`, `usage/`는 2750 등).
    - 권한이 어긋나면 프로파일 저장이 500으로 실패하거나 에이전트가 프로파일을 읽지 못합니다.
    - 백업에 없는 폴더(`servers/` 등)는 1장의 `mkdir`로 만듭니다.
 4. 환경 변수를 되돌립니다. `INTERNAL_TOKEN`은 관문과 에이전트 서버가 같아야 합니다. `COOKIE_SECRET`은 백업 때와 같은 값을 씁니다.
@@ -2700,6 +2722,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `profiles/` | 프로파일. `<프로파일>/agent/models.json`에 모델 서버 접속 키가 들어 있습니다 |
 | `sessions/` | 세션 대화와 `<프로파일>/<id>/uploads/`(첨부 파일), `lease.json.<n>` |
 | `skill-library/` | 스킬 보관함 |
+| `schedules/` | 예약의 내용(`<id>.json`)과 실행 기록(`<id>.state.json`). 임대 파일(`<id>.lease.json.<n>`)은 빼도 됩니다(24장) |
 | `systems.json` | 로그 구조화 서비스의 시스템 목록(14장). 없으면 건너뜁니다 |
 | `lots/` | 구조화 결과(`wiki/`, `state.json`). `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`로 옮겼으면(14장 "위키 저장 위치 바꾸기") 옮긴 폴더를 따로 백업합니다. `<NFS>/agent/` 밖일 수 있습니다 |
 | `registry/`, `library/` | 자료 라이브러리의 등록부(`registry/library.json`. 관리 화면이나 손으로 쓴 파일이라 원본에서 다시 만들 수 없습니다)와 카테고리별 구조화 결과(`<카테고리>/<항목>/wiki/`, `state.json`). 쓰지 않으면 없습니다(21장) |
@@ -2727,6 +2750,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `COOKIE_SECRET` | 관문(32바이트 이상) | 로그인 쿠키가 모두 무효가 되어 다시 로그인해야 합니다. 인증키는 `keys.json`에 해시로 남아 그대로 동작하지만, 암호화해 둔 원문은 풀 수 없어 관리 화면에서 키 원문을 볼 수 없습니다 |
 | `BRIDGE_KEY` | 메신저 연결(관문이 발급한 키 원문) | 메신저가 관문에 인증하지 못합니다. 원문을 잃었으면 새 키를 발급해 넣습니다 |
 | `BRIDGE_WEBHOOK_SECRET` | 메신저 연결과 메신저(같은 값) | 서명이 맞지 않아 웹훅이 401이 됩니다. 새 값을 양쪽에 넣습니다 |
+| `BRIDGE_SEND_TOKEN` | 관문과 메신저 연결(같은 값, 예약을 메신저로 보낼 때만) | 예약의 답이 메신저로 가지 않고 실행 기록에 `messenger bridge answered 401`이 남습니다. 새 값을 양쪽에 넣고 다시 시작합니다 |
 | `REVIEW_KEY`, `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, `REVIEW_TRIGGER_KEY`, `REVIEW_REPOS_FILE`과 그 파일 | 리뷰 연결(22장) | 키는 새로 발급, 토큰은 봇 계정으로 새로 만들고, 비밀은 GitHub 웹훅이나 Actions 시크릿과 함께 바꿉니다 |
 | `CONTAINER_*` | 에이전트 서버(`CONTAINER_RUNTIME`, `CONTAINER_IMAGE`, `CONTAINER_NETWORK`, `CONTAINER_USER`, `CONTAINER_MEMORY`, `CONTAINER_PIDS`, `CONTAINER_EXTRA_ARGS`) | 비밀은 아니지만 설정 값이라 함께 적어 둡니다(13장) |
 
@@ -3681,3 +3705,130 @@ npm run start:review-bridge
 - 이 막이는 컨테이너 프로파일과 셸 도구가 없는 프로파일에서는 확실하지만, 셸 도구를 켠 `account` 프로파일에서는 최선을 다할 뿐입니다(경로 차단이 명령의 글만 검사하고 Pi가 서버 계정으로 돕니다). 뿌리를 관리자 소유로 두고 서버 계정에는 읽기와 실행만 주며, 셸이 필요한 프로파일은 컨테이너로 돌립니다(`docs/run-script-cautions.md`).
 - 관문은 스크립트 뿌리의 내용을 읽지 않습니다(값은 위 라이브러리 원본 검사에만 씁니다). 관리 화면의 묶음 목록은 `GET /v1/admin/scripts`가 살아 있는 에이전트 서버마다 `GET /internal/scripts`(내부 토큰)로 폴더 이름만 물어 합친 것입니다. 서버마다 내용이 다르면 어느 서버에든 있는 이름이 모두 보이고, 세션을 연 서버에 없는 묶음은 그 세션에서 빠집니다(위 "안 될 때"의 서버 로그).
 - 프로파일 저장은 감사 기록(`audit/`)에 누가 어느 프로파일을 저장했는지만 남습니다. 무엇을 배정했는지는 남지 않습니다.
+
+## 24. 예약
+
+### 이 장에서 하는 일
+
+사람이나 바깥 시스템이 부르지 않아도 세션이 시작되게 합니다. 관리자가 **예약**을 만들면 관문이 정해진 때(매일 몇 시, N분마다)나 한 카테고리의 항목 위키가 갱신될 때 정한 프로파일로 새 세션을 만들고 정한 글을 보냅니다. 답은 그 세션에 남고, 대화방을 적었으면 메신저 연결(15장)로도 보냅니다. 받아들인 위험과 확인하지 않은 것은 `docs/schedule-cautions.md`, 설계는 `docs/superpowers/specs/2026-12-02-platform-expansion-design.md`의 "4단계: 예약"에 있습니다.
+
+### 언제 필요한가
+
+매일 아침 요약, 정해진 간격의 점검, 위키가 새로 정리될 때마다의 후속 질문처럼 같은 질문을 정해진 때에 되풀이하고 싶을 때. 쓰지 않으면 건너뜁니다. 예약이 하나도 없으면 관문은 30초·60초마다 빈 폴더를 한 번 읽을 뿐입니다.
+
+### 준비물
+
+- `<NFS>/agent/schedules/` 폴더와 관문 계정(`gw`)의 읽기·쓰기(1장 7단계). 관문이 여러 대면 모두 같은 폴더를 씁니다. 관문은 `<NFS>/agent/` 자체에는 쓰지 못하므로 폴더를 미리 만들어 둡니다.
+- **관리자인 사용자 계정**. 예약의 주인은 만든 관리자이고, 실행할 때마다 그 계정이 지금도 관리자인지 사용자 정보(`auth/users.json`)에서 다시 봅니다. 인증키만 있고 사용자 계정이 없거나, 계정은 있지만 그 계정이 관리자가 아니면 만들 수 없습니다(422). 관리 화면에 로그인한 관리자, 또는 사용자 계정과 같은 subject로 발급한 관리자 키를 씁니다. `ADMIN_SUBJECTS`의 사번은 계정으로 봅니다.
+- 세션을 띄울 프로파일. 주인은 관리자라 모든 프로파일을 씁니다.
+- 메신저로 보내려면: 메신저 연결(15장)이 떠 있고, 관문과 메신저 연결 둘에만 같은 `BRIDGE_SEND_TOKEN`(32바이트 이상), 관문에 `BRIDGE_URL`(4장 "관문 환경 변수"). `INTERNAL_TOKEN`은 메신저 연결에 주지 않습니다. 단일 노드 실행(16장)은 모두 자동입니다.
+- 위키 깨움을 쓰려면: 위키를 켠 카테고리(21장. `lot`도 됩니다). 위키가 꺼진 카테고리는 422입니다.
+
+### 순서
+
+1. 관리 화면 **에이전트 설정 → 예약**을 엽니다. 목록에 이름, 깨움, 프로파일, 켜짐, 마지막 실행 결과가 보입니다.
+2. **+ 새 예약**을 누르고 칸을 채웁니다.
+   - 이름: 한 줄, 100자까지. 세션 이름이 `<예약 이름> <YYYY-MM-DD HH:MM>`(관문 호스트의 현지 시각)이 됩니다.
+   - 켜기: 끄면 깨우지 않습니다. **지금 한 번 실행**은 꺼져 있어도 됩니다.
+   - 프로파일: 세션을 띄울 프로파일.
+   - 깨움: 셋 가운데 하나입니다.
+     - 매일 정해진 시각: `HH:MM`(00:00~23:59). **관문 호스트의 현지 시각**입니다.
+     - N분마다: 5~1440분. UTC 0시부터 N분 간격의 때입니다(5분이면 매시 :00, :05, …, 60분이면 매시 정각).
+     - 카테고리의 항목 위키가 갱신될 때: 카테고리 하나. 그 카테고리의 항목 위키가 새로워지면 그 항목마다 한 번 실행합니다.
+   - 보낼 글: 100,000자까지. 위키 깨움에서는 `{category}`와 `{item}`이 그 카테고리와 항목 이름으로 바뀝니다(시각 깨움에서는 그대로 보냅니다).
+   - 메신저 대화방(선택): 1~200자, 한 줄. 비우면 답은 세션에만 남습니다. 관문에 `BRIDGE_URL`과 `BRIDGE_SEND_TOKEN`이 함께 있지 않으면 이 칸은 잠기고, API로 보내면 422입니다.
+3. **만들기**를 누릅니다. 만든 때에 이미 지난 차례와 이미 있던 항목 위키는 실행하지 않습니다. 만든 뒤 관문의 첫 확인(30초 안) 전에 온 차례도 적기만 합니다(아래 "참고: 깨움 규칙").
+4. 바로 시험하려면 그 예약을 고르고 **지금 한 번 실행**을 누릅니다. 위키 깨움은 항목 이름을 적습니다. 실행은 뒤에서 돌고, 끝나면 아래 **실행 기록**에 나옵니다(**새로 고침**). 지금 실행은 차례나 위키 판을 가져가지 않으므로 다음 깨움은 그대로 옵니다.
+5. API로 하려면 아래 "참고: 관리 API"를 봅니다.
+
+### 잘 됐는지 확인하는 방법
+
+- 목록의 "마지막 실행 결과"가 "성공"이고, 실행 기록의 세션 id로 관리 화면 **세션**에서 그 세션(이름 `<예약 이름> <때>`, 주인은 예약을 만든 관리자)을 열면 보낸 글과 답이 있습니다.
+- 감사 로그(11장)에 실행마다 `schedule_run` 한 줄이 남습니다: `subject`는 예약의 주인, `route`는 `schedule`, `target`은 예약 id, `profile`, `id`(만든 세션), lot 위키 깨움이면 `lot`, `status`는 성공 200, 실패한 단계의 상태, 또는 실행 중 임대를 잃었으면 409. 글과 답은 남기지 않습니다. 관리 경로의 저장·삭제·지금 실행은 `admin` 줄로 남습니다(`target`은 예약 id).
+- 대화방을 적었으면 메신저에 답이 오고, 메신저 연결 로그에 `"internal send"`(대화방과 글자 수만)가 남습니다.
+
+### 안 될 때
+
+| 보이는 증상 또는 문구 | 뜻 | 해결 |
+|---|---|---|
+| 관문 시작 실패 `invalid BRIDGE_URL (need http:// or https:// with no path, query or fragment)` | `BRIDGE_URL`이 http(s) 주소가 아니거나 경로·`?`·`#`가 붙었습니다(관문이 `/internal/send`를 붙입니다). 주소 값은 찍지 않습니다 | `http://<호스트>:<포트>` 모양으로 고치거나 비웁니다 |
+| 관문 시작 실패 `BRIDGE_SEND_TOKEN is required when BRIDGE_URL is set` / `BRIDGE_SEND_TOKEN must be at least 32 bytes` | `BRIDGE_URL`만 있고 `BRIDGE_SEND_TOKEN`이 없거나 32바이트보다 짧습니다 | 메신저 연결과 같은 32바이트 이상의 값을 넣습니다 |
+| 메신저 연결 시작 실패 `BRIDGE_SEND_TOKEN must be at least 32 bytes` | 메신저 연결의 `BRIDGE_SEND_TOKEN`이 짧습니다 | 관문과 같은 32바이트 이상의 값을 넣거나 비웁니다(비우면 `/internal/send`가 없음) |
+| 저장 400 `invalid profile name`, `invalid category name`, 또는 `body/...`로 시작하는 문구 | 이름 모양이나 본문 모양이 틀렸습니다(간격이 5 미만, 시각이 24:00, 이름에 줄바꿈 등) | 화면의 칸 설명대로 고칩니다 |
+| 저장 422 `profile "<이름>" not found` | 그 프로파일이 없습니다 | 프로파일을 만들거나 다른 것을 고릅니다 |
+| 저장 422 `category "<이름>" not found` | 등록부에 그 카테고리가 없습니다(`lot`은 늘 있습니다) | 라이브러리(21장)에 등록합니다 |
+| 저장 422 `category "<이름>" has its wiki off` | 그 카테고리의 위키가 꺼져 있어 위키 깨움이 올 일이 없습니다 | 라이브러리(21장)에서 위키를 켜거나 시각 깨움을 씁니다 |
+| 저장 422 `conversation needs BRIDGE_URL and BRIDGE_SEND_TOKEN on the gateway` | 관문에 `BRIDGE_URL`이나 `BRIDGE_SEND_TOKEN`이 없습니다 | 4장 표대로 넣고 관문을 다시 시작하거나 대화방을 비웁니다 |
+| 만들기 422 `schedules need an admin with a user account` | 요청한 관리자의 사용자 계정이 없거나 정지됐거나 관리자가 아닙니다(키만 관리자인 경우) | 관리 화면에 로그인한 관리자가 만듭니다 |
+| 만들기 422 `at most 50 schedules` | 예약은 50개까지입니다 | 쓰지 않는 예약을 지웁니다 |
+| 404 `schedule not found` | 없는 id이거나 id 모양이 틀렸습니다. 고치는 사이에 다른 관리자가 지웠어도 404이고, 지운 예약을 되살리지 않습니다 | 목록을 새로 고칩니다 |
+| 지금 실행 400 `item required for a wiki wake` / `item is only for a wiki wake` / `invalid item name` / `body may only hold item` | 위키 깨움은 `item`이 있어야 하고 시각 깨움은 없어야 합니다. 항목 이름은 프로파일 이름과 같은 규칙입니다 | 본문을 고칩니다 |
+| 지금 실행 409 `schedule is running` | 이 예약의 실행이 이 관문이나 다른 관문에서 돌고 있습니다 | 끝난 뒤 다시 합니다 |
+| 지금 실행 503 `gateway is stopping` | 이 관문이 멈추는 중입니다 | 다른 관문이나 다시 시작한 뒤에 합니다 |
+| 저장 500 `schedule store is not writable` (관문 로그 `schedule write failed (<코드>)`) | 관문 계정이 `schedules/`에 쓰지 못합니다 | 1장 7단계의 권한을 줍니다 |
+| 실행 기록 "실패: 만든 사람의 계정이 없거나 정지됨" (`owner account missing or disabled`) | 주인의 계정이 지워졌거나 정지됐거나 채팅 권한이 꺼졌습니다. 세션을 만들지 않았습니다 | 다른 관리자가 같은 내용으로 다시 만들고 이 예약을 지웁니다 |
+| 실행 기록 "실패: 만든 사람이 더는 관리자가 아님" (`owner is no longer an admin`) | 주인이 관리자에서 내려갔습니다. 세션을 만들지 않았습니다. 그 주인의 위키 깨움은 카테고리 목록도 읽지 않아 실행 기록이 생기지 않습니다 | 주인을 다시 관리자로 하거나, 다른 관리자가 같은 내용으로 다시 만들고 이 예약을 지웁니다 |
+| 실행 기록 "실패: 하루 사용 한도에 닿음" (`daily usage limit reached`) | 주인 또는 프로파일의 하루 한도(11장)에 닿았습니다. 세션은 만들어졌고 글은 보내지 않았습니다 | 한도를 늘리거나 다음 날을 기다립니다. 다시 시도하지 않습니다 |
+| 실행 기록 "실패: <그 밖의 문구>" | 세션 만들기나 메시지 보내기가 실패했습니다. 문구는 채팅에서 나오는 것과 같습니다(`no agent server available`, 모델 오류 등) | 6장·7장의 같은 문구를 봅니다. 세션 id가 있으면 그 세션에서 자세한 내용을 봅니다 |
+| 실행 기록 "실패: 중단됨 (관문이 멈췄거나 임대를 잃음)" (`interrupted`) | 실행 중에 관문이 멈췄거나 임대를 잃었습니다. 다른 관문이나 다시 시작한 관문이 다음 확인(30초 또는 60초 안, 관문이 죽었으면 임대가 끝나는 30초 뒤)에 적습니다. 그 실행은 메신저로 보내지 않고 결과도 적지 않습니다 | 그 차례는 다시 실행하지 않습니다. 필요하면 **지금 한 번 실행**을 누릅니다 |
+| 실행 기록 "건너뜀 (10분 넘게 늦음)" | 정해진 때에서 10분이 지나도록 실행하지 못했습니다(관문이 내려가 있었음). "앞서 놓친 차례 N"은 그 전에 놓친 차례 수입니다 | 몰아서 실행하지 않습니다. 필요하면 지금 실행합니다 |
+| 실행 기록 "건너뜀 (앞 실행이 도는 중)" | 시각 깨움에서 앞 실행이 아직 돌고 있었습니다 | 간격을 늘리거나 글을 짧게 합니다 |
+| 실행 기록 "성공, 메신저 보내기 실패 (…)" | 답은 세션에 있고 메신저로만 못 보냈습니다. `messenger bridge unreachable`(연결 실패), `messenger bridge answered 401`(두 서비스의 `BRIDGE_SEND_TOKEN`이 다름), `answered 404`(메신저 연결에 `BRIDGE_SEND_TOKEN`이 없음), `answered 502`(메신저의 답 주소가 실패), `BRIDGE_URL or BRIDGE_SEND_TOKEN is not set`(만든 뒤에 관문에서 둘 중 하나를 지움) | 15장 "참고: 관문이 보내는 글"을 봅니다. 다시 보내지 않으니 세션에서 답을 봅니다 |
+| 위키 깨움이 실행되지 않음 | 켤 때 있던 위키는 실행하지 않습니다. 새로워진 뒤에도 같은 값이 약 1~2분(60초마다 확인, 같은 값이 50초 넘게 이어져야 함) 이어져야 실행합니다. 같은 항목은 10분에 한 번까지라 그 안에 온 갱신은 10분이 찰 때까지 기다립니다. 실행한 세션이 그 항목 위키를 고친 것은 새 판으로 보지 않습니다. 그 카테고리에 읽지 못하는 항목 위키가 하나라도 있으면 그 확인은 통째로 쓰지 않습니다. 주인이 관리자가 아니면 목록을 읽지 않습니다 | 2분쯤(같은 항목을 방금 실행했으면 10분) 기다립니다. 관문 계정이 결과 폴더(`LIBRARY_WIKI_ROOT` 등)를 읽을 수 있는지 봅니다 |
+| 목록의 마지막 실행 결과 "실행 기록을 읽지 못함 (기록 파일이 깨짐)", 관문 로그 `schedule <id>: <문구>` | 그 예약 하나를 확인하다 실패했습니다(실행 기록 파일이 깨짐, 저장소가 바쁨 등). 기록 파일이 깨졌으면 그 예약은 돌지 않습니다. 다른 예약은 돕니다 | `<id>.state.json`이 깨졌으면 지웁니다. 기록만 사라지고 다음 확인이 지금 때부터 다시 셉니다: 방금 실행한 차례도, 그 전에 지난 차례도 다시 실행하지 않습니다 |
+| 관문 로그 `schedules not read (<코드>)` | `schedules/` 폴더를 읽지 못했습니다 | 권한을 봅니다 |
+| 관문 로그 `schedule <id>: lease lost during a run, the run is stopped` | 실행 중에 임대 갱신이 실패했고, 바로 다시 잡지 못했거나 그사이 다른 관문이 그 실행을 중단으로 적었습니다. 세션의 차례를 멈추고(중단), 메신저로 보내지 않고 결과도 적지 않습니다. 다시 잡았으면 이 줄 없이 보통대로 끝납니다 | NFS 상태를 봅니다(7장 "참고: 임대 갱신이 실패할 때") |
+| 관문 로그 `schedule <id>: lease not held at the end of the run, result not recorded` | 위와 같은 이유이거나, 관문이 멈추며 임대를 놓은 뒤에 실행이 끝났습니다 | 다음 확인이 그 실행을 중단으로 적습니다 |
+
+### 참고: 깨움 규칙
+
+- 관문은 시각 깨움을 30초마다, 위키 깨움을 60초마다 봅니다. 관문이 시작한 뒤 첫 확인은 30초·60초 뒤입니다.
+- 만들 때, 끈 예약을 켤 때, 깨움을 바꿀 때 그때를 기준으로 다시 셉니다(내용의 `armedAt`). 그때 이미 지난 차례와 그때 있던 항목 위키는 실행하지 않고 기록에 그 값만 적습니다. 이름, 글, 프로파일, 대화방만 고친 저장은 다시 세지 않습니다. 이미 가진 차례는 다시 셀 때도 낮추지 않습니다(시계가 늦은 관문이 실행한 차례를 되돌리지 않음).
+- 실행 기록이 없거나(새 예약, 또는 `<id>.state.json`을 지움) `armedAt`이 없으면 첫 확인의 때부터 셉니다. 그 전에 지난 차례는 실행하지 않습니다.
+- 정해진 때에서 10분이 지나도록 실행하지 못한 차례는 건너뛰고 기록합니다. 관문이 오래 내려가 있었어도 가장 최근 차례 하나만 보고, 그 전에 놓친 차례는 그 기록의 "앞서 놓친 차례" 수로만 남습니다.
+- 한 예약은 한 번에 하나만 실행합니다. 시각 깨움에서 앞 실행이 돌고 있으면 그 차례는 건너뜁니다. 위키 깨움에서 여러 항목이 함께 갱신됐으면 이름 순으로 하나씩 차례로 실행합니다(앞 실행이 끝난 뒤의 확인에서 다음 항목).
+- 위키 깨움: 항목마다 위키 페이지(`log.md` 제외)의 가장 최근 수정 시각을 봅니다(`GET /v1/library/<카테고리>/items`의 `wikiUpdatedAt`과 같은 값). 지난번 실행했거나 켤 때 적은 값보다 새롭고, 같은 값이 50초 넘게 이어지면(60초마다 보므로 이어진 두 번의 확인) 위키 쓰기가 끝난 것으로 보고 실행합니다. 켠 뒤에 새로 생긴 항목도 실행합니다. 관문은 원본 폴더를 읽지 않습니다.
+- 위키 깨움의 실행이 끝나면 그때의 그 항목 위키 시각을 본 것으로 적습니다. 실행한 세션이 그 위키를 고쳐도(그 프로파일이 위키에 쓸 수 있을 때) 다시 깨우지 않습니다. 같은 항목은 10분에 한 번까지 실행합니다(시작 기준). 그 안에 온 갱신은 버리지 않고 10분이 찬 뒤의 확인에서 실행합니다. 지금 실행한 항목도 이 10분에 셉니다.
+- 관문이 여러 대여도 한 대만 실행합니다. 실행 전에 그 예약의 임대(`schedules/<id>.lease.json.<n>`, 30초, 10초마다 갱신)를 잡고, 잡은 뒤 실행 기록을 다시 읽어 그 차례나 그 위키 판이 이미 실행됐으면 그만둡니다. 긴 작업 전에 "가졌다"고 먼저 적으므로 실행 중에 관문이 죽어도 그 차례를 다시 실행하지 않습니다.
+- 실패한 실행은 다시 시도하지 않습니다. 세션은 실행마다 새로 만들고, 쌓인 세션은 에이전트 서버의 `SESSION_RETENTION_DAYS`(4장)가 치웁니다.
+- 실행 중에 임대를 잃으면(갱신 실패) 바로 한 번 다시 잡습니다. 다시 잡았고 실행 기록의 실행 중 표시가 아직 그 실행의 것이면 이어 갑니다. 아니면 세션의 차례를 멈추고(중단), 메신저로 보내지 않으며 결과를 적지 않습니다. 그 차례의 기록은 다른 관문이 적은 `interrupted` 하나입니다. 메신저로 보내기 전과 결과를 적기 전에도 임대를 쥐고 있는지 다시 봅니다.
+- 관문을 멈추면(Fastify `preClose`) 먼저 타이머를 멈춰 새 실행을 시작하지 않습니다(지금 실행은 503). 처리 중인 요청이 끝나기를 기다리는 동안 끝난 실행은 보통대로 메신저로 보내고 결과와 감사 줄을 남깁니다. 그 뒤(`onClose`) 임대를 놓고 감사 로그를 씁니다. 그때도 돌던 실행은 기다리지 않습니다: 에이전트 서버에서는 답이 끝까지 만들어져 세션에 남을 수 있지만 메신저로 보내지 않고 결과도 적지 않으며, 다음 확인이 중단으로 적습니다.
+
+### 참고: 실행 순서
+
+1. 주인의 지금 권한을 사용자 정보에서 다시 봅니다. 계정이 없거나 정지됐거나 채팅 권한이 꺼졌거나 관리자가 아니면 세션을 만들지 않고 실패로 적습니다.
+2. 그 주인으로 새 세션을 만듭니다. 위키 깨움이고 카테고리가 `lot`이면 그 lot의 세션입니다.
+3. 글을 보내고 답을 끝까지 기다립니다. 채팅과 같은 길(`ops`)이라 하루 한도, 사용량, 서버 고르기가 그 주인의 것으로 똑같이 걸립니다.
+4. 대화방이 있으면 임대를 아직 쥐고 있는지 본 뒤 답을 메신저 연결에 넘깁니다. 실패하면 기록의 `sendError`에 적고 답은 세션에 둡니다.
+5. 감사 로그에 남기고, 임대를 아직 쥐고 있으면 결과를 실행 기록에 적습니다(최근 20건). 위키 깨움이면 그때의 그 항목 위키 시각도 본 것으로 적습니다.
+
+### 참고: 파일
+
+| 파일 | 쓰는 쪽 | 내용 |
+|---|---|---|
+| `<id>.json` | 관문(관리 경로) | `{"id","name","enabled","profile","wake","message","conversation"?,"owner","armedAt","createdAt","updatedAt"}`. `wake`는 `{"kind":"daily","at":"HH:MM"}`, `{"kind":"every","minutes":N}`, `{"kind":"wiki","category"}` 가운데 하나 |
+| `<id>.state.json` | 관문(확인과 실행) | `{"armedAt","slot"?(시각 깨움: 가진 가장 최근 차례, ms),"seen"?(위키: 항목별 실행했거나 켤 때 본 수정 시각),"last"?(위키: 항목별 마지막으로 본 값과 처음 본 때),"ran"?(위키: 항목별 마지막 실행을 시작한 때),"running"?,"runs":[...]}`. `runs`는 오래된 것부터 20건: `{"at","ok","slot"?,"item"?,"manual"?,"missed"?,"skipped"?("late"|"running"),"session"?,"error"?,"sendError"?}` |
+| `<id>.lease.json.<n>` | 관문(실행 중) | 임대. 세션 임대와 같은 방식(7장) |
+
+- 둘을 나눠 관리자 저장이 실행 기록을 덮지 않습니다. 두 파일 모두 저장할 때 `<파일>.lock` 폴더로 잠급니다.
+- 예약을 지우면 세 파일을 모두 지웁니다. 만든 세션은 남습니다.
+- 손으로 고친 `<id>.json`이 모양에 맞지 않으면 목록과 깨움에서 빠집니다. `<id>.state.json`이 JSON이 아니거나 객체가 아니면 목록에 "실행 기록을 읽지 못함"으로 나오고 그 예약은 돌지 않습니다.
+
+### 참고: 관리 API
+
+| 메서드와 경로 | 성공 응답 |
+|---|---|
+| `GET /v1/admin/schedules` | 200 `{"bridge":bool,"schedules":[{...내용, "state":{"runs":[...],"running"?:{"at","item"?},"unreadable"?:true}}]}` (이름 순). `bridge`는 `BRIDGE_URL`과 `BRIDGE_SEND_TOKEN`이 함께 있을 때 true. `unreadable`은 실행 기록 파일을 읽지 못한 예약 |
+| `POST /v1/admin/schedules` `{"name","enabled","profile","wake","message","conversation"?}` | 201 만든 예약(`id`, `owner`는 관문이 적음) |
+| `PUT /v1/admin/schedules/:id` (같은 본문, 통째로 바꿈) | 200 고친 예약. `conversation`을 빼면 지웁니다. 주인은 그대로입니다 |
+| `DELETE /v1/admin/schedules/:id` | 204 |
+| `POST /v1/admin/schedules/:id/run` (본문 없음, 위키 깨움은 `{"item"}`) | 202 `{"started":true}`. 실행은 뒤에서 돌고 결과는 목록의 실행 기록에 나옵니다. 관문이 멈추는 중이면 503 `gateway is stopping` |
+
+모두 관리자만(아니면 403 `admin only`). 공개 경로(`/v1/*`의 관리 아닌 경로, `/auth/*`, `/mcp`)는 바뀌지 않았습니다.
+
+```sh
+curl -s -X POST <관문>/v1/admin/schedules -H "Authorization: Bearer <관리자 키>" -H 'content-type: application/json' \
+  -d '{"name":"아침 요약","enabled":true,"profile":"<프로파일>","wake":{"kind":"daily","at":"08:30"},"message":"어제 들어온 lot을 정리해 줘"}'
+curl -s -X POST <관문>/v1/admin/schedules/<id>/run -H "Authorization: Bearer <관리자 키>"
+curl -s <관문>/v1/admin/schedules -H "Authorization: Bearer <관리자 키>"
+```

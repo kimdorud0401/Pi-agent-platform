@@ -32,7 +32,10 @@ const defaultProfile = env.DEFAULT_PROFILE || undefined;
 if (defaultProfile) {
   try { assertName("profile", defaultProfile); } catch { die(`invalid DEFAULT_PROFILE`); }
 }
-const allowedUsers = (env.ALLOWED_USERS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+// The gateway's schedules send through /internal/send with this secret of its own (never INTERNAL_TOKEN, which agent servers accept).
+const sendToken = env.BRIDGE_SEND_TOKEN || undefined;
+if (sendToken && Buffer.byteLength(sendToken) < 32) die("BRIDGE_SEND_TOKEN must be at least 32 bytes");
+const allowedUsers =(env.ALLOWED_USERS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const adapterName = env.BRIDGE_ADAPTER ?? "webhook";
 let adapter: MessengerAdapter | undefined;
 try { adapter = createAdapter(adapterName, env); } catch (e) { die((e as Error).message); }
@@ -40,7 +43,7 @@ try { adapter = createAdapter(adapterName, env); } catch (e) { die((e as Error).
 const { app } = buildBridge({
   nfsRoot: env.NFS_ROOT!, gatewayUrl: env.GATEWAY_URL!, bridgeKey: env.BRIDGE_KEY!,
   adapterName, adapter: adapter!, ...(defaultProfile ? { defaultProfile } : {}),
-  allowedUsers, maxReplyChars, replyTimeoutSec, logger: true,
+  allowedUsers, maxReplyChars, replyTimeoutSec, logger: true, ...(sendToken ? { sendToken } : {}),
 });
 await app.listen({ port, host: "0.0.0.0" });
 

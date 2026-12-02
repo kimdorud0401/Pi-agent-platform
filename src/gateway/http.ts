@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import fastifyStatic from "@fastify/static";
 import Fastify, { LogController } from "fastify";
@@ -8,6 +10,7 @@ import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
 import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
+import { bridgeSender, createScheduler, registerSchedules, scheduleStore, type Scheduler, type SchedulerDeps } from "./schedules.ts";
 import { liveServers } from "./route.ts";
 import { extraForbidden, scriptRootPath } from "../shared/extra-paths.ts";
 import { createLibrary } from "../shared/library.ts";
@@ -26,6 +29,8 @@ export type GatewayConfig = {
   webDir?: string; // built browser app, served at /
   mcpCommandServers?: boolean; // MCP_COMMAND_SERVERS=true: command (stdio) MCP servers can be registered on the admin screen (docs/adr/0002)
   scriptRoot?: string; // SCRIPT_ROOT; absent: the default <NFS_ROOT>/agent/run_script (never "no check")
+  // BRIDGE_URL and BRIDGE_SEND_TOKEN: the messenger bridge a schedule sends its answer through; either absent: schedules with a conversation are refused
+  bridgeUrl?: string; bridgeSendToken?: string;
   libraryRoots?: string[]; // LIBRARY_ROOTS, given only with LIBRARY_SOURCE_VIEW=true and already checked (parseExtraRoots); empty or absent: the source view is off
   runDirs?: string[]; // the agent server's and the structurer's run folders (LOCAL_RUN_DIR, WIKI_RUN_DIR, <tmp>/lot-wiki-run): no source may touch them
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
@@ -33,6 +38,8 @@ export type GatewayConfig = {
   _audit?: ReturnType<typeof createAudit>; // test seam
   _now?: () => number; // test seam: the clock of the login attempt limit
   _streamIdleMs?: number; // test seam: how long a message stream may stay silent
+  // test seam: the schedules' clock, the scheduler to tick by hand, its ops, and ticks: false for no timers (the leases still renew)
+  _scheduler?: { now?: () => number; take?: (s: Scheduler) => void; ops?: SchedulerDeps["ops"]; ticks?: boolean };
   _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
 };
 
@@ -77,7 +84,6 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   app.decorateRequest("selfLog", false);
   app.decorateRequest("auditEvent", null);
   const audit = cfg._audit ?? createAudit(p.auditDir, cfg.instance ?? "gw", { log: (m) => app.log.warn(m) });
-  app.addHook("onClose", () => Promise.race([audit.flush(), new Promise((r) => setTimeout(r, 5000).unref())])); // a hung NFS write must not block shutdown
 
   // One line per request: never the body, the key or the Authorization header.
   const logged = new WeakSet<object>();
@@ -113,6 +119,26 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const scriptRoot = scriptRootPath(cfg.scriptRoot, cfg.nfsRoot), roots = cfg.libraryRoots ?? [];
   const library = createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots, forbidden: sourceForbidden(cfg.nfsRoot, cfg.logRoot, scriptRoot, cfg.runDirs ?? []), scriptRoot, log: (m) => app.log.warn(m) });
   const wiki = createWiki(p, library, roots.length ? { source: library } : {});
+  const schedules = scheduleStore(p.schedulesDir);
+  const scheduler = createScheduler({
+    store: schedules, dir: p.schedulesDir, ops: cfg._scheduler?.ops ?? ops, users: cfg.users, instance: cfg.instance ?? "gw", log: (m) => app.log.warn(m), audit: (e) => audit.record(e),
+    ...(cfg._scheduler?.now ? { now: cfg._scheduler.now } : {}),
+    ...(cfg.bridgeUrl && cfg.bridgeSendToken ? { send: bridgeSender(cfg.bridgeUrl, cfg.bridgeSendToken) } : {}),
+    // The public items listing (the gateway never reads a source folder); a check that could not read every item's wiki is not used.
+    // shortcut: the listing stops at the first 500 items by name, later ones never wake; page it if a category grows past that.
+    items: async (category) => {
+      const { items } = (await wiki.listItems({ caller: { subject: "scheduler", profiles: [], admin: true }, audit: () => {} }, { category })).body as { items: { name: string; pages: number | null; wikiUpdatedAt: string | null }[] };
+      return items.some((i) => i.pages === null) ? null : Object.fromEntries(items.map((i) => [i.name, i.wikiUpdatedAt ? Date.parse(i.wikiUpdatedAt) : 0]));
+    },
+  });
+  cfg._scheduler?.take?.(scheduler);
+  app.addHook("onReady", async () => scheduler.start(cfg._scheduler?.ticks !== false));
+  app.addHook("preClose", async () => scheduler.halt()); // no new run while requests drain; runs going on finish normally meanwhile
+  // One hook, so the order is fixed: the leases go back first, then the audit lines of runs that ended until then are flushed.
+  app.addHook("onClose", async () => {
+    try { await scheduler.stop(); }
+    finally { await Promise.race([audit.flush(), new Promise((r) => setTimeout(r, 5000).unref())]); } // a hung NFS write must not block shutdown
+  });
   type Params = { Params: { profile: string; id: string } };
 
   // PUBLIC_URL may list several addresses (comma-separated): the same gateway behind more than one proxy name.
@@ -368,6 +394,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       // 403, not 401: the web client treats 401 as "logged out".
       if (!ok) { if (n === MAX_FAILS) req.auditEvent = "lockout"; throw fail(403, "wrong password"); }
       fails.delete(id);
+    });
+    registerSchedules(v1, {
+      adminOnly, store: schedules, scheduler, users: cfg.users, bridge: !!(cfg.bridgeUrl && cfg.bridgeSendToken),
+      profileExists: (n) => stat(join(p.profileDir(n), "profile.json")).then((s) => s.isFile(), () => false),
+      categories: async () => (await library.registry()).map((c) => ({ name: c.name, wiki: c.wiki })),
     });
     registerWiki(v1, p, wiki);
     registerCommands(v1, p);

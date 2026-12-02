@@ -71,13 +71,20 @@ if (env.COOKIE_SECRET) {
   if (secure && urls.some((u) => new URL(u).protocol === "http:")) die(`PUBLIC_URL is http:// but cookies are Secure: use an https PUBLIC_URL, or set COOKIE_SECURE=false for local development only (${publicUrl})`);
   login = { secret: env.COOKIE_SECRET, publicUrl, ttlMs: sessionHours * 3_600_000, secure, keyLogin: env.KEY_LOGIN !== "false" };
 }
-const adminSubjects = (env.ADMIN_SUBJECTS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+const bridgeUrl = env.BRIDGE_URL?.trim() || undefined, bridgeSendToken = env.BRIDGE_SEND_TOKEN || undefined;
+// Not echoed: an internal host and port. /internal/send is added to the URL, so it may not carry a path, query or fragment.
+if (bridgeUrl) {
+  try { const u = new URL(bridgeUrl); if (!/^https?:$/.test(u.protocol) || u.pathname !== "/" || u.search || u.hash) throw 0; } catch { die("invalid BRIDGE_URL (need http:// or https:// with no path, query or fragment)"); }
+  if (!bridgeSendToken) die("BRIDGE_SEND_TOKEN is required when BRIDGE_URL is set");
+}
+if (bridgeSendToken && Buffer.byteLength(bridgeSendToken) < 32) die("BRIDGE_SEND_TOKEN must be at least 32 bytes");
+const adminSubjects =(env.ADMIN_SUBJECTS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const users = new UserStore(path.join(paths(env.NFS_ROOT!, env.LOG_ROOT!).authDir, "users.json"), adminSubjects);
 if (login && (await users.ensureDefaultAdmin())) console.error(`created default admin account "${DEFAULT_ADMIN.id}" with the default password; change it on the users page`);
 const defaultWeb =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
-const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, libraryRoots, runDirs, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
+const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, libraryRoots, runDirs, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(bridgeUrl ? { bridgeUrl, bridgeSendToken } : {}), ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
 await app.listen({ port, host: "0.0.0.0" });
 // Not fatal (unlike the default admin, which login needs): a slow or read-only NFS only leaves the library without its defaults. Runs after listen so start is not delayed.
 const defaultSkills = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");

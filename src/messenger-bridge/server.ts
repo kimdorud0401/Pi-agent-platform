@@ -1,4 +1,5 @@
-import Fastify, { LogController, type FastifyInstance } from "fastify";
+import { timingSafeEqual } from "node:crypto";
+import Fastify,{ LogController, type FastifyInstance } from "fastify";
 import type { IncomingMessage, MessengerAdapter } from "./adapters/index.ts";
 import { createHandler } from "./commands.ts";
 import { gatewayClient } from "../shared/gateway-client.ts";
@@ -10,6 +11,7 @@ export type BridgeConfig = {
   adapterName: string; adapter: MessengerAdapter;
   defaultProfile?: string; allowedUsers: string[]; // empty = everyone
   maxReplyChars: number; replyTimeoutSec: number; logger?: boolean;
+  sendToken?: string; // BRIDGE_SEND_TOKEN: turns on POST /internal/send for the gateway's schedules; absent or empty: no such route
 };
 
 const DAY = 24 * 3600 * 1000;
@@ -75,6 +77,28 @@ export function buildBridge(cfg: BridgeConfig): { app: FastifyInstance; idle(): 
     pending.add(p);
     return reply.code(ack.status).send(ack.body);
   });
+
+  // A schedule's answer (gateway, BRIDGE_URL). Never registered with an empty token: an empty header would then match it.
+  // shortcut: not ordered with the conversation's chat replies; a schedule answer can land between a question and its reply.
+  if (cfg.sendToken) {
+    const want = Buffer.from(cfg.sendToken);
+    app.post("/internal/send", async (req, reply) => {
+      const got = Buffer.from(String(req.headers["x-bridge-token"] ?? ""));
+      if (got.length !== want.length || !timingSafeEqual(got, want)) return reply.code(401).send({ error: "unauthorized" });
+      let v: any;
+      try { v = JSON.parse(((req.body as Buffer | undefined) ?? Buffer.alloc(0)).toString("utf8")); } catch { v = null; }
+      const conversation = v?.conversation, text = v?.text;
+      if (typeof conversation !== "string" || !conversation || conversation.length > 200 || typeof text !== "string" || !text) return reply.code(400).send({ error: "conversation and text required" });
+      try {
+        for (const part of splitReply(text, cfg.maxReplyChars)) await cfg.adapter.send(conversation, part);
+      } catch (e) {
+        app.log.error({ conversation, chars: text.length, err: why(e) }, "internal send failed");
+        return reply.code(502).send({ error: "messenger send failed" });
+      }
+      app.log.info({ conversation, chars: text.length }, "internal send"); // never the text
+      return reply.code(204).send();
+    });
+  }
 
   let timer: NodeJS.Timeout | undefined;
   const sweep = () => state.sweepSeen().catch((e) => app.log.error({ err: why(e) }, "seen sweep failed"));

@@ -8,9 +8,11 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Caller } from "../shared/types.ts";
 import { AGENT_CALL_HEADER, fail, schemas, str } from "./ops.ts";
 import type { OpCtx, OpResult, Ops } from "./ops.ts";
+import type { WikiCtx, WikiOps } from "./wiki.ts";
 
 export type McpDeps = {
   ops: Ops;
+  wiki: WikiOps;
   authenticate: (req: FastifyRequest, reply: FastifyReply, bearerOnly?: boolean) => Promise<Caller | null>;
   logLine: (req: FastifyRequest, status: number) => void;
   logTool: (subject: string, tool: string, audit: Record<string, string | string[]>, status: number, ms: number) => void;
@@ -20,6 +22,7 @@ const obj = (properties: object, required: string[] = []) => ({ type: "object", 
 const ref = { profile: str, id: str };
 const { message, timeoutSec } = schemas.message.properties;
 const out = (required: string[], properties: object = {}) => ({ type: "object", required, properties });
+const wikiRef = { category: str, item: str };
 const sessionOut = out(["id", "profile", "owner"]);
 // Same as the HTTP create schema but without extraPaths and workspace: MCP sessions never get either (their writes would go unaudited).
 // A free profile's session made here reaches every folder anyway; logTool audits its creation (session_paths with free).
@@ -33,6 +36,10 @@ export const TOOLS: ReadonlyArray<{ name: string; description: string; inputSche
   { name: "send_message", description: "Send a message and wait until the answer is complete. If the connection drops the run keeps going (for an agent's call, marked X-Agent-Call, it is stopped instead): check get_history before sending again. Use abort to stop a run. An agent's call to a busy session fails at once with 409.", inputSchema: obj({ ...ref, message, timeoutSec }, ["profile", "id", "message"]), outputSchema: out(["text"], { text: { type: "string" }, structured: {} }) },
   { name: "get_history", description: "Get the message history of a session.", inputSchema: obj(ref, ["profile", "id"]), outputSchema: out(["messages"], { messages: { type: "array" } }) },
   { name: "abort", description: "Stop the run in progress in a session.", inputSchema: obj(ref, ["profile", "id"]), outputSchema: out(["ok"]) },
+  { name: "list_library", description: "List the library categories you may read (name, description, kind lot|library|code, wiki on/off). Needs no session.", inputSchema: obj({}), outputSchema: out(["categories"], { categories: { type: "array" } }) },
+  { name: "list_library_items", description: "List the items of a library category with their wiki page count and last wiki update (category code lists the code repositories of your profiles).", inputSchema: obj({ category: str }, ["category"]), outputSchema: out(["items"], { items: { type: "array" } }) },
+  { name: "list_wiki_pages", description: "List the wiki pages of one item (path, title, bytes, updatedAt). Use category lot for a lot.", inputSchema: obj(wikiRef, ["category", "item"]), outputSchema: out(["pages"], { pages: { type: "array" } }) },
+  { name: "read_wiki_page", description: "Read one wiki page as written (up to 1 MiB). path is relative to the item wiki folder, as list_wiki_pages gives it.", inputSchema: obj({ ...wikiRef, path: { type: "string", minLength: 1, maxLength: 500 } }, ["category", "item", "path"]), outputSchema: out(["path", "content"], { path: { type: "string" }, content: { type: "string" } }) },
 ];
 
 const ajv = new Ajv({ allErrors: true, strict: false, addUsedSchema: false });
@@ -52,13 +59,17 @@ export function errorText(tool: string, status: number, reason: string): string 
 }
 
 type Args = Record<string, any>;
-const run = (ops: Ops, ctx: OpCtx, name: string, a: Args, onEvent?: (e: { type: string; [k: string]: unknown }) => void): Promise<OpResult> => {
+const run = (ops: Ops, wiki: WikiOps, ctx: OpCtx, wctx: WikiCtx, name: string, a: Args, onEvent?: (e: { type: string; [k: string]: unknown }) => void): Promise<OpResult> => {
   switch (name) {
     case "list_profiles": return ops.listProfiles(ctx);
     case "list_sessions": return ops.listSessions(ctx, a as any);
     case "create_session": return ops.createSession(ctx, { profile: a.profile, lot: a.lot, name: a.name });
     case "send_message": return ops.sendMessage(ctx, a as any, onEvent);
     case "get_history": return ops.history(ctx, a as any);
+    case "list_library": return wiki.listLibrary(wctx);
+    case "list_library_items": return wiki.listItems(wctx, a as any);
+    case "list_wiki_pages": return wiki.listWikiPages(wctx, a as any);
+    case "read_wiki_page": return wiki.readWikiPage(wctx, a as any);
     default: return ops.abort(ctx, a as any);
   }
 };
@@ -69,7 +80,7 @@ const wrap: Record<string, (b: any) => Record<string, unknown>> = {
 };
 
 export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
-  const { ops, authenticate, logLine, logTool } = deps;
+  const { ops, wiki, authenticate, logLine, logTool } = deps;
   app.register(async (mcp) => {
     mcp.addHook("onRequest", async (req, reply) => {
       req.audit = { route: "mcp" };
@@ -110,7 +121,9 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
                 if (e.type === "text" && typeof e.delta === "string") { buf = (buf + e.delta).slice(-2000); if (Date.now() - last >= 250) flush(); }
                 else if (e.type === "tool_start") { flush(); notify("tool: " + String(e.name)); }
               };
-              const ctx: OpCtx = { caller, audit: (x) => { audit = x as Record<string, string | string[]>; }, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined };
+              const setAudit = (x: object) => { audit = x as Record<string, string | string[]>; };
+              const wctx: WikiCtx = { caller, audit: setAudit };
+              const ctx: OpCtx = { caller, audit: setAudit, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined };
               // An agent that gave up on send_message (its MCP timeout, or its own turn aborted) never reads the answer: stop the callee's turn.
               // noWait made this call the session's only work, so the abort normally hits this turn. People's calls keep running, as before.
               // shortcut: ops.abort stops whatever runs: a turn not started yet (process still starting) is missed, and a disconnect in the
@@ -118,7 +131,7 @@ export function registerMcp(app: FastifyInstance, deps: McpDeps): void {
               let gaveUp = false; // the cancel signal and the connection close usually both fire
               const gone = () => { if (closed || gaveUp) return; gaveUp = true; void ops.abort(ctx, a as { profile: string; id: string }).catch(() => {}); };
               if (ctx.agentCall && name === "send_message") { extra.signal.addEventListener("abort", gone, { once: true }); reply.raw.once("close", gone); }
-              try { r = await run(ops, ctx, name, a, onEvent); flush(); } finally { closed = true; }
+              try { r = await run(ops, wiki, ctx, wctx, name, a, onEvent); flush(); } finally { closed = true; }
             } catch (e) {
               const f = failure(e);
               if (f.reason === "internal error") app.log.error({ err: (e as any)?.message, tool: name }, "unhandled error");

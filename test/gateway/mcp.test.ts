@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { buildGateway } from "../../src/gateway/http.ts";
@@ -45,11 +45,11 @@ const INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVe
 const errStatus = (r: any) => (r.isError ? Number(/^error (\d+):/.exec(r.content[0].text)?.[1]) : 200);
 const text = (r: any) => r.content[0].text as string;
 
-test("도구는 6개뿐", async () => {
+test("도구는 10개뿐", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const c = await mcpClient(e.port, e.k.alice);
   const { tools } = await c.listTools();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["abort", "create_session", "get_history", "list_profiles", "list_sessions", "send_message"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["abort", "create_session", "get_history", "list_library", "list_library_items", "list_profiles", "list_sessions", "list_wiki_pages", "read_wiki_page", "send_message"]);
   for (const t of tools) { assert.equal(t.inputSchema.type, "object"); assert.ok(t.outputSchema, t.name); }
 });
 
@@ -357,7 +357,7 @@ test("관문 두 대를 번갈아 써도 동작", async () => {
   const c = new Client({ name: "test", version: "0.0.0" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${e.port}/mcp`), { fetch: fetchAlt, requestInit: { headers: { authorization: "Bearer " + e.k.alice } } }));
   clients.push(c);
-  assert.equal((await c.listTools()).tools.length, 6);
+  assert.equal((await c.listTools()).tools.length, 10);
   const id = await mkSess(c);
   await c.callTool({ name: "send_message", arguments: { profile: "p1", id, message: "hi" } });
   assert.ok(JSON.stringify(((await c.callTool({ name: "get_history", arguments: { profile: "p1", id } })) as any).structuredContent).includes("echo: hi"));
@@ -418,4 +418,53 @@ test("MCP list_sessions와 create_session의 답에도 extraPaths가 없음", as
   assert.deepEqual(made.structuredContent, { id: "s1", owner: "alice", workspace: "/data/work/a" });
   const ls: any = await c.callTool({ name: "list_sessions", arguments: { profile: "p1" } });
   assert.deepEqual(ls.structuredContent.sessions, [{ id: "s1", owner: "alice", workspace: "/data/work/a" }]);
+});
+
+// Wiki reads: every tool answers with the body of its HTTP route, a hidden category like a missing one.
+async function wikiEnv() {
+  const e = await mkEnv({ maxActive: [5] });
+  mkdirSync(path.dirname(e.p.libraryFile), { recursive: true });
+  const cat = (name: string, extra: object = {}) => ({ name, source: path.join(e.root, "src", name), description: `${name} 설명`, ...extra });
+  writeFileSync(e.p.libraryFile, JSON.stringify([cat("one", { wiki: true }), cat("two", { profiles: ["p2"] })]));
+  mkdirSync(path.join(e.p.libraryRoot, "one", "a", "wiki", "sub"), { recursive: true });
+  writeFileSync(path.join(e.p.libraryRoot, "one", "a", "wiki", "index.md"), "# 목차\n본문");
+  writeFileSync(path.join(e.p.libraryRoot, "one", "a", "wiki", "sub", "x.md"), "x");
+  return { e, c: await mcpClient(e.port, e.k.alice) };
+}
+const wikiCall = (c: Client, name: string, args: object) => c.callTool({ name, arguments: args as any }) as Promise<any>;
+
+test("list_library·list_library_items: 경로와 같은 본문, 안 보이는 카테고리는 없는 것과 같음", async () => {
+  const { e, c } = await wikiEnv();
+  const lib = await wikiCall(c, "list_library", {});
+  assert.deepEqual(lib.structuredContent, (await e.call("GET", "/v1/library", e.k.alice)).json);
+  assert.deepEqual(lib.structuredContent.categories.map((x: any) => x.name), ["lot", "one"]);
+  assert.equal(text(lib), JSON.stringify(lib.structuredContent));
+  const items = await wikiCall(c, "list_library_items", { category: "one" });
+  assert.deepEqual(items.structuredContent, (await e.call("GET", "/v1/library/one/items", e.k.alice)).json);
+  assert.deepEqual(items.structuredContent.items.map((i: any) => [i.name, i.pages]), [["a", 2]]);
+  for (const category of ["two", "nope", "a..b"]) assert.equal(text(await wikiCall(c, "list_library_items", { category })), "error 404: category not found", category);
+  assert.equal(text(await wikiCall(c, "list_library_items", { category: "code" })), "error 404: category not found");
+  assert.equal(errStatus(await wikiCall(c, "list_library_items", {})), 400);
+});
+
+test("list_wiki_pages·read_wiki_page: 경로와 같은 본문과 오류 문구", async () => {
+  const { e, c } = await wikiEnv();
+  const lines: any[] = [];
+  (e.gw.log as any).info = (o: any) => lines.push(o);
+  const pages = await wikiCall(c, "list_wiki_pages", { category: "one", item: "a" });
+  assert.deepEqual(pages.structuredContent, (await e.call("GET", "/v1/library/one/a/wiki", e.k.alice)).json);
+  assert.deepEqual(pages.structuredContent.pages.map((x: any) => [x.path, x.title]), [["index.md", "목차"], ["sub/x.md", "x"]]);
+  const page = await wikiCall(c, "read_wiki_page", { category: "one", item: "a", path: "sub/x.md" });
+  assert.deepEqual(page.structuredContent, { path: "sub/x.md", content: "x" });
+  assert.deepEqual(page.structuredContent, (await e.call("GET", "/v1/library/one/a/wiki/sub/x.md", e.k.alice)).json);
+  assert.ok(lines.some((l) => l.tool === "read_wiki_page" && l.category === "one" && l.item === "a" && l.status === 200), JSON.stringify(lines));
+  for (const [tool, args] of [["list_wiki_pages", { category: "two", item: "a" }], ["read_wiki_page", { category: "two", item: "a", path: "index.md" }], ["read_wiki_page", { category: "nope", item: "a", path: "index.md" }]] as const) {
+    assert.equal(text(await wikiCall(c, tool, args)), "error 404: category not found", tool);
+  }
+  for (const [path_, status] of [["../x.md", 400], ["a.txt", 400], ["missing.md", 404]] as const) {
+    const r = await wikiCall(c, "read_wiki_page", { category: "one", item: "a", path: path_ });
+    const h = await e.call("GET", "/v1/library/one/a/wiki/" + path_, e.k.alice);
+    assert.equal(text(r), `error ${status}: ${h.json.error}`, path_);
+  }
+  assert.equal(errStatus(await wikiCall(c, "read_wiki_page", { category: "one", item: "..", path: "index.md" })), 400);
 });

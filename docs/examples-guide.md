@@ -315,7 +315,7 @@ await api.deleteSession(session);
 
 관문은 `<관문 주소>/mcp`에서 MCP 서버로도 동작한다. 이 예제는 그 주소에 붙어 "도구"를 부른다. 외부 에이전트는 이 주소를 등록해 두면 이 서비스의 에이전트를 도구처럼 쓴다. 이 예제는 같은 일을 스크립트로 해 본다. MCP는 인증키로만 붙을 수 있다(쿠키 로그인은 안 된다).
 
-관문이 내놓는 도구는 여섯 개다.
+관문이 내놓는 도구는 열 개다(세션 여섯, 위키 읽기 넷).
 
 | 도구 | 하는 일 | 인자 |
 |---|---|---|
@@ -325,11 +325,17 @@ await api.deleteSession(session);
 | `send_message` | 메시지를 보내고 답이 끝날 때까지 기다림 | `profile`, `id`, `message`, `timeoutSec`(선택) |
 | `get_history` | 세션의 대화 기록 | `profile`, `id` |
 | `abort` | 실행 중인 답을 멈춤 | `profile`, `id` |
+| `list_library` | 볼 수 있는 라이브러리 카테고리(세션 없이) | 없음 |
+| `list_library_items` | 카테고리의 항목과 위키 페이지 수 | `category` |
+| `list_wiki_pages` | 한 항목의 위키 페이지 목록 | `category`, `item` |
+| `read_wiki_page` | 위키 페이지 본문 | `category`, `item`, `path`(항목의 `wiki/` 폴더 기준) |
+
+위키 읽기 도구 넷은 세션을 만들지 않고, `agent-api`의 `library`·`libraryItems`·`wikiPages`·`wikiPage`와 같은 권한·본문·오류 문구를 쓴다. 쓰기 도구는 없다.
 
 ### 5.2 파일 구성
 
 - `client.ts`: `/mcp`에 붙는 모듈이다. `@modelcontextprotocol/sdk` 패키지가 필요하다.
-- `ask.ts`: 모듈을 쓰는 실행용 예제다. 도구 목록을 보고, 세션을 만들고, 질문을 보내 답을 찍는다.
+- `ask.ts`: 모듈을 쓰는 실행용 예제다. 도구 목록과 라이브러리 카테고리를 보고, 세션을 만들고, 질문을 보내 답을 찍는다.
 - `README.md`: 짧은 사용법이다.
 
 ### 5.3 실행해 보기
@@ -353,7 +359,8 @@ await api.deleteSession(session);
 시험용 관문에서 `hi mcp`를 보냈을 때 화면은 이랬다.
 
 ```text
-[도구] list_profiles, list_sessions, create_session, send_message, get_history, abort
+[도구] list_profiles, list_sessions, create_session, send_message, get_history, abort, list_library, list_library_items, list_wiki_pages, read_wiki_page
+[라이브러리] lot
 [세션] <프로파일>/<세션 번호>
 [진행] echo: 
 [진행] hi mcp
@@ -362,6 +369,7 @@ echo: hi mcp
 ```
 
 - `[도구]`: 관문이 알려 준 도구 이름이다.
+- `[라이브러리]`: 이 키로 볼 수 있는 카테고리 이름이다. 세션 없이 읽는다.
 - `[세션]`: 만든 세션이다.
 - `[진행]`: 답이 만들어지는 동안 받은 글자 조각이다. 이 줄들은 표준 오류로 나온다.
 - `echo: hi mcp`: 답 전체다. 표준 출력으로 나온다.
@@ -422,6 +430,7 @@ close: () => client.close(),
 - `history`는 `get_history`로 대화 기록을 받는다. 항목은 `{ "role": "user", "content": "…" }` 모양이다.
 - `abort`는 실행 중인 답을 멈춘다.
 - `close`는 연결을 닫는다. `ask.ts`는 `finally`에서 꼭 부른다.
+- 위키는 `library()`, `libraryItems(category)`, `wikiPages(category, item)`, `wikiPage(category, item, path)`로 읽는다. 세션이 필요 없고, 없거나 볼 수 없는 카테고리는 `ToolError`(`error 404: category not found`)다. lot의 위키는 `category`에 `lot`을 준다.
 
 ### 5.5 내 프로그램에 가져다 쓰기
 

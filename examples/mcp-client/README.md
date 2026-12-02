@@ -5,7 +5,7 @@
 관문은 `<관문>/mcp`에서 MCP 서버로도 동작한다(streamable HTTP, 인증은 `Authorization: Bearer <키>`). 외부 에이전트는 이 주소를 MCP 서버로 등록하면 이 서비스의 에이전트를 도구로 쓴다.
 
 - `client.ts`: `/mcp`에 붙는 모듈. `@modelcontextprotocol/sdk`가 필요하다.
-- `ask.ts`: 모듈을 쓰는 예제. 도구 목록을 보고, 세션을 만들고, 질문을 보내 답을 출력한다.
+- `ask.ts`: 모듈을 쓰는 예제. 도구 목록과 라이브러리 카테고리를 보고, 세션을 만들고, 질문을 보내 답을 출력한다.
 
 ## 도구
 
@@ -17,6 +17,12 @@
 | `send_message` | 메시지를 보내고 답이 끝날 때까지 기다림 | `profile`, `id`, `message`, `timeoutSec`(선택) |
 | `get_history` | 세션의 대화 기록 | `profile`, `id` |
 | `abort` | 실행 중인 답을 멈춤 | `profile`, `id` |
+| `list_library` | 볼 수 있는 라이브러리 카테고리(세션 없이) | 없음 |
+| `list_library_items` | 카테고리의 항목과 위키 페이지 수 | `category` |
+| `list_wiki_pages` | 한 항목의 위키 페이지 목록 | `category`, `item` |
+| `read_wiki_page` | 위키 페이지 본문 | `category`, `item`, `path`(항목의 `wiki/` 폴더 기준) |
+
+위키 읽기 도구 넷은 세션을 만들지 않고, HTTP의 `GET /v1/library…` 넷과 같은 권한·본문·오류 문구를 쓴다. 보이지 않는 카테고리는 없는 카테고리와 똑같이 `error 404: category not found`로 답한다. lot의 위키는 `category`를 `lot`으로 준다. 쓰기와 원본 파일 읽기 도구는 없다.
 
 ## 에이전트에 등록하기
 
@@ -48,6 +54,8 @@ import { connectAgentMcp } from "./client.ts";
 const mcp = await connectAgentMcp({ url: process.env.AGENT_URL!, key: process.env.AGENT_KEY! });
 const session = await mcp.createSession("my-profile", { lot: "L7" });
 const answer = await mcp.send(session, "현재 이슈를 요약해줘", (p) => console.error(p)); // 진행을 받으려면 세 번째 인자
+const pages = await mcp.wikiPages("lot", "L7"); // 세션 없이 위키 읽기
+const page = await mcp.wikiPage("lot", "L7", pages[0].path);
 await mcp.close();
 ```
 

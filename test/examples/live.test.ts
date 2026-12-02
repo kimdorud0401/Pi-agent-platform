@@ -138,7 +138,7 @@ test("mcp-client: 도구 이름과 모든 함수가 진짜 관문에서 동작�
   const mcp = await connectAgentMcp({ url, key });
   try {
     const tools = await mcp.tools();
-    assert.deepEqual(tools.map((t) => t.name).sort(), ["abort", "create_session", "get_history", "list_profiles", "list_sessions", "send_message"]);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ["abort", "create_session", "get_history", "list_library", "list_library_items", "list_profiles", "list_sessions", "list_wiki_pages", "read_wiki_page", "send_message"]);
     for (const t of tools) { isStr(t.description); assert.equal(t.inputSchema.type, "object"); }
     profileShape(await mcp.profiles());
     const s = await mcp.createSession(PROFILE, { name: "m", lot: LOT });
@@ -154,6 +154,19 @@ test("mcp-client: 도구 이름과 모든 함수가 진짜 관문에서 동작�
     const hist = await mcp.history(s);
     assert.ok(hist.length >= 2);
     await mcp.abort(s);
+    mkdirSync(path.join(p.lotsRoot, LOT, "wiki/sub"), { recursive: true });
+    writeFileSync(path.join(p.lotsRoot, LOT, "wiki/overview.md"), "# L7 개요\n\n본문\n");
+    writeFileSync(path.join(p.lotsRoot, LOT, "wiki/sub/page2.md"), "# 하위 페이지\n내용\n");
+    const cats = await mcp.library();
+    cats.forEach(catShape);
+    assert.equal(cats.find((c) => c.name === "lot")!.kind, "lot");
+    assert.ok((await mcp.libraryItems("lot")).some((i) => i.name === LOT && i.pages! >= 2));
+    const pages = await mcp.wikiPages("lot", LOT);
+    assert.ok(pages.some((x) => x.path === "sub/page2.md"));
+    for (const x of pages) { isStr(x.title); assert.equal(typeof x.bytes, "number"); isStr(x.updatedAt); }
+    assert.deepEqual(await mcp.wikiPage("lot", LOT, "sub/page2.md"), { path: "sub/page2.md", content: "# 하위 페이지\n내용\n" });
+    await assert.rejects(mcp.libraryItems("nope"), (e) => e instanceof ToolError && /404/.test(e.message));
+    await assert.rejects(mcp.wikiPage("lot", LOT, "missing.md"), (e) => e instanceof ToolError && /404: page not found/.test(e.message));
     await assert.rejects(mcp.history({ profile: PROFILE, id: "nope" }), (e) => e instanceof ToolError && /404/.test(e.message));
     await assert.rejects(mcp.createSession("other"), (e) => e instanceof ToolError);
   } finally { await mcp.close(); }

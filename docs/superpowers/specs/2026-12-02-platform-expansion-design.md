@@ -78,7 +78,19 @@
 
 ## 2단계: MCP로 위키 읽기
 
-관문의 `/v1/library` 이하 읽기 경로를 MCP 도구 셋으로 감싼다: 카테고리 목록, 한 카테고리의 항목과 페이지 목록, 페이지 하나 읽기. 권한은 HTTP 경로와 같다. 쓰기 도구와 원본 읽기 도구는 만들지 않는다. `examples/mcp-client/`를 같은 커밋에서 고친다.
+관문의 `/v1/library` 이하 읽기 경로 넷을 MCP 도구 넷으로 그대로 감싼다. 처음에는 도구 셋으로 잡았으나, HTTP가 항목 목록과 페이지 목록을 따로 내주므로 경로 하나에 도구 하나로 맞춘다.
+
+| 도구 | 입력 | 출력 | 감싸는 경로 |
+|---|---|---|---|
+| `list_library` | 없음 | `{ categories: [{ name, description, kind, wiki }] }` | `GET /v1/library` |
+| `list_library_items` | `category` | `{ items: [{ name, pages, wikiUpdatedAt }] }` | `GET /v1/library/:category/items` |
+| `list_wiki_pages` | `category`, `item` | `{ pages: [{ path, title, bytes, updatedAt }] }` | `GET /v1/library/:category/:item/wiki` |
+| `read_wiki_page` | `category`, `item`, `path` | `{ path, content }` | `GET /v1/library/:category/:item/wiki/*` |
+
+- 권한, 오류 문구, 감사 기록, 크기 상한은 HTTP 경로와 같다. 두 길이 같은 함수를 부른다(경로 처리기의 본문을 함수로 빼서 MCP와 HTTP가 같이 쓴다). 보이지 않는 카테고리는 없는 카테고리와 똑같이 답한다.
+- lot은 `category`가 `lot`인 경우다. `/v1/lots/:lot/wiki` 경로용 도구는 따로 두지 않는다.
+- 쓰기 도구와 원본 읽기 도구는 만들지 않는다.
+- `examples/mcp-client/`(`client.ts`, `ask.ts`, `README.md`의 도구 표), `test/examples/`, 운영 문서의 MCP 도구 설명을 같은 커밋에서 고친다.
 
 ## 3단계: 카테고리별 위키 설정
 

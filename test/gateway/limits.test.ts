@@ -203,3 +203,16 @@ test("겹친 검사는 읽기 하나를 같이 기다린다", async () => {
   assert.deepEqual(await Promise.all([lim.check("alice", "p"), lim.check("alice", "p"), lim.check("bob", "p")]), [null, null, null]);
   assert.equal(reads.length, 1);
 });
+
+test("읽다가 던져도 이미 더한 줄은 다음에 다시 더하지 않는다", async () => {
+  const { f, p } = incr(100);
+  let reads = 0, t = T0;
+  const lim = createLimiter(p, { now: () => t, log: () => {}, onRead: () => { if (++reads === 2) throw new Error("EIO"); } });
+  const l1 = line("2026-11-19T01:00:00Z", "p", "alice", 60, 0, 0), l2 = line("2026-11-19T01:30:00Z", "p", "alice", 30, 0, 0);
+  writeFileSync(f, l1 + l2.slice(0, 20)); // the second read of this file is the half-written tail
+  assert.equal(await lim.check("alice", "p"), null); // the throw lets the message through
+  assert.equal(reads, 2);
+  appendFileSync(f, l2.slice(20));
+  t += 60_000;
+  assert.equal(await lim.check("alice", "p"), null); // 60 + 30, not 60 + 60 + 30
+});

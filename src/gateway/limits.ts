@@ -88,8 +88,8 @@ export function createLimiter(p: Paths, opts: { now?: () => number; ttlMs?: numb
             add(sums.profile, typeof e.profile === "string" && e.profile ? e.profile : "-", e);
           }
           offset += nl + 1;
+          files.set(n, { ino: st.ino, offset }); // right after the adds, no await between: a later throw must not make these lines count twice
         }
-        files.set(n, { ino: st.ino, offset });
       } finally { await fh.close(); }
     }
     return sums;

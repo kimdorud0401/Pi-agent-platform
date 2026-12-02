@@ -216,3 +216,18 @@ test("읽다가 던져도 이미 더한 줄은 다음에 다시 더하지 않는
   t += 60_000;
   assert.equal(await lim.check("alice", "p"), null); // 60 + 30, not 60 + 60 + 30
 });
+
+test("자정을 넘긴 검사는 어제 읽기가 끝나길 기다렸다가 오늘 합계를 본다", async () => {
+  const { f, p } = incr(100);
+  let t = T0, gate: (() => void) | null = null, first = true;
+  const lim = createLimiter(p, { now: () => t, log: () => {}, onRead: () => first ? ((first = false), new Promise<void>((r) => { gate = r; })) : undefined });
+  writeFileSync(f, line("2026-11-19T01:00:00Z", "p", "alice", 100, 0, 0));
+  const day1 = lim.check("alice", "p"); // blocked inside its read
+  while (!gate) await new Promise((r) => setTimeout(r, 5));
+  t = Date.parse("2026-11-20T00:00:10Z");
+  const day2 = lim.check("alice", "p");
+  await new Promise((r) => setTimeout(r, 20));
+  (gate as () => void)();
+  assert.equal(await day1, "user");
+  assert.equal(await day2, null); // yesterday's 100 is not today's
+});

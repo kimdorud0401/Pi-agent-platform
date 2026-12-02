@@ -34,7 +34,7 @@ const add = (m: Map<string, UsageRow>, key: string, e: any) => {
 
 // A soft cost guard, not a security boundary: any read error lets the message through and warns (at most once per ttl).
 // onRead is a test seam: it sees every byte range read from a usage file.
-export function createLimiter(p: Paths, opts: { now?: () => number; ttlMs?: number; log?: (m: string) => void; onRead?: (name: string, from: number, len: number) => void } = {}) {
+export function createLimiter(p: Paths, opts: { now?: () => number; ttlMs?: number; log?: (m: string) => void; onRead?: (name: string, from: number, len: number) => unknown } = {}) {
   const now = opts.now ?? Date.now, ttl = opts.ttlMs ?? 60_000, log = opts.log ?? ((m: string) => console.warn(m));
   const file = fileOf(p);
   let lim: { key: string; v: Limits } | null = null;
@@ -43,7 +43,7 @@ export function createLimiter(p: Paths, opts: { now?: () => number; ttlMs?: numb
   let sums: Sums = { subject: new Map(), profile: new Map() };
   let sumsDay = "";
   let used: { day: string; at: number; v: Promise<Sums> } | null = null;
-  let inflight: Promise<Sums> | null = null;
+  let inflight: { day: string; v: Promise<Sums> } | null = null;
   let warned = -Infinity;
 
   // Re-read only when mtime, size or inode changed (writeJson renames), like UserStore.load.
@@ -75,7 +75,7 @@ export function createLimiter(p: Paths, opts: { now?: () => number; ttlMs?: numb
         while (offset < st.size) {
           const buf = Buffer.alloc(Math.min(st.size - offset, READ_CAP));
           const len = (await fh.read(buf, 0, buf.length, offset)).bytesRead;
-          opts.onRead?.(n, offset, len);
+          await opts.onRead?.(n, offset, len);
           const nl = buf.subarray(0, len).lastIndexOf(10);
           if (nl < 0) break; // a half-written line: next time
           let text = buf.toString("utf8", 0, nl);
@@ -94,11 +94,13 @@ export function createLimiter(p: Paths, opts: { now?: () => number; ttlMs?: numb
     }
     return sums;
   };
-  const usage = () => {
+  const usage = (): Promise<Sums> => {
     const day = new Date(now()).toISOString().slice(0, 10);
     if (used && used.day === day && now() - used.at < ttl) return used.v; // the promise itself, so a burst shares one read and a failure is kept for the ttl
-    if (inflight) return inflight; // a read slower than the ttl: never run a second one on the same offsets
-    const v = (inflight = refresh(day).finally(() => { inflight = null; }));
+    // a read slower than the ttl: never run a second one on the same offsets, and never hand another day the old day's sums
+    if (inflight) return inflight.day === day ? inflight.v : inflight.v.catch(() => {}).then(usage);
+    const v = refresh(day).finally(() => { inflight = null; });
+    inflight = { day, v };
     v.catch(() => {});
     used = { day, at: now(), v };
     return v;

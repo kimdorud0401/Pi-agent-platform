@@ -11,6 +11,7 @@ let mcp: Awaited<ReturnType<typeof connectAgentMcp>> | undefined;
 try {
   mcp = await connectAgentMcp({ url: AGENT_URL, key: AGENT_KEY });
   console.error("[도구] " + (await mcp.tools()).map((t) => t.name).join(", "));
+  console.error("[라이브러리] " + (await mcp.library()).map((c) => c.name).join(", ")); // 세션 없이 읽는 위키: wikiPages, wikiPage는 client.ts
   const profile = AGENT_PROFILE || (await mcp.profiles())[0]?.name;
   if (!profile) throw new Error("이 키로 쓸 수 있는 프로파일이 없습니다");
   const session = await mcp.createSession(profile, { name: "mcp 예제", ...(AGENT_LOT ? { lot: AGENT_LOT } : {}) });

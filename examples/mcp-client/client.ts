@@ -6,6 +6,10 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
 export type Profile = { name: string; agent: string; model: string; models: string[] };
 export type SessionRef = { profile: string; id: string };
+export type LibraryCategory = { name: string; description: string; kind: "lot" | "library" | "code"; wiki: boolean };
+/** pages: log.md를 뺀 위키 페이지 수. 읽지 못하면 null(code 카테고리는 항상 null) */
+export type LibraryItem = { name: string; pages: number | null; wikiUpdatedAt: string | null };
+export type WikiPageInfo = { path: string; title: string; bytes: number; updatedAt: string };
 export class ToolError extends Error {}
 
 export async function connectAgentMcp(o: { url: string; key: string; name?: string }) {
@@ -39,6 +43,14 @@ export async function connectAgentMcp(o: { url: string; key: string; name?: stri
       (await call<{ text: string }>("send_message", { profile: s.profile, id: s.id, message, timeoutSec }, onProgress, (timeoutSec + 30) * 1000)).text,
     history: async (s: SessionRef) => (await call<{ messages: unknown[] }>("get_history", { profile: s.profile, id: s.id })).data.messages,
     abort: async (s: SessionRef) => { await call("abort", { profile: s.profile, id: s.id }); },
+    /** 볼 수 있는 라이브러리 카테고리(세션 없이 읽는다). lot도 카테고리 하나다. */
+    library: async () => (await call<{ categories: LibraryCategory[] }>("list_library", {})).data.categories,
+    /** 카테고리의 항목. 볼 수 없거나 없는 카테고리는 ToolError(error 404: category not found) */
+    libraryItems: async (category: string) => (await call<{ items: LibraryItem[] }>("list_library_items", { category })).data.items,
+    /** 한 항목의 위키 페이지 목록. lot의 위키는 category "lot", item은 lot 이름 */
+    wikiPages: async (category: string, item: string) => (await call<{ pages: WikiPageInfo[] }>("list_wiki_pages", { category, item })).data.pages,
+    /** 위키 페이지 본문. path는 wikiPages가 준 경로(/ 포함 가능) */
+    wikiPage: async (category: string, item: string, path: string) => (await call<{ path: string; content: string }>("read_wiki_page", { category, item, path })).data,
     close: () => client.close(),
   };
 }

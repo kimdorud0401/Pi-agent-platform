@@ -10,7 +10,7 @@ import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
 import { liveServers } from "./route.ts";
 import { createLibrary } from "../shared/library.ts";
-import { registerWiki } from "./wiki.ts";
+import { createWiki, registerWiki } from "./wiki.ts";
 import { registerCommands } from "./commands.ts";
 import type { KeyStore } from "./keys.ts";
 import { AGENT_CALL_HEADER, createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
@@ -103,6 +103,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   });
 
   const ops = createOps(cfg, p, (m) => app.log.warn(m));
+  // No roots: the gateway lists the registry as written and never reads a source folder (the location check is per server).
+  const wiki = createWiki(p, createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots: [], forbidden: [], log: (m) => app.log.warn(m) }));
   type Params = { Params: { profile: string; id: string } };
 
   // PUBLIC_URL may list several addresses (comma-separated): the same gateway behind more than one proxy name.
@@ -359,8 +361,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       if (!ok) { if (n === MAX_FAILS) req.auditEvent = "lockout"; throw fail(403, "wrong password"); }
       fails.delete(id);
     });
-    // No roots: the gateway lists the registry as written and never reads a source folder (the location check is per server).
-    registerWiki(v1, p, createLibrary({ nfsRoot: cfg.nfsRoot, logRoot: cfg.logRoot, roots: [], forbidden: [], log: (m) => app.log.warn(m) }));
+    registerWiki(v1, p, wiki);
     registerCommands(v1, p);
     v1.post<{ Body: { subject: string; profiles: string[]; admin?: boolean; expiresAt?: string } }>(
       "/admin/keys", { schema: { body: issueSchema.issue }, preValidation: adminOnly }, async (req, reply) => {
@@ -388,7 +389,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(204).send();
     });
   }, { prefix: "/v1" });
-  registerMcp(app, { ops, authenticate, logLine, logTool });
+  registerMcp(app, { ops, wiki, authenticate, logLine, logTool });
 
   if (cfg.webDir) {
     // CSP: no remote images/scripts, so a markdown image cannot leak data; the Vite build needs nothing beyond this.

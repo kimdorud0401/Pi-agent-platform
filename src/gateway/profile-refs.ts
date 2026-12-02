@@ -1,5 +1,5 @@
-import { join } from "node:path";
-import { readJson } from "../shared/json-file.ts";
+import { basename, join } from "node:path";
+import { readJson, withLock } from "../shared/json-file.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles } from "../shared/profile.ts";
 
@@ -25,4 +25,15 @@ export async function fanOut(names: string[], fn: (profile: string) => Promise<v
     try { await fn(profile); rewritten.push(profile); } catch (e: any) { failed.push({ profile, error: String(e?.message ?? e).slice(0, 300) }); }
   }
   return { rewritten, failed };
+}
+
+// One lock per profile for profile.json, agent/settings.json, agent/models.json and agent/mcp.json: keyed by profile.json so no lock folder appears inside the agent/ that Pi reads.
+// Take it once, at the outermost point of a route handler: withLock queues per key, so locking the same profile again inside never finishes.
+// A profile deleted meanwhile answers 404 (as dirOf does) instead of getting its folder back from the lock's mkdir.
+export async function profileLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  let entered = false;
+  try { return await withLock(join(dir, "profile.json"), () => { entered = true; return fn(); }, { noMkdir: true }); } catch (e: any) {
+    if (!entered && e?.code === "ENOENT") throw Object.assign(new Error(`profile "${basename(dir)}" not found`), { statusCode: 404 });
+    throw e;
+  }
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -121,4 +121,113 @@ test("GET|PUT /v1/admin/limits: 관리자만, 문서 전체를 엄격히 검증"
   assert.deepEqual((await e.call("GET", "/v1/admin/limits", e.k.admin)).json, doc); // nothing written
   writeFileSync(path.join(e.p.authDir, "limits.json"), "{broken");
   assert.equal((await e.call("GET", "/v1/admin/limits", e.k.admin)).status, 422);
+});
+
+// 증분 읽기: onRead로 읽은 바이트 범위를 본다.
+const incr = (limitTokens: number) => {
+  const p = tmpPaths();
+  putLimits(p, { userDefault: { tokens: limitTokens } });
+  const reads: [string, number, number][] = [];
+  let t = T0;
+  const lim = createLimiter(p, { now: () => t, log: () => {}, onRead: (n, from, len) => reads.push([n, from, len]) });
+  return { p, f: path.join(p.usageDir, "2026-11-a.jsonl"), reads, lim, tick: () => { t += 60_000; }, setNow: (v: number) => { t = v; } };
+};
+
+test("덧붙은 줄만 읽는다: 앞서 읽은 바이트는 다시 읽지 않는다", async () => {
+  const { f, reads, lim, tick } = incr(100);
+  const l1 = line("2026-11-19T01:00:00Z", "p", "alice", 40, 0, 0);
+  writeFileSync(f, l1);
+  assert.equal(await lim.check("alice", "p"), null);
+  assert.deepEqual(reads, [["2026-11-a.jsonl", 0, l1.length]]);
+  const l2 = line("2026-11-19T02:00:00Z", "p", "alice", 60, 0, 0);
+  appendFileSync(f, l2);
+  tick();
+  assert.equal(await lim.check("alice", "p"), "user"); // 40 + 60
+  assert.deepEqual(reads[1], ["2026-11-a.jsonl", l1.length, l2.length]);
+  tick();
+  await lim.check("alice", "p");
+  assert.equal(reads.length, 2); // nothing appended: nothing read
+});
+
+test("쓰는 중인 반쪽 줄은 완성된 뒤 한 번만 센다", async () => {
+  const { f, lim, tick } = incr(100);
+  const l = line("2026-11-19T01:00:00Z", "p", "alice", 60, 0, 0);
+  writeFileSync(f, l.slice(0, 30));
+  assert.equal(await lim.check("alice", "p"), null);
+  appendFileSync(f, l.slice(30));
+  tick();
+  assert.equal(await lim.check("alice", "p"), null); // 60 < 100: counted once
+  appendFileSync(f, line("2026-11-19T01:30:00Z", "p", "alice", 39, 0, 0));
+  tick();
+  assert.equal(await lim.check("alice", "p"), null); // 99, not 159
+  appendFileSync(f, line("2026-11-19T01:40:00Z", "p", "alice", 1, 0, 0));
+  tick();
+  assert.equal(await lim.check("alice", "p"), "user");
+});
+
+test("줄어들거나 바뀐 파일은 처음부터 다시 읽되 이중으로 세지 않는다", async () => {
+  const { f, p, lim, tick } = incr(100);
+  writeFileSync(path.join(p.usageDir, "2026-11-b.jsonl"), line("2026-11-19T01:00:00Z", "p", "alice", 30, 0, 0));
+  writeFileSync(f, line("2026-11-19T01:00:00Z", "p", "alice", 50, 0, 0) + line("2026-11-19T01:01:00Z", "p", "alice", 10, 0, 0));
+  assert.equal(await lim.check("alice", "p"), null); // 90
+  writeFileSync(f, line("2026-11-19T03:00:00Z", "p", "alice", 5, 0, 0)); // rewritten smaller than the offset
+  tick();
+  assert.equal(await lim.check("alice", "p"), null); // 30 + 5, not 125
+  appendFileSync(f, line("2026-11-19T03:01:00Z", "p", "alice", 64, 0, 0));
+  tick();
+  assert.equal(await lim.check("alice", "p"), null); // 99
+  appendFileSync(f, line("2026-11-19T03:02:00Z", "p", "alice", 1, 0, 0));
+  tick();
+  assert.equal(await lim.check("alice", "p"), "user");
+  rmSync(f); // a new file under the same name, larger than the old offset: only the inode tells
+  writeFileSync(f, (line("2026-11-19T04:00:00Z", "p", "alice", 1, 0, 0) + line("2026-11-19T04:00:01Z", "p", "alice", 0, 0, 0)).repeat(3));
+  tick();
+  assert.equal(await lim.check("alice", "p"), null); // 30 + 3, not 100+
+});
+
+test("날짜가 바뀌면 합계를 비우고 읽은 위치는 둔다", async () => {
+  const { f, reads, lim, setNow } = incr(100);
+  const l1 = line("2026-11-19T01:00:00Z", "p", "alice", 100, 0, 0);
+  writeFileSync(f, l1);
+  assert.equal(await lim.check("alice", "p"), "user");
+  const l2 = line("2026-11-20T00:00:05Z", "p", "alice", 10, 0, 0);
+  appendFileSync(f, l2);
+  setNow(Date.parse("2026-11-20T00:00:10Z"));
+  assert.equal(await lim.check("alice", "p"), null); // yesterday's 100 is gone, today's 10 is counted
+  assert.deepEqual(reads[1], ["2026-11-a.jsonl", l1.length, l2.length]); // earlier bytes not read again
+});
+
+test("겹친 검사는 읽기 하나를 같이 기다린다", async () => {
+  const { f, reads, lim } = incr(100);
+  writeFileSync(f, line("2026-11-19T01:00:00Z", "p", "alice", 60, 0, 0));
+  assert.deepEqual(await Promise.all([lim.check("alice", "p"), lim.check("alice", "p"), lim.check("bob", "p")]), [null, null, null]);
+  assert.equal(reads.length, 1);
+});
+
+test("읽다가 던져도 이미 더한 줄은 다음에 다시 더하지 않는다", async () => {
+  const { f, p } = incr(100);
+  let reads = 0, t = T0;
+  const lim = createLimiter(p, { now: () => t, log: () => {}, onRead: () => { if (++reads === 2) throw new Error("EIO"); } });
+  const l1 = line("2026-11-19T01:00:00Z", "p", "alice", 60, 0, 0), l2 = line("2026-11-19T01:30:00Z", "p", "alice", 30, 0, 0);
+  writeFileSync(f, l1 + l2.slice(0, 20)); // the second read of this file is the half-written tail
+  assert.equal(await lim.check("alice", "p"), null); // the throw lets the message through
+  assert.equal(reads, 2);
+  appendFileSync(f, l2.slice(20));
+  t += 60_000;
+  assert.equal(await lim.check("alice", "p"), null); // 60 + 30, not 60 + 60 + 30
+});
+
+test("자정을 넘긴 검사는 어제 읽기가 끝나길 기다렸다가 오늘 합계를 본다", async () => {
+  const { f, p } = incr(100);
+  let t = T0, gate: (() => void) | null = null, first = true;
+  const lim = createLimiter(p, { now: () => t, log: () => {}, onRead: () => first ? ((first = false), new Promise<void>((r) => { gate = r; })) : undefined });
+  writeFileSync(f, line("2026-11-19T01:00:00Z", "p", "alice", 100, 0, 0));
+  const day1 = lim.check("alice", "p"); // blocked inside its read
+  while (!gate) await new Promise((r) => setTimeout(r, 5));
+  t = Date.parse("2026-11-20T00:00:10Z");
+  const day2 = lim.check("alice", "p");
+  await new Promise((r) => setTimeout(r, 20));
+  (gate as () => void)();
+  assert.equal(await day1, "user");
+  assert.equal(await day2, null); // yesterday's 100 is not today's
 });

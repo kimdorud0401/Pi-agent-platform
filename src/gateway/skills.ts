@@ -6,7 +6,7 @@ import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName, DEVICE_RE } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import type { AdminHelpers } from "./admin.ts";
-import { fanOut, profilesUsing } from "./profile-refs.ts";
+import { fanOut, profileLock, profilesUsing } from "./profile-refs.ts";
 
 type Paths = ReturnType<typeof paths>;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -267,16 +267,26 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     req.audit = { target: req.params.name };
     const dir = await dirOf(req.params.name);
     const pjFile = join(dir, "profile.json");
-    const pj = await readJson<any>(pjFile).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
-    if (!pj || typeof pj !== "object" || Array.isArray(pj)) throw fail(422, "profile.json is not valid; fix it first");
+    const readPj = async () => {
+      const pj = await readJson<any>(pjFile).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+      if (!pj || typeof pj !== "object" || Array.isArray(pj)) throw fail(422, "profile.json is not valid; fix it first");
+      return pj;
+    };
+    const pj = await readPj();
     const next = req.body.skills;
     if (next.length) gate(pj);
     const have = await names();
     for (const n of next) if (!NAME_RE.test(n) || !have.includes(n) || !(await inspect(n)).valid) throw fail(400, `unknown skill "${n}"`);
     const prev = validNames(pj.skills);
     const created = await syncProfileSkills(dir, p, next, prev);
-    const { skills: _s, ...rest } = pj;
-    try { await writeJson(pjFile, next.length ? { ...rest, skills: next } : rest); } catch (e) { await undoSkills(dir, created); throw e; }
+    // The slow copy above ran outside the lock, from `prev`. profile.json is read again inside it: a save made meanwhile is kept, and this one backs out.
+    try {
+      await profileLock(dir, async () => {
+        const { skills: now, ...rest } = await readPj();
+        if (JSON.stringify(validNames(now)) !== JSON.stringify(prev)) throw fail(409, "profile skills changed meanwhile; save again");
+        await writeJson(pjFile, next.length ? { ...rest, skills: next } : rest);
+      });
+    } catch (e) { await undoSkills(dir, created); throw e; }
     return { ok: true };
   });
 }

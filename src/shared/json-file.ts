@@ -41,10 +41,11 @@ export async function writeText(file: string, text: string): Promise<void> {
 // shortcut: two servers removing the same stale lock at one instant can both take it (needs a crash first); a wrong clock by more than
 // staleMs frees a live lock. Move the store to a database if either matters.
 const chains = new Map<string, Promise<unknown>>();
-export function withLock<T>(file: string, fn: () => Promise<T>, opts: { waitMs?: number; staleMs?: number } = {}): Promise<T> {
+// noMkdir: the folder must already exist (ENOENT from the lock's mkdir then reaches the caller), so a deleted folder is not brought back.
+export function withLock<T>(file: string, fn: () => Promise<T>, opts: { waitMs?: number; staleMs?: number; noMkdir?: boolean } = {}): Promise<T> {
   const waitMs = opts.waitMs ?? 5000, staleMs = opts.staleMs ?? 30_000, lock = `${file}.lock`;
   const run = async () => {
-    await mkdir(dirname(file), { recursive: true });
+    if (!opts.noMkdir) await mkdir(dirname(file), { recursive: true });
     for (const t0 = Date.now(); ; ) {
       try { await mkdir(lock); break; } catch (e: any) {
         // Windows answers EPERM while the folder is being removed.

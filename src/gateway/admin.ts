@@ -411,17 +411,20 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const overlapsScriptRoot = await overlapsReal(lot ? cfg.logRoot : c.source!, scriptRoot);
     // Same folders as the public items list: real output folder, directories only, valid names.
     const dirs = !lot && !(await realDir(root)) ? [] : await readdir(root, { withFileTypes: true }).then((l) => l.filter((d) => d.isDirectory() && nameOk(d.name)).map((d) => d.name).sort().slice(0, 500), (e) => (missing(e) || e?.code === "ENOTDIR" ? [] : null));
-    let pages: number | null = 0, newest = 0, unprocessed = 0, warnings = 0, withState = 0;
+    let pages: number | null = 0, newest = 0, unprocessed = 0, warnings = 0, withState = 0, backlog = 0;
     for (const n of dirs ?? []) {
       const w = await wikiStats(join(root, n));
       pages = pages === null || !w.pages ? null : pages + w.pages.length;
       newest = Math.max(newest, w.newest);
       const st = await readJson<any>(join(root, n, "state.json")).catch(() => null);
-      if (st) { withState++; unprocessed += Number.isInteger(st.unprocessed) ? st.unprocessed : 0; warnings += warningsOf(st).length; }
+      if (st) { withState++; unprocessed += Number.isInteger(st.unprocessed) ? st.unprocessed : 0; warnings += warningsOf(st).length;
+        // As of the structurer's last scan: size and offset come from state.json, the source folder is not read.
+        if (st.files && typeof st.files === "object") for (const f of Object.values<any>(st.files)) backlog += Math.max(0, (Number(f?.size) || 0) - (Number(f?.offset) || 0));
+      }
     }
     // Items with no state.json yet count nothing; null only when there are items and none has a state. replaceWarnings: 교체 경고 summed over the items.
     const known = dirs && (dirs.length === 0 || withState);
-    return { category: c.name, kind: lot ? "lot" : "library", wiki: c.wiki ?? lot, items: dirs ? dirs.length : null, pages: dirs ? pages : null, unprocessed: known ? unprocessed : null, replaceWarnings: known ? warnings : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null, overlapsScriptRoot };
+    return { category: c.name, kind: lot ? "lot" : "library", wiki: c.wiki ?? lot, items: dirs ? dirs.length : null, pages: dirs ? pages : null, unprocessed: known ? unprocessed : null, backlogBytes: known ? backlog : null, replaceWarnings: known ? warnings : null, wikiUpdatedAt: newest ? new Date(newest).toISOString() : null, overlapsScriptRoot };
   };
   v1.get("/admin/library", opts(), async () => {
     let categories: RawCategory[] = [], error: string | null = null;

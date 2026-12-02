@@ -9,7 +9,7 @@ import { PageHeader } from "../ui.tsx";
 import { WikiDialog } from "../Wiki.tsx";
 
 type Lot = { lot: string; pages: number | null; wikiUpdatedAt: string | null; unprocessed: number | null; backlogBytes: number | null; replaceWarnings: number | null; replaceWarningFiles: { at: string; file: string }[] };
-type CatStatus = { category: string; kind: "lot" | "library"; wiki: boolean; items: number | null; pages: number | null; unprocessed: number | null; replaceWarnings: number | null; wikiUpdatedAt: string | null; overlapsScriptRoot: boolean };
+type CatStatus = { category: string; kind: "lot" | "library"; wiki: boolean; items: number | null; pages: number | null; unprocessed: number | null; backlogBytes: number | null; replaceWarnings: number | null; wikiUpdatedAt: string | null; overlapsScriptRoot: boolean };
 type Bridge = { conversations: number; seen: number; lastActivityAt: string | null };
 const REPLACED = "교체된 로그를 정제하는 동안 이전 로그의 위키 페이지가 바뀌었습니다. 서비스는 되돌리지 않습니다. 내용은 위키 overview.md 맨 위에 있습니다";
 const size = (b: number | null) => b === null ? "알 수 없음" : b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${(b / 1024).toFixed(1)} KB`;
@@ -57,15 +57,15 @@ export function Status() {
         <h3>라이브러리 카테고리</h3>
         <div className="table-wrap">
           <table className="data">
-            <thead><tr><th>카테고리</th><th className="num">항목 수</th><th className="num">위키 페이지</th><th className="num">미처리</th><th>마지막 갱신</th></tr></thead>
+            <thead><tr><th>카테고리</th><th className="num">항목 수</th><th className="num">위키 페이지</th><th className="num">미처리</th><th className="num">밀린 양</th><th>마지막 갱신</th></tr></thead>
             <tbody>
               {(cats ?? []).map((c) => <tr key={c.category}>
                 <td>{c.category}{!c.wiki && <> <span className="badge">위키 꺼짐</span></>}{c.overlapsScriptRoot && <> <span className="badge warn" title="원본이 스크립트 뿌리(SCRIPT_ROOT)와 겹칩니다. 이미 만들어진 위키 폴더는 남아 있으니 운영자가 지웁니다">스크립트 뿌리와 겹쳐 정제 중지</span></>}{(c.replaceWarnings ?? 0) > 0 && <> <span className="badge warn" title={`항목들의 교체 경고 합계(항목마다 최근 5건). ${REPLACED}`}>교체 경고 {c.replaceWarnings}</span></>}</td>
                 <td className="num">{c.items === null ? "알 수 없음" : c.items}</td><td className="num">{c.pages === null ? "알 수 없음" : c.pages}</td>
-                <td className="num">{c.unprocessed === null ? "알 수 없음" : c.unprocessed > 0 ? <span className="badge warn">{c.unprocessed}</span> : c.unprocessed}</td>
+                <td className="num">{c.unprocessed === null ? "알 수 없음" : c.unprocessed > 0 ? <span className="badge warn">{c.unprocessed}</span> : c.unprocessed}</td><td className="num">{size(c.backlogBytes)}</td>
                 <td className="nowrap" title={c.wikiUpdatedAt ?? undefined}>{fmt(c.wikiUpdatedAt ?? undefined)}</td>
               </tr>)}
-              {!cats && <tr><td colSpan={5} className="none">불러오는 중…</td></tr>}
+              {!cats && <tr><td colSpan={6} className="none">불러오는 중…</td></tr>}
             </tbody>
           </table>
         </div>

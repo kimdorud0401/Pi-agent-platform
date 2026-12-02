@@ -1,6 +1,6 @@
 // Pure helpers for the library screens (wiki addresses and the admin registry form).
-export type RawCategory = { name: string; source?: string; description?: string; wiki?: boolean; guide?: string; profiles?: string[] };
-export type Row = { name: string; source: string; description: string; wiki: boolean; guide: string; profiles: string; fresh?: boolean; lot?: boolean }; // fresh: added in this form, so the name may still change; lot: the built-in row (identity, never the typed name)
+export type RawCategory = { name: string; source?: string; description?: string; wiki?: boolean; guide?: string; profiles?: string[]; wikiProfile?: string; wikiMaxConcurrent?: number };
+export type Row = { name: string; source: string; description: string; wiki: boolean; guide: string; profiles: string; wikiProfile: string; wikiMaxConcurrent: string; fresh?: boolean; lot?: boolean }; // fresh: added in this form, so the name may still change; lot: the built-in row (identity, never the typed name)
 
 export const LOT = "lot";
 export const MAX_DESCRIPTION = 200, MAX_GUIDE = 4000, MAX_CATEGORIES = 50;
@@ -16,7 +16,7 @@ export const showMenu = (me: { admin: boolean; chat: boolean }) => me.admin || m
 export const parseProfiles = (t: string): string[] => [...new Set(t.split(",").map((x) => x.trim()).filter(Boolean))];
 
 const rowOf = (c: RawCategory | undefined, name: string, lot = false): Row =>
-  ({ name, source: c?.source ?? "", description: c?.description ?? "", wiki: c?.wiki ?? lot, guide: c?.guide ?? "", profiles: (c?.profiles ?? []).join(", "), ...(lot ? { lot: true } : {}) });
+  ({ name, source: c?.source ?? "", description: c?.description ?? "", wiki: c?.wiki ?? lot, guide: c?.guide ?? "", profiles: (c?.profiles ?? []).join(", "), wikiProfile: c?.wikiProfile ?? "", wikiMaxConcurrent: c?.wikiMaxConcurrent === undefined ? "" : String(c.wikiMaxConcurrent), ...(lot ? { lot: true } : {}) });
 
 // The built-in lot always comes first, even when the file has no entry for it.
 export const rowsOf = (cats: RawCategory[]): Row[] => [
@@ -26,13 +26,15 @@ export const rowsOf = (cats: RawCategory[]): Row[] => [
 
 export const rawBody = (rows: Row[]): RawCategory[] => rows.flatMap((r): RawCategory[] => {
   const name = r.lot ? LOT : r.name.trim(), description = r.description.trim(), guide = r.guide.trim();
+  const wikiProfile = r.wikiProfile.trim(), cap = r.wikiMaxConcurrent.trim();
+  const wikiOpts = { ...(wikiProfile ? { wikiProfile } : {}), ...(cap ? { wikiMaxConcurrent: Number(cap) } : {}) };
   if (r.lot) {
-    // Defaults (no description, wiki on, no guide) are left out so the file stays minimal.
-    if (!description && r.wiki && !guide) return [];
-    return [{ name, ...(description ? { description } : {}), ...(r.wiki ? {} : { wiki: false }), ...(guide ? { guide } : {}) }];
+    // Defaults (no description, wiki on, no guide, no profile or cap) are left out so the file stays minimal.
+    if (!description && r.wiki && !guide && !wikiProfile && !cap) return [];
+    return [{ name, ...(description ? { description } : {}), ...(r.wiki ? {} : { wiki: false }), ...(guide ? { guide } : {}), ...wikiOpts }];
   }
   const profiles = parseProfiles(r.profiles);
-  return [{ name, source: r.source.trim(), description, wiki: r.wiki, ...(guide ? { guide } : {}), ...(profiles.length ? { profiles } : {}) }];
+  return [{ name, source: r.source.trim(), description, wiki: r.wiki, ...(guide ? { guide } : {}), ...(profiles.length ? { profiles } : {}), ...wikiOpts }];
 });
 
 // Quick checks only; the server's 400 message is the final word.
@@ -43,6 +45,8 @@ export function checkRows(rows: Row[]): string {
     if (!n) return "이름이 비어 있는 카테고리가 있습니다";
     if (seen.has(n)) return `카테고리 이름이 중복됩니다: ${n}`;
     seen.add(n);
+    const cap = r.wikiMaxConcurrent.trim();
+    if (cap && !(/^\d+$/.test(cap) && +cap >= 1 && +cap <= 100)) return `${n}: 위키 동시 실행 수는 1에서 100 사이의 정수여야 합니다`;
     if (r.lot) continue;
     if (!r.source.trim()) return `${n}: 자료 위치를 입력하세요`;
     if (!r.description.trim()) return `${n}: 설명을 입력하세요`;

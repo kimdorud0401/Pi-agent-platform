@@ -60,6 +60,11 @@ test("모양 오류는 library.json:으로 시작하고 규칙을 말하며 경�
     ["profiles 문자열", [item({ profiles: "p" })], "profiles must be an array"], ["profiles 숫자", [item({ profiles: [1] })], "profiles must be an array"],
     ["profiles 51개", [item({ profiles: Array.from({ length: 51 }, (_, i) => `p${i}`) })], "at most 50"], ["profiles 이름 규칙", [item({ profiles: ["a b"] })], "invalid profile name"],
     ["profiles 중복", [item({ profiles: ["p", "p"] })], "duplicate"],
+    ["wikiProfile 이름 규칙", [item({ wikiProfile: "a b" })], "wikiProfile is not a valid profile name"], ["wikiProfile 문자열 아님", [item({ wikiProfile: 1 })], "wikiProfile must be a string"],
+    ["wikiProfile 경로", [item({ wikiProfile: "../x" })], "wikiProfile is not a valid"], ["lot의 wikiProfile 이름 규칙", [{ name: "lot", wikiProfile: "a b" }], "wikiProfile is not a valid"],
+    ["wikiMaxConcurrent 0", [item({ wikiMaxConcurrent: 0 })], "wikiMaxConcurrent must be an integer from 1 to 100"], ["wikiMaxConcurrent 101", [item({ wikiMaxConcurrent: 101 })], "from 1 to 100"],
+    ["wikiMaxConcurrent 소수", [item({ wikiMaxConcurrent: 1.5 })], "from 1 to 100"], ["wikiMaxConcurrent 문자열", [item({ wikiMaxConcurrent: "2" })], "from 1 to 100"],
+    ["lot의 wikiMaxConcurrent 범위", [{ name: "lot", wikiMaxConcurrent: 101 }], "from 1 to 100"],
     ["모르는 키", [item({ extra: 1 })], "unknown key"], ["lot의 source", [{ name: "lot", source: src("a") }], "only set description"], ["lot의 profiles", [{ name: "lot", profiles: [] }], "only set description"],
   ];
   for (const [why, v, part] of bads) {
@@ -150,6 +155,14 @@ test("심볼릭 링크로 같은 폴더가 되면 파일 순서상 뒤의 것을
   assert.deepEqual((await lib.categories()).map((c) => c.name), ["lot", "first"]);
   assert.equal(logs.length, 1);
   assert.ok(logs[0].includes('"second"') && !logs[0].includes(tmp));
+});
+
+test("wikiProfile·wikiMaxConcurrent: 올바른 값(1과 100 포함)은 카테고리와 lot 항목 모두 받아 Category에 싣는다", async () => {
+  assert.equal(parseLibrary(J([item({ wikiProfile: "p-1", wikiMaxConcurrent: 100 }), { name: "lot", wikiProfile: "q", wikiMaxConcurrent: 1 }])).length, 2);
+  write([{ name: "lot", wikiProfile: "q", wikiMaxConcurrent: 1 }, item({ wikiProfile: "p-1", wikiMaxConcurrent: 100 })]);
+  const [lot, c] = await make().lib.categories();
+  assert.deepEqual([lot.wikiProfile, lot.wikiMaxConcurrent, c.wikiProfile, c.wikiMaxConcurrent], ["q", 1, "p-1", 100]);
+  assert.deepEqual((await make().lib.registry()).map((x) => x.wikiProfile), ["q", "p-1"]);
 });
 
 test("lot 항목은 description, wiki, guide를 바꾼다", async () => {

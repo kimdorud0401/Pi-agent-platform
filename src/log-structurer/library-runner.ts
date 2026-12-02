@@ -5,8 +5,8 @@ export type RunnerConfig = { library: Library; make: (c: Category) => Runner1; s
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // What a running structurer was made with: a change in any of these restarts it (state.json carries the progress over).
-// The built-in lot without a guide does not use its description, so editing it must not restart lot processing.
-const sig = (c: Category) => JSON.stringify(c.builtin && !c.guide ? [c.sourceRoot, c.outRoot] : [c.guide, c.description, c.sourceRoot, c.outRoot]);
+// The built-in lot without a guide, profile or cap does not use its description, so editing it must not restart lot processing.
+const sig = (c: Category) => JSON.stringify(c.builtin && !c.guide && c.wikiProfile === undefined && c.wikiMaxConcurrent === undefined ? [c.sourceRoot, c.outRoot] : [c.guide, c.description, c.sourceRoot, c.outRoot, c.wikiProfile, c.wikiMaxConcurrent]);
 
 // One structurer per category with the wiki on; the registry is re-read at every scan, so edits apply without a restart.
 export function createLibraryRunner(cfg: RunnerConfig): { start(): Promise<void>; stop(): Promise<void>; running(): string[] } {

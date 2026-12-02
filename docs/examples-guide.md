@@ -315,7 +315,7 @@ await api.deleteSession(session);
 
 관문은 `<관문 주소>/mcp`에서 MCP 서버로도 동작한다. 이 예제는 그 주소에 붙어 "도구"를 부른다. 외부 에이전트는 이 주소를 등록해 두면 이 서비스의 에이전트를 도구처럼 쓴다. 이 예제는 같은 일을 스크립트로 해 본다. MCP는 인증키로만 붙을 수 있다(쿠키 로그인은 안 된다).
 
-관문이 내놓는 도구는 열 개다(세션 여섯, 위키 읽기 넷).
+관문이 내놓는 도구는 열한 개다(세션 여섯, 위키 다섯).
 
 | 도구 | 하는 일 | 인자 |
 |---|---|---|
@@ -329,8 +329,9 @@ await api.deleteSession(session);
 | `list_library_items` | 카테고리의 항목과 위키 페이지 수 | `category` |
 | `list_wiki_pages` | 한 항목의 위키 페이지 목록 | `category`, `item` |
 | `read_wiki_page` | 위키 페이지 본문 | `category`, `item`, `path`(항목의 `wiki/` 폴더 기준) |
+| `search_wiki` | 볼 수 있는 위키에서 글이 든 줄 찾기 | `q`(2~100자), `category`(선택), `item`(선택) |
 
-위키 읽기 도구 넷은 세션을 만들지 않고, `agent-api`의 `library`·`libraryItems`·`wikiPages`·`wikiPage`와 같은 권한·본문·오류 문구를 쓴다. 쓰기 도구는 없다.
+위키 도구 다섯은 세션을 만들지 않고, `agent-api`의 `library`·`libraryItems`·`wikiPages`·`wikiPage`·`searchWiki`와 같은 권한·본문·오류 문구를 쓴다. 단 `list_library_items`는 관문의 원본 보기가 켜져 있어도 위키가 꺼진 카테고리에서 결과 폴더의 항목을 준다(`libraryItems`는 원본 항목). 쓰기 도구와 원본 읽기 도구는 없다.
 
 ### 5.2 파일 구성
 
@@ -359,7 +360,7 @@ await api.deleteSession(session);
 시험용 관문에서 `hi mcp`를 보냈을 때 화면은 이랬다.
 
 ```text
-[도구] list_profiles, list_sessions, create_session, send_message, get_history, abort, list_library, list_library_items, list_wiki_pages, read_wiki_page
+[도구] list_profiles, list_sessions, create_session, send_message, get_history, abort, list_library, list_library_items, list_wiki_pages, read_wiki_page, search_wiki
 [라이브러리] lot
 [세션] <프로파일>/<세션 번호>
 [진행] echo: 
@@ -430,7 +431,7 @@ close: () => client.close(),
 - `history`는 `get_history`로 대화 기록을 받는다. 항목은 `{ "role": "user", "content": "…" }` 모양이다.
 - `abort`는 실행 중인 답을 멈춘다.
 - `close`는 연결을 닫는다. `ask.ts`는 `finally`에서 꼭 부른다.
-- 위키는 `library()`, `libraryItems(category)`, `wikiPages(category, item)`, `wikiPage(category, item, path)`로 읽는다. 세션이 필요 없고, 없거나 볼 수 없는 카테고리는 `ToolError`(`error 404: category not found`)다. lot의 위키는 `category`에 `lot`을 준다.
+- 위키는 `library()`, `libraryItems(category)`, `wikiPages(category, item)`, `wikiPage(category, item, path)`로 읽고, `searchWiki(q, { category, item })`로 찾는다(8장). 세션이 필요 없고, 없거나 볼 수 없는 카테고리는 `ToolError`(`error 404: category not found`)다. lot의 위키는 `category`에 `lot`을 준다.
 
 ### 5.5 내 프로그램에 가져다 쓰기
 
@@ -617,7 +618,7 @@ me: async () => {
 - `me`는 지금 누구인지 묻는다. 로그인하지 않았으면 `null`이다. 돌아오는 값은 `{ subject, admin, profiles, chat, hasPassword }`다.
 - 키 방식에서는 `login`을 부르지 않는다. `me`만으로 이미 누구인지 나온다.
 
-그 밖의 함수(`profiles`, `sessions`, `createSession`, `deleteSession`, `send`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`)는 `agent-api`의 `client.ts`와 같은 일을 한다. `send`는 `fetch`의 `res.body.getReader()`로 스트림을 읽는 것만 다르다. 네 번째 인자 `signal`(`AbortController`가 주는 신호)로 받기를 멈출 수 있다. 받기를 멈춰도 서버의 실행은 계속된다. 실행 자체를 멈추려면 `abort`를 부른다.
+그 밖의 함수(`profiles`, `sessions`, `createSession`, `deleteSession`, `send`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`)는 `agent-api`의 `client.ts`와 같은 일을 한다. `send`는 `fetch`의 `res.body.getReader()`로 스트림을 읽는 것만 다르다. 네 번째 인자 `signal`(`AbortController`가 주는 신호)로 받기를 멈출 수 있다. 받기를 멈춰도 서버의 실행은 계속된다. 실행 자체를 멈추려면 `abort`를 부른다.
 
 #### (3) 화면 `index.html`
 
@@ -779,13 +780,14 @@ HTTP 오류 본문은 항상 `{ "error": "…" }`다. 하루 한도에 걸린 42
 - **항목**: 카테고리 안의 하나다. `lot` 카테고리에서는 lot 하나가 항목이다.
 - **위키 페이지**: 항목마다 정리된 마크다운 문서다.
 
-세 예제 중 `agent-api`와 `web-client`에 함수가 네 개씩 있다. 이름도 같다.
+세 예제 모두에 아래 다섯 함수가 같은 이름으로 있다(`mcp-client`는 같은 일을 MCP 도구로 한다). `agent-api`와 `web-client`에는 원본 보기 함수 둘(`sourceFiles`, `sourceFile`)이 더 있다(아래 "원본 보기").
 
 ```ts
 const cats = await api.library();                                   // [{ name, description, kind, wiki }]
 const items = await api.libraryItems(cats[0].name);                 // [{ name, pages, wikiUpdatedAt }]
 const pages = await api.wikiPages(cats[0].name, items[0].name);     // [{ path, title, bytes, updatedAt }]
 const page = await api.wikiPage(cats[0].name, items[0].name, pages[0].path); // { path, content }
+const found = await api.searchWiki("하위 페이", { category: "lot" });  // { results: [{ category, item, path, title, line, text }], truncated }
 ```
 
 시험용 관문에서 위키 페이지를 둔 뒤 받은 값이다.
@@ -796,14 +798,34 @@ const page = await api.wikiPage(cats[0].name, items[0].name, pages[0].path); // 
 | `libraryItems("lot")` | `GET /v1/library/lot/items` | `[{"name":"L7","pages":2,"wikiUpdatedAt":"2026-11-21T13:36:28.461Z"}]` |
 | `wikiPages("lot", "L7")` | `GET /v1/library/lot/L7/wiki` | `[{"path":"overview.md","title":"L7 개요","bytes":20,"updatedAt":"…"}, …]` |
 | `wikiPage("lot", "L7", "sub/page2.md")` | `GET /v1/library/lot/L7/wiki/sub/page2.md` | `{"path":"sub/page2.md","content":"# 하위 페이지\n내용\n"}` |
+| `searchWiki("하위 페이", { category: "lot" })` | `GET /v1/library/search?q=…&category=lot` | `{"results":[{"category":"lot","item":"L7","path":"sub/page2.md","title":"하위 페이지","line":1,"text":"# 하위 페이지"}],"truncated":false}` |
 
 알아 둘 것은 아래와 같다.
 
 - `kind`는 `lot`, `library`, `code` 셋 중 하나다. `code`는 코드 저장소 이름만 돌려주는 카테고리다. `pages`와 `wikiUpdatedAt`이 `null`이고 위키가 없으므로 `wikiPages`는 404다.
-- `wiki`가 `false`인 카테고리는 `libraryItems`가 빈 목록이다.
+- `wiki`가 `false`인 카테고리는 관문의 원본 보기가 꺼져 있으면(`LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 함께 있어야 켜진다) `libraryItems`가 빈 목록이다. 켜져 있으면 원본 폴더의 항목(`pages`·`wikiUpdatedAt`은 `null`)을 주고, 아래 "원본 보기"로 파일을 읽는다.
 - 항목의 `pages`는 `log.md`를 뺀 쪽수다. 그런데 `wikiPages`가 주는 목록에는 `log.md`도 들어 있다. 시험에서 `pages`는 2인데 `wikiPages`는 3개(`log.md`, `overview.md`, `sub/page2.md`)를 돌려주었다. 숫자가 다르다고 놀라지 않아도 된다.
 - 페이지 경로(`path`)는 `sub/page2.md`처럼 `/`가 들어갈 수 있다. `wikiPage`가 알아서 조각마다 주소용 글자로 바꿔 부른다.
 - 키로 볼 수 없는 카테고리는 "없는 카테고리"와 똑같이 404로 답한다. 있는지 없는지 알려 주지 않으려는 것이다.
+- `searchWiki`는 위키가 켜진 카테고리의 위키에서만 찾는다(`log.md`, `code`, 원본은 찾지 않는다). `q`는 2~100자이고 글자 그대로(정규식 아님), 대소문자를 가리지 않는다. `line`은 1부터 세는 줄 번호, `text`는 그 줄의 앞 200자다. 결과 50건, 한 페이지 5건, 페이지 2,000개, 3초 가운데 먼저 닿으면 멈추고 `truncated`가 `true`다. 찾은 줄은 `wikiPage(category, item, path)`로 연다.
+
+**원본 보기**: 위키가 꺼진 카테고리의 원본 파일은 `agent-api`와 `web-client`의 두 함수로 읽는다. 관문에 `LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 있을 때만 된다. MCP 도구는 없고, MCP `list_library_items`는 원본 보기가 켜져 있어도 결과 폴더의 항목을 준다.
+
+```ts
+const { files, truncated } = await api.sourceFiles("raw", "srv01");   // [{ path, bytes, updatedAt }]
+const text = await api.sourceFile("raw", "srv01", "logs/cp949.txt");  // { path, bytes, content, truncated }
+```
+
+시험용 관문(`LIBRARY_ROOTS`를 준 관문)에서 받은 값이다.
+
+| 함수 | 부르는 곳 | 받은 값 |
+|---|---|---|
+| `sourceFiles("raw", "srv01")` | `GET /v1/library/raw/srv01/files` | `{"files":[{"path":"bin.dat","bytes":10,"updatedAt":"…"},{"path":"logs/cp949.txt","bytes":15,"updatedAt":"…"},{"path":"utf8.txt","bytes":30,"updatedAt":"…"}],"truncated":false}` |
+| `sourceFile("raw", "srv01", "logs/cp949.txt")` | `GET /v1/library/raw/srv01/files/logs/cp949.txt` | `{"path":"logs/cp949.txt","bytes":15,"content":"disk: 안녕 똠\r\n","truncated":false}` |
+| `sourceFile("raw", "srv01", "bin.dat")` | `GET /v1/library/raw/srv01/files/bin.dat` | 415 `not a text file` |
+
+- 목록은 항목 폴더 아래 8단계 폴더 안까지, 2,000개까지다(넘으면 `truncated: true`). 심볼릭 링크는 빠진다.
+- 글은 파일 앞 256 KiB까지다(`bytes`는 파일 전체 크기, 잘렸으면 `truncated: true`). UTF-8과 CP949를 읽는다.
 
 라이브러리 오류는 이렇다.
 
@@ -813,8 +835,15 @@ const page = await api.wikiPage(cats[0].name, items[0].name, pages[0].path); // 
 | `page not found`(404) | 페이지가 없다 | `wikiPages()`가 준 `path`를 쓴다 |
 | `invalid page path`(400) | 페이지 경로 모양이 틀렸다(`.md`로 끝나야 한다) | `wikiPages()`가 준 `path`를 쓴다 |
 | `page too large`(413) | 페이지가 1 MiB를 넘는다 | 관리자에게 알린다 |
+| `querystring/q must NOT have fewer than 2 characters`(400) | 검색 글이 2자보다 짧다(100자를 넘으면 `more than 100`) | 2~100자로 찾는다 |
+| `search is busy, try again`(503) | 그 관문에서 검색이 이미 넷 돌고 있다 | 잠시 뒤 다시 찾는다 |
+| `source view is off`(404) | 관문에 `LIBRARY_SOURCE_VIEW=true`나 `LIBRARY_ROOTS`가 없어 원본 보기가 꺼져 있다 | 관리자에게 알리거나 세션에서 읽는다 |
+| `category not found`(404, 원본 보기) | 위키가 켜진 카테고리, `lot`, `code`이거나 없는(볼 수 없는) 카테고리 | `wiki`가 `false`인 카테고리에만 쓴다 |
+| `file not found`(404) | 파일이 없거나 길에 심볼릭 링크가 있다 | `sourceFiles()`가 준 `path`를 쓴다 |
+| `invalid file path`(400) | 경로 모양이 틀렸다(`..`, 빈 이름, `\` 등) | `sourceFiles()`가 준 `path`를 쓴다 |
+| `not a text file`(415) | 앞부분에 NUL 바이트가 있는 파일 | 세션에서 읽는다 |
 
-MCP에는 라이브러리 도구가 없다.
+MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으로 같은 일을 한다. 오류 글은 `error 404: category not found`처럼 앞에 `error <상태>:`가 붙는다.
 
 ## 9. 엔드포인트 한눈에 보기
 
@@ -845,6 +874,9 @@ MCP에는 라이브러리 도구가 없다.
 | `GET /v1/library/<카테고리>/items` | 키, 쿠키 | 카테고리의 항목 | A `libraryItems`, W `libraryItems` |
 | `GET /v1/library/<카테고리>/<항목>/wiki` | 키, 쿠키 | 항목의 위키 페이지 목록 | A `wikiPages`, W `wikiPages` |
 | `GET /v1/library/<카테고리>/<항목>/wiki/<경로>` | 키, 쿠키 | 위키 페이지 본문 | A `wikiPage`, W `wikiPage` |
+| `GET /v1/library/search?q=…&category=…&item=…` | 키, 쿠키 | 볼 수 있는 위키에서 글이 든 줄 찾기(8장) | A `searchWiki`, M `searchWiki`, W `searchWiki` |
+| `GET /v1/library/<카테고리>/<항목>/files` | 키, 쿠키 | 위키 없는 카테고리의 원본 파일 목록(관문에 `LIBRARY_ROOTS`가 있을 때, 8장) | A `sourceFiles`, W `sourceFiles` |
+| `GET /v1/library/<카테고리>/<항목>/files/<경로>` | 키, 쿠키 | 원본 파일 앞 256 KiB의 글 | A `sourceFile`, W `sourceFile` |
 | `GET /v1/lots/<lot>/wiki` | 키, 쿠키 | lot의 위키 페이지 목록(`lot` 카테고리와 같은 내용) | 없음 |
 | `GET /v1/lots/<lot>/wiki/<경로>` | 키, 쿠키 | lot의 위키 페이지 본문 | 없음 |
 | `POST /mcp` | 키만 | MCP 도구 호출(5장). `GET`, `DELETE`는 405 | M 전부 |

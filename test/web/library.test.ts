@@ -1,11 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkRows, newlyWikiOn, parseProfiles, rawBody, rowsOf, showMenu, wikiTitle, wikiUrl } from "../../web/src/library.ts";
+import { checkRows, filesUrl, newlyWikiOn, parseProfiles, rawBody, rowsOf, searchable, searchUrl, showMenu, sourceError, wikiTitle, wikiUrl } from "../../web/src/library.ts";
 import type { Row } from "../../web/src/library.ts";
+
+test("filesUrl·sourceError: 원본 주소는 조각마다 인코딩, 415와 꺼진 원본 보기는 사람 말로", () => {
+  assert.equal(filesUrl("docs", "a b"), "/v1/library/docs/a%20b/files");
+  assert.equal(filesUrl("docs", "a b", "로그/x y#.txt"), "/v1/library/docs/a%20b/files/%EB%A1%9C%EA%B7%B8/x%20y%23.txt");
+  assert.equal(sourceError({ status: 415, message: "not a text file" }), "글 파일이 아니라 보여 줄 수 없습니다.");
+  assert.match(sourceError({ status: 404, message: "source view is off" })!, /원본 보기가 꺼져/);
+  assert.equal(sourceError({ status: 404, message: "file not found" }), undefined);
+});
 
 test("wikiUrl: lot도 새 라이브러리 주소를 쓴다", () => {
   assert.equal(wikiUrl("lot", "L1"), "/v1/library/lot/L1/wiki");
   assert.equal(wikiUrl("docs", "a b", "x/y z.md"), "/v1/library/docs/a%20b/wiki/x/y%20z.md");
+});
+
+test("searchUrl·searchable: 검색 글은 그대로 인코딩, 2~100자(글자 수)", () => {
+  assert.equal(searchUrl("온도 a&b?#"), "/v1/library/search?q=%EC%98%A8%EB%8F%84+a%26b%3F%23");
+  assert.deepEqual(["a", "ab", "가나", "😀", "😀😀", "x".repeat(100), "x".repeat(101)].map(searchable), [false, true, true, false, true, true, false]);
 });
 
 test("wikiTitle: lot은 항목 이름만", () => {

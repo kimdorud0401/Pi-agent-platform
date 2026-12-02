@@ -12,6 +12,11 @@
  * @typedef {{ name: string, description: string, kind: "lot" | "library" | "code", wiki: boolean }} LibraryCategory
  * @typedef {{ name: string, pages: number | null, wikiUpdatedAt: string | null }} LibraryItem pages: log.md를 뺀 위키 페이지 수(읽지 못하면 null)
  * @typedef {{ path: string, title: string, bytes: number, updatedAt: string }} WikiPageInfo
+ * @typedef {{ category: string, item: string, path: string, title: string, line: number, text: string }} SearchHit line: 1부터 세는 줄 번호, text: 그 줄(200자까지)
+ * @typedef {{ results: SearchHit[], truncated: boolean }} SearchResult truncated: 한도(50건, 한 페이지 5건, 페이지 2,000개, 3초)에 닿아 덜 찾았다
+ * @typedef {{ path: string, bytes: number, updatedAt: string }} SourceFileInfo 위키가 꺼진 카테고리의 원본 파일 하나(path는 항목 폴더 기준)
+ * @typedef {{ files: SourceFileInfo[], truncated: boolean }} SourceFileList truncated: 2,000개나 8단계 아래 폴더에서 잘렸다
+ * @typedef {{ path: string, bytes: number, content: string, truncated: boolean }} SourceText bytes: 파일 전체 크기, truncated: 앞 256 KiB만 왔다
  */
 
 export class ApiError extends Error {
@@ -69,6 +74,15 @@ export function agentWeb(o = {}) {
     wikiPages: async (category, item) => (await json("GET", wikiAt(category, item))).pages,
     /** 위키 페이지 본문. path는 wikiPages가 준 경로(/ 포함 가능). @param {string} category @param {string} item @param {string} path @returns {Promise<{ path: string, content: string }>} */
     wikiPage: (category, item, path) => json("GET", `${wikiAt(category, item)}/${path.split("/").map(enc).join("/")}`),
+    /**
+     * 볼 수 있는 위키에서 q(2~100자, 글자 그대로, 대소문자 무시)가 든 줄을 찾는다. 관문이 바쁘면 503 ApiError.
+     * @param {string} q @param {{ category?: string, item?: string }} [opt] @returns {Promise<SearchResult>}
+     */
+    searchWiki: (q, opt = {}) => json("GET", `/v1/library/search?${new URLSearchParams(Object.entries({ q, ...opt }).filter((e) => e[1] !== undefined))}`),
+    /** 위키가 꺼진 카테고리의 항목 원본 파일 목록. 관문의 원본 보기가 꺼져 있으면(LIBRARY_SOURCE_VIEW=true와 LIBRARY_ROOTS가 함께 있어야 켜짐) 404 ApiError(source view is off). @param {string} category @param {string} item @returns {Promise<SourceFileList>} */
+    sourceFiles: (category, item) => json("GET", `/v1/library/${enc(category)}/${enc(item)}/files`),
+    /** 원본 파일의 앞 256 KiB를 글로. 글 파일이 아니면 415 ApiError(not a text file). @param {string} category @param {string} item @param {string} path @returns {Promise<SourceText>} */
+    sourceFile: (category, item, path) => json("GET", `/v1/library/${enc(category)}/${enc(item)}/files/${path.split("/").map(enc).join("/")}`),
     /** 실행 중인 답을 멈춘다. @param {{ profile: string, id: string }} s */
     abort: async (s) => { await call("POST", `${at(s)}/abort`); },
     /**

@@ -5,7 +5,7 @@ import path from "node:path";
 import { readLease, renewLease } from "../shared/lease.ts";
 import { LeaseHolder, type LeaseHandle } from "../shared/lease-holder.ts";
 import { readJson, writeJson } from "../shared/json-file.ts";
-import { overlap, resolveReal } from "../shared/extra-paths.ts";
+import { overlap, resolveReal, RUN_DIR_MARKERS } from "../shared/extra-paths.ts";
 import type { ExtraPath } from "../shared/extra-paths.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
 import { assertName, ATTACH_MARK, uploadName } from "../shared/names.ts";
@@ -64,7 +64,7 @@ type Held = {
   uploadQ?: Promise<unknown>; // serializes uploads, so two cannot both pass the limit check; never rejects
 };
 
-const RUN_DIR_MARKER = ".agent-run-dir";
+const RUN_DIR_MARKER = RUN_DIR_MARKERS.agent;
 const CLOCK_WARN_MS = 5000;
 const MiB = 1024 * 1024;
 export const UPLOAD_MAX = 5 * MiB, UPLOAD_FILES = 20, UPLOAD_TOTAL = 50 * MiB;

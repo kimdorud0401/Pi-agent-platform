@@ -10,6 +10,10 @@ export type LibraryCategory = { name: string; description: string; kind: "lot" |
 /** pages: log.md를 뺀 위키 페이지 수. 읽지 못하면 null(code 카테고리는 항상 null) */
 export type LibraryItem = { name: string; pages: number | null; wikiUpdatedAt: string | null };
 export type WikiPageInfo = { path: string; title: string; bytes: number; updatedAt: string };
+/** 검색에 걸린 위키 줄 하나. line: 1부터 세는 줄 번호, text: 그 줄(200자까지) */
+export type SearchHit = { category: string; item: string; path: string; title: string; line: number; text: string };
+/** truncated: 한도(50건, 한 페이지 5건, 페이지 2,000개, 3초)에 닿아 덜 찾았다 */
+export type SearchResult = { results: SearchHit[]; truncated: boolean };
 export class ToolError extends Error {}
 
 export async function connectAgentMcp(o: { url: string; key: string; name?: string }) {
@@ -51,6 +55,8 @@ export async function connectAgentMcp(o: { url: string; key: string; name?: stri
     wikiPages: async (category: string, item: string) => (await call<{ pages: WikiPageInfo[] }>("list_wiki_pages", { category, item })).data.pages,
     /** 위키 페이지 본문. path는 wikiPages가 준 경로(/ 포함 가능) */
     wikiPage: async (category: string, item: string, path: string) => (await call<{ path: string; content: string }>("read_wiki_page", { category, item, path })).data,
+    /** 볼 수 있는 위키에서 q(2~100자, 글자 그대로, 대소문자 무시)가 든 줄을 찾는다. 찾은 줄은 wikiPage로 연다 */
+    searchWiki: async (q: string, opt: { category?: string; item?: string } = {}) => (await call<SearchResult>("search_wiki", { q, ...opt })).data,
     close: () => client.close(),
   };
 }

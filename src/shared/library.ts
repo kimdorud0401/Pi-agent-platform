@@ -91,7 +91,7 @@ export type Library = {
 };
 
 // Separate from Library so the many test fakes of Library keep compiling; only the gateway needs it.
-export type LibraryRegistry = { registry(): Promise<Category[]> };  // lot first, then every shape-valid category of the file with NO per-server location check (the gateway never reads sources); same bad-read rule as categories()
+export type LibraryRegistry = { registry(): Promise<Category[]> };  // lot first, then every shape-valid category of the file with NO per-server location check (what the gateway shows; only its source view reads a source, through categories()); same bad-read rule as categories()
 
 export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
   const p = paths(cfg.nfsRoot, cfg.logRoot);
@@ -134,7 +134,7 @@ export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
     async categories() {
       const my = ++seq, raw = await read(my);
       const out: Category[] = [lotOf(raw)];
-      // Only categories() logs this: the gateway builds its library with roots [] on purpose and calls registry() alone.
+      // Only categories() logs this; the gateway calls it only for its source view, which is off without roots, so it never logs it.
       const unused = cfg.roots.length === 0 ? raw.filter((c) => c.name !== "lot").length : 0;
       if (unused) logOnce("noroots", `library: ${unused} registered categories are not used on this server because LIBRARY_ROOTS is not set`); else logged.delete("noroots");
       for (const c of raw) {

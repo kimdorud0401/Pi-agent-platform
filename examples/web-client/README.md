@@ -48,7 +48,7 @@ console.log(reply.text, reply.usage);
 ```
 
 - `agentWeb({ base: "/agent" })`: API가 하위 경로에 붙어 있을 때.
-- 함수: `login`, `logout`, `me`, `profiles`, `sessions`, `createSession`, `deleteSession`, `send`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`.
+- 함수: `login`, `logout`, `me`, `profiles`, `sessions`, `createSession`, `deleteSession`, `send`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`.
 - 메시지 JSON 형식은 `examples/agent-api/README.md`와 같다(파일 위쪽의 `@typedef`).
 - 실패는 `ApiError`(`status`, `message`)로 던진다. 401이면 `onUnauthorized`도 부른다.
 
@@ -61,11 +61,14 @@ const cats = await api.library();                                   // [{ name, 
 const items = await api.libraryItems(cats[0].name);                 // [{ name, pages, wikiUpdatedAt }]
 const pages = await api.wikiPages(cats[0].name, items[0].name);     // [{ path, title, bytes, updatedAt }]
 const page = await api.wikiPage(cats[0].name, items[0].name, pages[0].path); // { path, content }
+const found = await api.searchWiki("온도 이탈", { category: "lot" });  // { results: [{ category, item, path, title, line, text }], truncated }
 ```
 
-없거나 볼 수 없는 카테고리는 `ApiError`(`status` 404)로 던진다. 예제 화면(`index.html`)에는 이 기능이 없다.
+없거나 볼 수 없는 카테고리는 `ApiError`(`status` 404)로 던진다.
 
-`kind`가 `code`인 카테고리는 저장소 이름만 돌려주고(`pages`와 `wikiUpdatedAt`은 null) 위키가 없어서 `wikiPages`는 404다. 위키를 끈 카테고리(`wiki: false`)는 원본 폴더를 읽지 않으므로 `libraryItems`가 빈 목록이다(켰다가 끈 카테고리는 예전에 만든 항목이 남을 수 있다).
+`searchWiki`(`GET /v1/library/search?q=<글>&category=<선택>&item=<선택>`)는 볼 수 있는 카테고리 가운데 위키가 켜진 것의 페이지에서 `q`(2~100자)를 글자 그대로(정규식 아님), 대소문자를 가리지 않고 찾는다. `log.md`와 `code`는 뺀다. `line`은 1부터 세는 줄 번호, `text`는 맞은 줄(200자까지)이다. 결과 50건, 한 페이지 5건, 페이지 2,000개, 3초 가운데 먼저 닿는 데서 멈추고 `truncated: true`로 답한다. 1 MiB를 넘는 페이지는 건너뛴다. 관문 하나에서 검색이 이미 넷 돌고 있으면 503 `search is busy, try again`이다. 찾은 줄은 `wikiPage(category, item, path)`로 연다. 예제 화면(`index.html`)에는 이 기능이 없다.
+
+`kind`가 `code`인 카테고리는 저장소 이름만 돌려주고(`pages`와 `wikiUpdatedAt`은 null) 위키가 없어서 `wikiPages`는 404다. 위키를 끈 카테고리(`wiki: false`)는 관문에 `LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 있으면 `libraryItems`가 원본 폴더의 항목(`pages`와 `wikiUpdatedAt`은 null)을 주고, `sourceFiles(category, item)`(파일 목록 `{ files: [{ path, bytes, updatedAt }], truncated }`)와 `sourceFile(category, item, path)`(앞 256 KiB의 글 `{ path, bytes, content, truncated }`)로 원본을 읽는다. 없으면 원본 폴더를 읽지 않으므로 `libraryItems`가 빈 목록이고 두 함수는 404 `source view is off`다(켰다가 끈 카테고리는 예전에 만든 항목이 남을 수 있다). 글 파일이 아니면 415 `not a text file`, 위키가 켜진 카테고리·`lot`·`code`는 404 `category not found`다. 한도와 오류는 `examples/agent-api/README.md`와 같다.
 
 ## 알아 둘 것
 

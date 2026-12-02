@@ -8,7 +8,15 @@ export const MAX_DESCRIPTION = 200, MAX_GUIDE = 4000, MAX_CATEGORIES = 50;
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 export const wikiUrl = (category: string, item: string, path?: string) =>
   `/v1/library/${encodeURIComponent(category)}/${encodeURIComponent(item)}/wiki${path ? `/${enc(path)}` : ""}`;
-export const wikiTitle = (category: string, item: string) => category === LOT ? `${item} 위키` : `${category} / ${item} 위키`;
+export const filesUrl = (category: string, item: string, path?: string) =>
+  `/v1/library/${encodeURIComponent(category)}/${encodeURIComponent(item)}/files${path ? `/${enc(path)}` : ""}`;
+// What a failed source read means for the person looking; the gateway's text otherwise.
+export const sourceError = (e: { status?: number; message?: string }) =>
+  e.status === 415 ? "글 파일이 아니라 보여 줄 수 없습니다." : e.status === 404 && e.message === "source view is off" ? "이 관문은 원본 보기가 꺼져 있습니다. 세션에서 읽을 수 있습니다." : undefined;
+export const searchUrl =(q: string) => `/v1/library/search?${new URLSearchParams({ q })}`;
+export const SEARCH_MIN = 2, SEARCH_MAX = 100; // the server's bounds on q, in characters
+export const searchable = (q: string) => [...q].length >= SEARCH_MIN && [...q].length <= SEARCH_MAX;
+export const wikiTitle =(category: string, item: string) => category === LOT ? `${item} 위키` : `${category} / ${item} 위키`;
 
 // The menu is for every user who may chat (chat, library) and for admins (all views).
 export const showMenu = (me: { admin: boolean; chat: boolean }) => me.admin || me.chat;

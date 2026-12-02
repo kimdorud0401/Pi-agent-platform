@@ -10,7 +10,7 @@ import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
 import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
-import { bridgeSender, createScheduler, registerSchedules, scheduleStore, type Scheduler } from "./schedules.ts";
+import { bridgeSender, createScheduler, registerSchedules, scheduleStore, type Scheduler, type SchedulerDeps } from "./schedules.ts";
 import { liveServers } from "./route.ts";
 import { createLibrary } from "../shared/library.ts";
 import { createWiki, registerWiki } from "./wiki.ts";
@@ -28,13 +28,15 @@ export type GatewayConfig = {
   webDir?: string; // built browser app, served at /
   mcpCommandServers?: boolean; // MCP_COMMAND_SERVERS=true: command (stdio) MCP servers can be registered on the admin screen (docs/adr/0002)
   scriptRoot?: string; // SCRIPT_ROOT; absent: the default <NFS_ROOT>/agent/run_script (never "no check")
-  bridgeUrl?: string; // BRIDGE_URL: the messenger bridge a schedule sends its answer through; absent: schedules with a conversation are refused
+  // BRIDGE_URL and BRIDGE_SEND_TOKEN: the messenger bridge a schedule sends its answer through; either absent: schedules with a conversation are refused
+  bridgeUrl?: string; bridgeSendToken?: string;
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
   instance?: string; // audit file name part, e.g. hostname-port
   _audit?: ReturnType<typeof createAudit>; // test seam
   _now?: () => number; // test seam: the clock of the login attempt limit
   _streamIdleMs?: number; // test seam: how long a message stream may stay silent
-  _scheduler?: { now?: () => number; take?: (s: Scheduler) => void }; // test seam: the schedules' clock, and the scheduler to tick by hand
+  // test seam: the schedules' clock, the scheduler to tick by hand, its ops, and ticks: false for no timers (the leases still renew)
+  _scheduler?: { now?: () => number; take?: (s: Scheduler) => void; ops?: SchedulerDeps["ops"]; ticks?: boolean };
   _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
 };
 
@@ -77,7 +79,6 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   app.decorateRequest("selfLog", false);
   app.decorateRequest("auditEvent", null);
   const audit = cfg._audit ?? createAudit(p.auditDir, cfg.instance ?? "gw", { log: (m) => app.log.warn(m) });
-  app.addHook("onClose", () => Promise.race([audit.flush(), new Promise((r) => setTimeout(r, 5000).unref())])); // a hung NFS write must not block shutdown
 
   // One line per request: never the body, the key or the Authorization header.
   const logged = new WeakSet<object>();
@@ -113,9 +114,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const wiki = createWiki(p, library);
   const schedules = scheduleStore(p.schedulesDir);
   const scheduler = createScheduler({
-    store: schedules, dir: p.schedulesDir, ops, users: cfg.users, instance: cfg.instance ?? "gw", log: (m) => app.log.warn(m), audit: (e) => audit.record(e),
+    store: schedules, dir: p.schedulesDir, ops: cfg._scheduler?.ops ?? ops, users: cfg.users, instance: cfg.instance ?? "gw", log: (m) => app.log.warn(m), audit: (e) => audit.record(e),
     ...(cfg._scheduler?.now ? { now: cfg._scheduler.now } : {}),
-    ...(cfg.bridgeUrl ? { send: bridgeSender(cfg.bridgeUrl, cfg.internalToken) } : {}),
+    ...(cfg.bridgeUrl && cfg.bridgeSendToken ? { send: bridgeSender(cfg.bridgeUrl, cfg.bridgeSendToken) } : {}),
     // The public items listing (the gateway never reads a source folder); a check that could not read every item's wiki is not used.
     // shortcut: the listing stops at the first 500 items by name, later ones never wake; page it if a category grows past that.
     items: async (category) => {
@@ -124,8 +125,13 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     },
   });
   cfg._scheduler?.take?.(scheduler);
-  app.addHook("onReady", async () => scheduler.start());
-  app.addHook("onClose", () => scheduler.stop());
+  app.addHook("onReady", async () => scheduler.start(cfg._scheduler?.ticks !== false));
+  app.addHook("preClose", async () => scheduler.halt()); // no new run while requests drain; runs going on finish normally meanwhile
+  // One hook, so the order is fixed: the leases go back first, then the audit lines of runs that ended until then are flushed.
+  app.addHook("onClose", async () => {
+    try { await scheduler.stop(); }
+    finally { await Promise.race([audit.flush(), new Promise((r) => setTimeout(r, 5000).unref())]); } // a hung NFS write must not block shutdown
+  });
   type Params = { Params: { profile: string; id: string } };
 
   // PUBLIC_URL may list several addresses (comma-separated): the same gateway behind more than one proxy name.
@@ -383,9 +389,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       fails.delete(id);
     });
     registerSchedules(v1, {
-      adminOnly, store: schedules, scheduler, users: cfg.users, bridge: !!cfg.bridgeUrl,
+      adminOnly, store: schedules, scheduler, users: cfg.users, bridge: !!(cfg.bridgeUrl && cfg.bridgeSendToken),
       profileExists: (n) => stat(join(p.profileDir(n), "profile.json")).then((s) => s.isFile(), () => false),
-      categories: async () => (await library.registry()).map((c) => c.name),
+      categories: async () => (await library.registry()).map((c) => ({ name: c.name, wiki: c.wiki })),
     });
     registerWiki(v1, p, wiki);
     registerCommands(v1, p);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bodyOf, formOf, runText, wakeText, type StoredSchedule } from "../../web/src/admin/schedule-form.ts";
+import { bodyOf, formOf, lastRunText, runText, wakeText, type StoredSchedule } from "../../web/src/admin/schedule-form.ts";
 
 const stored: StoredSchedule = {
   id: "i", name: "요약", enabled: false, profile: "p2", wake: { kind: "every", minutes: 15 }, message: "m", conversation: "room", owner: "admin",
@@ -30,7 +30,13 @@ test("wakeText·runText: 목록의 깨움과 마지막 실행 결과", () => {
   assert.equal(runText({ at: "", ok: true }, true), "실행 중");
   assert.equal(runText({ at: "", ok: true }), "성공");
   assert.equal(runText({ at: "", ok: true, sendError: "messenger bridge answered 502" }), "성공, 메신저 보내기 실패 (messenger bridge answered 502)");
-  assert.equal(runText({ at: "", ok: false, error: "owner may not use this profile" }), "실패: 만든 사람이 이 프로파일을 쓸 수 없음");
+  assert.equal(runText({ at: "", ok: false, error: "owner is no longer an admin" }), "실패: 만든 사람이 더는 관리자가 아님");
   assert.equal(runText({ at: "", ok: false, error: "model unreachable" }), "실패: model unreachable");
   assert.equal(runText({ at: "", ok: false, skipped: "late" }), "건너뜀 (10분 넘게 늦음)");
+});
+
+test("lastRunText: 기록 파일을 읽지 못한 예약은 '아직 없음'이 아니라 그렇다고 보여 줌", () => {
+  assert.equal(lastRunText({ runs: [], unreadable: true }), "실행 기록을 읽지 못함 (기록 파일이 깨짐)");
+  assert.equal(lastRunText({ runs: [] }), "아직 없음");
+  assert.equal(lastRunText({ runs: [{ at: "", ok: true }], running: { at: "" } }), "실행 중");
 });

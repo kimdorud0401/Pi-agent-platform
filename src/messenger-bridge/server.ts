@@ -11,7 +11,7 @@ export type BridgeConfig = {
   adapterName: string; adapter: MessengerAdapter;
   defaultProfile?: string; allowedUsers: string[]; // empty = everyone
   maxReplyChars: number; replyTimeoutSec: number; logger?: boolean;
-  internalToken?: string; // INTERNAL_TOKEN: turns on POST /internal/send for the gateway's schedules; absent or empty: no such route
+  sendToken?: string; // BRIDGE_SEND_TOKEN: turns on POST /internal/send for the gateway's schedules; absent or empty: no such route
 };
 
 const DAY = 24 * 3600 * 1000;
@@ -80,10 +80,10 @@ export function buildBridge(cfg: BridgeConfig): { app: FastifyInstance; idle(): 
 
   // A schedule's answer (gateway, BRIDGE_URL). Never registered with an empty token: an empty header would then match it.
   // shortcut: not ordered with the conversation's chat replies; a schedule answer can land between a question and its reply.
-  if (cfg.internalToken) {
-    const want = Buffer.from(cfg.internalToken);
+  if (cfg.sendToken) {
+    const want = Buffer.from(cfg.sendToken);
     app.post("/internal/send", async (req, reply) => {
-      const got = Buffer.from(String(req.headers["x-internal-token"] ?? ""));
+      const got = Buffer.from(String(req.headers["x-bridge-token"] ?? ""));
       if (got.length !== want.length || !timingSafeEqual(got, want)) return reply.code(401).send({ error: "unauthorized" });
       let v: any;
       try { v = JSON.parse(((req.body as Buffer | undefined) ?? Buffer.alloc(0)).toString("utf8")); } catch { v = null; }

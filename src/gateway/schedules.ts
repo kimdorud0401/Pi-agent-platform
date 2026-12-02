@@ -3,11 +3,11 @@ import { readdir, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, withLock, writeJson } from "../shared/json-file.ts";
-import { LeaseHolder, type LeaseHandle } from "../shared/lease-holder.ts";
+import { LeaseHolder, type LeaseHandle, type LeaseHolderOpts } from "../shared/lease-holder.ts";
 import { assertName } from "../shared/names.ts";
 import type { Caller } from "../shared/types.ts";
 import type { AuditEntry } from "./audit.ts";
-import { fail, type Ops } from "./ops.ts";
+import { fail, type OpCtx, type Ops } from "./ops.ts";
 
 // 예약 (GLOSSARY): <dir>/<id>.json is what admins write, <id>.state.json what the gateway writes, so an admin save never overwrites a run record.
 export type Wake = { kind: "daily"; at: string } | { kind: "every"; minutes: number } | { kind: "wiki"; category: string };
@@ -23,6 +23,7 @@ export type ScheduleState = {
   slot?: number; // time wakes: the newest slot (ms) taken, run or skipped
   seen?: Record<string, number>; // wiki: per item, the newest page time (ms) that ran or was there when armed
   last?: Record<string, { m: number; at: number }>; // wiki: per item, the page time last observed and when it was first observed
+  ran?: Record<string, number>; // wiki: per item, when its last run started (ITEM_GAP_MS)
   running?: Pick<Run, "at" | "slot" | "item" | "manual" | "missed"> & { token: string };
   runs: Run[];
 };
@@ -34,6 +35,8 @@ export type Observed = { running: boolean; items?: Record<string, number> | null
 export const LATE_MS = 10 * 60_000, KEEP_RUNS = 20, MAX_SCHEDULES = 50;
 // "Two consecutive 60 s checks saw the same value" as a time, so several gateways observing in turn cannot confirm it within seconds.
 export const SETTLE_MS = 50_000;
+// A wiki wake runs one item at most once in this time; a newer version that settles sooner waits for it, it is not dropped.
+export const ITEM_GAP_MS = 10 * 60_000;
 const DAY = 86_400_000;
 const iso = (t: number) => new Date(t).toISOString();
 const keep = (runs: Run[], r: Run) => [...runs, r].slice(-KEEP_RUNS);
@@ -62,11 +65,13 @@ export function due(s: Schedule, st: ScheduleState, now: number, o: Observed): {
     for (const item of Object.keys(o.items).sort()) {
       const m = o.items[item]!, l = last[item];
       if (l?.m !== m) { last[item] = { m, at: now }; changed = true; }
-      else if (!run && !o.running && m > (st.seen?.[item] ?? 0) && now - l.at >= SETTLE_MS) run = { item, mtime: m };
+      else if (!run && !o.running && m > (st.seen?.[item] ?? 0) && now - l.at >= SETTLE_MS && now - (st.ran?.[item] ?? -Infinity) >= ITEM_GAP_MS) run = { item, mtime: m };
     }
     return { state: changed ? { ...st, last } : st, run };
   }
-  if (st.armedAt !== s.armedAt) st = armed({ slot: slotAt(w, Date.parse(s.armedAt)) }); // only slots after armedAt are due
+  // Only slots after armedAt are due. A state with no armedAt (new, or its file deleted) counts from now: nothing in the past runs.
+  // The slot is never lowered: a gateway whose clock is behind would otherwise hand back a tick that already ran.
+  if (st.armedAt !== s.armedAt) st = armed({ slot: Math.max(st.slot ?? -Infinity, slotAt(w, st.armedAt === undefined ? Math.max(now, Date.parse(s.armedAt)) : Date.parse(s.armedAt))) });
   const slot = slotAt(w, now);
   if (st.slot !== undefined && st.slot >= slot) return { state: st, run: null };
   const missed = st.slot === undefined ? 0 : Math.max(0, Math.round((slot - st.slot) / (w.kind === "every" ? w.minutes * 60_000 : DAY)) - 1);
@@ -82,14 +87,19 @@ export function begin(st: ScheduleState, job: Job, token: string, now: number): 
   if ("mtime" in job && (st.seen?.[job.item] ?? 0) >= job.mtime) return null;
   const runs = st.running ? keep(st.runs, cut(st.running, { ok: false, error: "interrupted" })) : st.runs;
   const running = { token, at: iso(now), ...("slot" in job ? { slot: iso(job.slot), ...(job.missed ? { missed: job.missed } : {}) } : {}), ...("item" in job && job.item ? { item: job.item } : {}), ...("manual" in job ? { manual: true as const } : {}) };
-  return { ...st, runs, running, ...("slot" in job ? { slot: job.slot } : {}), ...("mtime" in job ? { seen: { ...st.seen, [job.item]: job.mtime } } : {}) };
+  return {
+    ...st, runs, running, ...("slot" in job ? { slot: job.slot } : {}), ...("mtime" in job ? { seen: { ...st.seen, [job.item]: job.mtime } } : {}),
+    ...("item" in job && job.item ? { ran: { ...st.ran, [job.item]: now } } : {}),
+  };
 }
 const cut = ({ token: _t, ...from }: NonNullable<ScheduleState["running"]>, r: Omit<Run, "at">): Run => ({ ...from, ...r });
-// Only the run that marked itself writes its result: one recorded as interrupted meanwhile (lost lease) stays so.
-export function finish(st: ScheduleState, token: string, r: Omit<Run, "at">): ScheduleState | null {
+// Only the run that marked itself writes its result: one recorded as interrupted meanwhile (lost lease) stays so. seen: the item's wiki
+// time at the end of the run, so the run's own wiki writes never wake the schedule again.
+export function finish(st: ScheduleState, token: string, r: Omit<Run, "at">, seen?: { item: string; mtime: number }): ScheduleState | null {
   if (st.running?.token !== token) return null;
   const { running, ...rest } = st;
-  return { ...rest, runs: keep(st.runs, cut(running, r)) };
+  const newer = seen && seen.mtime > (st.seen?.[seen.item] ?? 0);
+  return { ...rest, runs: keep(st.runs, cut(running, r)), ...(newer ? { seen: { ...st.seen, [seen.item]: seen.mtime } } : {}) };
 }
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -102,9 +112,12 @@ const isSchedule = (v: any, id: string): v is Schedule => v?.id === id && typeof
 export function scheduleStore(dir: string) {
   const def = (id: string) => join(dir, `${id}.json`), stateFile = (id: string) => join(dir, `${id}.state.json`);
   const get = async (id: string) => { const v = await readJson<unknown>(def(id)); return isSchedule(v, id) ? v : null; };
+  // Missing: never ran. Not JSON or not an object: throws (the list shows it, the checks log it and skip the schedule).
   const state = async (id: string): Promise<ScheduleState> => {
     const v = await readJson<ScheduleState>(stateFile(id));
-    return v && typeof v === "object" ? { ...v, runs: Array.isArray(v.runs) ? v.runs : [] } : { runs: [] };
+    if (v === null) return { runs: [] };
+    if (typeof v !== "object" || Array.isArray(v)) throw new SyntaxError("not a schedule state");
+    return { ...v, runs: Array.isArray(v.runs) ? v.runs : [] };
   };
   return {
     get, state,
@@ -115,6 +128,14 @@ export function scheduleStore(dir: string) {
       return all.filter((s): s is Schedule => s !== null).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     },
     save: (s: Schedule) => withLock(def(s.id), () => writeJson(def(s.id), s)),
+    // Read inside the lock that remove takes too: a definition deleted meanwhile is not written back (null).
+    update: (id: string, f: (old: Schedule) => Schedule) => withLock(def(id), async () => {
+      const old = await get(id);
+      if (!old) return null;
+      const s = f(old);
+      await writeJson(def(id), s);
+      return s;
+    }),
     // Read-modify-write of the state; nothing is written when f returns null or the same object, or when the schedule was deleted meanwhile.
     async change(id: string, f: (st: ScheduleState) => ScheduleState | null): Promise<ScheduleState | null> {
       return withLock(stateFile(id), async () => {
@@ -127,7 +148,7 @@ export function scheduleStore(dir: string) {
     // The definition first, so a run still in flight finds it gone and does not write its state back.
     async remove(id: string): Promise<boolean> {
       const gone = (e: any) => { if (e?.code !== "ENOENT") throw e; return false; };
-      if (!(await unlink(def(id)).then(() => true, gone))) return false;
+      if (!(await withLock(def(id), () => unlink(def(id)).then(() => true, gone)))) return false;
       const lease = `${id}.lease.json.`;
       await Promise.all([stateFile(id), ...(await readdir(dir)).filter((n) => n.startsWith(lease)).map((n) => join(dir, n))].map((f) => unlink(f).catch(gone)));
       return true;
@@ -136,38 +157,39 @@ export function scheduleStore(dir: string) {
 }
 export type ScheduleStore = ReturnType<typeof scheduleStore>;
 
-// The messenger bridge's internal route (BRIDGE_URL); it splits long text the way its replies are split.
+// The messenger bridge's internal route (BRIDGE_URL, BRIDGE_SEND_TOKEN); it splits long text the way its replies are split.
 export const bridgeSender = (url: string, token: string) => async (conversation: string, text: string) => {
   let r: Response;
   try {
-    r = await fetch(`${url.replace(/\/+$/, "")}/internal/send`, { method: "POST", headers: { "content-type": "application/json", "x-internal-token": token }, body: JSON.stringify({ conversation, text }), signal: AbortSignal.timeout(120_000), redirect: "error" });
+    r = await fetch(`${url.replace(/\/+$/, "")}/internal/send`, { method: "POST", headers: { "content-type": "application/json", "x-bridge-token": token }, body: JSON.stringify({ conversation, text }), signal: AbortSignal.timeout(120_000), redirect: "error" });
   } catch { throw new Error("messenger bridge unreachable"); } // the cause names the host: never stored
   await r.body?.cancel().catch(() => {});
   if (!r.ok) throw new Error(`messenger bridge answered ${r.status}`);
 };
 
 export type SchedulerDeps = {
-  store: ScheduleStore; ops: Pick<Ops, "createSession" | "sendMessage">; users: { resolve(subject: string): Promise<Caller | null> };
+  store: ScheduleStore; ops: Pick<Ops, "createSession" | "sendMessage" | "abort">; users: { resolve(subject: string): Promise<Caller | null> };
   items(category: string): Promise<Record<string, number> | null>; // wiki wake: item -> newest page time; null = could not read them all
   audit(e: Omit<AuditEntry, "at">): void;
-  send?: (conversation: string, text: string) => Promise<void>; // absent: no BRIDGE_URL
+  send?: (conversation: string, text: string) => Promise<void>; // absent: no BRIDGE_URL and BRIDGE_SEND_TOKEN
   dir: string; instance: string; log(m: string): void;
-  now?: () => number; leaseTtlMs?: number; // test seams
+  now?: () => number; lease?: Partial<Pick<LeaseHolderOpts, "ttlMs" | "renewMs" | "renew">>; // test seams
 };
 // Only an error's code or our own status text leaves: a file system message holds a path.
 const why = (e: any) => (Number.isInteger(e?.statusCode) ? e.message : String(e?.code ?? "internal error"));
 const errOf = (b: unknown) => (b && typeof b === "object" && typeof (b as any).error === "string" ? (b as any).error as string : undefined);
 const stamp = (t: number) => { const d = new Date(t), z = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+const LOST = fail(409, "lease lost");
 
 export function createScheduler(d: SchedulerDeps) {
-  const now = d.now ?? Date.now, ttl = d.leaseTtlMs ?? 30_000, { store } = d;
+  const now = d.now ?? Date.now, ttl = d.lease?.ttlMs ?? 30_000, { store } = d;
   // Unique per process: acquireLease renews (true) for a lease its own owner already holds.
-  const holder = new LeaseHolder({ owner: `${d.instance}-${randomUUID()}`, ttlMs: ttl, renewMs: ttl / 3, unref: true });
+  const holder = new LeaseHolder({ owner: `${d.instance}-${randomUUID()}`, ttlMs: ttl, renewMs: d.lease?.renewMs ?? ttl / 3, unref: true, ...(d.lease?.renew ? { renew: d.lease.renew } : {}) });
   const busy = new Map<string, LeaseHandle | null>(); // runs of this process; null while the lease is being taken
   const timers: NodeJS.Timeout[] = [];
   const ticking = new Set<string>();
   let stopped = false;
-  const acquire = (id: string) => holder.acquire(join(d.dir, `${id}.lease.json`), d.instance, () => d.log(`schedule ${id}: lease lost during a run`));
+  const acquire = (id: string, onLost: () => void = () => {}) => holder.acquire(join(d.dir, `${id}.lease.json`), d.instance, onLost);
 
   // A running mark whose lease nobody holds was cut off (crash, shutdown): taking the lease proves it, then it is recorded as interrupted.
   async function othersRunning(id: string): Promise<boolean> {
@@ -188,43 +210,65 @@ export function createScheduler(d: SchedulerDeps) {
     if (stopped || busy.has(s.id)) return false;
     busy.set(s.id, null);
     let h: LeaseHandle | null = null;
+    const run = { lost: () => d.log(`schedule ${s.id}: lease lost during a run`) }; // execute takes this over before the first renew
     try {
-      h = await acquire(s.id);
+      h = await acquire(s.id, () => run.lost());
       const token = randomUUID();
       if (!h || !(await store.change(s.id, (st) => begin(st, job, token, now())))) { await h?.release(); busy.delete(s.id); return false; }
       busy.set(s.id, h);
-      void execute(s, job, token, h).finally(() => busy.delete(s.id));
+      void execute(s, job, token, h, run).finally(() => busy.delete(s.id));
       return true;
     } catch (e) { await h?.release(); busy.delete(s.id); throw e; }
   }
 
-  async function execute(s: Schedule, job: Job, token: string, h: LeaseHandle) {
+  async function execute(s: Schedule, job: Job, token: string, first: LeaseHandle, run: { lost: () => void }) {
     const item = "item" in job ? job.item : undefined, wiki = s.wake.kind === "wiki" ? s.wake.category : undefined;
     const lot = wiki === "lot" ? item : undefined;
     const r: Omit<Run, "at"> = { ok: false };
-    let status = 200;
+    let status = 200, h = first, lost = false, regain: Promise<void> | undefined, ctx: OpCtx | undefined;
+    // A lost lease is taken back at once if this run still owns its mark. Otherwise another gateway may record it as interrupted and run
+    // the next tick, so the session's turn is stopped and nothing is sent or written.
+    run.lost = () => {
+      regain = (async () => {
+        const again = await acquire(s.id, () => run.lost()).catch(() => null);
+        if (again && (await store.state(s.id).catch(() => null))?.running?.token === token) { h = again; busy.set(s.id, again); return; }
+        await again?.release();
+        lost = true;
+        d.log(`schedule ${s.id}: lease lost during a run, the run is stopped`);
+        if (ctx && r.session) await d.ops.abort(ctx, { profile: s.profile, id: r.session }).catch(() => {});
+      })();
+    };
+    // Also false once stop() gave the lease back: a run cut off by the shutdown neither sends nor writes.
+    const held = async () => { await regain; return !lost && h.fresh(); };
     try {
       // The owner's rights now, not when the schedule was made.
       const c = await d.users.resolve(s.owner);
       if (!c || c.chat === false) throw fail(403, "owner account missing or disabled");
-      if (!c.admin && !c.profiles.includes(s.profile)) throw fail(403, "owner may not use this profile");
-      const ctx = { caller: c, audit: () => {} };
+      if (!c.admin) throw fail(403, "owner is no longer an admin");
+      ctx = { caller: c, audit: () => {} };
       const made = await d.ops.createSession(ctx, { profile: s.profile, name: `${s.name} ${stamp(now())}`, ...(lot ? { lot } : {}) });
       const id = (made.body as { id?: unknown } | undefined)?.id;
       if (made.status >= 300 || typeof id !== "string") throw fail(made.status >= 300 ? made.status : 502, errOf(made.body) ?? "session not created");
       r.session = id;
+      if (!(await held())) throw LOST;
       const message = wiki && item ? s.message.replaceAll("{category}", wiki).replaceAll("{item}", item) : s.message;
       // Through ops like any caller: the owner's daily limit, usage and routing apply.
       const ans = await d.ops.sendMessage(ctx, { profile: s.profile, id, message });
+      if (!(await held())) throw LOST;
       if (ans.status !== 200) throw fail(ans.status, errOf(ans.body) ?? `agent answered ${ans.status}`);
       r.ok = true;
       if (s.conversation) {
-        try { if (!d.send) throw new Error("BRIDGE_URL is not set"); await d.send(s.conversation, String((ans.body as { text?: unknown }).text ?? "")); }
+        try { if (!d.send) throw new Error("BRIDGE_URL or BRIDGE_SEND_TOKEN is not set"); await d.send(s.conversation, String((ans.body as { text?: unknown }).text ?? "")); }
         catch (e: any) { r.sendError = e?.message ?? "send failed"; }
       }
-    } catch (e: any) { r.error = why(e); status = Number.isInteger(e?.statusCode) ? e.statusCode : 500; }
+    } catch (e: any) { r.ok = false; r.error = why(e); status = Number.isInteger(e?.statusCode) ? e.statusCode : 500; }
     d.audit({ event: "schedule_run", subject: s.owner, method: "POST", route: "schedule", status, target: s.id, profile: s.profile, ...(r.session ? { id: r.session } : {}), ...(lot ? { lot } : {}) });
-    try { await store.change(s.id, (st) => finish(st, token, r)); } catch (e) { d.log(`schedule ${s.id}: result not recorded (${why(e)})`); }
+    try {
+      // The item's wiki time now: what this run wrote is not a new version for it. Unreadable: the time taken at the start stays.
+      const mtime = wiki && item ? (await d.items(wiki).catch(() => null))?.[item] : undefined;
+      if (await held()) await store.change(s.id, (st) => finish(st, token, r, mtime !== undefined ? { item: item!, mtime } : undefined));
+      else d.log(`schedule ${s.id}: lease not held at the end of the run, result not recorded`);
+    } catch (e) { d.log(`schedule ${s.id}: result not recorded (${why(e)})`); }
     finally { await h.release(); } // after the result: a gateway taking the lease next finds this run finished, not interrupted
   }
 
@@ -238,7 +282,8 @@ export function createScheduler(d: SchedulerDeps) {
         if ((s.wake.kind === "wiki") !== (kind === "wiki")) continue;
         try {
           const running = busy.has(s.id) || (await othersRunning(s.id));
-          const cat = s.wake.kind === "wiki" && s.enabled ? s.wake.category : null;
+          // An owner who is no longer an admin gets no listing read for them: their wiki wake stays quiet (a run would fail anyway).
+          const cat = s.wake.kind === "wiki" && s.enabled && (await d.users.resolve(s.owner))?.admin ? s.wake.category : null;
           if (cat && !items.has(cat)) items.set(cat, d.items(cat).catch(() => null));
           const o: Observed = { running, ...(cat ? { items: await items.get(cat)! } : {}) };
           let job = null as Job | null;
@@ -250,21 +295,27 @@ export function createScheduler(d: SchedulerDeps) {
     finally { ticking.delete(kind); }
   }
 
+  // No new run from here on; runs going on keep their leases until stop().
+  const halt = () => { stopped = true; for (const t of timers.splice(0)) clearInterval(t); };
   return {
     tick,
     // 지금 실행: whether or not the schedule is on; it takes no slot or item version, so the wake still runs when it comes.
-    async runNow(s: Schedule, item?: string) { if (!(await start(s, { manual: true, ...(item ? { item } : {}) }))) throw fail(409, "schedule is running"); },
+    async runNow(s: Schedule, item?: string) {
+      if (stopped) throw fail(503, "gateway is stopping");
+      if (!(await start(s, { manual: true, ...(item ? { item } : {}) }))) throw fail(409, "schedule is running");
+    },
     running: (id: string) => busy.has(id),
-    start() {
+    // ticks false: leases are renewed but nothing wakes by itself (tests that tick by hand).
+    start(ticks = true) {
       holder.start();
-      timers.push(setInterval(() => void tick("time"), 30_000), setInterval(() => void tick("wiki"), 60_000));
+      if (ticks) timers.push(setInterval(() => void tick("time"), 30_000), setInterval(() => void tick("wiki"), 60_000));
       for (const t of timers) t.unref();
     },
-    // Stops the timers and gives the leases back without waiting for runs: a run cut off by the exit is recorded as interrupted by the
-    // next tick of any gateway (this one after a restart).
+    halt, // Fastify preClose: while requests drain
+    // Gives the leases back without waiting for runs: a run still going neither sends nor writes its result, and the next tick of any
+    // gateway (this one after a restart) records it as interrupted.
     async stop() {
-      stopped = true;
-      for (const t of timers.splice(0)) clearInterval(t);
+      halt();
       holder.stop();
       await Promise.all([...busy.values()].map((h) => h?.release()));
     },
@@ -290,7 +341,8 @@ type Body = Pick<Schedule, "name" | "enabled" | "profile" | "wake" | "message" |
 
 export type ScheduleRoutes = {
   adminOnly: (req: FastifyRequest) => Promise<void>; store: ScheduleStore; scheduler: Scheduler; users: { resolve(subject: string): Promise<Caller | null> };
-  profileExists(name: string): Promise<boolean>; categories(): Promise<string[]>; bridge: boolean;
+  profileExists(name: string): Promise<boolean>; categories(): Promise<{ name: string; wiki: boolean }[]>;
+  bridge: boolean; // BRIDGE_URL and BRIDGE_SEND_TOKEN both set
 };
 
 export function registerSchedules(v1: FastifyInstance, o: ScheduleRoutes): void {
@@ -305,20 +357,26 @@ export function registerSchedules(v1: FastifyInstance, o: ScheduleRoutes): void 
     assertName("profile", b.profile);
     if (!(await o.profileExists(b.profile))) throw fail(422, `profile "${b.profile}" not found`);
     if (b.wake.kind === "wiki") {
-      assertName("category", b.wake.category);
-      if (!(await o.categories()).includes(b.wake.category)) throw fail(422, `category "${b.wake.category}" not found`);
+      const name = b.wake.category;
+      assertName("category", name);
+      const cat = (await o.categories()).find((c) => c.name === name);
+      if (!cat) throw fail(422, `category "${name}" not found`);
+      if (!cat.wiki) throw fail(422, `category "${name}" has its wiki off`);
     }
-    if (b.conversation !== undefined && !o.bridge) throw fail(422, "conversation needs BRIDGE_URL on the gateway");
+    if (b.conversation !== undefined && !o.bridge) throw fail(422, "conversation needs BRIDGE_URL and BRIDGE_SEND_TOKEN on the gateway");
   };
-  const write = async (req: FastifyRequest, s: Schedule) => {
-    try { await o.store.save(s); } catch (e: any) {
+  const write = async <T>(req: FastifyRequest, w: () => Promise<T>): Promise<T> => {
+    try { return await w(); } catch (e: any) {
       if (!["EACCES", "EPERM", "EROFS"].includes(e?.code)) throw e;
       req.log.error(`schedule write failed (${e.code})`); // the code only: the message holds the path
       throw fail(500, "schedule store is not writable");
     }
   };
+  // A state file that cannot be read is shown as such, not as "never ran".
   const view = async (s: Schedule) => {
-    const { running, runs } = await o.store.state(s.id).catch(() => ({ runs: [] as Run[], running: undefined }));
+    const st = await o.store.state(s.id).catch(() => null);
+    if (!st) return { ...s, state: { runs: [] as Run[], unreadable: true } };
+    const { running, runs } = st;
     return { ...s, state: { runs, ...(running ? { running: { at: running.at, ...(running.item ? { item: running.item } : {}) } } : {}) } };
   };
 
@@ -326,25 +384,27 @@ export function registerSchedules(v1: FastifyInstance, o: ScheduleRoutes): void 
 
   v1.post<{ Body: Body }>("/admin/schedules", opts({ body }), async (req, reply) => {
     await check(req.body);
-    // The owner's rights are checked again at every run, which needs a user account (a key alone has no record to re-read).
-    if (!(await o.users.resolve(req.caller!.subject))) throw fail(422, "schedules need an admin with a user account");
+    // The owner's rights are checked again at every run, which needs a user account (a key alone has no record to re-read) that is an admin.
+    if (!(await o.users.resolve(req.caller!.subject))?.admin) throw fail(422, "schedules need an admin with a user account");
     // shortcut: two admins creating the 50th at once can both pass; admin only, low rate.
     if ((await o.store.list()).length >= MAX_SCHEDULES) throw fail(422, `at most ${MAX_SCHEDULES} schedules`);
     const t = new Date().toISOString(), s: Schedule = { id: randomUUID(), ...req.body, owner: req.caller!.subject, armedAt: t, createdAt: t, updatedAt: t };
     req.audit = { target: s.id, profile: s.profile };
-    await write(req, s);
+    await write(req, () => o.store.save(s));
     return reply.code(201).send(await view(s));
   });
 
   v1.put<{ Params: { id: string }; Body: Body }>("/admin/schedules/:id", opts({ body }), async (req) => {
-    const old = await load(req, req.params.id);
+    await load(req, req.params.id);
     await check(req.body);
     const t = new Date().toISOString();
-    const { conversation: _c, ...kept } = old; // a body without conversation removes it
-    // Switched on or given another wake: start over from now (the state re-arms on its next look). The owner stays the creator.
-    const rearm = req.body.enabled && (!old.enabled || JSON.stringify(old.wake) !== JSON.stringify(req.body.wake));
-    const s: Schedule = { ...kept, ...req.body, updatedAt: t, ...(rearm ? { armedAt: t } : {}) };
-    await write(req, s);
+    const s = await write(req, () => o.store.update(req.params.id, (old) => {
+      const { conversation: _c, ...kept } = old; // a body without conversation removes it
+      // Switched on or given another wake: start over from now (the state re-arms on its next look). The owner stays the creator.
+      const rearm = req.body.enabled && (!old.enabled || JSON.stringify(old.wake) !== JSON.stringify(req.body.wake));
+      return { ...kept, ...req.body, updatedAt: t, ...(rearm ? { armedAt: t } : {}) };
+    }));
+    if (!s) throw fail(404, "schedule not found"); // deleted meanwhile: not written back
     return view(s);
   });
 

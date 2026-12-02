@@ -459,6 +459,24 @@ test("PUBLIC_URL이 http://인데 COOKIE_SECURE가 false가 아니면 기동 거
   assert.match(r.stderr, /https.*COOKIE_SECURE=false/);
 });
 
+test("BRIDGE_URL: 경로·질의·조각이 있거나 BRIDGE_SEND_TOKEN이 없거나 짧으면 기동 거부", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "gw-bridge-"));
+  dirs.push(root);
+  const main = path.resolve(import.meta.dirname, "../../src/gateway/main.ts");
+  const token = "b".repeat(32);
+  const cases: [Record<string, string>, RegExp][] = [
+    ...["http://127.0.0.1:8083/x", "http://127.0.0.1:8083/?a=1", "http://127.0.0.1:8083#f", "ftp://127.0.0.1"].map((u): [Record<string, string>, RegExp] => [{ BRIDGE_URL: u, BRIDGE_SEND_TOKEN: token }, /^invalid BRIDGE_URL \(need http:\/\/ or https:\/\/ with no path, query or fragment\)$/m]),
+    [{ BRIDGE_URL: "http://127.0.0.1:8083" }, /^BRIDGE_SEND_TOKEN is required when BRIDGE_URL is set$/m],
+    [{ BRIDGE_URL: "http://127.0.0.1:8083/", BRIDGE_SEND_TOKEN: "short" }, /^BRIDGE_SEND_TOKEN must be at least 32 bytes$/m],
+  ];
+  for (const [extra, want] of cases) {
+    const r = spawnSync(process.execPath, [main], { env: { PATH: process.env.PATH, NFS_ROOT: root, LOG_ROOT: root, INTERNAL_TOKEN: "t", PORT: "65534", ...extra }, encoding: "utf8", timeout: 20_000 });
+    assert.equal(r.status, 1, JSON.stringify(extra));
+    assert.match(r.stderr, want);
+    assert.ok(!r.stderr.includes("127.0.0.1:8083"), "the address is not echoed");
+  }
+});
+
 test("main.ts는 SCRIPT_ROOT를 관문 설정으로 넘겨, 그 안의 라이브러리 원본 저장을 422로 거절한다", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "gw-sroot-"));
   dirs.push(root);

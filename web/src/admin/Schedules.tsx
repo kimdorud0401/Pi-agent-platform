@@ -4,10 +4,10 @@ import { Confirm } from "./Confirm.tsx";
 import { fmt } from "./time.ts";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
 import { PageHeader } from "../ui.tsx";
-import { bodyOf, formOf, runText, wakeText, type ScheduleForm, type StoredSchedule } from "./schedule-form.ts";
+import { bodyOf, formOf, lastRunText, runText, wakeText, type ScheduleForm, type StoredSchedule } from "./schedule-form.ts";
 
 type Options = { profiles: string[]; categories: string[]; bridge: boolean };
-const NO_BRIDGE = "이 관문에는 BRIDGE_URL이 없어 메신저로 보낼 수 없습니다. 답은 세션에만 남습니다.";
+const NO_BRIDGE = "이 관문에는 BRIDGE_URL과 BRIDGE_SEND_TOKEN이 함께 있지 않아 메신저로 보낼 수 없습니다. 답은 세션에만 남습니다.";
 
 function Editor({ stored, opt, onSaved, onDeleted, onRan }: { stored: StoredSchedule | null; opt: Options; onSaved: (id: string) => void; onDeleted: () => void; onRan: () => void }) {
   const [f, setF] = useState<ScheduleForm>(() => formOf(stored, opt.profiles));
@@ -79,6 +79,7 @@ function Editor({ stored, opt, onSaved, onDeleted, onRan }: { stored: StoredSche
         </div>
         <h3>실행 기록 (최근 20건)</h3>
         {stored.state.running && <p className="status" role="status">실행 중 · {fmt(stored.state.running.at)}{stored.state.running.item ? ` · ${stored.state.running.item}` : ""}</p>}
+        {stored.state.unreadable && <p role="alert" className="alert">실행 기록 파일(<span className="mono">{stored.id}.state.json</span>)이 깨져 읽지 못했습니다. 이 예약은 돌지 않습니다. 파일을 지우면 다음 확인부터 다시 셉니다(runbook 24장).</p>}
         {stored.state.runs.length ? <div className="table-wrap"><table className="data">
           <thead><tr><th>때</th><th>결과</th><th>항목·차례</th><th>세션</th></tr></thead>
           <tbody>{[...stored.state.runs].reverse().map((r, i) => <tr key={i}>
@@ -87,7 +88,7 @@ function Editor({ stored, opt, onSaved, onDeleted, onRan }: { stored: StoredSche
             <td>{r.item ?? (r.slot ? fmt(r.slot) : "-")}</td>
             <td className="mono">{r.session ?? "-"}</td>
           </tr>)}</tbody>
-        </table></div> : <p className="muted">아직 실행한 적이 없습니다.</p>}
+        </table></div> : !stored.state.unreadable && <p className="muted">아직 실행한 적이 없습니다.</p>}
       </>}
     </form>
   );
@@ -126,7 +127,7 @@ export function Schedules() {
               <td>{wakeText(s.wake)}</td>
               <td className="mono">{s.profile}</td>
               <td>{s.enabled ? "켜짐" : "꺼짐"}</td>
-              <td title={last ? fmt(last.at) : undefined}>{runText(last, !!s.state.running)}{last && !s.state.running ? ` · ${fmt(last.at)}` : ""}</td>
+              <td title={last ? fmt(last.at) : undefined}>{lastRunText(s.state)}{last && !s.state.running ? ` · ${fmt(last.at)}` : ""}</td>
             </tr>; })}
           </tbody>
         </table>

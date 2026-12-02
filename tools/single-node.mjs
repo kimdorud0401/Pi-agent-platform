@@ -26,12 +26,12 @@ const fill = (key) => {
   text = re.test(text) ? text.replace(re, `${key}=${value}`) : `${text.replace(/\n?$/, "\n")}${key}=${value}\n`;
 };
 let cfg = parseEnv(text);
-const empty = ["INTERNAL_TOKEN", "COOKIE_SECRET"].filter((k) => !cfg[k]);
+const empty = ["INTERNAL_TOKEN", "COOKIE_SECRET", "BRIDGE_SEND_TOKEN"].filter((k) => !cfg[k]);
 if (empty.length) {
   empty.forEach(fill);
   writeFileSync(file, text, { mode: 0o600 });
   cfg = parseEnv(text);
-  console.log(`[start] wrote new INTERNAL_TOKEN / COOKIE_SECRET to ${file}`);
+  console.log(`[start] wrote new ${empty.join(" / ")} to ${file}`);
 }
 
 const abs = (p) => path.resolve(repo, p);
@@ -69,16 +69,19 @@ const publicUrl = cfg.PUBLIC_URL || `http://localhost:${gwPort}`;
 // The gateway refuses Secure cookies on an http PUBLIC_URL, so the default follows the scheme.
 // Relative values are taken from the repository folder like the other paths; the services require absolute ones.
 const wikiRoots = Object.fromEntries(["LOT_WIKI_ROOT", "LIBRARY_WIKI_ROOT"].filter((k) => cfg[k]).map((k) => [k, abs(cfg[k])]));
-const base = { ...process.env, ...cfg, ...wikiRoots, NFS_ROOT: nfs, LOG_ROOT: logs, PUBLIC_URL: publicUrl, COOKIE_SECURE: cfg.COOKIE_SECURE || String(publicUrl.split(",").every((u) => u.trim().startsWith("https:"))) };
+// shortcut: base hands every service every setting, secrets included (INTERNAL_TOKEN, COOKIE_SECRET, BRIDGE_KEY, the messenger and
+// model secrets); only BRIDGE_SEND_TOKEN is kept to the two services that use it. Give each service its own list if that matters.
+const { BRIDGE_SEND_TOKEN: sendToken, ...shared } = { ...process.env, ...cfg };
+const base = { ...shared, ...wikiRoots, NFS_ROOT: nfs, LOG_ROOT: logs, PUBLIC_URL: publicUrl, COOKIE_SECURE: cfg.COOKIE_SECURE || String(publicUrl.split(",").every((u) => u.trim().startsWith("https:"))) };
 // The log structurer runs the wiki agent on the WIKI_PROFILE profile; without that profile it is not started.
 const wikiProfile = cfg.WIKI_PROFILE || "lot-wiki";
 const hasWiki = existsSync(path.join(nfs, "agent", "profiles", wikiProfile, "profile.json"));
 const services = [
   hasWiki ? { name: "log-structurer", script: "src/log-structurer/main.ts", env: { WIKI_PROFILE: wikiProfile } } : null,
   { name: "agent-server", script: "src/agent-server/main.ts", env: { PORT: agentPort, ADVERTISE_ADDR: `127.0.0.1:${agentPort}`, DRAIN_SEC: base.DRAIN_SEC || "10" } }, // inside STOP_WAIT_MS
-  // With the bridge running, schedules send their answers through it (its /internal/send takes the shared INTERNAL_TOKEN).
-  { name: "gateway", script: "src/gateway/main.ts", env: { PORT: gwPort, ...(cfg.BRIDGE_KEY && !cfg.BRIDGE_URL ? { BRIDGE_URL: `http://127.0.0.1:${bridgePort}` } : {}) } },
-  cfg.BRIDGE_KEY ? { name: "messenger-bridge", script: "src/messenger-bridge/main.ts", env: { PORT: bridgePort, GATEWAY_URL: `http://127.0.0.1:${gwPort}` } } : null,
+  // With the bridge running, schedules send their answers through it (its /internal/send takes BRIDGE_SEND_TOKEN, held by these two only).
+  { name: "gateway", script: "src/gateway/main.ts", env: { PORT: gwPort, BRIDGE_SEND_TOKEN: sendToken, ...(cfg.BRIDGE_KEY && !cfg.BRIDGE_URL ? { BRIDGE_URL: `http://127.0.0.1:${bridgePort}` } : {}) } },
+  cfg.BRIDGE_KEY ? { name: "messenger-bridge", script: "src/messenger-bridge/main.ts", env: { PORT: bridgePort, GATEWAY_URL: `http://127.0.0.1:${gwPort}`, BRIDGE_SEND_TOKEN: sendToken } } : null,
 ].filter(Boolean);
 if (!hasWiki) console.log(`[start] log-structurer not started (profile "${wikiProfile}" not found under NFS_ROOT/agent/profiles; create it, then restart)`);
 if (!cfg.BRIDGE_KEY) console.log("[start] messenger-bridge not started (BRIDGE_KEY is empty)");

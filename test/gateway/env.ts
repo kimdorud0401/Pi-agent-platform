@@ -81,7 +81,8 @@ export async function mkEnv(opts: { gw?: object; mcpCommandServers?: boolean; ma
   const users = new UserStore(path.join(p.authDir, "users.json"), []);
   const audit = createAudit(p.auditDir, "gw");
   const auditLines = async () => { await audit.flush(); return (await readAudit(p.auditDir, { from: "2000-01-01", to: "2999-12-31", limit: 1000 })).entries.reverse(); };
-  const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, users, _audit: audit, mcpCommandServers: opts.mcpCommandServers === true, ...(opts.gatewayScriptRoot ? { scriptRoot: opts.gatewayScriptRoot } : {}), ...(opts.pick ? { _pick: opts.pick(agents) } : {}), ...opts.gw } as any);
+  const gw = buildGateway({ nfsRoot, logRoot, internalToken: TOKEN, keys, users, _audit: audit, mcpCommandServers: opts.mcpCommandServers === true, ...(opts.gatewayScriptRoot ? { scriptRoot: opts.gatewayScriptRoot } : {}), ...(opts.pick ? { _pick: opts.pick(agents) } : {}), ...opts.gw,
+    _scheduler: { ticks: false, ...(opts.gw as { _scheduler?: object } | undefined)?._scheduler } } as any); // the schedules wake only when a test ticks them
   await gw.listen({ port: 0, host: "127.0.0.1" });
   closers.push(() => gw.close());
   const port = (gw.server.address() as net.AddressInfo).port;

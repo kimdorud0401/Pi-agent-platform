@@ -3,7 +3,7 @@ export type Wake = { kind: "daily"; at: string } | { kind: "every"; minutes: num
 export type Run = { at: string; ok: boolean; slot?: string; item?: string; manual?: true; missed?: number; skipped?: "late" | "running"; session?: string; error?: string; sendError?: string };
 export type StoredSchedule = {
   id: string; name: string; enabled: boolean; profile: string; wake: Wake; message: string; conversation?: string; owner: string; armedAt: string; createdAt: string; updatedAt: string;
-  state: { runs: Run[]; running?: { at: string; item?: string } };
+  state: { runs: Run[]; running?: { at: string; item?: string }; unreadable?: true }; // unreadable: its state file is broken (runbook 24)
 };
 export type ScheduleForm = { name: string; enabled: boolean; profile: string; kind: Wake["kind"]; at: string; minutes: string; category: string; message: string; conversation: string };
 
@@ -38,8 +38,8 @@ export const wakeText = (w: Wake) => (w.kind === "daily" ? `매일 ${w.at}` : w.
 
 const ERRORS: Record<string, string> = {
   "owner account missing or disabled": "만든 사람의 계정이 없거나 정지됨",
-  "owner may not use this profile": "만든 사람이 이 프로파일을 쓸 수 없음",
-  interrupted: "중단됨 (관문이 멈춤)",
+  "owner is no longer an admin": "만든 사람이 더는 관리자가 아님",
+  interrupted: "중단됨 (관문이 멈췄거나 임대를 잃음)",
   "daily usage limit reached": "하루 사용 한도에 닿음",
 };
 export const errorText = (e?: string) => (e ? ERRORS[e] ?? e : "알 수 없는 오류");
@@ -51,3 +51,5 @@ export function runText(r: Run | undefined, running?: boolean): string {
   if (!r.ok) return `실패: ${errorText(r.error)}`;
   return r.sendError ? `성공, 메신저 보내기 실패 (${r.sendError})` : "성공";
 }
+// The list's "last run" cell.
+export const lastRunText = (st: StoredSchedule["state"]) => (st.unreadable ? "실행 기록을 읽지 못함 (기록 파일이 깨짐)" : runText(st.runs.at(-1), !!st.running));

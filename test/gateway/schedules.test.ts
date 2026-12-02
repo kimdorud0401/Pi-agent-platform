@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { begin, createScheduler, due, finish, KEEP_RUNS, scheduleStore, slotAt, type Job, type Observed, type Schedule, type Scheduler, type ScheduleState } from "../../src/gateway/schedules.ts";
+import { begin, createScheduler, due, finish, ITEM_GAP_MS, KEEP_RUNS, scheduleStore, slotAt, type Job, type Observed, type Schedule, type Scheduler, type SchedulerDeps, type ScheduleState } from "../../src/gateway/schedules.ts";
+import { renewLease } from "../../src/shared/lease.ts";
 import { createOps } from "../../src/gateway/ops.ts";
 import { writeJson } from "../../src/shared/json-file.ts";
 import type { Caller } from "../../src/shared/types.ts";
@@ -45,9 +46,15 @@ const timeCases: [string, Schedule, ScheduleState, number, Observed, Job | null,
   ["딱 10분 늦은 차례는 아직 실행", sched({ kind: "every", minutes: 60 }, at(6, 0)), { armedAt: new Date(at(6, 0)).toISOString(), slot: at(9, 0), runs: [] }, at(10, 10), none, { slot: at(10, 0) }, "same"],
   ["매일 09:00를 09:05에 만들면 오늘 차례는 적기만 함", daily9, { runs: [] }, at(9, 5, 30), none, null, (st) => assert.equal(st.slot, at(9, 0))],
   ["…그리고 다음 날 09:00에 실행", daily9, { armedAt: daily9.armedAt, slot: at(9, 0), runs: [] }, at(9, 0, 20, 3), none, { slot: at(9, 0, 0, 3) }, "same"],
-  ["08:59:50에 만들고 첫 확인이 09:00:15면 그 09:00은 실행", sched({ kind: "daily", at: "09:00" }, at(8, 59, 50)), { runs: [] }, at(9, 0, 15), none, { slot: at(9, 0) },
-    (st) => assert.equal(st.slot, at(9, 0, 0, 1))],
+  // The first look counts from its own time: a tick between the creation and that look is only recorded.
+  ["08:59:50에 만들고 첫 확인이 09:00:15면 그 09:00은 적기만 함", sched({ kind: "daily", at: "09:00" }, at(8, 59, 50)), { runs: [] }, at(9, 0, 15), none, null,
+    (st) => assert.equal(st.slot, at(9, 0))],
+  ["실행 기록 파일을 지우면 지금부터 셈: 지난 차례도 놓친 차례도 없음", sched({ kind: "every", minutes: 5 }, at(10, 2, 0, 1)), { runs: [] }, at(10, 5, 10), none, null,
+    (st) => assert.deepEqual(st, { runs: [], armedAt: new Date(at(10, 2, 0, 1)).toISOString(), slot: at(10, 5) })],
+  ["…그리고 다음 차례는 보통대로 실행", sched({ kind: "every", minutes: 5 }, at(10, 2, 0, 1)), { armedAt: new Date(at(10, 2, 0, 1)).toISOString(), slot: at(10, 5), runs: [] }, at(10, 10, 5), none, { slot: at(10, 10) }, "same"],
   ["다시 켜면(armedAt이 바뀜) 그때 차례부터 다시 셈", sched({ kind: "every", minutes: 5 }, at(11, 2)), armed5(at(10, 0)), at(11, 3), none, null, (st) => { assert.equal(st.slot, at(11, 0)); assert.equal(st.armedAt, new Date(at(11, 2)).toISOString()); }],
+  ["시계가 늦은 관문이 다시 세도 가진 차례를 낮추지 않음", sched({ kind: "every", minutes: 5 }, at(10, 4, 59)), armed5(at(10, 5)), at(10, 6), none, null,
+    (st) => { assert.equal(st.slot, at(10, 5)); assert.equal(st.armedAt, new Date(at(10, 4, 59)).toISOString()); }],
   ["꺼져 있으면 아무것도 안 함", { ...every5, enabled: false }, armed5(at(10, 0)), at(10, 5, 10), none, null, "same"],
 ];
 for (const [name, s, st, now, o, run, check] of timeCases) test(`due 시각: ${name}`, () => {
@@ -68,6 +75,8 @@ const wikiCases: [string, ScheduleState, number, Observed, Job | null, ((st: Sch
   ["앞 실행이 돌고 있으면 기다림(건너뛰지 않음)", wst({ last: { a: { m: 200, at: at(10, 2) } } }), at(10, 3), { running: true, items: { a: 200 } }, null, "same"],
   ["함께 갱신된 항목은 하나씩: 이미 실행한 a 다음은 b", wst({ seen: { a: 200, b: 100 }, last: { a: { m: 200, at: at(10, 2) }, b: { m: 150, at: at(10, 2) } } }), at(10, 3), { running: false, items: { a: 200, b: 150 } }, { item: "b", mtime: 150 }, "same"],
   ["켠 뒤에 생긴 항목은 새것으로 실행", wst({ last: { c: { m: 50, at: at(10, 2) } } }), at(10, 3), { running: false, items: { a: 100, c: 50 } }, { item: "c", mtime: 50 }, (st) => assert.deepEqual(st.last!.a, { m: 100, at: at(10, 3) })],
+  ["같은 항목은 10분에 한 번: 9분 전에 돈 a는 기다리고 다른 항목 b는 실행", wst({ ran: { a: at(9, 54) }, last: { a: { m: 200, at: at(10, 2) }, b: { m: 150, at: at(10, 2) } } }), at(10, 3), { running: false, items: { a: 200, b: 150 } }, { item: "b", mtime: 150 }, "same"],
+  ["…10분이 지나면 기다린 a를 실행(버리지 않음)", wst({ ran: { a: at(9, 53) }, last: { a: { m: 200, at: at(10, 2) } } }), at(10, 3), { running: false, items: { a: 200, b: 100 } }, { item: "a", mtime: 200 }, (st) => assert.deepEqual(st.last!.b, { m: 100, at: at(10, 3) })],
 ];
 for (const [name, st, now, o, run, check] of wikiCases) test(`due 위키: ${name}`, () => {
   const r = due(wikiS, st, now, o);
@@ -83,6 +92,8 @@ test("begin: 이미 가진 차례·항목 판은 null, 아니면 실행 전에 �
   assert.deepEqual(st.running, { token: "t", at: new Date(at(10, 5, 1)).toISOString(), slot: new Date(at(10, 5)).toISOString(), missed: 1 });
   assert.deepEqual(st.runs, [{ at: "x", slot: "y", ok: false, error: "interrupted" }]);
   assert.deepEqual(begin(wst({}), { item: "a", mtime: 300 }, "t", 0)!.seen, { a: 300, b: 100 });
+  assert.deepEqual(begin(wst({ ran: { b: 1 } }), { item: "a", mtime: 300 }, "t", 7)!.ran, { a: 7, b: 1 }); // the 10-minute floor counts from here
+  assert.deepEqual(begin(wst({}), { manual: true, item: "b" }, "t", 8)!.ran, { b: 8 }); // a run-now of an item counts too
   const m = begin(armed5(at(10, 5)), { manual: true }, "t", 0)!;
   assert.equal(m.slot, at(10, 5)); // a manual run takes no slot
   assert.equal(m.running!.manual, true);
@@ -96,6 +107,10 @@ test("finish: 표시한 실행만 결과를 적고, 최근 20건만 남김", () 
   assert.equal(done.runs.length, KEEP_RUNS);
   assert.deepEqual(done.runs.at(-1), { at: "now", item: "a", ok: true, session: "s1" });
   assert.equal(done.runs[0]!.at, "1");
+  // The item's wiki time at the end of the run becomes seen, never lower than what is there.
+  const w: ScheduleState = { runs: [], seen: { a: 200 }, running: { token: "t", at: "now", item: "a" } };
+  assert.deepEqual(finish(w, "t", { ok: true }, { item: "a", mtime: 260 })!.seen, { a: 260 });
+  assert.deepEqual(finish(w, "t", { ok: true }, { item: "a", mtime: 100 })!.seen, { a: 200 });
 });
 
 test("저장소: 내용과 기록이 따로, 관리자 저장은 기록을 덮지 않음, 지우면 기록과 임대 파일도", async () => {
@@ -117,26 +132,45 @@ test("저장소: 내용과 기록이 따로, 관리자 저장은 기록을 덮�
   assert.equal(await store.remove(ID), false);
 });
 
+test("저장소: 지운 예약을 고치면 null이고 되살리지 않음(잠금 안에서 읽음), 깨진 기록은 읽기 오류", async () => {
+  const dir = tmp(), store = scheduleStore(dir);
+  await store.save(every5);
+  const [, raced] = await Promise.all([store.remove(ID), store.update(ID, (s) => ({ ...s, name: "늦은 저장" }))]);
+  assert.equal(raced, null);
+  assert.equal(existsSync(path.join(dir, `${ID}.json`)), false);
+  await store.save(every5);
+  assert.equal((await store.update(ID, (s) => ({ ...s, name: "고침" })))!.name, "고침");
+  for (const bad of ["{not json", "[]", "3"]) {
+    writeFileSync(path.join(dir, `${ID}.state.json`), bad);
+    await assert.rejects(store.state(ID), SyntaxError);
+  }
+});
+
 type Call = { ctx: { caller: Caller }; a: any };
-function fakeOps(answer: () => Promise<{ status: number; body?: unknown }> = async () => ({ status: 200, body: { text: "답" } })) {
-  const made: Call[] = [], sent: Call[] = [];
+function fakeOps(answer: (a: any) => Promise<{ status: number; body?: unknown }> = async () => ({ status: 200, body: { text: "답" } })) {
+  const made: Call[] = [], sent: Call[] = [], aborted: string[] = [];
   return {
-    made, sent,
+    made, sent, aborted,
     ops: {
       async createSession(ctx: any, a: any) { made.push({ ctx, a }); return { status: 200, body: { id: `s${made.length}` } }; },
-      async sendMessage(ctx: any, a: any) { sent.push({ ctx, a }); return answer(); },
+      async sendMessage(ctx: any, a: any) { sent.push({ ctx, a }); return answer(a); },
+      async abort(_ctx: any, a: any) { aborted.push(a.id); return { status: 200 }; },
     },
   };
 }
 const admin: Caller = { subject: "root", profiles: [], admin: true, chat: true };
-function mkScheduler(dir: string, o: { ops: any; resolve?: (s: string) => Promise<Caller | null>; now: () => number; send?: (c: string, t: string) => Promise<void>; audit?: any[] }) {
-  return pushed(createScheduler({
-    store: scheduleStore(dir), dir, ops: o.ops, users: { resolve: o.resolve ?? (async () => admin) }, items: async () => null,
-    audit: (e) => { o.audit?.push(e); }, ...(o.send ? { send: o.send } : {}), instance: "test", log: (m) => console.error(`scheduler: ${m}`), now: o.now, leaseTtlMs: 3000,
+// A long lease that renews (timers on, no ticks): a slow test machine never expires a running lease or makes taking one give up.
+function mkScheduler(dir: string, o: { ops: any; resolve?: (s: string) => Promise<Caller | null>; now: () => number; send?: (c: string, t: string) => Promise<void>; audit?: any[]; items?: SchedulerDeps["items"]; lease?: SchedulerDeps["lease"] }) {
+  const s = pushed(createScheduler({
+    store: scheduleStore(dir), dir, ops: o.ops, users: { resolve: o.resolve ?? (async () => admin) }, items: o.items ?? (async () => null),
+    audit: (e) => { o.audit?.push(e); }, ...(o.send ? { send: o.send } : {}), instance: "test", log: (m) => console.error(`scheduler: ${m}`), now: o.now, lease: { ttlMs: 60_000, ...o.lease },
   }));
+  s.start(false);
+  return s;
 }
 const pushed = (s: Scheduler) => { made.push(s); return s; };
-const settled = (dir: string) => waitFor(async () => { const st = await scheduleStore(dir).state(ID); return !st.running && st.runs.length > 0; }, 15_000);
+// In memory: a run leaves busy only after its result is written. Polling the state file instead races its rename on Windows (EPERM).
+const settled = (s: Scheduler) => waitFor(() => !s.running(ID), 15_000);
 
 test("관문 둘이 한 폴더를 보아도 한 차례는 한 번만 실행(임대와 다시 읽기)", async () => {
   const dir = tmp(), store = scheduleStore(dir);
@@ -150,7 +184,7 @@ test("관문 둘이 한 폴더를 보아도 한 차례는 한 번만 실행(임�
   await Promise.all([a.tick("time"), b.tick("time"), a.tick("time")]);
   await b.tick("time"); // while the run goes on: the slot is taken and the lease held
   release();
-  await settled(dir);
+  await waitFor(() => !a.running(ID) && !b.running(ID), 15_000);
   await Promise.all([a.tick("time"), b.tick("time")]);
   assert.equal(f.made.length, 1);
   const st = await store.state(ID);
@@ -160,13 +194,13 @@ test("관문 둘이 한 폴더를 보아도 한 차례는 한 번만 실행(임�
   await a.stop(); await b.stop();
 });
 
-test("주인이 정지됐거나 그 프로파일을 못 쓰면 세션을 만들지 않고 실패로 적음", async () => {
-  for (const [who, want] of [[null, "owner account missing or disabled"], [{ subject: "root", profiles: ["p2"], admin: false, chat: true }, "owner may not use this profile"], [{ subject: "root", profiles: ["p1"], admin: false, chat: false }, "owner account missing or disabled"]] as const) {
+test("주인이 정지됐거나 더는 관리자가 아니면 세션을 만들지 않고 실패로 적음", async () => {
+  for (const [who, want] of [[null, "owner account missing or disabled"], [{ subject: "root", profiles: ["p1"], admin: false, chat: true }, "owner is no longer an admin"], [{ subject: "root", profiles: ["p1"], admin: false, chat: false }, "owner account missing or disabled"]] as const) {
     const dir = tmp(), store = scheduleStore(dir), f = fakeOps(), audit: any[] = [];
     await store.save(every5);
     const s = mkScheduler(dir, { ops: f.ops, resolve: async () => who as Caller | null, now: () => at(10, 5, 10), audit });
     await s.runNow(every5);
-    await settled(dir);
+    await settled(s);
     assert.equal(f.made.length, 0);
     const [r] = (await store.state(ID)).runs;
     assert.deepEqual([r!.ok, r!.error, r!.manual], [false, want, true]);
@@ -188,7 +222,7 @@ test("실행은 ops를 거침: 한도 거절은 실패한 실행으로 적고 �
   const s = mkScheduler(dir, { ops, now: Date.now });
   const before = e.hitCount();
   await s.runNow(every5);
-  await settled(dir);
+  await settled(s);
   const [r] = (await store.state(ID)).runs;
   assert.equal(r!.ok, false);
   assert.equal(r!.error, "daily usage limit reached");
@@ -210,36 +244,163 @@ test("지금 실행: 같은 예약이 돌고 있으면 409, 끝나면 답을 메
   await s.runNow(s1);
   await assert.rejects(s.runNow(s1), (e: any) => e.statusCode === 409 && e.message === "schedule is running");
   release();
-  await settled(dir);
+  await settled(s);
   assert.deepEqual(got, [["c1", "긴 답"]]);
   fail = true;
   await s.runNow(s1);
-  await waitFor(async () => (await store.state(ID)).runs.length === 2 && !(await store.state(ID)).running);
+  await settled(s);
   const r = (await store.state(ID)).runs[1]!;
   assert.deepEqual([r.ok, r.sendError], [true, "messenger bridge answered 502"]);
   await s.stop();
 });
 
-test("멈춤: 타이머와 임대를 놓고, 끊긴 실행은 다음 확인이 중단으로 적음(늦게 끝난 결과는 두 번 적지 않음)", async () => {
-  const dir = tmp(), store = scheduleStore(dir);
-  await store.save(every5);
+test("멈춤: 타이머와 임대를 놓고, 끊긴 실행은 보내지도 적지도 않으며 다음 확인이 중단으로 적음", async () => {
+  const dir = tmp(), store = scheduleStore(dir), s1 = { ...every5, conversation: "c1" };
+  await store.save(s1);
   await store.change(ID, () => armed5(at(10, 0)));
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   const f = fakeOps(async () => { await gate; return { status: 200, body: { text: "답" } }; });
-  const a = mkScheduler(dir, { ops: f.ops, now: () => at(10, 5, 10) });
-  a.start();
+  const sent: string[] = [];
+  const a = mkScheduler(dir, { ops: f.ops, now: () => at(10, 5, 10), send: async (c) => { sent.push(c); } });
   await a.tick("time");
   assert.ok((await store.state(ID)).running);
   await a.stop();
+  await assert.rejects(a.runNow(s1), (e: any) => e.statusCode === 503 && e.message === "gateway is stopping");
   const b = mkScheduler(dir, { ops: f.ops, now: () => at(10, 6) });
   await b.tick("time");
   const st = await store.state(ID);
   assert.equal(st.running, undefined);
   assert.deepEqual(st.runs.map((r) => [r.ok, r.error, r.slot]), [[false, "interrupted", new Date(at(10, 5)).toISOString()]]);
   release();
-  await waitFor(() => !a.running(ID)); // the cut-off run ends here and finds itself recorded already
+  await waitFor(() => !a.running(ID)); // the cut-off run ends here, after its lease went back
   assert.equal((await store.state(ID)).runs.length, 1);
+  assert.deepEqual(sent, []); // its answer stays in the session
   assert.equal(f.made.length, 1); // the interrupted slot is not run again
   await b.stop();
+});
+
+const leaseFiles = (dir: string) => readdirSync(dir).filter((n) => n.startsWith(`${ID}.lease.json.`));
+const removeLease = (dir: string) => { for (const n of leaseFiles(dir)) rmSync(path.join(dir, n)); };
+
+// Gated answers, one per session; an abort lets that session's answer through. active: runs inside sendMessage right now.
+function gatedOps() {
+  const f = fakeOps(), open = new Map<string, () => void>(), count = { active: 0, max: 0 };
+  const ops = {
+    ...f.ops,
+    async sendMessage(ctx: any, a: any) {
+      f.sent.push({ ctx, a });
+      count.max = Math.max(count.max, ++count.active);
+      await new Promise<void>((r) => open.set(a.id, r));
+      count.active--;
+      return { status: 200, body: { text: `답 ${a.id}` } };
+    },
+    async abort(ctx: any, a: any) { const r = await f.ops.abort(ctx, a); open.get(a.id)?.(); return r; },
+  };
+  return { f, ops, open, count };
+}
+
+test("실행 중 임대를 잃고 다른 관문이 중단으로 적었으면: 되잡기에 실패하거나 표시가 남의 것이라 세션 차례를 멈추고 보내지도 적지도 않음", async () => {
+  for (const other of ["released", "held"] as const) {
+    const dir = tmp(), store = scheduleStore(dir), s1 = { ...every5, conversation: "c1" };
+    await store.save(s1);
+    await store.change(ID, () => armed5(at(10, 0)));
+    const g = gatedOps(), sent: string[] = [];
+    let renewOpen!: () => void;
+    const renewGate = new Promise<void>((r) => { renewOpen = r; });
+    // A's renewals wait until B has taken the lease, so the loss is noticed after it, as on a stalled host.
+    const a = mkScheduler(dir, { ops: g.ops, now: () => at(10, 5, 10), send: async () => { sent.push("a"); }, lease: { renewMs: 50, renew: async (...x) => { await renewGate; return renewLease(...x); } } });
+    const b = mkScheduler(dir, { ops: g.ops, now: () => at(10, 5, 20), send: async () => { sent.push("b"); } });
+    await a.tick("time");
+    await waitFor(() => g.count.active === 1);
+    removeLease(dir); // the lease vanishes mid-run
+    await b.tick("time"); // B finds the lease free and records A's tick as interrupted; the slot is taken, so B starts nothing
+    assert.deepEqual((await store.state(ID)).runs.map((r) => [r.error, r.slot]), [["interrupted", new Date(at(10, 5)).toISOString()]]);
+    if (other === "held") writeFileSync(path.join(dir, `${ID}.lease.json.${Math.max(...leaseFiles(dir).map((n) => Number(n.split(".").pop())))! + 1}`), JSON.stringify({ owner: "other", addr: "x", expiresAt: Date.now() + 60_000 }));
+    renewOpen();
+    await waitFor(() => !a.running(ID));
+    assert.deepEqual(g.f.aborted, ["s1"], other); // the session's turn was stopped
+    removeLease(dir);
+    const late = mkScheduler(dir, { ops: g.ops, now: () => at(10, 10, 10), send: async () => { sent.push("b"); } });
+    await late.tick("time"); // the next tick runs normally
+    await waitFor(() => g.open.has("s2"));
+    g.open.get("s2")!();
+    await waitFor(async () => !late.running(ID) && (await store.state(ID)).runs.length === 2);
+    assert.equal(g.count.max, 1, other); // never two runs at once
+    assert.deepEqual(sent, ["b"], other); // nothing from the loser
+    assert.deepEqual((await store.state(ID)).runs.map((r) => [r.ok, r.error, r.slot]), [[false, "interrupted", new Date(at(10, 5)).toISOString()], [true, undefined, new Date(at(10, 10)).toISOString()]], other);
+    await Promise.all([a.stop(), b.stop(), late.stop()]);
+  }
+});
+
+test("실행 중 임대가 사라졌어도 아무도 가져가지 않았으면 바로 되잡고 보통대로 끝냄", async () => {
+  const dir = tmp(), store = scheduleStore(dir), s1 = { ...every5, conversation: "c1" };
+  await store.save(s1);
+  await store.change(ID, () => armed5(at(10, 0)));
+  const g = gatedOps(), sent: string[] = [];
+  const a = mkScheduler(dir, { ops: g.ops, now: () => at(10, 5, 10), send: async (_c, t) => { sent.push(t); }, lease: { renewMs: 50 } });
+  await a.tick("time");
+  await waitFor(() => g.count.active === 1);
+  removeLease(dir);
+  await waitFor(() => leaseFiles(dir).length > 0); // taken back
+  g.open.get("s1")!();
+  await waitFor(async () => !a.running(ID) && (await store.state(ID)).runs.length === 1);
+  assert.deepEqual(g.f.aborted, []);
+  assert.deepEqual(sent, ["답 s1"]);
+  assert.deepEqual((await store.state(ID)).runs.map((r) => [r.ok, r.slot]), [[true, new Date(at(10, 5)).toISOString()]]);
+  await a.stop();
+});
+
+test("실행 기록 파일을 지우면 다음 확인은 지금부터 셈: 방금 실행한 차례를 다시 실행하지 않음", async () => {
+  const dir = tmp(), store = scheduleStore(dir), f = fakeOps();
+  await store.save(every5);
+  await store.change(ID, () => armed5(at(10, 0)));
+  let clock = at(10, 5, 10);
+  const s = mkScheduler(dir, { ops: f.ops, now: () => clock });
+  await s.tick("time");
+  await settled(s);
+  rmSync(path.join(dir, `${ID}.state.json`)); // what runbook 24 says to do with a broken file
+  clock = at(10, 6);
+  await s.tick("time");
+  assert.equal(f.made.length, 1);
+  assert.deepEqual(await store.state(ID), { runs: [], armedAt: every5.armedAt, slot: at(10, 5) });
+  clock = at(10, 10, 10);
+  await s.tick("time");
+  await settled(s);
+  assert.equal(f.made.length, 2);
+  assert.deepEqual((await store.state(ID)).runs.map((r) => [r.slot, r.missed]), [[new Date(at(10, 10)).toISOString(), undefined]]);
+  await s.stop();
+});
+
+test("위키 깨움: 실행한 세션이 그 항목 위키를 고쳐도 그 시각을 본 것으로 적어 다시 깨우지 않음", async () => {
+  const dir = tmp(), store = scheduleStore(dir), wiki = sched({ kind: "wiki", category: "docs" }, at(10, 0));
+  await store.save(wiki);
+  await store.change(ID, () => ({ armedAt: wiki.armedAt, seen: { a: 100 }, last: {}, runs: [] }));
+  const items = { a: 100 };
+  const f = fakeOps(async () => { items.a = 500; return { status: 200, body: { text: "답" } }; }); // the session writes item a's wiki
+  let clock = at(10, 1);
+  const s = mkScheduler(dir, { ops: f.ops, now: () => clock, items: async () => ({ ...items }) });
+  items.a = 200; // the structurer updated item a
+  await s.tick("wiki");
+  clock = at(10, 2);
+  await s.tick("wiki");
+  await settled(s);
+  assert.equal(f.made.length, 1);
+  assert.equal((await store.state(ID)).seen!.a, 500);
+  for (const t of [at(10, 3), at(10, 4), at(10, 2) + ITEM_GAP_MS + 60_000, at(10, 2) + ITEM_GAP_MS + 120_000]) { clock = t; await s.tick("wiki"); }
+  assert.equal(f.made.length, 1); // past the 10-minute floor too: its own write is not a new version
+  await s.stop();
+});
+
+test("위키 깨움: 주인이 관리자가 아니면 그 카테고리 목록을 읽지 않음", async () => {
+  const dir = tmp(), store = scheduleStore(dir), wiki = sched({ kind: "wiki", category: "docs" }, at(10, 0));
+  await store.save(wiki);
+  let listed = 0, isAdmin = false;
+  const s = mkScheduler(dir, { ops: fakeOps().ops, now: () => at(10, 1), resolve: async () => ({ ...admin, admin: isAdmin }), items: async () => { listed++; return { a: 1 }; } });
+  await s.tick("wiki");
+  assert.equal(listed, 0);
+  isAdmin = true;
+  await s.tick("wiki");
+  assert.equal(listed, 1);
+  await s.stop();
 });

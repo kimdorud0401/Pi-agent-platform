@@ -33,6 +33,12 @@ describe("messenger-bridge main", () => {
     assert.match(r.stderr, /at least 32 bytes/);
   });
 
+  it("짧은 BRIDGE_SEND_TOKEN", () => {
+    const r = run({ ...OK(), BRIDGE_SEND_TOKEN: "s".repeat(31) });
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /^BRIDGE_SEND_TOKEN must be at least 32 bytes$/m);
+  });
+
   it("모르는 연결부", () => {
     const r = run({ ...OK(), BRIDGE_ADAPTER: "kakao" });
     assert.equal(r.status, 1);

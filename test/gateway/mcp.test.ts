@@ -447,6 +447,17 @@ test("list_library·list_library_items: 경로와 같은 본문, 안 보이는 �
   assert.equal(errStatus(await wikiCall(c, "list_library_items", {})), 400);
 });
 
+test("read_wiki_page: 가장 긴 유효 경로도 목록에 나오고 읽힌다", async () => {
+  const { e, c } = await wikiEnv();
+  const long = ["a", "b", "c", "d"].map((x) => x.repeat(100)).concat("e".repeat(97) + ".md").join("/");
+  assert.equal(long.length, 504);
+  mkdirSync(path.join(e.p.libraryRoot, "one", "a", "wiki", path.dirname(long)), { recursive: true });
+  writeFileSync(path.join(e.p.libraryRoot, "one", "a", "wiki", long), "깊다");
+  const pages = await wikiCall(c, "list_wiki_pages", { category: "one", item: "a" });
+  assert.ok(pages.structuredContent.pages.some((x: any) => x.path === long));
+  assert.deepEqual((await wikiCall(c, "read_wiki_page", { category: "one", item: "a", path: long })).structuredContent, { path: long, content: "깊다" });
+});
+
 test("list_wiki_pages·read_wiki_page: 경로와 같은 본문과 오류 문구", async () => {
   const { e, c } = await wikiEnv();
   const lines: any[] = [];

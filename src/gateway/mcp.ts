@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Caller } from "../shared/types.ts";
+import { MAX_PATH } from "../shared/wiki.ts";
 import { AGENT_CALL_HEADER, fail, schemas, str } from "./ops.ts";
 import type { OpCtx, OpResult, Ops } from "./ops.ts";
 import type { WikiCtx, WikiOps } from "./wiki.ts";
@@ -39,7 +40,7 @@ export const TOOLS: ReadonlyArray<{ name: string; description: string; inputSche
   { name: "list_library", description: "List the library categories you may read (name, description, kind lot|library|code, wiki on/off). Needs no session.", inputSchema: obj({}), outputSchema: out(["categories"], { categories: { type: "array" } }) },
   { name: "list_library_items", description: "List the items of a library category with their wiki page count and last wiki update (category code lists the code repositories of your profiles).", inputSchema: obj({ category: str }, ["category"]), outputSchema: out(["items"], { items: { type: "array" } }) },
   { name: "list_wiki_pages", description: "List the wiki pages of one item (path, title, bytes, updatedAt). Use category lot for a lot.", inputSchema: obj(wikiRef, ["category", "item"]), outputSchema: out(["pages"], { pages: { type: "array" } }) },
-  { name: "read_wiki_page", description: "Read one wiki page as written (up to 1 MiB). path is relative to the item wiki folder, as list_wiki_pages gives it.", inputSchema: obj({ ...wikiRef, path: { type: "string", minLength: 1, maxLength: 500 } }, ["category", "item", "path"]), outputSchema: out(["path", "content"], { path: { type: "string" }, content: { type: "string" } }) },
+  { name: "read_wiki_page", description: "Read one wiki page as written (up to 1 MiB). path is relative to the item wiki folder, as list_wiki_pages gives it.", inputSchema: obj({ ...wikiRef, path: { type: "string", minLength: 1, maxLength: MAX_PATH } }, ["category", "item", "path"]), outputSchema: out(["path", "content"], { path: { type: "string" }, content: { type: "string" } }) },
 ];
 
 const ajv = new Ajv({ allErrors: true, strict: false, addUsedSchema: false });

@@ -182,30 +182,39 @@ export function wikiPrompt(a: { lot: string; logDir: string; pages: string[]; ra
 export function createWiki(cfg: WikiConfig): Wiki {
   const p = paths(cfg.nfsRoot, cfg.logRoot);
   const adapter = cfg.adapter ?? piAdapter;
+  // Slots: `active` counts every running Pi, `perCat` the running ones of each category (key "lot" for the built-in lot).
+  // A waiter holds its category's cap; the queue is FIFO but a waiter that does not fit is skipped, so one capped category never blocks another.
   let active = 0;
-  const waiters: (() => void)[] = [];
+  const perCat = new Map<string, number>();
+  const waiters: { cat: string; cap?: number; go: () => void }[] = [];
+  const fits = (cat: string, cap?: number) => active < cfg.maxConcurrent && (cap === undefined || (perCat.get(cat) ?? 0) < cap);
+  const take = (cat: string) => { active++; perCat.set(cat, (perCat.get(cat) ?? 0) + 1); };
 
-  // Instance-wide limit on Pi processes; a waiter leaves on abort.
-  const acquire = async (signal?: AbortSignal) => {
+  // Instance-wide limit on Pi processes plus the category's own cap; a waiter leaves on abort and holds nothing.
+  const acquire = async (cat: string, cap: number | undefined, signal?: AbortSignal) => {
     if (signal?.aborted) throw aborted();
-    if (active < cfg.maxConcurrent) return void active++;
+    if (fits(cat, cap)) return take(cat);
     await new Promise<void>((resolve, reject) => {
-      const go = () => (signal?.removeEventListener("abort", onAbort), resolve());
-      const onAbort = () => { waiters.splice(waiters.indexOf(go), 1); reject(aborted()); };
-      waiters.push(go);
+      const w = { cat, cap, go: () => { signal?.removeEventListener("abort", onAbort); take(cat); resolve(); } };
+      const onAbort = () => { waiters.splice(waiters.indexOf(w), 1); reject(aborted()); };
+      waiters.push(w);
       signal?.addEventListener("abort", onAbort, { once: true });
-    }); // the slot is handed over by release (active unchanged)
+    }); // release hands the slot over by calling go
   };
-  const release = () => {
-    const next = waiters.shift();
-    if (next) next();
-    else active--;
+  const release = (cat: string) => {
+    active--;
+    perCat.set(cat, perCat.get(cat)! - 1);
+    for (let i = 0; i < waiters.length;) {
+      if (!fits(waiters[i].cat, waiters[i].cap)) { i++; continue; }
+      waiters.splice(i, 1)[0].go();
+    }
   };
 
   return {
     async open(lot, signal, where, folder) {
       if (where) assertName("collection", where.name);
-      await acquire(signal);
+      const cat = where?.name ?? "lot";
+      await acquire(cat, where?.wikiMaxConcurrent, signal);
       const runDir = where ? path.join(cfg.runDir, "@" + where.name, lot) : path.join(cfg.runDir, lot); // "@" cannot start a lot name, so a lot named like the collection never shares the folder
       const tag = where ? { collection: where.name } : {};
       const sessionId = where ? `wiki-${where.name}-${lot}` : `wiki-${lot}`;
@@ -224,10 +233,11 @@ export function createWiki(cfg: WikiConfig): Wiki {
         await runner?.stop({ graceMs: signal?.aborted ? 0 : undefined }).catch(() => {});
         await usageQ;
         await rm(runDir, { recursive: true, force: true }).catch(() => {});
-        release();
+        release(cat);
       };
+      const profileName = where?.wikiProfile ?? cfg.profile;
       try {
-        const profile = await loadWikiProfile(p, cfg.profile); // read at every pass, like a chat start: admin edits apply
+        const profile = await loadWikiProfile(p, profileName); // read at every pass, like a chat start: admin edits apply
         const agentDir = path.join(runDir, "agent");
         const sessionDir = path.join(runDir, "session"); // no session survives the pass: the wiki is the memory
         await rm(runDir, { recursive: true, force: true });
@@ -256,7 +266,7 @@ export function createWiki(cfg: WikiConfig): Wiki {
         throw e;
       }
       const onUsage = (u: TurnUsage) => {
-        const line = { at: new Date().toISOString(), profile: cfg.profile, sessionId, ...tag, subject: "log-structurer", ...u };
+        const line = { at: new Date().toISOString(), profile: profileName, sessionId, ...tag, subject: "log-structurer", ...u };
         usageQ = usageQ.then(() => appendUsage(p.usageDir, cfg.instanceId, line)).catch((e) => cfg.log({ lot, ...tag, msg: "usage write failed", error: e?.message ?? String(e) }));
       };
       return {

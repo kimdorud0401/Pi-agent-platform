@@ -36,7 +36,7 @@ export function Library() {
   const row = rows[sel] as Row | undefined;
   const lot = !!row?.lot; // the built-in row by identity: a new row typed "lot" is an ordinary row
   const set = (p: Partial<Row>) => { setRows(rows.map((r, i) => i === sel ? { ...r, ...p } : r)); setNote(""); setAskSave(false); };
-  const add = () => { setRows([...rows, { name: "", source: "", description: "", wiki: false, guide: "", profiles: "", fresh: true }]); setSel(rows.length); setAskDel(false); setAskSave(false); setNote(""); setFocusName((n) => n + 1); };
+  const add = () => { setRows([...rows, { name: "", source: "", description: "", wiki: false, guide: "", profiles: "", wikiProfile: "", wikiMaxConcurrent: "", fresh: true }]); setSel(rows.length); setAskDel(false); setAskSave(false); setNote(""); setFocusName((n) => n + 1); };
   const remove = () => { setRows(rows.filter((_, i) => i !== sel)); setSel(0); setAskDel(false); setAskSave(false); setNote(""); addBtn.current?.focus(); };
 
   const save = async (confirmed: boolean) => {
@@ -74,7 +74,7 @@ export function Library() {
         </div>
         {row && <section className="card editor" aria-label="카테고리 편집">
           <h3>{lot ? "lot (내장)" : row.name.trim() || "새 카테고리"}</h3>
-          {lot && <p className="muted">내장 카테고리라 지울 수 없고 자료 위치와 프로파일은 바꿀 수 없습니다. 비워 두면 기본 설명과 정리 지침을 씁니다.</p>}
+          {lot && <p className="muted">내장 카테고리라 지울 수 없고 자료 위치와 "볼 수 있는 프로파일" 목록은 바꿀 수 없습니다. 비워 두면 기본 설명과 정리 지침을 씁니다.</p>}
           {!lot && <>
             <label className="field">이름 (영문자·숫자·.·_·-, 만든 뒤에는 바꿀 수 없음. code는 쓸 수 없음)<input ref={nameInput} readOnly={!row.fresh} maxLength={64} pattern="[A-Za-z0-9._\-]+" value={row.name} onChange={(e) => set({ name: e.target.value })} /></label>
             <label className="field">자료 위치 (원본 폴더의 절대 경로)<input className="mono" value={row.source} onChange={(e) => set({ source: e.target.value })} /></label>
@@ -82,6 +82,8 @@ export function Library() {
           <label className="field">설명 (한 줄, {MAX_DESCRIPTION}자까지{lot ? ", 비우면 기본 설명" : ""})<input maxLength={MAX_DESCRIPTION} value={row.description} onChange={(e) => set({ description: e.target.value.replace(/[\r\n]/g, " ") })} /></label>
           <label><input type="checkbox" checked={row.wiki} onChange={(e) => set({ wiki: e.target.checked })} /> 위키 적용 (켜면 자료를 정제해 위키로 만듭니다)</label>
           <label className="field">정리 지침 ({MAX_GUIDE}자까지, 비우면 기본 지침)<textarea rows={6} maxLength={MAX_GUIDE} value={row.guide} onChange={(e) => set({ guide: e.target.value })} /></label>
+          <label className="field">위키 프로파일 (프로파일 이름 하나, 비우면 서비스 기본 프로파일 WIKI_PROFILE)<input value={row.wikiProfile} onChange={(e) => set({ wikiProfile: e.target.value })} /></label>
+          <label className="field">위키 동시 실행 상한 (1에서 100 사이의 정수, 비우면 이 카테고리 상한 없음. 서비스 전체 상한은 따로 적용됩니다)<input inputMode="numeric" value={row.wikiMaxConcurrent} onChange={(e) => set({ wikiMaxConcurrent: e.target.value })} /></label>
           {!lot && <label className="field">볼 수 있는 프로파일 (쉼표로 구분, 비우면 모든 프로파일)<input value={row.profiles} onChange={(e) => set({ profiles: e.target.value })} /></label>}
           {!lot && <div className="actions">
             {askDel

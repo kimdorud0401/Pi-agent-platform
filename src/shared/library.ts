@@ -4,9 +4,10 @@ import { inside, overlapsReal, resolveExtraPaths } from "./extra-paths.ts";
 import { assertName, DEVICE_RE } from "./names.ts";
 import { paths } from "./paths.ts";
 
-export type RawCategory = { name: string; source?: string; description?: string; wiki?: boolean; guide?: string; profiles?: string[] };
+export type RawCategory = { name: string; source?: string; description?: string; wiki?: boolean; guide?: string; profiles?: string[]; wikiProfile?: string; wikiMaxConcurrent?: number };
 export type Category = {
   name: string; description: string; wiki: boolean; guide?: string; profiles: string[]; // [] = every profile
+  wikiProfile?: string; wikiMaxConcurrent?: number; // unset: WIKI_PROFILE / no category cap
   builtin: boolean;       // true only for "lot"
   sourceRoot: string;     // lot: LOG_ROOT
   outRoot: string;        // lot: paths().lotsRoot; others: <paths().libraryRoot>/<name> (default <nfs>/agent/lots and <nfs>/agent/library)
@@ -14,10 +15,12 @@ export type Category = {
 export const MAX_CATEGORIES = 50, MAX_DESCRIPTION = 200, MAX_GUIDE = 4000;
 const LOT_DESCRIPTION = "생산 lot 로그";
 export const MAX_BYTES = 1 << 20;
-const MAX_PROFILES = 50;
+const MAX_PROFILES = 50, MAX_WIKI_CONCURRENT = 100;
 // Controls (and NEL, LS, PS) would break a line of the system prompt; the guide is free text, so it may keep tab, LF and CR.
 const badChar = (t: string, allowWs: boolean) => [...t].some((ch) => { const c = ch.codePointAt(0)!; return (c < 32 && !(allowWs && (c === 9 || c === 10 || c === 13))) || c === 127 || (!allowWs && (c === 0x85 || c === 0x2028 || c === 0x2029)); });
-const KEYS = new Set(["name", "source", "description", "wiki", "guide", "profiles"]);
+// Only the keys that are set, so a category without them stays exactly as it was.
+const wikiOpts = (c?: RawCategory) => ({ ...(c?.wikiProfile !== undefined && { wikiProfile: c.wikiProfile }), ...(c?.wikiMaxConcurrent !== undefined && { wikiMaxConcurrent: c.wikiMaxConcurrent }) });
+const KEYS =new Set(["name", "source", "description", "wiki", "guide", "profiles", "wikiProfile", "wikiMaxConcurrent"]);
 
 // Errors name the item and the rule only: a path value could reveal the server layout to an admin screen.
 export function parseLibrary(text: string): RawCategory[] {
@@ -44,7 +47,7 @@ export function parseLibrary(text: string): RawCategory[] {
     seen.add(lower);
     if (Object.keys(o).some((k) => !KEYS.has(k))) return bad(`${at}: unknown key`);
     const lot = name === "lot";
-    if (lot && (o.source !== undefined || o.profiles !== undefined)) return bad(`${at}: the lot entry may only set description, wiki and guide`);
+    if (lot && (o.source !== undefined || o.profiles !== undefined)) return bad(`${at}: the lot entry may only set description, wiki, guide, wikiProfile and wikiMaxConcurrent`);
     if (!lot) {
       const s = o.source;
       if (typeof s !== "string" || s.length > 1024 || !path.isAbsolute(s) || s.includes("\0") || s.includes(path.delimiter)) {
@@ -66,6 +69,9 @@ export function parseLibrary(text: string): RawCategory[] {
       for (const p of pr as string[]) try { assertName("profile", p); } catch { return bad(`${at}: profiles holds an invalid profile name`); }
       if (new Set(pr).size !== pr.length) return bad(`${at}: profiles holds a duplicate`);
     }
+    const wp = o.wikiProfile, wm = o.wikiMaxConcurrent;
+    if (wp !== undefined) { if (typeof wp !== "string") return bad(`${at}: wikiProfile must be a string`); try { assertName("profile", wp); } catch { return bad(`${at}: wikiProfile is not a valid profile name`); } }
+    if (wm !== undefined && (!Number.isInteger(wm) || (wm as number) < 1 || (wm as number) > MAX_WIKI_CONCURRENT)) return bad(`${at}: wikiMaxConcurrent must be an integer from 1 to ${MAX_WIKI_CONCURRENT}`);
     return o as RawCategory;
   });
   const key = (p: string) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
@@ -117,13 +123,13 @@ export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
 
   const lotOf = (raw: RawCategory[]): Category => {
     const o = raw.find((c) => c.name === "lot");
-    return { name: "lot", description: o?.description ?? LOT_DESCRIPTION, wiki: o?.wiki ?? true, guide: o?.guide, profiles: [], builtin: true, sourceRoot: cfg.logRoot, outRoot: p.lotsRoot };
+    return { name: "lot", description: o?.description ?? LOT_DESCRIPTION, wiki: o?.wiki ?? true, guide: o?.guide, profiles: [], ...wikiOpts(o), builtin: true, sourceRoot: cfg.logRoot, outRoot: p.lotsRoot };
   };
 
   return {
     async registry() {
       const raw = await read(++seq);
-      return [lotOf(raw), ...raw.filter((c) => c.name !== "lot").map((c): Category => ({ name: c.name, description: c.description!, wiki: c.wiki ?? false, guide: c.guide, profiles: c.profiles ?? [], builtin: false, sourceRoot: c.source!, outRoot: path.join(p.libraryRoot, c.name) }))];
+      return [lotOf(raw), ...raw.filter((c) => c.name !== "lot").map((c): Category => ({ name: c.name, description: c.description!, wiki: c.wiki ?? false, guide: c.guide, profiles: c.profiles ?? [], ...wikiOpts(c), builtin: false, sourceRoot: c.source!, outRoot: path.join(p.libraryRoot, c.name) }))];
     },
     async categories() {
       const my = ++seq, raw = await read(my);
@@ -137,7 +143,7 @@ export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
         try {
           const [r] = await resolveExtraPaths([{ path: c.source! }], cfg.roots, cfg.forbidden);
           logged.delete(`cat:${c.name}`);
-          out.push({ name: c.name, description: c.description!, wiki: c.wiki ?? false, guide: c.guide, profiles: c.profiles ?? [], builtin: false, sourceRoot: r.path, outRoot: path.join(p.libraryRoot, c.name) });
+          out.push({ name: c.name, description: c.description!, wiki: c.wiki ?? false, guide: c.guide, profiles: c.profiles ?? [], ...wikiOpts(c), builtin: false, sourceRoot: r.path, outRoot: path.join(p.libraryRoot, c.name) });
         } catch { logOnce(`cat:${c.name}`, `library category "${c.name}" left out: its source is not an existing folder inside the library roots, or overlaps a private folder`); }
       }
       // Symlinks can make two different texts one folder; the later one in file order goes.

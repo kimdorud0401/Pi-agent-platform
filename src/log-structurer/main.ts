@@ -68,11 +68,11 @@ try {
 // The Pi limit is per process: every lot shares this one wiki runner.
 const wiki = createWiki({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, profile, runDir, timeoutSec, maxConcurrent, instanceId, log });
 const lib = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, runDir), scriptRoot, log: (m) => log({ msg: m }) });
-// The built-in lot with no override runs exactly as before (no collection); any other category, or a lot with its own guide, gets one.
+// The built-in lot with no override runs exactly as before (no collection); any other category, or a lot with its own guide, profile or cap, gets one.
 const make = (c: Category) => new Structurer({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, rangeBytes, encodings, passBudgetMs: scanMs, tailSettleMs: scanMs * 5, idleStopMs, now: Date.now, log,
   instanceId, wiki, scanMs, idleScanMs, leaseTtlMs: 30_000, renewMs: 10_000, maxLots,
-  ...(c.builtin && c.guide === undefined ? {} : { collection: { name: c.name, sourceRoot: c.sourceRoot, outRoot: c.outRoot, description: c.description, guide: c.guide } }),
+  ...(c.builtin && c.guide === undefined && c.wikiProfile === undefined && c.wikiMaxConcurrent === undefined ? {} : { collection: { name: c.name, sourceRoot: c.sourceRoot, outRoot: c.outRoot, description: c.description, guide: c.guide, wikiProfile: c.wikiProfile, wikiMaxConcurrent: c.wikiMaxConcurrent } }),
 });
 const runner = createLibraryRunner({ library: lib, make, scanMs, log });
 try { await runner.start(); } catch (e) { fail(`start failed: ${(e as Error).message}`); }

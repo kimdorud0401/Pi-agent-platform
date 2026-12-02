@@ -167,6 +167,16 @@ test("lot의 description만 바뀌면 재시작하지 않고, guide가 있으면
   await g.runner.stop();
 });
 
+test("wikiProfile이나 wikiMaxConcurrent가 바뀌면 그 카테고리를 재시작하고, lot도 마찬가지", async () => {
+  for (const [a, b] of [[cat("a"), cat("a", { wikiProfile: "p" })], [cat("a", { wikiProfile: "p" }), cat("a", { wikiProfile: "p", wikiMaxConcurrent: 2 })], [cat("lot", { guide: undefined }), cat("lot", { guide: undefined, wikiMaxConcurrent: 1 })]]) {
+    const t = scripted([[a], [b]]);
+    await t.runner.start();
+    await until(() => t.calls.length >= 3);
+    await t.runner.stop();
+    assert.equal(t.calls.slice(0, 3).join(","), `start ${a.name},stop ${a.name},start ${a.name}`);
+  }
+});
+
 test("make가 던지면 start 실패처럼 기록하고 다시 시도, 처음 시작에서는 lot만 치명적", async () => {
   const t = rig([cat("lot"), cat("a")]);
   t.failMake.add("a");

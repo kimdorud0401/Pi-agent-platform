@@ -92,7 +92,7 @@ test("newlyWikiOn: 저장된 lot에 항목이 없으면 기본 켜짐으로 본�
   assert.deepEqual(newlyWikiOn(saved, r2), ["lot"]);
 });
 
-const fresh = (name: string, extra: object = {}) => ({ name, source: "/s", description: "d", wiki: false, guide: "", profiles: "", fresh: true, ...extra });
+const fresh = (name: string, extra: object = {}) => ({ name, source: "/s", description: "d", wiki: false, guide: "", profiles: "", wikiProfile: "", wikiMaxConcurrent: "", fresh: true, ...extra });
 
 test("rowsOf: 빈 목록이면 내장 lot 행 하나뿐", () => {
   const r = rowsOf([]);
@@ -119,6 +119,18 @@ test("checkRows: 위키를 켜도 지침은 비워 둘 수 있다(기본 지침)
   assert.equal(checkRows(rows), "");
   rows[1].wiki = false; rows[1].guide = "";
   assert.equal(checkRows(rows), ""); // wiki off needs no guide; lot (wiki on, empty guide) passes
+});
+
+test("위키 프로파일·동시 실행 상한: 행으로 읽고 본문으로 돌려보내며(lot 포함), 비우면 보내지 않고, 범위 밖은 저장 전에 막는다", () => {
+  const saved = [{ name: "lot", wikiMaxConcurrent: 3 }, { name: "a", source: "/a", description: "d", wikiProfile: "p1", wikiMaxConcurrent: 2 }];
+  const rows = rowsOf(saved);
+  assert.deepEqual(rows.map((r) => [r.wikiProfile, r.wikiMaxConcurrent]), [["", "3"], ["p1", "2"]]);
+  assert.deepEqual(rawBody(rows), [{ name: "lot", wikiMaxConcurrent: 3 }, { name: "a", source: "/a", description: "d", wiki: false, wikiProfile: "p1", wikiMaxConcurrent: 2 }]);
+  rows[0].wikiMaxConcurrent = " "; rows[1].wikiProfile = ""; rows[1].wikiMaxConcurrent = "";
+  assert.deepEqual(rawBody(rows), [{ name: "a", source: "/a", description: "d", wiki: false }]);
+  for (const bad of ["0", "101", "1.5", "x", "-1"]) { rows[1].wikiMaxConcurrent = bad; assert.match(checkRows(rows), /1에서 100/, bad); }
+  rows[1].wikiMaxConcurrent = "100";
+  assert.equal(checkRows(rows), "");
 });
 
 test("showMenu: 관리자는 어느 화면이든, 채팅 권한자는 프로파일이 없어도 보인다", () => {

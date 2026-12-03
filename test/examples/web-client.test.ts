@@ -19,7 +19,7 @@ const gw = http.createServer((req, res) => {
     if (req.url === "/v1/profiles") return json(200, [{ name: "p1" }]);
     if (req.url === "/v1/sessions") return json(200, { id: "s1", ...JSON.parse(body) });
     if (req.url!.startsWith("/v1/session-groups")) return req.method === "GET" ? json(200, { groups: [{ id: "g1", name: "a" }] }) : req.method === "DELETE" ? void res.writeHead(204).end() : json(req.method === "POST" ? 201 : 200, { id: "g1", ...JSON.parse(body) });
-    if (req.url!.endsWith("/group")) return json(200, { id: "s1", profile: "p1", ...JSON.parse(body) });
+    if (req.url!.endsWith("/group")) return json(200, { id: "s1", profile: "p1", ...(JSON.parse(body).group ? { group: JSON.parse(body).group } : {}) }); // as the gateway: no group key once taken out
     if (req.url!.endsWith("/messages")) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       const all = Buffer.from(`data: ${JSON.stringify({ type: "text", delta: "안" })}\n\ndata: ${JSON.stringify({ type: "done", text: "안녕", usage: { input: 1, output: 2 } })}\n\n`);
@@ -88,8 +88,10 @@ test("웹 예제: 세션 묶음과 세션 옮기기를 서버가 관문으로 �
   assert.deepEqual(last(), ["PUT", "/v1/session-groups/p1/g1", { name: "b", workspace: "/w" }]);
   await api.deleteSessionGroup("p1", "g1");
   assert.deepEqual(last(), ["DELETE", "/v1/session-groups/p1/g1", undefined]);
-  await api.createSession("p1", { group: "g1" });
-  assert.deepEqual(last(), ["POST", "/v1/sessions", { profile: "p1", group: "g1" }]);
+  await api.createSession("p1", { group: "g1", workspace: "/w" });
+  assert.deepEqual(last(), ["POST", "/v1/sessions", { profile: "p1", group: "g1", workspace: "/w" }]);
   assert.equal((await api.moveSession({ profile: "p1", id: "s1" }, "g1")).group, "g1");
   assert.deepEqual(last(), ["PUT", "/v1/sessions/p1/s1/group", { group: "g1" }]);
+  assert.deepEqual(await api.moveSession({ profile: "p1", id: "s1" }, null), { id: "s1", profile: "p1" }); // no group key
+  assert.deepEqual(last(), ["PUT", "/v1/sessions/p1/s1/group", { group: null }]);
 });

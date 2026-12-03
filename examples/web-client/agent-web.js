@@ -63,7 +63,7 @@ export function agentWeb(o = {}) {
     profiles: () => json("GET", "/v1/profiles"),
     /** @param {string} profile @returns {Promise<Session[]>} */
     sessions: (profile) => json("GET", `/v1/sessions?profile=${encodeURIComponent(profile)}`),
-    /** group: 그 세션 묶음에 넣고, workspace가 없으면 묶음의 워크스페이스를 쓴다. @param {string} profile @param {{ lot?: string, name?: string, group?: string }} [opt] @returns {Promise<Session>} */
+    /** group: 그 세션 묶음에 넣고, workspace가 없으면 묶음의 워크스페이스를 쓴다. @param {string} profile @param {{ lot?: string, name?: string, workspace?: string, group?: string }} [opt] @returns {Promise<Session>} */
     createSession: (profile, opt = {}) => json("POST", "/v1/sessions", { profile, ...opt }),
     /** @param {{ profile: string, id: string }} s */
     deleteSession: async (s) => { await call("DELETE", at(s)); },

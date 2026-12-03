@@ -46,7 +46,7 @@ await api.deleteSession(session);
 
 ```ts
 const g = await api.createSessionGroup("my-profile", { name: "배포 점검", workspace: "/data/work/deploy" }); // { id, name, workspace? }
-const s = await api.createSession("my-profile", { group: g.id });   // workspace를 주지 않으면 묶음의 것을 쓴다
+const s = await api.createSession("my-profile", { group: g.id });   // workspace를 주지 않으면 묶음의 것을 쓴다. { group: g.id, workspace: "/data/work/x" }처럼 주면 그것이 이긴다
 await api.moveSession(s, null);                                     // 묶음에서 뺀다. 다른 묶음 id를 주면 옮긴다
 await api.updateSessionGroup("my-profile", g.id, { name: "점검" });  // 통째로 바꾼다: workspace를 빼면 지워진다
 await api.deleteSessionGroup("my-profile", g.id);                   // 세션은 남는다
@@ -55,6 +55,7 @@ const groups = await api.sessionGroups("my-profile");               // [{ id, na
 
 - 이름은 앞뒤 공백을 뗀 뒤 1~60자(제어 문자 없음)이고 같은 이름은 409 `session group name already exists`, 51번째는 422 `at most 50 session groups per profile`이다.
 - 묶음의 `workspace`는 세션을 만들 때 보내는 `workspace`와 같은 문자열(1~1024자)이다. 그 경로가 쓸 수 있는지는 세션을 만들 때 본다(워크스페이스를 받지 않는 프로파일은 400, lot과 함께는 400 `a workspace session cannot have a lot`).
+- 묶음 파일이 깨졌거나(JSON이 아님, 모양이 다름) 남의 것이면 묶음을 읽는 모든 호출이 422 `session group file is broken; an operator must fix or remove it`이고, 파일을 읽을 수 없으면 500 `session group store is not readable`이다. 운영자가 고친다.
 - 없는 묶음이나 남의 묶음은 404 `session group not found`다. 세션은 그 세션의 주인만 옮긴다(관리자도 남의 세션은 403).
 - 세션의 `group`은 묶음 id다. 묶음을 지워도 세션의 `group`은 남으므로 목록에 없는 id는 묶음 없음으로 본다.
 - MCP 도구에는 묶음이 없다(`create_session`은 `group`을 받지 않고 결과에도 없다).

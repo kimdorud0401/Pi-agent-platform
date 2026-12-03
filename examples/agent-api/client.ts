@@ -77,7 +77,7 @@ export function agentClient(o: { url: string; key: string }) {
     /** 프로파일의 세션 목록 */
     sessions: (profile: string) => json<Session[]>("GET", `/v1/sessions?profile=${encodeURIComponent(profile)}`),
     /** 새 세션. lot을 주면 그 lot에 묶인다. group을 주면 그 세션 묶음에 들고, workspace를 주지 않았으면 묶음의 워크스페이스를 쓴다 */
-    createSession: (profile: string, opt: { lot?: string; name?: string; group?: string } = {}) => json<Session>("POST", "/v1/sessions", { profile, ...opt }),
+    createSession: (profile: string, opt: { lot?: string; name?: string; workspace?: string; group?: string } = {}) => json<Session>("POST", "/v1/sessions", { profile, ...opt }),
     deleteSession: async (s: { profile: string; id: string }) => { await call("DELETE", at(s)); },
     /** 세션을 내 묶음으로 옮긴다. null은 묶음에서 뺀다. 내 세션만 옮길 수 있다 */
     moveSession: (s: { profile: string; id: string }, group: string | null) => json<Session>("PUT", `${at(s)}/group`, { group }),

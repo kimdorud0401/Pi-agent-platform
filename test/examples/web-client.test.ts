@@ -18,6 +18,8 @@ const gw = http.createServer((req, res) => {
     if (req.url === "/auth/password-login") return void res.writeHead(204, { "set-cookie": "agent_session=x; HttpOnly" }).end();
     if (req.url === "/v1/profiles") return json(200, [{ name: "p1" }]);
     if (req.url === "/v1/sessions") return json(200, { id: "s1", ...JSON.parse(body) });
+    if (req.url!.startsWith("/v1/session-groups")) return req.method === "GET" ? json(200, { groups: [{ id: "g1", name: "a" }] }) : req.method === "DELETE" ? void res.writeHead(204).end() : json(req.method === "POST" ? 201 : 200, { id: "g1", ...JSON.parse(body) });
+    if (req.url!.endsWith("/group")) return json(200, { id: "s1", profile: "p1", ...JSON.parse(body) });
     if (req.url!.endsWith("/messages")) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       const all = Buffer.from(`data: ${JSON.stringify({ type: "text", delta: "안" })}\n\ndata: ${JSON.stringify({ type: "done", text: "안녕", usage: { input: 1, output: 2 } })}\n\n`);
@@ -73,4 +75,21 @@ test("웹 예제: 화면 파일 두 개만 내고 그 밖은 404", async () => {
   assert.match((await fetch(plainUrl + "/agent-web.js")).headers.get("content-type") ?? "", /javascript/);
   for (const p of ["/server.mjs", "/../client.ts", "/README.md"]) assert.equal((await fetch(plainUrl + p)).status, 404, p);
   assert.equal(seen.length, n);
+});
+
+test("웹 예제: 세션 묶음과 세션 옮기기를 서버가 관문으로 넘김", async () => {
+  const api = agentWeb({ base: keyUrl });
+  const last = () => { const r = seen.at(-1)!; return [r.method, r.url, r.body ? JSON.parse(r.body) : undefined]; };
+  assert.deepEqual(await api.sessionGroups("p1"), [{ id: "g1", name: "a" }]);
+  assert.deepEqual(last(), ["GET", "/v1/session-groups?profile=p1", undefined]);
+  await api.createSessionGroup("p1", { name: "a" });
+  assert.deepEqual(last(), ["POST", "/v1/session-groups", { profile: "p1", name: "a" }]);
+  await api.updateSessionGroup("p1", "g1", { name: "b", workspace: "/w" });
+  assert.deepEqual(last(), ["PUT", "/v1/session-groups/p1/g1", { name: "b", workspace: "/w" }]);
+  await api.deleteSessionGroup("p1", "g1");
+  assert.deepEqual(last(), ["DELETE", "/v1/session-groups/p1/g1", undefined]);
+  await api.createSession("p1", { group: "g1" });
+  assert.deepEqual(last(), ["POST", "/v1/sessions", { profile: "p1", group: "g1" }]);
+  assert.equal((await api.moveSession({ profile: "p1", id: "s1" }, "g1")).group, "g1");
+  assert.deepEqual(last(), ["PUT", "/v1/sessions/p1/s1/group", { group: "g1" }]);
 });

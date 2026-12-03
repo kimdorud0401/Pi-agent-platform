@@ -30,6 +30,7 @@ export function paths(nfsRoot: string, logRoot: string) {
     lotsRoot,
     lotsDefault,
     registryDir: join(root, "registry"), // own folder: the gateway account may write here but not in agent/
+    sessionGroupsDir: join(root, "session-groups"), // 세션 묶음: <profile>/<sha256 of the subject>.json; the gateway account writes here
     schedulesDir: join(root, "schedules"), // 예약: <id>.json (admin), <id>.state.json (gateway), <id>.lease.json.<n>; the gateway account writes here too
     libraryFile: join(root, "registry", "library.json"),
     libraryRoot,

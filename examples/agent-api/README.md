@@ -40,6 +40,25 @@ await api.send(session, { message: "이어서", timeoutSec: 600 }, (e) => { if (
 await api.deleteSession(session);
 ```
 
+## 세션 묶음
+
+세션 묶음은 내 세션을 모아 두는 이름 붙은 단위다. 키의 주인(subject)마다, 프로파일마다 따로 있고 다른 사람(관리자 포함)에게는 보이지 않는다. 묶음에 워크스페이스를 적어 두면 그 묶음에서 만드는 세션이 그 폴더에서 일한다.
+
+```ts
+const g = await api.createSessionGroup("my-profile", { name: "배포 점검", workspace: "/data/work/deploy" }); // { id, name, workspace? }
+const s = await api.createSession("my-profile", { group: g.id });   // workspace를 주지 않으면 묶음의 것을 쓴다
+await api.moveSession(s, null);                                     // 묶음에서 뺀다. 다른 묶음 id를 주면 옮긴다
+await api.updateSessionGroup("my-profile", g.id, { name: "점검" });  // 통째로 바꾼다: workspace를 빼면 지워진다
+await api.deleteSessionGroup("my-profile", g.id);                   // 세션은 남는다
+const groups = await api.sessionGroups("my-profile");               // [{ id, name, workspace? }]
+```
+
+- 이름은 앞뒤 공백을 뗀 뒤 1~60자(제어 문자 없음)이고 같은 이름은 409 `session group name already exists`, 51번째는 422 `at most 50 session groups per profile`이다.
+- 묶음의 `workspace`는 세션을 만들 때 보내는 `workspace`와 같은 문자열(1~1024자)이다. 그 경로가 쓸 수 있는지는 세션을 만들 때 본다(워크스페이스를 받지 않는 프로파일은 400, lot과 함께는 400 `a workspace session cannot have a lot`).
+- 없는 묶음이나 남의 묶음은 404 `session group not found`다. 세션은 그 세션의 주인만 옮긴다(관리자도 남의 세션은 403).
+- 세션의 `group`은 묶음 id다. 묶음을 지워도 세션의 `group`은 남으므로 목록에 없는 id는 묶음 없음으로 본다.
+- MCP 도구에는 묶음이 없다(`create_session`은 `group`을 받지 않고 결과에도 없다).
+
 ## 라이브러리 읽기
 
 라이브러리는 카테고리 → 항목 → 위키 페이지 순으로 이어진다. 카테고리는 자료를 묶은 큰 갈래(lot 포함), 항목은 그 안의 하나(예: lot 하나), 위키는 항목마다 정리된 마크다운 페이지다. 프로파일을 제한한 카테고리는 그 프로파일을 쓸 수 없는 키에게 없는 것과 같이 404로 답한다.

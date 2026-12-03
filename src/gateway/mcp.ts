@@ -7,7 +7,7 @@ import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } fr
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { Caller } from "../shared/types.ts";
 import { MAX_PATH } from "../shared/wiki.ts";
-import { AGENT_CALL_HEADER, fail, schemas, str } from "./ops.ts";
+import { AGENT_CALL_HEADER, fail, publicSession, schemas, str } from "./ops.ts";
 import type { OpCtx, OpResult, Ops } from "./ops.ts";
 import { searchInput } from "./wiki.ts";
 import type { WikiCtx, WikiOps } from "./wiki.ts";
@@ -28,7 +28,9 @@ const wikiRef = { category: str, item: str };
 const sessionOut = out(["id", "profile", "owner"]);
 // Same as the HTTP create schema but without extraPaths and workspace: MCP sessions never get either (their writes would go unaudited).
 // A free profile's session made here reaches every folder anyway; logTool audits its creation (session_paths with free).
-const { extraPaths: _noExtraPaths, workspace: _noWorkspace, ...createProps } = schemas.create.properties;
+// No group either: session groups are /v1 only, so the results below drop it too.
+const { extraPaths: _noExtraPaths, workspace: _noWorkspace, group: _noGroup, ...createProps } = schemas.create.properties;
+const noGroup = (r: OpResult) => publicSession(r, ["group"]);
 const createSession = { ...schemas.create, properties: createProps };
 
 export const TOOLS: ReadonlyArray<{ name: string; description: string; inputSchema: object; outputSchema: object }> = [
@@ -65,8 +67,8 @@ type Args = Record<string, any>;
 const run = (ops: Ops, wiki: WikiOps, ctx: OpCtx, wctx: WikiCtx, name: string, a: Args, onEvent?: (e: { type: string; [k: string]: unknown }) => void): Promise<OpResult> => {
   switch (name) {
     case "list_profiles": return ops.listProfiles(ctx);
-    case "list_sessions": return ops.listSessions(ctx, a as any);
-    case "create_session": return ops.createSession(ctx, { profile: a.profile, lot: a.lot, name: a.name });
+    case "list_sessions": return ops.listSessions(ctx, a as any).then(noGroup);
+    case "create_session": return ops.createSession(ctx, { profile: a.profile, lot: a.lot, name: a.name }).then(noGroup);
     case "send_message": return ops.sendMessage(ctx, a as any, onEvent);
     case "get_history": return ops.history(ctx, a as any);
     case "list_library": return wiki.listLibrary(wctx);

@@ -185,9 +185,9 @@
 1. 폴더를 모두 만듭니다.
    ```sh
    # 중괄호 { } 로 여러 이름을 한 번에 쓰는 것은 bash 문법입니다(sh, dash에서는 중괄호가 든 이름 하나가 그대로 생깁니다)
-   mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,feedback,schedules}
+   mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,feedback,schedules,session-groups}
    ```
-   `<NFS>/agent/` 아래에 필요한 폴더 열두 개를 만듭니다. `<NFS>`는 공유 저장소를 마운트한 경로로 바꿉니다.
+   `<NFS>/agent/` 아래에 필요한 폴더 열네 개를 만듭니다. `<NFS>`는 공유 저장소를 마운트한 경로로 바꿉니다.
 
 2. Pi 런타임 폴더의 소유자와 권한을 정합니다.
    ```sh
@@ -241,15 +241,16 @@
    - 셋째 줄은 앞으로 생길 `library.json`에 같은 권한이 붙게 합니다.
    `<NFS>/agent/` 자체에는 `gw`의 쓰기를 주지 않습니다.
 
-7. 관문만 쓰는 폴더 다섯 개를 `gw`에 줍니다.
+7. 관문만 쓰는 폴더 여섯 개를 `gw`에 줍니다.
    ```sh
    chown gw:gw        <NFS>/agent/auth && chmod 700 <NFS>/agent/auth
    chown gw:gw        <NFS>/agent/audit && chmod 700 <NFS>/agent/audit
    chown gw:gw        <NFS>/agent/feedback && chmod 700 <NFS>/agent/feedback
    chown gw:gw        <NFS>/agent/skill-library && chmod 700 <NFS>/agent/skill-library
    chown gw:gw        <NFS>/agent/schedules && chmod 700 <NFS>/agent/schedules
+   chown gw:gw        <NFS>/agent/session-groups && chmod 700 <NFS>/agent/session-groups
    ```
-   차례대로 인증 정보, 감사 로그, 답 평가, 스킬 보관함, 예약(24장)입니다. 관문만 읽고 씁니다. 스킬은 프로파일로 복사되므로 `agent` 계정은 스킬 보관함에 접근할 필요가 없습니다.
+   차례대로 인증 정보, 감사 로그, 답 평가, 스킬 보관함, 예약(24장), 세션 묶음(11장 "참고: 세션 묶음")입니다. 관문만 읽고 씁니다. 스킬은 프로파일로 복사되므로 `agent` 계정은 스킬 보관함에 접근할 필요가 없습니다.
 
 8. 사용량 폴더를 만듭니다.
    ```sh
@@ -354,6 +355,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `skill-library/` (`<스킬>/SKILL.md` 외) | 관문 | 관문만(스킬은 프로파일로 복사되므로 `agent` 계정은 접근할 필요가 없습니다) |
 | `schedules/` (`<id>.json`: 예약 내용, `<id>.state.json`: 실행 기록, `<id>.lease.json.<n>`: 임대. 24장) | 관문(관리 화면의 저장과 실행 기록. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
+| `session-groups/` (`<프로파일>/<사용자 식별자의 SHA-256>.json`: 그 사용자의 세션 묶음. 11장) | 관문(채팅 화면과 `/v1/session-groups`. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
 | `code/` (`<이름>/repo.git`, `at/`, `pr/`, `tmp/` 등. 20장) | 에이전트 서버 | 에이전트 서버. 세션은 `code/<이름>/at/`만 읽고, `codePullRequests`를 켠 프로파일의 세션은 `code/<이름>/pr/`도 읽습니다(`repo.git`·`tmp/`는 허용 목록에도 컨테이너 연결에도 없음) |
 | `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도), 로그 구조화 서비스 | 관문(사용량 화면). 세션의 읽기 도구는 경로 차단에 막힙니다(어느 허용 목록에도, 컨테이너 연결 폴더에도 없음) |
 | `bridge/` (`conversations/`, `seen/`. 15장) | 메신저 연결 | 메신저 연결, 관문(파일 수만) |
@@ -458,6 +460,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 3. 그 서버가 완전히 다시 뜬 것을 `/internal/health` 응답(7장)으로 확인한 뒤 다음 대로 넘어갑니다.
 
 주의: 예약(24장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/schedules/`를 만들어 `gw`에 줍니다(1장 7단계). 관문 계정은 이 폴더를 스스로 만들지 못해, 없으면 예약의 첫 저장이 500 `schedule store is not writable`입니다.
+
+주의: 세션 묶음(11장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/session-groups/`를 만들어 `gw`에 줍니다(1장 7단계). 없으면 묶음의 첫 저장이 500 `session group store is not writable`입니다. 또 에이전트 서버를 먼저 올립니다. 예전 에이전트 서버는 세션 만들기의 `group` 칸을 400으로 거절하고 옮기기 경로(`PUT /internal/sessions/<프로파일>/<id>/group`)가 없어 404로 답합니다. 묶음을 쓰지 않는 요청은 예전 서버에서도 그대로 됩니다.
 
 아래 두 경우는 롤링으로 하지 않습니다. 오래된 버전에서 올릴 때만 해당합니다.
 
@@ -1469,6 +1473,40 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 - **내보내기**: 채팅 머리의 **내보내기**는 지금 보이는 대화를 `<세션 이름>.md`로 내려받습니다(답을 만드는 중에는 쓸 수 없음, 파일 이름의 `/:*?"<>|`는 `_`).
 - **오류 안내**: 오류는 원인별 문구로 보입니다. 턴이 실행되지 않은 것이 확실한 경우(503, 409, 연결 실패)에만 **다시 시도**(같은 문장 다시 보내기)를, 실행됐을 수 있는 경우(504, 모델 무응답, 연결 끊김)에는 **대화 다시 불러오기**를 보입니다. 429는 "오늘 사용 한도를 넘었습니다"로 안내합니다.
 - **세션 목록 검색**: 채팅 세션 목록의 "이름·lot·작업 폴더 검색" 칸은 화면에서만 거릅니다(그 프로파일의 세션을 한 번 불러와 이름, lot, ID, 워크스페이스 경로의 부분 일치). 거른 뒤에도 고른 세션은 그대로입니다. `GET /v1/sessions?lot=`은 MCP와 메신저가 그대로 씁니다.
+
+### 참고: 세션 묶음
+
+세션 묶음은 한 사용자가 한 프로파일 안에서 세션을 모아 두는 이름 붙은 단위입니다. 묶음에 워크스페이스(19장)를 적어 두면 그 묶음에서 만드는 세션이 그 폴더에서 일합니다. 묶음은 만든 사람만 보고 고칩니다. 관리자도 남의 묶음은 보지 못하고, 관리 화면 **세션**에도 묶음은 나오지 않습니다. MCP 도구, 메신저, 예약에는 묶음이 없습니다(MCP `create_session`은 `group`을 받지 않고 `list_sessions`·`create_session`의 결과에도 `group`이 없습니다).
+
+- 저장: `<NFS>/agent/session-groups/<프로파일>/<사용자 식별자의 SHA-256 16진수>.json`에 `{"owner":"<사용자 식별자>","groups":[{"id","name","workspace"?}]}`로 둡니다. 사용자 식별자에는 경로 문자가 올 수 있어 파일 이름에는 해시를 씁니다. 관문 계정이 이 폴더에 쓸 수 있어야 합니다(1장 7단계).
+- 세션 쪽에는 묶음 id만 `meta.json`의 `group`에 남습니다. 묶음의 이름이나 워크스페이스를 고쳐도 세션은 바뀌지 않습니다. 묶음을 지워도 세션은 남고 `group`도 그대로이며, 목록에 없는 id를 가진 세션은 묶음 없는 세션으로 보입니다.
+- 묶음에서 세션을 만들 때 요청에 `workspace`가 없으면 묶음의 `workspace`를 넣어 에이전트 서버에 보냅니다. 요청의 `workspace`가 있으면 그것을 씁니다. 경로 검사는 보통 워크스페이스 세션과 같습니다(19장 "거절되는 경우"). 워크스페이스가 있는 묶음에 `lot`을 주면 400 `a workspace session cannot have a lot`입니다. 묶음의 `workspace`는 저장할 때 모양(1~1024자 문자열)만 보고 폴더가 있는지는 보지 않습니다.
+- 세션을 옮기는 것은 그 세션의 주인만 합니다(관리자도 남의 세션은 403 `forbidden`). 자기 묶음으로만 옮기고, `null`은 묶음에서 뺍니다. 옮겨도 세션의 워크스페이스는 그대로입니다.
+- 감사 로그에는 남기지 않습니다(세션 이름 바꾸기와 같음). 관문 로그의 요청 줄에 `profile`과 묶음 `id`가 남습니다. 워크스페이스로 세션을 만들면 지금처럼 `session_paths`가 남습니다.
+
+이 표는 세션 묶음의 경로입니다. 모두 로그인 쿠키나 인증키로 부르고, 부른 사람이 그 프로파일을 쓸 수 있어야 합니다(아니면 403 `profile not allowed`).
+
+| 경로 | 답 |
+|---|---|
+| `GET /v1/session-groups?profile=<프로파일>` | 200 `{"groups":[{"id","name","workspace"?}]}`(만든 순서). 내 것만 |
+| `POST /v1/session-groups` `{"profile","name","workspace"?}` | 201 만든 묶음. `id`는 관문이 만드는 UUID입니다 |
+| `PUT /v1/session-groups/<프로파일>/<id>` `{"name","workspace"?}` | 200 고친 묶음. 통째로 바꾸므로 `workspace`를 빼면 지워집니다 |
+| `DELETE /v1/session-groups/<프로파일>/<id>` | 204 |
+| `POST /v1/sessions` `{..., "group"?}` | 세션 만들기(19장). `group`을 주면 그 묶음에 들어갑니다 |
+| `PUT /v1/sessions/<프로파일>/<id>/group` `{"group":"<묶음 id>"}` 또는 `{"group":null}` | 200 바뀐 세션 정보 |
+
+이 표는 세션 묶음이 거절될 때의 상태, 메시지, 조치입니다.
+
+| 상태 | 메시지 | 뜻과 조치 |
+|---|---|---|
+| 400 | `session group name must be 1 to 60 characters without control characters` | 이름은 앞뒤 공백을 뗀 뒤 1~60자이고 제어 문자(탭, 줄바꿈 등)가 없어야 합니다 |
+| 400 | `body`로 시작하는 검사 메시지, `workspace must be a string` | 본문 모양이 틀렸습니다(모르는 칸, 1024자를 넘는 `workspace` 등) |
+| 404 | `session group not found` | 그 프로파일에 내 묶음 가운데 그 id가 없습니다(지웠거나 남의 묶음). 세션 만들기와 옮기기도 같은 답입니다 |
+| 409 | `session group name already exists` | 그 프로파일의 내 묶음에 같은 이름이 있습니다(대소문자는 가립니다) |
+| 422 | `at most 50 session groups per profile` | 한 사용자·프로파일에 50개까지입니다. 쓰지 않는 묶음을 지웁니다 |
+| 403 | `forbidden` | 남의 세션을 옮기려 했습니다(관리자 포함) |
+| 500 | `session group store is not writable` (관문 로그 `session group write failed (<코드>)`) | 관문 계정이 `session-groups/`에 쓰지 못합니다. 1장 7단계의 권한을 줍니다 |
+| 503 | `store is busy, try again` | 같은 사용자·프로파일의 묶음 파일을 다른 요청이 5초 넘게 잡고 있습니다. 다시 합니다 |
 
 ### 참고: 파일 첨부
 
@@ -2500,7 +2538,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 파일의 모든 값이 모든 서비스에 환경 변수로 넘어갑니다. 그래서 4장, 13장, 14장, 15장, 19~21장, 23장의 변수(`MAX_ACTIVE`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CODE_REPOS_FILE`, `SCRIPT_ROOT`, `WIKI_*`, `BRIDGE_*` 등)를 이 파일에 적으면 됩니다. 예시 파일에 주석으로 들어 있는 것도 있습니다. **[바뀜 2026-12-02]** `LIBRARY_ROOTS`도 관문에 넘어가지만 관문의 원본 보기(21장)는 `LIBRARY_SOURCE_VIEW=true`를 함께 적어야 켜집니다. `LIBRARY_ROOTS`만 적어 둔 채로 올리면 원본 보기는 꺼진 채입니다.
 - **`NFS_ROOT`** 기본값은 Windows `C:/nfs`, Linux `data/nfs`(저장소 기준)이고 처음 만들 때 파일에 적힙니다. 다른 폴더(예: `D:/agent-nfs`, `/srv/nfs`)로 바꾸면 다음 실행부터 그곳을 씁니다. 기존 데이터는 옮기지 않으니 직접 옮깁니다. 값을 비우면 다시 기본값을 씁니다.
 - `LOG_ROOT`, `RUN_LOG_DIR`(서비스 로그 폴더)의 기본은 저장소 아래 `data/lot-logs`, `data/run-logs`입니다.
-- 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`와 로그 폴더)는 실행기가 만듭니다.
+- 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`, `session-groups`와 로그 폴더)는 실행기가 만듭니다.
 - **포트**: `GATEWAY_PORT`(기본 8080), `AGENT_PORT`(기본 8081), `BRIDGE_PORT`(기본 8083). 밖에서 접속하는 것은 관문뿐입니다.
 - **띄우는 것**:
   - 에이전트 서버: `PORT=<AGENT_PORT>`, `ADVERTISE_ADDR=127.0.0.1:<AGENT_PORT>`, `DRAIN_SEC`은 파일에 없으면 10초(실행기의 15초 종료 대기 안에 끝나도록).
@@ -2687,7 +2725,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
    이 명령은 백업을 `<NFS>/agent/` 아래로 복사합니다. `<백업 위치>`는 백업을 둔 폴더입니다.
    - `-aAX`는 권한, ACL, 확장 속성을 그대로 옮깁니다.
    - `--numeric-ids`는 계정을 이름 대신 번호로 맞춥니다. 복구하는 호스트에서 계정 번호가 달라도 소유자가 바뀌지 않습니다.
-3. **1장의 소유자와 ACL을 다시 적용합니다**(`auth/`·`audit/`·`feedback/`·`skill-library/`·`schedules/`는 `gw` 700, `sessions/`는 `agent`, `usage/`는 2750 등).
+3. **1장의 소유자와 ACL을 다시 적용합니다**(`auth/`·`audit/`·`feedback/`·`skill-library/`·`schedules/`·`session-groups/`는 `gw` 700, `sessions/`는 `agent`, `usage/`는 2750 등).
    - 권한이 어긋나면 프로파일 저장이 500으로 실패하거나 에이전트가 프로파일을 읽지 못합니다.
    - 백업에 없는 폴더(`servers/` 등)는 1장의 `mkdir`로 만듭니다.
 4. 환경 변수를 되돌립니다. `INTERNAL_TOKEN`은 관문과 에이전트 서버가 같아야 합니다. `COOKIE_SECRET`은 백업 때와 같은 값을 씁니다.
@@ -2723,6 +2761,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `sessions/` | 세션 대화와 `<프로파일>/<id>/uploads/`(첨부 파일), `lease.json.<n>` |
 | `skill-library/` | 스킬 보관함 |
 | `schedules/` | 예약의 내용(`<id>.json`)과 실행 기록(`<id>.state.json`). 임대 파일(`<id>.lease.json.<n>`)은 빼도 됩니다(24장) |
+| `session-groups/` | 사용자별 세션 묶음(이름과 워크스페이스. 11장). 잃으면 묶음만 없어지고 세션은 묶음 없는 세션으로 보입니다 |
 | `systems.json` | 로그 구조화 서비스의 시스템 목록(14장). 없으면 건너뜁니다 |
 | `lots/` | 구조화 결과(`wiki/`, `state.json`). `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`로 옮겼으면(14장 "위키 저장 위치 바꾸기") 옮긴 폴더를 따로 백업합니다. `<NFS>/agent/` 밖일 수 있습니다 |
 | `registry/`, `library/` | 자료 라이브러리의 등록부(`registry/library.json`. 관리 화면이나 손으로 쓴 파일이라 원본에서 다시 만들 수 없습니다)와 카테고리별 구조화 결과(`<카테고리>/<항목>/wiki/`, `state.json`). 쓰지 않으면 없습니다(21장) |

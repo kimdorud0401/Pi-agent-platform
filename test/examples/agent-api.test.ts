@@ -14,6 +14,8 @@ const srv = http.createServer((req, res) => {
     if (req.headers.authorization !== "Bearer ak_ok") return json(401, { error: "unauthorized" });
     if (req.url === "/v1/profiles") return json(200, [{ name: "p1" }]);
     if (req.method === "POST" && req.url === "/v1/sessions") return json(200, { id: "s1", ...JSON.parse(body) });
+    if (req.url!.startsWith("/v1/session-groups")) return req.method === "GET" ? json(200, { groups: [{ id: "g1", name: "a" }] }) : req.method === "DELETE" ? void res.writeHead(204).end() : json(req.method === "POST" ? 201 : 200, { id: "g1", ...JSON.parse(body) });
+    if (req.url!.endsWith("/group")) return json(200, { id: "s1", profile: "p1", ...JSON.parse(body) });
     if (req.method === "DELETE") return void res.writeHead(204).end();
     res.writeHead(200, { "content-type": "text/event-stream" });
     if (req.url!.includes("/bad/")) return void res.end(sse({ type: "error", message: "model down", status: 503 }));
@@ -45,4 +47,21 @@ test("예제 모듈: 키를 Bearer로 보내고, 스트림을 이어 붙여 답�
 test("예제 모듈: HTTP 오류와 스트림 안의 오류는 ApiError", async () => {
   await assert.rejects(agentClient({ url, key: "ak_no" }).profiles(), (e) => e instanceof ApiError && e.status === 401 && e.message === "unauthorized");
   await assert.rejects(agentClient({ url, key: "ak_ok" }).send({ profile: "bad", id: "s" }, "x"), (e) => e instanceof ApiError && e.status === 503 && e.message === "model down");
+});
+
+test("예제 모듈: 세션 묶음 목록·만들기·고치기·지우기와 세션 옮기기의 경로와 본문", async () => {
+  const api = agentClient({ url, key: "ak_ok" });
+  const last = () => { const r = seen.at(-1)!; return [r.method, r.url, r.body ? JSON.parse(r.body) : undefined]; };
+  assert.deepEqual(await api.sessionGroups("p 1"), [{ id: "g1", name: "a" }]);
+  assert.deepEqual(last(), ["GET", "/v1/session-groups?profile=p%201", undefined]);
+  await api.createSessionGroup("p1", { name: "a", workspace: "/w" });
+  assert.deepEqual(last(), ["POST", "/v1/session-groups", { profile: "p1", name: "a", workspace: "/w" }]);
+  await api.updateSessionGroup("p1", "g1", { name: "b" });
+  assert.deepEqual(last(), ["PUT", "/v1/session-groups/p1/g1", { name: "b" }]);
+  await api.deleteSessionGroup("p1", "g1");
+  assert.deepEqual(last(), ["DELETE", "/v1/session-groups/p1/g1", undefined]);
+  await api.createSession("p1", { group: "g1" });
+  assert.deepEqual(last(), ["POST", "/v1/sessions", { profile: "p1", group: "g1" }]);
+  assert.equal((await api.moveSession({ profile: "p1", id: "s1" }, null)).group, null);
+  assert.deepEqual(last(), ["PUT", "/v1/sessions/p1/s1/group", { group: null }]);
 });

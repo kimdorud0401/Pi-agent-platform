@@ -13,6 +13,7 @@ import type { Caller, SessionMeta } from "../shared/types.ts";
 import type { GatewayConfig } from "./http.ts";
 import { createLimiter } from "./limits.ts";
 import { createAudit } from "./audit.ts";
+import type { GroupStore } from "./session-groups.ts";
 import { liveServers, pickServer } from "./route.ts";
 
 export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -21,7 +22,7 @@ export const schemas = {
   create: {
     type: "object", additionalProperties: false, required: ["profile"],
     properties: {
-      profile: str, lot: str, name: str,
+      profile: str, lot: str, name: str, group: str,
       workspace: { type: "string", minLength: 1, maxLength: 1024 },
       extraPaths: {
         type: "array", maxItems: 8,
@@ -43,6 +44,7 @@ export const schemas = {
   },
   model: { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 3, maxLength: 264 } } },
   name: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 100 } } },
+  move: { type: "object", additionalProperties: false, required: ["group"], properties: { group: { ...str, type: ["string", "null"] } } },
   feedback: {
     type: "object", additionalProperties: false, required: ["rating"],
     properties: { rating: { enum: ["up", "down"] }, comment: { type: "string", maxLength: 200 }, question: { type: "string", maxLength: 200 }, answer: { type: "string", maxLength: 200 } },
@@ -62,7 +64,7 @@ export type Ops = {
   feedback(ctx: OpCtx, a: SessionRef & { rating: "up" | "down"; comment?: string; question?: string; answer?: string }): Promise<OpResult>;
   listProfiles(ctx: OpCtx): Promise<OpResult>;
   listSessions(ctx: OpCtx, a: { profile: string; lot?: string }): Promise<OpResult>;
-  createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string; workspace?: string; extraPaths?: { path: string; write?: boolean }[] }): Promise<OpResult>;
+  createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string; workspace?: string; group?: string; extraPaths?: { path: string; write?: boolean }[] }): Promise<OpResult>;
   extraPaths(ctx: OpCtx, a: { profile: string }): Promise<OpResult>;
   history(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   status(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
@@ -70,6 +72,7 @@ export type Ops = {
   remove(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   setModel(ctx: OpCtx, a: SessionRef & { model: string }): Promise<OpResult>;
   rename(ctx: OpCtx, a: SessionRef & { name: string }): Promise<OpResult>;
+  moveSession(ctx: OpCtx, a: SessionRef & { group: string | null }): Promise<OpResult>;
   upload(ctx: OpCtx, a: SessionRef & { name: string; content: string }): Promise<OpResult>;
   openMessage(ctx: OpCtx, a: MessageArgs): Promise<Up>;
   sendMessage(ctx: OpCtx, a: MessageArgs, onEvent?: (e: { type: string; [k: string]: unknown }) => void): Promise<OpResult>;
@@ -99,9 +102,9 @@ export function publicBlock(block: string): string {
 
 // Upstream status as is; the parsed JSON body loses the internal ownerAddr, an empty body stays undefined.
 // The one place a session's metadata leaves the gateway: the agent server's extraPaths stay inside (it keeps and uses them),
-// and so does the create answer's free (read for the audit only).
-export function publicSession(r: OpResult): OpResult {
-  const strip = (m: unknown) => (m && typeof m === "object" ? Object.fromEntries(Object.entries(m).filter(([k]) => k !== "extraPaths" && k !== "free")) : m);
+// and so does the create answer's free (read for the audit only). MCP results also hide the group: session groups are /v1 only.
+export function publicSession(r: OpResult, hidden: readonly string[] = ["extraPaths", "free"]): OpResult {
+  const strip = (m: unknown) => (m && typeof m === "object" ? Object.fromEntries(Object.entries(m).filter(([k]) => !hidden.includes(k))) : m);
   return r.status === 200 && r.body !== undefined ? { ...r, body: Array.isArray(r.body) ? r.body.map(strip) : strip(r.body) } : r;
 }
 
@@ -142,7 +145,7 @@ function rawRequest(addr: string, token: string, subject: string, method: string
   });
 }
 
-const profileOk = (c: Caller, profile: string) => {
+export const profileOk = (c: Caller, profile: string) => {
   if (!c.admin && !c.profiles.includes(profile)) throw fail(403, "profile not allowed");
 };
 // Owner and admins only; one rule for reading, writing and deleting.
@@ -159,7 +162,7 @@ const checkNames = (ctx: OpCtx, profile: string, id?: string, lot?: string) => {
   ctx.audit({ profile, ...(id !== undefined ? { id } : {}), ...(lot !== undefined ? { lot } : {}) }); // only validated values are audited
 };
 
-export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?: (m: string) => void): Ops {
+export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, groups: GroupStore, log?: (m: string) => void): Ops {
   const limiter = createLimiter(p, log ? { log } : {});
   const pick = async (profile: string, id: string | null, exclude: string[]) =>
     (await cfg._pick?.(profile, id, exclude)) ?? pickServer(p, profile, id, exclude);
@@ -266,11 +269,18 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
       return publicSession({ status: 200, body: all.filter((m) => (lot === undefined || m.lot === lot) && canUse(c, m)) });
     },
 
-    async createSession(ctx, { profile, lot, name, workspace, extraPaths }) {
+    async createSession(ctx, { profile, lot, name, workspace, group, extraPaths }) {
       checkNames(ctx, profile, undefined, lot);
       const c = ctx.caller;
       profileOk(c, profile);
-      const r = await toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { ...(lot ? { lot } : {}), ...(name ? { name } : {}), ...(workspace ? { workspace } : {}), ...(extraPaths?.length ? { extraPaths } : {}) }));
+      // The caller's own group only. Its workspace fills an absent one; the agent server checks it (and a lot with it) as any workspace.
+      if (group !== undefined) {
+        const g = await groups.find(profile, c.subject, group);
+        if (!g) throw fail(404, "session group not found");
+        workspace ??= g.workspace;
+      }
+      // group is sent only when given: an agent server from before session groups rejects the unknown field.
+      const r = await toResult(await dispatch(profile, null, c.subject, "POST", sUrl(profile), { ...(lot ? { lot } : {}), ...(name ? { name } : {}), ...(workspace ? { workspace } : {}), ...(group ? { group } : {}), ...(extraPaths?.length ? { extraPaths } : {}) }));
       // ctx.audit replaces the entry, so the name and lot checked above are passed again.
       const made = r.status >= 200 && r.status < 300 ? (r.body as { id?: unknown; workspace?: unknown; extraPaths?: unknown; free?: unknown } | undefined) : undefined;
       const sent = made?.extraPaths;
@@ -325,6 +335,13 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, log?:
     async rename(ctx, { profile, id, name }) {
       const c = await loadSession(ctx, profile, id, canUse);
       return publicSession(await toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/name"), { name })));
+    },
+
+    // The owner only, admins included (a group is one user's own), and only into the caller's own group of that profile; null: no group.
+    async moveSession(ctx, { profile, id, group }) {
+      const c = await loadSession(ctx, profile, id, (c, m) => m.owner === c.subject);
+      if (group !== null && !(await groups.find(profile, c.subject, group))) throw fail(404, "session group not found");
+      return publicSession(await toResult(await dispatch(profile, id, c.subject, "PUT", sUrl(profile, id, "/group"), { group })));
     },
 
     async upload(ctx, { profile, id, name, content }) {

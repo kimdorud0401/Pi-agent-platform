@@ -3,12 +3,13 @@ import { test } from "node:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createOps } from "../../src/gateway/ops.ts";
+import { groupStore } from "../../src/gateway/session-groups.ts";
 import type { Caller } from "../../src/shared/types.ts";
 import { TOKEN, announce, fakeAgent, mkEnv } from "./env.ts";
 
 async function setup() {
   const e = await mkEnv({ maxActive: [5] });
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users } as any, e.p);
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users } as any, e.p, groupStore(e.p.sessionGroupsDir));
   const ctx = (subject: string, extra: Partial<Caller> = {}) => {
     const audits: { profile: string; id?: string; lot?: string }[] = [];
     const caller: Caller = { subject, profiles: ["p1"], admin: false, ...extra };
@@ -86,7 +87,7 @@ test("onEvent에는 ownerAddr가 없고, onEvent가 던지면 502로 바뀌지 �
 test("메시지 스트림이 조용해지면(에이전트 서버가 신호 없이 사라짐) 502로 끝남", async () => {
   const e = await mkEnv({ maxActive: [5] });
   let silent: string | undefined;
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _streamIdleMs: 200, _pick: async () => silent } as any, e.p);
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _streamIdleMs: 200, _pick: async () => silent } as any, e.p, groupStore(e.p.sessionGroupsDir));
   const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: () => {} };
   const id = ((await ops.createSession(c, { profile: "p1" })).body as any).id;
   const http = await import("node:http");
@@ -103,7 +104,7 @@ test("메시지 스트림이 조용해지면(에이전트 서버가 신호 없�
 test("세션 생성은 extraPaths를 에이전트 서버에 넘기고, 쓰기 경로는 감사 항목에 extraWrite로 남김", async () => {
   const e = await mkEnv();
   const f = await fakeAgent("extra");
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p, groupStore(e.p.sessionGroupsDir));
   const { c, audits } = ((subject: string) => {
     const out: any[] = [];
     return { c: { caller: { subject, profiles: ["p1"], admin: false }, audit: (a: any) => { out.push(a); } } as any, audits: out };
@@ -118,7 +119,7 @@ test("세션 생성은 extraPaths를 에이전트 서버에 넘기고, 쓰기 �
 test("세션 생성의 workspace는 에이전트 서버에 넘기고, 감사 extraWrite에서는 응답의 workspace가 맨 앞, 같은 경로는 한 번", async () => {
   const e = await mkEnv();
   const f = await fakeAgent("extra");
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p, groupStore(e.p.sessionGroupsDir));
   const audits: any[] = [];
   const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: (a: any) => { audits.push(a); } } as any;
   const extraPaths = [{ path: "/data/work/a", write: true }, { path: "/data/work/b", write: true }];
@@ -134,7 +135,7 @@ test("세션 생성의 workspace는 에이전트 서버에 넘기고, 감사 ext
 test("에이전트 서버가 4xx를 주면 workspace도 감사 extraWrite에 없음", async () => {
   const e = await mkEnv();
   const f = await fakeAgent("extra");
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p, groupStore(e.p.sessionGroupsDir));
   const audits: any[] = [];
   const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: (a: any) => { audits.push(a); } } as any;
   const r = await ops.createSession(c, { profile: "p1", workspace: "/data/work/a", extraPaths: [{ path: "/data/nope", write: true }] });
@@ -145,7 +146,7 @@ test("에이전트 서버가 4xx를 주면 workspace도 감사 extraWrite에 없
 test("읽기 전용 extraPaths만 있으면 감사 항목에 extraWrite가 없음", async () => {
   const e = await mkEnv();
   const f = await fakeAgent("extra");
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p, groupStore(e.p.sessionGroupsDir));
   const audits: any[] = [];
   const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: (a: any) => { audits.push(a); } } as any;
   const r = await ops.createSession(c, { profile: "p1", extraPaths: [{ path: "/data/work/b" }] });
@@ -156,7 +157,7 @@ test("읽기 전용 extraPaths만 있으면 감사 항목에 extraWrite가 없�
 test("extraPaths 연산: 권한 있는 프로파일은 서버 답을 그대로, 없는 프로파일은 403", async () => {
   const e = await mkEnv();
   const f = await fakeAgent("extra");
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p, groupStore(e.p.sessionGroupsDir));
   const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: () => {} } as any;
   assert.deepEqual(await ops.extraPaths(c, { profile: "p1" }), { status: 200, body: { roots: ["/data/work"], sessionPaths: true, container: false, workspace: false } });
   await assert.rejects(ops.extraPaths(c, { profile: "p2" }), (err: any) => err.statusCode === 403);
@@ -165,7 +166,7 @@ test("extraPaths 연산: 권한 있는 프로파일은 서버 답을 그대로, 
 test("feedback: 저장 실패는 오류 코드만 경고로 남기고 평가 내용은 남기지 않음", async () => {
   const e = await mkEnv({ maxActive: [5] });
   const logs: string[] = [];
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users } as any, e.p, (m) => logs.push(m));
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users } as any, e.p, groupStore(e.p.sessionGroupsDir), (m) => logs.push(m));
   const c = { caller: { subject: "alice", profiles: ["p1"], admin: false } as Caller, audit: () => {} };
   const id = ((await ops.createSession(c, { profile: "p1" })).body as any).id;
   writeFileSync(e.p.feedbackDir, "not a folder");
@@ -177,7 +178,7 @@ test("feedback: 저장 실패는 오류 코드만 경고로 남기고 평가 내
 test("세션 생성: 감사 항목에는 응답의 workspace와 쓰기 경로가 남고, 응답에서는 extraPaths만 빠짐", async () => {
   const e = await mkEnv();
   const f = await fakeAgent("extra");
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p, groupStore(e.p.sessionGroupsDir));
   const audits: any[] = [];
   const c = { caller: { subject: "alice", profiles: ["p1"], admin: false }, audit: (a: any) => { audits.push(a); } } as any;
   f.hits.reply = { id: "s9", owner: "alice", workspace: "/data/work/r", model: "m", extraPaths: [{ path: "/data/work/s", write: true }] };
@@ -189,7 +190,7 @@ test("세션 생성: 감사 항목에는 응답의 workspace와 쓰기 경로가
 test("세션 이름 바꾸기 답에도 extraPaths가 없음", async () => {
   const e = await mkEnv();
   const f = await fakeAgent("extra");
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p);
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => f.addr } as any, e.p, groupStore(e.p.sessionGroupsDir));
   const dir = e.p.sessionDir("p1", "s1");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "meta.json"), JSON.stringify({ id: "s1", profile: "p1", owner: "alice" }));

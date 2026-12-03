@@ -3,7 +3,8 @@
 // (이 폴더의 server.mjs, 또는 nginx). 인증 키는 이 파일에 넣지 않는다: 로그인 쿠키를 쓰거나, 서버가 키를 붙인다.
 
 /**
- * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, filesDir?: "pi", model?: string, workspace?: string, contextPct?: number, createdAt: string, lastUsedAt: string }} Session
+ * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, filesDir?: "pi", model?: string, workspace?: string, group?: string, contextPct?: number, createdAt: string, lastUsedAt: string }} Session group: 세션 묶음 id(지워진 묶음의 id는 묶음 없음으로 본다)
+ * @typedef {{ id: string, name: string, workspace?: string }} SessionGroup 내 세션 묶음 하나(프로파일마다 따로). workspace: 이 묶음에서 만드는 세션의 기본 워크스페이스
  * @typedef {{ name: string, agent: string, model: string, models: string[] }} Profile
  * @typedef {{ message: string, timeoutSec?: number, files?: string[] }} MessageRequest
  * @typedef {{ text: string, structured?: unknown, contextPct?: number | null, usage?: { input: number, output: number } }} MessageReply
@@ -62,10 +63,20 @@ export function agentWeb(o = {}) {
     profiles: () => json("GET", "/v1/profiles"),
     /** @param {string} profile @returns {Promise<Session[]>} */
     sessions: (profile) => json("GET", `/v1/sessions?profile=${encodeURIComponent(profile)}`),
-    /** @param {string} profile @param {{ lot?: string, name?: string }} [opt] @returns {Promise<Session>} */
+    /** group: 그 세션 묶음에 넣고, workspace가 없으면 묶음의 워크스페이스를 쓴다. @param {string} profile @param {{ lot?: string, name?: string, group?: string }} [opt] @returns {Promise<Session>} */
     createSession: (profile, opt = {}) => json("POST", "/v1/sessions", { profile, ...opt }),
     /** @param {{ profile: string, id: string }} s */
     deleteSession: async (s) => { await call("DELETE", at(s)); },
+    /** 내 세션을 내 묶음으로 옮긴다. null은 묶음에서 뺀다. @param {{ profile: string, id: string }} s @param {string | null} group @returns {Promise<Session>} */
+    moveSession: (s, group) => json("PUT", `${at(s)}/group`, { group }),
+    /** 내 세션 묶음 목록. @param {string} profile @returns {Promise<SessionGroup[]>} */
+    sessionGroups: async (profile) => (await json("GET", `/v1/session-groups?profile=${enc(profile)}`)).groups,
+    /** 이름은 1~60자, 같은 이름은 409, 50개를 넘으면 422. @param {string} profile @param {{ name: string, workspace?: string }} g @returns {Promise<SessionGroup>} */
+    createSessionGroup: (profile, g) => json("POST", "/v1/session-groups", { profile, ...g }),
+    /** 통째로 바꾼다(workspace를 빼면 지워진다). @param {string} profile @param {string} id @param {{ name: string, workspace?: string }} g @returns {Promise<SessionGroup>} */
+    updateSessionGroup: (profile, id, g) => json("PUT", `/v1/session-groups/${enc(profile)}/${enc(id)}`, g),
+    /** 묶음만 지운다(세션은 남는다). @param {string} profile @param {string} id */
+    deleteSessionGroup: async (profile, id) => { await call("DELETE", `/v1/session-groups/${enc(profile)}/${enc(id)}`); },
     /** 볼 수 있는 라이브러리 카테고리. @returns {Promise<LibraryCategory[]>} */
     library: async () => (await json("GET", "/v1/library")).categories,
     /** 카테고리의 항목. 볼 수 없거나 없는 카테고리는 404 ApiError. @param {string} category @returns {Promise<LibraryItem[]>} */

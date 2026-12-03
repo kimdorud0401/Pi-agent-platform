@@ -462,7 +462,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 주의: 예약(24장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/schedules/`를 만들어 `gw`에 줍니다(1장 7단계). 관문 계정은 이 폴더를 스스로 만들지 못해, 없으면 예약의 첫 저장이 500 `schedule store is not writable`입니다.
 
-주의: 세션 묶음(11장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/session-groups/`를 만들어 `gw`에 줍니다(1장 7단계). 없으면 묶음의 첫 저장이 500 `session group store is not writable`입니다. 또 에이전트 서버를 먼저 올립니다. 예전 에이전트 서버는 세션 만들기의 `group` 칸을 400으로 거절하고 옮기기 경로(`PUT /internal/sessions/<프로파일>/<id>/group`)가 없어 404로 답합니다. 묶음을 쓰지 않는 요청은 예전 서버에서도 그대로 됩니다.
+주의: 세션 묶음(11장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/session-groups/`를 만들어 `gw`에 줍니다(1장 7단계). 폴더가 없으면 관문이 첫 저장 때 만들려 하지만, `<NFS>/agent/`를 `ops` 소유 755로 둔 서버(`docs/ops-manual.html` 3.2절)에서는 관문 계정이 `<NFS>/agent/` 바로 아래에 폴더를 만들 수 없어 묶음의 첫 저장이 500 `session group store is not writable`입니다. 또 에이전트 서버를 먼저 올립니다. 예전 에이전트 서버는 세션 만들기의 `group` 칸을 400으로 거절하고 옮기기 경로(`PUT /internal/sessions/<프로파일>/<id>/group`)가 없어 404로 답합니다. 묶음을 쓰지 않는 요청은 예전 서버에서도 그대로 됩니다.
 
 아래 두 경우는 롤링으로 하지 않습니다. 오래된 버전에서 올릴 때만 해당합니다.
 

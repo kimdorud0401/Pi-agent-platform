@@ -42,7 +42,7 @@ const port = (key, def) => {
 };
 const nfs = abs(cfg.NFS_ROOT || DEFAULT_NFS), logs = abs(cfg.LOG_ROOT || "data/lot-logs"), runLogs = abs(cfg.RUN_LOG_DIR || "data/run-logs");
 const gwPort = port("GATEWAY_PORT", 8080), agentPort = port("AGENT_PORT", 8081), bridgePort = port("BRIDGE_PORT", 8083);
-for (const d of ["runtime/pi", "profiles", "sessions", "servers", "auth", "lots", "bridge", "schedules"]) mkdirSync(path.join(nfs, "agent", d), { recursive: true });
+for (const d of ["runtime/pi", "profiles", "sessions", "servers", "auth", "lots", "bridge", "schedules", "session-groups"]) mkdirSync(path.join(nfs, "agent", d), { recursive: true });
 // Seed NFS_ROOT/agent/runtime/pi/<version> from tools/pi-runtime (npm run setup:pi) when that version is missing.
 const PI_PKG = "node_modules/@earendil-works/pi-coding-agent";
 const PI_CLI = `${PI_PKG}/dist/bundle/cli.js`;

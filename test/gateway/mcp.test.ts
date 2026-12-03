@@ -494,3 +494,17 @@ test("search_wiki: 경로와 같은 본문, 감사 줄에는 글자 수만, 안 
   for (const category of ["two", "nope", "code"]) assert.equal(text(await wikiCall(c, "search_wiki", { q: "본문", category })), "error 404: category not found", category);
   for (const q of ["x", "x".repeat(101)]) assert.equal(errStatus(await wikiCall(c, "search_wiki", { q })), 400);
 });
+
+test("세션 묶음은 MCP에 없음: list_sessions·create_session 결과에 group이 없고 create_session은 group을 받지 않음", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const g = (await e.call("POST", "/v1/session-groups", e.k.alice, { profile: "p1", name: "a" })).json;
+  const s = await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", group: g.id });
+  assert.equal(s.json.group, g.id);
+  const c = await mcpClient(e.port, e.k.alice);
+  const ls: any = await c.callTool({ name: "list_sessions", arguments: { profile: "p1" } });
+  assert.deepEqual(ls.structuredContent.sessions.map((x: any) => [x.id, "group" in x]), [[s.json.id, false]]);
+  assert.ok(!text(ls).includes(g.id));
+  const cs: any = await c.callTool({ name: "create_session", arguments: { profile: "p1" } });
+  assert.ok(cs.structuredContent.id && !("group" in cs.structuredContent));
+  assert.equal(errStatus(await c.callTool({ name: "create_session", arguments: { profile: "p1", group: g.id } })), 400);
+});

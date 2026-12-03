@@ -1,7 +1,10 @@
 // 관문(gateway) API를 인증 키(Bearer)로 부르는 작은 모듈. 이 파일 하나만 복사해 가도 된다(Node 22.19.0 이상, 의존성 없음).
 // 키는 서버 쪽 코드에서만 쓴다. 브라우저 화면 코드에 넣으면 사용자에게 노출되고, 다른 주소의 브라우저 호출은 CORS가 없어 막힌다.
 
-export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
+/** group: 세션 묶음 id. 지워진 묶음의 id가 남아 있을 수 있다(묶음 없음으로 본다) */
+export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; group?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
+/** 세션 묶음 하나. 내 것만, 프로파일마다 따로 있다. workspace: 이 묶음에서 만드는 세션의 기본 워크스페이스 */
+export type SessionGroup = { id: string; name: string; workspace?: string };
 /** 프로파일 하나. models는 이 프로파일의 채팅에서 고를 수 있는 모델(기본 모델이 맨 앞) */
 export type Profile = { name: string; agent: string; model: string; models: string[] };
 
@@ -73,9 +76,19 @@ export function agentClient(o: { url: string; key: string }) {
     profiles: () => json<Profile[]>("GET", "/v1/profiles"),
     /** 프로파일의 세션 목록 */
     sessions: (profile: string) => json<Session[]>("GET", `/v1/sessions?profile=${encodeURIComponent(profile)}`),
-    /** 새 세션. lot을 주면 그 lot에 묶인다 */
-    createSession: (profile: string, opt: { lot?: string; name?: string } = {}) => json<Session>("POST", "/v1/sessions", { profile, ...opt }),
+    /** 새 세션. lot을 주면 그 lot에 묶인다. group을 주면 그 세션 묶음에 들고, workspace를 주지 않았으면 묶음의 워크스페이스를 쓴다 */
+    createSession: (profile: string, opt: { lot?: string; name?: string; workspace?: string; group?: string } = {}) => json<Session>("POST", "/v1/sessions", { profile, ...opt }),
     deleteSession: async (s: { profile: string; id: string }) => { await call("DELETE", at(s)); },
+    /** 세션을 내 묶음으로 옮긴다. null은 묶음에서 뺀다. 내 세션만 옮길 수 있다 */
+    moveSession: (s: { profile: string; id: string }, group: string | null) => json<Session>("PUT", `${at(s)}/group`, { group }),
+    /** 내 세션 묶음 목록(이 프로파일) */
+    sessionGroups: async (profile: string) => (await json<{ groups: SessionGroup[] }>("GET", `/v1/session-groups?profile=${enc(profile)}`)).groups,
+    /** 이름은 1~60자, 같은 이름은 409, 50개를 넘으면 422 ApiError */
+    createSessionGroup: (profile: string, g: { name: string; workspace?: string }) => json<SessionGroup>("POST", "/v1/session-groups", { profile, ...g }),
+    /** 통째로 바꾼다: workspace를 빼면 지워진다 */
+    updateSessionGroup: (profile: string, id: string, g: { name: string; workspace?: string }) => json<SessionGroup>("PUT", `/v1/session-groups/${enc(profile)}/${enc(id)}`, g),
+    /** 묶음만 지운다. 그 안의 세션은 남는다 */
+    deleteSessionGroup: async (profile: string, id: string) => { await call("DELETE", `/v1/session-groups/${enc(profile)}/${enc(id)}`); },
     /** 이 키로 볼 수 있는 라이브러리 카테고리 */
     library: async () => (await json<{ categories: LibraryCategory[] }>("GET", "/v1/library")).categories,
     /** 카테고리의 항목. 볼 수 없거나 없는 카테고리는 404 ApiError */

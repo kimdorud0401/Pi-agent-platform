@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { begin, createScheduler, due, finish, ITEM_GAP_MS, KEEP_RUNS, scheduleStore, slotAt, type Job, type Observed, type Schedule, type Scheduler, type SchedulerDeps, type ScheduleState } from "../../src/gateway/schedules.ts";
 import { readLease, renewLease } from "../../src/shared/lease.ts";
 import { createOps } from "../../src/gateway/ops.ts";
+import { groupStore } from "../../src/gateway/session-groups.ts";
 import { writeJson } from "../../src/shared/json-file.ts";
 import type { Caller } from "../../src/shared/types.ts";
 import { mkEnv, TOKEN } from "./env.ts";
@@ -211,7 +212,7 @@ test("주인이 정지됐거나 더는 관리자가 아니면 세션을 만들�
 
 test("실행은 ops를 거침: 한도 거절은 실패한 실행으로 적고 에이전트 서버에 가지 않음", async () => {
   const e = await mkEnv({ maxActive: [2] });
-  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users } as any, e.p);
+  const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users } as any, e.p, groupStore(e.p.sessionGroupsDir));
   const today = new Date().toISOString().slice(0, 10);
   const { mkdirSync } = await import("node:fs");
   mkdirSync(e.p.usageDir, { recursive: true });

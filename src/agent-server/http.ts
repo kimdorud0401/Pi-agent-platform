@@ -5,7 +5,7 @@ import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "restartProfile" | "upload" | "running" | "scriptBundles">;
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "scriptBundles">;
 export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
@@ -16,9 +16,10 @@ const extraPathsBody = {
 const createBody = {
   type: "object", additionalProperties: false,
   // kind: sent by gateways of the previous release; accepted and ignored. Remove after the next release.
-  properties: { id: str, kind: { enum: ["base", "copy", "plain"] }, lot: str, name: str, extraPaths: extraPathsBody, workspace: { type: "string", minLength: 1, maxLength: 1024 } },
+  properties: { id: str, kind: { enum: ["base", "copy", "plain"] }, lot: str, name: str, extraPaths: extraPathsBody, workspace: { type: "string", minLength: 1, maxLength: 1024 }, group: str },
 } as const;
 const modelBody = { type: "object", additionalProperties: false, required: ["model"], properties: { model: { type: "string", minLength: 1, maxLength: 264 } } } as const;
+const groupBody = { type: "object", additionalProperties: false, required: ["group"], properties: { group: { type: ["string", "null"], minLength: 1, maxLength: 200 } } } as const;
 const nameBody = { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 100 } } } as const;
 // 5 MiB as base64 is just under 7 MB; the size and NUL checks run on the decoded bytes.
 const uploadBody = {
@@ -82,7 +83,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.post<{ Params: { profile: string }; Body: any }>("/internal/sessions/:profile", { schema: { body: createBody } }, async (req) => {
     names(req.params);
     const owner = caller(req.headers);
-    return manager.create({ ...(({ kind: _kind, ...b }) => b)(req.body as { id?: string; kind?: string; lot?: string; name?: string; extraPaths?: { path: string; write?: boolean }[]; workspace?: string }), profile: req.params.profile, owner });
+    return manager.create({ ...(({ kind: _kind, ...b }) => b)(req.body as { id?: string; kind?: string; lot?: string; name?: string; extraPaths?: { path: string; write?: boolean }[]; workspace?: string; group?: string }), profile: req.params.profile, owner });
   });
   app.get<{ Params: { profile: string } }>("/internal/extra-paths/:profile", async (req) => { names(req.params); return manager.extraPathInfo(req.params.profile); });
   app.get<{ Params: P }>("/internal/sessions/:profile/:id", async (req) => {
@@ -105,6 +106,11 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.put<{ Params: P; Body: { name: string } }>("/internal/sessions/:profile/:id/name", { schema: { body: nameBody } }, async (req) => {
     names(req.params);
     return manager.rename(req.params.profile, req.params.id, req.body.name);
+  });
+  // The group id as the gateway checked it: this server does not know the groups. null: no group.
+  app.put<{ Params: P; Body: { group: string | null } }>("/internal/sessions/:profile/:id/group", { schema: { body: groupBody } }, async (req) => {
+    names(req.params);
+    return manager.setGroup(req.params.profile, req.params.id, req.body.group);
   });
   app.post<{ Params: P; Body: { name: string; content: string } }>("/internal/sessions/:profile/:id/files", { schema: { body: uploadBody }, bodyLimit: UPLOAD_BODY_LIMIT }, async (req) => {
     names(req.params);

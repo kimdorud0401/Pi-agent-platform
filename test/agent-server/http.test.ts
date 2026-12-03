@@ -382,3 +382,22 @@ test("workspace: 생성 본문의 workspace는 create에 닿고, 문자열이 �
   assert.equal(f.calls.find((c) => c.m === "create")!.args[0].workspace, "/w/a");
   for (const bad of [{}, "", "x".repeat(1025)]) assert.equal((await post(app, url, { workspace: bad })).statusCode, 400);
 });
+
+test("세션 묶음: 만들기는 group을 넘기고, PUT …/group은 문자열이나 null만 받아 넘김", async () => {
+  const f = fake();
+  f.manager.setGroup = async (profile: string, id: string, group: string | null) => {
+    f.calls.push({ m: "setGroup", args: [profile, id, group] });
+    if (id === "gone") throw new NotFoundError(`session "${id}" not found`);
+    return { ...meta, ...(group ? { group } : {}) };
+  };
+  const app = build(f);
+  assert.equal((await post(app, "/internal/sessions/p1", { group: "g1" })).statusCode, 200);
+  assert.deepEqual(f.calls.find((x) => x.m === "create")!.args[0], { profile: "p1", group: "g1", owner: "alice" });
+  const put = (url: string, payload: any) => app.inject({ method: "PUT", url, headers: H, payload });
+  const r = await put("/internal/sessions/p1/s1/group", { group: "g1" });
+  assert.deepEqual([r.statusCode, r.json().group], [200, "g1"]);
+  assert.equal((await put("/internal/sessions/p1/s1/group", { group: null })).statusCode, 200);
+  assert.deepEqual(f.calls.filter((x) => x.m === "setGroup").map((x) => x.args), [["p1", "s1", "g1"], ["p1", "s1", null]]);
+  for (const bad of [{}, { group: "" }, { group: "g", x: 1 }, { group: "x".repeat(201) }]) assert.equal((await put("/internal/sessions/p1/s1/group", bad)).statusCode, 400);
+  assert.equal((await put("/internal/sessions/p1/gone/group", { group: null })).statusCode, 404);
+});

@@ -10,6 +10,7 @@ import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
 import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
+import { groupStore, registerSessionGroups } from "./session-groups.ts";
 import { bridgeSender, createScheduler, registerSchedules, scheduleStore, type Scheduler, type SchedulerDeps } from "./schedules.ts";
 import { liveServers } from "./route.ts";
 import { extraForbidden, scriptRootPath } from "../shared/extra-paths.ts";
@@ -113,7 +114,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     return reply.code(known ? err.statusCode : 500).send({ error: known ? err.message : "internal error" });
   });
 
-  const ops = createOps(cfg, p, (m) => app.log.warn(m));
+  const groups = groupStore(p.sessionGroupsDir, (m) => app.log.error(m));
+  const ops = createOps(cfg, p, groups, (m) => app.log.warn(m));
   // Everything but the source view lists the registry as written (registry()). The source view reads a source folder only
   // through categories(), the agent server's location check against this gateway's LIBRARY_ROOTS and private folders.
   const scriptRoot = scriptRootPath(cfg.scriptRoot, cfg.nfsRoot), roots = cfg.libraryRoots ?? [];
@@ -290,7 +292,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       const w = (req.body as { workspace?: unknown } | undefined)?.workspace;
       if (w !== undefined && typeof w !== "string") throw fail(400, "workspace must be a string");
     };
-    v1.post<{ Body: { profile: string; lot?: string; name?: string; workspace?: string; extraPaths?: { path: string; write?: boolean }[] } }>("/sessions", { schema: { body: schemas.create }, preValidation: noCoerce }, async (req, reply) => {
+    registerSessionGroups(v1, groups, noCoerce);
+    v1.post<{ Body: { profile: string; lot?: string; name?: string; workspace?: string; group?: string; extraPaths?: { path: string; write?: boolean }[] } }>("/sessions", { schema: { body: schemas.create }, preValidation: noCoerce }, async (req, reply) => {
       const r = await ops.createSession(ctxOf(req), req.body);
       if (Array.isArray(req.audit?.extraWrite) || req.audit?.free === "1") req.auditEvent = "session_paths"; // set only for a created session with write paths or of a free profile
       return reply.code(r.status).send(r.body);
@@ -322,6 +325,10 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     });
     v1.put<Params & { Body: { name: string } }>("/sessions/:profile/:id/name", { schema: { body: schemas.name } }, async (req, reply) => {
       const r = await ops.rename(ctxOf(req), { ...req.params, name: req.body.name });
+      return reply.code(r.status).send(r.body);
+    });
+    v1.put<Params & { Body: { group: string | null } }>("/sessions/:profile/:id/group", { schema: { body: schemas.move } }, async (req, reply) => {
+      const r = await ops.moveSession(ctxOf(req), { ...req.params, group: req.body.group });
       return reply.code(r.status).send(r.body);
     });
 

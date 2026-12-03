@@ -3,9 +3,10 @@ import { api, errText } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import { MAX_EXTRA_PATHS, joinUnder, softIsolationWarning, withPath, type ExtraPath } from "./extra-paths.ts";
 import { matchSession } from "./session-filter.ts";
-import { groupByWorkspace, workspacePath } from "./workspaces.ts";
+import { groupSessions, type SessionGroup } from "./session-groups.ts";
+import { workspacePath } from "./workspaces.ts";
 
-export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; workspace?: string; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
+export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; workspace?: string; group?: string; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
 
 const label = (s: SessionMeta) => s.name || s.lot || s.id.slice(0, 8);
 
@@ -40,8 +41,16 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const url = `/v1/sessions?profile=${encodeURIComponent(profile)}`; // 검색은 아래에서 화면에서 거른다
   // Only the newest request may fill the list: a slow answer for the profile left behind must not replace this one's.
   const asked = useRef(0);
-  const reload = useCallback(() => { const n = ++asked.current; api<SessionMeta[]>(url).then((l) => { if (n === asked.current) { setList(l); setErr(""); } }, (e) => { if (n === asked.current) setErr(errText(e)); }); }, [url]);
-  useEffect(reload, [reload]);
+  const [groups, setGroups] = useState<SessionGroup[]>([]);
+  const gUrl = `/v1/session-groups?profile=${encodeURIComponent(profile)}`;
+  // A group store that cannot be read still lists the sessions (ungrouped) and says why.
+  const reload = useCallback(() => {
+    const n = ++asked.current;
+    let groupErr = "";
+    const g = api<{ groups: SessionGroup[] }>(gUrl).then((r) => r.groups, (e) => { groupErr = errText(e); return [] as SessionGroup[]; });
+    return Promise.all([api<SessionMeta[]>(url), g]).then(([l, gs]) => { if (n === asked.current) { setList(l); setGroups(gs); setErr(groupErr); } }, (e) => { if (n === asked.current) setErr(errText(e)); });
+  }, [url, gUrl]);
+  useEffect(() => { void reload(); }, [reload]);
   // The chat updates the selected session's meta (model switch); keep the list entry in step so reselecting it shows the same.
   useEffect(() => { if (selected) setList((l) => l.map((x) => (x.id === selected.id ? selected : x))); }, [selected]);
   const run = async (f: () => Promise<SessionMeta | void>) => {
@@ -53,7 +62,62 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     setWsErr("");
     return run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(ws ? { workspace: ws } : newLot ? { lot: newLot } : {}), ...(paths.length ? { extraPaths: paths } : {}) } }).then((s) => { setNewLot(""); setPaths([]); setWsRoot(""); setWsSub(""); return s; }));
   };
-  const createIn = (workspace: string) => run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, workspace } }));
+  const createIn = (g: SessionGroup) => run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, group: g.id } }));
+  // 세션 묶음 form: a new group takes its workspace as a new session does (root and sub path, a free profile's absolute path);
+  // an edit shows the stored path whole, so a name-only edit keeps it (PUT replaces the group).
+  const [gForm, setGForm] = useState<{ id?: string; name: string; ws: string; root: string; sub: string } | null>(null);
+  const [gErr, setGErr] = useState(""), [confirmG, setConfirmG] = useState(""), [moveId, setMoveId] = useState(""), [moveTo, setMoveTo] = useState("");
+  const moving = useRef(false);
+  const moveBtns = useRef(new Map<string, HTMLButtonElement>());
+  const focusMove = (id: string) => requestAnimationFrame(() => moveBtns.current.get(id)?.focus());
+  useEffect(() => { setGForm(null); setConfirmG(""); setMoveId(""); setGErr(""); }, [profile]);
+  const saveGroup = () => {
+    const f = gForm!;
+    const ws = f.id ? f.ws.trim() || undefined : !wsOn ? undefined : free ? f.sub.trim() || undefined : f.root ? workspacePath(f.root, f.sub) : undefined;
+    if (ws === null) { setGErr("하위 경로는 상대 경로여야 하고 ..를 쓸 수 없습니다"); return; }
+    const body = { name: f.name.trim(), ...(ws ? { workspace: ws } : {}) };
+    return run(async () => {
+      await (f.id ? api(`/v1/session-groups/${encodeURIComponent(profile)}/${f.id}`, { method: "PUT", body }) : api("/v1/session-groups", { method: "POST", body: { profile, ...body } }));
+      setGForm(null); setGErr("");
+    });
+  };
+  const delGroup = (g: SessionGroup) => run(async () => { await api(`/v1/session-groups/${encodeURIComponent(profile)}/${g.id}`, { method: "DELETE" }); setConfirmG(""); });
+  const closeMove = (id: string) => { setMoveId(""); focusMove(id); };
+  // Choose, then confirm (as rename): nothing is sent while choosing, nor when the choice is the group the session is in.
+  const move = async (s: SessionMeta, cur: string) => {
+    if (moveTo === cur) return closeMove(s.id);
+    if (moving.current) return; // Enter and the button must not send two requests
+    moving.current = true;
+    try {
+      const m = await api<SessionMeta>(`/v1/sessions/${s.profile}/${s.id}/group`, { method: "PUT", body: { group: moveTo || null } });
+      setMoveId("");
+      await reload();
+      focusMove(s.id);
+      if (selected?.id === s.id) onSelect(m);
+    } catch (e) { setErr(errText(e)); } finally { moving.current = false; }
+  };
+  const groupForm = () => {
+    const f = gForm!, set = (x: Partial<typeof f>) => { setGForm({ ...f, ...x }); setGErr(""); };
+    return (
+      <div className="new">
+        <input aria-label="세션 묶음 이름" placeholder="세션 묶음 이름" maxLength={60} autoFocus value={f.name} onChange={(e) => set({ name: e.target.value })}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && f.name.trim()) void saveGroup(); else if (e.key === "Escape") setGForm(null); }} />
+        {f.id && (wsOn || groups.some((g) => g.id === f.id && g.workspace)) && <input aria-label="묶음 워크스페이스 경로" placeholder="워크스페이스 경로 (비우면 없음)" value={f.ws} onChange={(e) => set({ ws: e.target.value })} />}
+        {!f.id && wsOn && free && <input aria-label="묶음 워크스페이스 절대 경로" placeholder="워크스페이스 절대 경로 (선택)" value={f.sub} onChange={(e) => set({ sub: e.target.value })} />}
+        {!f.id && wsOn && !free && (
+          <>
+            <select aria-label="묶음 워크스페이스 상위 폴더" value={f.root} onChange={(e) => set({ root: e.target.value })}><option value="">워크스페이스 없음</option>{xp!.roots.map((r) => <option key={r}>{r}</option>)}</select>
+            <input aria-label="묶음 워크스페이스 하위 경로" placeholder="워크스페이스 하위 경로 (선택)" disabled={!f.root} value={f.sub} onChange={(e) => set({ sub: e.target.value })} />
+          </>
+        )}
+        {gErr && <p role="alert" className="alert">{gErr}</p>}
+        <div className="new-row">
+          <button className="sm" disabled={!f.name.trim()} onClick={() => void saveGroup()}>저장</button>
+          <button className="sm" onClick={() => setGForm(null)}>취소</button>
+        </div>
+      </div>
+    );
+  };
   const del = (s: SessionMeta) => run(async () => {
     await api(`/v1/sessions/${s.profile}/${s.id}`, { method: "DELETE" });
     setConfirmId("");
@@ -68,6 +132,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   });
   const item = (s: SessionMeta, nested = false) => {
     const sel = selected?.id === s.id;
+    const cur = groups.some((g) => g.id === s.group) ? s.group! : "";
     if (editId === s.id) return (
       <li key={s.id} className={(sel ? "sel" : "") + (nested ? " in" : "")}>
         <input className="rename" aria-label="세션 이름" maxLength={100} autoFocus value={editName} onChange={(e) => setEditName(e.target.value)}
@@ -78,47 +143,65 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     );
     return (
       <li key={s.id} className={(sel ? "sel" : "") + (nested ? " in" : "")}>
-        <button className="pick" aria-current={sel ? "true" : undefined} onClick={() => onSelect(s)}>
+        <button className="pick" aria-current={sel ? "true" : undefined} title={s.workspace} onClick={() => onSelect(s)}>
           <span className="name">{label(s)}</span>
           {s.lot && s.lot !== label(s) && <span className="badge">{s.lot}</span>}
           {s.owner !== subject && <span className="badge" title="소유자">{s.owner}</span>}
         </button>
-        {confirmId === s.id
+        {moveId === s.id
+          ? <>
+              <select aria-label="묶음으로 옮기기" autoFocus value={moveTo} onChange={(e) => setMoveTo(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void move(s, cur); } else if (e.key === "Escape") closeMove(s.id); }}>
+                <option value="">묶음 없음</option>{groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+              <button className="sm" onClick={() => void move(s, cur)}>저장</button>
+              <button className="sm" onClick={() => closeMove(s.id)}>취소</button>
+            </>
+          : confirmId === s.id
           ? <span className="confirm">삭제할까요? <button className="danger sm" onClick={() => del(s)}>예</button><button className="sm" onClick={() => setConfirmId("")}>아니오</button></span>
           : <>
+              {s.owner === subject && <button className="ghost icon" ref={(b) => { if (b) moveBtns.current.set(s.id, b); else moveBtns.current.delete(s.id); }} title="묶음으로 옮기기" aria-label="묶음으로 옮기기" onClick={() => { setMoveId(s.id); setMoveTo(cur); setConfirmId(""); }}><Icon name="move" /></button>}
               <button className="ghost icon" title="이름 바꾸기" aria-label="이름 바꾸기" onClick={() => startEdit(s)}><Icon name="edit" /></button>
               <button className="ghost icon" title="삭제" aria-label="삭제" onClick={() => setConfirmId(s.id)}><Icon name="trash" /></button>
             </>}
       </li>
     );
   };
-  const rows = (l: SessionMeta[], canAdd: boolean) => {
-    const { loose, groups } = groupByWorkspace(l);
-    return [
-      ...loose.map((s) => item(s)),
-      ...groups.flatMap((g) => [
-        <li key={"ws:" + g.path} className="ws">
-          <span className="name" title={g.path}>{g.name}</span>
-          {canAdd && xp?.workspace && <button type="button" className="ghost icon" title={`${g.path}에 새 세션`} aria-label={`${g.path}에 새 세션`} onClick={() => void createIn(g.path)}><Icon name="plus" /></button>}
-        </li>,
-        ...g.sessions.map((s) => item(s, true)),
-      ]),
-    ];
-  };
+  const groupRow = (g: SessionGroup, count: number) => (
+    <li key={"g:" + g.id} className="ws">
+      {gForm?.id === g.id ? groupForm()
+        : confirmG === g.id
+        ? <span className="confirm">묶음을 지울까요? 세션은 남습니다 <button className="danger sm" onClick={() => void delGroup(g)}>예</button><button className="sm" onClick={() => setConfirmG("")}>아니오</button></span>
+        : <>
+            <Icon name="folder" />
+            <span className="name" title={g.workspace}>{g.name}</span>
+            <span className="badge" title="이 묶음의 세션 수">{count}</span>
+            <button type="button" className="ghost icon" title="이 묶음에 새 세션" aria-label={`${g.name} 묶음에 새 세션`} onClick={() => void createIn(g)}><Icon name="plus" /></button>
+            <button type="button" className="ghost icon" title="묶음 고치기" aria-label={`${g.name} 묶음 고치기`} onClick={() => { setGForm({ id: g.id, name: g.name, ws: g.workspace ?? "", root: "", sub: "" }); setGErr(""); setConfirmG(""); }}><Icon name="edit" /></button>
+            <button type="button" className="ghost icon" title="묶음 지우기" aria-label={`${g.name} 묶음 지우기`} onClick={() => setConfirmG(g.id)}><Icon name="trash" /></button>
+          </>}
+    </li>
+  );
   const shown = matchSession(list, q);
   const mine = shown.filter((s) => s.owner === subject), others = shown.filter((s) => s.owner !== subject);
+  const grouped = groupSessions(mine, groups, q.trim() !== "");
   return (
     <>
       <input type="search" aria-label="이름·lot·작업 폴더 검색" placeholder="이름·lot·작업 폴더 검색" value={q} onChange={(e) => setQ(e.target.value)} />
       {err && <p role="alert" className="alert">{err}</p>}
       <section aria-labelledby="h-mine">
         <h3 id="h-mine">내 세션</h3>
-        <ul className="list">{rows(mine, true)}{!mine.length && <li className="none">없음</li>}</ul>
+        <ul className="list">
+          {grouped.loose.map((s) => item(s))}
+          {grouped.groups.flatMap((g) => [groupRow(g.group, g.sessions.length), ...g.sessions.map((s) => item(s, true))])}
+          {!mine.length && !grouped.groups.length && <li className="none">없음</li>}
+        </ul>
+        {gForm && !gForm.id ? groupForm() : <button type="button" className="sm" onClick={() => { setGForm({ name: "", ws: "", root: "", sub: "" }); setGErr(""); }}><Icon name="plus" />묶음 만들기</button>}
       </section>
       {others.length > 0 && (
         <section aria-labelledby="h-others">
           <h3 id="h-others">다른 사용자 세션</h3>
-          <ul className="list">{rows(others, false)}</ul>
+          <ul className="list">{others.map((s) => item(s))}</ul>
         </section>
       )}
       <div className="new">

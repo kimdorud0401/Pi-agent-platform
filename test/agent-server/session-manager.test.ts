@@ -1345,3 +1345,15 @@ test("library: 라이브러리 source와 겹치는 추가 경로는 같은 422�
     writeProfile({ allowSessionPaths: true, sessionWorkspace: true });
   }
 });
+
+test("세션 묶음: create의 group은 meta에 남고, setGroup은 바꾸거나(null이면) 지움", async () => {
+  const { mk } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create({ ...plain(), group: "g1" });
+  assert.equal((await m.get("p1", s.id)).group, "g1");
+  assert.equal((await m.setGroup("p1", s.id, "g2")).group, "g2");
+  await m.setGroup("p1", s.id, null);
+  assert.ok(!("group" in (await m.get("p1", s.id))));
+  await assert.rejects(m.setGroup("p1", "nope", null), NotFoundError);
+});

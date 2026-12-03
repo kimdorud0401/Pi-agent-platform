@@ -339,7 +339,7 @@ export class SessionManager {
   }
 
   // The answer is the meta plus free: true for a free profile's session (for the gateway's audit; never written to meta.json).
-  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[]; workspace?: string }): Promise<SessionMeta & { free?: true }> {
+  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[]; workspace?: string; group?: string }): Promise<SessionMeta & { free?: true }> {
     this.notStopped();
     assertName("profile", input.profile);
     if (input.lot !== undefined) assertName("lot", input.lot);
@@ -353,7 +353,7 @@ export class SessionManager {
     const meta: SessionMeta = {
       id, profile: input.profile, owner: input.owner,
       ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}), ...(extra.length ? { extraPaths: extra } : {}), ...(input.workspace ? { workspace: input.workspace } : {}),
-      filesDir: "pi", createdAt: now, lastUsedAt: now,
+      ...(input.group ? { group: input.group } : {}), filesDir: "pi", createdAt: now, lastUsedAt: now,
     };
     await mkdir(piFilesDir(this.p.sessionDir(input.profile, id), meta), { recursive: true });
     await writeJson(this.metaFile(input.profile, id), meta);
@@ -481,6 +481,15 @@ export class SessionManager {
     if (!clean) return Promise.reject(Object.assign(new Error("name must not be empty"), { statusCode: 400 }));
     return this.use(profile, id, false, async (h) => {
       const meta = await this.patchMeta(h, { name: clean });
+      if (!meta) throw new NotFoundError(`session "${id}" not found`);
+      return meta;
+    });
+  }
+
+  // null removes the group: an undefined field is dropped when meta.json is written.
+  setGroup(profile: string, id: string, group: string | null): Promise<SessionMeta> {
+    return this.use(profile, id, false, async (h) => {
+      const meta = await this.patchMeta(h, { group: group ?? undefined });
       if (!meta) throw new NotFoundError(`session "${id}" not found`);
       return meta;
     });

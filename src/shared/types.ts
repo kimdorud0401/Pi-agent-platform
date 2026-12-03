@@ -7,6 +7,7 @@ export type SessionMeta = {
   model?: string; // provider/id chosen in chat; absent: the profile default
   extraPaths?: ExtraPath[];
   workspace?: string; // as sent; the real path is resolved at every start
+  group?: string; // 세션 묶음 id from the gateway's session-groups store; an id no longer there means no group
   contextPct?: number; // context window use after the last turn (Pi's estimate); absent: unknown
   createdAt: string; lastUsedAt: string;
 };

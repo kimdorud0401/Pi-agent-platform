@@ -529,5 +529,7 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 .msg .msg-act { margin-top: var(--s-2); margin-right: var(--s-2); }
 .msg.user .msg-act { display: block; margin: var(--s-2) 0 0 auto; } /* own line: the bubble keeps the text's line breaks */
 .list > li.in { padding-left: var(--s-3); }
-.list > li.ws { padding: 4px var(--s-2); color: var(--text-subtle); font-size: var(--fs-sm); }
+.list > li.ws { padding: 5px var(--s-2); margin-top: var(--s-1); color: var(--text); font-size: var(--fs-sm); font-weight: 600; gap: var(--s-1); }
+.list > li.ws > svg.i { color: var(--text-muted); }
+.list > li.ws .badge { font-weight: 400; }
 .list > li.ws .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

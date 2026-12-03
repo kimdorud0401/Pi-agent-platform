@@ -73,4 +73,5 @@
 - 저장 파일이 없으면 묶음이 없는 것이다. 파일이 JSON이 아니거나, 모양이 `{ owner: string, groups: {id: string, name: string, workspace?: string}[] }`가 아니거나, `owner`가 부른 사람과 다르면 그 파일은 보이지도 쓰이지도 덮어써지지도 않는다. 묶음을 읽는 모든 경로(목록·만들기·고치기·지우기, 묶음을 준 세션 만들기, 묶음으로 옮기기)가 422 `session group file is broken; an operator must fix or remove it`로 답하고 관문 로그에는 파일 경로만 남긴다(내용도 JSON 오류 문구도 남기지 않는다). 파일을 읽을 권한이 없으면(`EACCES`, `EPERM`) 500 `session group store is not readable`이다.
 - MCP 결과에서 `group`을 빼는 것은 `publicSession(r, ["group"])`로 한다. `/v1`은 그대로 `publicSession(r)`을 쓴다.
 - 화면의 묶음 고치기는 워크스페이스를 경로 전체 한 칸으로 보인다(이름만 고쳐도 워크스페이스가 남게). 새 묶음의 워크스페이스 입력만 새 세션과 같은 방식이다. 지금 화면의 "작업 폴더" 문구(새 세션 칸, 검색 칸)는 그대로 두었다. 새로 더한 문구는 "워크스페이스"를 쓴다.
+- 화면의 묶음 줄은 폴더 그림, 이름, 세션 수를 보이고 이름은 보통 글자색이다. 세션 줄의 옮기기(화살표 그림)는 고르는 상자와 저장·취소를 열고(Enter 저장, Esc 취소, 닫으면 옮기기 단추로 포커스), 저장 전에는 요청이 없으며 지금 묶음을 고르면 요청도 없다.
 - 확인하지 않은 것과 남은 위험은 `docs/session-groups-cautions.md`에 있다.

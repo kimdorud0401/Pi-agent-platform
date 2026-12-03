@@ -48,9 +48,9 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     const n = ++asked.current;
     let groupErr = "";
     const g = api<{ groups: SessionGroup[] }>(gUrl).then((r) => r.groups, (e) => { groupErr = errText(e); return [] as SessionGroup[]; });
-    Promise.all([api<SessionMeta[]>(url), g]).then(([l, gs]) => { if (n === asked.current) { setList(l); setGroups(gs); setErr(groupErr); } }, (e) => { if (n === asked.current) setErr(errText(e)); });
+    return Promise.all([api<SessionMeta[]>(url), g]).then(([l, gs]) => { if (n === asked.current) { setList(l); setGroups(gs); setErr(groupErr); } }, (e) => { if (n === asked.current) setErr(errText(e)); });
   }, [url, gUrl]);
-  useEffect(reload, [reload]);
+  useEffect(() => { void reload(); }, [reload]);
   // The chat updates the selected session's meta (model switch); keep the list entry in step so reselecting it shows the same.
   useEffect(() => { if (selected) setList((l) => l.map((x) => (x.id === selected.id ? selected : x))); }, [selected]);
   const run = async (f: () => Promise<SessionMeta | void>) => {
@@ -66,7 +66,10 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   // 세션 묶음 form: a new group takes its workspace as a new session does (root and sub path, a free profile's absolute path);
   // an edit shows the stored path whole, so a name-only edit keeps it (PUT replaces the group).
   const [gForm, setGForm] = useState<{ id?: string; name: string; ws: string; root: string; sub: string } | null>(null);
-  const [gErr, setGErr] = useState(""), [confirmG, setConfirmG] = useState(""), [moveId, setMoveId] = useState("");
+  const [gErr, setGErr] = useState(""), [confirmG, setConfirmG] = useState(""), [moveId, setMoveId] = useState(""), [moveTo, setMoveTo] = useState("");
+  const moving = useRef(false);
+  const moveBtns = useRef(new Map<string, HTMLButtonElement>());
+  const focusMove = (id: string) => requestAnimationFrame(() => moveBtns.current.get(id)?.focus());
   useEffect(() => { setGForm(null); setConfirmG(""); setMoveId(""); setGErr(""); }, [profile]);
   const saveGroup = () => {
     const f = gForm!;
@@ -79,11 +82,20 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     });
   };
   const delGroup = (g: SessionGroup) => run(async () => { await api(`/v1/session-groups/${encodeURIComponent(profile)}/${g.id}`, { method: "DELETE" }); setConfirmG(""); });
-  const move = (s: SessionMeta, group: string | null) => run(async () => {
-    const m = await api<SessionMeta>(`/v1/sessions/${s.profile}/${s.id}/group`, { method: "PUT", body: { group } });
-    setMoveId("");
-    if (selected?.id === s.id) return m;
-  });
+  const closeMove = (id: string) => { setMoveId(""); focusMove(id); };
+  // Choose, then confirm (as rename): nothing is sent while choosing, nor when the choice is the group the session is in.
+  const move = async (s: SessionMeta, cur: string) => {
+    if (moveTo === cur) return closeMove(s.id);
+    if (moving.current) return; // Enter and the button must not send two requests
+    moving.current = true;
+    try {
+      const m = await api<SessionMeta>(`/v1/sessions/${s.profile}/${s.id}/group`, { method: "PUT", body: { group: moveTo || null } });
+      setMoveId("");
+      await reload();
+      focusMove(s.id);
+      if (selected?.id === s.id) onSelect(m);
+    } catch (e) { setErr(errText(e)); } finally { moving.current = false; }
+  };
   const groupForm = () => {
     const f = gForm!, set = (x: Partial<typeof f>) => { setGForm({ ...f, ...x }); setGErr(""); };
     return (
@@ -120,6 +132,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   });
   const item = (s: SessionMeta, nested = false) => {
     const sel = selected?.id === s.id;
+    const cur = groups.some((g) => g.id === s.group) ? s.group! : "";
     if (editId === s.id) return (
       <li key={s.id} className={(sel ? "sel" : "") + (nested ? " in" : "")}>
         <input className="rename" aria-label="세션 이름" maxLength={100} autoFocus value={editName} onChange={(e) => setEditName(e.target.value)}
@@ -137,28 +150,32 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
         </button>
         {moveId === s.id
           ? <>
-              <select aria-label="묶음으로 옮기기" autoFocus value={groups.some((g) => g.id === s.group) ? s.group : ""} onChange={(e) => void move(s, e.target.value || null)}>
+              <select aria-label="묶음으로 옮기기" autoFocus value={moveTo} onChange={(e) => setMoveTo(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void move(s, cur); } else if (e.key === "Escape") closeMove(s.id); }}>
                 <option value="">묶음 없음</option>{groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
               </select>
-              <button className="sm" onClick={() => setMoveId("")}>취소</button>
+              <button className="sm" onClick={() => void move(s, cur)}>저장</button>
+              <button className="sm" onClick={() => closeMove(s.id)}>취소</button>
             </>
           : confirmId === s.id
           ? <span className="confirm">삭제할까요? <button className="danger sm" onClick={() => del(s)}>예</button><button className="sm" onClick={() => setConfirmId("")}>아니오</button></span>
           : <>
-              {s.owner === subject && <button className="ghost icon" title="묶음으로 옮기기" aria-label="묶음으로 옮기기" onClick={() => { setMoveId(s.id); setConfirmId(""); }}><Icon name="chevron" /></button>}
+              {s.owner === subject && <button className="ghost icon" ref={(b) => { if (b) moveBtns.current.set(s.id, b); else moveBtns.current.delete(s.id); }} title="묶음으로 옮기기" aria-label="묶음으로 옮기기" onClick={() => { setMoveId(s.id); setMoveTo(cur); setConfirmId(""); }}><Icon name="move" /></button>}
               <button className="ghost icon" title="이름 바꾸기" aria-label="이름 바꾸기" onClick={() => startEdit(s)}><Icon name="edit" /></button>
               <button className="ghost icon" title="삭제" aria-label="삭제" onClick={() => setConfirmId(s.id)}><Icon name="trash" /></button>
             </>}
       </li>
     );
   };
-  const groupRow = (g: SessionGroup) => (
+  const groupRow = (g: SessionGroup, count: number) => (
     <li key={"g:" + g.id} className="ws">
       {gForm?.id === g.id ? groupForm()
         : confirmG === g.id
         ? <span className="confirm">묶음을 지울까요? 세션은 남습니다 <button className="danger sm" onClick={() => void delGroup(g)}>예</button><button className="sm" onClick={() => setConfirmG("")}>아니오</button></span>
         : <>
+            <Icon name="folder" />
             <span className="name" title={g.workspace}>{g.name}</span>
+            <span className="badge" title="이 묶음의 세션 수">{count}</span>
             <button type="button" className="ghost icon" title="이 묶음에 새 세션" aria-label={`${g.name} 묶음에 새 세션`} onClick={() => void createIn(g)}><Icon name="plus" /></button>
             <button type="button" className="ghost icon" title="묶음 고치기" aria-label={`${g.name} 묶음 고치기`} onClick={() => { setGForm({ id: g.id, name: g.name, ws: g.workspace ?? "", root: "", sub: "" }); setGErr(""); setConfirmG(""); }}><Icon name="edit" /></button>
             <button type="button" className="ghost icon" title="묶음 지우기" aria-label={`${g.name} 묶음 지우기`} onClick={() => setConfirmG(g.id)}><Icon name="trash" /></button>
@@ -176,7 +193,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
         <h3 id="h-mine">내 세션</h3>
         <ul className="list">
           {grouped.loose.map((s) => item(s))}
-          {grouped.groups.flatMap((g) => [groupRow(g.group), ...g.sessions.map((s) => item(s, true))])}
+          {grouped.groups.flatMap((g) => [groupRow(g.group, g.sessions.length), ...g.sessions.map((s) => item(s, true))])}
           {!mine.length && !grouped.groups.length && <li className="none">없음</li>}
         </ul>
         {gForm && !gForm.id ? groupForm() : <button type="button" className="sm" onClick={() => { setGForm({ name: "", ws: "", root: "", sub: "" }); setGErr(""); }}><Icon name="plus" />묶음 만들기</button>}

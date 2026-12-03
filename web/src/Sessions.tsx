@@ -90,7 +90,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       <div className="new">
         <input aria-label="세션 묶음 이름" placeholder="세션 묶음 이름" maxLength={60} autoFocus value={f.name} onChange={(e) => set({ name: e.target.value })}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && f.name.trim()) void saveGroup(); else if (e.key === "Escape") setGForm(null); }} />
-        {f.id && (wsOn || f.ws) && <input aria-label="묶음 워크스페이스 경로" placeholder="워크스페이스 경로 (비우면 없음)" value={f.ws} onChange={(e) => set({ ws: e.target.value })} />}
+        {f.id && (wsOn || groups.some((g) => g.id === f.id && g.workspace)) && <input aria-label="묶음 워크스페이스 경로" placeholder="워크스페이스 경로 (비우면 없음)" value={f.ws} onChange={(e) => set({ ws: e.target.value })} />}
         {!f.id && wsOn && free && <input aria-label="묶음 워크스페이스 절대 경로" placeholder="워크스페이스 절대 경로 (선택)" value={f.sub} onChange={(e) => set({ sub: e.target.value })} />}
         {!f.id && wsOn && !free && (
           <>

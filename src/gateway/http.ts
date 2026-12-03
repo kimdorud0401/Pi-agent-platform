@@ -114,7 +114,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     return reply.code(known ? err.statusCode : 500).send({ error: known ? err.message : "internal error" });
   });
 
-  const groups = groupStore(p.sessionGroupsDir);
+  const groups = groupStore(p.sessionGroupsDir, (m) => app.log.error(m));
   const ops = createOps(cfg, p, groups, (m) => app.log.warn(m));
   // Everything but the source view lists the registry as written (registry()). The source view reads a source folder only
   // through categories(), the agent server's location check against this gateway's LIBRARY_ROOTS and private folders.

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { readJson, withLock, writeJson } from "../shared/json-file.ts";
+import { readFile } from "node:fs/promises";
+import { withLock, writeJson } from "../shared/json-file.ts";
 import { assertName } from "../shared/names.ts";
 import { fail, profileOk, schemas, str } from "./ops.ts";
 
@@ -12,7 +13,11 @@ type GroupFile = { owner: string; groups: SessionGroup[] };
 type GroupInput = { name: string; workspace?: string };
 
 export const MAX_GROUPS = 50, GROUP_NAME_MAX = 60;
-const NAME_BAD = /[\x00-\x1f\x7f]/;
+const NAME_BAD = /[\x00-\x1f\x7f-\x9f]/; // C0, DEL and C1 controls
+export const BROKEN_MSG = "session group file is broken; an operator must fix or remove it";
+export const UNREADABLE_MSG = "session group store is not readable";
+const isStr = (x: unknown) => typeof x === "string";
+const isGroup = (g: any) => !!g && typeof g === "object" && isStr(g.id) && isStr(g.name) && (g.workspace === undefined || isStr(g.workspace));
 
 // The name as stored: trimmed, 1 to 60 characters, no control characters.
 const cleanName = (raw: string) => {
@@ -22,11 +27,26 @@ const cleanName = (raw: string) => {
 };
 const groupOf = (id: string, b: GroupInput): SessionGroup => ({ id, name: cleanName(b.name), ...(b.workspace ? { workspace: b.workspace } : {}) });
 
-export function groupStore(dir: string) {
+// log gets the file path only, never what the file holds or a parse message.
+export function groupStore(dir: string, log: (m: string) => void = () => {}) {
   const file = (profile: string, subject: string) => join(dir, profile, `${createHash("sha256").update(subject).digest("hex")}.json`);
+  // A missing file is an empty list. A file that is not JSON, has another shape or belongs to another owner is never used and never
+  // overwritten: every read of it fails with the same 422 until an operator fixes or removes it.
   const list = async (profile: string, subject: string): Promise<SessionGroup[]> => {
-    const f = await readJson<GroupFile>(file(profile, subject));
-    return f?.owner === subject && Array.isArray(f.groups) ? f.groups : [];
+    const path = file(profile, subject);
+    let text: string;
+    try { text = await readFile(path, "utf8"); } catch (e: any) {
+      if (e?.code === "ENOENT") return [];
+      if (e?.code === "EACCES" || e?.code === "EPERM") { log(`session group file cannot be read (${e.code}): ${path}`); throw fail(500, UNREADABLE_MSG); }
+      throw e;
+    }
+    let f: any;
+    try { f = JSON.parse(text); } catch { /* the parse message may quote the content */ }
+    if (!f || typeof f !== "object" || f.owner !== subject || !Array.isArray(f.groups) || !f.groups.every(isGroup)) {
+      log(`session group file is broken: ${path}`);
+      throw fail(422, BROKEN_MSG);
+    }
+    return (f as GroupFile).groups;
   };
   // One read-modify-write under the lock: the count and the name check see every other gateway's write.
   const change = <T>(profile: string, subject: string, f: (groups: SessionGroup[]) => T) => withLock(file(profile, subject), async () => {

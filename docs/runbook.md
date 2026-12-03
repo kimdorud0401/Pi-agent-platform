@@ -1479,7 +1479,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 세션 묶음은 한 사용자가 한 프로파일 안에서 세션을 모아 두는 이름 붙은 단위입니다(남은 위험과 확인하지 않은 것은 `docs/session-groups-cautions.md`). 묶음에 워크스페이스(19장)를 적어 두면 그 묶음에서 만드는 세션이 그 폴더에서 일합니다. 묶음은 만든 사람만 보고 고칩니다. 관리자도 남의 묶음은 보지 못하고, 관리 화면 **세션**에도 묶음은 나오지 않습니다. MCP 도구, 메신저, 예약에는 묶음이 없습니다(MCP `create_session`은 `group`을 받지 않고 `list_sessions`·`create_session`의 결과에도 `group`이 없습니다).
 
-- 저장: `<NFS>/agent/session-groups/<프로파일>/<사용자 식별자의 SHA-256 16진수>.json`에 `{"owner":"<사용자 식별자>","groups":[{"id","name","workspace"?}]}`로 둡니다. 사용자 식별자에는 경로 문자가 올 수 있어 파일 이름에는 해시를 씁니다. 관문 계정이 이 폴더에 쓸 수 있어야 합니다(1장 7단계).
+- 저장: `<NFS>/agent/session-groups/<프로파일>/<사용자 식별자의 SHA-256 16진수>.json`에 `{"owner":"<사용자 식별자>","groups":[{"id","name","workspace"?}]}`로 둡니다. 이 모양이 아니거나 `owner`가 부른 사람과 다른 파일은 쓰지 않고 덮어쓰지도 않으며 422로 거절합니다(아래 표). 사용자 식별자에는 경로 문자가 올 수 있어 파일 이름에는 해시를 씁니다. 관문 계정이 이 폴더에 쓸 수 있어야 합니다(1장 7단계).
 - 세션 쪽에는 묶음 id만 `meta.json`의 `group`에 남습니다. 묶음의 이름이나 워크스페이스를 고쳐도 세션은 바뀌지 않습니다. 묶음을 지워도 세션은 남고 `group`도 그대로이며, 목록에 없는 id를 가진 세션은 묶음 없는 세션으로 보입니다.
 - 묶음에서 세션을 만들 때 요청에 `workspace`가 없으면 묶음의 `workspace`를 넣어 에이전트 서버에 보냅니다. 요청의 `workspace`가 있으면 그것을 씁니다. 경로 검사는 보통 워크스페이스 세션과 같습니다(19장 "거절되는 경우"). 워크스페이스가 있는 묶음에 `lot`을 주면 400 `a workspace session cannot have a lot`입니다. 묶음의 `workspace`는 저장할 때 모양(1~1024자 문자열)만 보고 폴더가 있는지는 보지 않습니다.
 - 세션을 옮기는 것은 그 세션의 주인만 합니다(관리자도 남의 세션은 403 `forbidden`). 자기 묶음으로만 옮기고, `null`은 묶음에서 뺍니다. 옮겨도 세션의 워크스페이스는 그대로입니다.
@@ -1501,12 +1501,14 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 | 상태 | 메시지 | 뜻과 조치 |
 |---|---|---|
-| 400 | `session group name must be 1 to 60 characters without control characters` | 이름은 앞뒤 공백을 뗀 뒤 1~60자이고 제어 문자(탭, 줄바꿈 등)가 없어야 합니다 |
+| 400 | `session group name must be 1 to 60 characters without control characters` | 이름은 앞뒤 공백을 뗀 뒤 1~60자이고 제어 문자(탭, 줄바꿈, U+0080~U+009F 등)가 없어야 합니다 |
 | 400 | `body`로 시작하는 검사 메시지, `workspace must be a string` | 본문 모양이 틀렸습니다(모르는 칸, 1024자를 넘는 `workspace` 등) |
 | 404 | `session group not found` | 그 프로파일에 내 묶음 가운데 그 id가 없습니다(지웠거나 남의 묶음). 세션 만들기와 옮기기도 같은 답입니다 |
 | 409 | `session group name already exists` | 그 프로파일의 내 묶음에 같은 이름이 있습니다(대소문자는 가립니다) |
 | 422 | `at most 50 session groups per profile` | 한 사용자·프로파일에 50개까지입니다. 쓰지 않는 묶음을 지웁니다 |
+| 422 | `session group file is broken; an operator must fix or remove it` (관문 로그 `session group file is broken: <파일 경로>`) | 그 사용자의 묶음 파일이 JSON이 아니거나, 모양이 다르거나, `owner`가 부른 사람과 다릅니다. 묶음 경로가 모두 이 답을 하고 파일은 덮어쓰지 않습니다. 파일을 고치거나 지웁니다(세션은 남습니다) |
 | 403 | `forbidden` | 남의 세션을 옮기려 했습니다(관리자 포함) |
+| 500 | `session group store is not readable` (관문 로그 `session group file cannot be read (<코드>): <파일 경로>`) | 관문 계정이 그 사용자의 묶음 파일을 읽지 못합니다(`EACCES`, `EPERM`). 파일과 `session-groups/`의 소유자와 권한을 맞춥니다 |
 | 500 | `session group store is not writable` (관문 로그 `session group write failed (<코드>)`) | 관문 계정이 `session-groups/`에 쓰지 못합니다. 1장 7단계의 권한을 줍니다 |
 | 503 | `store is busy, try again` | 같은 사용자·프로파일의 묶음 파일을 다른 요청이 5초 넘게 잡고 있습니다. 다시 합니다 |
 

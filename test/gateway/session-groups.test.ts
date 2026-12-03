@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { addProfile, announce, fakeAgent, mkEnv } from "./env.ts";
@@ -110,4 +110,46 @@ test("세션 옮기기: 주인만(관리자도 남의 세션은 403), 자기 묶
   assert.equal(out.status, 200);
   assert.ok(!("group" in out.json));
   assert.ok(!("group" in (await listed())));
+});
+
+test("믿을 수 없는 묶음 파일(JSON 아님, 모양 틀림, 다른 owner)은 모든 경로가 같은 422로 거절하고 파일은 그대로", async () => {
+  const BROKEN = "session group file is broken; an operator must fix or remove it";
+  for (const bad of ["{not json", "", "null", '{"owner":"alice","groups":[null]}', '{"owner":"alice","groups":[{"id":"x"}]}', '{"owner":"alice","groups":{}}', '{"owner":"bob","groups":[]}']) {
+    const e = await mkEnv({ maxActive: [5] });
+    const s = (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id;
+    const g = (await make(e, e.k.alice, { profile: "p1", name: "a" })).json;
+    const dir = path.join(e.p.sessionGroupsDir, "p1");
+    const f = path.join(dir, readdirSync(dir).find((x) => x.endsWith(".json"))!);
+    writeFileSync(f, bad);
+    const calls = [
+      e.call("GET", "/v1/session-groups?profile=p1", e.k.alice),
+      make(e, e.k.alice, { profile: "p1", name: "b" }),
+      e.call("PUT", `/v1/session-groups/p1/${g.id}`, e.k.alice, { name: "c" }),
+      e.call("DELETE", `/v1/session-groups/p1/${g.id}`, e.k.alice),
+      e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1", group: g.id }),
+      e.call("PUT", `/v1/sessions/p1/${s}/group`, e.k.alice, { group: g.id }),
+    ];
+    for (const r of await Promise.all(calls)) assert.deepEqual([r.status, r.json.error], [422, BROKEN], bad);
+    assert.equal(readFileSync(f, "utf8"), bad, "the file is never overwritten");
+    assert.equal((await e.call("PUT", `/v1/sessions/p1/${s}/group`, e.k.alice, { group: null })).status, 200, "taking out of a group reads no file");
+  }
+});
+
+test("묶음 이름은 C1 제어 문자(U+0085)도 거절", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  assert.equal((await make(e, e.k.alice, { profile: "p1", name: "a\u0085b" })).status, 400);
+  assert.equal((await make(e, e.k.alice, { profile: "p1", name: "a\u009fb" })).status, 400);
+  assert.equal((await make(e, e.k.alice, { profile: "p1", name: "a b" })).status, 201); // NBSP is not a control character
+});
+
+test("같은 관문 프로세스에서 동시에 만들기: 49개일 때 하나만 더 되고, 같은 이름은 하나만 201", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  for (let i = 0; i < 49; i++) assert.equal((await make(e, e.k.alice, { profile: "p1", name: `g${i}` })).status, 201);
+  const rs = await Promise.all(Array.from({ length: 6 }, (_, i) => make(e, e.k.alice, { profile: "p1", name: `new${i}` })));
+  assert.deepEqual(rs.map((r) => r.status).sort(), [201, 422, 422, 422, 422, 422]);
+  assert.equal((await groups(e, e.k.alice)).length, 50);
+  const e2 = await mkEnv({ maxActive: [5] });
+  const same = await Promise.all(Array.from({ length: 6 }, () => make(e2, e2.k.alice, { profile: "p1", name: "same" })));
+  assert.deepEqual(same.map((r) => r.status).sort(), [201, 409, 409, 409, 409, 409]);
+  assert.equal((await groups(e2, e2.k.alice)).length, 1);
 });

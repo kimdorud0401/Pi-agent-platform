@@ -22,6 +22,8 @@ export function ownedSettings(dataDir, gatewayPort, agentPort) {
     PUBLIC_URL: gatewayUrl(gatewayPort),
     LISTEN_HOST: "127.0.0.1",
     ALLOW_FREE_PROFILES: "1",
+    // A library category may point at any folder of this PC except the private ones (no LIBRARY_ROOTS in the app).
+    LIBRARY_ANY_SOURCE: "true",
   };
 }
 

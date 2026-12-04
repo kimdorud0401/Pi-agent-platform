@@ -844,6 +844,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `LOCAL_RUN_DIR` | 아니오 | `<OS 임시 폴더>/agent-run-<PORT>` | 서버 로컬 디스크의 실행 폴더. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생깁니다. 기본값에 포트가 붙으므로 한 호스트에 에이전트 서버를 둘 띄워도 서로의 폴더를 지우지 않습니다(직접 지정할 때는 서버마다 다르게). 이전 버전의 기본 폴더 `agent-run`은 더 쓰지 않으니 업그레이드 뒤 지웁니다(접속 키 복사본이 남아 있을 수 있습니다). **이 서비스 전용 폴더**여야 하고 절대 경로여야 합니다. 시작할 때마다 `.agent-run-dir` 표식이 있는 폴더의 내용만 지우고 권한 700으로 씁니다(없거나 빈 폴더는 첫 시작에 표식을 만듭니다). 표식 없는 비어 있지 않은 폴더는 지우지 않고 시작을 거부합니다 |
 | `EXTRA_PATH_ROOTS` | 아니오 | 끔 | 세션에 붙일 수 있는 추가 경로의 루트 목록. 절대 경로를 OS 경로 구분자(Linux `:`, Windows `;`)로 잇습니다. 비우면 기능이 꺼집니다(추가 경로가 있는 프로파일·세션은 시작할 때 422). 상대 경로이거나, 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 서버 설치 폴더, 옮긴 위키 결과 폴더 `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`)과 겹치거나, 실제 위치에 구분자 문자가 있으면 시작 실패. 모든 에이전트 서버가 같은 값이어야 합니다(19장) |
 | `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 원본 폴더(`source`)가 있을 수 있는 루트 목록(21장). `EXTRA_PATH_ROOTS`와 같은 형식과 검사. 비우면 등록부의 카테고리를 쓰지 않고 처음부터 있는 `lot`만 씁니다. 로그 구조화 서비스와 모든 에이전트 서버에 같은 값을 줍니다 |
+| `LIBRARY_ANY_SOURCE` | 아니오 | 끔 | 데스크탑 앱(25장)이 켜는 값입니다. 정확히 `true`일 때만 켜지고, 켜면 카테고리의 `source`가 `LIBRARY_ROOTS` 안이 아니어도 됩니다(21장 "참고: `LIBRARY_ROOTS`와 위치 검사"). 다른 검사는 그대로입니다. 서버 설치는 켜지 말고 `LIBRARY_ROOTS`를 씁니다 |
 | `LOT_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots` | lot의 결과 폴더(`<lot>/state.json`, `<lot>/wiki/`)를 두는 곳. 절대 경로. 14장 "위키 저장 위치 바꾸기". 관문, 모든 에이전트 서버, 로그 구조화 서비스에 같은 값을 줍니다 |
 | `LIBRARY_WIKI_ROOT` | 아니오 | `<NFS>/agent/library` | 자료 라이브러리 카테고리의 결과 폴더(`<카테고리>/<항목>/state.json`, `wiki/`)를 두는 곳. 규칙은 `LOT_WIKI_ROOT`와 같습니다 |
 | `CODE_REPOS_FILE` | 아니오 | 끔 | 코드 저장소 목록 JSON 파일의 경로(20장). 비우면 기능이 꺼집니다. 지정했는데 파일을 읽을 수 없거나 모양이 틀리거나 `git`이 실행되지 않으면 시작 실패 |
@@ -2115,6 +2116,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 | `RANGE_BYTES` | 아니오 | 2097152 (2 MiB) | 한 턴에 넘기는 원본 바이트 합. 파일마다 `RANGE_BYTES / 파일 수`(첫 줄은 항상). 1048576~16777216. 예전 `CHUNK_CHARS`는 더 읽지 않습니다(값이 있으면 `CHUNK_CHARS is no longer used…` 경고 한 줄) |
 | `MAX_LOTS` | 아니오 | 100 | 이 서비스 한 대가 맡는 lot 수 상한(1 이상) |
 | `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 `source`가 있을 수 있는 루트 목록(21장). 에이전트 서버와 같은 형식, 검사, 값. 비우면 처음부터 있는 `lot`만 정제합니다. 등록부는 `SCAN_INTERVAL_SEC`마다 다시 읽습니다. `MAX_LOTS`는 카테고리마다 따로 셉니다 |
+| `LIBRARY_ANY_SOURCE` | 아니오 | 끔 | 에이전트 서버와 같은 값(4장). 데스크탑 앱이 켜는 값이고, 서버 설치는 켜지 않습니다 |
 | `SCRIPT_ROOT` | 아니오 | `<NFS>/agent/run_script` | 에이전트 서버와 같은 값. 원본이 이것과 겹치는 카테고리는 정제하지 않습니다(23장). 절대 경로가 아니거나 `LOG_ROOT`와 겹치면 시작 실패. 폴더가 이 호스트에 없어도 됩니다 |
 | `LOT_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots` | lot의 결과 폴더(`<lot>/state.json`, `<lot>/wiki/`)를 두는 곳. 절대 경로. 14장 "위키 저장 위치 바꾸기". 관문, 모든 에이전트 서버, 로그 구조화 서비스에 같은 값을 줍니다 |
 | `LIBRARY_WIKI_ROOT` | 아니오 | `<NFS>/agent/library` | 자료 라이브러리 카테고리의 결과 폴더(`<카테고리>/<항목>/state.json`, `wiki/`)를 두는 곳. 규칙은 `LOT_WIKI_ROOT`와 같습니다 |
@@ -2567,6 +2569,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - **다시 시작**: 서비스가 죽으면 5초 뒤 다시 띄웁니다. 시작 5초 안에 죽으면 설정 오류로 보고 원인 한 줄을 남긴 채 전체를 멈추고 1로 끝납니다.
 - **부팅 시 시작**은 하지 않습니다. 필요하면 Linux는 `start.sh`를 systemd의 `ExecStart`로, Windows는 작업 스케줄러에서 `start.bat`을 실행하게 등록합니다.
 - 기본 데이터 폴더가 설치 폴더 안에 있으므로, `EXTRA_PATH_ROOTS`와 `LIBRARY_ROOTS`의 루트는 설치 폴더 밖에 둡니다(안에 두면 시작 실패. 19장).
+- `LIBRARY_ANY_SOURCE`는 데스크탑 앱(25장)이 켜는 값입니다. 기본은 꺼져 있습니다. 서버 설치는 켜지 말고 `LIBRARY_ROOTS`를 씁니다(21장).
 
 ## 17. 에이전트가 쓰는 MCP 서버 (Pi 1.5 이상)
 
@@ -3370,6 +3373,7 @@ lot 밖의 자료를 에이전트에게 읽히고 싶을 때만 씁니다. 쓰�
 - **스크립트 뿌리와 겹치는 원본**: 로그 구조화 서비스와 에이전트 서버는 `source`의 실제 경로가 스크립트 뿌리(`SCRIPT_ROOT`, 기본 `<NFS>/agent/run_script`)와 겹치면(그 안, 같은 곳, 그것을 품은 곳) 그 카테고리를 빼고 로그에 한 번 `library category "<이름>" left out: its source overlaps the script root (SCRIPT_ROOT)`를 남깁니다. 스크립트에 든 접속 정보가 위키로 정제되지 않게 하려는 것입니다. 관문은 그런 저장을 422로 거절하고(아래 "관문 엔드포인트"), 이미 등록된 것은 현황 화면에 경고로 보입니다. 이미 만들어진 위키 폴더는 지우지 않습니다. 지우는 방법은 23장 "스크립트 폴더로 만들어진 위키 지우기"를 봅니다.
 - 위치 검사는 **서버마다 카테고리 하나씩** 합니다. 걸린 카테고리는 그 서버에서만 빠지고 로그에 한 번 남습니다. 다른 카테고리와 `lot`은 그대로입니다.
 - 변수가 없는 서버는 `lot`만 씁니다(등록부에 카테고리가 있어도 쓰지 않고, 바뀔 때마다 한 번 `library: <N> registered categories are not used on this server because LIBRARY_ROOTS is not set`을 남깁니다). 그런 에이전트 서버도 등록된 `source`를 추가 경로나 워크스페이스로 쓰지 못하게는 막습니다.
+- **`LIBRARY_ANY_SOURCE=true`(데스크탑 앱 전용)**: 정확히 `true`일 때만 켜집니다. 기본은 꺼져 있고, 서버 설치는 켜지 말고 `LIBRARY_ROOTS`를 씁니다. 켜면 로그 구조화 서비스와 에이전트 서버는 "`LIBRARY_ROOTS` 루트 하나의 안" 조건만 보지 않습니다. 기존 폴더인지, 금지 구역·스크립트 뿌리와 겹치는지, 카테고리끼리 겹치는지는 그대로 봅니다. 위 "변수가 없는 서버" 알림은 나오지 않고, 걸린 카테고리의 알림은 `library category "<이름>" left out: its source is not an existing folder, or overlaps a private folder`입니다. 관문의 원본 보기는 이 값으로 켜지지 않습니다. 켜면 관리자는 서비스 계정이 읽을 수 있는 거의 모든 폴더(금지 구역 밖)를 모든 프로파일의 세션에 읽게 할 수 있습니다.
 - 심볼릭 링크 때문에 서로 다른 `source` 두 개가 실제로 겹치면(같은 폴더이거나 한쪽이 안에 있으면) 등록부 순서에서 **뒤의** 카테고리가 그 서버에서 빠집니다.
 - 등록된 `source`는 추가 경로(19장)와 세션 워크스페이스로 지정할 수 없습니다. 그 안, 같은 곳, 그것을 품은 경로, 그 `source`를 가리키는 심볼릭 링크도 같습니다. 호출한 쪽에는 다른 금지 구역과 같은 422 `extra path "<경로>" is not an existing directory inside an allowed root`가 가고, 서버 로그에 `profile <프로파일>: an extra path overlaps a library source`가 남습니다(경로 값은 없습니다). 등록부를 그때그때 다시 읽어 판단합니다.
 
@@ -3549,6 +3553,7 @@ lot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. �
 | 구조화·에이전트 | `library: <N> registered categories are not used on this server because LIBRARY_ROOTS is not set` | 이 서버에 `LIBRARY_ROOTS`가 없어 등록된 카테고리 N개를 쓰지 않습니다. 바뀔 때마다 한 번 남습니다. 관문은 남기지 않습니다 |
 | 구조화·에이전트 | `library file unreadable, keeping last good: library.json: <이유>` | 등록부를 읽거나 검사하지 못했습니다. 직전 올바른 내용을 씁니다. 파일 시스템 오류는 코드만 남깁니다(`read failed (<코드>)`). 같은 내용은 한 번만 남습니다 |
 | 구조화·에이전트 | `library category "<이름>" left out: its source is not an existing folder inside the library roots, or overlaps a private folder` | 이 서버의 위치 검사에 걸렸습니다. `LIBRARY_ROOTS`, 폴더가 있는지, 금지 구역을 봅니다 |
+| 구조화·에이전트 | `library category "<이름>" left out: its source is not an existing folder, or overlaps a private folder` | `LIBRARY_ANY_SOURCE=true`(데스크탑 앱)에서 위치 검사에 걸렸습니다. 폴더가 있는지, 금지 구역(데이터 폴더의 `nfs\agent` 등)과 겹치는지 봅니다 |
 | 구조화·에이전트 | `library category "<이름>" left out: its source overlaps the one of "<다른 이름>"` | 심볼릭 링크로 두 `source`가 겹칩니다. 뒤의 것이 빠집니다 |
 | 구조화·에이전트 | `library.json found at the old location agent/library.json; move it to agent/registry/library.json` | 예전 위치에만 파일이 있습니다 |
 | 구조화 | `library unreadable, keeping running categories` | 등록부 처리 중 예외(`error`). 도는 카테고리는 그대로 둡니다 |
@@ -3965,7 +3970,18 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 
 모델, 메신저, `MAX_ACTIVE` 같은 값은 `%LOCALAPPDATA%\MagentaCowork\cowork.env`를 메모장으로 고치고 앱을 다시 켭니다. 값의 뜻은 16장의 "참고: 설정 파일"과 `single-node.env.example`의 주석을 봅니다.
 
-주의: 앱은 켤 때마다 다음 열 개의 줄을 다시 씁니다. 이 줄을 고쳐도 되돌아옵니다. `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`, `WIKI_RUN_DIR`(모두 데이터 폴더 아래), `GATEWAY_PORT`, `AGENT_PORT`(기본 47080, 47081), `PUBLIC_URL`(`http://127.0.0.1:<GATEWAY_PORT>`), `LISTEN_HOST`(`127.0.0.1`), `ALLOW_FREE_PROFILES`(`1`). 값은 따옴표로 감싸 씁니다(`NFS_ROOT='C:/Users/.../nfs'`). 사용자 이름이나 폴더 이름에 `#`이 있어도 경로가 잘리지 않게 하려는 것입니다. 다른 줄은 한 글자도 바꾸지 않습니다. 데이터를 다른 폴더에 두려면 앱을 켜기 전에 사용자 환경 변수 `MAGENTA_COWORK_DATA`를 그 폴더로 정해 둡니다(아래 "참고").
+주의: 앱은 켤 때마다 다음 열한 개의 줄을 다시 씁니다. 이 줄을 고쳐도 되돌아옵니다. `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`, `WIKI_RUN_DIR`(모두 데이터 폴더 아래), `GATEWAY_PORT`, `AGENT_PORT`(기본 47080, 47081), `PUBLIC_URL`(`http://127.0.0.1:<GATEWAY_PORT>`), `LISTEN_HOST`(`127.0.0.1`), `ALLOW_FREE_PROFILES`(`1`), `LIBRARY_ANY_SOURCE`(`true`, 아래 "라이브러리"). 값은 따옴표로 감싸 씁니다(`NFS_ROOT='C:/Users/.../nfs'`). 사용자 이름이나 폴더 이름에 `#`이 있어도 경로가 잘리지 않게 하려는 것입니다. 다른 줄은 한 글자도 바꾸지 않습니다. 데이터를 다른 폴더에 두려면 앱을 켜기 전에 사용자 환경 변수 `MAGENTA_COWORK_DATA`를 그 폴더로 정해 둡니다(아래 "참고").
+
+### 라이브러리
+
+앱에서는 이 PC의 어느 폴더든 자료 라이브러리 카테고리(21장)로 등록할 수 있습니다. `cowork.env`를 고치거나 앱을 다시 켤 필요가 없습니다. 앱이 `LIBRARY_ANY_SOURCE=true`를 쓰므로 `LIBRARY_ROOTS`가 없어도 됩니다.
+
+1. 관리 화면의 라이브러리에서 카테고리를 더하고, 자료 위치에 폴더의 절대 경로를 적습니다. **위키 적용은 끈 채로 둡니다**(아래).
+2. 저장한 뒤 **새로 연** 세션부터 그 폴더를 읽기 전용으로 읽습니다. 세션은 시작할 때마다 등록부를 다시 읽습니다. 이미 열려 있던 세션은 바뀌지 않습니다.
+3. 없는 폴더와 비공개 폴더(데이터 폴더의 `nfs\agent` 아래, `lot-logs`, `run`, 설치 폴더 등)와 겹치는 폴더는 세션에 들어가지 않습니다. 저장은 되지만 그 카테고리만 빠지고, 이유는 `logs\agent-server.log`에 `library category "<이름>" left out: its source is not an existing folder, or overlaps a private folder`로 한 번 남습니다.
+
+- **위키 적용은 켜지 않습니다.** 앱은 `lot-wiki` 프로파일을 만들지 않으므로 로그 구조화 서비스가 뜨지 않고, 위키를 아무도 만들지 않습니다. 그래도 켜 두면 세션은 그 카테고리의 위키(`index.md`)부터 읽으라는 안내를 받지만 그 위키는 생기지 않습니다(`docs/desktop-app-cautions.md`).
+- 관문의 원본 보기(라이브러리 화면에서 원본 파일 읽기)는 앱에서도 꺼져 있습니다. 원본은 세션에서 읽습니다.
 
 ### 잘 됐는지 확인하는 방법
 
@@ -3996,5 +4012,5 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 ### 참고
 
 - **데이터 폴더 바꾸기:** 환경 변수 `MAGENTA_COWORK_DATA`를 폴더 경로로 정하고 앱을 켭니다(시험과 개발용). 그 폴더가 기본 `%LOCALAPPDATA%\MagentaCowork\` 대신 쓰입니다. 앱을 같은 폴더로 두 번 켜면 두 번째는 바로 끝나고, 첫 창이 최소화돼 있었으면 다시 펼칩니다.
-- **보안:** 앱은 `ALLOW_FREE_PROFILES=1`로 뜹니다. 같은 PC의 다른 Windows 계정과 다른 프로그램도 `127.0.0.1`의 두 포트에 접속할 수 있고, 비밀번호를 바꾸기 전에는 첫 로그인 값이 누구에게나 알려진 값입니다. 자세한 것은 `docs/desktop-app-cautions.md`.
+- **보안:** 앱은 `ALLOW_FREE_PROFILES=1`과 `LIBRARY_ANY_SOURCE=true`로 뜹니다. 관리자는 비공개 폴더 밖이면 이 Windows 계정이 읽을 수 있는 어느 폴더든 모든 프로파일의 세션에 읽게 할 수 있습니다(자유 프로파일은 이미 그렇습니다). 같은 PC의 다른 Windows 계정과 다른 프로그램도 `127.0.0.1`의 두 포트에 접속할 수 있고, 비밀번호를 바꾸기 전에는 첫 로그인 값이 누구에게나 알려진 값입니다. 자세한 것은 `docs/desktop-app-cautions.md`.
 - **창:** 메뉴와 주소창이 없습니다. 창은 관문의 웹 화면(주소 `/`와 그 뒤의 `#화면`)에만 머뭅니다. 답에 든 링크가 관문의 다른 경로(`/v1/sessions`, `/healthz` 등)를 가리키면 눌러도 아무 일이 없습니다. 다른 주소의 `http`·`https` 링크와 새 창은 PC의 기본 브라우저로, `mailto:` 링크는 기본 메일 프로그램으로 열고, `file:`이나 그 밖의 형식의 링크는 열지 않습니다. 앱은 웹 화면에 브라우저 권한을 주지 않습니다(복사 단추에 필요한 클립보드 쓰기만 줍니다). 대화 **내보내기**는 저장 위치를 묻는 Windows 창을 띄웁니다.

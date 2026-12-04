@@ -9,10 +9,12 @@
   "main": "main.mjs",
   "scripts": {
     "start": "electron .",
-    "dist": "node scripts/dist.mjs"
+    "dist": "node scripts/dist.mjs",
+    "brand": "node scripts/brand.mjs"
   },
   "devDependencies": {
     "electron": "45.6.1",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "sharp": "0.35.6"
   }
 }

@@ -8,18 +8,33 @@ Windows용 설치 파일 하나로 플랫폼을 이 PC에서만 씁니다. 앱�
 
 | 파일 | 하는 일 |
 |---|---|
-| `main.mjs` | Electron 주 프로세스. 한 벌만 뜨게 하고, 포트를 고르고, `cowork.env`를 준비하고, 실행기를 띄우고, 창을 연다 |
+| `main.mjs` | Electron 주 프로세스. 한 벌만 뜨게 하고, 포트를 고르고, `cowork.env`를 준비하고, 실행기를 띄우고, 창을 연다. 시작·끄는 중·실패 쪽은 HTML을 `<데이터>apppage.html`에 써서 `loadFile`로 띄운다(`data:` 주소는 `file:` 그림을 읽지 못하고 그림을 주소에 넣으면 길이 한도를 넘는다) |
+| `preload.cjs` | 창과 화면 사이 통로. 화면에 `window.cowork`의 함수 셋(`pickFolder`, `readCards`, `writeCards`)만 내준다. 샌드박스 창의 preload라 CommonJS이고 `contextBridge`와 `ipcRenderer`만 쓴다. 주 프로세스는 요청을 보낸 쪽 주소가 관문의 출처일 때만 답한다 |
+| `lib/cards-file.mjs` | 시작 카드 파일(`<데이터>appstart-cards.json`)의 검사·읽기·쓰기. 읽기는 파일을 고치지 않고, 쓰기는 임시 파일에 쓴 뒤 이름을 바꾼다 |
 | `lib/settings.mjs` | 앱이 정하는 값(`ownedSettings`)과 설정 파일 덮어쓰기(`setKeys`) |
 | `lib/ports.mjs` | `pickPort`: 원하는 포트가 비어 있으면 그것, 아니면 운영체제가 주는 빈 포트 |
 | `lib/readiness.mjs` | 관문 `/healthz`가 200이고 에이전트 서버 포트에 접속되면 준비된 것 |
 | `lib/runner.mjs` | 실행기를 IPC 통로와 함께 띄우고, `"stop"`을 보내고, 늦으면 프로세스 트리를 끝낸다 |
 | `lib/state.mjs` | 앱 상태 하나: `starting → ready → stopping → stopped`, 그리고 `failed` |
 | `lib/layout.mjs` | 설치판과 개발 실행이 다른 유일한 곳: 어떤 `node`와 어떤 플랫폼 폴더를 쓰는가 |
-| `lib/pages.mjs` | "시작하는 중"(CSS로만 움직이는 우주 배경, 스크립트 없음), "끄는 중", 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기", 화면만 못 열었을 때 "다시 열기") |
+| `lib/pages.mjs` | "시작하는 중"(소유자의 스플래시 그림 `pages/splash.webp`를 가운데에, 뒤에 CSS로만 흐르는 별, 스크립트 없음), "끄는 중", 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기", 화면만 못 열었을 때 "다시 열기"). 셋 다 앱 화면과 같은 짙은 바탕 |
+| `pages/splash.webp`, `build/icon.png` | 소유자의 원본(`brand/`)에서 만든 파생 그림(스플래시, 설치 파일과 창의 아이콘). `scripts/brand.mjs`가 만든다 |
+| `scripts/brand.mjs` | `npm --prefix desktop run brand`: `brand/`의 원본에서 파생 그림을 다시 만든다(`sharp` 필요, 개발 의존). 결과는 커밋하므로 빌드에는 `sharp`가 필요 없다 |
 | `scripts/dist.mjs` | 설치 파일을 만드는 명령 |
 | `electron-builder.yml` | 포장 설정 |
 
 `lib/`는 `electron`을 가져오지 않으므로 루트 `npm test`가 `test/desktop/`에서 그대로 시험합니다.
+
+## 표지 그림
+
+원본 다섯 장은 `brand/`에 그대로 둡니다(고치지 않습니다). `npm --prefix desktop run brand`가 파생 그림을 만듭니다.
+
+| 파생 | 어떻게 |
+|---|---|
+| `web/public/brand/icon.png` (256), `build/icon.png` (512) | 둥근 네모 밖의 검정을 투명하게. 모서리에서 어두운 픽셀을 따라 닿는 곳을 바깥으로 보고 마스크를 조금 줄여 검은 띠가 남지 않게 했다 |
+| `web/public/brand/logo-dark.webp` | **투명하게 했다.** 검은 바탕: 가장 밝은 채널을 투명도로 삼고 색을 그 값으로 나눈다(어두운 화면 위에서만 쓴다) |
+| `web/public/brand/logo-light.webp`, `logo-light-full.webp` | **투명하게 했다.** 밝은 바탕(254,252,253)을 흰색으로 맞춘 뒤 흰색을 투명으로 바꾼다(밝은 화면 위에서만 쓴다) |
+| `pages/splash.webp` | 투명하게 하지 않고 높이 1200px로 줄이기만 했다. 시작 쪽에서 양옆을 바탕에 녹인다 |
 
 ## 개발 중 실행
 

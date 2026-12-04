@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { Confirm } from "./Confirm.tsx";
 import { setUnsaved } from "./unsaved.ts";
+import { Browse } from "../Browse.tsx";
 import { PageHeader } from "../ui.tsx";
 import { MAX_CATEGORIES, MAX_DESCRIPTION, MAX_GUIDE, checkRows, newlyWikiOn, rawBody, rowsOf } from "../library.ts";
 import type { RawCategory, Row } from "../library.ts";
@@ -77,7 +78,7 @@ export function Library() {
           {lot && <p className="muted">내장 카테고리라 지울 수 없고 자료 위치와 "볼 수 있는 프로파일" 목록은 바꿀 수 없습니다. 비워 두면 기본 설명과 정리 지침을 씁니다.</p>}
           {!lot && <>
             <label className="field">이름 (영문자·숫자·.·_·-, 만든 뒤에는 바꿀 수 없음. code는 쓸 수 없음)<input ref={nameInput} readOnly={!row.fresh} maxLength={64} pattern="[A-Za-z0-9._\-]+" value={row.name} onChange={(e) => set({ name: e.target.value })} /></label>
-            <label className="field">자료 위치 (원본 폴더의 절대 경로)<input className="mono" value={row.source} onChange={(e) => set({ source: e.target.value })} /></label>
+            <label className="field">자료 위치 (원본 폴더의 절대 경로)<span className="pick"><input className="mono" value={row.source} onChange={(e) => set({ source: e.target.value })} /><Browse label="자료 위치" onPick={(source) => set({ source })} /></span></label>
           </>}
           <label className="field">설명 (한 줄, {MAX_DESCRIPTION}자까지{lot ? ", 비우면 기본 설명" : ""})<input maxLength={MAX_DESCRIPTION} value={row.description} onChange={(e) => set({ description: e.target.value.replace(/[\r\n]/g, " ") })} /></label>
           <label><input type="checkbox" checked={row.wiki} onChange={(e) => set({ wiki: e.target.checked })} /> 위키 적용 (켜면 자료를 정제해 위키로 만듭니다)</label>

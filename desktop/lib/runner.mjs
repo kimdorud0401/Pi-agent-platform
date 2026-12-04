@@ -15,7 +15,8 @@ export function startRunner({ nodeExe, platformDir, envFile, logFile, cwd, env =
   /** @type {{ code: number | null, signal: string | null } | null} */
   let exit = null;
   const exited = new Promise((resolve) => {
-    child.once("error", (e) => { exit ??= { code: null, signal: String(e.message) }; resolve(exit); }); // e.g. nodeExe is missing
+    // Only a failed spawn (no pid, e.g. nodeExe is missing) means it never ran; any other error leaves a running process.
+    child.on("error", (e) => { if (child.pid === undefined) { exit ??= { code: null, signal: String(e.message) }; resolve(exit); } });
     child.once("exit", (code, signal) => { exit = { code, signal }; resolve(exit); });
   });
   return {
@@ -25,7 +26,7 @@ export function startRunner({ nodeExe, platformDir, envFile, logFile, cwd, env =
     /** Asks it to stop and waits; past `deadlineMs` the whole process tree is killed. */
     async stop(deadlineMs = 20_000) {
       if (exit) return exit;
-      if (child.connected) child.send("stop");
+      if (child.connected) child.send("stop", () => {}); // a send that fails because it is exiting already is not an error
       let timer;
       const late = new Promise((r) => { timer = setTimeout(() => r(null), deadlineMs); });
       const done = await Promise.race([exited, late]);

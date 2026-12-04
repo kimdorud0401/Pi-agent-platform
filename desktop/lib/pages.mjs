@@ -7,9 +7,11 @@ const page = (body) => `data:text/html;charset=utf-8,${encodeURIComponent(`<!doc
 
 export const startingPage = () => page("<h1>시작하는 중</h1><p>서버를 켜고 있습니다. 처음 켤 때나 끈 직후에 다시 켤 때는 더 걸립니다.</p>");
 
-/** The link `cowork:open-logs` is handled by the main process, so the page needs no script. */
-export const failedPage = (/** @type {string} */ reason, /** @type {string} */ logTail) =>
-  page(`<h1>서버를 사용할 수 없습니다</h1><p>${esc(reason)}</p><p><a class="button" href="cowork:open-logs">로그 폴더 열기</a></p>${logTail ? `<pre>${esc(logTail)}</pre>` : ""}`);
+export const stoppingPage = () => page("<h1>끄는 중</h1><p>서버를 내리고 있습니다. 다 내려가면 창이 닫힙니다.</p>");
+
+/** The links `cowork:open-logs` and `cowork:retry` are handled by the main process, so the page needs no script. */
+export const failedPage = (/** @type {string} */ reason, /** @type {string} */ logTail, retry = false) =>
+  page(`<h1>서버를 사용할 수 없습니다</h1><p>${esc(reason)}</p><p>${retry ? '<a class="button" href="cowork:retry">다시 열기</a> ' : ""}<a class="button" href="cowork:open-logs">로그 폴더 열기</a></p>${logTail ? `<pre>${esc(logTail)}</pre>` : ""}`);
 
 /** The last `lines` lines of the last 16 KB of a file; "" when it is missing. */
 export function tailOf(file, lines = 20) {

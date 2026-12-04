@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "electron";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readCards, writeCards } from "./lib/cards-file.mjs";
 import { runtimeLayout, useAppWeb } from "./lib/layout.mjs";
 import { failedPage, startingPage, stoppingPage, tailOf } from "./lib/pages.mjs";
 import { pickPorts } from "./lib/ports.mjs";
@@ -15,6 +16,7 @@ const READY_TIMEOUT_MS = 120_000;
 const dataDir = path.resolve(process.env.MAGENTA_COWORK_DATA || path.join(process.env.LOCALAPPDATA ?? app.getPath("home"), "MagentaCowork"));
 const logDir = path.join(dataDir, "logs");
 const runnerLog = path.join(logDir, "runner.log");
+const cardsFile = path.join(dataDir, "app", "start-cards.json");
 app.setPath("userData", path.join(dataDir, "electron")); // before ready: later, Electron makes an empty folder under %APPDATA%
 
 /** @type {import("./lib/state.mjs").State} */
@@ -78,7 +80,16 @@ else {
     session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => allowed(permission, origin));
     const { gateway, agent } = await pickPorts(47080, 47081);
     url = gatewayUrl(gateway);
-    win = new BrowserWindow({ title: TITLE, width: 1280, height: 860, minWidth: 1024, minHeight: 700, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    win = new BrowserWindow({ title: TITLE, width: 1280, height: 860, minWidth: 1024, minHeight: 700, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(path.dirname(fileURLToPath(import.meta.url)), "preload.cjs") } });
+    // The three functions of preload.cjs. Only a frame of the gateway's own origin is answered; the starting and failure pages are refused.
+    const fromGateway = (e) => { if (URL.parse(e.senderFrame?.url ?? "")?.origin !== url) throw new Error("이 화면에서는 쓸 수 없습니다."); };
+    ipcMain.handle("cowork:pick-folder", async (e) => {
+      fromGateway(e);
+      const r = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+      return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+    });
+    ipcMain.handle("cowork:read-cards", (e) => { fromGateway(e); return readCards(cardsFile); });
+    ipcMain.handle("cowork:write-cards", (e, cards) => { fromGateway(e); writeCards(cardsFile, cards); });
     const wc = win.webContents;
     win.on("page-title-updated", (e) => e.preventDefault());
     wc.setWindowOpenHandler(({ url: target }) => { openOutside(target); return { action: "deny" }; });

@@ -1,7 +1,7 @@
 appId: com.magenta.cowork
 productName: MAGENTA Cowork
 directories: { output: dist }
-files: [main.mjs, lib/**, package.json]
+files: [main.mjs, preload.cjs, lib/**, package.json]
 asar: true
 artifactName: MAGENTA-Cowork-Setup-${version}.${ext}
 win:

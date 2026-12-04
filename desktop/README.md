@@ -15,7 +15,7 @@ Windows용 설치 파일 하나로 플랫폼을 이 PC에서만 씁니다. 앱�
 | `lib/runner.mjs` | 실행기를 IPC 통로와 함께 띄우고, `"stop"`을 보내고, 늦으면 프로세스 트리를 끝낸다 |
 | `lib/state.mjs` | 앱 상태 하나: `starting → ready → stopping → stopped`, 그리고 `failed` |
 | `lib/layout.mjs` | 설치판과 개발 실행이 다른 유일한 곳: 어떤 `node`와 어떤 플랫폼 폴더를 쓰는가 |
-| `lib/pages.mjs` | "시작하는 중" 쪽과 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기") |
+| `lib/pages.mjs` | "시작하는 중", "끄는 중", 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기", 화면만 못 열었을 때 "다시 열기") |
 | `scripts/dist.mjs` | 설치 파일을 만드는 명령 |
 | `electron-builder.yml` | 포장 설정 |
 
@@ -50,13 +50,14 @@ npm --prefix desktop run dist
 
 1. 이 PC의 Node가 22.19 이상인지 봅니다. 설치 파일에 들어가는 `node.exe`가 이 Node이기 때문입니다.
 2. `tools/pi-runtime/node_modules`가 없으면 `npm run setup:pi`를 안내하고 멈춥니다.
-3. `npm run build:web`.
-4. `desktop/stage/platform/`에 `src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`(`node_modules` 포함), `web/dist/`, `package.json`, `package-lock.json`, `single-node.env.example`을 복사하고, 거기서 `npm ci --omit=dev`를 합니다(저장소의 `node_modules`는 건드리지 않습니다).
-5. 이 PC의 `node.exe`를 `desktop/stage/node.exe`로 복사합니다.
-6. electron-builder가 `desktop/dist/MAGENTA-Cowork-Setup-<버전>.exe`(사용자별 NSIS, 서명 없음)를 만듭니다. 플랫폼은 asar 밖 `resources/platform/`에, `node.exe`는 `resources/node/`에 들어갑니다.
-7. `stage/platform`과 `dist/win-unpacked/resources/platform`의 파일을 하나씩 견줍니다. electron-builder는 `node_modules`를 말없이 빼는 일이 있어서, 빠진 파일이 있으면 목록을 보이고 실패로 끝냅니다. 빠져도 되는 것은 `scripts/dist.mjs`의 `MAY_BE_MISSING`에 이름으로 적은 것뿐입니다(지금은 의존 패키지의 시험 폴더에 있는 빈 표시 파일 `.gitkeep`).
+3. 설치 파일에 들어갈 폴더(`src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`, `web/`, 루트의 `package.json`·`package-lock.json`·`single-node.env.example`)에 git이 모르는 파일(추적하지 않는 파일과 무시하는 파일)이 있으면 그 목록을 보이고 멈춥니다(`git status --porcelain --ignored`). 예외는 npm이 만드는 `tools/pi-runtime/node_modules/`, `web/node_modules/`, `web/dist/`뿐입니다. 고쳤지만 커밋하지 않은 파일은 멈추지 않고 고친 그대로 들어갑니다. 그래서 git이 있어야 하고, 저장소가 아닌 폴더에서는 만들 수 없습니다.
+4. `npm run build:web`. 이 명령은 `npm --prefix web ci`로 `web/node_modules`를 지우고 다시 받고, `web/dist`를 새로 만듭니다.
+5. `desktop/stage/`를 지우고 `desktop/stage/platform/`에 `src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`(`node_modules` 포함), `web/dist/`, `package.json`, `package-lock.json`, `single-node.env.example`을 복사하고, 거기서 `npm ci --omit=dev`를 합니다(저장소의 `node_modules`는 건드리지 않습니다).
+6. 이 PC의 `node.exe`를 `desktop/stage/node.exe`로 복사합니다.
+7. `desktop/dist/`를 지운 뒤(전에 만든 파일이 아래 비교를 통과시키지 않게) electron-builder가 `desktop/dist/MAGENTA-Cowork-Setup-<버전>.exe`(사용자별 NSIS, 서명 없음)를 만듭니다. 플랫폼은 asar 밖 `resources/platform/`에, `node.exe`는 `resources/node/`에 들어갑니다.
+8. `stage/platform`과 `dist/win-unpacked/resources/platform`의 파일을 하나씩 견줍니다. electron-builder는 `node_modules`를 말없이 빼는 일이 있어서, 빠진 파일이 있으면 목록을 보이고 실패로 끝냅니다. 빠져도 되는 것은 `scripts/dist.mjs`의 `MAY_BE_MISSING`에 이름으로 적은 것뿐입니다(지금은 의존 패키지의 시험 폴더에 있는 빈 표시 파일 `.gitkeep`).
 
-`desktop/dist`, `desktop/stage`, `desktop/node_modules`는 git에 올리지 않습니다.
+만들기가 저장소에 쓰는 곳은 `web/node_modules`, `web/dist`, `desktop/stage`, `desktop/dist` 넷입니다. `desktop/dist`, `desktop/stage`, `desktop/node_modules`는 git에 올리지 않습니다.
 
 조용히 설치하려면 `MAGENTA-Cowork-Setup-<버전>.exe /S /D=<설치 폴더>`입니다(`/D=`는 맨 끝에 두고 따옴표를 쓰지 않습니다).
 
@@ -77,6 +78,8 @@ npm --prefix desktop run dist
 ## `cowork.env`에서 앱이 덮어쓰는 값
 
 앱은 켤 때마다 아래 열 개의 줄만 다시 씁니다(`lib/settings.mjs`의 `ownedSettings`와 `setKeys`). 그 줄이 없거나 주석뿐이면 파일 끝에 새 줄을 더하고, 다른 줄은 한 글자도 바꾸지 않습니다. 이 열 개를 고쳐도 다음에 켤 때 되돌아옵니다.
+
+값은 따옴표로 감싸 씁니다(`NFS_ROOT='C:/Users/.../nfs'`). 따옴표가 없으면 실행기가 쓰는 `node:util`의 `parseEnv`가 `#` 뒤를 주석으로 잘라, 사용자 이름이나 폴더 이름에 `#`이 있을 때 모든 경로가 틀어집니다. 작은따옴표를 쓰고, 값에 작은따옴표가 있으면 `` ` ``, 그것도 있으면 큰따옴표를 씁니다(큰따옴표 안에서는 `\n`이 줄바꿈으로 바뀌므로 그런 값에는 쓰지 않습니다). 어느 것으로도 그대로 되읽히지 않는 값이면 앱은 설정 파일을 쓰지 않고 실패 화면에 "cowork.env에 NFS_ROOT 값을 쓸 수 없습니다: <값>"을 보입니다. Windows 경로에는 큰따옴표가 들어갈 수 없으므로 데이터 폴더 경로로는 이 경우가 생기지 않습니다(`setKeys`가 멈추는 것만 자동 시험합니다).
 
 | 키 | 값 |
 |---|---|

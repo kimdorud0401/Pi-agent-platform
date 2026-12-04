@@ -2,10 +2,12 @@
 // usage: node tools/single-node.mjs [settings file, default single-node.env]
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
+import { paths } from "../src/shared/paths.ts";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const file = path.resolve(repo, process.argv[2] ?? "single-node.env");
@@ -43,10 +45,20 @@ const port = (key, def) => {
 const nfs = abs(cfg.NFS_ROOT || DEFAULT_NFS), logs = abs(cfg.LOG_ROOT || "data/lot-logs"), runLogs = abs(cfg.RUN_LOG_DIR || "data/run-logs");
 const gwPort = port("GATEWAY_PORT", 8080), agentPort = port("AGENT_PORT", 8081), bridgePort = port("BRIDGE_PORT", 8083);
 for (const d of ["runtime/pi", "profiles", "sessions", "servers", "auth", "lots", "bridge", "schedules", "session-groups"]) mkdirSync(path.join(nfs, "agent", d), { recursive: true });
+// A Pi copy cut short (the desktop app closed during its first start) leaves <version>.tmp-<pid>. Another runner on this NFS_ROOT
+// may be copying right now, so only the folder of a pid that is no longer running goes.
+// shortcut: the pid is checked on this host only; runners on two hosts sharing one NFS_ROOT would need the host in the folder name.
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const piRoot = path.join(nfs, "agent", "runtime", "pi");
+for (const n of readdirSync(piRoot)) {
+  const pid = Number(/\.tmp-(\d+)$/.exec(n)?.[1]);
+  if (pid && !alive(pid)) { rmSync(path.join(piRoot, n), { recursive: true, force: true }); console.log(`[start] removed ${n} left by an interrupted Pi copy`); }
+}
 // Seed NFS_ROOT/agent/runtime/pi/<version> from tools/pi-runtime (npm run setup:pi) when that version is missing.
 const PI_PKG = "node_modules/@earendil-works/pi-coding-agent";
 const PI_CLI = `${PI_PKG}/dist/bundle/cli.js`;
 const piSrc = process.env.SINGLE_NODE_PI_SRC || path.join(repo, "tools", "pi-runtime"); // test seam: tests point it at a small fake
+let piVersion = ""; // set once that version is installed under NFS_ROOT
 if (existsSync(path.join(piSrc, PI_CLI))) {
   const version = JSON.parse(readFileSync(path.join(piSrc, PI_PKG, "package.json"), "utf8")).version;
   const dest = path.join(nfs, "agent", "runtime", "pi", version);
@@ -59,7 +71,34 @@ if (existsSync(path.join(piSrc, PI_CLI))) {
     renameSync(tmp, dest);
     console.log(`[start] installed Pi ${version} to ${dest}`);
   }
+  if (existsSync(path.join(dest, PI_CLI))) piVersion = version;
 } else console.log("[start] tools/pi-runtime is not installed: Pi is not seeded into NFS_ROOT (install it with: npm run setup:pi)");
+// First start only: a read-only "default" profile (and "free" with ALLOW_FREE_PROFILES=1), shaped like the admin screen's new profile
+// (src/gateway/admin.ts; test/tools/single-node.test.ts loads them through loadProfile). The marker keeps deleted ones from coming back.
+// "internal/unset" names no model: the admin registers a model server, then picks one on the profile's model screen.
+function seedProfiles(version) {
+  const agent = path.join(nfs, "agent"), marker = path.join(agent, ".default-profiles"), root = path.join(agent, "profiles");
+  const has = readdirSync(root, { withFileTypes: true }).some((e) => e.isDirectory() && existsSync(path.join(root, e.name, "profile.json")));
+  if (existsSync(marker)) return;
+  if (!has) {
+    const [major, minor] = version.split(".").map(Number);
+    const v15 = major > 1 || (major === 1 && minor >= 5);
+    const base = { agent: "pi", runtimeVersion: version, model: "internal/unset", tools: ["read", "grep", "find", "ls"], isolation: "account", allowShellWithoutContainer: false, ...(v15 ? { piContextFiles: false, piMcp: false, piExtensions: false } : {}) };
+    const made = [];
+    for (const [name, extra] of [["default", {}], ...(cfg.ALLOW_FREE_PROFILES === "1" ? [["free", { free: true }]] : [])]) {
+      const dir = path.join(root, name);
+      mkdirSync(path.join(dir, "agent"), { recursive: true }); // a folder left by a crash has no profile.json and is not listed, so it is reused
+      writeFileSync(path.join(dir, "agent", "SYSTEM.md"), "");
+      writeFileSync(path.join(dir, "profile.json.tmp"), JSON.stringify({ ...base, ...extra }, null, 2));
+      renameSync(path.join(dir, "profile.json.tmp"), path.join(dir, "profile.json")); // last: the profile is listed only once it is complete
+      made.push(name);
+    }
+    console.log(`[start] created profile ${made.join(" and ")} (model internal/unset: register a model server in the admin screen, then pick a model for each)`);
+  }
+  writeFileSync(marker, "");
+}
+// shortcut: a crash between the two profile.json renames leaves only "default"; add "free" by hand (admin screen) in that rare case.
+if (piVersion) seedProfiles(piVersion);
 mkdirSync(logs, { recursive: true });
 mkdirSync(runLogs, { recursive: true });
 if (!existsSync(path.join(repo, "web", "dist", "index.html"))) console.log("[start] web/dist is missing: the gateway serves the API only (build it with: npm run build:web)");
@@ -78,7 +117,8 @@ const wikiProfile = cfg.WIKI_PROFILE || "lot-wiki";
 const hasWiki = existsSync(path.join(nfs, "agent", "profiles", wikiProfile, "profile.json"));
 const services = [
   hasWiki ? { name: "log-structurer", script: "src/log-structurer/main.ts", env: { WIKI_PROFILE: wikiProfile } } : null,
-  { name: "agent-server", script: "src/agent-server/main.ts", env: { PORT: agentPort, ADVERTISE_ADDR: `127.0.0.1:${agentPort}`, DRAIN_SEC: base.DRAIN_SEC || "10" } }, // inside STOP_WAIT_MS
+  { name: "agent-server", script: "src/agent-server/main.ts", env: { PORT: agentPort, ADVERTISE_ADDR: `127.0.0.1:${agentPort}`, DRAIN_SEC: base.DRAIN_SEC || "10" }, // inside STOP_WAIT_MS
+    serverFile: paths(nfs, logs).serverFile(`127.0.0.1:${agentPort}`) },
   // With the bridge running, schedules send their answers through it (its /internal/send takes BRIDGE_SEND_TOKEN, held by these two only).
   { name: "gateway", script: "src/gateway/main.ts", env: { PORT: gwPort, BRIDGE_SEND_TOKEN: sendToken, ...(cfg.BRIDGE_KEY && !cfg.BRIDGE_URL ? { BRIDGE_URL: `http://127.0.0.1:${bridgePort}` } : {}) } },
   cfg.BRIDGE_KEY ? { name: "messenger-bridge", script: "src/messenger-bridge/main.ts", env: { PORT: bridgePort, GATEWAY_URL: `http://127.0.0.1:${gwPort}`, BRIDGE_SEND_TOKEN: sendToken } } : null,
@@ -107,7 +147,7 @@ function run(s) {
   child.on("exit", (code, signal) => {
     running.delete(s.name);
     log.end();
-    if (stopping) return;
+    if (stopping) return s.serverFile && dropServerFile(s.serverFile, child.pid);
     if (Date.now() - started < QUICK_EXIT_MS) {
       console.error(`[start] ${s.name} exited at startup (code ${code ?? signal}); fix the setting above and run again`);
       return stop(1);
@@ -115,6 +155,12 @@ function run(s) {
     console.error(`[start] ${s.name} exited (code ${code ?? signal}); restarting in ${RESTART_MS / 1000}s`);
     setTimeout(() => { if (!stopping) run(s); }, RESTART_MS);
   });
+}
+
+// Windows ends a service at once, so the agent server never deletes its own server file, and the next start would wait 20 s
+// in assertNoTwin (src/agent-server/session-manager.ts). The process that wrote it is gone; a twin's file names another pid.
+function dropServerFile(file, pid) {
+  try { const f = JSON.parse(readFileSync(file, "utf8")); if (f.pid === pid && f.host === hostname()) rmSync(file, { force: true }); } catch {} // already gone (Linux: the server removed it)
 }
 
 function stop(code = 0) {
@@ -131,6 +177,7 @@ function stop(code = 0) {
 process.on("SIGINT", () => stop(0));
 process.on("SIGTERM", () => stop(0));
 process.on("message", (m) => { if (m === "stop") stop(0); }); // test seam: a portable stop
+process.on("disconnect", () => stop(0)); // the parent (the desktop app) is gone: only fires when started with an IPC channel, never from start.bat
 
 // Agent server first, so the gateway finds it on its first request.
 for (const s of services) run(s);

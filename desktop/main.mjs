@@ -1,0 +1,108 @@
+import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { runtimeLayout } from "./lib/layout.mjs";
+import { failedPage, startingPage, stoppingPage, tailOf } from "./lib/pages.mjs";
+import { pickPorts } from "./lib/ports.mjs";
+import { waitReady } from "./lib/readiness.mjs";
+import { startRunner } from "./lib/runner.mjs";
+import { gatewayUrl, ownedSettings, setKeys } from "./lib/settings.mjs";
+import { next } from "./lib/state.mjs";
+
+const TITLE = "MAGENTA Cowork";
+const READY_TIMEOUT_MS = 120_000;
+const dataDir = path.resolve(process.env.MAGENTA_COWORK_DATA || path.join(process.env.LOCALAPPDATA ?? app.getPath("home"), "MagentaCowork"));
+const logDir = path.join(dataDir, "logs");
+const runnerLog = path.join(logDir, "runner.log");
+app.setPath("userData", path.join(dataDir, "electron")); // before ready: later, Electron makes an empty folder under %APPDATA%
+
+/** @type {import("./lib/state.mjs").State} */
+let state = "starting";
+/** @type {ReturnType<typeof startRunner> | undefined} */
+let runner;
+/** @type {BrowserWindow | undefined} */
+let win;
+let url = "";
+let shuttingDown;
+const send = (event) => { state = next(state, event); };
+// A load rejects when a later load replaces it (the stopping page, a failure page): that is not a failure.
+const show = (page) => { if (win && !win.isDestroyed()) win.loadURL(page).catch(() => {}); };
+const fail = (reason, retry = false) => show(failedPage(reason, tailOf(runnerLog), retry));
+
+async function shutdown() {
+  shuttingDown ??= (async () => {
+    send("close");
+    show(stoppingPage());
+    await runner?.stop();
+    send("stopped");
+    app.quit();
+  })();
+  return shuttingDown;
+}
+
+/** The web app, once the server is ready. A failed load leaves the server running and offers to load it again. */
+function openApp() {
+  win?.loadURL(url).catch((e) => { if (state === "ready") fail(`화면을 열지 못했습니다(${e?.code ?? e?.message ?? e}).`, true); });
+}
+
+async function boot(gatewayPort, agentPort) {
+  const { nodeExe, platformDir } = runtimeLayout({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, repoDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..") });
+  const envFile = path.join(dataDir, "cowork.env");
+  if (!existsSync(envFile)) copyFileSync(path.join(platformDir, "single-node.env.example"), envFile);
+  writeFileSync(envFile, setKeys(readFileSync(envFile, "utf8"), ownedSettings(dataDir, gatewayPort, agentPort)));
+  runner = startRunner({ nodeExe, platformDir, envFile, logFile: runnerLog, cwd: dataDir });
+  runner.exited.then(({ code, signal }) => {
+    const before = state;
+    send("runnerExit");
+    if (state === "failed" && before !== "failed") fail(`서버 프로그램이 끝났습니다(${code ?? signal}).`);
+  });
+  const result = await waitReady({ gatewayPort, agentPort, timeoutMs: READY_TIMEOUT_MS, runnerGone: () => runner?.exit() != null });
+  if (result === "ready") { send("ready"); if (state === "ready") openApp(); }
+  else if (result === "timeout" && state === "starting") { send("timeout"); fail(`${READY_TIMEOUT_MS / 1000}초 안에 서버가 준비되지 않았습니다.`); runner.stop(); }
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on("second-instance", () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
+  app.on("before-quit", (e) => { if (state !== "stopped") { e.preventDefault(); shutdown(); } });
+  app.whenReady().then(async () => {
+    mkdirSync(logDir, { recursive: true });
+    Menu.setApplicationMenu(null);
+    // The web app's copy buttons (navigator.clipboard.writeText) ask for clipboard-sanitized-write; nothing else is granted.
+    const allowed = (permission, origin) => permission === "clipboard-sanitized-write" && URL.parse(origin)?.origin === url;
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => callback(allowed(permission, details.requestingUrl)));
+    session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => allowed(permission, origin));
+    const { gateway, agent } = await pickPorts(47080, 47081);
+    url = gatewayUrl(gateway);
+    win = new BrowserWindow({ title: TITLE, width: 1280, height: 860, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    const wc = win.webContents;
+    win.on("page-title-updated", (e) => e.preventDefault());
+    wc.setWindowOpenHandler(({ url: target }) => { openOutside(target); return { action: "deny" }; });
+    wc.on("will-navigate", (e, target) => {
+      const to = URL.parse(target);
+      if (wc.getURL().startsWith("data:")) {
+        e.preventDefault();
+        if (target === "cowork:open-logs") shell.openPath(logDir);
+        else if (target === "cowork:retry" && state === "ready") openApp();
+      } else if (to?.origin === url && to.pathname === "/") return; // the web app lives on "/" and routes by #view
+      else {
+        e.preventDefault(); // another path of the gateway (/v1/..., /healthz) is an API answer that would leave no way back
+        if (to?.origin !== url) openOutside(target);
+      }
+    });
+    // While stopping, an unsaved admin form (beforeunload) must not keep the window, the lock and the app alive.
+    wc.on("will-prevent-unload", (e) => { if (state === "stopping" || state === "stopped") e.preventDefault(); });
+    win.on("close", (e) => { if (state !== "stopped") { e.preventDefault(); shutdown(); } });
+    await win.loadURL(startingPage());
+    await boot(gateway, agent).catch((e) => { if (state === "starting") { send("timeout"); fail(String(e?.message ?? e)); runner?.stop(); } });
+  }).catch((e) => {
+    // No window to show it in (or none yet): never stay alive holding the single-instance lock without one.
+    dialog.showErrorBox(TITLE, `앱을 시작하지 못했습니다.\n\n${e?.message ?? e}\n\n데이터 폴더: ${dataDir}`);
+    app.exit(1);
+  });
+}
+
+function openOutside(target) {
+  if (/^(https?|mailto):$/.test(URL.parse(target)?.protocol ?? "")) shell.openExternal(target);
+}

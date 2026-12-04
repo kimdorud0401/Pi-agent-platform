@@ -13,6 +13,7 @@ import { extraForbidden, parseExtraRoots } from "../shared/extra-paths.ts";
 import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { createLibrary } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
+import { listenHost } from "../shared/listen-host.ts";
 
 const env = process.env;
 installCrashHandlers("agent-server");
@@ -27,6 +28,8 @@ const intEnv = (name: string, def: number, max = Number.MAX_SAFE_INTEGER, min = 
   if (!Number.isInteger(n) || n < min || n > max) fail(`${name} must be an integer between ${min} and ${max}, got "${raw}"`);
   return n;
 };
+let host = "";
+try { host = listenHost(env); } catch (e) { fail((e as Error).message); }
 const maxActive = intEnv("MAX_ACTIVE", 50);
 const port = intEnv("PORT", 8081, 65535);
 // How long a stop waits for running answers; 0: stop at once. Keep the service manager's stop timeout above it.
@@ -69,7 +72,7 @@ const manager = new SessionManager({
 });
 const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });
 await manager.start();
-await app.listen({ port, host: "0.0.0.0" });
+await app.listen({ port, host });
 codeRepos?.warm();
 // Usage files are kept 400 days; only the agent account can delete them, so the agent server prunes (start + daily).
 const prune = () => pruneUsage(paths(env.NFS_ROOT!, env.LOG_ROOT!).usageDir, Date.now()).catch((e) => app.log.warn(`usage prune failed: ${e?.message ?? e}`));

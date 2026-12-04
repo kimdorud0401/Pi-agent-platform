@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { parseExtraRoots, scriptRootPath } from "../shared/extra-paths.ts";
+import { listenHost } from "../shared/listen-host.ts";
 import { paths } from "../shared/paths.ts";
 import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import os, { hostname } from "node:os";
@@ -55,6 +56,8 @@ const sourceView = env.LIBRARY_SOURCE_VIEW === "true";
 const runDirs = [env.LOCAL_RUN_DIR, env.WIKI_RUN_DIR, path.join(os.tmpdir(), "lot-wiki-run")].filter((d): d is string => !!d).map((d) => path.resolve(d));
 let libraryRoots: string[] = [];
 if (sourceView) try { libraryRoots = parseExtraRoots(env.LIBRARY_ROOTS, sourceForbidden(env.NFS_ROOT!, env.LOG_ROOT!, scriptRoot, runDirs), "LIBRARY_ROOTS"); } catch (e) { die((e as Error).message); }
+let host = "";
+try { host = listenHost(env); } catch (e) { die((e as Error).message); }
 const port = Number(env.PORT ?? 8080);
 if (!Number.isInteger(port) || port < 1 || port > 65535) die(`invalid PORT: ${env.PORT}`);
 const sessionHours = Number(env.SESSION_HOURS ?? 8);
@@ -85,7 +88,7 @@ const defaultWeb =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", 
 if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
 const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, libraryRoots, runDirs, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(bridgeUrl ? { bridgeUrl, bridgeSendToken } : {}), ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
-await app.listen({ port, host: "0.0.0.0" });
+await app.listen({ port, host });
 // Not fatal (unlike the default admin, which login needs): a slow or read-only NFS only leaves the library without its defaults. Runs after listen so start is not delayed.
 const defaultSkills = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");
 void seedDefaultSkills(paths(env.NFS_ROOT!, env.LOG_ROOT!), defaultSkills)

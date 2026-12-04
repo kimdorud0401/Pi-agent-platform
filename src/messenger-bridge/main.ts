@@ -1,4 +1,5 @@
 import { installCrashHandlers } from "../shared/crash-handlers.ts";
+import { listenHost } from "../shared/listen-host.ts";
 import { assertName } from "../shared/names.ts";
 import { createAdapter, type MessengerAdapter } from "./adapters/index.ts";
 import { buildBridge } from "./server.ts";
@@ -25,6 +26,8 @@ const intEnv = (name: string, def: number, min: number, max: number): number => 
 need(["GATEWAY_URL", "BRIDGE_KEY", "NFS_ROOT"]);
 // The gateway URL is not echoed: it is a host and port the chat must never see.
 try { if (!/^https?:$/.test(new URL(env.GATEWAY_URL!).protocol)) throw 0; } catch { die("invalid GATEWAY_URL (need http:// or https://)"); }
+let host = "";
+try { host = listenHost(env); } catch (e) { die((e as Error).message); }
 const port = intEnv("PORT", 8083, 1, 65535);
 const maxReplyChars = intEnv("MAX_REPLY_CHARS", 4000, 2, Number.MAX_SAFE_INTEGER);
 const replyTimeoutSec = intEnv("REPLY_TIMEOUT_SEC", 600, 1, 3600);
@@ -45,7 +48,7 @@ const { app } = buildBridge({
   adapterName, adapter: adapter!, ...(defaultProfile ? { defaultProfile } : {}),
   allowedUsers, maxReplyChars, replyTimeoutSec, logger: true, ...(sendToken ? { sendToken } : {}),
 });
-await app.listen({ port, host: "0.0.0.0" });
+await app.listen({ port, host });
 
 let closing = false;
 const shutdown = async () => {

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fork, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { loadProfile } from "../../src/shared/profile.ts";
+import { paths } from "../../src/shared/paths.ts";
 
 const LAUNCHER = path.resolve(import.meta.dirname, "../../tools/single-node.mjs");
 const dirs: string[] = [];
@@ -23,6 +25,9 @@ function launch(settings: string, piSrc = "") {
   dirs.push(root);
   const file = path.join(root, "single-node.env");
   writeFileSync(file, `NFS_ROOT=${path.join(root, "nfs")}\nLOG_ROOT=${path.join(root, "logs")}\nRUN_LOG_DIR=${path.join(root, "run")}\n${settings}`);
+  return relaunch(root, file, piSrc);
+}
+function relaunch(root: string, file: string, piSrc = "") {
   let out = "";
   const child = fork(LAUNCHER, [file], { stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, SINGLE_NODE_PI_SRC: piSrc || path.join(root, "no-pi") } });
   child.stdout!.on("data", (d) => (out += d));
@@ -103,6 +108,8 @@ async function firstRun(platform: string) {
   dirs.push(repo);
   mkdirSync(path.join(repo, "tools"));
   writeFileSync(path.join(repo, "tools", "single-node.mjs"), readFileSync(LAUNCHER));
+  mkdirSync(path.join(repo, "src", "shared"), { recursive: true }); // the launcher imports the server file name from here
+  writeFileSync(path.join(repo, "src", "shared", "paths.ts"), readFileSync(path.resolve(import.meta.dirname, "../../src/shared/paths.ts")));
   writeFileSync(path.join(repo, "single-node.env.example"), readFileSync(path.resolve(import.meta.dirname, "../../single-node.env.example")));
   const preload = "data:text/javascript," + encodeURIComponent(`Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });`);
   const child = fork(path.join(repo, "tools", "single-node.mjs"), [path.join(repo, "new.env")], { execArgv: [`--import=${preload}`], stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -186,4 +193,170 @@ test("단일 노드: 잘못된 포트는 아무것도 띄우지 않고 1", async
   // the short COOKIE_SECRET would also end the run with 1, but only after launching: nothing may have been created or started
   assert.equal(existsSync(path.join(l.root, "nfs")), false);
   assert.doesNotMatch(l.out(), /exited at startup/);
+});
+
+// A fake Pi of the given version; the run then exits 1 right after seeding (short COOKIE_SECRET), which is all these tests need.
+function fakePi(version: string) {
+  const src = mkdtempSync(path.join(tmpdir(), "single-node-pi-"));
+  dirs.push(src);
+  const pkg = path.join(src, "node_modules", "@earendil-works", "pi-coding-agent");
+  mkdirSync(path.join(pkg, "dist", "bundle"), { recursive: true });
+  writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ version }));
+  writeFileSync(path.join(pkg, "dist", "bundle", "cli.js"), "");
+  return src;
+}
+const badRun = async () => `GATEWAY_PORT=${await freePort()}\nAGENT_PORT=${await freePort()}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=too-short\n`;
+const profileDirs = (nfs: string) => readdirSync(path.join(nfs, "agent", "profiles")).sort();
+
+test("단일 노드: 처음 켜면 default 프로파일을 만들고 loadProfile로 읽힘, free는 ALLOW_FREE_PROFILES=1일 때만", async () => {
+  const pi = fakePi("1.5.2");
+  const a = launch(await badRun(), pi);
+  assert.equal(await a.exited, 1);
+  const nfs = path.join(a.root, "nfs");
+  assert.deepEqual(profileDirs(nfs), ["default"]);
+  assert.match(a.out(), /created profile default \(model internal\/unset/);
+  const p = await loadProfile(paths(nfs, path.join(a.root, "logs")), "default");
+  assert.equal(p.free, false);
+  assert.equal(p.isolation, "account");
+  assert.deepEqual(p.tools, ["read", "grep", "find", "ls"]);
+  assert.equal(p.model, "internal/unset");
+  assert.equal(p.runtimeVersion, "1.5.2");
+  assert.equal(readFileSync(path.join(nfs, "agent", "profiles", "default", "agent", "SYSTEM.md"), "utf8"), "");
+
+  const b = launch(`ALLOW_FREE_PROFILES=1\n${await badRun()}`, pi);
+  assert.equal(await b.exited, 1);
+  const nfsB = path.join(b.root, "nfs");
+  assert.deepEqual(profileDirs(nfsB), ["default", "free"]);
+  const f = await loadProfile(paths(nfsB, path.join(b.root, "logs")), "free");
+  assert.equal(f.free, true);
+});
+
+test("단일 노드: 두 번째 실행은 아무것도 만들지 않고, 지운 프로파일은 되살아나지 않음; 프로파일이 이미 있으면 만들지 않음", async () => {
+  const pi = fakePi("1.5.2");
+  const first = launch(`ALLOW_FREE_PROFILES=1\n${await badRun()}`, pi);
+  assert.equal(await first.exited, 1);
+  const nfs = path.join(first.root, "nfs");
+  const again = launch(`NFS_ROOT=${nfs}\nALLOW_FREE_PROFILES=1\n${await badRun()}`, pi);
+  assert.equal(await again.exited, 1);
+  assert.doesNotMatch(again.out(), /created profile/);
+  rmSync(path.join(nfs, "agent", "profiles", "free"), { recursive: true });
+  const third = launch(`NFS_ROOT=${nfs}\nALLOW_FREE_PROFILES=1\n${await badRun()}`, pi);
+  assert.equal(await third.exited, 1);
+  assert.deepEqual(profileDirs(nfs), ["default"]);
+  rmSync(path.join(nfs, "agent", "profiles", "default"), { recursive: true });
+  const fourth = launch(`NFS_ROOT=${nfs}\n${await badRun()}`, pi);
+  assert.equal(await fourth.exited, 1);
+  assert.deepEqual(profileDirs(nfs), []);
+
+  // an admin's own profile means nothing is created, and the marker is written so later deletions stay deleted
+  const root = mkdtempSync(path.join(tmpdir(), "single-node-own-"));
+  dirs.push(root);
+  const own = path.join(root, "nfs", "agent", "profiles", "mine");
+  mkdirSync(own, { recursive: true });
+  writeFileSync(path.join(own, "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/m" }));
+  const l = launch(`NFS_ROOT=${path.join(root, "nfs")}\n${await badRun()}`, pi);
+  assert.equal(await l.exited, 1);
+  assert.deepEqual(profileDirs(path.join(root, "nfs")), ["mine"]);
+  assert.ok(existsSync(path.join(root, "nfs", "agent", ".default-profiles")));
+});
+
+test("단일 노드: 반쯤 만들다 멈춘 폴더(profile.json 없음)는 목록에 없고, 다시 켜면 채움", async () => {
+  const pi = fakePi("1.5.2");
+  const root = mkdtempSync(path.join(tmpdir(), "single-node-half-"));
+  dirs.push(root);
+  mkdirSync(path.join(root, "nfs", "agent", "profiles", "default", "agent"), { recursive: true });
+  const l = launch(`NFS_ROOT=${path.join(root, "nfs")}\n${await badRun()}`, pi);
+  assert.equal(await l.exited, 1);
+  await loadProfile(paths(path.join(root, "nfs"), path.join(l.root, "logs")), "default");
+});
+
+test("단일 노드: Pi 런타임이 없으면 프로파일을 만들지 않음", async () => {
+  const l = launch(await badRun());
+  assert.equal(await l.exited, 1);
+  assert.deepEqual(profileDirs(path.join(l.root, "nfs")), []);
+});
+
+test("단일 노드: IPC 통로가 끊기면 서비스를 모두 내리고 0으로 끝남", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(`GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
+  await until(async () => (await status(`http://127.0.0.1:${gw}/auth/me`)) === 401);
+  l.child.disconnect();
+  assert.equal(await l.exited, 0);
+  assert.equal(await status(`http://127.0.0.1:${gw}/auth/me`), 0);
+});
+
+test("단일 노드: LISTEN_HOST=127.0.0.1이면 관문과 에이전트 서버가 이 PC 안에서만 받음", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(`LISTEN_HOST=127.0.0.1\nGATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
+  try {
+    await until(async () => (await status(`http://127.0.0.1:${gw}/auth/me`)) === 401);
+    await until(async () => (await status(`http://127.0.0.1:${agent}/internal/health`)) !== 0);
+    const external = Object.values(networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address;
+    if (external) { // no such address (a host with only loopback): nothing more to check
+      assert.equal(await status(`http://${external}:${gw}/auth/me`), 0);
+      assert.equal(await status(`http://${external}:${agent}/internal/health`), 0);
+    }
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+});
+
+test("단일 노드: LISTEN_HOST가 IP 주소가 아니면 서비스가 시작을 거절하고 전체가 1로 끝남", async () => {
+  const l = launch(`LISTEN_HOST=localhost\n${await badRun().then((s) => s.replace("too-short", "c".repeat(40)))}`);
+  assert.equal(await l.exited, 1);
+  assert.match(l.out(), /invalid LISTEN_HOST/);
+});
+
+test("단일 노드: stop하면 자기 에이전트 서버의 서버 파일을 지우고, 바로 다시 켜도 쌍둥이 확인(20초)을 기다리지 않음", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(`GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
+  const servers = path.join(l.root, "nfs", "agent", "servers");
+  const agentUp = async () => (await status(`http://127.0.0.1:${agent}/internal/health`)) !== 0;
+  await until(agentUp);
+  // the name the runner deletes is the one the agent server wrote
+  assert.deepEqual(readdirSync(servers), [path.basename(paths(path.join(l.root, "nfs"), "").serverFile(`127.0.0.1:${agent}`))]);
+  l.child.send("stop");
+  assert.equal(await l.exited, 0);
+  assert.deepEqual(readdirSync(servers), []);
+
+  const again = relaunch(l.root, l.file);
+  const t0 = Date.now();
+  try {
+    await until(agentUp);
+    assert.ok(Date.now() - t0 < 10_000, `agent server ready after ${Date.now() - t0} ms`);
+  } finally {
+    again.child.send("stop");
+  }
+  assert.equal(await again.exited, 0);
+});
+
+test("단일 노드: 같은 주소의 에이전트 서버가 살아 있을 때 다른 실행기가 멈춰도 산 서버의 서버 파일은 지우지 않음", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const first = launch(`GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
+  const nfs = path.join(first.root, "nfs");
+  const file = paths(nfs, "").serverFile(`127.0.0.1:${agent}`);
+  try {
+    await until(async () => (await status(`http://127.0.0.1:${agent}/internal/health`)) !== 0);
+    const pid = JSON.parse(readFileSync(file, "utf8")).pid;
+    // same NFS_ROOT and agent address; its gateway cannot bind the busy port, so it stops while its agent server sits in the twin check
+    const second = launch(`NFS_ROOT=${nfs}\nGATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
+    assert.equal(await second.exited, 1, second.out());
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).pid, pid);
+  } finally {
+    first.child.send("stop");
+  }
+  assert.equal(await first.exited, 0);
+});
+
+test("단일 노드: 끊긴 Pi 복사 폴더(<판>.tmp-<pid>)는 그 pid가 끝났으면 지우고, 살아 있으면 둠", async () => {
+  const nfs = mkdtempSync(path.join(tmpdir(), "single-node-tmp-nfs-"));
+  dirs.push(nfs);
+  const pi = path.join(nfs, "agent", "runtime", "pi");
+  const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+  for (const pid of [deadPid, process.pid]) mkdirSync(path.join(pi, `9.9.9.tmp-${pid}`, "node_modules"), { recursive: true });
+  const l = launch(`NFS_ROOT=${nfs}\n${await badRun()}`);
+  assert.equal(await l.exited, 1);
+  assert.deepEqual(readdirSync(pi), [`9.9.9.tmp-${process.pid}`]);
+  assert.ok(l.out().includes(`removed 9.9.9.tmp-${deadPid} left by an interrupted Pi copy`), l.out());
 });

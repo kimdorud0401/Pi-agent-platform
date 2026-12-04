@@ -1,5 +1,6 @@
 import { installCrashHandlers } from "../shared/crash-handlers.ts";
 import { gatewayClient } from "../shared/gateway-client.ts";
+import { listenHost } from "../shared/listen-host.ts";
 import { readEnv, type BridgeEnv } from "./config.ts";
 import { githubClient } from "./github.ts";
 import { buildReviewBridge } from "./server.ts";
@@ -16,6 +17,9 @@ const cfg = env!;
 // The gateway URL is not echoed: it is a host and port that must not reach the logs.
 try { if (!/^https?:$/.test(new URL(cfg.gatewayUrl).protocol)) throw 0; } catch { die("invalid GATEWAY_URL (need http:// or https://)"); }
 
+let host = "";
+try { host = listenHost(process.env); } catch (e) { die((e as Error).message); }
+
 let built: ReturnType<typeof buildReviewBridge> | undefined;
 try {
   built = buildReviewBridge({
@@ -27,7 +31,7 @@ try {
   die(String(e?.message).startsWith("REVIEW_REPOS_FILE") ? e.message : "REVIEW_REPOS_FILE: cannot read");
 }
 const { app } = built!;
-await app.listen({ port: cfg.port, host: "0.0.0.0" });
+await app.listen({ port: cfg.port, host });
 
 let closing = false;
 const shutdown = async () => {

@@ -111,3 +111,21 @@ Electron 주 프로세스(`desktop/main.mjs`)의 순서다.
 ## 문서
 
 `GLOSSARY.md`(넣음), 이 문서, ADR 0005, `docs/runbook.md`의 새 장, `docs/ops-manual.html`, `docs/design-overview.html`, `docs/desktop-app-cautions.md`, `single-node.env.example`, `desktop/README.md`.
+
+## 구현에서 정한 것
+
+설계가 열어 둔 것을 구현하면서 정한 것이다. 설계와 다르게 한 곳은 없다.
+
+- **파일 배치:** 앱은 `desktop/main.mjs` 하나이고, Electron을 가져오지 않는 순수 모듈은 `desktop/lib/`(`settings`, `ports`, `readiness`, `runner`, `state`, `pages`, `layout`)에 둔다. `desktop/package.json`은 `"type": "module"`, 주 프로세스는 `main.mjs`다. 시험(`test/desktop/*.test.ts`)은 이 모듈을 가져오되, 이 저장소의 다른 JS 가져오기처럼 `// @ts-expect-error`를 붙인다(`tsconfig.json`에 `allowJs`를 켜면 기존 시험의 같은 지시문이 깨진다).
+- **개발 실행과 설치판의 차이:** `lib/layout.mjs`의 함수 하나(`runtimeLayout`)가 `{ nodeExe, platformDir }`를 준다. 설치판은 `resources/node/node.exe`와 `resources/platform`, 개발은 PATH의 `node`와 저장소다.
+- **데이터 폴더:** 환경 변수 `MAGENTA_COWORK_DATA`가 있으면 그 폴더, 없으면 `%LOCALAPPDATA%\MagentaCowork`. `userData`는 `<데이터>\electron`으로, 단일 인스턴스 잠금을 요청하기 전에 정한다. 설치판과 개발 실행 모두에서 `%APPDATA%` 아래에 새 폴더가 생기지 않는 것을 확인했다.
+- **설정 파일 줄:** 경로는 `cowork.env`에 슬래시(`C:/...`)로 쓴다(예시 파일의 `C:/nfs`와 같은 모양). `setKeys`는 같은 키의 줄이 둘이면 모두 바꾸고(뒤 줄이 이기므로), 선두의 BOM은 실행기처럼 뗀다.
+- **포트:** 관문이 먼저, 에이전트 서버가 다음이고, 둘이 같은 수가 되면 에이전트 쪽을 다시 고른다(`pickPorts`).
+- **기다리는 시간:** 준비를 120초까지 기다린다. 끄기는 `"stop"`을 보내고 20초 안에 끝나지 않으면 `taskkill /t /f`로 프로세스 트리를 끝낸다. 시간 초과 때도 실행기를 같은 방식으로 끈다.
+- **상태 기계:** 사건은 `ready`, `timeout`, `runnerExit`, `close`, `stopped`. `failed`에서 닫으면 `stopping`으로 가고, 이미 끝난 실행기에는 바로 돌아온다. 늦게 온 `runnerExit`나 `ready`는 상태를 바꾸지 않는다. 창의 `close`와 앱의 `before-quit`은 같은 `shutdown()`을 부른다.
+- **로컬 화면:** "시작하는 중"과 실패 화면은 `data:` 주소로 읽는다. 실패 화면의 "로그 폴더 열기"는 링크 `cowork:open-logs`이고 주 프로세스가 `will-navigate`에서 가로챈다(지금 화면이 `data:`일 때만). 그래서 preload가 없다. 창의 `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`.
+- **창 제목:** 웹 화면의 `<title>`("Agent Chat")이 창 제목을 바꾸지 못하게 해서 `MAGENTA Cowork`로 둔다. 웹 화면은 고치지 않는다.
+- **실행기 출력:** 파이프 없이 `<데이터>\logs\runner.log`의 파일 핸들을 자식의 표준 출력과 오류로 준다. 실패 화면은 그 파일의 끝 16KB에서 마지막 20줄을 보인다.
+- **설치 파일 만들기(`desktop/scripts/dist.mjs`):** 모은 폴더는 `desktop/stage/`(git 제외)이다. `tools/`는 `single-node.mjs`와 `pi-runtime/`만 모은다(`tools/bench`는 개발용이라 뺀다). `package-lock.json`에 맞춰 `npm ci --omit=dev`를 모은 폴더에서 한다. 포장 뒤 파일 수 비교에서 빠져도 되는 것은 이름을 적은 `.gitkeep`뿐이다(의존 패키지의 시험 폴더에 든 빈 표시 파일 둘이 실제로 빠졌다. 모은 폴더 21,537개, 포장 21,535개).
+- **포장 설정:** `signAndEditExecutable: false`(서명하지 않고, Windows에서 심볼릭 링크 권한이 필요한 서명 도구 내려받기를 피한다)라서 실행 파일에 버전 정보와 사용자 아이콘이 없다. 앱 ID는 `com.magenta.cowork`, 설치 파일 이름은 `MAGENTA-Cowork-Setup-<버전>.exe`.
+- **실측(이 PC):** 설치 파일 181,981,476바이트, 설치 뒤 593MB(파일 21,610개), 조용한 설치 102초, 처음 켜서 관문 `/healthz` 200까지 약 13초, 끄고 바로(또는 25초 뒤에) 다시 켜면 관문은 0.8초에 열리지만 에이전트 서버까지 준비되기까지 20.6~20.7초, 몇 분 뒤에 켜면 0.9초. 자세한 것과 확인하지 않은 것은 `docs/desktop-app-cautions.md`.

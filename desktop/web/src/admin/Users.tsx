@@ -65,7 +65,7 @@ export function Users({ me }: { me: { subject: string } }) {
             return (
             <Fragment key={u.subject}>
             <tr>
-              <td className="nowrap">{u.subject}{u.fixedAdmin && <> <span className="badge accent">고정 관리자</span></>}</td>
+              <td className="nowrap">{u.subject}{u.fixedAdmin && <> <span className="badge">고정 관리자</span></>}</td>
               <td><input type="checkbox" aria-label={`${u.subject} 관리자`} title={self ? SELF : undefined} checked={u.admin} disabled={u.fixedAdmin || self} onChange={(e) => e.target.checked ? setAsk(`admin:${u.subject}`) : patch(u, { admin: false })} />
                 {ask === `admin:${u.subject}` && <Confirm text={`${u.subject}에게 관리자 권한을 줄까요? 모든 프로파일·사용자·키를 관리할 수 있게 됩니다.`} yes={() => { setAsk(""); patch(u, { admin: true }); }} no={() => setAsk("")} />}</td>
               <td>{edit?.subject === u.subject

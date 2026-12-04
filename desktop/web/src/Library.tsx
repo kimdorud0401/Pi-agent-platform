@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "./api.ts";
 import { fmt } from "./admin/time.ts";
-import { inMonth, LIST_CAP, monthGroups, pickMonth, SEARCH_MAX, searchable, searchUrl } from "./library.ts";
+import { inMonth, LIST_CAP, monthGroups, pickMonth, SEARCH_MAX, searchable, searchUrl, wikiTitle } from "./library.ts";
 import { MonthPick } from "./MonthPick.tsx";
 import { PageHeader } from "./ui.tsx";
-import { SourceDialog } from "./Source.tsx";
-import { WikiDialog } from "./Wiki.tsx";
+import { Source } from "./Source.tsx";
+import { Wiki } from "./Wiki.tsx";
 
 type Category = { name: string; description: string; kind: "lot" | "library" | "code"; wiki: boolean };
 type Item = { name: string; pages: number | null; wikiUpdatedAt: string | null };
@@ -35,8 +35,11 @@ export function Library() {
     api<{ items: Item[] }>(`/v1/library/${encodeURIComponent(cat.name)}/items`).then((r) => { if (live) { setErr(""); setItems(r.items); } }, (e) => { if (live) { setErr(errText(e)); setItems([]); } });
     return () => { live = false; };
   }, [cat?.name, needsItems]);
-  const closeWiki = () => { setWiki(null); opener.current?.focus(); };
-  const closeSource = () => { setSource(null); opener.current?.focus(); };
+  // The viewer pane on the right shows one wiki or one source item; opening one replaces the other.
+  const openWiki = (w: typeof wiki) => { setSource(null); setWiki(w); };
+  const openSource = (s: typeof source) => { setWiki(null); setSource(s); };
+  const close = () => { setWiki(null); setSource(null); opener.current?.focus(); };
+  const viewTitle = wiki ? wikiTitle(wiki.category, wiki.item) : source ? `${source.category} / ${source.item} 원본` : "";
   const search = () => {
     setBusy(true); setErr("");
     api<{ results: Hit[]; truncated: boolean }>(searchUrl(q)).then(setHits, (e) => { setErr(errText(e)); setHits(null); }).finally(() => setBusy(false));
@@ -46,7 +49,7 @@ export function Library() {
   const shown = pickMonth(monthGroups(names), month);
   return (
     <>
-      <PageHeader title="라이브러리" desc="정리된 자료를 카테고리별로 봅니다. 위키가 있는 항목은 눌러서 읽고, 위키가 없는 카테고리는 원본 파일을 봅니다." />
+      <PageHeader title="라이브러리" />
       {!!cats?.length && <form className="toolbar" role="search" onSubmit={(e) => { e.preventDefault(); if (searchable(q)) search(); }}>
         <input type="search" aria-label="위키 검색" placeholder="위키에서 찾을 글 (2자 이상)" maxLength={SEARCH_MAX} value={q} onChange={(e) => setQ(e.target.value)} />
         <button type="submit" disabled={busy || !searchable(q)}>찾기</button>
@@ -58,13 +61,14 @@ export function Library() {
         {hits.truncated && <p className="muted">한도(50건, 한 페이지 5건, 페이지 2,000개, 3초)에 닿아 일부만 찾았습니다. 더 긴 글로 찾아 보세요.</p>}
         {!hits.results.length && !hits.truncated && <p className="muted">위키에서 찾지 못했습니다. 원본은 찾지 않습니다.</p>}
         {!!hits.results.length && <ul className="hits">{hits.results.map((h) => <li key={`${h.category}/${h.item}/${h.path}:${h.line}`}>
-          <button type="button" className="sm" onClick={(e) => { opener.current = e.currentTarget; setWiki({ category: h.category, item: h.item, page: h.path }); }}>{h.category} / {h.item} / {h.title}</button>
+          <button type="button" className="sm" onClick={(e) => { opener.current = e.currentTarget; openWiki({ category: h.category, item: h.item, page: h.path }); }}>{h.category} / {h.item} / {h.title}</button>
           <small className="muted"> {h.path} {h.line}번째 줄</small>
           <div className="hit-text">{h.text}</div>
         </li>)}</ul>}
       </section>}
       {!cats && !err && <p className="muted">불러오는 중…</p>}
-      {!!cats?.length && <div className="split">
+      {!!cats?.length && <div className="lib">
+        <div className="lib-side">
         <ul className="list card" aria-label="카테고리 목록">
           {cats.map((c) => (
             <li key={c.name} className={sel === c.name ? "sel" : ""}>
@@ -92,19 +96,25 @@ export function Library() {
             <table className="data">
               <thead><tr><th>이름</th><th className="num">페이지 수</th><th>마지막 갱신</th></tr></thead>
               <tbody>{items.filter((i) => inMonth(i.name, shown)).map((i) => <tr key={i.name}>
-                <td><button type="button" className="sm" onClick={(e) => { opener.current = e.currentTarget; setWiki({ category: cat.name, item: i.name }); }}>{i.name}</button></td>
+                <td><button type="button" className="sm" onClick={(e) => { opener.current = e.currentTarget; openWiki({ category: cat.name, item: i.name }); }}>{i.name}</button></td>
                 <td className="num">{i.pages === null ? "알 수 없음" : i.pages}</td>
                 <td className="nowrap" title={i.wikiUpdatedAt ?? undefined}>{fmt(i.wikiUpdatedAt ?? undefined)}</td>
               </tr>)}</tbody>
             </table>
           </div>}
           {raw && !!items?.length && <ul className="source-items">{items.filter((i) => inMonth(i.name, shown)).map((i) => <li key={i.name}>
-            <button type="button" className="sm" onClick={(e) => { opener.current = e.currentTarget; setSource({ category: cat.name, item: i.name }); }}>{i.name}</button>
+            <button type="button" className="sm" onClick={(e) => { opener.current = e.currentTarget; openSource({ category: cat.name, item: i.name }); }}>{i.name}</button>
           </li>)}</ul>}
         </section>}
+        </div>
+        {viewTitle
+          ? <section className="card lib-view" aria-label={viewTitle} onKeyDown={(e) => { if (e.key === "Escape") close(); }}>
+            <header><h3>{viewTitle}</h3><button type="button" onClick={close}>닫기</button></header>
+            {wiki && <Wiki category={wiki.category} item={wiki.item} page={wiki.page} />}
+            {source && <Source category={source.category} item={source.item} />}
+          </section>
+          : <p className="empty-state lib-view">정리된 자료를 카테고리별로 봅니다. 위키가 있는 항목은 눌러서 읽고, 위키가 없는 카테고리는 원본 파일을 봅니다.</p>}
       </div>}
-      {wiki && <WikiDialog category={wiki.category} item={wiki.item} page={wiki.page} onClose={closeWiki} />}
-      {source && <SourceDialog category={source.category} item={source.item} onClose={closeSource} />}
     </>
   );
 }

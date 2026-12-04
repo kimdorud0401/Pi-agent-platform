@@ -107,7 +107,7 @@ ${k.id}`.toLowerCase().includes(q.trim().toLowerCase()));
           <tbody>{shown.map((k) => (
             <Fragment key={k.id}>
             <tr>
-              <td className="mono">{k.id}</td><td className="nowrap">{k.subject}</td><td>{k.profiles.join(", ")}</td><td>{k.admin ? <span className="badge accent">예</span> : ""}</td><td className="nowrap" title={k.createdAt}>{fmt(k.createdAt)}</td><td className="nowrap" title={k.expiresAt}>{fmt(k.expiresAt)}{expired(k.expiresAt) && <> <span className="badge err">만료</span></>}</td>
+              <td className="mono">{k.id}</td><td className="nowrap">{k.subject}</td><td>{k.profiles.join(", ")}</td><td>{k.admin ? <span className="badge">예</span> : ""}</td><td className="nowrap" title={k.createdAt}>{fmt(k.createdAt)}</td><td className="nowrap" title={k.expiresAt}>{fmt(k.expiresAt)}{expired(k.expiresAt) && <> <span className="badge err">만료</span></>}</td>
               <td className="nowrap">{k.stored && <button className="sm" onClick={() => show(k.id)}>보기</button>} <button className="sm" onClick={() => startEdit(k)}>고치기</button> {confirm === k.id
                 ? <span className="confirm">폐기할까요? <button className="danger sm" onClick={() => revoke(k.id)}>예</button><button className="sm" onClick={() => setConfirm("")}>아니오</button></span>
                 : <button className="danger sm" onClick={() => setConfirm(k.id)}>폐기</button>}</td>

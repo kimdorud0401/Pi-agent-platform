@@ -49,15 +49,3 @@ export function Source({ category, item }: { category: string; item: string }) {
   );
 }
 
-// Modal viewer like the wiki's: Esc and the close button close it, focus goes back to the opener.
-export function SourceDialog({ category, item, onClose }: { category: string; item: string; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
-  const title = `${category} / ${item} 원본`;
-  return (
-    <dialog ref={ref} className="wiki-dialog" aria-label={title} onClose={onClose}>
-      <header><h3>{title}</h3><button type="button" onClick={() => ref.current?.close()}>닫기</button></header>
-      <Source category={category} item={item} />
-    </dialog>
-  );
-}

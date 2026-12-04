@@ -15,7 +15,8 @@ import { Library as LibraryAdmin } from "./admin/Library.tsx";
 import { Schedules } from "./admin/Schedules.tsx";
 import { Library } from "./Library.tsx";
 import { Profiles } from "./admin/Profiles.tsx";
-import { showMenu } from "./library.ts";
+import { fromHash as viewOf, GROUPS, tabsFor, topOf, VIEWS } from "./views.ts";
+import type { AdminView, View } from "./views.ts";
 import { leaveOk } from "./admin/unsaved.ts";
 import { Servers } from "./admin/Servers.tsx";
 import { Users } from "./admin/Users.tsx";
@@ -30,18 +31,11 @@ import { Sessions } from "./Sessions.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 import "./style.css";
 
+const fromHash = (admin: boolean) => viewOf(location.hash, admin);
+
 export type Me = { subject: string; admin: boolean; profiles: string[]; chat: boolean; hasPassword?: boolean };
 
-const VIEWS = { chat: "채팅", library: "라이브러리", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", skills: "스킬", mcp: "MCP", adminLibrary: "라이브러리", schedules: "예약", usage: "사용량", audit: "감사 로그", feedback: "답 평가", settings: "설정" } as const;
-type View = keyof typeof VIEWS;
-type AdminView = Exclude<View, "chat" | "library" | "settings">;
-// Top bar tabs. The admin tab holds the fourteen admin views, listed on its left in three groups (each admin key appears once).
-export type Top = "chat" | "library" | "admin" | "settings";
-const TABS: [Top, string][] = [["chat", "채팅"], ["library", "라이브러리"], ["admin", "관리"], ["settings", "설정"]];
-const topOf = (v: View): Top => (v === "chat" || v === "library" || v === "settings" ? v : "admin");
-const GROUPS: [string, AdminView[]][] = [["사용자·접근", ["users", "keys", "audit"]], ["에이전트 설정", ["profiles", "models", "skills", "mcp", "adminLibrary", "schedules"]], ["운영 현황", ["sessions", "servers", "status", "usage", "feedback"]]];
 const ICON: Record<AdminView, IconName> = { adminLibrary: "library", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", skills: "skills", mcp: "mcp", schedules: "clock", usage: "usage", audit: "audit", feedback: "up" };
-const fromHash = (admin: boolean): View => { const v = location.hash.slice(1); return Object.hasOwn(VIEWS, v) && (admin || v === "chat" || v === "library" || v === "settings") ? (v as View) : "chat"; };
 
 export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [profiles, setProfiles] = useState<string[] | null>(null);
@@ -74,8 +68,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const logout = async () => { await api("/auth/logout", { method: "POST" }).catch(() => {}); onLogout(); };
   const chat = view === "chat" && !!profile;
   const top = topOf(view);
-  const menu = showMenu(me); // every chat user keeps chat and library in every view (even with no profile); admins get the admin tab
-  const tabs = TABS.filter(([t]) => (t === "admin" ? me.admin : t === "settings" || menu));
+  const tabs = tabsFor(me);
   const navItem = (v: AdminView) => <button key={v} className="nav-item" aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}><Icon name={ICON[v]} /><span>{VIEWS[v]}</span></button>;
   const nav = me.admin && top === "admin" && (
     <nav className="nav" aria-label="관리 메뉴">
@@ -111,7 +104,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
       {pwMsg && <div className="page-msg"><p role="status" className="status">{pwMsg}</p></div>}
       {err && <div className="page-msg"><p role="alert" className="alert">{err}</p></div>}
       {!me.chat && <div className="page-msg"><p className="alert info">채팅 사용 권한이 없습니다. 관리자에게 요청하세요.</p></div>}
-      {view === "chat" && profiles && !profiles.length && !err && <div className="page-msg"><p className="alert info">{me.admin ? "프로파일이 없습니다. 메뉴의 ‘프로파일 관리’에서 새 프로파일을 만드세요." : "관리자에게 프로파일 권한을 요청하세요."}</p></div>}
+      {view === "chat" && profiles && !profiles.length && !err && <div className="page-msg"><p className="alert info">{me.admin ? "프로파일이 없습니다. 위쪽 메뉴 ‘관리’의 ‘프로파일 관리’에서 새 프로파일을 만드세요." : "관리자에게 프로파일 권한을 요청하세요."}</p></div>}
       <div className="cols">
         {nav}{side}
         <div className="content">

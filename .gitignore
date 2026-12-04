@@ -5,3 +5,6 @@ web/node_modules
 /single-node.env
 /data
 .claude/worktrees
+desktop/node_modules
+desktop/dist
+desktop/stage

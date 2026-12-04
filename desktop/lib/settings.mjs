@@ -29,6 +29,16 @@ export function ownedSettings(dataDir, gatewayPort, agentPort) {
 export const gatewayUrl = (gatewayPort) => `http://127.0.0.1:${gatewayPort}`;
 
 /**
+ * `KEY='value'` as node:util parseEnv (the runner's reader) reads it back unchanged. Unquoted, a value is cut at "#";
+ * a quoted one ends at its first closing quote, and in "..." a backslash-n turns into a newline. Throws when no quote fits.
+ */
+function line(key, value) {
+  const q = ["'", "`", '"'].find((c) => !value.includes(c) && !(c === '"' && value.includes("\\n")));
+  if (!q || /[\r\n]/.test(value)) throw new Error(`cowork.env에 ${key} 값을 쓸 수 없습니다: ${value}`);
+  return `${key}=${q}${value}${q}`;
+}
+
+/**
  * Sets each key's active line, or appends one when the key is absent or only commented out. Other lines stay as they are.
  * A BOM is dropped, as the runner (tools/single-node.mjs) does, because it would hide the first key.
  * @param {string} text
@@ -39,8 +49,8 @@ export function setKeys(text, values) {
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   for (const [key, value] of Object.entries(values)) {
     const active = new RegExp(`^${key}=.*$`, "gm"); // "." stops before \r, so a CRLF file keeps its endings
-    if (active.test(text)) text = text.replace(active, () => `${key}=${value}`);
-    else text = `${text === "" || text.endsWith("\n") ? text : text + eol}${key}=${value}${eol}`;
+    if (active.test(text)) text = text.replace(active, () => line(key, value));
+    else text = `${text === "" || text.endsWith("\n") ? text : text + eol}${line(key, value)}${eol}`;
   }
   return text;
 }

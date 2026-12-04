@@ -57,6 +57,15 @@ test("resolveExtraPaths", async () => {
   await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "link") }], [roots], [forbidden]), is422); // junction into forbidden
 });
 
+test("resolveExtraPaths anyRoot: no roots needed, everything but the root rule stays", async () => {
+  const is422 = (e: any) => e.statusCode === 422;
+  fs.mkdirSync(abs("elsewhere"), { recursive: true });
+  assert.deepEqual(await resolveExtraPaths([{ path: abs("elsewhere") }], [], [forbidden], true), [{ path: real(abs("elsewhere")) }]);
+  await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "missing") }], [], [forbidden], true), is422);
+  await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "a", "file.txt") }], [], [forbidden], true), is422);
+  await assert.rejects(resolveExtraPaths([{ path: path.join(roots, "a", "..", "..", "forbidden") }], [], [forbidden], true), is422);
+});
+
 test("resolveExtraPaths: boundaries", async () => {
   const is422 = (e: any) => e.statusCode === 422;
   fs.mkdirSync(path.join(roots, "ab"), { recursive: true });

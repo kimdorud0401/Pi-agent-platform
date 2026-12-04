@@ -67,7 +67,7 @@ try {
 
 // The Pi limit is per process: every lot shares this one wiki runner.
 const wiki = createWiki({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, profile, runDir, timeoutSec, maxConcurrent, instanceId, log });
-const lib = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, runDir), scriptRoot, log: (m) => log({ msg: m }) });
+const lib = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: extraForbidden(env.NFS_ROOT!, env.LOG_ROOT!, runDir), scriptRoot, anySource: env.LIBRARY_ANY_SOURCE === "true", log: (m) => log({ msg: m }) });
 // The built-in lot with no override runs exactly as before (no collection); any other category, or a lot with its own guide, profile or cap, gets one.
 const make = (c: Category) => new Structurer({
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, rangeBytes, encodings, passBudgetMs: scanMs, tailSettleMs: scanMs * 5, idleStopMs, now: Date.now, log,

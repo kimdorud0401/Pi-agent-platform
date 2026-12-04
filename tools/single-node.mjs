@@ -2,10 +2,12 @@
 // usage: node tools/single-node.mjs [settings file, default single-node.env]
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
+import { paths } from "../src/shared/paths.ts";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const file = path.resolve(repo, process.argv[2] ?? "single-node.env");
@@ -43,6 +45,15 @@ const port = (key, def) => {
 const nfs = abs(cfg.NFS_ROOT || DEFAULT_NFS), logs = abs(cfg.LOG_ROOT || "data/lot-logs"), runLogs = abs(cfg.RUN_LOG_DIR || "data/run-logs");
 const gwPort = port("GATEWAY_PORT", 8080), agentPort = port("AGENT_PORT", 8081), bridgePort = port("BRIDGE_PORT", 8083);
 for (const d of ["runtime/pi", "profiles", "sessions", "servers", "auth", "lots", "bridge", "schedules", "session-groups"]) mkdirSync(path.join(nfs, "agent", d), { recursive: true });
+// A Pi copy cut short (the desktop app closed during its first start) leaves <version>.tmp-<pid>. Another runner on this NFS_ROOT
+// may be copying right now, so only the folder of a pid that is no longer running goes.
+// shortcut: the pid is checked on this host only; runners on two hosts sharing one NFS_ROOT would need the host in the folder name.
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const piRoot = path.join(nfs, "agent", "runtime", "pi");
+for (const n of readdirSync(piRoot)) {
+  const pid = Number(/\.tmp-(\d+)$/.exec(n)?.[1]);
+  if (pid && !alive(pid)) { rmSync(path.join(piRoot, n), { recursive: true, force: true }); console.log(`[start] removed ${n} left by an interrupted Pi copy`); }
+}
 // Seed NFS_ROOT/agent/runtime/pi/<version> from tools/pi-runtime (npm run setup:pi) when that version is missing.
 const PI_PKG = "node_modules/@earendil-works/pi-coding-agent";
 const PI_CLI = `${PI_PKG}/dist/bundle/cli.js`;
@@ -106,7 +117,8 @@ const wikiProfile = cfg.WIKI_PROFILE || "lot-wiki";
 const hasWiki = existsSync(path.join(nfs, "agent", "profiles", wikiProfile, "profile.json"));
 const services = [
   hasWiki ? { name: "log-structurer", script: "src/log-structurer/main.ts", env: { WIKI_PROFILE: wikiProfile } } : null,
-  { name: "agent-server", script: "src/agent-server/main.ts", env: { PORT: agentPort, ADVERTISE_ADDR: `127.0.0.1:${agentPort}`, DRAIN_SEC: base.DRAIN_SEC || "10" } }, // inside STOP_WAIT_MS
+  { name: "agent-server", script: "src/agent-server/main.ts", env: { PORT: agentPort, ADVERTISE_ADDR: `127.0.0.1:${agentPort}`, DRAIN_SEC: base.DRAIN_SEC || "10" }, // inside STOP_WAIT_MS
+    serverFile: paths(nfs, logs).serverFile(`127.0.0.1:${agentPort}`) },
   // With the bridge running, schedules send their answers through it (its /internal/send takes BRIDGE_SEND_TOKEN, held by these two only).
   { name: "gateway", script: "src/gateway/main.ts", env: { PORT: gwPort, BRIDGE_SEND_TOKEN: sendToken, ...(cfg.BRIDGE_KEY && !cfg.BRIDGE_URL ? { BRIDGE_URL: `http://127.0.0.1:${bridgePort}` } : {}) } },
   cfg.BRIDGE_KEY ? { name: "messenger-bridge", script: "src/messenger-bridge/main.ts", env: { PORT: bridgePort, GATEWAY_URL: `http://127.0.0.1:${gwPort}`, BRIDGE_SEND_TOKEN: sendToken } } : null,
@@ -135,7 +147,7 @@ function run(s) {
   child.on("exit", (code, signal) => {
     running.delete(s.name);
     log.end();
-    if (stopping) return;
+    if (stopping) return s.serverFile && dropServerFile(s.serverFile, child.pid);
     if (Date.now() - started < QUICK_EXIT_MS) {
       console.error(`[start] ${s.name} exited at startup (code ${code ?? signal}); fix the setting above and run again`);
       return stop(1);
@@ -143,6 +155,12 @@ function run(s) {
     console.error(`[start] ${s.name} exited (code ${code ?? signal}); restarting in ${RESTART_MS / 1000}s`);
     setTimeout(() => { if (!stopping) run(s); }, RESTART_MS);
   });
+}
+
+// Windows ends a service at once, so the agent server never deletes its own server file, and the next start would wait 20 s
+// in assertNoTwin (src/agent-server/session-manager.ts). The process that wrote it is gone; a twin's file names another pid.
+function dropServerFile(file, pid) {
+  try { const f = JSON.parse(readFileSync(file, "utf8")); if (f.pid === pid && f.host === hostname()) rmSync(file, { force: true }); } catch {} // already gone (Linux: the server removed it)
 }
 
 function stop(code = 0) {

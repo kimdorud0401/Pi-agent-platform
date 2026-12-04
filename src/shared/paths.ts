@@ -20,6 +20,8 @@ export function paths(nfsRoot: string, logRoot: string) {
     sessionsBase,
     sessionsRoot,
     serversDir: join(root, "servers"),
+    // ":" in host:port names an alternate data stream on NTFS, so the file name uses "_"; the gateway reads addr from the content.
+    serverFile: (serverId: string) => join(root, "servers", `${serverId.replaceAll(":", "_")}.json`),
     authDir: join(root, "auth"),
     auditDir: join(root, "audit"),
     feedbackDir: join(root, "feedback"),

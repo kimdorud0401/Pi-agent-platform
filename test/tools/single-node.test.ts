@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
+import { fork, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -25,6 +25,9 @@ function launch(settings: string, piSrc = "") {
   dirs.push(root);
   const file = path.join(root, "single-node.env");
   writeFileSync(file, `NFS_ROOT=${path.join(root, "nfs")}\nLOG_ROOT=${path.join(root, "logs")}\nRUN_LOG_DIR=${path.join(root, "run")}\n${settings}`);
+  return relaunch(root, file, piSrc);
+}
+function relaunch(root: string, file: string, piSrc = "") {
   let out = "";
   const child = fork(LAUNCHER, [file], { stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, SINGLE_NODE_PI_SRC: piSrc || path.join(root, "no-pi") } });
   child.stdout!.on("data", (d) => (out += d));
@@ -105,6 +108,8 @@ async function firstRun(platform: string) {
   dirs.push(repo);
   mkdirSync(path.join(repo, "tools"));
   writeFileSync(path.join(repo, "tools", "single-node.mjs"), readFileSync(LAUNCHER));
+  mkdirSync(path.join(repo, "src", "shared"), { recursive: true }); // the launcher imports the server file name from here
+  writeFileSync(path.join(repo, "src", "shared", "paths.ts"), readFileSync(path.resolve(import.meta.dirname, "../../src/shared/paths.ts")));
   writeFileSync(path.join(repo, "single-node.env.example"), readFileSync(path.resolve(import.meta.dirname, "../../single-node.env.example")));
   const preload = "data:text/javascript," + encodeURIComponent(`Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });`);
   const child = fork(path.join(repo, "tools", "single-node.mjs"), [path.join(repo, "new.env")], { execArgv: [`--import=${preload}`], stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -301,4 +306,57 @@ test("단일 노드: LISTEN_HOST가 IP 주소가 아니면 서비스가 시작�
   const l = launch(`LISTEN_HOST=localhost\n${await badRun().then((s) => s.replace("too-short", "c".repeat(40)))}`);
   assert.equal(await l.exited, 1);
   assert.match(l.out(), /invalid LISTEN_HOST/);
+});
+
+test("단일 노드: stop하면 자기 에이전트 서버의 서버 파일을 지우고, 바로 다시 켜도 쌍둥이 확인(20초)을 기다리지 않음", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(`GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
+  const servers = path.join(l.root, "nfs", "agent", "servers");
+  const agentUp = async () => (await status(`http://127.0.0.1:${agent}/internal/health`)) !== 0;
+  await until(agentUp);
+  // the name the runner deletes is the one the agent server wrote
+  assert.deepEqual(readdirSync(servers), [path.basename(paths(path.join(l.root, "nfs"), "").serverFile(`127.0.0.1:${agent}`))]);
+  l.child.send("stop");
+  assert.equal(await l.exited, 0);
+  assert.deepEqual(readdirSync(servers), []);
+
+  const again = relaunch(l.root, l.file);
+  const t0 = Date.now();
+  try {
+    await until(agentUp);
+    assert.ok(Date.now() - t0 < 10_000, `agent server ready after ${Date.now() - t0} ms`);
+  } finally {
+    again.child.send("stop");
+  }
+  assert.equal(await again.exited, 0);
+});
+
+test("단일 노드: 같은 주소의 에이전트 서버가 살아 있을 때 다른 실행기가 멈춰도 산 서버의 서버 파일은 지우지 않음", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const first = launch(`GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
+  const nfs = path.join(first.root, "nfs");
+  const file = paths(nfs, "").serverFile(`127.0.0.1:${agent}`);
+  try {
+    await until(async () => (await status(`http://127.0.0.1:${agent}/internal/health`)) !== 0);
+    const pid = JSON.parse(readFileSync(file, "utf8")).pid;
+    // same NFS_ROOT and agent address; its gateway cannot bind the busy port, so it stops while its agent server sits in the twin check
+    const second = launch(`NFS_ROOT=${nfs}\nGATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n`);
+    assert.equal(await second.exited, 1, second.out());
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).pid, pid);
+  } finally {
+    first.child.send("stop");
+  }
+  assert.equal(await first.exited, 0);
+});
+
+test("단일 노드: 끊긴 Pi 복사 폴더(<판>.tmp-<pid>)는 그 pid가 끝났으면 지우고, 살아 있으면 둠", async () => {
+  const nfs = mkdtempSync(path.join(tmpdir(), "single-node-tmp-nfs-"));
+  dirs.push(nfs);
+  const pi = path.join(nfs, "agent", "runtime", "pi");
+  const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+  for (const pid of [deadPid, process.pid]) mkdirSync(path.join(pi, `9.9.9.tmp-${pid}`, "node_modules"), { recursive: true });
+  const l = launch(`NFS_ROOT=${nfs}\n${await badRun()}`);
+  assert.equal(await l.exited, 1);
+  assert.deepEqual(readdirSync(pi), [`9.9.9.tmp-${process.pid}`]);
+  assert.ok(l.out().includes(`removed 9.9.9.tmp-${deadPid} left by an interrupted Pi copy`), l.out());
 });

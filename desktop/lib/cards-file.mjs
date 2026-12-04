@@ -17,7 +17,7 @@ export function checkCards(v) {
   for (const [i, c] of v.entries()) {
     const at = `${i + 1}번째 카드`;
     if (typeof c !== "object" || c === null || Array.isArray(c)) return `${at}가 객체가 아닙니다.`;
-    for (const k of Object.keys(c)) if (!(k in LIMITS)) return `${at}에 모르는 항목(${k})이 있습니다.`;
+    for (const k of Object.keys(c)) if (!Object.hasOwn(LIMITS, k)) return `${at}에 모르는 항목(${k})이 있습니다.`;
     for (const [k, [min, max]] of Object.entries(LIMITS)) {
       const s = /** @type {Record<string, unknown>} */ (c)[k];
       if (typeof s !== "string") return `${at}의 ${k}이(가) 글이 아닙니다.`;

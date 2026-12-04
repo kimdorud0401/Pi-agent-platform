@@ -79,3 +79,12 @@ test("ownedSettings: 앱 화면 폴더가 없으면 열한 개 그대로, 있으
   assert.equal(s.WEB_DIR, "C:/x/app-web");
   assert.equal(Object.keys(s).length, 12);
 });
+
+test("removeKeys: 앞 공백, export, = 둘레 공백 형태도 parseEnv가 그 키로 읽으므로 지움", () => {
+  for (const l of ["  WEB_DIR=a", "\tWEB_DIR=a", "export WEB_DIR=a", "export   WEB_DIR = a", "WEB_DIR = a", "WEB_DIR =a", "  export WEB_DIR= 'a'"]) {
+    assert.equal(parseEnv(l).WEB_DIR !== undefined, true, l);
+    assert.equal(removeKeys(`A=1\n${l}\nB=2\n`, ["WEB_DIR"]), "A=1\nB=2\n", l);
+  }
+  const keep = "# WEB_DIR=a\n  # WEB_DIR=a\nWEB_DIR_X=1\nexport WEB_DIR_X=1\nXWEB_DIR=1\n";
+  assert.equal(removeKeys(keep, ["WEB_DIR"]), keep);
+});

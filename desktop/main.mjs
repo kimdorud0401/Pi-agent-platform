@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { readCards, writeCards } from "./lib/cards-file.mjs";
 import { runtimeLayout, useAppWeb } from "./lib/layout.mjs";
 import { failedPage, startingPage, stoppingPage, tailOf } from "./lib/pages.mjs";
+import { pageSource } from "./lib/page-source.mjs";
 import { pickPorts } from "./lib/ports.mjs";
 import { waitReady } from "./lib/readiness.mjs";
 import { startRunner } from "./lib/runner.mjs";
@@ -19,8 +20,7 @@ const runnerLog = path.join(logDir, "runner.log");
 const cardsFile = path.join(dataDir, "app", "start-cards.json");
 const pageFile = path.join(dataDir, "app", "page.html"); // the starting, stopping and failure pages are written here and loaded as a file
 const here = path.dirname(fileURLToPath(import.meta.url));
-const pageUrl = pathToFileURL(pageFile).href;
-const windowIcon = path.join(here, "build", "icon.png"); // not packaged (the installer's exe carries the icon)
+const windowIcon = path.join(here, "pages", "icon.png"); // under pages/, which the packaged app ships (build/ is not in files); win.icon in electron-builder.yml keeps build/icon.png for the installer
 app.setPath("userData", path.join(dataDir, "electron")); // before ready: later, Electron makes an empty folder under %APPDATA%
 
 /** @type {import("./lib/state.mjs").State} */
@@ -36,9 +36,11 @@ const send = (event) => { state = next(state, event); };
 // The page is a file, not a data: address: a data: page cannot read the splash (a file: image), and the image would not fit in an address.
 const show = (html) => {
   if (!win || win.isDestroyed()) return Promise.resolve();
-  mkdirSync(path.dirname(pageFile), { recursive: true });
-  writeFileSync(pageFile, html);
-  return win.loadFile(pageFile).catch(() => {});
+  try {
+    // A failed write (disk full, file locked) falls back to a data: page; nothing here may throw into shutdown() or fail().
+    const src = pageSource(html, (h) => { mkdirSync(path.dirname(pageFile), { recursive: true }); writeFileSync(pageFile, h); });
+    return ("file" in src ? win.loadFile(pageFile) : win.loadURL(src.url)).catch(() => {});
+  } catch { return Promise.resolve(); }
 };
 const fail = (reason, retry = false) => show(failedPage(reason, tailOf(runnerLog), retry));
 
@@ -105,7 +107,8 @@ else {
     wc.setWindowOpenHandler(({ url: target }) => { openOutside(target); return { action: "deny" }; });
     wc.on("will-navigate", (e, target) => {
       const to = URL.parse(target);
-      if (wc.getURL() === pageUrl) {
+      // The app shows one file: page (or its data: fallback). Comparing whole URLs misses when the data path has %, [, ], ^, {, } or a lowercase drive letter.
+      if (/^(file|data):/.test(wc.getURL())) {
         e.preventDefault();
         if (target === "cowork:open-logs") shell.openPath(logDir);
         else if (target === "cowork:retry" && state === "ready") openApp();

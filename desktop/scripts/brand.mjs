@@ -36,7 +36,9 @@ async function icon() {
   const hard = await sharp(m, { raw: { width: w, height: h, channels: 1 } }).blur(4).threshold(190).blur(1).extractChannel(0).raw().toBuffer(); // threshold leaves three channels; one is the mask
   const base = rgba(data, w, h, hard);
   await base.clone().resize(256, 256, { kernel: "lanczos3" }).png({ compressionLevel: 9 }).toFile(path.join(desktop, "web", "public", "brand", "icon.png"));
-  await base.clone().resize(512, 512, { kernel: "lanczos3" }).png({ compressionLevel: 9 }).toFile(path.join(desktop, "build", "icon.png"));
+  const big = base.clone().resize(512, 512, { kernel: "lanczos3" }).png({ compressionLevel: 9 });
+  await big.clone().toFile(path.join(desktop, "build", "icon.png"));
+  await big.clone().toFile(path.join(desktop, "pages", "icon.png")); // the window icon: pages/ is in the packaged files
 }
 
 // Logo on black: alpha = brightest channel, colour divided by it (what the glow would look like over any dark background).

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -58,4 +58,21 @@ test("checkCards: 배열이 아님, 글이 아닌 값, 설명 81자, 프로파�
   assert.ok(checkCards([card({ profile: "a".repeat(65) })]));
   assert.ok(checkCards([null]));
   assert.equal(checkCards(Array.from({ length: 50 }, () => card({ title: "가".repeat(40), text: "a".repeat(4000), note: "n".repeat(80), profile: "p".repeat(64) }))), null);
+});
+
+test("상속된 이름(constructor, toString, __proto__)은 모르는 항목: checkCards, writeCards, readCards 모두 거절", () => {
+  for (const k of ["constructor", "toString"]) {
+    const bad = { ...card(), [k]: "x".repeat(100_000) };
+    assert.match(checkCards([bad]), /모르는 항목/);
+    assert.throws(() => writeCards(file(`own-${k}`), [bad]), /모르는 항목/);
+    assert.equal(existsSync(file(`own-${k}`)), false);
+    const f = file(`read-${k}`);
+    mkdirSync(path.dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify({ version: 1, cards: [bad] }));
+    const r = readCards(f);
+    assert.deepEqual(r.cards, []);
+    assert.match(r.error, /모르는 항목/);
+  }
+  const proto = JSON.parse('{"title":"t","note":"","text":"x","profile":"","__proto__":"y"}');
+  assert.match(checkCards([proto]), /모르는 항목/);
 });

@@ -66,6 +66,6 @@ export function setKeys(text, values) {
  */
 export function removeKeys(text, keys) {
   text = text.replace(/^﻿/, "");
-  for (const key of keys) text = text.replace(new RegExp(`^${key}=.*(\\r?\\n|$)`, "gm"), "");
+  for (const key of keys) text = text.replace(new RegExp(`^[ \\t]*(?:export[ \\t]+)?${key}[ \\t]*=.*(\\r?\\n|$)`, "gm"), "");
   return text;
 }

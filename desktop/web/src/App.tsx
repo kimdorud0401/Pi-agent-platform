@@ -22,7 +22,7 @@ import { Users } from "./admin/Users.tsx";
 import { PageHeader, ThemeToggle } from "./ui.tsx";
 import { Icon } from "./icons.tsx";
 import type { IconName } from "./icons.tsx";
-import { Orb } from "./Orb.tsx";
+import { EmptyChat } from "./EmptyChat.tsx";
 import { Sessions } from "./Sessions.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 import "./style.css";
@@ -112,7 +112,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view === "library" && me.chat && <main className="admin"><div className="admin-inner"><Library /></div></main>}
           {view === "settings" && <main className="admin"><div className="admin-inner"><PageHeader title={VIEWS.settings} /></div></main>}
           {me.admin && top === "admin" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "schedules" ? <Schedules /> :view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
-          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} modelSlot={modelSlot} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} /> : <><Orb /><p className="empty">세션을 선택하세요.</p></>}</main>}
+          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} modelSlot={modelSlot} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} /> : <EmptyChat />}</main>}
         </div>
       </div>
     </div>

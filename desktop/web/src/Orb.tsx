@@ -13,7 +13,7 @@ export function Orb() {
     let dot = "", core = "", glow = true;
     const colors = () => {
       const cs = getComputedStyle(canvas);
-      dot = rgb(cs.getPropertyValue("--orb-dot"), "120 220 245"); core = rgb(cs.getPropertyValue("--orb-core"), "150 235 255"); glow = cs.getPropertyValue("--orb-glow").trim() !== "0";
+      dot = rgb(cs.getPropertyValue("--orb-dot"), "214 92 160"); core = rgb(cs.getPropertyValue("--orb-core"), "232 60 150"); glow = cs.getPropertyValue("--orb-glow").trim() !== "0";
     };
     let scale = 1, pts = orbPoints(scale); // at scale 0 the last non-zero set is kept for the still frame
     let w = 0, h = 0, raf = 0, looping = false, last = 0, prev = 0, skip = true, sum = 0, cnt = 0, measuring = !still;

@@ -187,23 +187,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const grouped = groupSessions(mine, groups, q.trim() !== "");
   return (
     <>
-      <input type="search" aria-label="이름·lot·작업 폴더 검색" placeholder="이름·lot·작업 폴더 검색" value={q} onChange={(e) => setQ(e.target.value)} />
-      {err && <p role="alert" className="alert">{err}</p>}
-      <section aria-labelledby="h-mine">
-        <h3 id="h-mine">내 세션</h3>
-        <ul className="list">
-          {grouped.loose.map((s) => item(s))}
-          {grouped.groups.flatMap((g) => [groupRow(g.group, g.sessions.length), ...g.sessions.map((s) => item(s, true))])}
-          {!mine.length && !grouped.groups.length && <li className="none">없음</li>}
-        </ul>
-        {gForm && !gForm.id ? groupForm() : <button type="button" className="sm" onClick={() => { setGForm({ name: "", ws: "", root: "", sub: "" }); setGErr(""); }}><Icon name="plus" />묶음 만들기</button>}
-      </section>
-      {others.length > 0 && (
-        <section aria-labelledby="h-others">
-          <h3 id="h-others">다른 사용자 세션</h3>
-          <ul className="list">{others.map((s) => item(s))}</ul>
-        </section>
-      )}
+      {/* New session first: the app screen puts it on top of the list */}
       <div className="new">
         <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" disabled={hasWs} title={hasWs ? "작업 폴더 세션은 lot에 묶을 수 없습니다" : undefined} value={newLot} onChange={(e) => setNewLot(e.target.value)} />
         {wsOn && free && <input aria-label="작업 폴더 절대 경로" placeholder="작업 폴더 절대 경로 (선택)" value={wsSub} onChange={(e) => setWsSub(e.target.value)} />}
@@ -234,6 +218,23 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
           <button className="primary" onClick={create}><Icon name="plus" />새 세션</button>
         </div>
       </div>
+      <input type="search" aria-label="이름·lot·작업 폴더 검색" placeholder="이름·lot·작업 폴더 검색" value={q} onChange={(e) => setQ(e.target.value)} />
+      {err && <p role="alert" className="alert">{err}</p>}
+      <section aria-labelledby="h-mine">
+        <h3 id="h-mine">내 세션</h3>
+        <ul className="list">
+          {grouped.loose.map((s) => item(s))}
+          {grouped.groups.flatMap((g) => [groupRow(g.group, g.sessions.length), ...g.sessions.map((s) => item(s, true))])}
+          {!mine.length && !grouped.groups.length && <li className="none">없음</li>}
+        </ul>
+        {gForm && !gForm.id ? groupForm() : <button type="button" className="sm" onClick={() => { setGForm({ name: "", ws: "", root: "", sub: "" }); setGErr(""); }}><Icon name="plus" />묶음 만들기</button>}
+      </section>
+      {others.length > 0 && (
+        <section aria-labelledby="h-others">
+          <h3 id="h-others">다른 사용자 세션</h3>
+          <ul className="list">{others.map((s) => item(s))}</ul>
+        </section>
+      )}
     </>
   );
 }

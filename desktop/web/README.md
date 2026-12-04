@@ -22,3 +22,12 @@ npm run build:app-web      # 저장소 루트. npm --prefix desktop/web ci 뒤 v
 ```sh
 git log b53b81d.. -- web
 ```
+
+## 웹 화면과 다른 점
+
+- 색은 설계 문서의 "색" 표(짙은 마젠타, 어두운 화면 기본)이고 `test/desktop-web/contrast.test.ts`가 값과 대비를 고정합니다. 컨트롤 테두리(`--edge`), 오류·경고·성공 색, 코드 강조 색(`--code-kw`)은 표에 없어 이 화면이 정했습니다.
+- 글꼴은 Pretendard(`pretendard` 패키지, 판 고정)의 가변 글꼴 한 파일을 빌드에 넣습니다. 라이선스는 `public/licenses/pretendard.txt`입니다.
+- 위쪽 막대(52px)에 알약 메뉴 넷(채팅 / 라이브러리 / 관리 / 설정)을 둡니다. 관리는 관리자에게만 보이고, 열면 왼쪽에 세 묶음의 관리 화면 목록이 나옵니다. 프로파일과 모델(세션이 열렸을 때)은 위쪽 막대 오른쪽에 있습니다.
+- 창 최소 크기가 1024×700이므로 휴대폰·중간 폭 배치, 서랍 메뉴, 접히는 왼쪽 메뉴가 없습니다.
+- 밝기는 `localStorage`의 `cowork.theme`에 둡니다(웹 화면은 `theme`). 같은 주소의 저장소를 함께 쓰므로 키를 나눴습니다.
+- 표지 그림은 `public/brand/`(만드는 법은 `desktop/README.md`)에 있고, 위쪽 막대에는 아이콘과 글자 "MAGENTA", 로그인에는 밝기에 맞는 로고를 씁니다.

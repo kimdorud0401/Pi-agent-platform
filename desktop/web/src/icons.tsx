@@ -1,6 +1,5 @@
 // Inline stroke icons (16px grid, 1.5 stroke); decorative, so callers label the button instead.
 const paths = {
-  menu: "M2.5 4.5h11M2.5 8h11M2.5 11.5h11",
   copy: "M5.5 5.5V3.25c0-.41.34-.75.75-.75h6.5c.41 0 .75.34.75.75v6.5c0 .41-.34.75-.75.75H10.5M3.25 5.5h6.5c.41 0 .75.34.75.75v6.5c0 .41-.34.75-.75.75h-6.5a.75.75 0 0 1-.75-.75v-6.5c0-.41.34-.75.75-.75Z",
   trash: "M2.75 4.5h10.5M6.5 4.5V3h3v1.5M4.25 4.5l.6 8.4c.03.4.36.6.75.6h4.8c.39 0 .72-.2.75-.6l.6-8.4",
   plus: "M8 3v10M3 8h10",
@@ -8,7 +7,6 @@ const paths = {
   send: "M8 13V3.5M4 7.5 8 3.5l4 4",
   stop: "M4.5 4.5h7v7h-7z",
   clip: "M10.5 5 6 9.5a1.06 1.06 0 0 0 1.5 1.5L12 6.5a2.12 2.12 0 0 0-3-3L4.5 8a3.18 3.18 0 0 0 4.5 4.5L13 8.5",
-  logo: "M8 1.75 13.5 4.9v6.2L8 14.25 2.5 11.1V4.9L8 1.75ZM8 8l5.5-3.1M8 8v6.25M8 8 2.5 4.9",
   sun: "M8 10.75a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5ZM8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.05 1.05M11.55 11.55l1.05 1.05M3.4 12.6l1.05-1.05M11.55 4.45l1.05-1.05",
   moon: "M13.25 9.4A5.5 5.5 0 0 1 6.6 2.75a5.5 5.5 0 1 0 6.65 6.65Z",
   // admin navigation
@@ -28,12 +26,10 @@ const paths = {
   audit: "M5.5 2.5h5v2h-5v-2ZM5.5 3.5h-2v10h9v-10h-2M5.5 8h5M5.5 10.5h3",
   folder: "M2.5 4.25c0-.41.34-.75.75-.75h3l1.5 1.75h5c.41 0 .75.34.75.75v6c0 .41-.34.75-.75.75h-9.5a.75.75 0 0 1-.75-.75v-7.5Z",
   move: "M2.5 8h9M8.5 4.5 12 8l-3.5 3.5M13.5 3v10",
-  chevron: "M9.5 4 5.5 8l4 4",
   up: "M5 7.5v6M5 7.5l2.5-5c1 0 1.5.7 1.5 1.5v2.5h3.5a1 1 0 0 1 1 1.2l-.8 3.8a1 1 0 0 1-1 .8H5",
   down: "M5 8.5v-6M5 8.5l2.5 5c1 0 1.5-.7 1.5-1.5V9.5h3.5a1 1 0 0 0 1-1.2l-.8-3.8a1 1 0 0 0-1-.8H5",
 } as const;
 export type IconName = keyof typeof paths;
-
 export function Icon({ name }: { name: IconName }) {
   return (
     <svg className="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">

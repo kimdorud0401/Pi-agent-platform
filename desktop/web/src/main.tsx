@@ -5,6 +5,8 @@ import { App } from "./App.tsx";
 import type { Me } from "./App.tsx";
 import { Login } from "./Login.tsx";
 import { applyTheme, loadTheme } from "./theme.ts";
+// Pretendard (OFL, public/licenses/pretendard.txt): one variable woff2 that Vite copies into dist; nothing is fetched from outside.
+import "pretendard/dist/web/variable/pretendardvariable.css";
 
 function Root() {
   const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined = checking

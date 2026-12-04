@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Md } from "./md.ts";
 import { api, errText, sendStream, unauthorized } from "./api.ts";
 import { sendsOnKey, slashMatches } from "./composer.ts";
@@ -29,7 +30,8 @@ type Sent = Seen & { message: string; files: string[]; text: string };
 const userStats = (l: Line[]): Seen => { const u = l.filter((x) => x.role === "user"); return { users: u.length, last: u[u.length - 1]?.text }; };
 const toolState = (t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
 
-export function Chat({ session, models, onMeta }: { session: SessionMeta; models: string[]; onMeta: (m: SessionMeta) => void }) {
+// modelSlot: the top bar spot for the model select (the select and its locking stay here).
+export function Chat({ session, models, modelSlot, onMeta }: { session: SessionMeta; models: string[]; modelSlot: HTMLElement | null; onMeta: (m: SessionMeta) => void }) {
   const base = `/v1/sessions/${session.profile}/${session.id}`;
   const [model, setModel] = useState(session.model ?? "");
   // A chosen model no longer in the profile shows the default (the server falls back the same way); recomputed when the list reloads.
@@ -219,10 +221,10 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         {typeof ctx === "number" && <span className={ctx >= 80 ? "badge err" : "badge"} title={ctx >= 80 ? "곧 이전 대화가 요약됩니다" : "모델 컨텍스트 창 사용량(Pi 추정)"}>컨텍스트 {ctx}%</span>}
         <button type="button" className="sm" disabled={busy} onClick={exportMd}>내보내기</button>
         {session.lot && <button type="button" className="sm wiki-btn" ref={wikiBtn} onClick={() => setWiki(true)}>위키</button>}
-        {models.length > 1 && (
+        {models.length > 1 && modelSlot && createPortal(
           <select className="model" aria-label="모델" title={shown} value={shown} disabled={locked || switching} onChange={(e) => void switchModel(e.target.value)}>
             {models.map((m) => <option key={m} value={m} title={m}>{m.slice(m.indexOf("/") + 1)}</option>)}
-          </select>
+          </select>, modelSlot
         )}
       </header>
       {wiki && session.lot && <WikiDialog category="lot" item={session.lot} onClose={() => { setWiki(false); wikiBtn.current?.focus(); }} />}

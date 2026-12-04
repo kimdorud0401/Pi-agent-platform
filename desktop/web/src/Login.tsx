@@ -1,9 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "./api.ts";
-import { Icon } from "./icons.tsx";
 import { loginErrorText } from "./login-error.ts";
-import { Orb } from "./Orb.tsx";
 import { ThemeToggle } from "./ui.tsx";
 
 export function Login({ onDone }: { onDone: () => void }) {
@@ -26,10 +24,11 @@ export function Login({ onDone }: { onDone: () => void }) {
   const switchTo = (m: "password" | "key") => { setMode(m); setErr(""); };
   return (
     <main className="login">
-      <Orb />
       <form className="card" onSubmit={submit}>
         <ThemeToggle />
-        <span className="brand"><Icon name="logo" />Agent Chat</span>
+        {/* One logo per theme; CSS shows the one for the current theme */}
+        <img className="logo dark" src="/brand/logo-dark.webp" alt="MAGENTA" width={1086} height={362} />
+        <img className="logo light" src="/brand/logo-light.webp" alt="MAGENTA" width={1086} height={362} />
         <h1>로그인</h1>
         {mode === "password" ? (
           <>

@@ -41,7 +41,7 @@ const on = (fgs: string[], bgs: string[]): [string, string][] => fgs.flatMap((f)
 // Body text: 4.5:1. Status and code colours sit on every surface (alerts, badges, code blocks on cards).
 const TEXT: [string, string][] = [
   ...on(["--text", "--dim", "--acc-text", "--danger", "--success", "--warn", "--code-kw"], SURFACES),
-  ["--acc-ink", "--acc"], ["--acc-ink", "--acc-hover"],
+  ["--acc-ink", "--acc"], ["--acc-ink", "--acc-hover"], ["--text", "--hover"],
 ];
 // Control borders (inputs, buttons): 3:1 against what they sit on.
 const EDGES = on(["--edge"], SURFACES);

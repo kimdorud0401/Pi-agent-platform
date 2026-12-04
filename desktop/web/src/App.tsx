@@ -101,7 +101,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         <span className="grow" />
         {chat && (profiles && profiles.length > 1
           ? <select aria-label="프로파일" value={profile} onChange={(e) => { setProfile(e.target.value); setSession(null); }}>{profiles.map((n) => <option key={n}>{n}</option>)}</select>
-          : <span className="chip">프로파일 · {profile}</span>)}
+          : <span className="chip" title={profile}>프로파일 · {profile}</span>)}
         <span className="model-slot" ref={setModelSlot} />
         <span className="who" title={me.subject}>{me.subject}</span>
         {me.hasPassword && <button className="ghost sm" onClick={() => { setPw(!pw); setPwMsg(""); }}>비밀번호 변경</button>}

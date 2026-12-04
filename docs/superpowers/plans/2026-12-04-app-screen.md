@@ -137,7 +137,7 @@
 **Interfaces:**
 - Produces: CSS 변수 `--bg --card --raise --line --text --dim --acc --acc-text --acc-ink --acc-soft`(값은 설계의 "색" 표. `--acc-ink`는 `#FFFFFF`). 저장 키 `cowork.theme`. 위쪽 메뉴 종류 `Top = "chat" | "library" | "admin" | "settings"`. 주소는 지금처럼 `#<VIEWS의 키>`이고 새 키 `settings`를 더한다.
 
-- [ ] **Step 1: 대비 시험을 먼저 고친다.** 두 화면에서: 글/바탕, 글/카드, 흐린 글/바탕, 흐린 글/카드, `--acc-ink`/`--acc`, `--acc-text`/바탕, `--acc-text`/카드 ≥ 4.5. 선/바탕 ≥ 1.5(구분선). 오류·경고·성공 색을 정해 같은 시험에 넣는다.
+- [ ] **Step 1: 대비 시험을 먼저 고친다.** 두 화면에서: 글/바탕, 글/카드, 흐린 글/바탕, 흐린 글/카드, `--acc-ink`/`--acc`, `--acc-text`/바탕, `--acc-text`/카드 ≥ 4.5. 선/바탕 ≥ 1.2(구분선. 소유자가 정한 색표로는 1.25~1.45). 오류·경고·성공 색을 정해 같은 시험에 넣는다.
 - [ ] **Step 2:** Run: `node --test test/desktop-web/contrast.test.ts`. Expected: 실패.
 - [ ] **Step 3:** 색 변수를 바꾼다. `theme.ts`의 키를 `cowork.theme`으로 바꾸고 시험을 맞춘다.
 - [ ] **Step 4:** 틀을 바꾼다: 위쪽 막대 52px(왼쪽 아이콘 28px + "MAGENTA", 알약 메뉴, 오른쪽에 프로파일·모델(세션이 열렸을 때만)·계정). 관리는 `me.admin`일 때만. 왼쪽 접히는 메뉴, 서랍, `PHONE`·`MID` 분기와 그 CSS를 지운다.

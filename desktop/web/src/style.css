@@ -6,6 +6,7 @@
   --bg: #17131A;
   --card: #201A24;
   --raise: #2A2230;
+  --hover: #3A2F44;
   --line: #3A2F40;
   --edge: #7A6B83;
   --text: #ECE6EE;
@@ -56,6 +57,7 @@
   --bg: #F6F2F5;
   --card: #FFFFFF;
   --raise: #F0E9EE;
+  --hover: #E4D8E0;
   --line: #E2D8E0;
   --edge: #8F818E;
   --text: #241A26;
@@ -107,14 +109,14 @@ button {
   background: var(--raise); color: var(--text); font: 500 var(--fs-sm)/1 var(--font);
   cursor: pointer; white-space: nowrap; transition: background-color .12s, border-color .12s, color .12s, box-shadow .12s;
 }
-button:hover:not(:disabled) { background: var(--raise); }
+button:hover:not(:disabled) { background: var(--hover); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 button.primary { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
 button.primary:hover:not(:disabled) { background: var(--acc-hover); border-color: var(--acc-hover); }
 button.danger { color: var(--danger); border-color: var(--danger-border); background: transparent; }
 button.danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
 button.ghost { background: transparent; border-color: transparent; color: var(--dim); }
-button.ghost:hover:not(:disabled) { background: var(--raise); color: var(--text); }
+button.ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 button.sm { height: 26px; padding: 0 var(--s-2); font-size: var(--fs-xs); }
 button.icon { width: 28px; height: 28px; padding: 0; }
 
@@ -141,7 +143,7 @@ input[type="file"]::file-selector-button {
   height: var(--control-h); margin-right: var(--s-3); padding: 0 var(--s-3); border: 1px solid var(--edge); border-radius: var(--r);
   background: var(--raise); color: var(--text); font: 500 var(--fs-sm)/1 var(--font); cursor: pointer;
 }
-input[type="file"]::file-selector-button:hover { background: var(--raise); }
+input[type="file"]::file-selector-button:hover { background: var(--hover); }
 /* Labels: .check = inline option, .field = stacked label above a control, bare label around a checkbox/radio = option line */
 label.check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--dim); }
 label.check > input[type="number"] { width: 88px; }
@@ -201,7 +203,7 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .tab:hover:not(:disabled) { background: var(--raise); color: var(--text); }
 .tab[aria-current="page"], .tab[aria-current="page"]:hover:not(:disabled) { background: var(--acc); color: var(--acc-ink); }
 .top select { max-width: 220px; height: 30px; background: var(--card); font-size: var(--fs-xs); }
-.top .chip { display: inline-flex; align-items: center; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r); color: var(--dim); font-size: var(--fs-xs); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.top .chip { display: inline-block; line-height: 28px; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r); color: var(--dim); font-size: var(--fs-xs); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .model-slot { display: contents; }
 .who { color: var(--dim); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16ch; }
 .cols { display: flex; flex: 1; min-height: 0; min-width: 0; }
@@ -284,7 +286,8 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
   white-space: pre-wrap; font-size: var(--fs-md); line-height: 1.55;
 }
 .msg.user ::selection { background: var(--acc-ink); color: var(--acc); }
-.msg.assistant { align-self: flex-start; max-width: 100%; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); font-size: var(--fs-md); line-height: 1.55; }
+/* right padding keeps text out from under the copy and rating buttons (absolute, top right) */
+.msg.assistant { align-self: flex-start; max-width: 100%; padding: 12px 100px 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); font-size: var(--fs-md); line-height: 1.55; }
 .msg.note { align-self: flex-start; font-size: var(--fs-xs); color: var(--dim); padding: 2px var(--s-2); border: 1px dashed var(--edge); border-radius: var(--r); }
 .msg.note.bad { color: var(--danger); border-color: var(--danger); border-style: solid; }
 .tool { align-self: flex-start; max-width: 100%; padding-left: 10px; border-left: 2px solid var(--line); }

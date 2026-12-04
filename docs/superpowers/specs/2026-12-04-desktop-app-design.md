@@ -1,0 +1,109 @@
+# 데스크탑 앱 설계
+
+용어는 `GLOSSARY.md`의 **데스크탑 앱**, **서버 설치**, **자유 프로파일**을 따른다. 결정의 이유는 `docs/adr/0005-desktop-app-launches-the-unchanged-server-with-its-own-node.md`에 있다.
+
+## 왜
+
+한 사람이 자기 PC에서 플랫폼을 쓰려면 지금은 Node를 깔고, 저장소를 받고, 의존 패키지와 Pi 런타임을 설치하고, `start.bat`을 켠 뒤 브라우저로 열어야 한다. 설치 파일 하나로 끝나게 한다. 서버 설치는 그대로 두고 실행 방법을 하나 더한다.
+
+## 하는 것과 하지 않는 것
+
+- 한다: Windows용 설치 파일, 켜면 서버가 뜨고 창이 열림, 창을 닫으면 서버가 내려감, 이 PC 안에서만 접속, 처음 켤 때 기본 프로파일 두 개.
+- 하지 않는다(첫 판): 자동 업데이트, 트레이 상주, 폴더 고르기 창, 코드 서명, 앱 안의 설정 화면, 데이터 변환 도구, macOS와 Linux, 스스로 로그인, 모델 넣기 전용 화면.
+- 바꾸지 않는다: 서버 설치의 기본 동작, 공개 엔드포인트(`/v1/*`, `/auth/*`, `/mcp`), 웹 화면(로고 "Agent Chat" 포함).
+
+## 고른 방식
+
+| 방식 | 내용 | 판단 |
+|---|---|---|
+| Electron 창 + 따로 넣은 `node.exe`로 실행기를 띄움 | 앱은 `tools/single-node.mjs`를 그대로 부르고 관문 주소를 창에 연다 | 고름. 서버 코드가 한 벌이고, Node 판이 Electron에 묶이지 않는다 |
+| Electron 안의 Node로 서버를 돌림 | 서비스를 Electron 프로세스에서 직접 실행 | 버림. 플랫폼은 Node 22.19 이상의 TypeScript 직접 실행에 기대는데 Electron의 Node 판과 실행 방식이 다르다 |
+| Tauri | 껍데기를 Rust로 | 버림. Node와 Pi 런타임 약 300MB는 그대로라 작다는 이점이 거의 없고 언어가 하나 는다 |
+| 화면만 감싸기 | 떠 있는 서버에 접속하는 창 | 버림. 설치 파일 하나로 끝낸다는 목적과 맞지 않는다 |
+
+## 얼개
+
+```
+MAGENTA Cowork.exe (Electron, desktop/)
+  └─ resources/node/node.exe  resources/platform/tools/single-node.mjs  <데이터>/cowork.env     (IPC로 "stop")
+        ├─ node.exe src/agent-server/main.ts   127.0.0.1:<에이전트 포트>
+        └─ node.exe src/gateway/main.ts        127.0.0.1:<관문 포트>   ← 창이 여는 주소
+```
+
+- 앱 코드는 저장소의 `desktop/`에 두고 자기 `package.json`을 가진다(`web/`과 같은 방식). 루트의 `npm ci`와 `npm test`는 Electron을 받지 않는다.
+- 플랫폼(`src/`, `tools/`, `web/dist`, `extensions/`, `skills/`, 실행에 필요한 `node_modules`, `tools/pi-runtime`, `package.json`, `single-node.env.example`)은 asar 밖의 `resources/platform/`에 넣는다. 따로 넣은 `node.exe`는 asar를 읽지 못한다.
+- 넣는 `node.exe`는 설치 파일을 만드는 PC의 Node다. 만들 때 판이 22.19 이상인지 확인하고 아니면 멈춘다.
+
+## 앱이 하는 일
+
+Electron 주 프로세스(`desktop/main.mjs`)의 순서다.
+
+1. 한 벌만 뜨게 한다(`requestSingleInstanceLock`). 두 번째로 켜면 이미 있는 창을 앞으로 가져오고 끝낸다.
+2. 데이터 폴더 `%LOCALAPPDATA%\MagentaCowork\`를 만든다. Electron 자신의 저장 폴더(`userData`: 쿠키, 캐시)도 그 아래 `electron\`으로 정한다.
+3. 포트 둘을 고른다. 기본은 47080(관문), 47081(에이전트 서버)이고, 쓰이고 있으면 운영체제가 주는 빈 포트를 쓴다.
+4. 설정 파일 `<데이터>\cowork.env`를 준비한다. 없으면 `single-node.env.example`을 복사하고, 있으면 그대로 두되 **앱이 정하는 값**만 매번 덮어쓴다(아래 표). 나머지 줄은 사용자가 고친 그대로 남는다.
+5. `node.exe tools/single-node.mjs <데이터>\cowork.env`를 IPC 통로와 함께 띄운다. 실행기의 출력은 `<데이터>\logs\runner.log`에 남긴다.
+6. "시작하는 중"을 보이며 `http://127.0.0.1:<관문 포트>/healthz`가 200이 될 때까지 기다린다. 처음 켤 때는 실행기가 Pi 런타임을 데이터 폴더로 복사하므로 오래 걸린다. 실행기가 먼저 끝나거나 정한 시간을 넘기면 오류 문구와 "로그 폴더 열기" 단추를 보인다.
+7. 창에 `http://127.0.0.1:<관문 포트>/`를 연다. 메뉴와 주소창은 없다. 그 주소 밖의 링크와 새 창은 PC의 기본 브라우저로 넘긴다.
+8. 창을 닫으면 실행기에 `"stop"`을 보내고 끝나기를 기다린 뒤 앱을 끝낸다. 정한 시간 안에 끝나지 않으면 강제로 끝낸다.
+
+### 앱이 정하는 값
+
+| 키 | 값 | 까닭 |
+|---|---|---|
+| `NFS_ROOT` | `<데이터>\nfs` | 설치 폴더는 새 판을 깔 때 지워진다 |
+| `LOG_ROOT` | `<데이터>\lot-logs` | 실행기의 기본값은 저장소 기준 상대 경로다 |
+| `RUN_LOG_DIR`(실행기의 실행 로그 폴더 키. 이름은 실행기 코드에서 확인) | `<데이터>\logs` | 위와 같다 |
+| `GATEWAY_PORT`, `AGENT_PORT` | 고른 포트 | |
+| `PUBLIC_URL` | `http://127.0.0.1:<관문 포트>` | 창이 여는 주소와 글자까지 같아야 한다(`localhost`는 `::1`로 풀릴 수 있다) |
+| `LISTEN_HOST` | `127.0.0.1` | 이 PC 안에서만 접속 |
+| `ALLOW_FREE_PROFILES` | `1` | 자유 프로파일이 기본이다 |
+
+- 덮어쓰기는 순수 함수 하나(`setKeys(text, values)`: 그 키의 줄이 있으면 값만 바꾸고, 주석 처리된 줄뿐이면 새 줄을 더한다)로 하고 시험한다.
+- 실행기가 저장소 기준으로 잡는 경로 가운데 설정 키로 옮길 수 없는 것이 있으면 실행기에 키를 더한다(기본값은 지금과 같게).
+
+## 서버 쪽에 더하는 것
+
+둘 다 서버 설치의 기본 동작을 바꾸지 않는다.
+
+### 듣는 주소 `LISTEN_HOST`
+
+- 관문, 에이전트 서버, 메신저 연결, 리뷰 연결의 `listen`이 `LISTEN_HOST`를 쓴다. 비어 있으면 지금과 같은 `0.0.0.0`이다. IP 주소가 아닌 값이면 시작을 거절한다.
+- 실행기는 설정 파일의 `LISTEN_HOST`를 서비스에 그대로 넘긴다(지금도 모든 키를 넘긴다).
+- `single-node.env.example`과 운영 문서에 적는다.
+
+### 실행기의 기본 프로파일
+
+- `NFS_ROOT/agent/profiles/`에 프로파일이 하나도 없고 Pi 런타임이 준비됐을 때만 만든다. 하나라도 있으면 아무것도 하지 않는다(지운 프로파일이 되살아나지 않게, 처음 한 번만 만든 표시를 `NFS_ROOT/agent/`에 남긴다).
+- `default`: 읽기 도구만 있는 갇힌 프로파일(관리 화면에서 새로 만든 프로파일과 같은 내용).
+- `free`: 자유 프로파일(`"free": true`). 설정에 `ALLOW_FREE_PROFILES=1`이 있을 때만 만든다. 서버 설치로 처음 띄운 사람에게 자유 프로파일이 저절로 생기지 않게 한다.
+- 프로파일에는 모델이 꼭 있어야 하는데(`profile.ts`), 처음 켠 PC에는 모델 서버가 없다. 만들어 두는 프로파일은 아직 없는 모델 이름으로 시작하고, 관리자가 모델 서버를 등록한 뒤 프로파일의 모델 화면에서 고른다. 그 전에 보낸 메시지는 모델 오류로 답한다.
+- 내용은 관문의 프로파일 만들기(`src/gateway/admin.ts`)와 같은 모양이어야 하고, 실제 해석기(`loadProfile`)로 읽히는 것을 시험한다.
+- 문서에 적는다: `start.bat`으로 처음 띄우는 사람도 이제 `default` 프로파일을 받는다.
+
+## 끄기와 남는 프로세스
+
+- 정상: 창을 닫으면 `"stop"` → 실행기가 서비스를 내리고 끝난다.
+- Electron이 죽은 경우: 실행기는 IPC 통로가 끊기면(`disconnect`) 스스로 내린다. 실행기에 이 한 줄을 더한다(IPC 없이 띄운 `start.bat`에는 영향이 없다).
+- 그래도 남은 경우: 다음에 켤 때 기본 포트가 쓰이고 있어 다른 포트로 뜨지만, 같은 데이터 폴더에 서버 두 벌이 붙는다. 앱은 데이터 폴더에 잠금 파일(실행기의 pid)을 두고, 살아 있는 pid가 있으면 "이미 실행 중"으로 알리고 멈춘다.
+
+## 포트가 바뀌어도 되는가
+
+에이전트 서버는 자기 주소(`127.0.0.1:<포트>`)를 서버 등록부와 세션 임대에 적는다. 포트가 바뀌면 옛 주소의 등록이 남는다. 구현에서 확인한다: 옛 포트로 만든 세션이 새 포트에서 열리고 이어지는가. 안 되면 앱은 처음 고른 포트를 설정 파일에 남겨 계속 쓰고, 쓰이고 있을 때만 오류로 알린다.
+
+## 설치 파일
+
+- electron-builder의 NSIS, 사용자별 설치(관리자 권한 없음, `%LOCALAPPDATA%\Programs\MAGENTA Cowork\`), 서명 없음.
+- 만드는 명령 하나: `npm --prefix desktop run dist`. 순서는 웹 빌드 → 플랫폼을 임시 폴더에 모으고 `npm ci --omit=dev` → `node.exe` 복사 → electron-builder.
+- 지울 때 데이터 폴더는 남긴다.
+- 새 판은 덮어 깐다. 데이터 형식이 바뀌는 판은 서버 설치의 올리기 절차를 따른다.
+
+## 시험과 확인
+
+- 자동 시험(루트 `npm test`가 돌림): 설정 덮어쓰기 함수, 포트 고르기, 실행기의 기본 프로파일(만드는 조건, 해석기로 읽힘, 두 번째 실행에서 다시 만들지 않음), `LISTEN_HOST`(기본값, 주는 값, 틀린 값), IPC가 끊기면 실행기가 내림.
+- 직접 확인(이 PC): 설치 파일을 만들어 깔고, 켜서 로그인하고, 프로파일 둘을 보고, 세션을 만들고, 서비스 프로세스의 실행 파일이 넣은 `node.exe`인지 보고, 시스템 Node를 `PATH`에서 뺀 채로 켜 보고, 끈 뒤와 Electron을 강제로 끝낸 뒤 남은 프로세스가 없는지 본다.
+- 확인하지 못하는 것은 `docs/desktop-app-cautions.md`에 적는다.
+
+## 문서
+
+`GLOSSARY.md`(넣음), 이 문서, ADR 0005, `docs/runbook.md`의 새 장, `docs/ops-manual.html`, `docs/design-overview.html`, `docs/desktop-app-cautions.md`, `single-node.env.example`, `desktop/README.md`.

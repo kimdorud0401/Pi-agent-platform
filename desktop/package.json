@@ -1,0 +1,18 @@
+{
+  "name": "magenta-cowork",
+  "productName": "MAGENTA Cowork",
+  "version": "0.1.0",
+  "description": "MAGENTA Cowork desktop app",
+  "author": "MAGENTA",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "node scripts/dist.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  }
+}

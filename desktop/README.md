@@ -1,0 +1,97 @@
+# MAGENTA Cowork 데스크탑 앱
+
+Windows용 설치 파일 하나로 플랫폼을 이 PC에서만 씁니다. 앱을 켜면 서버(`tools/single-node.mjs`)가 뜨고 창 하나에 관문의 웹 화면이 열리며, 창을 닫으면 서버가 내려갑니다. 설계는 `docs/superpowers/specs/2026-12-04-desktop-app-design.md`, 결정의 이유는 `docs/adr/0005-desktop-app-launches-the-unchanged-server-with-its-own-node.md`, 사용자용 안내는 `docs/runbook.md` 25장에 있습니다.
+
+이 폴더는 자기 `package.json`을 가집니다(`web/`과 같은 방식). 루트의 `npm ci`, `npm test`, `npm run typecheck`는 Electron을 받지 않습니다.
+
+## 폴더
+
+| 파일 | 하는 일 |
+|---|---|
+| `main.mjs` | Electron 주 프로세스. 한 벌만 뜨게 하고, 포트를 고르고, `cowork.env`를 준비하고, 실행기를 띄우고, 창을 연다 |
+| `lib/settings.mjs` | 앱이 정하는 값(`ownedSettings`)과 설정 파일 덮어쓰기(`setKeys`) |
+| `lib/ports.mjs` | `pickPort`: 원하는 포트가 비어 있으면 그것, 아니면 운영체제가 주는 빈 포트 |
+| `lib/readiness.mjs` | 관문 `/healthz`가 200이고 에이전트 서버 포트에 접속되면 준비된 것 |
+| `lib/runner.mjs` | 실행기를 IPC 통로와 함께 띄우고, `"stop"`을 보내고, 늦으면 프로세스 트리를 끝낸다 |
+| `lib/state.mjs` | 앱 상태 하나: `starting → ready → stopping → stopped`, 그리고 `failed` |
+| `lib/layout.mjs` | 설치판과 개발 실행이 다른 유일한 곳: 어떤 `node`와 어떤 플랫폼 폴더를 쓰는가 |
+| `lib/pages.mjs` | "시작하는 중" 쪽과 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기") |
+| `scripts/dist.mjs` | 설치 파일을 만드는 명령 |
+| `electron-builder.yml` | 포장 설정 |
+
+`lib/`는 `electron`을 가져오지 않으므로 루트 `npm test`가 `test/desktop/`에서 그대로 시험합니다.
+
+## 개발 중 실행
+
+저장소를 그대로 플랫폼 폴더로, PATH의 `node`(22.19 이상)를 서버 실행에 씁니다. 포장하지 않습니다.
+
+```sh
+npm ci                        # 저장소 루트
+npm run build:web             # 웹 화면(web/dist). 없으면 관문은 API만 냅니다
+npm run setup:pi              # 채팅을 하려면(Pi 런타임)
+npm --prefix desktop ci
+npm --prefix desktop start
+```
+
+진짜 `%LOCALAPPDATA%\MagentaCowork`를 건드리지 않으려면 데이터 폴더를 바꿉니다.
+
+```sh
+MAGENTA_COWORK_DATA='C:\Users\me\Temp\mc-data' npm --prefix desktop start   # PowerShell: $env:MAGENTA_COWORK_DATA='...'
+```
+
+## 설치 파일 만들기
+
+```sh
+npm --prefix desktop ci
+npm --prefix desktop run dist
+```
+
+순서는 다음과 같습니다. 어느 단계든 실패하면 거기서 멈춥니다.
+
+1. 이 PC의 Node가 22.19 이상인지 봅니다. 설치 파일에 들어가는 `node.exe`가 이 Node이기 때문입니다.
+2. `tools/pi-runtime/node_modules`가 없으면 `npm run setup:pi`를 안내하고 멈춥니다.
+3. `npm run build:web`.
+4. `desktop/stage/platform/`에 `src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`(`node_modules` 포함), `web/dist/`, `package.json`, `package-lock.json`, `single-node.env.example`을 복사하고, 거기서 `npm ci --omit=dev`를 합니다(저장소의 `node_modules`는 건드리지 않습니다).
+5. 이 PC의 `node.exe`를 `desktop/stage/node.exe`로 복사합니다.
+6. electron-builder가 `desktop/dist/MAGENTA-Cowork-Setup-<버전>.exe`(사용자별 NSIS, 서명 없음)를 만듭니다. 플랫폼은 asar 밖 `resources/platform/`에, `node.exe`는 `resources/node/`에 들어갑니다.
+7. `stage/platform`과 `dist/win-unpacked/resources/platform`의 파일을 하나씩 견줍니다. electron-builder는 `node_modules`를 말없이 빼는 일이 있어서, 빠진 파일이 있으면 목록을 보이고 실패로 끝냅니다. 빠져도 되는 것은 `scripts/dist.mjs`의 `MAY_BE_MISSING`에 이름으로 적은 것뿐입니다(지금은 의존 패키지의 시험 폴더에 있는 빈 표시 파일 `.gitkeep`).
+
+`desktop/dist`, `desktop/stage`, `desktop/node_modules`는 git에 올리지 않습니다.
+
+조용히 설치하려면 `MAGENTA-Cowork-Setup-<버전>.exe /S /D=<설치 폴더>`입니다(`/D=`는 맨 끝에 두고 따옴표를 쓰지 않습니다).
+
+## 데이터 폴더
+
+`%LOCALAPPDATA%\MagentaCowork\`(`MAGENTA_COWORK_DATA`가 있으면 그 폴더). 지울 때도 남습니다. 새 판은 설치 폴더에 덮어 깔고 이 폴더는 그대로 씁니다.
+
+| 항목 | 내용 |
+|---|---|
+| `cowork.env` | 설정 파일. 서버 설치의 `single-node.env`와 같은 형식 |
+| `nfs\` | `NFS_ROOT`. 프로파일, 세션, 계정, 서버 등록 등 모든 상태(`nfs\agent\`) |
+| `logs\runner.log` | 실행기의 출력(앱이 이어 씁니다) |
+| `logs\<서비스>.log` | 서비스별 실행 로그(`RUN_LOG_DIR`) |
+| `lot-logs\` | `LOG_ROOT` |
+| `run\`, `wiki-run\` | `LOCAL_RUN_DIR`, `WIKI_RUN_DIR` |
+| `electron\` | Electron의 저장 폴더(쿠키, 캐시). 앱이 준비되기 전에 여기로 정합니다 |
+
+## `cowork.env`에서 앱이 덮어쓰는 값
+
+앱은 켤 때마다 아래 열 개의 줄만 다시 씁니다(`lib/settings.mjs`의 `ownedSettings`와 `setKeys`). 그 줄이 없거나 주석뿐이면 파일 끝에 새 줄을 더하고, 다른 줄은 한 글자도 바꾸지 않습니다. 이 열 개를 고쳐도 다음에 켤 때 되돌아옵니다.
+
+| 키 | 값 |
+|---|---|
+| `NFS_ROOT` | `<데이터>/nfs` |
+| `LOG_ROOT` | `<데이터>/lot-logs` |
+| `RUN_LOG_DIR` | `<데이터>/logs` |
+| `LOCAL_RUN_DIR` | `<데이터>/run` |
+| `WIKI_RUN_DIR` | `<데이터>/wiki-run` |
+| `GATEWAY_PORT`, `AGENT_PORT` | 47080, 47081. 쓰이고 있을 때만 운영체제가 주는 빈 포트 |
+| `PUBLIC_URL` | `http://127.0.0.1:<GATEWAY_PORT>`(창이 여는 주소와 같은 문자열) |
+| `LISTEN_HOST` | `127.0.0.1` |
+| `ALLOW_FREE_PROFILES` | `1` |
+
+그 밖의 값(모델, 메신저, `MAX_ACTIVE` 등)은 `cowork.env`를 메모장으로 고치고 앱을 다시 켜면 됩니다. 값의 뜻은 `docs/runbook.md` 16장과 `single-node.env.example`에 있습니다.
+
+## 시험
+
+`test/desktop/`(루트 `npm test`가 돌립니다): `setKeys`, 앱이 정하는 값, `pickPort`, 준비 확인, 상태 전이, 그리고 Electron 없이 앱과 같은 함수로 실행기를 띄워 준비되고 `default`·`free` 프로파일이 생기고 `127.0.0.1`에서만 듣고 `"stop"`에 끝나는지 보는 시험. Electron 창(`main.mjs`)과 설치 파일은 자동 시험이 없고 `docs/desktop-app-cautions.md`의 "확인하지 않은 것"에 적었습니다.

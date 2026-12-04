@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 // @ts-expect-error plain JS modules without type declarations
-import { runtimeLayout } from "../../desktop/lib/layout.mjs";
+import { runtimeLayout, useAppWeb } from "../../desktop/lib/layout.mjs";
 // @ts-expect-error
 import { failedPage, startingPage, stoppingPage, tailOf } from "../../desktop/lib/pages.mjs";
 
@@ -35,8 +35,19 @@ test("tailOf: 마지막 줄들만, 파일이 없으면 빈 문자열", () => {
   assert.equal(tailOf(path.join(dir, "none.log")), "");
 });
 
-test("runtimeLayout: 설치판은 resources의 node.exe와 platform, 개발은 PATH의 node와 저장소", () => {
+test("runtimeLayout: 설치판은 resources의 node.exe와 platform과 app-web, 개발은 PATH의 node와 저장소와 desktop/web/dist", () => {
   const o = { resourcesPath: "R:/res", repoDir: "R:/repo" };
-  assert.deepEqual(runtimeLayout({ ...o, packaged: true }), { nodeExe: path.join("R:/res", "node", "node.exe"), platformDir: path.join("R:/res", "platform") });
-  assert.deepEqual(runtimeLayout({ ...o, packaged: false }), { nodeExe: "node", platformDir: "R:/repo" });
+  assert.deepEqual(runtimeLayout({ ...o, packaged: true }), { nodeExe: path.join("R:/res", "node", "node.exe"), platformDir: path.join("R:/res", "platform"), appWebDir: path.join("R:/res", "app-web") });
+  assert.deepEqual(runtimeLayout({ ...o, packaged: false }), { nodeExe: "node", platformDir: "R:/repo", appWebDir: path.join("R:/repo", "desktop", "web", "dist") });
+});
+
+test("useAppWeb: index.html이 있고, 설치판이거나 개발에서 MAGENTA_COWORK_APP_SCREEN=1일 때만", () => {
+  const yes = () => true, no = () => false;
+  const base = { appWebDir: "R:/app-web", packaged: false, env: {} as Record<string, string | undefined>, exists: yes };
+  assert.equal(useAppWeb({ ...base, packaged: true, exists: no }), false);
+  assert.equal(useAppWeb({ ...base, env: { MAGENTA_COWORK_APP_SCREEN: "1" }, exists: no }), false);
+  assert.equal(useAppWeb(base), false);
+  assert.equal(useAppWeb({ ...base, env: { MAGENTA_COWORK_APP_SCREEN: "0" } }), false);
+  assert.equal(useAppWeb({ ...base, env: { MAGENTA_COWORK_APP_SCREEN: "1" } }), true);
+  assert.equal(useAppWeb({ ...base, packaged: true }), true);
 });

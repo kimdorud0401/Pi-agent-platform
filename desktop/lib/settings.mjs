@@ -7,9 +7,10 @@ const fwd = (p) => p.split(path.sep).join("/");
  * @param {string} dataDir absolute data folder
  * @param {number} gatewayPort
  * @param {number} agentPort
+ * @param {string} [appWebDir] the app screen folder; when given, WEB_DIR points at it
  * @returns {Record<string, string>}
  */
-export function ownedSettings(dataDir, gatewayPort, agentPort) {
+export function ownedSettings(dataDir, gatewayPort, agentPort, appWebDir) {
   const at = (...p) => fwd(path.resolve(dataDir, ...p));
   return {
     NFS_ROOT: at("nfs"),
@@ -24,6 +25,7 @@ export function ownedSettings(dataDir, gatewayPort, agentPort) {
     ALLOW_FREE_PROFILES: "1",
     // A library category may point at any folder of this PC except the private ones (no LIBRARY_ROOTS in the app).
     LIBRARY_ANY_SOURCE: "true",
+    ...(appWebDir ? { WEB_DIR: fwd(path.resolve(appWebDir)) } : {}),
   };
 }
 
@@ -54,5 +56,16 @@ export function setKeys(text, values) {
     if (active.test(text)) text = text.replace(active, () => line(key, value));
     else text = `${text === "" || text.endsWith("\n") ? text : text + eol}${line(key, value)}${eol}`;
   }
+  return text;
+}
+
+/**
+ * Removes the active line of each key (a commented-out line and other lines stay). A BOM is dropped, as setKeys does.
+ * @param {string} text
+ * @param {string[]} keys
+ */
+export function removeKeys(text, keys) {
+  text = text.replace(/^﻿/, "");
+  for (const key of keys) text = text.replace(new RegExp(`^${key}=.*(\\r?\\n|$)`, "gm"), "");
   return text;
 }

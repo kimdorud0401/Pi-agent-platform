@@ -2,12 +2,12 @@ import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runtimeLayout } from "./lib/layout.mjs";
+import { runtimeLayout, useAppWeb } from "./lib/layout.mjs";
 import { failedPage, startingPage, stoppingPage, tailOf } from "./lib/pages.mjs";
 import { pickPorts } from "./lib/ports.mjs";
 import { waitReady } from "./lib/readiness.mjs";
 import { startRunner } from "./lib/runner.mjs";
-import { gatewayUrl, ownedSettings, setKeys } from "./lib/settings.mjs";
+import { gatewayUrl, ownedSettings, removeKeys, setKeys } from "./lib/settings.mjs";
 import { next } from "./lib/state.mjs";
 
 const TITLE = "MAGENTA Cowork";
@@ -47,10 +47,13 @@ function openApp() {
 }
 
 async function boot(gatewayPort, agentPort) {
-  const { nodeExe, platformDir } = runtimeLayout({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, repoDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..") });
+  const { nodeExe, platformDir, appWebDir } = runtimeLayout({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, repoDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..") });
   const envFile = path.join(dataDir, "cowork.env");
   if (!existsSync(envFile)) copyFileSync(path.join(platformDir, "single-node.env.example"), envFile);
-  writeFileSync(envFile, setKeys(readFileSync(envFile, "utf8"), ownedSettings(dataDir, gatewayPort, agentPort)));
+  // Without the app screen's index.html the gateway would stop on "WEB_DIR has no index.html", so the line goes and the web screen is served.
+  const own = useAppWeb({ appWebDir, packaged: app.isPackaged, env: process.env, exists: existsSync });
+  const text = readFileSync(envFile, "utf8");
+  writeFileSync(envFile, own ? setKeys(text, ownedSettings(dataDir, gatewayPort, agentPort, appWebDir)) : setKeys(removeKeys(text, ["WEB_DIR"]), ownedSettings(dataDir, gatewayPort, agentPort)));
   runner = startRunner({ nodeExe, platformDir, envFile, logFile: runnerLog, cwd: dataDir });
   runner.exited.then(({ code, signal }) => {
     const before = state;
@@ -75,7 +78,7 @@ else {
     session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => allowed(permission, origin));
     const { gateway, agent } = await pickPorts(47080, 47081);
     url = gatewayUrl(gateway);
-    win = new BrowserWindow({ title: TITLE, width: 1280, height: 860, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    win = new BrowserWindow({ title: TITLE, width: 1280, height: 860, minWidth: 1024, minHeight: 700, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
     const wc = win.webContents;
     win.on("page-title-updated", (e) => e.preventDefault());
     wc.setWindowOpenHandler(({ url: target }) => { openOutside(target); return { action: "deny" }; });

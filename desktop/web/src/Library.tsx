@@ -23,6 +23,7 @@ export function Library() {
   const [busy, setBusy] = useState(false);
   const [source, setSource] = useState<{ category: string; item: string } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const pane = useRef<HTMLElement>(null);
   useEffect(() => { api<{ categories: Category[] }>("/v1/library").then((r) => { setErr(""); setCats(r.categories); setSel(r.categories[0]?.name ?? ""); }, (e) => { setErr(errText(e)); setCats([]); }); }, []);
   const cat = cats?.find((c) => c.name === sel);
   // A wiki-less library category lists its source items when the gateway has the source view on; a wiki-off lot has none.
@@ -40,6 +41,7 @@ export function Library() {
   const openSource = (s: typeof source) => { setWiki(null); setSource(s); };
   const close = () => { setWiki(null); setSource(null); opener.current?.focus(); };
   const viewTitle = wiki ? wikiTitle(wiki.category, wiki.item) : source ? `${source.category} / ${source.item} 원본` : "";
+  useEffect(() => { if (viewTitle) pane.current?.focus(); }, [viewTitle]); // like the modal it replaced: focus moves into the viewer, so Esc closes it
   const search = () => {
     setBusy(true); setErr("");
     api<{ results: Hit[]; truncated: boolean }>(searchUrl(q)).then(setHits, (e) => { setErr(errText(e)); setHits(null); }).finally(() => setBusy(false));
@@ -108,7 +110,7 @@ export function Library() {
         </section>}
         </div>
         {viewTitle
-          ? <section className="card lib-view" aria-label={viewTitle} onKeyDown={(e) => { if (e.key === "Escape") close(); }}>
+          ? <section ref={pane} tabIndex={-1} className="card lib-view" aria-label={viewTitle} onKeyDown={(e) => { if (e.key === "Escape") close(); }}>
             <header><h3>{viewTitle}</h3><button type="button" onClick={close}>닫기</button></header>
             {wiki && <Wiki category={wiki.category} item={wiki.item} page={wiki.page} />}
             {source && <Source category={source.category} item={source.item} />}

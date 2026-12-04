@@ -15,7 +15,7 @@ Windows용 설치 파일 하나로 플랫폼을 이 PC에서만 씁니다. 앱�
 | `lib/runner.mjs` | 실행기를 IPC 통로와 함께 띄우고, `"stop"`을 보내고, 늦으면 프로세스 트리를 끝낸다 |
 | `lib/state.mjs` | 앱 상태 하나: `starting → ready → stopping → stopped`, 그리고 `failed` |
 | `lib/layout.mjs` | 설치판과 개발 실행이 다른 유일한 곳: 어떤 `node`와 어떤 플랫폼 폴더를 쓰는가 |
-| `lib/pages.mjs` | "시작하는 중", "끄는 중", 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기", 화면만 못 열었을 때 "다시 열기") |
+| `lib/pages.mjs` | "시작하는 중"(CSS로만 움직이는 우주 배경, 스크립트 없음), "끄는 중", 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기", 화면만 못 열었을 때 "다시 열기") |
 | `scripts/dist.mjs` | 설치 파일을 만드는 명령 |
 | `electron-builder.yml` | 포장 설정 |
 

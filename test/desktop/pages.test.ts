@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 // @ts-expect-error plain JS modules without type declarations
 import { runtimeLayout } from "../../desktop/lib/layout.mjs";
 // @ts-expect-error
-import { failedPage, stoppingPage, tailOf } from "../../desktop/lib/pages.mjs";
+import { failedPage, startingPage, stoppingPage, tailOf } from "../../desktop/lib/pages.mjs";
 
 const dir = mkdtempSync(path.join(tmpdir(), "cowork-pages-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -23,6 +23,9 @@ test("실패 화면: 이유와 로그를 HTML로 이스케이프하고 로그 �
 test("실패 화면: 서버는 떠 있고 화면만 못 열었을 때는 다시 열기 링크도 가짐; 끄는 중 화면", () => {
   assert.ok(html(failedPage("화면을 열지 못했습니다(ERR_FAILED).", "", true)).includes('href="cowork:retry"'));
   assert.ok(html(stoppingPage()).includes("<h1>끄는 중</h1>"));
+  const starting = html(startingPage());
+  assert.ok(starting.includes("<h1>시작하는 중</h1>") && starting.includes("@keyframes drift") && !starting.includes("<script"));
+  assert.equal(startingPage(), startingPage());
 });
 
 test("tailOf: 마지막 줄들만, 파일이 없으면 빈 문자열", () => {

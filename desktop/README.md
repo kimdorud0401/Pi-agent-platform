@@ -92,7 +92,7 @@ npm --prefix desktop run dist
 | `PUBLIC_URL` | `http://127.0.0.1:<GATEWAY_PORT>`(창이 여는 주소와 같은 문자열) |
 | `LISTEN_HOST` | `127.0.0.1` |
 | `ALLOW_FREE_PROFILES` | `1` |
-| `LIBRARY_ANY_SOURCE` | `true`. 라이브러리 카테고리의 원본이 `LIBRARY_ROOTS` 없이 이 PC의 어느 폴더든 될 수 있습니다(비공개 폴더는 빠짐. `docs/runbook.md` 25장 "라이브러리") |
+| `LIBRARY_ANY_SOURCE` | `true`. 라이브러리 카테고리의 원본이 `LIBRARY_ROOTS` 없이 이 PC의 어느 폴더든 될 수 있습니다(금지 구역은 빠짐. `docs/runbook.md` 25장 "라이브러리") |
 
 그 밖의 값(모델, 메신저, `MAX_ACTIVE` 등)은 `cowork.env`를 메모장으로 고치고 앱을 다시 켜면 됩니다. 값의 뜻은 `docs/runbook.md` 16장과 `single-node.env.example`에 있습니다.
 

@@ -32,6 +32,7 @@
   - *무슨 일:* 구조화 서비스와 **모든 에이전트 서버**에 `LIBRARY_ROOTS`가 있어야 합니다. 없는 서버는 등록부에 카테고리가 있어도 내장 `lot`만 씁니다. 값은 구조화 서비스와 모든 에이전트 서버에서 **같게** 둡니다. 다르면 세션이 위키가 있다고 안내하는 카테고리를 아무도 정제하지 않는 일이 생길 수 있습니다.
   - *알아차리는 법:* 구조화 서비스와 에이전트 서버의 로그에 `library: <N> registered categories are not used on this server because LIBRARY_ROOTS is not set`가 변경될 때마다 한 줄 남습니다(관문은 이 줄을 남기지 않습니다).
   - *할 일:* 그 서버의 `LIBRARY_ROOTS`를 정하고 서버를 다시 시작합니다.
+  - 데스크탑 앱은 예외입니다. 앱은 `LIBRARY_ANY_SOURCE=true`를 써서 `LIBRARY_ROOTS` 없이 카테고리를 씁니다(runbook 25장 "라이브러리", `docs/desktop-app-cautions.md`). 이 값은 기본으로 꺼져 있고 서버 설치에는 권하지 않습니다.
 - **`source`는 모든 서버에서 같은 경로로 보여야 합니다.** 한 서버에서만 안 보이면 그 서버의 세션만 그 카테고리를 받지 못합니다. 서버마다 같은 경로로 마운트되어 있는지 확인합니다.
 - **`<NFS>/agent/library/` 폴더(`LIBRARY_WIKI_ROOT`를 정했으면 그 폴더)를 미리 만듭니다.**
   - *무슨 일:* `lots/`와 같은 소유자·sticky(남의 파일을 지우지 못하게 하는 폴더 속성)·ACL로 만듭니다. `<NFS>/agent/`가 `ops` 계정 소유라 서비스가 `library/`를 만들지 못합니다.

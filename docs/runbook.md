@@ -2501,8 +2501,8 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
    ./start.sh other.env  # 다른 설정 파일을 쓸 때
    ```
    실행기(`tools/single-node.mjs`)는 Node와 `node_modules`가 있는지 먼저 보고, 없으면 이유를 출력하고 끝납니다.
-   `tools/pi-runtime/`에 Pi가 설치되어 있고 `<NFS_ROOT>/agent/runtime/pi/<버전>` 폴더가 아직 없으면, 그 폴더를 통째로 복사하고 `[start] installed Pi <버전> to <경로>`를 출력합니다(처음 한 번, 수십 초 걸릴 수 있습니다). 옆 폴더(`<버전>.tmp-<pid>`)에 복사한 뒤 이름을 바꾸므로, 중간에 끊겨도 반쯤 된 폴더가 설치된 것으로 보이지 않습니다. 버전 폴더가 이미 있으면 건드리지 않습니다.
-   Pi가 `<NFS_ROOT>/agent/runtime/pi/<버전>`에 있고 `<NFS_ROOT>/agent/profiles/`에 프로파일이 하나도 없고 `<NFS_ROOT>/agent/.default-profiles` 표시 파일도 없으면, 처음 한 번 프로파일 `default`를 만들고 `[start] created profile default (model internal/unset: register a model server in the admin screen, then pick a model for each)`를 출력합니다. 설정 파일에 `ALLOW_FREE_PROFILES=1`이 있으면 자유 프로파일 `free`(`"free": true`, 19장)도 만듭니다. `default`는 관리 화면에서 새로 만든 프로파일과 같은 내용입니다(읽기 도구 `read`·`grep`·`find`·`ls`, `"isolation": "account"`, 빈 `SYSTEM.md`). 모델은 `internal/unset`처럼 아직 없는 이름이라, 관리 화면 **모델 서버**에서 서버를 등록한 뒤 각 프로파일의 **사용할 모델**에서 모델을 고르기 전까지 메시지는 모델 오류로 답합니다. 표시 파일을 남기므로 관리자가 지운 프로파일은 되살아나지 않고, 프로파일이 이미 있으면 아무것도 만들지 않습니다. `start.bat`으로 처음 띄우는 서버 설치도 같습니다.
+   `tools/pi-runtime/`에 Pi가 설치되어 있고 `<NFS_ROOT>/agent/runtime/pi/<버전>` 폴더가 아직 없으면, 그 폴더를 통째로 복사하고 `[start] installed Pi <버전> to <경로>`를 출력합니다(처음 한 번, 수십 초 걸릴 수 있습니다). 옆 폴더(`<버전>.tmp-<pid>`)에 복사한 뒤 이름을 바꾸므로, 중간에 끊겨도 반쯤 된 폴더가 설치된 것으로 보이지 않습니다. 끊겨 남은 옆 폴더는 다음 시작에서 그 `<pid>`의 프로세스가 이 PC에 없으면 지우고 `[start] removed <폴더 이름> left by an interrupted Pi copy`를 출력합니다(그 pid가 살아 있으면 다른 실행기가 복사하는 중일 수 있어 둡니다). 버전 폴더가 이미 있으면 건드리지 않습니다.
+   Pi가 `<NFS_ROOT>/agent/runtime/pi/<버전>`에 있고 `<NFS_ROOT>/agent/profiles/`에 프로파일이 하나도 없고 `<NFS_ROOT>/agent/.default-profiles` 표시 파일도 없으면, 처음 한 번 프로파일 `default`를 만들고 `[start] created profile default (model internal/unset: register a model server in the admin screen, then pick a model for each)`를 출력합니다. 설정 파일에 `ALLOW_FREE_PROFILES=1`이 있으면 자유 프로파일 `free`(`"free": true`, 19장)도 만듭니다. `default`는 관리 화면에서 새로 만든 프로파일과 같은 내용입니다(읽기 도구 `read`·`grep`·`find`·`ls`, `"isolation": "account"`, 빈 `SYSTEM.md`). 모델은 `internal/unset`처럼 아직 없는 이름이라, 관리 화면 **모델 서버**에서 서버를 등록한 뒤 각 프로파일의 **사용할 모델**에서 모델을 고르기 전까지는 Pi가 뜨지 못합니다. 세션을 열거나 메시지를 보내면 502 `agent failed to start`이고(화면에는 빨간 글씨와 **대화 다시 불러오기**), 에이전트 서버 로그에 `Error: Model "internal/unset" not found. Use --list-models to see available models.`가 남습니다. 표시 파일을 남기므로 관리자가 지운 프로파일은 되살아나지 않고, 프로파일이 이미 있으면 아무것도 만들지 않습니다. `start.bat`으로 처음 띄우는 서버 설치도 같습니다. **[바뀜 2026-12-04]** 이 동작은 이번 판에서 생겼습니다. 이미 쓰던 단일 노드 설치라도 Pi가 있고 프로파일이 하나도 없으면, 새 코드로 올린 뒤 다음 시작에 `default`를 받고, 설정 파일에 `ALLOW_FREE_PROFILES=1`이 이미 있으면 자유 프로파일 `free`도 받습니다. 원하지 않으면 올린 뒤 관리 화면에서 지웁니다(다시 생기지 않습니다).
 
 2. 처음 실행하면 저장소에 `single-node.env`가 생깁니다. 실행기가 `single-node.env.example`을 복사하고, `NFS_ROOT` 기본값을 적고, 비어 있는 `INTERNAL_TOKEN`·`COOKIE_SECRET`·`BRIDGE_SEND_TOKEN`을 무작위 값으로 채웁니다.
 
@@ -2512,7 +2512,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 4. 모델, 메신저 등 필요한 값을 `single-node.env`에 넣고 실행기를 다시 시작합니다(아래 "참고: 설정 파일").
 
-5. 멈출 때는 Ctrl+C(또는 Linux에서 `kill <실행기 pid>`)를 씁니다. 모든 서비스를 끄고 끝납니다. 실행기를 IPC 통로(Node의 `fork`)와 함께 띄운 부모 프로세스가 끝나서 그 통로가 끊겨도 같은 순서로 서비스를 내리고 0으로 끝납니다(`start.bat`·`start.sh`은 통로 없이 띄우므로 해당 없음). Linux는 정상 종료를 15초 기다리고, Windows는 바로 끕니다(진행 중인 답은 잃습니다).
+5. 멈출 때는 Ctrl+C(또는 Linux에서 `kill <실행기 pid>`)를 씁니다. 모든 서비스를 끄고 끝납니다. 실행기를 IPC 통로(Node의 `fork`)와 함께 띄운 부모 프로세스가 끝나서 그 통로가 끊겨도 같은 순서로 서비스를 내리고 0으로 끝납니다(`start.bat`·`start.sh`은 통로 없이 띄우므로 해당 없음). Linux는 정상 종료를 15초 기다리고, Windows는 바로 끕니다(진행 중인 답은 잃습니다). Windows에서는 에이전트 서버가 자기 서버 등록 파일(`<NFS_ROOT>/agent/servers/127.0.0.1_<AGENT_PORT>.json`)을 지우지 못하고 끝나므로, 실행기가 그 프로세스가 끝난 뒤 지웁니다(파일에 적힌 pid가 그 프로세스일 때만). 그래서 끄고 바로 다시 켜도 에이전트 서버가 7장의 20초 확인을 기다리지 않습니다. 실행기 자신이 강제로 끝나면 파일이 남고, 그 파일이 마지막으로 갱신된 지(10초마다 갱신) 30초가 지나기 전에 다시 켜면 20초를 기다립니다.
 
 주의: Windows에서 작업 관리자로 실행기만 강제 종료하면 서비스가 남습니다. 창을 닫거나 Ctrl+C를 씁니다.
 
@@ -2533,7 +2533,8 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `[start] <서비스> exited (code …); restarting in 5s` | 돌던 서비스가 죽었습니다 | 5초 뒤 다시 띄웁니다. 이어지면 `data/run-logs/<서비스>.log`를 봅니다 |
 | `[start] tools/pi-runtime is not installed: Pi is not seeded into NFS_ROOT (install it with: npm run setup:pi)` | 저장소에 Pi를 설치하지 않았습니다. 다른 서비스는 그대로 뜹니다 | `npm run setup:pi`를 하고 다시 시작합니다. 2장처럼 직접 설치했다면 무시합니다 |
 | `[start] <경로> has no node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js: Pi <버전> is not seeded (remove the folder or finish that install)` | 그 버전 폴더가 있지만 Pi 실행 파일이 없습니다(설치가 덜 됐거나 다른 내용). 실행기는 그 폴더를 지우지 않습니다 | 그 폴더를 직접 지우고 다시 시작하거나, 2장대로 설치를 마칩니다 |
-| 런타임 폴더 옆에 `<버전>.tmp-<pid>` 폴더가 남음 | 첫 복사 중에 실행기가 끊겼습니다 | 그 폴더를 지웁니다. 다음 시작에서 다시 복사합니다 |
+| `[start] removed <버전>.tmp-<pid> left by an interrupted Pi copy` | 앞선 실행기가 첫 복사 중에 끊겨 남긴 폴더를 지웠습니다 | 할 일 없습니다. 이어서 다시 복사합니다 |
+| 런타임 폴더 옆에 `<버전>.tmp-<pid>` 폴더가 남음 | 그 pid의 프로세스가 아직 있습니다(다른 실행기가 복사하는 중이거나, 끝난 프로세스의 번호를 다른 프로그램이 받았습니다) | 복사하는 실행기가 없으면 그 폴더를 지웁니다 |
 | `[start] web/dist is missing: the gateway serves the API only (build it with: npm run build:web)` | 화면을 빌드하지 않았습니다 | `npm run build:web`을 합니다 |
 | `[start] log-structurer not started (profile "<이름>" not found under NFS_ROOT/agent/profiles; create it, then restart)` | 위키 프로파일이 없습니다 | 위키가 필요하면 프로파일을 만들고 실행기를 다시 시작합니다(14장) |
 | `[start] messenger-bridge not started (BRIDGE_KEY is empty)` | 메신저 키가 없습니다 | 메신저가 필요하면 키를 넣습니다(15장) |
@@ -3894,7 +3895,7 @@ Windows PC 한 대에 설치 파일 하나로 플랫폼을 깔아 혼자 씁니�
 
 ### 언제 필요한가
 
-한 사람이 자기 PC에서 쓸 때입니다. 여러 사람이 쓰거나 서버로 두려면 서버 설치(1장부터 16장)를 따릅니다. 서버 설치는 이 앱과 상관없이 그대로입니다. 앱이 서버 코드를 고치지 않고 같은 실행기(`tools/single-node.mjs`, 16장)로 띄우기 때문입니다.
+한 사람이 자기 PC에서 쓸 때입니다. 여러 사람이 쓰거나 서버로 두려면 서버 설치(1장부터 16장)를 따릅니다. 서버 설치는 이 앱과 상관없이 그대로입니다. 앱이 서버 코드를 고치지 않고 같은 실행기(`tools/single-node.mjs`, 16장)로 띄우기 때문입니다. 다만 앱과 함께 들어온 실행기의 기본 프로파일은 `start.bat`·`start.sh` 설치에도 적용됩니다(16장 순서 1의 **[바뀜 2026-12-04]**).
 
 ### 준비물
 
@@ -3908,10 +3909,10 @@ Windows PC 한 대에 설치 파일 하나로 플랫폼을 깔아 혼자 씁니�
 2. 시작 메뉴의 **MAGENTA Cowork**를 켭니다. "시작하는 중"이 보이다가 로그인 화면이 열립니다. 처음 켤 때는 Pi 런타임을 데이터 폴더로 복사하느라 더 걸립니다.
 3. `admin` / `pass00`으로 로그인하고 바로 비밀번호를 바꿉니다(11장). 이 비밀번호는 코드에 정해진 첫 설치용 값이라, 바꾸기 전에는 같은 PC의 다른 계정과 프로그램도 알 수 있습니다.
 4. 관리 화면 **모델 서버**에서 모델 서버를 등록합니다(11장).
-5. 프로파일 `default`와 `free`의 **사용할 모델**에서 모델을 고릅니다. 처음 켤 때 실행기가 두 프로파일을 `internal/unset`이라는 없는 모델 이름으로 만들어 두므로(16장 순서 1), 이 단계 전에 보낸 메시지는 모델 오류로 답합니다.
+5. 프로파일 `default`와 `free`의 **사용할 모델**에서 모델을 고릅니다. 처음 켤 때 실행기가 두 프로파일을 `internal/unset`이라는 없는 모델 이름으로 만들어 두므로(16장 순서 1), 이 단계 전에는 대화가 되지 않습니다. 채팅에서 세션을 만들어 열면 입력 칸 위에 빨간 글씨로 `agent failed to start`와 **대화 다시 불러오기** 단추가 보이고, 메시지를 써서 보내도 보내지지 않고 입력 칸에 그대로 남습니다. API로 보내면 HTTP 502 `{"error":"agent failed to start"}`이고 스트림 사건은 오지 않습니다. 까닭은 화면에 나오지 않고 `logs\agent-server.log`에만 `Error: Model "internal/unset" not found. Use --list-models to see available models.`로 남습니다.
    - `default`: 읽기 도구(`read`, `grep`, `find`, `ls`)만 있는 갇힌 프로파일입니다.
    - `free`: 자유 프로파일입니다(19장, `docs/free-profile-cautions.md`). 경로 차단과 도구 제한 없이 이 PC에서 앱을 켠 계정의 권한으로 돕니다.
-6. 닫을 때는 창을 닫습니다(X). 앱이 서버에 끄라고 알리고, 끝나기를 기다린 뒤 끝납니다. 정상일 때 서버 프로세스는 남지 않습니다.
+6. 닫을 때는 창을 닫습니다(X). 창에 "끄는 중"이 보이고, 앱이 서버에 끄라고 알린 뒤 끝나기를 기다렸다가 끝납니다(이 PC에서 1초 안). 저장하지 않은 관리 화면 입력이 있어도 묻지 않고 닫힙니다. 서버가 20초 안에 끝나지 않으면 앱이 서버 프로세스 트리를 강제로 끝냅니다. 서버 프로세스는 남지 않습니다.
 7. 올릴 때는 새 설치 파일을 같은 곳에 덮어 설치합니다(먼저 앱을 끕니다). 데이터 폴더는 그대로 쓰입니다. 데이터 형식이 바뀌는 판은 그 판의 안내(서버 설치의 올리기 절차와 같습니다)를 따릅니다.
 8. 지울 때는 Windows 설정의 앱 목록에서 지웁니다. 데이터 폴더는 남습니다. 데이터까지 지우려면 아래 폴더를 직접 지웁니다.
 
@@ -3934,33 +3935,36 @@ Windows PC 한 대에 설치 파일 하나로 플랫폼을 깔아 혼자 씁니�
 
 모델, 메신저, `MAX_ACTIVE` 같은 값은 `%LOCALAPPDATA%\MagentaCowork\cowork.env`를 메모장으로 고치고 앱을 다시 켭니다. 값의 뜻은 16장의 "참고: 설정 파일"과 `single-node.env.example`의 주석을 봅니다.
 
-주의: 앱은 켤 때마다 다음 열 개의 줄을 다시 씁니다. 이 줄을 고쳐도 되돌아옵니다. `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`, `WIKI_RUN_DIR`(모두 데이터 폴더 아래), `GATEWAY_PORT`, `AGENT_PORT`(기본 47080, 47081), `PUBLIC_URL`(`http://127.0.0.1:<GATEWAY_PORT>`), `LISTEN_HOST`(`127.0.0.1`), `ALLOW_FREE_PROFILES`(`1`). 다른 줄은 한 글자도 바꾸지 않습니다. 데이터를 다른 폴더에 두려면 앱을 켜기 전에 사용자 환경 변수 `MAGENTA_COWORK_DATA`를 그 폴더로 정해 둡니다(아래 "참고").
+주의: 앱은 켤 때마다 다음 열 개의 줄을 다시 씁니다. 이 줄을 고쳐도 되돌아옵니다. `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`, `WIKI_RUN_DIR`(모두 데이터 폴더 아래), `GATEWAY_PORT`, `AGENT_PORT`(기본 47080, 47081), `PUBLIC_URL`(`http://127.0.0.1:<GATEWAY_PORT>`), `LISTEN_HOST`(`127.0.0.1`), `ALLOW_FREE_PROFILES`(`1`). 값은 따옴표로 감싸 씁니다(`NFS_ROOT='C:/Users/.../nfs'`). 사용자 이름이나 폴더 이름에 `#`이 있어도 경로가 잘리지 않게 하려는 것입니다. 다른 줄은 한 글자도 바꾸지 않습니다. 데이터를 다른 폴더에 두려면 앱을 켜기 전에 사용자 환경 변수 `MAGENTA_COWORK_DATA`를 그 폴더로 정해 둡니다(아래 "참고").
 
 ### 잘 됐는지 확인하는 방법
 
 - 창에 로그인 화면(Agent Chat)이 열리고, 창 제목은 `MAGENTA Cowork`입니다.
 - 작업 관리자의 `node.exe`가 설치 폴더의 `resources\node\node.exe`입니다.
 - 두 포트가 `127.0.0.1`에서만 듣습니다: `Get-NetTCPConnection -LocalPort 47080,47081`의 `LocalAddress`가 `127.0.0.1`입니다.
-- 앱을 한 번 더 켜면 새 창이 뜨지 않고 이미 있는 창이 앞으로 옵니다. 서버는 두 벌이 되지 않습니다.
+- 앱을 한 번 더 켜면 새 창이 뜨지 않고 두 번째 프로세스는 바로 끝납니다. 최소화해 둔 창은 다시 펼쳐집니다. 서버는 두 벌이 되지 않습니다.
 
 ### 안 될 때
 
 | 보이는 증상 또는 문구 | 뜻 | 해결 |
 |---|---|---|
-| "시작하는 중"이 길게 이어짐 | 처음 켜면 Pi 런타임을 복사합니다. 앱을 끄고 곧(25초 뒤에도) 다시 켜면 에이전트 서버가 같은 주소의 서버가 살아 있는지 20초 동안 확인한 뒤에 듣기 시작해 20초쯤 걸렸습니다 | 기다립니다. 최대 120초까지 기다립니다 |
+| "시작하는 중"이 길게 이어짐 | 처음 켜면 Pi 런타임을 데이터 폴더로 복사합니다(이 PC에서 약 12초). 앱이 강제로 끝난 직후(작업 관리자로 끝냄 등)에 다시 켜면 에이전트 서버가 같은 주소의 서버가 살아 있는지 20초 동안 확인한 뒤에 듣기 시작합니다(이 PC에서 20.8초). 창을 닫아 끈 직후에는 기다리지 않습니다(1.7초) | 기다립니다. 최대 120초까지 기다립니다 |
 | "서버를 사용할 수 없습니다" / "120초 안에 서버가 준비되지 않았습니다." | 서버가 정한 시간 안에 준비되지 않았습니다 | 아래 로그 끝줄과 `logs\runner.log`를 보고 원인을 고친 뒤 앱을 다시 켭니다 |
 | "서버를 사용할 수 없습니다" / "서버 프로그램이 끝났습니다(<코드>)." | 실행기가 시작하다가 또는 쓰던 중 스스로 끝났습니다 | 화면 아래 로그 끝줄을 봅니다. 대부분 `cowork.env`의 잘못된 값입니다(예: `[gateway] COOKIE_SECRET must be at least 32 bytes`). 16장 "안 될 때"의 표를 봅니다 |
 | 같은 화면, 이유에 `spawn ... ENOENT` | `node.exe`를 찾지 못했습니다(설치가 깨졌습니다) | 설치 파일을 다시 설치합니다 |
 | 같은 화면, 로그에 `EADDRINUSE` | 정한 포트를 다른 프로그램이 이미 씁니다(앱은 시작할 때 빈 포트를 고르므로 드뭅니다) | 앱을 끄고 다시 켭니다. 이어지면 `Get-NetTCPConnection -LocalPort 47080,47081`로 쓰는 프로그램을 봅니다 |
+| "서버를 사용할 수 없습니다" / "화면을 열지 못했습니다(<코드>)."와 **다시 열기** 단추 | 서버는 준비됐지만 창이 웹 화면을 읽지 못했습니다. 서버는 그대로 돕니다 | **다시 열기**를 누릅니다. 이어지면 앱을 끄고 다시 켭니다 |
+| "서버를 사용할 수 없습니다" / "cowork.env에 <키> 값을 쓸 수 없습니다: <값>" | 데이터 폴더 경로를 설정 파일에 그대로 되읽히게 쓸 수 없습니다. Windows 경로로는 생기지 않습니다(`desktop/README.md`) | `MAGENTA_COWORK_DATA`로 다른 데이터 폴더를 씁니다 |
+| 창 없이 오류 창 "앱을 시작하지 못했습니다."(이유와 데이터 폴더)만 뜨고 앱이 끝남 | 창을 열기 전에 실패했습니다(데이터 폴더 안에 폴더를 만들 수 없음 등) | 오류 창의 데이터 폴더를 확인합니다 |
 | **로그 폴더 열기** 단추 | `logs\`를 탐색기로 엽니다 | |
 | 로그인과 모든 쓰기가 403 `cross-site request` | `PUBLIC_URL`이 창의 주소와 다릅니다. 앱이 켤 때마다 맞춰 쓰므로 앱이 아닌 다른 방법(`start.bat` 등)으로 같은 데이터 폴더를 띄운 경우입니다 | 앱으로 켭니다 |
 | 관리 화면 서버 목록에 `stale` 줄이 있음 | 포트가 바뀌어 옛 주소의 서버 등록이 남았습니다. 길 찾기는 깨지지 않습니다 | 무시하거나 그 줄을 지웁니다 |
-| 앱을 껐는데 `node.exe`가 남음 | 앱이 강제로 끝났거나 끄는 데 20초를 넘겼습니다. 남은 서버가 있으면 다음에 켤 때 기본 포트가 쓰이고 있어 다른 포트로 뜨고, 같은 데이터 폴더에 서버가 두 벌 붙습니다 | 앱을 끄고, 작업 관리자에서 설치 폴더의 `node.exe`를 끝낸 뒤 켭니다 |
-| 메시지에 모델 오류 | 프로파일의 모델이 `internal/unset`입니다 | 순서 4, 5를 합니다 |
+| 앱을 껐는데 `node.exe`가 남음 | 이 PC에서는 본 적이 없습니다. 창을 닫을 때, 끄기가 20초를 넘겨 앱이 프로세스 트리를 강제로 끝낼 때, 작업 관리자로 앱(`MAGENTA Cowork.exe`)이나 실행기 `node.exe`만 끝낼 때 모두 서버가 함께 끝났습니다(창 닫기와 앱 강제 종료는 Pi가 모델의 답을 기다리는 중에도 보았고, Pi도 함께 끝났습니다). 남아 있다면 앱 밖의 방법(`start.bat`, 개발 실행)으로 같은 데이터 폴더를 띄운 서버일 수 있습니다. 그대로 켜면 기본 포트가 쓰이고 있어 다른 포트로 뜨고, 같은 데이터 폴더에 서버가 두 벌 붙습니다 | 앱을 끄고, 작업 관리자에서 그 `node.exe`를 끝낸 뒤 켭니다 |
+| 세션을 열면 빨간 `agent failed to start`와 **대화 다시 불러오기**가 보이고 메시지가 보내지지 않음(API는 502) | 모델을 아직 고르지 않았습니다: `logs\agent-server.log`에 `Model "internal/unset" not found`. 같은 문구는 Pi를 띄우지 못한 다른 때에도 나오므로 로그로 가립니다 | 순서 4, 5를 합니다 |
 | 설치 때 SmartScreen "PC를 보호했습니다" | 설치 파일에 코드 서명이 없습니다 | "추가 정보" → "실행" |
 
 ### 참고
 
-- **데이터 폴더 바꾸기:** 환경 변수 `MAGENTA_COWORK_DATA`를 폴더 경로로 정하고 앱을 켭니다(시험과 개발용). 그 폴더가 기본 `%LOCALAPPDATA%\MagentaCowork\` 대신 쓰입니다. 앱을 같은 폴더로 두 번 켜면 두 번째는 첫 창을 앞으로 가져오고 끝납니다.
+- **데이터 폴더 바꾸기:** 환경 변수 `MAGENTA_COWORK_DATA`를 폴더 경로로 정하고 앱을 켭니다(시험과 개발용). 그 폴더가 기본 `%LOCALAPPDATA%\MagentaCowork\` 대신 쓰입니다. 앱을 같은 폴더로 두 번 켜면 두 번째는 바로 끝나고, 첫 창이 최소화돼 있었으면 다시 펼칩니다.
 - **보안:** 앱은 `ALLOW_FREE_PROFILES=1`로 뜹니다. 같은 PC의 다른 Windows 계정과 다른 프로그램도 `127.0.0.1`의 두 포트에 접속할 수 있고, 비밀번호를 바꾸기 전에는 첫 로그인 값이 누구에게나 알려진 값입니다. 자세한 것은 `docs/desktop-app-cautions.md`.
-- **창:** 메뉴와 주소창이 없습니다. 화면 밖 주소(`http`, `https`)의 링크와 새 창은 PC의 기본 브라우저로 열립니다.
+- **창:** 메뉴와 주소창이 없습니다. 창은 관문의 웹 화면(주소 `/`와 그 뒤의 `#화면`)에만 머뭅니다. 답에 든 링크가 관문의 다른 경로(`/v1/sessions`, `/healthz` 등)를 가리키면 눌러도 아무 일이 없습니다. 다른 주소의 `http`·`https` 링크와 새 창은 PC의 기본 브라우저로, `mailto:` 링크는 기본 메일 프로그램으로 열고, `file:`이나 그 밖의 형식의 링크는 열지 않습니다. 앱은 웹 화면에 브라우저 권한을 주지 않습니다(복사 단추에 필요한 클립보드 쓰기만 줍니다). 대화 **내보내기**는 저장 위치를 묻는 Windows 창을 띄웁니다.

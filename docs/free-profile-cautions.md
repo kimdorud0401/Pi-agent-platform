@@ -40,7 +40,7 @@
 
 ## 운영자가 할 일
 
-- 단일 노드 실행기(`tools/single-node.mjs`)는 설정 파일에 `ALLOW_FREE_PROFILES=1`이 있으면 처음 켤 때 자유 프로파일 `free`를 `default`와 함께 만듭니다(`<NFS>/agent/profiles/`가 비어 있고 `<NFS>/agent/.default-profiles`가 없을 때만, runbook 16장). 그 설정을 켠 사람이 자유 프로파일을 받는 것이 아니면 켜기 전에 확인합니다. 모델은 아직 없는 `internal/unset`이라 모델을 고르기 전에는 세션이 모델 오류로 답합니다.
+- 단일 노드 실행기(`tools/single-node.mjs`)는 설정 파일에 `ALLOW_FREE_PROFILES=1`이 있으면 처음 켤 때 자유 프로파일 `free`를 `default`와 함께 만듭니다(`<NFS>/agent/profiles/`가 비어 있고 `<NFS>/agent/.default-profiles`가 없을 때만, runbook 16장). 그 설정을 켠 사람이 자유 프로파일을 받는 것이 아니면 켜기 전에 확인합니다. 모델은 아직 없는 `internal/unset`이라 모델을 고르기 전에는 Pi가 뜨지 못합니다. 세션을 열거나 메시지를 보내면 502 `agent failed to start`이고, 까닭은 에이전트 서버 로그의 `Model "internal/unset" not found`에만 있습니다(데스크탑 앱에서 확인, runbook 25장).
 - 서버 계정의 OS 권한을 줄입니다. 관리자 권한(root, Administrators)으로 돌리지 않습니다. 스크립트 뿌리와 설치 폴더는 관리자 계정 소유로 두고 서버 계정에는 읽기와 실행만 줍니다. 서버 계정이 꼭 써야 하는 곳(`<NFS>/agent/`, `LOCAL_RUN_DIR`)은 막을 수 없다는 것을 받아들입니다.
 - 이 프로파일은 믿을 수 있는 키와 사용자에게만 줍니다. 그 사람은 사실상 서버 계정을 쓰는 것과 같습니다.
 - `ALLOW_FREE_PROFILES`는 에이전트 서버마다 읽습니다. 모든 서버에 같은 값을 줍니다. 값이 다르면 같은 세션이 어느 서버가 맡느냐에 따라 시작되거나 422로 거절됩니다.

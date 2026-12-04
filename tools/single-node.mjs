@@ -2,7 +2,7 @@
 // usage: node tools/single-node.mjs [settings file, default single-node.env]
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
@@ -47,6 +47,7 @@ for (const d of ["runtime/pi", "profiles", "sessions", "servers", "auth", "lots"
 const PI_PKG = "node_modules/@earendil-works/pi-coding-agent";
 const PI_CLI = `${PI_PKG}/dist/bundle/cli.js`;
 const piSrc = process.env.SINGLE_NODE_PI_SRC || path.join(repo, "tools", "pi-runtime"); // test seam: tests point it at a small fake
+let piVersion = ""; // set once that version is installed under NFS_ROOT
 if (existsSync(path.join(piSrc, PI_CLI))) {
   const version = JSON.parse(readFileSync(path.join(piSrc, PI_PKG, "package.json"), "utf8")).version;
   const dest = path.join(nfs, "agent", "runtime", "pi", version);
@@ -59,7 +60,34 @@ if (existsSync(path.join(piSrc, PI_CLI))) {
     renameSync(tmp, dest);
     console.log(`[start] installed Pi ${version} to ${dest}`);
   }
+  if (existsSync(path.join(dest, PI_CLI))) piVersion = version;
 } else console.log("[start] tools/pi-runtime is not installed: Pi is not seeded into NFS_ROOT (install it with: npm run setup:pi)");
+// First start only: a read-only "default" profile (and "free" with ALLOW_FREE_PROFILES=1), shaped like the admin screen's new profile
+// (src/gateway/admin.ts; test/tools/single-node.test.ts loads them through loadProfile). The marker keeps deleted ones from coming back.
+// "internal/unset" names no model: the admin registers a model server, then picks one on the profile's model screen.
+function seedProfiles(version) {
+  const agent = path.join(nfs, "agent"), marker = path.join(agent, ".default-profiles"), root = path.join(agent, "profiles");
+  const has = readdirSync(root, { withFileTypes: true }).some((e) => e.isDirectory() && existsSync(path.join(root, e.name, "profile.json")));
+  if (existsSync(marker)) return;
+  if (!has) {
+    const [major, minor] = version.split(".").map(Number);
+    const v15 = major > 1 || (major === 1 && minor >= 5);
+    const base = { agent: "pi", runtimeVersion: version, model: "internal/unset", tools: ["read", "grep", "find", "ls"], isolation: "account", allowShellWithoutContainer: false, ...(v15 ? { piContextFiles: false, piMcp: false, piExtensions: false } : {}) };
+    const made = [];
+    for (const [name, extra] of [["default", {}], ...(cfg.ALLOW_FREE_PROFILES === "1" ? [["free", { free: true }]] : [])]) {
+      const dir = path.join(root, name);
+      mkdirSync(path.join(dir, "agent"), { recursive: true }); // a folder left by a crash has no profile.json and is not listed, so it is reused
+      writeFileSync(path.join(dir, "agent", "SYSTEM.md"), "");
+      writeFileSync(path.join(dir, "profile.json.tmp"), JSON.stringify({ ...base, ...extra }, null, 2));
+      renameSync(path.join(dir, "profile.json.tmp"), path.join(dir, "profile.json")); // last: the profile is listed only once it is complete
+      made.push(name);
+    }
+    console.log(`[start] created profile ${made.join(" and ")} (model internal/unset: register a model server in the admin screen, then pick a model for each)`);
+  }
+  writeFileSync(marker, "");
+}
+// shortcut: a crash between the two profile.json renames leaves only "default"; add "free" by hand (admin screen) in that rare case.
+if (piVersion) seedProfiles(piVersion);
 mkdirSync(logs, { recursive: true });
 mkdirSync(runLogs, { recursive: true });
 if (!existsSync(path.join(repo, "web", "dist", "index.html"))) console.log("[start] web/dist is missing: the gateway serves the API only (build it with: npm run build:web)");
@@ -131,6 +159,7 @@ function stop(code = 0) {
 process.on("SIGINT", () => stop(0));
 process.on("SIGTERM", () => stop(0));
 process.on("message", (m) => { if (m === "stop") stop(0); }); // test seam: a portable stop
+process.on("disconnect", () => stop(0)); // the parent (the desktop app) is gone: only fires when started with an IPC channel, never from start.bat
 
 // Agent server first, so the gateway finds it on its first request.
 for (const s of services) run(s);

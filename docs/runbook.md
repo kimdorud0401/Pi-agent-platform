@@ -808,6 +808,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `LOG_ROOT` | 예 | | 원본 로그 경로 |
 | `INTERNAL_TOKEN` | 예 | | 관문과 에이전트 서버가 함께 쓰는 비밀값 |
 | `PORT` | 아니오 | 8080 | 1~65535 정수 |
+| `LISTEN_HOST` | 아니오 | 비움(`0.0.0.0`) | 듣는 IP 주소. 비우면 모든 인터페이스입니다. `127.0.0.1`이면 이 PC 안에서만 접속합니다. IP 주소가 아니면(`localhost` 같은 이름 포함) 시작 실패 `invalid LISTEN_HOST (need an IP address such as 127.0.0.1): <값>`. 관문이 에이전트 서버에 닿는 주소는 `ADVERTISE_ADDR`이므로 `LISTEN_HOST`로 닿지 않게 하지 않습니다 |
 | `PUBLIC_URL` | `COOKIE_SECRET`을 쓰면 예 | | 사용자가 브라우저로 여는 주소. 접속 주소가 여럿이면(프록시 이름이 둘 이상, 내부·외부 주소) 쉼표로 나눠 모두 적습니다(예: `https://agent.example,https://agent.corp:8443`). 검사를 끄는 값은 없습니다(쿠키 로그인을 다른 사이트의 요청에서 지키는 장치입니다). 브라우저 주소창의 origin이 그중 하나와 **정확히 같아야** 합니다. 다르면 쿠키로 로그인한 상태의 모든 POST가 403 `cross-site request`이고, 로그인 화면에 "접속 주소(…)가 서버 설정(PUBLIC_URL)과 달라 요청이 거절되었습니다…"가 나옵니다("정지된 계정입니다"는 `account disabled`일 때만 나옵니다). 운영에서는 `https://`를 씁니다(TLS는 앞단 프록시에서 끝내도 됩니다). `http://`이면 `COOKIE_SECURE=false`가 없을 때 시작에 실패합니다 |
 | `COOKIE_SECRET` | 아니오 | | 로그인 쿠키 서명 비밀값이자 인증키 원문의 암호화 키. 32바이트 이상. 없으면 쿠키 로그인과 `/auth`가 꺼지고 새 키는 해시만 남습니다. 바꾸면 기존 키의 원문을 화면에서 볼 수 없습니다(키는 계속 동작). 관문이 여러 대면 모두 같은 값을 씁니다 |
 | `ADMIN_SUBJECTS` | 아니오 | | 관리자로 둘 사번 목록(쉼표로 구분) |
@@ -832,6 +833,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `NFS_ROOT`, `LOG_ROOT`, `INTERNAL_TOKEN` | 예 | | 관문과 같은 값. `NFS_ROOT`는 관문과 같은 절대 경로여야 합니다(관문이 첨부 파일의 절대 경로를 메시지에 적어 보냅니다) |
 | `ADVERTISE_ADDR` | 예 | | 관문이 접속할 `host:port`. 서버 식별자로도 쓰이므로 서버마다 달라야 합니다 |
 | `PORT` | 아니오 | 8081 | 1~65535 정수. `ADVERTISE_ADDR`의 포트와 같게 합니다 |
+| `LISTEN_HOST` | 아니오 | 비움(`0.0.0.0`) | 듣는 IP 주소. 비우면 모든 인터페이스입니다. `127.0.0.1`이면 이 PC 안에서만 접속합니다. IP 주소가 아니면(`localhost` 같은 이름 포함) 시작 실패 `invalid LISTEN_HOST (need an IP address such as 127.0.0.1): <값>`. 관문이 에이전트 서버에 닿는 주소는 `ADVERTISE_ADDR`이므로 `LISTEN_HOST`로 닿지 않게 하지 않습니다 |
 | `MAX_ACTIVE` | 아니오 | 50 | 동시에 떠 있는 Pi 프로세스의 상한. 1 이상의 정수가 아니면 시작 실패 |
 | `DRAIN_SEC` | 아니오 | 60 | 종료 신호를 받은 뒤 진행 중인 답을 기다리는 최대 시간(초, 0~3600). 0이면 기다리지 않고 바로 내립니다. 서비스 관리 도구의 종료 제한(systemd `TimeoutStopSec`)을 이 값보다 20초 이상 크게 둡니다 |
 | `SESSION_RETENTION_DAYS` | 아니오 | 끔 | 정수 1~3650. 마지막 사용(`lastUsedAt`)이 이 일수보다 오래된 세션을 시작할 때와 24시간마다 지웁니다(권장 90). 이 서버가 쓰는 중이거나 다른 서버가 쥔 세션은 건너뜁니다. 손으로 정리하려면 관리 화면 **세션**을 씁니다 |
@@ -2382,6 +2384,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `BRIDGE_KEY` | 예 | | 관문 인증키(위 1단계) |
 | `NFS_ROOT` | 예 | | 상태 파일 위치(`<NFS_ROOT>/agent/bridge/`). 서비스 계정에 쓰기 권한이 있어야 합니다 |
 | `PORT` | 아니오 | 8083 | 1~65535 정수 |
+| `LISTEN_HOST` | 아니오 | 비움(`0.0.0.0`) | 듣는 IP 주소. 비우면 모든 인터페이스입니다. `127.0.0.1`이면 이 PC 안에서만 접속합니다. IP 주소가 아니면(`localhost` 같은 이름 포함) 시작 실패 `invalid LISTEN_HOST (need an IP address such as 127.0.0.1): <값>`. 관문이 에이전트 서버에 닿는 주소는 `ADVERTISE_ADDR`이므로 `LISTEN_HOST`로 닿지 않게 하지 않습니다 |
 | `BRIDGE_ADAPTER` | 아니오 | `webhook` | 연결부 이름. 지금은 `webhook`만 있습니다. 빈 값으로 두면 기본값이 아니라 시작 거부입니다 |
 | `BRIDGE_WEBHOOK_SECRET` | `webhook`에서 예 | | 서명 비밀값. 32바이트 이상 |
 | `BRIDGE_REPLY_URL` | `webhook`에서 예 | | 답을 보낼 `http://` 또는 `https://` 주소 |
@@ -2497,6 +2500,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
    ```
    실행기(`tools/single-node.mjs`)는 Node와 `node_modules`가 있는지 먼저 보고, 없으면 이유를 출력하고 끝납니다.
    `tools/pi-runtime/`에 Pi가 설치되어 있고 `<NFS_ROOT>/agent/runtime/pi/<버전>` 폴더가 아직 없으면, 그 폴더를 통째로 복사하고 `[start] installed Pi <버전> to <경로>`를 출력합니다(처음 한 번, 수십 초 걸릴 수 있습니다). 옆 폴더(`<버전>.tmp-<pid>`)에 복사한 뒤 이름을 바꾸므로, 중간에 끊겨도 반쯤 된 폴더가 설치된 것으로 보이지 않습니다. 버전 폴더가 이미 있으면 건드리지 않습니다.
+   Pi가 `<NFS_ROOT>/agent/runtime/pi/<버전>`에 있고 `<NFS_ROOT>/agent/profiles/`에 프로파일이 하나도 없고 `<NFS_ROOT>/agent/.default-profiles` 표시 파일도 없으면, 처음 한 번 프로파일 `default`를 만들고 `[start] created profile default (model internal/unset: register a model server in the admin screen, then pick a model for each)`를 출력합니다. 설정 파일에 `ALLOW_FREE_PROFILES=1`이 있으면 자유 프로파일 `free`(`"free": true`, 19장)도 만듭니다. `default`는 관리 화면에서 새로 만든 프로파일과 같은 내용입니다(읽기 도구 `read`·`grep`·`find`·`ls`, `"isolation": "account"`, 빈 `SYSTEM.md`). 모델은 `internal/unset`처럼 아직 없는 이름이라, 관리 화면 **모델 서버**에서 서버를 등록한 뒤 각 프로파일의 **사용할 모델**에서 모델을 고르기 전까지 메시지는 모델 오류로 답합니다. 표시 파일을 남기므로 관리자가 지운 프로파일은 되살아나지 않고, 프로파일이 이미 있으면 아무것도 만들지 않습니다. `start.bat`으로 처음 띄우는 서버 설치도 같습니다.
 
 2. 처음 실행하면 저장소에 `single-node.env`가 생깁니다. 실행기가 `single-node.env.example`을 복사하고, `NFS_ROOT` 기본값을 적고, 비어 있는 `INTERNAL_TOKEN`·`COOKIE_SECRET`·`BRIDGE_SEND_TOKEN`을 무작위 값으로 채웁니다.
 
@@ -2506,7 +2510,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 4. 모델, 메신저 등 필요한 값을 `single-node.env`에 넣고 실행기를 다시 시작합니다(아래 "참고: 설정 파일").
 
-5. 멈출 때는 Ctrl+C(또는 Linux에서 `kill <실행기 pid>`)를 씁니다. 모든 서비스를 끄고 끝납니다. Linux는 정상 종료를 15초 기다리고, Windows는 바로 끕니다(진행 중인 답은 잃습니다).
+5. 멈출 때는 Ctrl+C(또는 Linux에서 `kill <실행기 pid>`)를 씁니다. 모든 서비스를 끄고 끝납니다. 실행기를 IPC 통로(Node의 `fork`)와 함께 띄운 부모 프로세스가 끝나서 그 통로가 끊겨도 같은 순서로 서비스를 내리고 0으로 끝납니다(`start.bat`·`start.sh`은 통로 없이 띄우므로 해당 없음). Linux는 정상 종료를 15초 기다리고, Windows는 바로 끕니다(진행 중인 답은 잃습니다).
 
 주의: Windows에서 작업 관리자로 실행기만 강제 종료하면 서비스가 남습니다. 창을 닫거나 Ctrl+C를 씁니다.
 
@@ -2531,6 +2535,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `[start] web/dist is missing: the gateway serves the API only (build it with: npm run build:web)` | 화면을 빌드하지 않았습니다 | `npm run build:web`을 합니다 |
 | `[start] log-structurer not started (profile "<이름>" not found under NFS_ROOT/agent/profiles; create it, then restart)` | 위키 프로파일이 없습니다 | 위키가 필요하면 프로파일을 만들고 실행기를 다시 시작합니다(14장) |
 | `[start] messenger-bridge not started (BRIDGE_KEY is empty)` | 메신저 키가 없습니다 | 메신저가 필요하면 키를 넣습니다(15장) |
+| 서비스의 `invalid LISTEN_HOST (need an IP address such as 127.0.0.1): …` | `LISTEN_HOST`가 IP 주소가 아닙니다 | `127.0.0.1` 같은 IP 주소를 쓰거나 비웁니다 |
 | 다른 PC에서 로그인하면 POST가 403 | `PUBLIC_URL`이 그 PC가 여는 주소와 다릅니다 | `PUBLIC_URL`을 그 주소로 바꿉니다 |
 | https로 바꿨는데 로그인이 유지되지 않음 | 설정 파일에 `COOKIE_SECURE=false`를 직접 적어 두었습니다(예시 파일은 비어 있어 https면 저절로 켜집니다) | 그 줄을 비우거나 `true`로 바꿉니다 |
 | `EXTRA_PATH_ROOTS: "<경로>" overlaps a folder that must stay private` | 추가 경로 루트가 설치 폴더나 데이터 폴더를 품습니다 | 설치 폴더 밖의 폴더를 루트로 씁니다(19장) |
@@ -2544,6 +2549,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - `LOG_ROOT`, `RUN_LOG_DIR`(서비스 로그 폴더)의 기본은 저장소 아래 `data/lot-logs`, `data/run-logs`입니다.
 - 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`, `session-groups`와 로그 폴더)는 실행기가 만듭니다.
 - **포트**: `GATEWAY_PORT`(기본 8080), `AGENT_PORT`(기본 8081), `BRIDGE_PORT`(기본 8083). 밖에서 접속하는 것은 관문뿐입니다.
+- **`LISTEN_HOST`**: 서비스가 듣는 IP 주소입니다. 비우면 `0.0.0.0`(모든 인터페이스)이고, `127.0.0.1`이면 이 PC 안에서만 접속합니다. 실행기가 서비스끼리 잇는 주소(`ADVERTISE_ADDR`, `GATEWAY_URL`, `BRIDGE_URL`)는 `127.0.0.1`이므로 `127.0.0.1`이나 `0.0.0.0`을 씁니다. 다른 주소(예: LAN 주소)를 주면 서비스끼리 닿지 못합니다.
 - **띄우는 것**:
   - 에이전트 서버: `PORT=<AGENT_PORT>`, `ADVERTISE_ADDR=127.0.0.1:<AGENT_PORT>`, `DRAIN_SEC`은 파일에 없으면 10초(실행기의 15초 종료 대기 안에 끝나도록).
   - 관문: `PORT=<GATEWAY_PORT>`, 파일의 `BRIDGE_SEND_TOKEN`. 메신저 연결도 띄우면(`BRIDGE_KEY`가 있으면) `BRIDGE_URL`을 `http://127.0.0.1:<BRIDGE_PORT>`로 자동(파일에 `BRIDGE_URL`이 있으면 그 값). 메신저 연결도 파일의 `BRIDGE_SEND_TOKEN`을 받으므로 예약의 답을 대화방에 보낼 수 있습니다(24장). `BRIDGE_SEND_TOKEN`은 관문과 메신저 연결에만 넘기고, 그 밖의 설정은 비밀값을 포함해 모든 서비스가 같이 받습니다.
@@ -3629,6 +3635,7 @@ npm run start:review-bridge
 | `GITHUB_WEBHOOK_SECRET` | 둘 중 하나 이상 | | 있으면 웹훅 입구를 엽니다. 32바이트 이상 |
 | `REVIEW_TRIGGER_KEY` | 둘 중 하나 이상 | | 있으면 Actions 입구를 엽니다. 32바이트 이상 |
 | `PORT` | 아니오 | 8084 | 1~65535 |
+| `LISTEN_HOST` | 아니오 | 비움(`0.0.0.0`) | 듣는 IP 주소. 비우면 모든 인터페이스입니다. `127.0.0.1`이면 이 PC 안에서만 접속합니다. IP 주소가 아니면(`localhost` 같은 이름 포함) 시작 실패 `invalid LISTEN_HOST (need an IP address such as 127.0.0.1): <값>`. 관문이 에이전트 서버에 닿는 주소는 `ADVERTISE_ADDR`이므로 `LISTEN_HOST`로 닿지 않게 하지 않습니다 |
 | `REVIEW_TIMEOUT_SEC` | 아니오 | 600 | 리뷰 한 번(메시지 한 턴)의 제한 시간. 1~3600. 관문에 `timeoutSec`로 넘깁니다 |
 | `MAX_PARALLEL_REVIEWS` | 아니오 | 2 | 동시에 도는 리뷰 수. 1~20. 넘으면 줄을 섭니다 |
 

@@ -275,6 +275,32 @@ test("roots가 있으면 roots 없음 알림이 없다", async () => {
   fs.rmSync(file, { force: true });
 });
 
+test("anySource: roots 없이 어디 있는 폴더든 쓰고, 비공개 폴더·스크립트 뿌리와 겹치면 빼며, roots 없음 알림은 없다", async () => {
+  const priv = path.join(nfs, "agent", "secret"), S = path.join(tmp, "scripts");
+  fs.mkdirSync(priv, { recursive: true }); fs.mkdirSync(S, { recursive: true });
+  write([item({ name: "far", source: path.join(tmp, "outside") }), item({ name: "priv", source: priv }), item({ name: "s", source: S }), item({ name: "gone", source: path.join(tmp, "nowhere") })]);
+  const logs: string[] = [];
+  const lib = createLibrary({ nfsRoot: nfs, logRoot, roots: [], forbidden: [path.join(nfs, "agent"), logRoot, S], scriptRoot: S, anySource: true, log: (m) => logs.push(m) });
+  const cs = await lib.categories();
+  assert.deepEqual(cs.map((c) => c.name), ["lot", "far"]);
+  assert.equal(cs[1].sourceRoot, path.join(tmp, "outside"));
+  assert.deepEqual(logs.sort(), [
+    'library category "gone" left out: its source is not an existing folder, or overlaps a private folder',
+    'library category "priv" left out: its source is not an existing folder, or overlaps a private folder',
+    'library category "s" left out: its source overlaps the script root (SCRIPT_ROOT)',
+  ]);
+  // Off (the default) keeps today's behaviour: no roots, nothing used.
+  const off = make([], [path.join(nfs, "agent"), logRoot]);
+  assert.deepEqual((await off.lib.categories()).map((c) => c.name), ["lot"]);
+  assert.deepEqual(off.logs, [NOROOTS(4)]);
+  // Off with roots: a source outside them is still left out, with today's text.
+  write([item({ name: "ok" }), item({ name: "far", source: path.join(tmp, "outside") })]);
+  const withRoots = make();
+  assert.deepEqual((await withRoots.lib.categories()).map((c) => c.name), ["lot", "ok"]);
+  assert.deepEqual(withRoots.logs, ['library category "far" left out: its source is not an existing folder inside the library roots, or overlaps a private folder']);
+  fs.rmSync(file, { force: true });
+});
+
 test("registry()만 부르면 roots가 비어도 알림이 없다", async () => {
   write([item({ name: "one" })]);
   const { lib, logs } = make([], []);

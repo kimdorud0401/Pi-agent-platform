@@ -82,7 +82,8 @@ export function parseLibrary(text: string): RawCategory[] {
 }
 
 // scriptRoot: SCRIPT_ROOT; a category whose source overlaps it is left out with its own warning (its scripts may hold credentials).
-export type LibraryConfig = { nfsRoot: string; logRoot: string; roots: string[]; forbidden: string[]; scriptRoot?: string; log: (m: string) => void;
+// anySource: LIBRARY_ANY_SOURCE=true; a source may be any existing folder without roots, every other check stays.
+export type LibraryConfig = { nfsRoot: string; logRoot: string; roots: string[]; forbidden: string[]; scriptRoot?: string; anySource?: boolean; log: (m: string) => void;
   _pause?: (at: "read" | "build", seq: number) => Promise<void>; // test only: holds a call right after its read and right before its result is kept, to try the read-order guards
 };
 export type Library = {
@@ -135,16 +136,17 @@ export function createLibrary(cfg: LibraryConfig): Library & LibraryRegistry {
       const my = ++seq, raw = await read(my);
       const out: Category[] = [lotOf(raw)];
       // Only categories() logs this; the gateway calls it only for its source view, which is off without roots, so it never logs it.
-      const unused = cfg.roots.length === 0 ? raw.filter((c) => c.name !== "lot").length : 0;
+      const off = cfg.roots.length === 0 && !cfg.anySource;
+      const unused = off ? raw.filter((c) => c.name !== "lot").length : 0;
       if (unused) logOnce("noroots", `library: ${unused} registered categories are not used on this server because LIBRARY_ROOTS is not set`); else logged.delete("noroots");
       for (const c of raw) {
-        if (c.name === "lot" || cfg.roots.length === 0) continue;
+        if (c.name === "lot" || off) continue;
         if (cfg.scriptRoot && await overlapsReal(c.source!, cfg.scriptRoot)) { logOnce(`cat:${c.name}`, `library category "${c.name}" left out: its source overlaps the script root (SCRIPT_ROOT)`); continue; }
         try {
-          const [r] = await resolveExtraPaths([{ path: c.source! }], cfg.roots, cfg.forbidden);
+          const [r] = await resolveExtraPaths([{ path: c.source! }], cfg.roots, cfg.forbidden, cfg.anySource);
           logged.delete(`cat:${c.name}`);
           out.push({ name: c.name, description: c.description!, wiki: c.wiki ?? false, guide: c.guide, profiles: c.profiles ?? [], ...wikiOpts(c), builtin: false, sourceRoot: r.path, outRoot: path.join(p.libraryRoot, c.name) });
-        } catch { logOnce(`cat:${c.name}`, `library category "${c.name}" left out: its source is not an existing folder inside the library roots, or overlaps a private folder`); }
+        } catch { logOnce(`cat:${c.name}`, `library category "${c.name}" left out: its source is not an existing folder${cfg.anySource ? "" : " inside the library roots"}, or overlaps a private folder`); }
       }
       // Symlinks can make two different texts one folder; the later one in file order goes.
       const kept = out.filter((c, i) => {

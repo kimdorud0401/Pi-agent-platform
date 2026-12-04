@@ -106,9 +106,10 @@ export function parseExtraRoots(raw: string | undefined, forbidden: string[], na
   return roots;
 }
 
-export async function resolveExtraPaths(items: ExtraPath[], roots: string[], forbidden: string[]): Promise<ExtraPath[]> {
+// anyRoot (LIBRARY_ANY_SOURCE): drops only the "inside a root" rule; every other check stays.
+export async function resolveExtraPaths(items: ExtraPath[], roots: string[], forbidden: string[], anyRoot = false): Promise<ExtraPath[]> {
   const fail = (why: string): never => { throw Object.assign(new Error(why), { statusCode: 422 }); };
-  if (roots.length === 0) fail("extra paths are not enabled on this server");
+  if (roots.length === 0 && !anyRoot) fail("extra paths are not enabled on this server");
   const bad = extraPathsShape(items);
   if (bad) fail(`extra paths: ${bad}`);
   const realRoots = await Promise.all(roots.map(resolveRealAsync));
@@ -127,7 +128,7 @@ export async function resolveExtraPaths(items: ExtraPath[], roots: string[], for
     // The guard splits its root lists on the separator, so a real path holding it would turn into two roots.
     // Paths go into the system prompt line by line, so a control character (a newline in a folder name) would inject a line.
     if (real.includes(path.delimiter) || /[\x00-\x1f\x7f]/.test(real)) unusable(it.path);
-    if (!realRoots.some((r) => inside(real, r)) || overlaps(real, realForbidden)) unusable(it.path);
+    if ((!anyRoot && !realRoots.some((r) => inside(real, r))) || overlaps(real, realForbidden)) unusable(it.path);
     out.push({ ...it, path: real });
   }
   return out;

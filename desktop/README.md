@@ -77,7 +77,7 @@ npm --prefix desktop run dist
 
 ## `cowork.env`에서 앱이 덮어쓰는 값
 
-앱은 켤 때마다 아래 열 개의 줄만 다시 씁니다(`lib/settings.mjs`의 `ownedSettings`와 `setKeys`). 그 줄이 없거나 주석뿐이면 파일 끝에 새 줄을 더하고, 다른 줄은 한 글자도 바꾸지 않습니다. 이 열 개를 고쳐도 다음에 켤 때 되돌아옵니다.
+앱은 켤 때마다 아래 열한 개의 줄만 다시 씁니다(`lib/settings.mjs`의 `ownedSettings`와 `setKeys`). 그 줄이 없거나 주석뿐이면 파일 끝에 새 줄을 더하고, 다른 줄은 한 글자도 바꾸지 않습니다. 이 열한 개를 고쳐도 다음에 켤 때 되돌아옵니다.
 
 값은 따옴표로 감싸 씁니다(`NFS_ROOT='C:/Users/.../nfs'`). 따옴표가 없으면 실행기가 쓰는 `node:util`의 `parseEnv`가 `#` 뒤를 주석으로 잘라, 사용자 이름이나 폴더 이름에 `#`이 있을 때 모든 경로가 틀어집니다. 작은따옴표를 쓰고, 값에 작은따옴표가 있으면 `` ` ``, 그것도 있으면 큰따옴표를 씁니다(큰따옴표 안에서는 `\n`이 줄바꿈으로 바뀌므로 그런 값에는 쓰지 않습니다). 어느 것으로도 그대로 되읽히지 않는 값이면 앱은 설정 파일을 쓰지 않고 실패 화면에 "cowork.env에 NFS_ROOT 값을 쓸 수 없습니다: <값>"을 보입니다. Windows 경로에는 큰따옴표가 들어갈 수 없으므로 데이터 폴더 경로로는 이 경우가 생기지 않습니다(`setKeys`가 멈추는 것만 자동 시험합니다).
 
@@ -92,6 +92,7 @@ npm --prefix desktop run dist
 | `PUBLIC_URL` | `http://127.0.0.1:<GATEWAY_PORT>`(창이 여는 주소와 같은 문자열) |
 | `LISTEN_HOST` | `127.0.0.1` |
 | `ALLOW_FREE_PROFILES` | `1` |
+| `LIBRARY_ANY_SOURCE` | `true`. 라이브러리 카테고리의 원본이 `LIBRARY_ROOTS` 없이 이 PC의 어느 폴더든 될 수 있습니다(금지 구역은 빠짐. `docs/runbook.md` 25장 "라이브러리") |
 
 그 밖의 값(모델, 메신저, `MAX_ACTIVE` 등)은 `cowork.env`를 메모장으로 고치고 앱을 다시 켜면 됩니다. 값의 뜻은 `docs/runbook.md` 16장과 `single-node.env.example`에 있습니다.
 

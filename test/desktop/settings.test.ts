@@ -60,4 +60,6 @@ test("앱이 정하는 값: 모든 경로는 데이터 폴더 아래 절대 경�
   assert.equal(s.PUBLIC_URL, gatewayUrl(47080));
   assert.equal(s.PUBLIC_URL, "http://127.0.0.1:47080");
   assert.deepEqual([s.GATEWAY_PORT, s.AGENT_PORT, s.LISTEN_HOST, s.ALLOW_FREE_PROFILES], ["47080", "47081", "127.0.0.1", "1"]);
+  assert.equal(s.LIBRARY_ANY_SOURCE, "true");
+  assert.equal(Object.keys(s).length, 11);
 });

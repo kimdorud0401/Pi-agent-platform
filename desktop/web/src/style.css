@@ -473,3 +473,24 @@ table.data table.data { background: var(--bg); border: 1px solid var(--line); bo
 .list > li.ws > svg.i { color: var(--dim); }
 .list > li.ws .badge { font-weight: 400; }
 .list > li.ws .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Settings: its own list on the left, the body on the right */
+.settings { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.settings > .admin { flex: 1; min-width: 0; }
+.start-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.status-text { color: var(--success); font-size: var(--fs-sm); }
+.err-text { color: var(--danger); font-size: var(--fs-sm); }
+.about { display: grid; gap: var(--s-3); justify-items: start; }
+.about img { width: 320px; height: auto; }
+
+/* Empty chat: the orb behind, the title, input and start cards in the lower half */
+.start { position: relative; margin-top: auto; width: 100%; max-width: var(--read-w); align-self: center; padding: 0 var(--s-5) var(--s-5); display: grid; gap: var(--s-3); }
+.start h2 { text-align: center; font-size: var(--fs-xl); font-weight: 600; }
+.start .composer textarea { max-height: 160px; }
+.start-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3); }
+.start-cards li { display: contents; }
+.start-card { display: grid; justify-content: stretch; gap: 4px; align-content: start; justify-items: start; height: auto; min-height: 64px; padding: var(--s-3); text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); font-weight: 400; }
+.start-card:hover:not(:disabled) { background: var(--raise); }
+.start-card b { font-weight: 600; font-size: var(--fs-sm); color: var(--text); }
+.start-card span { font-size: var(--fs-xs); color: var(--dim); text-align: left; }
+.start .hint a { color: var(--acc-text); }

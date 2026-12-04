@@ -31,7 +31,7 @@ const userStats = (l: Line[]): Seen => { const u = l.filter((x) => x.role === "u
 const toolState = (t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
 
 // modelSlot: the top bar spot for the model select (the select and its locking stay here).
-export function Chat({ session, models, modelSlot, onMeta }: { session: SessionMeta; models: string[]; modelSlot: HTMLElement | null; onMeta: (m: SessionMeta) => void }) {
+export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }: { session: SessionMeta; models: string[]; modelSlot: HTMLElement | null; first?: string; onFirstSent: () => void; onMeta: (m: SessionMeta) => void }) {
   const base = `/v1/sessions/${session.profile}/${session.id}`;
   const [model, setModel] = useState(session.model ?? "");
   // A chosen model no longer in the profile shows the default (the server falls back the same way); recomputed when the list reloads.
@@ -61,6 +61,7 @@ export function Chat({ session, models, modelSlot, onMeta }: { session: SessionM
   const [files, setFiles] = useState<string[]>([]), [uploading, setUploading] = useState(0); // uploaded names for the next message
   const [remote, setRemote] = useState(false); // a turn runs on the server that this page does not stream (reload, other tab, lost connection)
   const locked = busy || remote;
+  const firstMsg = useRef(first); // the empty chat made this session for this message: sent once, after the first history read
   const pending = useRef<Sent | null>(null); // a send whose outcome is not known yet
   const known = useRef<Seen>({ users: 0, last: undefined }); // the server's user lines as last seen: the baseline a failed send is judged by
   const unsynced = useRef(true); // the server's history was not read since mount or since a failed send: a send reads it first (the baseline)
@@ -109,7 +110,14 @@ export function Chat({ session, models, modelSlot, onMeta }: { session: SessionM
       }
       if (!live) return;
       if (running) { setRemote(true); t = setTimeout(() => void poll(0), 3000); return; }
-      try { const l = await loadHistory(); if (live) synced(l); }
+      try {
+        const l = await loadHistory();
+        if (live) {
+          synced(l);
+          const m = firstMsg.current; firstMsg.current = undefined;
+          if (m) { onFirstSent(); setLines((x) => [...x, { role: "user", text: m }]); void send({ message: m, files: [] }); }
+        }
+      }
       catch (e) { if (live) { setErr(errText(e)); setFix("reload"); } }
       if (live) setRemote(false);
     };

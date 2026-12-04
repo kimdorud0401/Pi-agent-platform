@@ -53,6 +53,8 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   useEffect(() => { void reload(); }, [reload]);
   // The chat updates the selected session's meta (model switch); keep the list entry in step so reselecting it shows the same.
   useEffect(() => { if (selected) setList((l) => l.map((x) => (x.id === selected.id ? selected : x))); }, [selected]);
+  // A session made elsewhere (the empty chat) is not in the list yet: read it again.
+  useEffect(() => { if (selected && !list.some((x) => x.id === selected.id)) void reload(); }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const run = async (f: () => Promise<SessionMeta | void>) => {
     try { const s = await f(); reload(); if (s) onSelect(s); } catch (e) { setErr(errText(e)); }
   };

@@ -19,7 +19,10 @@ import { showMenu } from "./library.ts";
 import { leaveOk } from "./admin/unsaved.ts";
 import { Servers } from "./admin/Servers.tsx";
 import { Users } from "./admin/Users.tsx";
-import { PageHeader, ThemeToggle } from "./ui.tsx";
+import { bridge } from "./bridge.ts";
+import type { Card } from "./bridge.ts";
+import { ipcMessage } from "./start-cards.ts";
+import { Settings } from "./Settings.tsx";
 import { Icon } from "./icons.tsx";
 import type { IconName } from "./icons.tsx";
 import { EmptyChat } from "./EmptyChat.tsx";
@@ -49,6 +52,10 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [view, setViewState] = useState<View>(() => fromHash(me.admin));
   const [pw, setPw] = useState(false);
   const [pwMsg, setPwMsg] = useState("");
+  const [cards, setCards] = useState<Card[]>([]); // start cards from the app's file; none outside the app
+  const [cardsErr, setCardsErr] = useState("");
+  useEffect(() => { bridge()?.readCards().then((r) => { setCards(r.cards); setCardsErr(r.error ?? ""); }, (e) => setCardsErr(ipcMessage(e))); }, []);
+  const [starter, setStarter] = useState<{ id: string; text: string } | null>(null); // the first message of a session made from the empty chat
   const [modelSlot, setModelSlot] = useState<HTMLElement | null>(null); // the chat puts its model select here
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -96,7 +103,6 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           ? <select aria-label="프로파일" value={profile} onChange={(e) => { setProfile(e.target.value); setSession(null); }}>{profiles.map((n) => <option key={n}>{n}</option>)}</select>
           : <span className="chip">프로파일 · {profile}</span>)}
         <span className="model-slot" ref={setModelSlot} />
-        <ThemeToggle />
         <span className="who" title={me.subject}>{me.subject}</span>
         {me.hasPassword && <button className="ghost sm" onClick={() => { setPw(!pw); setPwMsg(""); }}>비밀번호 변경</button>}
         <button className="ghost sm" onClick={logout}>로그아웃</button>
@@ -110,9 +116,9 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         {nav}{side}
         <div className="content">
           {view === "library" && me.chat && <main className="admin"><div className="admin-inner"><Library /></div></main>}
-          {view === "settings" && <main className="admin"><div className="admin-inner"><PageHeader title={VIEWS.settings} /></div></main>}
+          {view === "settings" && <Settings cards={cards} cardsErr={cardsErr} profiles={profiles ?? []} onSaved={(c) => { setCards(c); setCardsErr(""); }} />}
           {me.admin && top === "admin" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "schedules" ? <Schedules /> :view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
-          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} modelSlot={modelSlot} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} /> : <EmptyChat />}</main>}
+          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} modelSlot={modelSlot} first={starter?.id === session.id ? starter.text : undefined} onFirstSent={() => setStarter(null)} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} /> : <EmptyChat profile={profile} cards={cards} onStart={(s, text) => { setStarter({ id: s.id, text }); setSession(s); }} />}</main>}
         </div>
       </div>
     </div>

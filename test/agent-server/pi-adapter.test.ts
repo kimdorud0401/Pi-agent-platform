@@ -627,3 +627,11 @@ test("구독 오류: 중계기의 401 낱말이 한국어 안내로 바뀌고, �
     assert.deepEqual(await h.models!(), []);
   } finally { await h.stop(); }
 });
+
+test("F6: only a process with subscription models gets NO_PROXY for the loopback relay; without them the environment is as before", () => {
+  const spec = fakeSpec();
+  const plain = piEnv(spec);
+  assert.equal("NO_PROXY" in plain || "no_proxy" in plain, false);
+  const sub = piEnv({ ...spec, profile: { ...spec.profile, subscriptionRefs: ["anthropic/claude-a"] } });
+  assert.deepEqual(sub, { ...plain, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" });
+});

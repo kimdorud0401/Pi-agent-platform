@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyServerOptions } from "fastify";
-import { HANDOFF_HEADER } from "../shared/subscription.ts";
+import { HANDOFF_HEADER, withoutRawPacket } from "../shared/subscription.ts";
 import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
@@ -49,7 +49,7 @@ const logInternal = (log: { error: (o: object) => void }, err: any) => log.error
 type P = { profile: string; id: string };
 
 export function buildAgentServer(manager: Manager, internalToken: string, opts: ServerOptions = {}): FastifyInstance {
-  const app = Fastify({ bodyLimit: 1_100_000, logger: opts.logger ?? false, ajv: { customOptions: { removeAdditional: false } } });
+  const app = Fastify({ bodyLimit: 1_100_000, logger: withoutRawPacket(opts.logger ?? false), ajv: { customOptions: { removeAdditional: false } } });
   const want = Buffer.from(internalToken);
 
   app.addHook("onRequest", async (req, reply) => {

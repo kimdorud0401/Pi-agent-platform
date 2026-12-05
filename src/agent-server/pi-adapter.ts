@@ -64,6 +64,8 @@ export function piEnv(spec: StartSpec): Record<string, string> {
   };
   const keys = ["PATH", ...(process.platform === "win32" ? ["SystemRoot", "USERPROFILE", "TEMP", "TMP"] : [])];
   for (const k of keys) if (process.env[k] !== undefined) env[k] = process.env[k]!;
+  // The relay is http://127.0.0.1:<port>; a Pi settings httpProxy would otherwise carry the call (and the dummy token) to that proxy.
+  if (spec.profile.subscriptionRefs?.length) env.NO_PROXY = env.no_proxy = "127.0.0.1";
   return env;
 }
 

@@ -305,7 +305,7 @@ pi가 낸 오류 글에 아래 낱말이 있으면 그 답의 오류를 바꿔 �
 | 가져오는 pi 파일 | OAuth 객체는 `pi-ai/dist/providers/anthropic.js`의 `anthropicProvider().auth.oauth`와 `dist/providers/openai-codex.js`의 `openaiCodexProvider().auth.oauth`. 카탈로그는 `dist/providers/*.models.js`. 판마다 한 번 가져오고, 실패는 기억하지 않는다 | `src/shared/subscription.ts:16-31`, `src/gateway/subscription-pi.ts:44-73` |
 | 시도 결과 | 끝난 시도의 결과는 끝난 뒤 15분(`LOGIN_TTL_MS`) 기억한다. 그 뒤와 다른 관문의 시도는 `gone`이다. 시작은 30초(`START_MS`) 안에 URL이나 사용자 코드가 와야 한다 | `src/gateway/subscription-login.ts:16`, `:47`, `:150-158` |
 | 관리 API의 답 | 코드 제출 성공은 `{ ok: true }`, 취소와 로그아웃도 `{ ok: true }`. 네 코드의 실패는 400 `{ error: <문구>, code }`. 모르는 제공자는 404 `unknown subscription provider`, 설치된 pi에 객체가 없으면 시작이 422 "설치된 pi가 구독 로그인을 지원하지 않습니다.", 깨진 파일은 503 "구독 로그인 파일을 읽을 수 없습니다". 카탈로그에 없는 모델은 400 `unknown model "<ref>"` | `src/gateway/subscriptions.ts:46-107`, `src/gateway/subscription-store.ts:11`, `src/gateway/model-servers.ts:56` |
-| 계획이 더한 문구 | "로그인했습니다", "로그아웃했습니다", "로그아웃할까요?", "이미 끝난 로그인입니다.", 단추 "다시 로그인", 고르기 칸의 "카탈로그에 없음" | `web/src/admin/subscription-form.ts:32`, `:66`, `web/src/admin/SubscriptionLogin.tsx:47-81`, `web/src/admin/Profiles.tsx:74-79` |
+| 계획이 더한 문구 | "로그인했습니다", "로그아웃했습니다", "로그아웃할까요?", "이미 끝난 로그인입니다.", 단추 "다시 로그인", 고르기 칸의 "카탈로그에 없음" | `web/src/admin/subscription-form.ts:32`, `:74`, `web/src/admin/SubscriptionLogin.tsx:48-82`, `web/src/admin/Profiles.tsx:74-79` |
 | 채팅 오류 통과 | 채팅 화면은 502의 글에 "구독 로그인"이 들어 있으면 그 글을 그대로 보이고 "상태 확인" 동작을 붙이지 않는다. 앱 화면도 같은 파일이다 | `web/src/chat-error.ts:17`, `desktop/web/src/chat-error.ts:17` |
 | 기록의 실패 | 세션을 다시 열면 구독 오류로 끝난 답도 "(응답 실패)"다. 한국어 문구는 보낸 그 순간에만 보인다 | `web/src/history.ts:81-82` |
 

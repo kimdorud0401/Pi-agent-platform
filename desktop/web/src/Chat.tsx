@@ -20,6 +20,7 @@ import { CopyBtn } from "./CopyBtn.tsx";
 import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
+import { firstAction, firstInput, sendLock } from "./first-send.ts";
 
 type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string; args?: unknown } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
 
@@ -46,7 +47,9 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }:
   const [ctx, setCtx] = useState<number | null | undefined>(session.contextPct); // context window use after the last turn; null/undefined: hidden
   const [lines, setLines] = useState<Line[]>([]);
   const draftKey = `${session.profile}/${session.id}`;
-  const [input, setInput] = useState(() => first ?? loadDraft(draftKey)); // a message from the empty chat shows (and is kept as this session's draft) until it is really sent
+  const [input, setInput] = useState(() => firstInput(loadDraft(draftKey), first)); // a message from the empty chat shows (and is kept as this session's draft) until it is really sent
+  const inputNow = useRef(input); inputNow.current = input; // the input as rendered, for the async first send (a closure would hold the old text)
+  const lock = useRef(sendLock());
   useEffect(() => saveDraft(draftKey, input), [draftKey, input]); // also covers the clear on send and slash picks
   const [busy, setBusy] = useState(false);
   const [cmds, setCmds] = useState<Cmd[]>([]); // "/" menu; a failed lookup just leaves it empty
@@ -115,7 +118,10 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }:
         if (live) {
           synced(l);
           const m = firstMsg.current; firstMsg.current = undefined;
-          if (m) { onFirstSent(); setInput((x) => (x === m ? "" : x)); setLines((x) => [...x, { role: "user", text: m }]); void send({ message: m, files: [] }); }
+          if (m) {
+            onFirstSent();
+            if (firstAction(m, inputNow.current) === "send") { setInput(""); setLines((x) => [...x, { role: "user", text: m }]); void send({ message: m, files: [] }); } // edited meanwhile: the user's text stays for them to send
+          }
         }
       }
       catch (e) { if (live) { setErr(errText(e)); setFix("reload"); } }
@@ -164,6 +170,10 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }:
     else if (e.type === "error") { if (e.status === 401) unauthorized(); fail(e); };
   };
   const send = async (again?: { message: string; files: string[] }) => {
+    if (!lock.current.enter()) return;
+    try { await run(again); } finally { lock.current.leave(); }
+  };
+  const run = async (again?: { message: string; files: string[] }) => {
     const message = again?.message ?? input.trim(), att = again?.files ?? files;
     if (!message || locked || switching || uploading) return;
     if (again === undefined && firstMsg.current !== undefined) { firstMsg.current = undefined; onFirstSent(); } // typed by hand: the waiting first message is this input, never sent twice

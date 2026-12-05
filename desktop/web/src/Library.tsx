@@ -24,6 +24,7 @@ export function Library() {
   const [source, setSource] = useState<{ category: string; item: string } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const pane = useRef<HTMLElement>(null);
+  const side = useRef<HTMLDivElement>(null);
   useEffect(() => { api<{ categories: Category[] }>("/v1/library").then((r) => { setErr(""); setCats(r.categories); setSel(r.categories[0]?.name ?? ""); }, (e) => { setErr(errText(e)); setCats([]); }); }, []);
   const cat = cats?.find((c) => c.name === sel);
   // A wiki-less library category lists its source items when the gateway has the source view on; a wiki-off lot has none.
@@ -39,9 +40,22 @@ export function Library() {
   // The viewer pane on the right shows one wiki or one source item; opening one replaces the other.
   const openWiki = (w: typeof wiki) => { setSource(null); setWiki(w); };
   const openSource = (s: typeof source) => { setWiki(null); setSource(s); };
-  const close = () => { setWiki(null); setSource(null); opener.current?.focus(); };
+  // Focus goes back to the button that opened the pane; when that button is gone (category switched, list reloaded) to the chosen category in the left column.
+  const close = () => { setWiki(null); setSource(null); (opener.current?.isConnected ? opener.current : side.current?.querySelector<HTMLElement>("button[aria-current]"))?.focus(); };
   const viewTitle = wiki ? wikiTitle(wiki.category, wiki.item) : source ? `${source.category} / ${source.item} 원본` : "";
   useEffect(() => { if (viewTitle) pane.current?.focus(); }, [viewTitle]); // like the modal it replaced: focus moves into the viewer, so Esc closes it
+  // Esc closes the open pane from anywhere on this screen, except while a field or select would use the key (IME composition, clearing a search, closing a list).
+  const closeRef = useRef(close); closeRef.current = close;
+  useEffect(() => {
+    if (!viewTitle) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if ((e.target as Element | null)?.closest?.("input, textarea, select, dialog, [contenteditable]")) return;
+      closeRef.current();
+    };
+    document.addEventListener("keydown", h);
+    return () => document.removeEventListener("keydown", h);
+  }, [viewTitle]);
   const search = () => {
     setBusy(true); setErr("");
     api<{ results: Hit[]; truncated: boolean }>(searchUrl(q)).then(setHits, (e) => { setErr(errText(e)); setHits(null); }).finally(() => setBusy(false));
@@ -70,7 +84,7 @@ export function Library() {
       </section>}
       {!cats && !err && <p className="muted">불러오는 중…</p>}
       {!!cats?.length && <div className="lib">
-        <div className="lib-side">
+        <div className="lib-side" ref={side}>
         <ul className="list card" aria-label="카테고리 목록">
           {cats.map((c) => (
             <li key={c.name} className={sel === c.name ? "sel" : ""}>
@@ -110,10 +124,10 @@ export function Library() {
         </section>}
         </div>
         {viewTitle
-          ? <section ref={pane} tabIndex={-1} className="card lib-view" aria-label={viewTitle} onKeyDown={(e) => { if (e.key === "Escape") close(); }}>
+          ? <section ref={pane} tabIndex={-1} className="card lib-view" aria-label={viewTitle}>
             <header><h3>{viewTitle}</h3><button type="button" onClick={close}>닫기</button></header>
-            {wiki && <Wiki category={wiki.category} item={wiki.item} page={wiki.page} />}
-            {source && <Source category={source.category} item={source.item} />}
+            {wiki && <Wiki key={`${wiki.category}/${wiki.item}`} category={wiki.category} item={wiki.item} page={wiki.page} />}
+            {source && <Source key={`${source.category}/${source.item}`} category={source.category} item={source.item} />}
           </section>
           : <p className="empty-state lib-view">정리된 자료를 카테고리별로 봅니다. 위키가 있는 항목은 눌러서 읽고, 위키가 없는 카테고리는 원본 파일을 봅니다.</p>}
       </div>}

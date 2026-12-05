@@ -17,6 +17,8 @@ export function EmptyChat({ profile, cards, onStart, onBusy }: { profile: string
   const [busy, setBusy] = useState(false);
   useEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy]); // the profile select stays locked while the session is being made
   const [err, setErr] = useState("");
+  const mounted = useRef(true); // set again on the StrictMode re-run
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const box = useRef<HTMLTextAreaElement>(null);
   const shown = visibleCards(cards, profile);
   const pickCard = (c: Card) => {
@@ -29,7 +31,11 @@ export function EmptyChat({ profile, cards, onStart, onBusy }: { profile: string
     const text = input.trim();
     if (!text || busy) return;
     setBusy(true); setErr("");
-    try { const s = await api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile } }); saveDraft(draftKey, ""); onStart(s, text); }
+    try {
+      const s = await api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile } });
+      if (!mounted.current) return; // the user went to another session meanwhile: stay there, the text stays as this screen's draft (the made session stays empty in the list)
+      saveDraft(draftKey, ""); onStart(s, text);
+    }
     catch (e) { setErr(errText(e)); setBusy(false); }
   };
   return (

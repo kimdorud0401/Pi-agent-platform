@@ -236,7 +236,7 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .list > li.sel { background: var(--acc-soft); box-shadow: inset 2px 0 0 var(--acc-text); }
 .list > li.none, .list > li.muted { padding: 6px var(--s-2); color: var(--dim); font-size: var(--fs-sm); }
 .list > li.none:hover, .list > li.muted:hover { background: none; }
-.pick {
+button.pick { /* a list entry; the .pick row around a path field and its 찾아보기 is further down */
   flex: 1; min-width: 0; justify-content: flex-start; height: auto; min-height: 32px; padding: 6px var(--s-2);
   border: 0; background: transparent; color: var(--dim); font-weight: 400; text-align: left;
 }

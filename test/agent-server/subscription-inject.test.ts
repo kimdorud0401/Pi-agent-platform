@@ -1,6 +1,6 @@
 import "../fixtures/subscription/offline.mjs";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -150,5 +150,24 @@ test("process exit releases the token; a late exit of an old process leaves the 
     assert.notEqual(await status(relay.address()!, t2), 404);
     exits[0]!(); // late and repeated
     assert.notEqual(await status(relay.address()!, t2), 404);
+  } finally { await relay.close(); }
+});
+
+test("A3: a run copy whose agent folder is a link to elsewhere is refused before anything is written through it", async (t) => {
+  const relay = createRelay();
+  const d = dir(); // <tmp>/agent, a real folder we swap for a link
+  const run = path.dirname(d);
+  const orig = mkdtempSync(path.join(tmpdir(), "sub-inject-orig-"));
+  writeFileSync(path.join(orig, "models.json"), '{"providers":{}}');
+  rmSync(d, { recursive: true });
+  try { symlinkSync(orig, d, "junction"); } catch { return void t.skip("cannot create a directory link"); }
+  try {
+    const { adapter } = fakeAdapter(() => []);
+    await assert.rejects(withSubscription(adapter, relay).start(startSpec(d, ["anthropic/claude-a"])), AgentStartError);
+    assert.deepEqual(readdirSync(orig), ["models.json"]);
+    assert.equal(readFileSync(path.join(orig, "models.json"), "utf8"), '{"providers":{}}');
+    await assert.rejects(injectSubscription(d, ["anthropic"], relay), AgentStartError);
+    assert.deepEqual(readdirSync(orig), ["models.json"]);
+    assert.ok(run);
   } finally { await relay.close(); }
 });

@@ -14,6 +14,7 @@ import { CodeError, type CodeAtResult } from "./code-repos.ts";
 import type { CodeRepos } from "./code-repos.ts";
 import { CODE_TOOL_PATH, SCRIPT_TOOL_PATH } from "./pi-adapter.ts";
 import { listBundle, scriptBlock, scriptHandle, type Bundle } from "./scripts.ts";
+import { assertRunCopy } from "./subscription-inject.ts";
 
 // What the session start reads from the manager's config.
 export type StartConfig = {
@@ -63,6 +64,8 @@ export function createSessionStart(cfg: StartConfig) {
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     await cp(profile.agentDir, agentDir, { recursive: true, force: true });
+    // A subscription profile gets the dummy token and the prompt block in this copy: never through a linked agent/ into the original.
+    if (profile.subscriptionRefs?.length) await assertRunCopy(agentDir);
     // The one answer to "can a prompt block be written for this profile?" (SYSTEM.md, or Pi 1.5+ with APPEND_SYSTEM.md); the run copy is final from here on.
     const sysFile = path.join(agentDir, "SYSTEM.md");
     const promptFile = await stat(sysFile).then(() => sysFile, () => (runtimeAtLeast15(profile.runtimeVersion) ? path.join(agentDir, "APPEND_SYSTEM.md") : null));

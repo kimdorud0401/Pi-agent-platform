@@ -59,20 +59,17 @@ export function encodeHandoff(h: Handoff): string | null {
   return v.length > HANDOFF_MAX ? null : v;
 }
 
-const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+// A token or account id goes into an HTTP header: printable ASCII without spaces, or https.request throws.
+export const headerSafe = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]+$/.test(v);
 
+// Exactly { rev } clears; a full value replaces; anything in between is ignored, so it can neither clear a token nor take a rev.
 function parseItem(id: SubProviderId, raw: any): HandoffItem | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   if (!Number.isInteger(raw.rev) || raw.rev < 0) return null;
-  const item: HandoffItem = { rev: raw.rev };
-  if (raw.access !== undefined) {
-    if (!nonEmpty(raw.access) || typeof raw.expires !== "number" || !Number.isFinite(raw.expires)) return null;
-    if (id === "openai-codex" && !nonEmpty(raw.accountId)) return null;
-    item.access = raw.access;
-    item.expires = raw.expires;
-    if (raw.accountId !== undefined) { if (!nonEmpty(raw.accountId)) return null; item.accountId = raw.accountId; }
-  }
-  return item;
+  if (Object.keys(raw).length === 1) return { rev: raw.rev };
+  if (!headerSafe(raw.access) || typeof raw.expires !== "number" || !Number.isFinite(raw.expires)) return null;
+  if (raw.accountId !== undefined ? !headerSafe(raw.accountId) : id === "openai-codex") return null;
+  return { rev: raw.rev, access: raw.access, expires: raw.expires, ...(raw.accountId !== undefined ? { accountId: raw.accountId } : {}) };
 }
 
 // Never throws: a bad header must not fail the message that carries it.

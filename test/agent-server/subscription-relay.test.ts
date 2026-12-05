@@ -332,3 +332,112 @@ test("an upstream that goes silent past the idle limit is cut", async () => {
   assert.ok(ended);
   await r.close();
 });
+
+// A one-off upstream for the review fixes below.
+async function oneShot(handler: http.RequestListener): Promise<{ url: string; close(): void }> {
+  const s = http.createServer(handler);
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  return { url: `http://127.0.0.1:${(s.address() as net.AddressInfo).port}`, close: () => { s.closeAllConnections(); s.close(); } };
+}
+
+test("A1: retry-after passes only as 1-6 digits or an HTTP date, never holding the real token", async () => {
+  let ra = "";
+  const up = await oneShot((req, res) => { req.resume(); req.on("end", () => res.writeHead(429, { "retry-after": ra }).end()); });
+  const r = make({ upstreams: { anthropic: `${up.url}/v1/messages?beta=true` } });
+  const { token, baseUrl } = await r.register("anthropic");
+  give(r, { anthropic: { rev: 1, access: REAL, expires: FAR } });
+  const cases: [string, string | undefined][] = [
+    [`Bearer ${REAL}`, undefined], [REAL, undefined], ["7", "7"], ["123456", "123456"], ["1234567", undefined], ["7 x", undefined],
+    ["Wed, 21 Oct 2015 07:28:00 GMT", "Wed, 21 Oct 2015 07:28:00 GMT"], ["Wed, 21 Oct 2015 07:28:00 GMT " + REAL, undefined],
+  ];
+  for (const [sent, want] of cases) {
+    ra = sent;
+    const res = await call(baseUrl, { token });
+    assert.equal(res.status, 429);
+    assert.equal(res.headers["retry-after"], want, sent);
+  }
+  await r.close(); up.close();
+});
+
+test("B1: nothing thrown while forwarding leaves the listener; the client gets the fixed 502 and the count is released", async () => {
+  const r = make({ upstreams: { anthropic: "not a url" }, maxConcurrent: 1 });
+  const { token, baseUrl } = await r.register("anthropic");
+  give(r, { anthropic: { rev: 1, access: REAL, expires: FAR } });
+  for (let i = 0; i < 2; i++) { // the second call would be 503 if the first had kept its slot
+    const res = await call(baseUrl, { token });
+    assert.equal(res.status, 502);
+    assert.match(res.body, /upstream 502/);
+  }
+  await r.close();
+});
+
+test("B8: a partial hand-off item does not clear the held token", async () => {
+  const r = make();
+  const { token, baseUrl } = await r.register("anthropic");
+  give(r, { anthropic: { rev: 1, access: REAL, expires: FAR } });
+  r.accept(Buffer.from(JSON.stringify({ anthropic: { rev: 2, expires: FAR } })).toString("base64"));
+  assert.equal((await call(baseUrl, { token })).status, 200);
+  give(r, { anthropic: { rev: 2, access: REAL, expires: FAR } }); // the partial item did not take rev 2
+  assert.equal((await call(baseUrl, { token })).status, 200);
+  await r.close();
+});
+
+test("B9: response headers named by the upstream's Connection header are dropped", async () => {
+  const up = await oneShot((req, res) => { req.resume(); req.on("end", () => res.writeHead(200, { connection: "x-hop", "x-hop": "1", "x-keep": "1" }).end("ok")); });
+  const r = make({ upstreams: { anthropic: `${up.url}/v1/messages?beta=true` } });
+  const { token, baseUrl } = await r.register("anthropic");
+  give(r, { anthropic: { rev: 1, access: REAL, expires: FAR } });
+  const res = await call(baseUrl, { token });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers["x-hop"], undefined);
+  assert.equal(res.headers["x-keep"], "1");
+  await r.close(); up.close();
+});
+
+test("B9: the connect limit covers a TLS handshake that never finishes", async () => {
+  const sockets: net.Socket[] = [];
+  const mute = net.createServer((s) => { sockets.push(s); }); // accepts TCP, never speaks TLS
+  await new Promise<void>((res) => mute.listen(0, "127.0.0.1", res));
+  const r = make({ upstreams: { anthropic: `https://127.0.0.1:${(mute.address() as net.AddressInfo).port}/v1/messages?beta=true` }, connectMs: 200 });
+  const { token, baseUrl } = await r.register("anthropic");
+  give(r, { anthropic: { rev: 1, access: REAL, expires: FAR } });
+  const res = await Promise.race([call(baseUrl, { token }), new Promise<null>((ok) => setTimeout(() => ok(null), 5000).unref())]);
+  assert.equal(res?.status, 502);
+  await r.close(); for (const s of sockets) s.destroy(); mute.close();
+});
+
+test("B9: a failed first listen does not block later starts", async () => {
+  const r = make();
+  const listen = http.Server.prototype.listen;
+  http.Server.prototype.listen = function (this: http.Server) {
+    http.Server.prototype.listen = listen;
+    process.nextTick(() => this.emit("error", Object.assign(new Error("listen failed"), { code: "EMFILE" })));
+    return this;
+  } as typeof listen;
+  await assert.rejects(r.register("anthropic"));
+  const reg = await r.register("anthropic");
+  assert.match(reg.baseUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
+  await r.close();
+});
+
+test("B9: a body over the limit with a Content-Length gets the fixed 413 and nothing goes upstream", async () => {
+  const r = make({ maxBody: 1000 });
+  const { token, baseUrl } = await r.register("anthropic");
+  give(r, { anthropic: { rev: 1, access: REAL, expires: FAR } });
+  seen.length = 0;
+  const res = await call(baseUrl, { token, body: "x".repeat(2000) });
+  assert.equal(res.status, 413);
+  assert.match(res.body, /upstream 413/);
+  assert.equal(seen.length, 0);
+  await r.close();
+});
+
+test("B9: a client still writing a body over the limit reads the 413, not a reset", async () => {
+  const r = make({ maxBody: 1024 * 1024 });
+  const { token, baseUrl } = await r.register("anthropic");
+  give(r, { anthropic: { rev: 1, access: REAL, expires: FAR } });
+  const res = await call(baseUrl, { token, body: Buffer.alloc(2 * 1024 * 1024) }); // 2 MiB: many writes, still within what is read away
+  assert.equal(res.status, 413);
+  assert.match(res.body, /upstream 413/);
+  await r.close();
+});

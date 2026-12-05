@@ -64,3 +64,17 @@ test("hand-off decoding never throws and drops bad items", () => {
 test("a 7000-char token does not fit the header", () => {
   assert.equal(encodeHandoff({ anthropic: { rev: 1, access: "x".repeat(7000), expires: 9e12 } }), null);
 });
+
+test("B8: only the exact { rev } clears; a partial item is ignored", () => {
+  for (const partial of [{ rev: 2, expires: 9e12 }, { rev: 2, accountId: "a" }, { rev: 2, access: "a" }, { rev: 2, refresh: "r" }]) {
+    assert.deepEqual(decodeHandoff(b64(JSON.stringify({ anthropic: partial }))), { items: {}, ignored: ["anthropic"] }, JSON.stringify(partial));
+  }
+  assert.deepEqual(decodeHandoff(b64(JSON.stringify({ anthropic: { rev: 2 } }))).items, { anthropic: { rev: 2 } });
+});
+
+test("B1: a token or account id that cannot go in an HTTP header is ignored", () => {
+  for (const bad of [{ access: "a\r\nx-evil: 1" }, { access: "tok en" }, { access: "töken" }, { accountId: "acct\n" }]) {
+    const item = { rev: 1, access: "a", expires: 9e12, accountId: "acct", ...bad };
+    assert.deepEqual(decodeHandoff(b64(JSON.stringify({ "openai-codex": item }))), { items: {}, ignored: ["openai-codex"] }, JSON.stringify(bad));
+  }
+});

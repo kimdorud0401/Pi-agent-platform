@@ -1,5 +1,6 @@
 // Puts the relay's address and a dummy token into a session's run copy; the real token never reaches a file.
-import { join } from "node:path";
+import { realpath } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { subProvidersOf, type SubProviderId } from "../shared/subscription.ts";
 import type { AgentAdapter, AgentHandle, StartSpec } from "./adapter.ts";
@@ -9,7 +10,15 @@ import type { Relay } from "./subscription-relay.ts";
 const TEN_YEARS_MS = 10 * 365 * 24 * 3_600_000;
 const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+// The copy keeps a linked agent/ folder as a link: writing the dummy token there would land in the profile's original on NFS.
+export async function assertRunCopy(agentDir: string): Promise<void> {
+  const [real, run] = await Promise.all([realpath(agentDir), realpath(dirname(agentDir))]);
+  const rel = relative(run, real);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) throw new AgentStartError(new Error("the profile's agent folder is a link outside the run folder; subscription models need a real folder"));
+}
+
 export async function injectSubscription(agentDir: string, ids: SubProviderId[], relay: Relay): Promise<{ baseUrl: string; release(): void }> {
+  await assertRunCopy(agentDir);
   const regs: Awaited<ReturnType<Relay["register"]>>[] = [];
   const release = () => { for (const r of regs) r.release(); };
   try {

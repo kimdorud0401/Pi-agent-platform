@@ -65,7 +65,7 @@ async function boot(gatewayPort, agentPort) {
   const envFile = path.join(dataDir, "cowork.env");
   if (!existsSync(envFile)) copyFileSync(path.join(platformDir, "single-node.env.example"), envFile);
   // Without the app screen's index.html the gateway would stop on "WEB_DIR has no index.html", so the line goes and the web screen is served.
-  const own = useAppWeb({ appWebDir, packaged: app.isPackaged, env: process.env, exists: existsSync });
+  const own = useAppWeb({ appWebDir, exists: existsSync });
   const text = readFileSync(envFile, "utf8");
   writeFileSync(envFile, own ? setKeys(text, ownedSettings(dataDir, gatewayPort, agentPort, appWebDir)) : setKeys(removeKeys(text, ["WEB_DIR"]), ownedSettings(dataDir, gatewayPort, agentPort)));
   runner = startRunner({ nodeExe, platformDir, envFile, logFile: runnerLog, cwd: dataDir });

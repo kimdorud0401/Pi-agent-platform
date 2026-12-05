@@ -11,8 +11,7 @@ export const runtimeLayout = ({ packaged, resourcesPath, repoDir }) =>
     : { nodeExe: "node", platformDir: repoDir, appWebDir: path.join(repoDir, "desktop", "web", "dist") };
 
 /**
- * Whether cowork.env points WEB_DIR at the app screen. Needs the folder's index.html; until the switch-over a development run also needs MAGENTA_COWORK_APP_SCREEN=1.
- * @param {{ appWebDir: string, packaged: boolean, env: Record<string, string | undefined>, exists: (file: string) => boolean }} o
+ * Whether cowork.env points WEB_DIR at the app screen: whenever its folder has index.html. Without it the gateway serves the web screen.
+ * @param {{ appWebDir: string, exists: (file: string) => boolean }} o
  */
-export const useAppWeb = ({ appWebDir, packaged, env, exists }) =>
-  exists(path.join(appWebDir, "index.html")) && (packaged || env.MAGENTA_COWORK_APP_SCREEN === "1");
+export const useAppWeb = ({ appWebDir, exists }) => exists(path.join(appWebDir, "index.html"));

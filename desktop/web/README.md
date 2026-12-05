@@ -1,6 +1,6 @@
 # 앱 화면 (desktop/web)
 
-데스크탑 앱(MAGENTA Cowork)이 창에 띄우는 화면입니다. 관문의 웹 화면(`web/`)과 따로 갑니다. 결정의 이유는 `docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md`, 설계는 `docs/superpowers/specs/2026-12-04-app-screen-design.md`입니다.
+데스크탑 앱(MAGENTA Cowork)이 창에 띄우는 화면입니다. 관문의 웹 화면(`web/`)과 따로 갑니다. 앱은 이 화면의 빌드 폴더(개발 실행은 `desktop/web/dist`, 설치판은 `resources\app-web`)에 `index.html`이 있으면 `cowork.env`의 `WEB_DIR`을 그 폴더로 써서 이 화면을 띄우고, 없으면 `WEB_DIR` 줄을 지워 웹 화면을 띄웁니다(`desktop/lib/layout.mjs`의 `useAppWeb`). 따로 켜고 끄는 설정은 없습니다. 서버 설치는 `WEB_DIR`을 쓰지 않으므로 늘 웹 화면입니다. 결정의 이유는 `docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md`, 설계는 `docs/superpowers/specs/2026-12-04-app-screen-design.md`입니다.
 
 ## 출발점
 
@@ -12,7 +12,7 @@
 npm run build:app-web      # 저장소 루트. npm --prefix desktop/web ci 뒤 vite build. 결과는 desktop/web/dist/
 ```
 
-시험(`test/desktop-web/`)을 돌리기 전에도 `npm --prefix desktop/web ci`가 필요합니다.
+시험(`test/desktop-web/`)과 루트 `npm run typecheck`를 돌리기 전에도 `npm --prefix desktop/web ci`가 필요합니다. 설치 파일을 만드는 `npm --prefix desktop run dist`는 이 빌드를 스스로 하고 결과를 `resources\app-web`에 넣습니다.
 
 ## 규칙
 

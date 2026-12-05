@@ -46,13 +46,9 @@ test("runtimeLayout: 설치판은 resources의 node.exe와 platform과 app-web, 
   assert.deepEqual(runtimeLayout({ ...o, packaged: false }), { nodeExe: "node", platformDir: "R:/repo", appWebDir: path.join("R:/repo", "desktop", "web", "dist") });
 });
 
-test("useAppWeb: index.html이 있고, 설치판이거나 개발에서 MAGENTA_COWORK_APP_SCREEN=1일 때만", () => {
-  const yes = () => true, no = () => false;
-  const base = { appWebDir: "R:/app-web", packaged: false, env: {} as Record<string, string | undefined>, exists: yes };
-  assert.equal(useAppWeb({ ...base, packaged: true, exists: no }), false);
-  assert.equal(useAppWeb({ ...base, env: { MAGENTA_COWORK_APP_SCREEN: "1" }, exists: no }), false);
-  assert.equal(useAppWeb(base), false);
-  assert.equal(useAppWeb({ ...base, env: { MAGENTA_COWORK_APP_SCREEN: "0" } }), false);
-  assert.equal(useAppWeb({ ...base, env: { MAGENTA_COWORK_APP_SCREEN: "1" } }), true);
-  assert.equal(useAppWeb({ ...base, packaged: true }), true);
+test("useAppWeb: 화면 폴더에 index.html이 있으면 설치판이든 개발이든 앱 화면, 없으면 웹 화면", () => {
+  const seen: string[] = [];
+  assert.equal(useAppWeb({ appWebDir: "R:/app-web", exists: (f: string) => (seen.push(f), true) }), true);
+  assert.deepEqual(seen, [path.join("R:/app-web", "index.html")]);
+  assert.equal(useAppWeb({ appWebDir: "R:/app-web", exists: () => false }), false);
 });

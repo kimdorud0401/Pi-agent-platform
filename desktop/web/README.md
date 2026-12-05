@@ -27,6 +27,8 @@ git log b53b81d.. -- web
 
 `docs/parity.md`는 웹 화면에서 복사한 기능을 한 줄씩 적고 앱에서 확인했는지 표시한 목록입니다. 화면을 바꾸면 그 줄을 다시 확인합니다.
 
+모델 서버 화면 맨 위의 구역 "구독 로그인"(`src/admin/SubscriptionLogin.tsx`, 로직은 `src/admin/subscription-form.ts`)과 프로파일 "사용할 모델"에 함께 나오는 구독 카탈로그 모델(`src/admin/Profiles.tsx`)은 웹 화면의 같은 파일을 복사했습니다. `subscription-form.ts`와 `chat-error.ts`는 웹 화면과 글자까지 같습니다. 앱에서 확인한 것은 `docs/parity.md`의 SL1~SL6입니다.
+
 ## 웹 화면과 다른 점
 
 - 색은 설계 문서의 "색" 표(짙은 마젠타, 어두운 화면 기본)이고 `test/desktop-web/contrast.test.ts`가 값과 대비를 고정합니다. 컨트롤 테두리(`--edge`), 오류·경고·성공 색, 코드 강조 색(`--code-kw`)은 표에 없어 이 화면이 정했습니다.

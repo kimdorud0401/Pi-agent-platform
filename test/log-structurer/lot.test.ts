@@ -1165,3 +1165,56 @@ test("replaceWarnings를 지운 뒤 새 줄이 없는 차례에도 서비스가 
   assert.deepEqual([r.chunks, t.sends()], [0, sends], "no turn");
   assert.ok(!(await readFile(page(t, "overview.md"), "utf8")).includes("교체 경고"));
 });
+
+// ---- 구독 모델이 있는 프로파일은 위키 정제에 쓰지 않는다: 읽은 자리와 모든 횟수가 그대로 ----
+const SUB_LINE = "구독 모델은 위키 정제에 쓸 수 없습니다";
+const subWorld = async () => {
+  let t!: Awaited<ReturnType<typeof mk>>;
+  t = await mk({}, () => null, { now: () => t.clock.t });
+  await writeProfile(t.nfsRoot, "lot-wiki", "1.5.2", ["anthropic/claude-x"]);
+  await t.write("a.log", lines(1, 2));
+  return t;
+};
+const untouched = async (t: Awaited<ReturnType<typeof mk>>) => {
+  const st = await t.state();
+  const f = st.files["a.log"];
+  assert.deepEqual([f.offset, f.stalls, f.stalledSince, f.failures, st.unprocessed], [0, undefined, undefined, undefined, undefined]);
+  assert.ok(!(await t.logAll()).some((l) => l.includes("미처리")));
+  assert.equal(t.sends(), 0);
+  assert.deepEqual(await readdir(t.runDir).catch(() => []), []); // never made, or empty
+};
+
+test("구독 프로파일: STALL_MAX_ATTEMPTS보다 많이 돌려도 읽은 자리·멈춤·실패 횟수가 그대로, 로그는 한 시간에 한 줄", async () => {
+  const t = await subWorld();
+  const w = await t.open();
+  for (let i = 0; i < STALL_MAX_ATTEMPTS + 5; i++) assert.equal((await w.pass()).failed, true);
+  await untouched(t);
+  assert.equal(t.logs.filter((l) => l.msg === SUB_LINE).length, 1);
+  assert.equal(t.logs.filter((l) => l.msg === "wiki unavailable").length, 0);
+  t.clock.t += 3_600_000;
+  await w.pass();
+  assert.equal(t.logs.filter((l) => l.msg === SUB_LINE).length, 2);
+  // the stall clock: far past STALL_MAX_MS, still no failure and no 미처리
+  for (let i = 0; i < 3; i++) { t.clock.t += 25 * 3_600_000; await w.pass(); }
+  await untouched(t);
+  // the admin removes the subscription models: the next pass runs from the same offset
+  await writeProfile(t.nfsRoot);
+  assert.equal((await w.pass()).failed, false);
+  assert.deepEqual(await t.seen(), ["a.log 1-2줄"]);
+});
+
+test("구독 프로파일 한 카테고리가 있어도 다른 카테고리는 같은 차례에 돈다", async () => {
+  const t = await mk();
+  await writeProfile(t.nfsRoot, "subp", "1.5.2", ["openai-codex/gpt-x"]);
+  const A = join(t.nfsRoot, "..", "src"), out = (n: string) => join(t.nfsRoot, "agent", "library", n);
+  const col = (name: string, extra: object = {}) => ({ name, sourceRoot: A, outRoot: out(name), guide: "지침", ...extra });
+  await mkdir(join(A, "it"), { recursive: true });
+  await writeFile(join(A, "it", "a.log"), lines(1, 3));
+  const bad = await openLot({ ...t.cfg, collection: col("bad", { wikiProfile: "subp" }) }, t.deps, "it");
+  const good = await openLot({ ...t.cfg, collection: col("good") }, t.deps, "it");
+  assert.equal((await bad.pass()).failed, true);
+  assert.equal((await good.pass()).failed, false);
+  assert.equal((await loadState(join(out("bad"), "it")))?.files["a.log"].offset, 0);
+  assert.ok((await loadState(join(out("good"), "it")))!.files["a.log"].offset > 0);
+  assert.equal(t.logs.filter((l) => l.msg === SUB_LINE && l.profile === "subp").length, 1);
+});

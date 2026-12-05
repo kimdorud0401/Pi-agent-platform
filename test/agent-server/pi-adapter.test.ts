@@ -17,7 +17,7 @@ const tmp = () => mkdtempSync(path.join(tmpdir(), "pi-adapter-"));
 
 const profile = (agentDir: string, model = "internal/m"): Profile => ({
   name: "p", agent: "pi", runtimeVersion: "1.5.2", model, tools: ["read", "grep", "find", "ls"], isolation: "account",
-  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], free: false, idleTimeoutSec: 600, agentDir,
+  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], free: false, subscriptionRefs: [], idleTimeoutSec: 600, agentDir,
 });
 const mkSpec = (cliPath: string, over: Partial<StartSpec> = {}): StartSpec => {
   const root = tmp();
@@ -616,4 +616,22 @@ test("run_script 요청은 runScript.handle로 가고, code_at 요청은 codeAt 
   assert.deepEqual(calls[0], { bundle: "b1", file: "a.sh", args: ["x"] });
   assert.deepEqual(r.map((x) => x.value), ['{"ok":true,"text":"script-out"}', '{"ok":false,"error":"script not available"}']);
   await h.stop();
+});
+
+test("구독 오류: 중계기의 401 낱말이 한국어 안내로 바뀌고, 다른 모델 오류는 그대로", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    await assert.rejects(h.send("__sublogin__", () => {}), { message: "구독 로그인이 필요합니다. 관리자에게 알려 주세요." });
+    await assert.rejects(h.send("__subexpired__", () => {}), { message: "구독 로그인 토큰이 만료됐습니다. 다시 보내 주세요." });
+    await assert.rejects(h.send("__modelerror__", () => {}), { message: "model returned no answer" });
+    assert.deepEqual(await h.models!(), []);
+  } finally { await h.stop(); }
+});
+
+test("F6: only a process with subscription models gets NO_PROXY for the loopback relay; without them the environment is as before", () => {
+  const spec = fakeSpec();
+  const plain = piEnv(spec);
+  assert.equal("NO_PROXY" in plain || "no_proxy" in plain, false);
+  const sub = piEnv({ ...spec, profile: { ...spec.profile, subscriptionRefs: ["anthropic/claude-a"] } });
+  assert.deepEqual(sub, { ...plain, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" });
 });

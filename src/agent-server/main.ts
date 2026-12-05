@@ -6,6 +6,7 @@ import { createCodeRepos, gitAvailable, parseCodeRepos } from "./code-repos.ts";
 import { parseContainerEnv } from "./container.ts";
 import { buildAgentServer } from "./http.ts";
 import { piAdapter } from "./pi-adapter.ts";
+import { createRelay } from "./subscription-relay.ts";
 import { SessionManager } from "./session-manager.ts";
 import { pruneUsage } from "./usage.ts";
 import { scriptRootFrom } from "./scripts.ts";
@@ -67,12 +68,13 @@ if (env.CODE_REPOS_FILE) {
     now: Date.now, log: (m) => app.log.warn(m),
   });
 }
-const manager = new SessionManager({
+const relay = createRelay({ log: (m) => app.log.warn(m) });
+const manager = new SessionManager({ relay,
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
   localRunDir, extraPathRoots, scriptRoot, scriptTimeoutSec, adapters: { pi: piAdapter },
   container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), library, allowFreeProfiles: env.ALLOW_FREE_PROFILES === "1",
 });
-const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { maxActive, logger: true });
+const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { relay, maxActive, logger: true });
 await manager.start();
 await app.listen({ port, host });
 codeRepos?.warm();
@@ -107,6 +109,7 @@ const shutdown = async () => {
   const closed = app.close();
   await manager.stop();
   await closed;
+  await relay.close();
   process.exit(0);
 };
 // A failed stop must still end the process (the crash handlers would otherwise log the rejection and keep a half-stopped server).

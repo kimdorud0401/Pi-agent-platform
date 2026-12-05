@@ -75,8 +75,10 @@ test("ownedSettings: 앱 화면 폴더가 없으면 열한 개 그대로, 있으
   const data = path.resolve("C:/x/data");
   assert.equal(Object.keys(ownedSettings(data, 1, 2)).length, 11);
   assert.ok(!("WEB_DIR" in ownedSettings(data, 1, 2)));
-  const s = ownedSettings(data, 1, 2, "C:\\x\\app-web");
-  assert.equal(s.WEB_DIR, "C:/x/app-web");
+  const web = path.resolve("x", "app-web");
+  const s = ownedSettings(data, 1, 2, web);
+  assert.equal(s.WEB_DIR, web.replaceAll("\\", "/"));
+  assert.ok(!s.WEB_DIR.includes("\\"));
   assert.equal(Object.keys(s).length, 12);
 });
 

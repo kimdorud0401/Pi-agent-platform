@@ -3,6 +3,8 @@ import { after, test } from "node:test";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { SubscriptionProfileError } from "../../src/log-structurer/wiki.ts";
 import { fakeWiki, writeProfile } from "./wiki-env.ts";
 
 const root = await mkdtemp(join(tmpdir(), "wiki-cat-test-"));
@@ -72,4 +74,19 @@ test("사용량 줄의 profile은 실제로 쓴 프로파일: 카테고리 것, 
   const dir = join(nfs, "agent", "usage");
   const lines = (await Promise.all((await readdir(dir)).map((n) => readFile(join(dir, n), "utf8")))).join("").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((l) => [l.collection, l.profile]).sort(), [["x", "alt"], ["y", "lot-wiki"]]);
+});
+
+test("구독 모델이 든 프로파일은 열리지 않는다: 실행 폴더도 Pi도 없다 (기본 프로파일과 wikiProfile 둘 다)", async () => {
+  const nfs = join(root, "sub", "nfs"), run = join(root, "sub", "run"), base = join(root, "sub");
+  await writeProfile(nfs, "lot-wiki", "1.5.2", ["anthropic/claude-x"]);
+  await writeProfile(nfs, "alt", "1.5.2", ["openai-codex/gpt-x"]);
+  await writeProfile(nfs, "plain");
+  let starts = 0;
+  const adapter = { start: async () => { starts++; throw new Error("must not start"); } } as unknown as import("../../src/agent-server/adapter.ts").AgentAdapter;
+  const w = fakeWiki(nfs, join(base, "logs"), run, { maxConcurrent: 1, adapter });
+  await assert.rejects(w.open("i"), SubscriptionProfileError);
+  await assert.rejects(w.open("i", undefined, colOf(base, "c", { wikiProfile: "alt" })), SubscriptionProfileError);
+  assert.equal(starts, 0);
+  assert.equal(existsSync(run), false, "no run folder was made");
+  await (await w.open("i", undefined, colOf(base, "d", { wikiProfile: "plain" }))).close(); // the slot was released
 });

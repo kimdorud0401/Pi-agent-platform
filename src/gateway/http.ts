@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import fastifyStatic from "@fastify/static";
 import Fastify, { LogController } from "fastify";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from "fastify";
 import { validSubject } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import type { Caller } from "../shared/types.ts";
@@ -22,9 +22,12 @@ import { AGENT_CALL_HEADER, createOps, fail, publicBlock, schemas, str, toResult
 import type { OpCtx } from "./ops.ts";
 import { COOKIE_NAME, readCookie, signSession, verifySession } from "./session-cookie.ts";
 import type { UserPatch, UserStore } from "./users.ts";
+import { withoutRawPacket, type SubProviderId } from "../shared/subscription.ts";
+import type { CatalogModel, PiOAuth } from "./subscription-pi.ts";
+import { createSubscriptions } from "./subscriptions.ts";
 
 export type GatewayConfig = {
-  nfsRoot: string; logRoot: string; internalToken: string; keys: KeyStore; users: UserStore; logger?: boolean;
+  nfsRoot: string; logRoot: string; internalToken: string; keys: KeyStore; users: UserStore; logger?: FastifyServerOptions["logger"];
   // without login, cookies and /auth/* are off and only Bearer keys work
   login?: { secret: string; publicUrl: string; ttlMs: number; secure: boolean; keyLogin: boolean };
   webDir?: string; // built browser app, served at /
@@ -42,6 +45,8 @@ export type GatewayConfig = {
   // test seam: the schedules' clock, the scheduler to tick by hand, its ops, and ticks: false for no timers (the leases still renew)
   _scheduler?: { now?: () => number; take?: (s: Scheduler) => void; ops?: SchedulerDeps["ops"]; ticks?: boolean };
   _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
+  // test seam: subscription login. runtimeDir replaces every installed version; oauth and catalog replace loading pi.
+  _subscription?: { runtimeDir?: string; oauth?: (id: SubProviderId) => Promise<PiOAuth | null>; catalog?: (version: unknown, id: SubProviderId) => Promise<CatalogModel[] | null>; now?: () => number; ttlMs?: number };
 };
 
 declare module "fastify" {
@@ -78,7 +83,7 @@ export async function establishLogin(cfg: GatewayConfig, reply: FastifyReply, su
 
 export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const p = paths(cfg.nfsRoot, cfg.logRoot);
-  const app = Fastify({ bodyLimit: 1_100_000, logger: cfg.logger ?? false, logController: new LogController({ disableRequestLogging: true }), ajv: { customOptions: { removeAdditional: false } } });
+  const app = Fastify({ bodyLimit: 1_100_000, logger: withoutRawPacket(cfg.logger ?? false), logController: new LogController({ disableRequestLogging: true }), ajv: { customOptions: { removeAdditional: false } } });
   app.decorateRequest("caller", null);
   app.decorateRequest("t0", 0);
   app.decorateRequest("audit", null);
@@ -115,7 +120,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   });
 
   const groups = groupStore(p.sessionGroupsDir, (m) => app.log.error(m));
-  const ops = createOps(cfg, p, groups, (m) => app.log.warn(m));
+  const subs = createSubscriptions(p, { audit: (e) => audit.record(e), log: (m) => app.log.warn(m), seam: cfg._subscription });
+  const ops = createOps(cfg, p, groups, (m) => app.log.warn(m), (ids) => subs.tokens.handoff(ids));
   // Everything but the source view lists the registry as written (registry()). The source view reads a source folder only
   // through categories(), the agent server's location check against this gateway's LIBRARY_ROOTS and private folders.
   const scriptRoot = scriptRootPath(cfg.scriptRoot, cfg.nfsRoot), roots = cfg.libraryRoots ?? [];
@@ -138,6 +144,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   app.addHook("preClose", async () => scheduler.halt()); // no new run while requests drain; runs going on finish normally meanwhile
   // One hook, so the order is fixed: the leases go back first, then the audit lines of runs that ended until then are flushed.
   app.addHook("onClose", async () => {
+    subs.stop(); // login attempts live in this process only
     const bound = new Promise((r) => setTimeout(r, 5000).unref()); // one bound for both: a hung NFS write or lease release must not block shutdown
     try { await Promise.race([scheduler.stop(), bound]); }
     finally { await Promise.race([audit.flush(), bound]); }
@@ -402,7 +409,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       // 403, not 401: the web client treats 401 as "logged out".
       if (!ok) { if (n === MAX_FAILS) req.auditEvent = "lockout"; throw fail(403, "wrong password"); }
       fails.delete(id);
-    });
+    }, subs);
     registerSchedules(v1, {
       adminOnly, store: schedules, scheduler, users: cfg.users, bridge: !!(cfg.bridgeUrl && cfg.bridgeSendToken),
       profileExists: (n) => stat(join(p.profileDir(n), "profile.json")).then((s) => s.isFile(), () => false),

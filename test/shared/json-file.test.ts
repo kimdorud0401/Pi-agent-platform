@@ -3,6 +3,7 @@ import { after, test } from "node:test";
 import { mkdir, mkdtemp, open, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { statSync } from "node:fs";
 import { readJson, withLock, writeJson } from "../../src/shared/json-file.ts";
 
 const dir = await mkdtemp(join(tmpdir(), "json-file-test-"));
@@ -39,4 +40,13 @@ test("withLock: 다른 서버가 잡고 있으면 기다리다 503, 오래된 �
   assert.equal(await withLock(c, async () => 2, { waitMs: 100 }), 2);
   await assert.rejects(withLock(c, async () => { throw new Error("boom"); }), /boom/);
   assert.equal(await withLock(c, async () => 3, { waitMs: 100 }), 3);
+});
+
+test("writeJson with a mode creates the file with that mode; without one, as before", { skip: process.platform === "win32" }, async () => {
+  const m = join(dir, "mode.json"), plain = join(dir, "plain.json"), ref = join(dir, "ref.json");
+  await writeJson(m, {}, 0o600);
+  assert.equal(statSync(m).mode & 0o777, 0o600);
+  await writeJson(plain, {});
+  await writeFile(ref, "{}");
+  assert.equal(statSync(plain).mode & 0o777, statSync(ref).mode & 0o777);
 });

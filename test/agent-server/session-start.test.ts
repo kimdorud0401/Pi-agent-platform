@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
 import { CodeError } from "../../src/agent-server/code-repos.ts";
-import { CODE_TOOL_PATH } from "../../src/agent-server/pi-adapter.ts";
+import { AgentStartError, CODE_TOOL_PATH } from "../../src/agent-server/pi-adapter.ts";
 import { createSessionStart } from "../../src/agent-server/session-start.ts";
 import type { StartConfig } from "../../src/agent-server/session-start.ts";
 import type { Category } from "../../src/shared/library.ts";
@@ -347,4 +347,22 @@ test("code_pr: pr 폴더를 못 만들면 그 저장소의 PR만 빠지고 code_
   assert.equal(sp.codeAt!.handlePr, undefined);
   assert.ok(!readFileSync(path.join(sp.agentDir, "APPEND_SYSTEM.md"), "utf8").includes("code_pr"));
   assert.ok(logs.some((l) => l.includes("r1") && l.includes("skipped")), String(logs));
+});
+
+test("A3: a subscription profile whose agent folder is a link is refused right after the copy; the original gets no prompt block", async (t) => {
+  const { specFor, load, meta, prof, writeProfile } = startSetup();
+  const orig = mkdtempSync(path.join(tmpdir(), "ss-orig-"));
+  dirs.push(orig);
+  writeFileSync(path.join(orig, "SYSTEM.md"), "base");
+  rmSync(path.join(prof, "agent"), { recursive: true });
+  try { symlinkSync(orig, path.join(prof, "agent"), "junction"); } catch { return void t.skip("cannot create a directory link"); }
+  writeProfile({ subscriptionRefs: ["anthropic/claude-a"] });
+  let err: unknown;
+  try { await specFor(await load(), meta()); } catch (e) { err = e; }
+  if ((err as any)?.code === "EPERM") return void t.skip("cp cannot copy the link on this platform");
+  assert.ok(err instanceof AgentStartError, String(err));
+  assert.equal(readFileSync(path.join(orig, "SYSTEM.md"), "utf8"), "base");
+  // Without subscriptionRefs the start is what it was before this check.
+  writeProfile({});
+  await specFor(await load(), meta());
 });

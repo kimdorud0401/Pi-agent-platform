@@ -7,6 +7,7 @@ import { after } from "node:test";
 import { buildAgentServer } from "../../src/agent-server/http.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
+import type { Relay } from "../../src/agent-server/subscription-relay.ts";
 import { createAudit, readAudit } from "../../src/gateway/audit.ts";
 import { KeyStore } from "../../src/gateway/keys.ts";
 import { UserStore } from "../../src/gateway/users.ts";
@@ -37,7 +38,7 @@ export const freePort = () => new Promise<number>((res) => {
 
 type Agent = { addr: string; mgr: SessionManager; hits: { n: number } };
 type Pick = (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
-export async function mkEnv(opts: { gw?: object; mcpCommandServers?: boolean; maxActive?: number[]; pingMs?: number; scriptRoot?: string; gatewayScriptRoot?: string; libraryRoots?: string[]; pick?: (agents: Agent[]) => Pick } = {}) {
+export async function mkEnv(opts: { gw?: object; mcpCommandServers?: boolean; maxActive?: number[]; pingMs?: number; scriptRoot?: string; gatewayScriptRoot?: string; libraryRoots?: string[]; pick?: (agents: Agent[]) => Pick; relay?: (i: number) => Relay; cli?: string; agentLogger?: object } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "gw-test-"));
   dirs.push(root);
   const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
@@ -57,11 +58,12 @@ export async function mkEnv(opts: { gw?: object; mcpCommandServers?: boolean; ma
   // Its address, server id and limit are filled in afterwards, in port order, so maxActive[i] still goes to the i-th server in
   // pickServer's tie order. SessionManager and buildAgentServer read these config fields when used, not when built.
   const built = await Promise.all((opts.maxActive ?? []).map(async (_, i) => {
+    const relay = opts.relay?.(i);
     const cfg = { ...(opts.scriptRoot ? { scriptRoot: opts.scriptRoot } : {}),
       nfsRoot, logRoot, serverId: "", addr: "", maxActive: 0, extraPathRoots: [], localRunDir: path.join(root, `local${i}`),
-      adapters: { pi: piAdapter }, cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300,
+      adapters: { pi: piAdapter }, cliPathFor: () => opts.cli ?? FAKE_PI, leaseTtlMs: 3000, renewMs: 300, ...(relay ? { relay } : {}),
     };
-    const sopts = { maxActive: 0, ...(opts.pingMs ? { pingMs: opts.pingMs } : {}) };
+    const sopts = { maxActive: 0, ...(opts.pingMs ? { pingMs: opts.pingMs } : {}), ...(relay ? { relay } : {}), ...(opts.agentLogger ? { logger: opts.agentLogger } : {}) };
     const mgr = new SessionManager(cfg);
     const app = buildAgentServer(mgr, TOKEN, sopts);
     const hits = { n: 0 };

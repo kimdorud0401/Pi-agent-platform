@@ -3,6 +3,7 @@ import type { AgentAdapter, AgentHandle, StartSpec, TurnUsage } from "./adapter.
 import { containerArgs, containerName, removeContainer } from "./container.ts";
 import { JsonlProcess } from "./jsonl-process.ts";
 import { runtimeAtLeast15 } from "../shared/profile.ts";
+import { SUB_USER_TEXT } from "../shared/subscription.ts";
 import type { AgentEvent } from "../shared/types.ts";
 
 export class ModelError extends Error {
@@ -63,6 +64,8 @@ export function piEnv(spec: StartSpec): Record<string, string> {
   };
   const keys = ["PATH", ...(process.platform === "win32" ? ["SystemRoot", "USERPROFILE", "TEMP", "TMP"] : [])];
   for (const k of keys) if (process.env[k] !== undefined) env[k] = process.env[k]!;
+  // The relay is http://127.0.0.1:<port>; a Pi settings httpProxy would otherwise carry the call (and the dummy token) to that proxy.
+  if (spec.profile.subscriptionRefs?.length) env.NO_PROXY = env.no_proxy = "127.0.0.1";
   return env;
 }
 
@@ -213,7 +216,8 @@ class PiHandle implements AgentHandle {
       // lastStop undefined means no assistant message ended in this run, so `text` would be an older answer.
       this.lastStop = lastStop;
       if (lastStop === undefined || lastStop === "error" || lastStop === "aborted" || !text) {
-        const err = new ModelError(lastStop === "aborted" || (lastStop === "error" && this.abortAsked) ? "run aborted" : "model returned no answer");
+        const sub = lastStop === "error" && lastError ? Object.keys(SUB_USER_TEXT).find((k) => lastError!.includes(k)) : undefined;
+        const err = new ModelError(lastStop === "aborted" || (lastStop === "error" && this.abortAsked) ? "run aborted" : sub ? SUB_USER_TEXT[sub]! : "model returned no answer");
         // For the lot wiki's failure handling only; non-enumerable so no log or response ever carries it.
         Object.defineProperty(err, "piDetail", { value: { stopReason: lastStop, errorMessage: lastError, emptyText: !text } satisfies PiDetail });
         throw err;
@@ -267,6 +271,12 @@ class PiHandle implements AgentHandle {
     const r = await this.proc.request({ type: "new_session" });
     if (!r.success || r.data?.cancelled) throw new Error(r.error ?? "new_session failed");
     this.base = (await this.stats())?.t ?? null;
+  }
+
+  async models(): Promise<{ provider: string; id: string; baseUrl?: string }[]> {
+    const r = await this.proc.request({ type: "get_available_models" });
+    if (!r.success) throw new Error(r.error ?? "get_available_models failed");
+    return (r.data?.models ?? []) as { provider: string; id: string; baseUrl?: string }[];
   }
 
   async setModel(provider: string, modelId: string): Promise<void> {

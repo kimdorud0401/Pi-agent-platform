@@ -4,6 +4,7 @@ import { APIS, emptyRow, formOf, toServerBody } from "./model-form.ts";
 import type { ModelRow, ServerForm, StoredServer } from "./model-form.ts";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
 import { PageHeader } from "../ui.tsx";
+import { SubscriptionLogin } from "./SubscriptionLogin.tsx";
 
 type Fetched = { ok: boolean; status: number | null; ms: number; models?: string[]; error?: string };
 type SaveResult = { ok: true; rewritten: string[]; failed: { profile: string; error: string }[] };
@@ -141,6 +142,7 @@ export function ModelServers() {
   return (
     <>
       <PageHeader title="모델 서버" desc="여기 등록한 서버의 모델을 프로파일 관리의 ‘사용할 모델’에서 고릅니다. 키와 헤더 값은 화면에 다시 보이지 않습니다." />
+      <SubscriptionLogin />
       {err && <p role="alert" className="alert">{err}</p>}
       {note && <p role="status" className="status">{note}</p>}
       <div className="split">

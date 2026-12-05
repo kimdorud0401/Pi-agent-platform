@@ -9,7 +9,7 @@ import { pageHead, pageTitle } from "../shared/wiki-head.ts";
 import { crossTimeline, rangeMap } from "./range-map.ts";
 import { loadState, MAX_WARNINGS, newFile, newState, saveState, type FileState, type Replaced, type ReplaceWarning } from "./store.ts";
 import { HEAD_BYTES, headHash, LINE_BYTES, readChunk, type Chunk } from "./tail.ts";
-import { FOLDERS, WARN_BEGIN, WARN_END, WikiStall, folderOf, folderSeg, isLot, itemDirs, replaceMarker, replaceNote, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
+import { FOLDERS, WARN_BEGIN, WARN_END, SubscriptionProfileError, WikiStall, folderOf, folderSeg, isLot, itemDirs, replaceMarker, replaceNote, wikiDir, wikiPrompt, type RangeInfo, type Wiki, type WikiRun } from "./wiki.ts";
 
 // A group of items (lot: one folder per lot) with its own source and output parents; absent = the lot paths.
 export type Collection = { name: string; sourceRoot: string; outRoot: string; description?: string; guide?: string; wikiProfile?: string; wikiMaxConcurrent?: number };
@@ -422,7 +422,7 @@ export async function openLot(cfg: LotConfig, deps: LotDeps, lot: string): Promi
               // 프로파일·실행 폴더 문제: 범위 탓이 아니므로 세지 않고 다음 확인에 다시 한다
               if (!deps.mayWrite()) return result(true);
               failed = true;
-              cfg.log({ lot, ...(cfg.collection?.wikiProfile ? { profile: cfg.collection.wikiProfile } : {}), msg: "wiki unavailable", error: errMsg(e) });
+              if (!(e instanceof SubscriptionProfileError)) cfg.log({ lot, ...(cfg.collection?.wikiProfile ? { profile: cfg.collection.wikiProfile } : {}), msg: "wiki unavailable", error: errMsg(e) }); // wiki.ts logs that one, once an hour
               break;
             }
           }

@@ -401,3 +401,28 @@ test("세션 묶음: 만들기는 group을 넘기고, PUT …/group은 문자열
   for (const bad of [{}, { group: "" }, { group: "g", x: 1 }, { group: "x".repeat(201) }]) assert.equal((await put("/internal/sessions/p1/s1/group", bad)).statusCode, 400);
   assert.equal((await put("/internal/sessions/p1/gone/group", { group: null })).statusCode, 404);
 });
+
+test("x-subscription: handed to the relay once the session is owned, never on other routes, never in the log", async () => {
+  const value = Buffer.from(JSON.stringify({ anthropic: { rev: 3, access: "sk-ant-oat01-LEAKCHECK", expires: 1 } })).toString("base64");
+  const got: string[] = [];
+  const relay = { accept: (v: string) => void got.push(v) };
+  let logged = "";
+  const stream = { write: (s: string) => void (logged += s) };
+  // The send double plays the manager: it reports ownership, then answers.
+  const f = fake(async (_p, _i, _m, opts) => { opts.onOwned?.(); return { text: "hi" }; });
+  const app = build(f, { relay, logger: { level: "info", stream } });
+  const h = { ...H, "x-subscription": value };
+  assert.equal((await post(app, "/internal/sessions/p1/s1/messages", { message: "hi" }, h)).statusCode, 200);
+  assert.deepEqual(got, [value]);
+  await app.inject({ method: "GET", url: "/internal/sessions/p1/s1/history", headers: h });
+  await app.inject({ method: "PUT", url: "/internal/sessions/p1/s1/model", headers: h, payload: { model: "a/b" } });
+  assert.equal(got.length, 1);
+  assert.equal(logged.includes(value) || logged.includes("LEAKCHECK"), false);
+  assert.equal((await post(app, "/internal/sessions/p1/s1/messages", { message: "hi" })).statusCode, 200); // no header: as before
+  assert.equal(got.length, 1);
+  // Another server owns the session: the manager throws before onOwned, so the hand-off is not taken.
+  const g = fake(async () => { throw new NotOwnerError("other:1"); });
+  const app2 = build(g, { relay });
+  assert.equal((await post(app2, "/internal/sessions/p1/s1/messages", { message: "hi" }, h)).statusCode, 409);
+  assert.equal(got.length, 1);
+});

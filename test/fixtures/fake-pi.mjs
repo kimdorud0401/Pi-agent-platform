@@ -84,6 +84,8 @@ function handle(c) {
       const n = messages.filter((m) => m.role === "assistant").length + spent;
       return ok("get_session_stats", { tokens: { input: 80 * n, output: 10 * n, cacheRead: 20 * n, cacheWrite: 0, total: 110 * n }, cost: Math.round(n * 1000) / 1e6, contextUsage: { tokens: 1234, contextWindow: 10000, percent: 12.34 } });
     }
+    case "get_available_models":
+      return ok("get_available_models", { models: [] });
     case "get_messages":
       return ok("get_messages", { messages });
     case "new_session": // like Pi 1.5.2: empty conversation, new session file, session totals start from zero
@@ -164,6 +166,13 @@ function handle(c) {
       if (m.startsWith("__ui__")) out({ type: "extension_ui_request", id: "u1", ...JSON.parse(m.slice(6)) });
       if (m === "__late__") out({ type: "response", id: "stale", command: "x", success: true, error: "late failure", assistantMessageEvent: { type: "text_delta", delta: "LEAK" }, message: { role: "assistant", stopReason: "error" } });
       slowText = m === "__slowtext__";
+      if (m === "__sublogin__" || m === "__subexpired__") { // what Pi reports when the relay answers 401 with the marker
+        lastText = undefined;
+        spent++;
+        const word = m === "__sublogin__" ? "subscription-login-required" : "subscription-token-expired";
+        out({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: `401: {"type":"error","error":{"type":"authentication_error","message":"${word}"}}` } });
+        return settle();
+      }
       if (m === "__modelerror__") {
         lastText = undefined;
         spent++; // the failed call still used tokens

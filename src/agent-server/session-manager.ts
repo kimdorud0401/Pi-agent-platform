@@ -22,10 +22,13 @@ import type { StartConfig } from "./session-start.ts";
 import { SessionRunner } from "./session-runner.ts";
 import { bundleNames } from "./scripts.ts";
 import type { SendOptions, SendResult } from "./session-runner.ts";
+import { withSubscription } from "./subscription-inject.ts";
+import type { Relay } from "./subscription-relay.ts";
 
 export type ManagerConfig = StartConfig & {
   serverId: string; addr: string; maxActive: number;
   adapters: Record<string, AgentAdapter>; leaseTtlMs?: number; renewMs?: number;
+  relay?: Relay; // subscription models: dummy credentials in the run copy, a loopback relay holds the real token
   _renew?: typeof renewLease; // test seam: replaces renewLease
   _beforeServerWrite?: () => Promise<void>; // test seam: runs at the start of every servers/<id>.json write
 };
@@ -120,7 +123,7 @@ export class SessionManager {
       if (!a) throw new Error(`no adapter for agent "${s.profile.agent}"`);
       return a;
     };
-    this.adapter = { start: (s) => pick(s).start(s) };
+    this.adapter = withSubscription({ start: (s) => pick(s).start(s) }, cfg.relay);
   }
 
   get activeCount(): number {
@@ -415,6 +418,7 @@ export class SessionManager {
 
   private doSend(profile: string, id: string, message: string, opts: SendOptions): Promise<SendResult> {
     return this.use(profile, id, true, async (h) => {
+      opts.onOwned?.(); // this server holds the lease: a hand-off from the gateway is for us
       // Queued before any read, so turns reach the agent in the order the requests came; the reads run when the turn starts, so they are current.
       let meta!: SessionMeta;
       const prepare = async () => {

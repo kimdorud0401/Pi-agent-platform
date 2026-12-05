@@ -29,6 +29,7 @@ export interface AgentHandle {
   setModel?(provider: string, modelId: string): Promise<void>; // between turns only
   usage?(): Promise<TurnUsage | null>; // since the previous successful call (or the process start); null: unknown. Never throws.
   newSession?(): Promise<void>; // fresh conversation in the same process (between turns only)
+  models?(): Promise<{ provider: string; id: string; baseUrl?: string }[]>; // Pi's get_available_models
   lastStop?: string; // stopReason of the latest send's last assistant message
 }
 export interface AgentAdapter {

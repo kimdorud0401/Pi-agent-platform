@@ -617,3 +617,13 @@ test("run_script 요청은 runScript.handle로 가고, code_at 요청은 codeAt 
   assert.deepEqual(r.map((x) => x.value), ['{"ok":true,"text":"script-out"}', '{"ok":false,"error":"script not available"}']);
   await h.stop();
 });
+
+test("구독 오류: 중계기의 401 낱말이 한국어 안내로 바뀌고, 다른 모델 오류는 그대로", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    await assert.rejects(h.send("__sublogin__", () => {}), { message: "구독 로그인이 필요합니다. 관리자에게 알려 주세요." });
+    await assert.rejects(h.send("__subexpired__", () => {}), { message: "구독 로그인 토큰이 만료됐습니다. 다시 보내 주세요." });
+    await assert.rejects(h.send("__modelerror__", () => {}), { message: "model returned no answer" });
+    assert.deepEqual(await h.models!(), []);
+  } finally { await h.stop(); }
+});

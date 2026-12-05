@@ -1,12 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyServerOptions } from "fastify";
+import { HANDOFF_HEADER } from "../shared/subscription.ts";
 import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
+import type { Relay } from "./subscription-relay.ts";
 
 type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "scriptBundles">;
-export type ServerOptions = { pingMs?: number; maxActive?: number; logger?: FastifyServerOptions["logger"] };
+export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const extraPathsBody = {
@@ -127,6 +129,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.post<{ Params: P; Body: { message: string; timeoutSec?: number }; Querystring: { noWait?: string } }>(
     "/internal/sessions/:profile/:id/messages", { schema: { body: messageBody } }, async (req, reply: FastifyReply) => {
       names(req.params);
+      const sub = req.headers[HANDOFF_HEADER]; // the access token for subscription models; never logged, handed over only once this server owns the session
       const subject = req.headers["x-caller-subject"] === undefined ? "-" : caller(req.headers); // optional here: only the usage line needs it
       const raw = reply.raw;
       let started = false, closed = false;
@@ -144,7 +147,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
       const ping = setInterval(() => { begin(); if (!closed) raw.write(": ping\n\n"); }, opts.pingMs ?? 15_000);
       try {
         const r = await manager.send(req.params.profile, req.params.id, req.body.message, {
-          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), ...(req.query.noWait === "1" ? { noWait: true } : {}), subject, // The adapter's own done/error (prompt reached the agent; the runner's error for a turn aborted before that) only open the stream; the one terminal event is written below.
+          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), ...(req.query.noWait === "1" ? { noWait: true } : {}), subject, ...(typeof sub === "string" && opts.relay ? { onOwned: () => opts.relay!.accept(sub) } : {}), // The adapter's own done/error (prompt reached the agent; the runner's error for a turn aborted before that) only open the stream; the one terminal event is written below.
           onEvent: (e: AgentEvent) => (e.type === "done" || e.type === "error" ? begin() : emit(e)),
         });
         emit({ type: "done", text: r.text, ...(r.structured !== undefined ? { structured: r.structured } : {}), ...(r.usage ? { contextPct: r.usage.contextPct, usage: { input: r.usage.inputTokens, output: r.usage.outputTokens } } : {}) });

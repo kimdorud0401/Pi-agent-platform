@@ -3,7 +3,7 @@ import { api, errText } from "../api.ts";
 import { MAX_EXTRA_PATHS, reposText, scriptRows, scriptsOf, softIsolationWarning, withPath, withRepos, withScripts, type ExtraPath } from "../extra-paths.ts";
 import { atLeast15, PI15, REPLACE_DROPS_SKILLS } from "./gate.ts";
 import { keyProblem, refsOf } from "./model-form.ts";
-import { asServers, pickedRefs, subsUrl } from "./subscription-form.ts";
+import { asServers, defaultDirect, legacyOpenFor, pickedRefs, staleSubRefs, subsUrl } from "./subscription-form.ts";
 import type { SubsView } from "./subscription-form.ts";
 import type { StoredServer } from "./model-form.ts";
 import { ProfilePrompts } from "./ProfilePrompts.tsx";
@@ -47,7 +47,7 @@ function ModelFields({ m, set, keyHint }: { m: ModelForm; set: (m: ModelForm) =>
 }
 
 // Registry models as checkboxes per server, a "기본" radio per ticked model; own = hand-made refs that can only be the default.
-function ModelPicker({ servers, pick, own, set }: { servers: StoredServer[]; pick: Pick; own: string[]; set: (p: Pick) => void }) {
+function ModelPicker({ servers, pick, own, stale = [], set }: { servers: StoredServer[]; pick: Pick; own: string[]; stale?: string[]; set: (p: Pick) => void }) {
   const refs = refsOf(pick.sel);
   const tick = (srv: string, id: string, on: boolean) => {
     const ids = (pick.sel[srv] ?? []).filter((x) => x !== id);
@@ -71,6 +71,17 @@ function ModelPicker({ servers, pick, own, set }: { servers: StoredServer[]; pic
           })}
           {!s.models.length && <p className="muted">모델이 없습니다</p>}
         </fieldset>))}
+      {stale.length > 0 && (
+        <fieldset><legend>카탈로그에 없음</legend>
+          {stale.map((ref) => {
+            const i = ref.indexOf("/");
+            return (
+              <div key={ref} className="form-row">
+                <label><input type="checkbox" checked onChange={() => tick(ref.slice(0, i), ref.slice(i + 1), false)} /> <span className="mono">{ref}</span> <span className="muted">(카탈로그에 없음)</span></label>
+                <label>{radio(ref)} 기본</label>
+              </div>);
+          })}
+        </fieldset>)}
       {own.length > 0 && (
         <fieldset><legend>프로파일 전용 설정</legend>
           {own.map((ref) => <label key={ref}>{radio(ref)} <span className="mono">{ref}</span> 기본</label>)}
@@ -122,6 +133,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [own, setOwn] = useState<string[]>([]); // "프로파일 전용 설정" models (hand-made providers)
   const [servers, setServers] = useState<StoredServer[]>([]);
   const [subs, setSubs] = useState<SubsView | null>(null);
+  const [subRefs, setSubRefs] = useState<string[]>([]); // the profile's stored subscriptionRefs
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("replace");
   const [appendText, setAppendText] = useState("");
@@ -149,7 +161,8 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         const pk = pickOf(d);
         if (take("pick", JSON.stringify(c.pick) !== c.orig.pick)) { setPick(pk); setOrig((o) => ({ ...o, pick: JSON.stringify(pk) })); }
         setOwn(d.models.filter((m) => !m.managed).map((m) => m.ref));
-        if (which === "all") setLegacyOpen(d.modelRefs.length === 0);
+        setSubRefs(d.subscriptionRefs ?? []);
+        if (which === "all") setLegacyOpen(legacyOpenFor(d));
         setMinfo(d.models); setAppendText(d.appendPrompt ?? "");
         if (take("sys", c.sys !== c.orig.sys || c.mode !== c.orig.mode)) { setSys(d.systemPrompt); setMode(d.promptMode); setOrig((o) => ({ ...o, sys: d.systemPrompt, mode: d.promptMode })); }
         setHasKey(!!d.model?.hasKey); setKeyReview(!!d.model?.keyNeedsReview);
@@ -257,7 +270,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         <h4>사용할 모델</h4>
         <fieldset disabled={!pi15} title={pi15 ? undefined : PI15} className="editor">
           {!allServers.length && <p className="muted">등록된 모델 서버가 없습니다. 모델 서버 탭에서 먼저 등록하세요.</p>}
-          <ModelPicker servers={allServers} pick={pick} own={own} set={setPick} />
+          <ModelPicker servers={allServers} pick={pick} own={own} stale={staleSubRefs(refsOf(pick.sel), subRefs, subs)} set={setPick} />
         </fieldset>
         <p className="muted">저장하면 이 프로파일의 models.json을 다시 씁니다. 실행 중인 세션에는 다음 시작 때 반영됩니다.</p>
         <div className="actions">{dPick && <Unsaved />}<button className="primary" disabled={!pi15}>사용할 모델 저장</button></div>
@@ -366,7 +379,7 @@ function NewProfile({ runtimes, onCreated }: { runtimes: string[]; onCreated: (n
   const [busy, setBusy] = useState(false);
   const [servers, setServers] = useState<StoredServer[]>([]);
   const [subs, setSubs] = useState<SubsView | null>(null);
-  const [direct, setDirect] = useState(false);
+  const [chosen, setDirect] = useState<boolean | null>(null); // null: the admin has not switched by hand yet
   const [pick, setPick] = useState<Pick>({ sel: {}, def: "" });
   useEffect(() => { api<StoredServer[]>("/v1/admin/model-servers").then(setServers, () => setServers([])); }, []);
   const runtimeVersion = version || runtimes.at(-1) || "1.5.2";
@@ -377,6 +390,7 @@ function NewProfile({ runtimes, onCreated }: { runtimes: string[]; onCreated: (n
   }, [runtimeVersion]);
   const allServers = [...servers, ...asServers(subs)];
   // Registry models need Pi 1.5; with no usable server (or "직접 입력") the hand-typed fields are used.
+  const direct = chosen ?? defaultDirect(servers.length, !!(model.baseUrl.trim() || model.id.trim()));
   const useReg = !direct && atLeast15(runtimeVersion) && allServers.some((s) => s.models.length > 0);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

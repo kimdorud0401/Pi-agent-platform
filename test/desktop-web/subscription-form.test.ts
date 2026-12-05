@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { afterPoll, asServers, badge, errorText, pickedRefs, subsUrl } from "../../desktop/web/src/admin/subscription-form.ts";
+import { afterCancel, afterPoll, asServers, badge, canConfirm, defaultDirect, errorText, legacyOpenFor, pickedRefs, staleSubRefs, subsUrl, withAttempt, withoutAttempt } from "../../desktop/web/src/admin/subscription-form.ts";
 import type { Attempt, SubsView } from "../../desktop/web/src/admin/subscription-form.ts";
 
 const mine: Attempt = { provider: "anthropic", attempt: "a1", flow: "copy_code", url: "https://example.invalid/x", expiresAt: "2026-12-05T00:15:00Z" };
@@ -53,4 +53,45 @@ test("asServers", () => {
 test("pickedRefs", () => {
   assert.deepEqual(pickedRefs({ modelRefs: ["a/b"], subscriptionRefs: ["anthropic/c"] }), ["a/b", "anthropic/c"]);
   assert.deepEqual(pickedRefs({ modelRefs: ["a/b"] }), ["a/b"]);
+});
+
+test("attempts are kept per provider", () => {
+  const o: Attempt = { ...mine, provider: "openai-codex", attempt: "b1" };
+  const m = withAttempt(withAttempt({}, mine), o);
+  assert.deepEqual(Object.keys(m).sort(), ["anthropic", "openai-codex"]);
+  assert.deepEqual(Object.keys(withoutAttempt(m, "openai-codex")), ["anthropic"]);
+  assert.equal(withoutAttempt(m, "anthropic", "other"), m);
+});
+
+test("canConfirm", () => {
+  assert.equal(canConfirm("abc", false), true);
+  assert.equal(canConfirm("abc", true), false);
+  assert.equal(canConfirm("  ", false), false);
+});
+
+test("staleSubRefs: only stored subscription refs, only once the catalogue has loaded", () => {
+  const picked = ["anthropic/claude-sonnet-5-5", "anthropic/old", "anthropic/x", "vllm/q"];
+  assert.deepEqual(staleSubRefs(picked, ["anthropic/claude-sonnet-5-5", "anthropic/old"], view()), ["anthropic/old"]);
+  assert.deepEqual(staleSubRefs(picked, [], view()), []); // hand-written modelRefs (no subscriptionRefs): nothing new on screen
+  assert.deepEqual(staleSubRefs(picked, ["anthropic/old"], null), []);
+});
+
+test("legacyOpenFor counts subscription refs", () => {
+  assert.equal(legacyOpenFor({ modelRefs: [] }), true);
+  assert.equal(legacyOpenFor({ modelRefs: [], subscriptionRefs: [] }), true);
+  assert.equal(legacyOpenFor({ modelRefs: [], subscriptionRefs: ["anthropic/c"] }), false);
+  assert.equal(legacyOpenFor({ modelRefs: ["a/b"] }), false);
+});
+
+test("defaultDirect", () => {
+  assert.equal(defaultDirect(0, false), true);
+  assert.equal(defaultDirect(2, true), true);
+  assert.equal(defaultDirect(2, false), false);
+});
+
+test("afterCancel: a failed cancel keeps the attempt and shows its error; a 409 says why and lets it go", () => {
+  assert.deepEqual(afterCancel(undefined, "Failed to fetch"), { keep: true, err: "Failed to fetch" });
+  assert.deepEqual(afterCancel(500, "boom"), { keep: true, err: "boom" });
+  assert.deepEqual(afterCancel(409, "이미 끝난 로그인입니다."), { keep: false, err: "이미 끝난 로그인입니다." });
+  assert.deepEqual(afterCancel(409, "login attempt not found"), { keep: false, err: "로그인을 다시 시작하세요." });
 });

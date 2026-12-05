@@ -38,3 +38,31 @@ export const asServers = (v: SubsView | null): StoredServer[] =>
   v?.supported ? v.providers.map((p) => ({ name: p.id, label: p.label, baseUrl: "", api: "", hasKey: false, keyNeedsReview: false, headerNames: [], models: p.models, updatedAt: "", usedBy: [] })) : [];
 
 export const pickedRefs = (d: { modelRefs: string[]; subscriptionRefs?: string[] }): string[] => [...new Set([...d.modelRefs, ...(d.subscriptionRefs ?? [])])];
+
+// Login attempts are kept per provider, so a second provider's login start never replaces the first one's.
+export type Attempts = Record<string, Attempt>;
+export const withAttempt = (m: Attempts, a: Attempt): Attempts => ({ ...m, [a.provider]: a });
+// With `attempt` given, a newer attempt of the same provider is left alone.
+export const withoutAttempt = (m: Attempts, provider: string, attempt?: string): Attempts => {
+  if (!m[provider] || (attempt !== undefined && m[provider].attempt !== attempt)) return m;
+  const { [provider]: _, ...rest } = m;
+  return rest;
+};
+export const canConfirm = (code: string, submitting: boolean): boolean => !submitting && code.trim() !== "";
+
+// The profile's stored subscription models that the loaded catalogue no longer lists; the picker shows them so they can be unticked.
+// Nothing before the catalogue arrives, and never a hand-written or registry ref: those screens stay as they were.
+export const staleSubRefs = (picked: string[], stored: string[], v: SubsView | null): string[] => {
+  if (!v?.supported) return [];
+  const cat = asServers(v);
+  return picked.filter((r) => stored.includes(r) && !cat.some((s) => s.models.some((m) => `${s.name}/${m.id}` === r)));
+};
+// The direct-input editor opens only when the profile has no registry or subscription model.
+export const legacyOpenFor = (d: { modelRefs: string[]; subscriptionRefs?: string[] }): boolean => pickedRefs(d).length === 0;
+// New-profile form: with no model server, or once something is typed, "직접 입력" stays; the admin switches by hand.
+export const defaultDirect = (serverCount: number, typed: boolean): boolean => serverCount === 0 || typed;
+
+// A cancel the gateway answered 409 to: the login already finished (its text says so) or the attempt is gone; either way it leaves the screen.
+export const ALREADY_DONE = "이미 끝난 로그인입니다.";
+export const afterCancel = (status: number | undefined, text: string): { keep: boolean; err: string } =>
+  status === 409 ? { keep: false, err: text === ALREADY_DONE ? ALREADY_DONE : RESTART } : { keep: true, err: text };

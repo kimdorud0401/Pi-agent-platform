@@ -1,7 +1,7 @@
 // Pure helpers for the 모델 서버 tab (tested in test/web/model-form.test.ts).
 
 export type RegModel = { id: string; name?: string; contextWindow?: number; maxTokens?: number; reasoning?: boolean; input?: string[]; samplingParams?: object; cost?: { input: number; output: number; cacheRead?: number; cacheWrite?: number }; [k: string]: unknown };
-export type StoredServer = { name: string; baseUrl: string; api: string; hasKey: boolean; keyNeedsReview: boolean; headerNames: string[]; compat?: object; models: RegModel[]; updatedAt: string; usedBy: { profile: string; models: string[] }[] };
+export type StoredServer = { name: string; label?: string; baseUrl: string; api: string; hasKey: boolean; keyNeedsReview: boolean; headerNames: string[]; compat?: object; models: RegModel[]; updatedAt: string; usedBy: { profile: string; models: string[] }[] };
 // Model fields the table edits; any other stored field rides along in `extra` and is sent back untouched.
 export type ModelRow = { id: string; name: string; contextWindow: string; maxTokens: string; reasoning: boolean; image: boolean; sampling: string; costIn: string; costOut: string; extra: Record<string, unknown> };
 export type ServerForm = { name: string; baseUrl: string; api: string; apiKey: string; newHeaders: { name: string; value: string }[]; delHeaders: string[]; compat: string; models: ModelRow[] };

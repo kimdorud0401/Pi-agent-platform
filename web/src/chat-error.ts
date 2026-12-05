@@ -14,6 +14,7 @@ export function chatErr(e: { status?: number; message?: string }): ChatErr {
     case 404: return { text: "세션이 없습니다(삭제되었을 수 있음)", action: null };
     case 409: return { text: "세션이 다른 요청을 처리 중입니다", action: "check" };
     case 502:
+      if (m.includes("구독 로그인")) return { text: m, action: null };
       if (m.includes("run aborted")) return { text: "중단했습니다", action: null };
       if (m.includes("model returned no answer") || m.includes("agent failed to start")) return { text: "모델이 답하지 못했습니다. 계속되면 관리자에게 알리세요", action: "check" };
       return { text: "연결이 끊겼습니다. 작업은 계속되고 있을 수 있습니다", action: "check" };

@@ -61,8 +61,7 @@ test("validCred checks each of the four conditions", () => {
   const now = 1000;
   const good = { access: "a", refresh: "r", expires: 2000 };
   assert.equal(validCred("anthropic", good, now), true);
-  assert.equal(validCred("anthropic", { ...good, refresh: "" }, now), true); // an empty refresh token is still a string
-  for (const bad of [{ ...good, access: "" }, { ...good, access: 1 }, { ...good, expires: 1000 }, { ...good, expires: NaN }, { ...good, expires: "9" }, { ...good, refresh: undefined }, null, "x"]) {
+  for (const bad of [{ ...good, refresh: "" }, { ...good, access: "" }, { ...good, access: 1 }, { ...good, expires: 1000 }, { ...good, expires: NaN }, { ...good, expires: "9" }, { ...good, refresh: undefined }, null, "x"]) {
     assert.equal(validCred("anthropic", bad, now), false, JSON.stringify(bad));
   }
   assert.equal(validCred("openai-codex", good, now), false);

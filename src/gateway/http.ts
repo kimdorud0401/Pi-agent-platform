@@ -22,7 +22,7 @@ import { AGENT_CALL_HEADER, createOps, fail, publicBlock, schemas, str, toResult
 import type { OpCtx } from "./ops.ts";
 import { COOKIE_NAME, readCookie, signSession, verifySession } from "./session-cookie.ts";
 import type { UserPatch, UserStore } from "./users.ts";
-import type { SubProviderId } from "../shared/subscription.ts";
+import { withoutRawPacket, type SubProviderId } from "../shared/subscription.ts";
 import type { CatalogModel, PiOAuth } from "./subscription-pi.ts";
 import { createSubscriptions } from "./subscriptions.ts";
 
@@ -83,7 +83,7 @@ export async function establishLogin(cfg: GatewayConfig, reply: FastifyReply, su
 
 export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const p = paths(cfg.nfsRoot, cfg.logRoot);
-  const app = Fastify({ bodyLimit: 1_100_000, logger: cfg.logger ?? false, logController: new LogController({ disableRequestLogging: true }), ajv: { customOptions: { removeAdditional: false } } });
+  const app = Fastify({ bodyLimit: 1_100_000, logger: withoutRawPacket(cfg.logger ?? false), logController: new LogController({ disableRequestLogging: true }), ajv: { customOptions: { removeAdditional: false } } });
   app.decorateRequest("caller", null);
   app.decorateRequest("t0", 0);
   app.decorateRequest("audit", null);

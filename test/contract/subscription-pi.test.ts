@@ -9,6 +9,8 @@ import { subscriptionStore } from "../../src/gateway/subscription-store.ts";
 import { createSubTokens } from "../../src/gateway/subscription-tokens.ts";
 import { paths } from "../../src/shared/paths.ts";
 import { mkdir, writeFile } from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import type { SubProviderId } from "../../src/shared/subscription.ts";
 
 // Real pi, fake HTTP: pi's login and refresh run against a fetch stub. Nothing leaves the process; GUARD_LOG proves it.
@@ -24,15 +26,29 @@ after(() => {
   assert.equal(blocked, "", "a connection left 127.0.0.1");
 });
 
-type Fail = "ok" | "401" | "503_quoting_401" | "no_claim" | "no_refresh" | "refresh_number" | "usercode_400";
+type Fail = "ok" | "401" | "503_quoting_401" | "no_claim" | "no_refresh" | "refresh_number" | "usercode_400" | "302" | "307";
 let fail: Fail = "ok";
 let n = 0;
 const jwt = (acct: string, i: number) => `${Buffer.from('{"alg":"none"}').toString("base64")}.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: acct }, n: i })).toString("base64")}.sig`;
+// F3: a local server whose /token redirects to /elsewhere, which answers 401 and counts what reaches it.
+const elsewhere: string[] = [];
+const redirector = http.createServer((q, s) => {
+  let body = "";
+  q.on("data", (d) => (body += d)).on("end", () => {
+    if (q.url!.startsWith("/token")) return void s.writeHead(Number(q.url!.slice(-3)), { location: "/elsewhere" }).end();
+    elsewhere.push(`${q.method} ${body}`);
+    s.writeHead(401, { "content-type": "application/json" }).end('{"error":"invalid_grant"}');
+  });
+});
+await new Promise<void>((r) => redirector.listen(0, "127.0.0.1", r));
+after(() => redirector.close());
+const loopFetch = globalThis.fetch; // the offline guard's fetch: 127.0.0.1 only
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input instanceof Request ? input.url : input);
   const json = (status: number, o: unknown) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
   const tokenEndpoint = url === "https://platform.claude.com/v1/oauth/token" || url === "https://auth.openai.com/oauth/token";
   if (tokenEndpoint && fail === "401") return json(401, { error: "invalid_grant" });
+  if (tokenEndpoint && (fail === "302" || fail === "307")) return loopFetch(`http://127.0.0.1:${(redirector.address() as AddressInfo).port}/token-${fail}`, init); // init as pi sent it, through the gateway's wrapper
   if (tokenEndpoint && fail === "503_quoting_401") return new Response('{"error":"upstream said 401"}', { status: 503 });
   const i = ++n;
   if (url === "https://auth.openai.com/api/accounts/deviceauth/usercode" && fail === "usercode_400") return json(400, { error: "bad_request" });
@@ -182,4 +198,20 @@ test("B5: a refresh answer without a refresh token: anthropic keeps the old one,
   const w = await run("anthropic", "refresh_number", { gen: 1, rev: 1, access: "sk-ant-oat01-OLD", refresh: "sk-ant-ort01-OLD", expires: soon });
   assert.equal(w.after, w.before);
   assert.deepEqual(w.logs, ["subscription refresh failed provider=anthropic code=failed"]);
+});
+
+test("F3: a redirect from the token endpoint is not followed: failed, never rejected, and nothing reaches the target", opts, async () => {
+  for (const mode of ["302", "307"] as const) {
+    fail = mode;
+    const a = await callPi(async () => (await oauth("anthropic")).login(interaction("copy_code").it));
+    const login = await oauth("anthropic"), cred = { access: "sk-ant-oat01-OLD", refresh: "sk-ant-ort01-OLD", expires: Date.now() + 60_000 };
+    const b = await callPi(() => login.refresh(cred, new AbortController().signal));
+    fail = "ok";
+    for (const r of [a, b]) {
+      assert.ok(!r.ok);
+      assert.deepEqual(r.calls.at(-1), { token: true, status: Number(mode) });
+      assert.equal(rejected(r.calls), false);
+    }
+  }
+  assert.deepEqual(elsewhere, [], "the code or refresh token was sent on to the redirect target");
 });

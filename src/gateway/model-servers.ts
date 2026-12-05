@@ -56,8 +56,8 @@ export async function checkSubRefs(sub: string[], catalog: Catalog, isolation: u
     if (!(await cats.get(s.provider))?.some((m) => m.id === s.id)) throw fail(400, `unknown model "${r}"`);
   }
 }
-// Exactly { models: [{ id }, …] }: what we write for a subscription provider, so a leftover of an interrupted save.
-const onlyIds = (v: unknown) => isObj(v) && Object.keys(v).length === 1 && Array.isArray(v.models) && v.models.every((m: unknown) => isObj(m) && Object.keys(m).length === 1 && typeof m.id === "string");
+// A hand-written modelRefs entry for a subscription provider that subscriptionRefs does not own names a hand-made provider entry: a model save never deletes or rewrites it.
+const handRef = (r: string, prevSub: string[]) => isSubRef(r) && !prevSub.some((s) => splitRef(s)?.provider === splitRef(r)?.provider);
 
 // Rewrites <dir>/agent/models.json so it holds exactly the registry providers named by refs (each with only the chosen models) and keeps every provider it does not manage.
 // sub: subscription refs, written as { models: [{ id }] } only; the agent server points them at its relay in the run copy.
@@ -79,14 +79,14 @@ async function planModels(dir: string, servers: Record<string, RegServer>, refs:
     const authFile = await agentFile(dir, "auth.json");
     let auth: unknown;
     try { auth = await readJson<unknown>(authFile); } catch (e) { if (e instanceof SyntaxError) throw fail(422, "auth.json is not valid JSON; fix it on NFS first"); throw e; }
-    // Judged on the file as it is, before anything below deletes through the previous refs (hand-written modelRefs may name this provider).
+    // An entry that subscriptionRefs does not own is hand-made, whatever its shape: subscriptionRefs is written before models.json, so no save of ours leaves one.
     const ours = new Set(prevSub.map((r) => splitRef(r)?.provider));
     for (const name of subIds.keys()) {
-      if ((!ours.has(name) && Object.hasOwn(found, name) && !onlyIds(found[name])) || (isObj(auth) && Object.hasOwn(auth, name))) throw fail(409, handMade(name));
+      if ((!ours.has(name) && Object.hasOwn(found, name)) || (isObj(auth) && Object.hasOwn(auth, name))) throw fail(409, handMade(name));
     }
   }
   const providers: Record<string, any> = { ...found };
-  for (const r of [...prevRefs, ...prevSub]) { const s = splitRef(r); if (s) delete providers[s.provider]; }
+  for (const r of [...prevRefs.filter((r) => !handRef(r, prevSub)), ...prevSub]) { const s = splitRef(r); if (s) delete providers[s.provider]; }
   const chosen = new Map<string, Set<string>>();
   for (const r of refs) {
     const s = splitRef(r);
@@ -338,7 +338,7 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
       await checkSubRefs(sub, (id) => subs.catalog(pj.runtimeVersion, id), pj.isolation);
       if (!refs.includes(def)) {
         // Otherwise only a hand-made provider's model already in models.json; a provider that the old or new selection manages is rewritten below.
-        const managed = new Set([...refs, ...prev, ...prevSub].map((r) => splitRef(r)?.provider));
+        const managed = new Set([...refs, ...prev.filter((r) => !handRef(r, prevSub)), ...prevSub].map((r) => splitRef(r)?.provider));
         await agentFile(dir, "models.json");
         if (managed.has(splitRef(def)?.provider) || !(await listModelRefs(join(dir, "agent"))).includes(def)) throw fail(400, `default model "${def}" is not in the chosen models or models.json`);
       }

@@ -91,8 +91,10 @@ function wrapFetch() {
     const u = new URL(urlOf(args[0]));
     const call: PiCall = { token: TOKEN_URLS.has(`${u.origin}${u.pathname}`) };
     list.push(call);
-    const res = await real(...args);
+    // Never followed: a 307/308 would resend a refresh token or code elsewhere, and another URL's 401 would read as the token endpoint's.
+    const res = await real(args[0], { ...args[1], redirect: "manual" });
     call.status = res.status;
+    if (res.status >= 300 && res.status < 400) throw new Error("redirect refused"); // pi fails; not a 400/401, so never a rejection
     return res;
   };
 }
@@ -115,6 +117,6 @@ export function validCred(id: SubProviderId, c: unknown, now: number): c is PiCr
   if (typeof o !== "object" || o === null) return false;
   if (!headerSafe(o.access)) return false; // it goes into an Authorization header
   if (typeof o.expires !== "number" || !Number.isFinite(o.expires) || !(o.expires > now)) return false;
-  if (typeof o.refresh !== "string") return false;
+  if (typeof o.refresh !== "string" || o.refresh === "") return false; // a refresh keeps the old one first (subscription-tokens.ts)
   return o.accountId !== undefined ? headerSafe(o.accountId) : id !== "openai-codex";
 }

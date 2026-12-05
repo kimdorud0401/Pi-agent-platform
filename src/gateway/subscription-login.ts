@@ -174,7 +174,8 @@ export function createSubLogin(d: { store: SubStore; oauth(id: SubProviderId): P
       expireDue();
       const a = current.get(id);
       // Being saved now, or saved already: the cancel came too late, and the screen must not say it worked.
-      if (a?.id === attempt && a.final || !a && finished.get(attempt)?.s.status === "done") throw Object.assign(new Error(ALREADY_DONE), { statusCode: 409 });
+      const f = finished.get(attempt);
+      if (a?.id === attempt && a.final || f?.provider === id && f.s.status === "done") throw Object.assign(new Error(ALREADY_DONE), { statusCode: 409 });
       if (!a || a.id !== attempt) throw notFound();
       drop(a);
     },

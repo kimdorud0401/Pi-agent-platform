@@ -286,3 +286,28 @@ test("B7: a start that never shows a URL or user code ends as failed after its l
   assert.ok(Date.now() - t0 < 5000);
   assert.ok(signal!.aborted);
 });
+
+test("F7: a late cancel is judged by its own attempt id and provider", async () => {
+  const e = env();
+  token = good("anthropic");
+  const a = await e.login.start("anthropic", "root");
+  await e.login.submitCode("anthropic", a.attempt, CODE);
+  const b = await e.login.start("anthropic", "root"); // a newer attempt of the same provider is pending
+  assert.throws(() => e.login.cancel("anthropic", a.attempt), (x: any) => x.statusCode === 409 && x.message === "이미 끝난 로그인입니다.");
+  assert.deepEqual(e.login.status("anthropic", b.attempt), { status: "pending" }, "the newer attempt is left alone");
+  e.login.cancel("anthropic", b.attempt);
+  // With no current attempt, another provider's finished attempt is not this provider's.
+  assert.throws(() => e.login.cancel("openai-codex", a.attempt), (x: any) => x.statusCode === 409 && x.message !== "이미 끝난 로그인입니다.");
+});
+
+test("F4: a login whose refresh token is empty is failed and the previous login stays byte for byte", async () => {
+  const e = env();
+  token = good("anthropic");
+  const first = await e.login.start("anthropic", "root");
+  await e.login.submitCode("anthropic", first.attempt, CODE);
+  const before = e.bytes();
+  const again = await e.login.start("anthropic", "root");
+  token = { status: 200, body: { ...(good("anthropic").body as object), refresh: "" } };
+  await assert.rejects(e.login.submitCode("anthropic", again.attempt, CODE), code("failed"));
+  assert.equal(e.bytes(), before);
+});

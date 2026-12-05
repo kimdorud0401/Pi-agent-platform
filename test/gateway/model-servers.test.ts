@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { chmodSync, closeSync, existsSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -352,7 +352,7 @@ test("구독 모델: 카탈로그에 없는 모델·카탈로그가 없는 판�
   assert.deepEqual(bytes("box"), before);
 });
 
-test("구독 모델: 손으로 만든 anthropic 항목이나 auth.json 키가 있으면 409, 우리가 쓰다 만 모양이면 덮어씀", async () => {
+test("구독 모델: subscriptionRefs가 갖지 않은 anthropic 항목은 모양과 관계없이 손으로 만든 것: 409, 두 파일 불변", async () => {
   const { e, save, bytes } = await setupSub();
   const mf = path.join(e.p.profileDir("m"), "agent", "models.json"), af = path.join(e.p.profileDir("m"), "agent", "auth.json");
   writeFileSync(mf, JSON.stringify({ providers: { anthropic: { baseUrl: "https://api.anthropic.com", apiKey: "sk-x", models: [{ id: "claude-a" }] } } }));
@@ -365,6 +365,12 @@ test("구독 모델: 손으로 만든 anthropic 항목이나 auth.json 키가 �
   r = await save(["anthropic/claude-a"]);
   assert.deepEqual([r.status, r.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
   writeFileSync(af, JSON.stringify({ openai: { type: "api_key", key: "x" } }));
+  // F1: exactly { models: [{ id }] } is what we write, but subscriptionRefs is written first, so without it the entry is an operator's.
+  before = bytes();
+  r = await save(["anthropic/claude-a"]);
+  assert.deepEqual([r.status, r.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
+  assert.deepEqual(bytes(), before);
+  rmSync(mf);
   assert.equal((await save(["anthropic/claude-a"])).status, 200);
   assert.deepEqual(modelsOf(e, "m").providers.anthropic, { models: [{ id: "claude-a" }] });
 });
@@ -448,10 +454,27 @@ test("A2: a hand-made anthropic entry with hand-written modelRefs and no subscri
   const r = await save(["anthropic/claude-a", "vllm-a/qwen"], "anthropic/claude-a");
   assert.deepEqual([r.status, r.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
   assert.deepEqual(bytes(), before);
-  // A save that leaves the hand-written ref out behaves as before the feature (f474772): registry models only.
-  const s = await save(["vllm-a/qwen"]);
-  assert.equal(s.status, 200);
-  assert.deepEqual([pjOf(e, "m").modelRefs, pjOf(e, "m").subscriptionRefs], [["vllm-a/qwen"], undefined]);
+  // F2: a save that leaves the hand-written ref out takes it out of modelRefs; the hand-made entry and its key stay, and its model may stay the default.
+  const hand = JSON.stringify(modelsOf(e, "m").providers.anthropic);
+  const s = await save(["vllm-a/qwen"], "anthropic/claude-a");
+  assert.equal(s.status, 200, s.text);
+  assert.deepEqual([pjOf(e, "m").modelRefs, pjOf(e, "m").subscriptionRefs, pjOf(e, "m").model], [["vllm-a/qwen"], undefined, "anthropic/claude-a"]);
+  assert.equal(JSON.stringify(modelsOf(e, "m").providers.anthropic), hand);
+  const g = await e.call("GET", "/v1/admin/profiles/m", e.k.admin);
+  assert.equal(g.json.models.find((m: any) => m.ref === "anthropic/claude-a")?.managed, false);
+  assert.equal((await save(["vllm-a/qwen"])).status, 200);
+  assert.equal(JSON.stringify(modelsOf(e, "m").providers.anthropic), hand);
+});
+
+test("F2: unticking a hand-written anthropic ref never deletes the hand-made entry; its file entry stays byte for byte", async () => {
+  const { e, save } = await setupSub();
+  const dir = e.p.profileDir("m"), mf = path.join(dir, "agent", "models.json");
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pjOf(e, "m"), model: "vllm-a/qwen", modelRefs: ["anthropic/x", "vllm-a/qwen"] }));
+  const entry = '{"baseUrl":"https://api.anthropic.com","api":"anthropic-messages","apiKey":"sk-ant-api-HANDKEY","models":[{"id":"x"}]}';
+  writeFileSync(mf, `{"providers":{"anthropic":${entry}}}`);
+  assert.equal((await save(["vllm-a/qwen"])).status, 200);
+  assert.deepEqual(pjOf(e, "m").modelRefs, ["vllm-a/qwen"]);
+  assert.equal(JSON.stringify(modelsOf(e, "m").providers.anthropic), entry);
 });
 
 test("B10: a clone runs the catalogue and isolation checks of a model save", async () => {

@@ -121,7 +121,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
 
   const groups = groupStore(p.sessionGroupsDir, (m) => app.log.error(m));
   const subs = createSubscriptions(p, { audit: (e) => audit.record(e), log: (m) => app.log.warn(m), seam: cfg._subscription });
-  const ops = createOps(cfg, p, groups, (m) => app.log.warn(m));
+  const ops = createOps(cfg, p, groups, (m) => app.log.warn(m), (ids) => subs.tokens.handoff(ids));
   // Everything but the source view lists the registry as written (registry()). The source view reads a source folder only
   // through categories(), the agent server's location check against this gateway's LIBRARY_ROOTS and private folders.
   const scriptRoot = scriptRootPath(cfg.scriptRoot, cfg.nfsRoot), roots = cfg.libraryRoots ?? [];

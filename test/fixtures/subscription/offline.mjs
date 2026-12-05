@@ -11,6 +11,8 @@ const LOOP = new Set(["127.0.0.1", "::1", "localhost"]);
 const HOSTS = new Set(["api.anthropic.com", "chatgpt.com", "platform.claude.com", "auth.openai.com"]);
 const FAKE = process.env.FAKE_PROVIDER_URL;
 if (FAKE !== undefined && !/^http:\/\/127\.0\.0\.1:\d+$/.test(FAKE)) throw new Error("FAKE_PROVIDER_URL must be http://127.0.0.1:<port>");
+// A real run proves the guard is in each process before any login: one line per process that loaded it.
+if (process.env.GUARD_LOADED_LOG) appendFileSync(process.env.GUARD_LOADED_LOG, `LOADED pid=${process.pid} script=${process.argv[1] ?? ""} fake=${FAKE ?? "-"}\n`);
 
 const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (...args) {
@@ -57,6 +59,7 @@ cp.spawn = function (file, args, options) {
   const flag = `--import=${import.meta.url}`;
   if (!(env.NODE_OPTIONS ?? "").includes(flag)) env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} ${flag}`.trim();
   if (process.env.GUARD_LOG) env.GUARD_LOG = process.env.GUARD_LOG;
+  if (process.env.GUARD_LOADED_LOG) env.GUARD_LOADED_LOG = process.env.GUARD_LOADED_LOG;
   if (FAKE) env.FAKE_PROVIDER_URL = FAKE;
   return spawn.call(this, file, args, { ...options, env });
 };

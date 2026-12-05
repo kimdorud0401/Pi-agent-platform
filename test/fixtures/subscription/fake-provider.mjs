@@ -37,18 +37,23 @@ export async function startFakeProvider(o = {}) {
   };
 
   const lastIsToolResult = (b) => {
-    const last = b?.messages?.at(-1)?.content; // anthropic
+    const last = b?.messages?.filter((m) => m?.role !== "system").at(-1)?.content; // anthropic (pi 1.5 may end with a system-role message)
     if (Array.isArray(last) && last.some((c) => c?.type === "tool_result")) return true;
     return Array.isArray(b?.input) && b.input.at(-1)?.type === "function_call_output"; // codex
   };
 
   const anthropicChat = async (res, b) => {
-    const tool = mode.chat === "tool" && !lastIsToolResult(b);
-    const name = b?.tools?.[0]?.name ?? "read";
+    // "bash" (anthropic only): run mode.cmd with the shell tool, then answer with what it printed.
+    const bash = mode.chat === "bash";
+    const tool = (mode.chat === "tool" || bash) && !lastIsToolResult(b);
+    const name = (bash ? b?.tools?.find((t) => /^bash$/i.test(t?.name))?.name : b?.tools?.[0]?.name) ?? "read";
+    const args = bash ? JSON.stringify({ command: mode.cmd ?? "" }) : '{"path":"x"}';
+    const result = b?.messages?.filter((m) => m?.role !== "system").at(-1)?.content?.find?.((c) => c?.type === "tool_result")?.content;
+    const text = bash && lastIsToolResult(b) ? (Array.isArray(result) ? result.map((r) => r?.text ?? "").join("") : String(result ?? "")) : "pong";
     const msg = { id: "msg_fake", type: "message", role: "assistant", model: "fake", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
     const blocks = tool
-      ? [["content_block_start", { index: 0, content_block: { type: "tool_use", id: "toolu_fake", name, input: {} } }], ["content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: '{"path":"x"}' } }], ["content_block_stop", { index: 0 }]]
-      : [["content_block_start", { index: 0, content_block: { type: "text", text: "" } }], ["content_block_delta", { index: 0, delta: { type: "text_delta", text: "pong" } }], ["content_block_stop", { index: 0 }]];
+      ? [["content_block_start", { index: 0, content_block: { type: "tool_use", id: "toolu_fake", name, input: {} } }], ["content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: args } }], ["content_block_stop", { index: 0 }]]
+      : [["content_block_start", { index: 0, content_block: { type: "text", text: "" } }], ["content_block_delta", { index: 0, delta: { type: "text_delta", text } }], ["content_block_stop", { index: 0 }]];
     const parts = [["message_start", { message: msg }], ...blocks, ["message_delta", { delta: { stop_reason: tool ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } }], ["message_stop", {}]];
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const p of parts) { res.write(sse([p])); if (mode.chat === "slow") await sleep(300); }
@@ -104,6 +109,10 @@ export async function startFakeProvider(o = {}) {
         case "/chatgpt.com/backend-api/codex/responses": {
           if (mode.chat === "401") return send(401, JSON.stringify({ error: { type: "authentication_error", message: "fake 401" } }));
           if (mode.chat === "500") return send(500, JSON.stringify({ error: { type: "api_error", message: "fake 500" } }));
+          if (mode.chat === "echo") { // a failing answer that repeats the bearer it got, in the body and in headers
+            const auth = String(req.headers.authorization ?? ""), bearer = auth.replace(/^Bearer /, "");
+            return void res.writeHead(401, { "content-type": "application/json", "x-echo": auth, "retry-after": bearer, "www-authenticate": `Bearer realm="${bearer}"` }).end(JSON.stringify({ error: { type: "authentication_error", message: `bad token ${bearer}` } }));
+          }
           return path.startsWith("/api.anthropic.com") ? anthropicChat(res, body) : codexChat(res, body);
         }
         default: return send(404, JSON.stringify({ error: "fake provider: no such route" }));

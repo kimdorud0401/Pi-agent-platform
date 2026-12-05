@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import fastifyStatic from "@fastify/static";
 import Fastify, { LogController } from "fastify";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from "fastify";
 import { validSubject } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import type { Caller } from "../shared/types.ts";
@@ -27,7 +27,7 @@ import type { CatalogModel, PiOAuth } from "./subscription-pi.ts";
 import { createSubscriptions } from "./subscriptions.ts";
 
 export type GatewayConfig = {
-  nfsRoot: string; logRoot: string; internalToken: string; keys: KeyStore; users: UserStore; logger?: boolean;
+  nfsRoot: string; logRoot: string; internalToken: string; keys: KeyStore; users: UserStore; logger?: FastifyServerOptions["logger"];
   // without login, cookies and /auth/* are off and only Bearer keys work
   login?: { secret: string; publicUrl: string; ttlMs: number; secure: boolean; keyLogin: boolean };
   webDir?: string; // built browser app, served at /

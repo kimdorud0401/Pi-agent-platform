@@ -3,6 +3,8 @@ import { api, errText } from "../api.ts";
 import { MAX_EXTRA_PATHS, reposText, scriptRows, scriptsOf, softIsolationWarning, withPath, withRepos, withScripts, type ExtraPath } from "../extra-paths.ts";
 import { atLeast15, PI15, REPLACE_DROPS_SKILLS } from "./gate.ts";
 import { keyProblem, refsOf } from "./model-form.ts";
+import { asServers, pickedRefs, subsUrl } from "./subscription-form.ts";
+import type { SubsView } from "./subscription-form.ts";
 import type { StoredServer } from "./model-form.ts";
 import { ProfilePrompts } from "./ProfilePrompts.tsx";
 import { ProfileExtensions } from "./ProfileExtensions.tsx";
@@ -16,12 +18,12 @@ import { Confirm } from "./Confirm.tsx";
 type P = { name: string; valid: boolean; error?: string };
 type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean; keyNeedsReview?: boolean };
 type Mode = "replace" | "append" | "both";
-type Detail = { profileJson: unknown; systemPrompt: string; promptMode: Mode; appendPrompt?: string; model: Model | null; modelRefs: string[]; models: { ref: string; managed: boolean; reasoning: boolean; contextWindow: number }[]; runtimeInstalled: boolean; error?: string };
+type Detail = { profileJson: unknown; systemPrompt: string; promptMode: Mode; appendPrompt?: string; model: Model | null; modelRefs: string[]; subscriptionRefs?: string[]; models: { ref: string; managed: boolean; reasoning: boolean; contextWindow: number }[]; runtimeInstalled: boolean; error?: string };
 // Registry models ticked per server, and the default "provider/id".
 type Pick = { sel: Record<string, string[]>; def: string };
 const pickOf = (d: Detail): Pick => {
   const sel: Record<string, string[]> = {};
-  for (const r of d.modelRefs) { const i = r.indexOf("/"); (sel[r.slice(0, i)] ??= []).push(r.slice(i + 1)); }
+  for (const r of pickedRefs(d)) { const i = r.indexOf("/"); (sel[r.slice(0, i)] ??= []).push(r.slice(i + 1)); }
   const m = (d.profileJson as { model?: unknown } | null)?.model;
   return { sel, def: typeof m === "string" ? m : "" };
 };
@@ -57,7 +59,7 @@ function ModelPicker({ servers, pick, own, set }: { servers: StoredServer[]; pic
   return (
     <>
       {servers.map((s) => (
-        <fieldset key={s.name}><legend>{s.name}</legend>
+        <fieldset key={s.name}><legend>{s.label ?? s.name}</legend>
           {s.models.map((m) => {
             const ref = `${s.name}/${m.id}`, on = refs.includes(ref);
             return (
@@ -118,6 +120,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [pick, setPick] = useState<Pick>({ sel: {}, def: "" });
   const [own, setOwn] = useState<string[]>([]); // "프로파일 전용 설정" models (hand-made providers)
   const [servers, setServers] = useState<StoredServer[]>([]);
+  const [subs, setSubs] = useState<SubsView | null>(null);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("replace");
   const [appendText, setAppendText] = useState("");
@@ -156,6 +159,14 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   }, [name]);
   useEffect(() => load(), [load]);
   useEffect(() => { api<StoredServer[]>("/v1/admin/model-servers").then(setServers, (e) => setErr(errText(e))); }, []);
+  // The catalogue models of the profile's runtime version sit next to the model servers' models, logged in or not.
+  useEffect(() => {
+    if (!runtime.version) return;
+    let live = true;
+    api<SubsView>(subsUrl({ runtime: runtime.version })).then((v) => { if (live) setSubs(v); }, () => { if (live) setSubs(null); });
+    return () => { live = false; };
+  }, [runtime.version]);
+  const allServers = [...servers, ...asServers(subs)];
   const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys || mode !== orig.mode, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
   const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm || dSkl || dMcp;
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
@@ -244,8 +255,8 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       <form className="editor" aria-label="사용할 모델" onSubmit={savePick}>
         <h4>사용할 모델</h4>
         <fieldset disabled={!pi15} title={pi15 ? undefined : PI15} className="editor">
-          {!servers.length && <p className="muted">등록된 모델 서버가 없습니다. 모델 서버 탭에서 먼저 등록하세요.</p>}
-          <ModelPicker servers={servers} pick={pick} own={own} set={setPick} />
+          {!allServers.length && <p className="muted">등록된 모델 서버가 없습니다. 모델 서버 탭에서 먼저 등록하세요.</p>}
+          <ModelPicker servers={allServers} pick={pick} own={own} set={setPick} />
         </fieldset>
         <p className="muted">저장하면 이 프로파일의 models.json을 다시 씁니다. 실행 중인 세션에는 다음 시작 때 반영됩니다.</p>
         <div className="actions">{dPick && <Unsaved />}<button className="primary" disabled={!pi15}>사용할 모델 저장</button></div>
@@ -353,12 +364,19 @@ function NewProfile({ runtimes, onCreated }: { runtimes: string[]; onCreated: (n
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [servers, setServers] = useState<StoredServer[]>([]);
+  const [subs, setSubs] = useState<SubsView | null>(null);
   const [direct, setDirect] = useState(false);
   const [pick, setPick] = useState<Pick>({ sel: {}, def: "" });
   useEffect(() => { api<StoredServer[]>("/v1/admin/model-servers").then(setServers, () => setServers([])); }, []);
   const runtimeVersion = version || runtimes.at(-1) || "1.5.2";
+  useEffect(() => {
+    let live = true;
+    api<SubsView>(subsUrl({ runtime: runtimeVersion })).then((v) => { if (live) setSubs(v); }, () => { if (live) setSubs(null); });
+    return () => { live = false; };
+  }, [runtimeVersion]);
+  const allServers = [...servers, ...asServers(subs)];
   // Registry models need Pi 1.5; with no usable server (or "직접 입력") the hand-typed fields are used.
-  const useReg = !direct && atLeast15(runtimeVersion) && servers.some((s) => s.models.length > 0);
+  const useReg = !direct && atLeast15(runtimeVersion) && allServers.some((s) => s.models.length > 0);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const refs = refsOf(pick.sel);
@@ -382,13 +400,13 @@ function NewProfile({ runtimes, onCreated }: { runtimes: string[]; onCreated: (n
           : <input required value={runtimeVersion} onChange={(e) => setVersion(e.target.value)} />}
       </label>
       {!runtimes.includes(runtimeVersion) && <RuntimeWarning version={runtimeVersion} />}
-      {atLeast15(runtimeVersion) && servers.some((s) => s.models.length > 0) && (
+      {atLeast15(runtimeVersion) && allServers.some((s) => s.models.length > 0) && (
         <fieldset><legend>모델</legend>
           <label><input type="radio" name="new-model-mode" checked={!direct} onChange={() => setDirect(false)} /> 모델 서버에서 고르기</label>
           <label><input type="radio" name="new-model-mode" checked={direct} onChange={() => setDirect(true)} /> 직접 입력</label>
         </fieldset>)}
       {useReg
-        ? <ModelPicker servers={servers} pick={pick} own={[]} set={setPick} />
+        ? <ModelPicker servers={allServers} pick={pick} own={[]} set={setPick} />
         : <><ModelFields m={model} set={setModel} keyHint="없으면 비워 둠" /><p className="muted">모델 서버 탭에 서버를 등록하면(Pi 1.5 이상) 여기서 바로 고를 수 있습니다. 만든 뒤에는 ‘사용할 모델’에서 바꿉니다.</p></>}
       <label className="field">SYSTEM.md (시스템 프롬프트)<textarea rows={6} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
       <div className="actions"><button className="primary" disabled={busy}>만들기</button></div>

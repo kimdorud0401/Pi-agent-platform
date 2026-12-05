@@ -23,3 +23,10 @@ test("maps each row", () => {
   assert.deepEqual(t({ status: 403 }), { text: "권한이 없습니다 (403)", action: null });
   assert.deepEqual(t({ status: 422, message: "bad" }), { text: "bad", action: null });
 });
+
+test("subscription login texts are shown as they are", () => {
+  for (const m of ["구독 로그인이 필요합니다. 관리자에게 알려 주세요.", "구독 로그인 토큰이 만료됐습니다. 다시 보내 주세요."]) {
+    assert.deepEqual(t({ status: 502, message: m }), { text: m, action: null });
+  }
+  assert.equal(t({ status: 502, message: "something else" }).action, "check");
+});

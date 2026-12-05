@@ -10,6 +10,7 @@ import { listModelRefs } from "../shared/models.ts";
 import { listProfiles, loadProfile, PI15, runtimeAtLeast15 } from "../shared/profile.ts";
 import type { Profile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
+import { encodeHandoff, HANDOFF_HEADER, subProvidersOf, type Handoff, type SubProviderId } from "../shared/subscription.ts";
 import type { GatewayConfig } from "./http.ts";
 import { createLimiter } from "./limits.ts";
 import { createAudit } from "./audit.ts";
@@ -120,7 +121,7 @@ export async function toResult(up: Up): Promise<OpResult> {
 // A message stream carries a ping every 15 s, so 60 s of silence means the agent server is gone (a host that lost power sends no reset).
 // Other requests may rightly stay silent (history and model wait behind a running turn): they only get TCP keepalive.
 const STREAM_IDLE_MS = 60_000, KEEPALIVE_MS = 15_000;
-function rawRequest(addr: string, token: string, subject: string, method: string, urlPath: string, body?: string, idleMs?: number): Promise<http.IncomingMessage> {
+function rawRequest(addr: string, token: string, subject: string, method: string, urlPath: string, body?: string, idleMs?: number, extra?: Record<string, string>): Promise<http.IncomingMessage> {
   const i = addr.lastIndexOf(":");
   return new Promise((resolve, reject) => {
     let r: http.ClientRequest;
@@ -131,6 +132,7 @@ function rawRequest(addr: string, token: string, subject: string, method: string
         headers: {
           "x-internal-token": token, "x-caller-subject": encodeURIComponent(subject),
           ...(body !== undefined ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {}),
+          ...extra,
         },
       }, resolve);
     } catch (e) {
@@ -162,14 +164,14 @@ const checkNames = (ctx: OpCtx, profile: string, id?: string, lot?: string) => {
   ctx.audit({ profile, ...(id !== undefined ? { id } : {}), ...(lot !== undefined ? { lot } : {}) }); // only validated values are audited
 };
 
-export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, groups: GroupStore, log?: (m: string) => void): Ops {
+export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, groups: GroupStore, log?: (m: string) => void, handoff?: (ids: SubProviderId[]) => Promise<Handoff>): Ops {
   const limiter = createLimiter(p, log ? { log } : {});
   const pick = async (profile: string, id: string | null, exclude: string[]) =>
     (await cfg._pick?.(profile, id, exclude)) ?? pickServer(p, profile, id, exclude);
 
   // Sends to the owning server. A 409 with ownerAddr is followed once; any other 409 (e.g. a busy session) goes back as is. A connection failure or 503
   // excludes that server and tries another, 3 attempts in all.
-  async function dispatch(profile: string, id: string | null, subject: string, method: string, urlPath: string, body?: unknown, idleMs?: number): Promise<Up> {
+  async function dispatch(profile: string, id: string | null, subject: string, method: string, urlPath: string, body?: unknown, idleMs?: number, extra?: Record<string, string>): Promise<Up> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const exclude: string[] = [];
     let failures = 0, redirected = false;
@@ -178,7 +180,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
       if (!addr) throw fail(503, "no agent server available");
       let res: http.IncomingMessage | null = null;
       try {
-        res = await rawRequest(addr, cfg.internalToken, subject, method, urlPath, payload, idleMs);
+        res = await rawRequest(addr, cfg.internalToken, subject, method, urlPath, payload, idleMs, extra);
       } catch (e: any) {
         if (e?.internal) throw e; // our own bug (e.g. bad header value): 500, never a "server down" 503
         if (!e?.retryable) throw fail(502, "agent server connection lost"); // may have been received and be running
@@ -233,6 +235,18 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     }
     return `${ATTACH_MARK}${[...out].join("\n")}`;
   };
+  // The current access tokens for a profile with subscription models, on message sends only. A profile without any sends what it always sent.
+  const subscriptionHeader = async (profile: string): Promise<Record<string, string> | undefined> => {
+    if (!handoff) return undefined;
+    const pj = await readJson<any>(join(p.profileDir(profile), "profile.json")).catch(() => null);
+    const ids = subProvidersOf(Array.isArray(pj?.subscriptionRefs) ? pj.subscriptionRefs.filter((r: unknown) => typeof r === "string") : []);
+    if (!ids.length) return undefined;
+    const h = await handoff(ids);
+    if (!Object.keys(h).length) return undefined;
+    const v = encodeHandoff(h);
+    if (v === null) { log?.("subscription hand-off skipped code=too_large"); return undefined; }
+    return { [HANDOFF_HEADER]: v };
+  };
   const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec, files }) => {
     const c = await loadSession(ctx, profile, id, canUse);
     // The one place HTTP, SSE, MCP and the messenger all pass: a JSON answer, so scope reaches every caller through toResult.
@@ -241,7 +255,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     // Files go into the message text, never as a body field: an older agent server rejects unknown fields.
     if (files?.length) message += await attachText(profile, id, files);
     // noWait in the query, not the body: an agent server from before this flag ignores the query but rejects an unknown body field.
-    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS);
+    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS, await subscriptionHeader(profile));
   };
 
   return {

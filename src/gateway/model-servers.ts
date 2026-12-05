@@ -11,6 +11,9 @@ import { PI_BUILTIN_PROVIDERS } from "./pi-providers.ts";
 import { fromPiLiteral, piLiteral, REVIEW_REASON } from "./pi-literal.ts";
 import { readHead, sameOrigin, scrubber } from "./probe.ts";
 import { fanOut, profileLock, profilesUsing } from "./profile-refs.ts";
+import { isSubRef, type SubProviderId } from "../shared/subscription.ts";
+import type { CatalogModel } from "./subscription-pi.ts";
+import type { Subscriptions } from "./subscriptions.ts";
 
 type Paths = ReturnType<typeof paths>;
 export type RegModel = { id: string; name?: string; contextWindow?: number; maxTokens?: number; reasoning?: boolean; input?: ("text" | "image")[]; samplingParams?: object; cost?: { input: number; output: number; cacheRead: number; cacheWrite: number }; [k: string]: unknown };
@@ -36,14 +39,51 @@ async function saveModelServers(p: Paths, servers: Record<string, RegServer>): P
   await writeJson(fileOf(p), { servers });
 }
 
+// Subscription models (anthropic/…, openai-codex/…) come from pi's catalog, not from the registry; profile.json keeps them in subscriptionRefs.
+export const splitRefs = (refs: string[]) => ({ reg: refs.filter((r) => !isSubRef(r)), sub: refs.filter(isSubRef) });
+export const handMade = (provider: string) => `이 프로파일에는 손으로 만든 ${provider} 설정이 있습니다.`;
+export const NO_CONTAINER = "컨테이너 프로파일에서는 구독 모델을 쓸 수 없습니다.";
+export type Catalog = (id: SubProviderId) => Promise<CatalogModel[] | null>;
+
+// 400 unless every subscription ref is in the catalog of the profile's runtime; a container profile cannot have any.
+export async function checkSubRefs(sub: string[], catalog: Catalog, isolation: unknown): Promise<void> {
+  if (!sub.length) return;
+  if (isolation === "container") throw fail(400, NO_CONTAINER);
+  const cats = new Map<string, Promise<CatalogModel[] | null>>();
+  for (const r of sub) {
+    const s = splitRef(r)!;
+    if (!cats.has(s.provider)) cats.set(s.provider, catalog(s.provider as SubProviderId));
+    if (!(await cats.get(s.provider))?.some((m) => m.id === s.id)) throw fail(400, `unknown model "${r}"`);
+  }
+}
+// Exactly { models: [{ id }, …] }: what we write for a subscription provider, so a leftover of an interrupted save.
+const onlyIds = (v: unknown) => isObj(v) && Object.keys(v).length === 1 && Array.isArray(v.models) && v.models.every((m: unknown) => isObj(m) && Object.keys(m).length === 1 && typeof m.id === "string");
+
 // Rewrites <dir>/agent/models.json so it holds exactly the registry providers named by refs (each with only the chosen models) and keeps every provider it does not manage.
-export async function syncProfileModels(dir: string, servers: Record<string, RegServer>, refs: string[], prevRefs: string[]): Promise<void> {
+// sub: subscription refs, written as { models: [{ id }] } only; the agent server points them at its relay in the run copy.
+export async function syncProfileModels(dir: string, servers: Record<string, RegServer>, refs: string[], prevRefs: string[], sub: string[] = [], prevSub: string[] = []): Promise<void> {
+  const { file, data, providers } = await planModels(dir, servers, refs, prevRefs, sub, prevSub);
+  await mkdir(join(dir, "agent"), { recursive: true });
+  await writeJson(file, { ...data, providers });
+}
+// Every check of syncProfileModels and the file it would write; writes nothing, so a caller can check before its own first write.
+async function planModels(dir: string, servers: Record<string, RegServer>, refs: string[], prevRefs: string[], sub: string[], prevSub: string[]) {
   const file = await agentFile(dir, "models.json");
   let data: any;
   try { data = (await readJson<any>(file)) ?? {}; } catch (e) { if (e instanceof SyntaxError) throw fail(422, "models.json is not valid JSON; fix it on NFS first"); throw e; }
   if (!isObj(data)) throw fail(422, "models.json must be an object; fix it on NFS first");
   const providers: Record<string, any> = isObj(data.providers) ? { ...data.providers } : {};
-  for (const r of prevRefs) { const s = splitRef(r); if (s) delete providers[s.provider]; }
+  for (const r of [...prevRefs, ...prevSub]) { const s = splitRef(r); if (s) delete providers[s.provider]; }
+  const subIds = new Map<string, string[]>();
+  for (const r of sub) { const s = splitRef(r)!; subIds.set(s.provider, [...(subIds.get(s.provider) ?? []), s.id]); }
+  if (subIds.size) {
+    const authFile = await agentFile(dir, "auth.json");
+    let auth: unknown;
+    try { auth = await readJson<unknown>(authFile); } catch (e) { if (e instanceof SyntaxError) throw fail(422, "auth.json is not valid JSON; fix it on NFS first"); throw e; }
+    for (const name of subIds.keys()) {
+      if ((Object.hasOwn(providers, name) && !onlyIds(providers[name])) || (isObj(auth) && Object.hasOwn(auth, name))) throw fail(409, handMade(name));
+    }
+  }
   const chosen = new Map<string, Set<string>>();
   for (const r of refs) {
     const s = splitRef(r);
@@ -60,8 +100,8 @@ export async function syncProfileModels(dir: string, servers: Record<string, Reg
     if (Object.hasOwn(providers, name) && !ours) throw fail(409, `models.json already has a provider named "${name}" that the registry does not manage; remove it from models.json or rename the server`);
     providers[name] = { baseUrl: srv.baseUrl, api: srv.api, apiKey: srv.apiKey, ...(srv.headers && Object.keys(srv.headers).length ? { headers: srv.headers } : {}), ...(srv.compat ? { compat: srv.compat } : {}), models: srv.models.filter((m) => ids.has(m.id)) };
   }
-  await mkdir(join(dir, "agent"), { recursive: true });
-  await writeJson(file, { ...data, providers });
+  for (const [name, ids] of subIds) providers[name] = { models: ids.map((id) => ({ id })) };
+  return { file, data, providers };
 }
 
 // 400 unless every ref names a registry server and one of its models.
@@ -145,7 +185,9 @@ const usedByOf = (uses: { profile: string; values: string[] }[], name: string, o
 
 const decodeKey = (stored: string) => (stored === "none" || stored === "" ? { ok: true as const, value: "" } : fromPiLiteral(stored));
 
-export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelpers): void {
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((r): r is string => typeof r === "string") : []);
+
+export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelpers, subs: Subscriptions): void {
   const { opts, dirOf, gate } = h;
 
   v1.get("/admin/model-servers", opts(), async () => {
@@ -203,8 +245,8 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
         const dir = p.profileDir(profile);
         return profileLock(dir, async () => {
           const pj = await readJson<any>(join(dir, "profile.json"));
-          const refs = Array.isArray(pj?.modelRefs) ? pj.modelRefs : [];
-          await syncProfileModels(dir, all, refs, refs);
+          const refs = Array.isArray(pj?.modelRefs) ? pj.modelRefs : [], sub = strings(pj?.subscriptionRefs);
+          await syncProfileModels(dir, all, refs, refs, sub, sub);
         });
       }) };
     });
@@ -285,19 +327,24 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
       const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
       if (!isObj(pj)) throw fail(422, "profile.json is not valid; fix it first");
       if (refs.length > 0) gate(pj);
-      const prev: string[] = Array.isArray(pj.modelRefs) ? pj.modelRefs.filter((r: unknown) => typeof r === "string") : [];
+      const prev = strings(pj.modelRefs), prevSub = strings(pj.subscriptionRefs);
+      const { reg, sub } = splitRefs(refs);
       const servers = await loadModelServers(p);
-      checkRefs(servers, refs);
+      checkRefs(servers, reg);
+      await checkSubRefs(sub, (id) => subs.catalog(pj.runtimeVersion, id), pj.isolation);
       if (!refs.includes(def)) {
         // Otherwise only a hand-made provider's model already in models.json; a provider that the old or new selection manages is rewritten below.
-        const managed = new Set([...refs, ...prev].map((r) => splitRef(r)?.provider));
+        const managed = new Set([...refs, ...prev, ...prevSub].map((r) => splitRef(r)?.provider));
         await agentFile(dir, "models.json");
         if (managed.has(splitRef(def)?.provider) || !(await listModelRefs(join(dir, "agent"))).includes(def)) throw fail(400, `default model "${def}" is not in the chosen models or models.json`);
       }
-      const { modelRefs: _old, ...rest } = pj;
-      const next = { ...rest, model: def, ...(refs.length ? { modelRefs: refs } : {}) };
+      const { modelRefs: _old, subscriptionRefs: _oldSub, ...rest } = pj;
+      const next = { ...rest, model: def, ...(reg.length ? { modelRefs: reg } : {}), ...(sub.length ? { subscriptionRefs: sub } : {}) };
       validateProfile(req.params.name, next, dir);
-      await syncProfileModels(dir, servers, refs, prev);
+      // subscriptionRefs is written before models.json: an interrupted save leaves the profile marked, never an unmarked anthropic entry.
+      await planModels(dir, servers, reg, prev, sub, prevSub); // a 409 or 422 before profile.json is touched
+      if (sub.some((r) => !prevSub.includes(r))) await writeJson(join(dir, "profile.json"), { ...pj, subscriptionRefs: [...new Set([...prevSub, ...sub])] });
+      await syncProfileModels(dir, servers, reg, prev, sub, prevSub);
       await writeJson(join(dir, "profile.json"), next);
     }));
     return { ok: true };

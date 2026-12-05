@@ -46,7 +46,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }:
   const [ctx, setCtx] = useState<number | null | undefined>(session.contextPct); // context window use after the last turn; null/undefined: hidden
   const [lines, setLines] = useState<Line[]>([]);
   const draftKey = `${session.profile}/${session.id}`;
-  const [input, setInput] = useState(() => loadDraft(draftKey));
+  const [input, setInput] = useState(() => first ?? loadDraft(draftKey)); // a message from the empty chat shows (and is kept as this session's draft) until it is really sent
   useEffect(() => saveDraft(draftKey, input), [draftKey, input]); // also covers the clear on send and slash picks
   const [busy, setBusy] = useState(false);
   const [cmds, setCmds] = useState<Cmd[]>([]); // "/" menu; a failed lookup just leaves it empty
@@ -115,7 +115,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }:
         if (live) {
           synced(l);
           const m = firstMsg.current; firstMsg.current = undefined;
-          if (m) { onFirstSent(); setLines((x) => [...x, { role: "user", text: m }]); void send({ message: m, files: [] }); }
+          if (m) { onFirstSent(); setInput((x) => (x === m ? "" : x)); setLines((x) => [...x, { role: "user", text: m }]); void send({ message: m, files: [] }); }
         }
       }
       catch (e) { if (live) { setErr(errText(e)); setFix("reload"); } }
@@ -166,6 +166,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }:
   const send = async (again?: { message: string; files: string[] }) => {
     const message = again?.message ?? input.trim(), att = again?.files ?? files;
     if (!message || locked || switching || uploading) return;
+    if (again === undefined && firstMsg.current !== undefined) { firstMsg.current = undefined; onFirstSent(); } // typed by hand: the waiting first message is this input, never sent twice
     const text = message + (att.length ? attachNote(att) : ""); // matches what history.ts shows after a reload
     setErr(""); setFix(null); setBusy(true);
     if (again === undefined && unsynced.current) { // an unchecked failed send: read the history first, or nothing is sent
@@ -214,7 +215,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }:
     }
     if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}<MsgMeta line={l} />{i === lastUser && !locked && !err &&<button type="button" className="sm msg-act" title="글을 입력창에 가져와 고친 뒤 새 메시지로 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => edit(l.text)}>고쳐 보내기</button>}</div>;
     if (Object.hasOwn(NOTES, l.text)) return <p key={i} className={NOTES[l.text] ? "msg note bad" : "msg note"}>{l.text.slice(1, -1)}</p>;
-    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Md text={l.text} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && !err &&<button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(lines[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={lines.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
+    return <div key={i} className="msg assistant md"><span className="msg-gutter" aria-hidden="true" /><span className="sr-only">에이전트:</span><Md text={l.text} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && !err &&<button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(lines[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={lines.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
   };
   const waiting = busy && lines[lines.length - 1]?.role !== "assistant";
   return (

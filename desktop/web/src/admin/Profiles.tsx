@@ -287,7 +287,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
               <button type="button" className="sm" aria-label={`추가 경로 ${x.path} 지우기`} onClick={() => setTf({ ...tf, paths: tf.paths.filter((_, j) => j !== i) })}>지우기</button></li>
           ))}{!tf.paths.length && <li className="none">없음</li>}</ul>
           <div className="actions">
-            <span className="pick"><input aria-label="추가할 경로 (절대 경로)" placeholder="/data/work/eq1" value={np} onChange={(e) => setNp(e.target.value)} /><Browse label="추가할 경로" onPick={setNp} /></span>
+            <span className="pick"><input aria-label="추가할 경로 (절대 경로)" placeholder="/data/work/eq1" value={np} onChange={(e) => setNp(e.target.value)} /><Browse label="추가할 경로" value={np} onPick={setNp} /></span>
             <label><input type="checkbox" checked={npw} onChange={(e) => setNpw(e.target.checked)} /> 쓰기</label>
             <button type="button" className="sm" disabled={!np.trim() || tf.paths.length >= MAX_EXTRA_PATHS} onClick={() => { setTf({ ...tf, paths: withPath(tf.paths, { path: np.trim(), ...(npw ? { write: true } : {}) }) }); setNp(""); setNpw(false); }}>경로 추가</button>
           </div>

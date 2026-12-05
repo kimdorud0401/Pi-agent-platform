@@ -21,3 +21,16 @@ test("subPathUnder: 고른 폴더가 상위 폴더와 같으면 빈 문자열, �
   assert.equal(subPathUnder("D:\\work\\", "D:\\work\\a"), "a");
   assert.equal(subPathUnder("D:\\work", "E:\\work\\a"), null);
 });
+
+test("subPathUnder: 소문자로 바꾸면 길이가 달라지는 글자(İ)가 있어도 원래 길이로 자른다", () => {
+  assert.equal(subPathUnder("D:\\İstanbul", "D:\\İstanbul\\proj\\a"), "proj\\a");
+  assert.equal(subPathUnder("D:\\İstanbul", "D:\\İstanbul"), "");
+  assert.equal(subPathUnder("D:\\İstanbul", "D:\\İstanbulx"), null);
+});
+
+test("subPathUnder: UNC 경로, 슬래시 상위 폴더에 역슬래시로 고른 경로", () => {
+  assert.equal(subPathUnder("\\\\srv\\share\\x", "\\\\SRV\\share\\x\\a\\b"), "a\\b");
+  assert.equal(subPathUnder("\\\\srv\\share", "\\\\srv\\other\\a"), null);
+  assert.equal(subPathUnder("D:/work", "D:\\work\\a\\b"), "a/b");
+  assert.equal(subPathUnder("D:/work", "d:\\WORK"), "");
+});

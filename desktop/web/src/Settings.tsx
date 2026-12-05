@@ -4,24 +4,24 @@ import type { Card } from "./bridge.ts";
 import { PageHeader } from "./ui.tsx";
 import { applyTheme, currentTheme, saveTheme } from "./theme.ts";
 import type { Theme } from "./theme.ts";
-import { setUnsaved } from "./admin/unsaved.ts";
+import { leaveOk, setUnsaved } from "./admin/unsaved.ts";
 import { MAX_CARDS, checkCards, emptyCard, exportText, move, parseImport, ipcMessage } from "./start-cards.ts";
 
 const SECTIONS = [["cards", "시작 카드"], ["screen", "화면"], ["about", "정보"]] as const;
 type Section = (typeof SECTIONS)[number][0];
 
-// cards/cardsErr: what the app read from its start-cards file (App reads it once); onSaved hands the saved list back.
-export function Settings({ cards, cardsErr, profiles, onSaved }: { cards: Card[]; cardsErr: string; profiles: string[]; onSaved: (c: Card[]) => void }) {
+// cards/cardsErr: what the app read from its start-cards file (App reads it once; ready: that read has ended); onSaved hands the saved list back.
+export function Settings({ ready, cards, cardsErr, profiles, onSaved }: { ready: boolean; cards: Card[]; cardsErr: string; profiles: string[]; onSaved: (c: Card[]) => void }) {
   const [sec, setSec] = useState<Section>("cards");
   return (
     <div className="settings">
       <nav className="nav" aria-label="설정 메뉴">
         <div className="nav-group">
-          {SECTIONS.map(([k, label]) => <button key={k} type="button" className="nav-item" aria-current={sec === k ? "page" : undefined} onClick={() => setSec(k)}><span>{label}</span></button>)}
+          {SECTIONS.map(([k, label]) => <button key={k} type="button" className="nav-item" aria-current={sec === k ? "page" : undefined} onClick={() => { if (k !== sec && leaveOk()) setSec(k); }}><span>{label}</span></button>)}
         </div>
       </nav>
       <main className="admin"><div className="admin-inner">
-        {sec === "cards" ? <Cards cards={cards} cardsErr={cardsErr} profiles={profiles} onSaved={onSaved} /> : sec === "screen" ? <Screen /> : <About />}
+        {sec === "cards" ? (ready ? <Cards cards={cards} cardsErr={cardsErr} profiles={profiles} onSaved={onSaved} /> : <><PageHeader title="시작 카드" /><p className="muted">불러오는 중…</p></>) : sec === "screen" ? <Screen /> : <About />}
       </div></main>
     </div>
   );
@@ -33,7 +33,6 @@ function Cards({ cards, cardsErr, profiles, onSaved }: { cards: Card[]; cardsErr
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  useEffect(() => setDraft(cards), [cards]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(cards);
   useEffect(() => { setUnsaved("settings", dirty); return () => setUnsaved("settings", false); }, [dirty]);
   const edit = (i: number, p: Partial<Card>) => { setDraft((d) => d.map((c, j) => (j === i ? { ...c, ...p } : c))); setMsg(null); };

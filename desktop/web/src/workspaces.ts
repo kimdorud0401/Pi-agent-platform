@@ -12,5 +12,9 @@ export function subPathUnder(root: string, picked: string): string | null {
   const r = strip(root), p = strip(picked), sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
   if (key(p) === key(r)) return "";
   const pre = key(r) + (win ? "\\" : "/");
-  return key(p).startsWith(pre) ? p.slice(pre.length).split(/[\\/]/).join(sep) : null;
+  if (!key(p).startsWith(pre)) return null;
+  // Lower-casing can change the length (İ), so the cut point is found in the original text, not by pre.length.
+  let n = 0;
+  while (n < p.length && key(p.slice(0, n)) !== pre) n++;
+  return n < p.length ? p.slice(n).split(/[\\/]/).join(sep) : null;
 }

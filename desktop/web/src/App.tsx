@@ -48,7 +48,9 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [pwMsg, setPwMsg] = useState("");
   const [cards, setCards] = useState<Card[]>([]); // start cards from the app's file; none outside the app
   const [cardsErr, setCardsErr] = useState("");
-  useEffect(() => { bridge()?.readCards().then((r) => { setCards(r.cards); setCardsErr(r.error ?? ""); }, (e) => setCardsErr(ipcMessage(e))); }, []);
+  const [cardsReady, setCardsReady] = useState(() => !bridge()); // settings stay shut until the first read ends (outside the app there is nothing to read)
+  useEffect(() => { bridge()?.readCards().then((r) => { setCards(r.cards); setCardsErr(r.error ?? ""); }, (e) => setCardsErr(ipcMessage(e))).then(() => setCardsReady(true)); }, []);
+  const [starting, setStarting] = useState(false); // a session is being made from the empty chat: the profile cannot change under it
   const [starter, setStarter] = useState<{ id: string; text: string } | null>(null); // the first message of a session made from the empty chat
   const [modelSlot, setModelSlot] = useState<HTMLElement | null>(null); // the chat puts its model select here
   const viewRef = useRef(view);
@@ -93,7 +95,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         </nav>
         <span className="grow" />
         {chat && (profiles && profiles.length > 1
-          ? <select aria-label="프로파일" value={profile} onChange={(e) => { setProfile(e.target.value); setSession(null); }}>{profiles.map((n) => <option key={n}>{n}</option>)}</select>
+          ? <select aria-label="프로파일" value={profile} disabled={starting} onChange={(e) => { setProfile(e.target.value); setSession(null); }}>{profiles.map((n) => <option key={n}>{n}</option>)}</select>
           : <span className="chip" title={profile}>프로파일 · {profile}</span>)}
         <span className="model-slot" ref={setModelSlot} />
         <span className="who" title={me.subject}>{me.subject}</span>
@@ -109,9 +111,9 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         {nav}{side}
         <div className="content">
           {view === "library" && me.chat && <main className="admin"><div className="admin-inner"><Library /></div></main>}
-          {view === "settings" && <Settings cards={cards} cardsErr={cardsErr} profiles={profiles ?? []} onSaved={(c) => { setCards(c); setCardsErr(""); }} />}
+          {view === "settings" && <Settings ready={cardsReady} cards={cards} cardsErr={cardsErr} profiles={profiles ?? []} onSaved={(c) => { setCards(c); setCardsErr(""); }} />}
           {me.admin && top === "admin" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "schedules" ? <Schedules /> :view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
-          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} modelSlot={modelSlot} first={starter?.id === session.id ? starter.text : undefined} onFirstSent={() => setStarter(null)} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} /> : <EmptyChat profile={profile} cards={cards} onStart={(s, text) => { setStarter({ id: s.id, text }); setSession(s); }} />}</main>}
+          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} modelSlot={modelSlot} first={starter?.id === session.id ? starter.text : undefined} onFirstSent={() => setStarter(null)} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} /> : <EmptyChat key={profile} profile={profile} cards={cards} onBusy={setStarting} onStart={(s, text) => { setStarter({ id: s.id, text }); setSession(s); }} />}</main>}
         </div>
       </div>
     </div>

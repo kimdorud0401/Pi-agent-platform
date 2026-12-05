@@ -105,12 +105,12 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       <div className="new">
         <input aria-label="세션 묶음 이름" placeholder="세션 묶음 이름" maxLength={60} autoFocus value={f.name} onChange={(e) => set({ name: e.target.value })}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && f.name.trim()) void saveGroup(); else if (e.key === "Escape") setGForm(null); }} />
-        {f.id && (wsOn || groups.some((g) => g.id === f.id && g.workspace)) && <div className="pick"><input aria-label="묶음 워크스페이스 경로" placeholder="워크스페이스 경로 (비우면 없음)" value={f.ws} onChange={(e) => set({ ws: e.target.value })} /><Browse label="묶음 워크스페이스 경로" onPick={(ws) => set({ ws })} /></div>}
-        {!f.id && wsOn && free && <div className="pick"><input aria-label="묶음 워크스페이스 절대 경로" placeholder="워크스페이스 절대 경로 (선택)" value={f.sub} onChange={(e) => set({ sub: e.target.value })} /><Browse label="묶음 워크스페이스 절대 경로" onPick={(sub) => set({ sub })} /></div>}
+        {f.id && (wsOn || groups.some((g) => g.id === f.id && g.workspace)) && <div className="pick"><input aria-label="묶음 워크스페이스 경로" placeholder="워크스페이스 경로 (비우면 없음)" value={f.ws} onChange={(e) => set({ ws: e.target.value })} /><Browse label="묶음 워크스페이스 경로" value={f.ws} onPick={(ws) => set({ ws })} /></div>}
+        {!f.id && wsOn && free && <div className="pick"><input aria-label="묶음 워크스페이스 절대 경로" placeholder="워크스페이스 절대 경로 (선택)" value={f.sub} onChange={(e) => set({ sub: e.target.value })} /><Browse label="묶음 워크스페이스 절대 경로" value={f.sub} onPick={(sub) => set({ sub })} /></div>}
         {!f.id && wsOn && !free && (
           <>
             <select aria-label="묶음 워크스페이스 상위 폴더" value={f.root} onChange={(e) => set({ root: e.target.value })}><option value="">워크스페이스 없음</option>{xp!.roots.map((r) => <option key={r}>{r}</option>)}</select>
-            <div className="pick"><input aria-label="묶음 워크스페이스 하위 경로" placeholder="워크스페이스 하위 경로 (선택)" disabled={!f.root} value={f.sub} onChange={(e) => set({ sub: e.target.value })} /><Browse label="묶음 워크스페이스 하위 경로" root={f.root} disabled={!f.root} onPick={(sub) => set({ sub })} /></div>
+            <div className="pick"><input aria-label="묶음 워크스페이스 하위 경로" placeholder="워크스페이스 하위 경로 (선택)" disabled={!f.root} value={f.sub} onChange={(e) => set({ sub: e.target.value })} /><Browse label="묶음 워크스페이스 하위 경로" value={f.sub} root={f.root} disabled={!f.root} onPick={(sub) => set({ sub })} /></div>
           </>
         )}
         {gErr && <p role="alert" className="alert">{gErr}</p>}
@@ -193,11 +193,11 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       {/* New session first: the app screen puts it on top of the list */}
       <div className="new">
         <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" disabled={hasWs} title={hasWs ? "작업 폴더 세션은 lot에 묶을 수 없습니다" : undefined} value={newLot} onChange={(e) => setNewLot(e.target.value)} />
-        {wsOn && free && <div className="pick"><input aria-label="작업 폴더 절대 경로" placeholder="작업 폴더 절대 경로 (선택)" value={wsSub} onChange={(e) => setWsSub(e.target.value)} /><Browse label="작업 폴더 절대 경로" onPick={setWsSub} /></div>}
+        {wsOn && free && <div className="pick"><input aria-label="작업 폴더 절대 경로" placeholder="작업 폴더 절대 경로 (선택)" value={wsSub} onChange={(e) => setWsSub(e.target.value)} /><Browse label="작업 폴더 절대 경로" value={wsSub} onPick={setWsSub} /></div>}
         {wsOn && !free && (
           <>
             <select aria-label="작업 폴더 상위 폴더" value={wsRoot} onChange={(e) => { setWsRoot(e.target.value); setWsErr(""); }}><option value="">작업 폴더 없음</option>{xp!.roots.map((r) => <option key={r}>{r}</option>)}</select>
-            <div className="pick"><input aria-label="작업 폴더 하위 경로" placeholder="작업 폴더 하위 경로 (선택)" disabled={!hasWs} value={wsSub} onChange={(e) => { setWsSub(e.target.value); setWsErr(""); }} /><Browse label="작업 폴더 하위 경로" root={wsRoot} disabled={!hasWs} onPick={(v) => { setWsSub(v); setWsErr(""); }} /></div>
+            <div className="pick"><input aria-label="작업 폴더 하위 경로" placeholder="작업 폴더 하위 경로 (선택)" disabled={!hasWs} value={wsSub} onChange={(e) => { setWsSub(e.target.value); setWsErr(""); }} /><Browse label="작업 폴더 하위 경로" value={wsSub} root={wsRoot} disabled={!hasWs} onPick={(v) => { setWsSub(v); setWsErr(""); }} /></div>
             {wsErr && <p role="alert" className="alert">{wsErr}</p>}
           </>
         )}
@@ -208,7 +208,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
                 <button type="button" className="sm" aria-label={`추가 경로 ${x.path} 지우기`} onClick={() => setPaths(paths.filter((_, j) => j !== i))}>지우기</button></li>
             ))}</ul>}
             <select aria-label="추가 경로 상위 폴더" value={root} onChange={(e) => setRoot(e.target.value)}>{xp.roots.map((r) => <option key={r}>{r}</option>)}</select>
-            <div className="pick"><input aria-label="추가 경로 하위 경로" placeholder="하위 경로 (선택)" value={sub} onChange={(e) => setSub(e.target.value)} /><Browse label="추가 경로 하위 경로" root={root} disabled={!root} onPick={(v) => { setSub(v); setPathErr(""); }} /></div>
+            <div className="pick"><input aria-label="추가 경로 하위 경로" placeholder="하위 경로 (선택)" value={sub} onChange={(e) => setSub(e.target.value)} /><Browse label="추가 경로 하위 경로" value={sub} root={root} disabled={!root} onPick={(v) => { setSub(v); setPathErr(""); }} /></div>
             <div className="new-row">
               <label><input type="checkbox" checked={subW} onChange={(e) => setSubW(e.target.checked)} /> 쓰기</label>
               <button type="button" className="sm" disabled={paths.length >= MAX_EXTRA_PATHS} onClick={addPath}>경로 추가</button>

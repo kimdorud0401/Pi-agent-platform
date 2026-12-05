@@ -10,11 +10,12 @@ import type { SessionMeta } from "./Sessions.tsx";
 
 // The chat with no session open: the orb, a title, the input and the start cards. Sending makes a session with the current profile
 // (no workspace, lot or name) and hands it, with the message, to the chat.
-export function EmptyChat({ profile, cards, onStart }: { profile: string; cards: Card[]; onStart: (s: SessionMeta, text: string) => void }) {
+export function EmptyChat({ profile, cards, onStart, onBusy }: { profile: string; cards: Card[]; onBusy: (b: boolean) => void; onStart: (s: SessionMeta, text: string) => void }) {
   const draftKey = `${profile}/new`;
   const [input, setInput] = useState(() => loadDraft(draftKey));
   useEffect(() => saveDraft(draftKey, input), [draftKey, input]);
   const [busy, setBusy] = useState(false);
+  useEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy]); // the profile select stays locked while the session is being made
   const [err, setErr] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
   const shown = visibleCards(cards, profile);

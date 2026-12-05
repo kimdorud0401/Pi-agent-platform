@@ -14,6 +14,7 @@
     "start:messenger-bridge": "node src/messenger-bridge/main.ts",
     "start:review-bridge": "node src/review-bridge/main.ts",
     "build:web": "npm --prefix web ci && npm --prefix web run build",
+    "build:app-web": "npm --prefix desktop/web ci && npm --prefix desktop/web run build",
     "setup:pi": "npm --prefix tools/pi-runtime ci --ignore-scripts"
   },
   "dependencies": {

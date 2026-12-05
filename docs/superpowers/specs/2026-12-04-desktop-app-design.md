@@ -10,6 +10,7 @@
 
 - 한다: Windows용 설치 파일, 켜면 서버가 뜨고 창이 열림, 창을 닫으면 서버가 내려감, 이 PC 안에서만 접속, 처음 켤 때 기본 프로파일 두 개.
 - 하지 않는다(첫 판): 자동 업데이트, 트레이 상주, 폴더 고르기 창, 코드 서명, 앱 안의 설정 화면, 데이터 변환 도구, macOS와 Linux, 스스로 로그인, 모델 넣기 전용 화면.
+- **[바뀜 2026-12-05]** 창은 이제 웹 화면이 아니라 앱 화면(`desktop/web/`)을 띄우고, 앱 화면에는 폴더 찾아보기와 설정(시작 카드, 밝기)이 있다. 설계는 `docs/superpowers/specs/2026-12-04-app-screen-design.md`, 이유는 ADR 0006. 아래에서 "웹 화면"이라고 쓴 창의 동작(창의 길, 권한, 끄는 중의 떠나기 막기)은 앱 화면에도 그대로다. 웹 화면과 서버 설치는 바뀌지 않았다.
 - 바꾸지 않는다: 공개 엔드포인트(`/v1/*`, `/auth/*`, `/mcp`), 웹 화면(로고 "Agent Chat" 포함). 서버 설치의 기본 동작은 하나만 바뀐다: 실행기가 프로파일이 없는 NFS에 기본 프로파일을 만든다(아래, 소유자가 승인한 변경).
 
 ## 고른 방식
@@ -60,6 +61,7 @@ Electron 주 프로세스(`desktop/main.mjs`)의 순서다.
 | `LISTEN_HOST` | `127.0.0.1` | 이 PC 안에서만 접속 |
 | `ALLOW_FREE_PROFILES` | `1` | 자유 프로파일이 기본이다 |
 | `LIBRARY_ANY_SOURCE` | `true` | 라이브러리 원본이 `LIBRARY_ROOTS` 없이 어느 폴더든 될 수 있다(아래 "라이브러리에서 정한 것") |
+| `WEB_DIR` | 앱 화면 폴더(설치판 `resources\app-web`, 개발 `desktop/web/dist`). **[더함 2026-12-05]** | 창에 앱 화면을 띄운다. 폴더에 `index.html`이 없으면 이 줄을 지운다(남기면 관문이 `WEB_DIR has no index.html`로 끝난다) |
 
 - 덮어쓰기는 순수 함수 하나(`setKeys(text, values)`: 그 키의 줄이 있으면 값만 바꾸고, 주석 처리된 줄뿐이면 새 줄을 더한다)로 하고 시험한다.
 - 설정 파일이 없을 때 앱이 `single-node.env.example`을 복사해 만든다(실행기에 맡기면 설치 폴더 기준으로 찾는다). 시험판에서 다섯 번 켜고 세션을 만든 뒤에도 설치 폴더에는 아무것도 쓰이지 않았다. 실행기에 더할 키는 없다.
@@ -118,17 +120,17 @@ Electron 주 프로세스(`desktop/main.mjs`)의 순서다.
 설계가 열어 둔 것을 구현하면서 정한 것이다. 설계와 다르게 한 곳은 없다. 두 번째 고침(리뷰와 설치한 앱의 확인 뒤)에서 정한 것은 맨 아래 "고침에서 정한 것"에 있다.
 
 - **파일 배치:** 앱은 `desktop/main.mjs` 하나이고, Electron을 가져오지 않는 순수 모듈은 `desktop/lib/`(`settings`, `ports`, `readiness`, `runner`, `state`, `pages`, `layout`)에 둔다. `desktop/package.json`은 `"type": "module"`, 주 프로세스는 `main.mjs`다. 시험(`test/desktop/*.test.ts`)은 이 모듈을 가져오되, 이 저장소의 다른 JS 가져오기처럼 `// @ts-expect-error`를 붙인다(`tsconfig.json`에 `allowJs`를 켜면 기존 시험의 같은 지시문이 깨진다).
-- **개발 실행과 설치판의 차이:** `lib/layout.mjs`의 함수 하나(`runtimeLayout`)가 `{ nodeExe, platformDir }`를 준다. 설치판은 `resources/node/node.exe`와 `resources/platform`, 개발은 PATH의 `node`와 저장소다.
+- **개발 실행과 설치판의 차이:** `lib/layout.mjs`의 함수 하나(`runtimeLayout`)가 `{ nodeExe, platformDir, appWebDir }`를 준다. 설치판은 `resources/node/node.exe`, `resources/platform`, `resources/app-web`, 개발은 PATH의 `node`, 저장소, `desktop/web/dist`다(앱 화면 폴더는 2026-12-05에 더함).
 - **데이터 폴더:** 환경 변수 `MAGENTA_COWORK_DATA`가 있으면 그 폴더, 없으면 `%LOCALAPPDATA%\MagentaCowork`. `userData`는 `<데이터>\electron`으로, 단일 인스턴스 잠금을 요청하기 전에 정한다. 설치판과 개발 실행 모두에서 `%APPDATA%` 아래에 새 폴더가 생기지 않는 것을 확인했다.
 - **설정 파일 줄:** 경로는 `cowork.env`에 슬래시(`C:/...`)로 쓴다(예시 파일의 `C:/nfs`와 같은 모양). `setKeys`는 같은 키의 줄이 둘이면 모두 바꾸고(뒤 줄이 이기므로), 선두의 BOM은 실행기처럼 뗀다. 값은 따옴표로 감싼다(아래 "고침에서 정한 것").
 - **포트:** 관문이 먼저, 에이전트 서버가 다음이고, 둘이 같은 수가 되면 에이전트 쪽을 다시 고른다(`pickPorts`).
 - **기다리는 시간:** 준비를 120초까지 기다린다. 끄기는 `"stop"`을 보내고 20초 안에 끝나지 않으면 `taskkill /t /f`로 프로세스 트리를 끝낸다. 시간 초과 때도 실행기를 같은 방식으로 끈다.
 - **상태 기계:** 사건은 `ready`, `timeout`, `runnerExit`, `close`, `stopped`. `failed`에서 닫으면 `stopping`으로 가고, 이미 끝난 실행기에는 바로 돌아온다. 늦게 온 `runnerExit`나 `ready`는 상태를 바꾸지 않는다. 창의 `close`와 앱의 `before-quit`은 같은 `shutdown()`을 부른다.
-- **로컬 화면:** "시작하는 중", "끄는 중", 실패 화면은 `data:` 주소로 읽는다. 실패 화면의 "로그 폴더 열기"는 링크 `cowork:open-logs`이고 주 프로세스가 `will-navigate`에서 가로챈다(지금 화면이 `data:`일 때만). 그래서 preload가 없다. 창의 `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`.
+- **로컬 화면:** "시작하는 중", "끄는 중", 실패 화면은 `data:` 주소로 읽는다. 실패 화면의 "로그 폴더 열기"는 링크 `cowork:open-logs`이고 주 프로세스가 `will-navigate`에서 가로챈다(지금 화면이 `data:`일 때만). 그래서 preload가 없다. **[바뀜 2026-12-05]** 지금은 스플래시 그림을 띄우려고 `<데이터>\app\page.html`에 써서 `loadFile`로 읽고(쓰지 못하면 그림 없이 `data:`), 링크는 `file:`이나 `data:` 쪽에서 처리한다. 앱 화면을 위한 preload(`preload.cjs`)가 생겼고 함수 셋(`pickFolder`, `readCards`, `writeCards`)만 내준다(`desktop/README.md`). 창의 `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`.
 - **창 제목:** 웹 화면의 `<title>`("Agent Chat")이 창 제목을 바꾸지 못하게 해서 `MAGENTA Cowork`로 둔다. 웹 화면은 고치지 않는다.
 - **실행기 출력:** 파이프 없이 `<데이터>\logs\runner.log`의 파일 핸들을 자식의 표준 출력과 오류로 준다. 실패 화면은 그 파일의 끝 16KB에서 마지막 20줄을 보인다.
 - **설치 파일 만들기(`desktop/scripts/dist.mjs`):** 모은 폴더는 `desktop/stage/`(git 제외)이다. `tools/`는 `single-node.mjs`와 `pi-runtime/`만 모은다(`tools/bench`는 개발용이라 뺀다). `package-lock.json`에 맞춰 `npm ci --omit=dev`를 모은 폴더에서 한다. 포장 뒤 파일 수 비교에서 빠져도 되는 것은 이름을 적은 `.gitkeep`뿐이다(의존 패키지의 시험 폴더에 든 빈 표시 파일 둘이 실제로 빠졌다. 모은 폴더 21,537개, 포장 21,535개).
-- **포장 설정:** `signAndEditExecutable: false`(서명하지 않고, Windows에서 심볼릭 링크 권한이 필요한 서명 도구 내려받기를 피한다)라서 실행 파일에 버전 정보와 사용자 아이콘이 없다. 앱 ID는 `com.magenta.cowork`, 설치 파일 이름은 `MAGENTA-Cowork-Setup-<버전>.exe`.
+- **포장 설정:** `signAndEditExecutable: false`(서명하지 않고, Windows에서 심볼릭 링크 권한이 필요한 서명 도구 내려받기를 피한다)라서 실행 파일에 버전 정보와 사용자 아이콘이 없다. **[바뀜 2026-12-05]** `signExecutable: false`로 바꿨다. 서명은 여전히 하지 않고, 실행 파일에 아이콘과 버전 정보를 넣는다. 그 도구 묶음(`winCodeSign-2.6.0`)은 electron-builder 26.18.0에서 이 PC에서 풀렸다. 앱 ID는 `com.magenta.cowork`, 설치 파일 이름은 `MAGENTA-Cowork-Setup-<버전>.exe`.
 - **실측(이 PC, 첫 판):** 설치 파일 181,981,476바이트, 설치 뒤 593MB(파일 21,610개), 조용한 설치 102초, 처음 켜서 관문 `/healthz` 200까지 약 13초, 끄고 바로(또는 25초 뒤에) 다시 켜면 관문은 0.8초에 열리지만 에이전트 서버까지 준비되기까지 20.6~20.7초, 강제로 끝낸 뒤 몇 분 지나 켠 한 번은 0.9초(간격은 재지 않음).
 - **실측(이 PC, 고침 판):** 설치 파일 181,983,188바이트, 설치 뒤 621,423,325바이트(파일 21,610개), 첫 판 위에 덮어 쓴 조용한 설치 118초, 처음 켜서(데이터 폴더 `...\d#ta 한글`) 관문 12.3초·에이전트 서버 12.6초, 창을 닫고 바로 다시 켜면 둘 다 1.7초, Electron 주 프로세스를 강제로 끝내고 바로 다시 켜면 관문 1.4초·에이전트 서버 20.8초. 자세한 것과 확인하지 않은 것은 `docs/desktop-app-cautions.md`.
 

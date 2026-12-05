@@ -1,0 +1,40 @@
+# 앱 화면 (desktop/web)
+
+데스크탑 앱(MAGENTA Cowork)이 창에 띄우는 화면입니다. 관문의 웹 화면(`web/`)과 따로 갑니다. 앱은 이 화면의 빌드 폴더(개발 실행은 `desktop/web/dist`, 설치판은 `resources\app-web`)에 `index.html`이 있으면 `cowork.env`의 `WEB_DIR`을 그 폴더로 써서 이 화면을 띄우고, 없으면 `WEB_DIR` 줄을 지워 웹 화면을 띄웁니다(`desktop/lib/layout.mjs`의 `useAppWeb`). 따로 켜고 끄는 설정은 없습니다. 서버 설치는 `WEB_DIR`을 쓰지 않으므로 늘 웹 화면입니다. 결정의 이유는 `docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md`, 설계는 `docs/superpowers/specs/2026-12-04-app-screen-design.md`입니다.
+
+## 출발점
+
+`main`의 커밋 `b53b81d`에서 `web/`의 `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `index.html`, `src/`를 그대로 복사해 시작했습니다(`package.json`의 `name`만 `magenta-cowork-web`).
+
+## 만들기
+
+```sh
+npm run build:app-web      # 저장소 루트. npm --prefix desktop/web ci 뒤 vite build. 결과는 desktop/web/dist/
+```
+
+시험(`test/desktop-web/`)과 루트 `npm run typecheck`를 돌리기 전에도 `npm --prefix desktop/web ci`가 필요합니다. 설치 파일을 만드는 `npm --prefix desktop run dist`는 이 빌드를 스스로 하고 결과를 `resources\app-web`에 넣습니다.
+
+## 규칙
+
+- 이 폴더의 어떤 파일도 `web/`을 가져오지 않습니다(`../../web`, `../web` 금지). 시험(`test/desktop-web/`)도 `desktop/web/src`만 봅니다.
+- 웹 화면에 생긴 변화는 저절로 오지 않습니다. 복사한 뒤 웹 화면이 바뀐 곳은 이 명령으로 찾습니다.
+
+```sh
+git log b53b81d.. -- web
+```
+
+## 기능 목록
+
+`docs/parity.md`는 웹 화면에서 복사한 기능을 한 줄씩 적고 앱에서 확인했는지 표시한 목록입니다. 화면을 바꾸면 그 줄을 다시 확인합니다.
+
+## 웹 화면과 다른 점
+
+- 색은 설계 문서의 "색" 표(짙은 마젠타, 어두운 화면 기본)이고 `test/desktop-web/contrast.test.ts`가 값과 대비를 고정합니다. 컨트롤 테두리(`--edge`), 오류·경고·성공 색, 코드 강조 색(`--code-kw`)은 표에 없어 이 화면이 정했습니다.
+- 글꼴은 Pretendard(`pretendard` 패키지, 판 고정)의 가변 글꼴 한 파일을 빌드에 넣습니다. 라이선스는 `public/licenses/pretendard.txt`입니다.
+- 위쪽 막대(52px)에 알약 메뉴 넷(채팅 / 라이브러리 / 관리 / 설정)을 둡니다. 관리는 관리자에게만 보이고, 열면 왼쪽에 세 묶음의 관리 화면 목록이 나옵니다. 프로파일과 모델(세션이 열렸을 때)은 위쪽 막대 오른쪽에 있습니다.
+- 창 최소 크기가 1024×700이므로 휴대폰·중간 폭 배치, 서랍 메뉴, 접히는 왼쪽 메뉴가 없습니다.
+- 밝기는 `localStorage`의 `cowork.theme`에 둡니다(웹 화면은 `theme`). 같은 주소의 저장소를 함께 쓰므로 키를 나눴습니다.
+- 표지 그림은 `public/brand/`(만드는 법은 `desktop/README.md`)에 있고, 위쪽 막대에는 아이콘과 글자 "MAGENTA", 로그인에는 밝기에 맞는 로고를 씁니다.
+- 채팅은 왼쪽 268px에 새 세션 칸(맨 위)과 세션 묶음·세션 목록, 오른쪽에 대화(최대 800px)입니다. 내 글은 강조색 풍선(오른쪽), 답은 선만 있는 풍선(왼쪽), 도구 사용은 흐린 한 줄입니다. 빈 채팅은 `EmptyChat.tsx`입니다.
+- 라이브러리는 왼쪽 380px에 카테고리와 항목, 오른쪽에 연 위키나 원본입니다. 웹 화면의 덮개 창 대신 오른쪽 쪽에 열고, 닫기와 Esc는 그대로입니다. 채팅과 현황의 위키는 덮개 창 그대로입니다.
+- 강조색은 고른 메뉴, 주 단추, 내 말풍선, 링크, 고른 항목의 선에만 씁니다. 그래서 체크 상자와 라디오(`accent-color`)는 글자색, 관리자 배지는 보통 배지, 새로 발급한 키 칸은 성공 색, 누른 평가 단추는 진한 면과 글자색 테두리, 끌어다 놓는 테두리는 글자색입니다.

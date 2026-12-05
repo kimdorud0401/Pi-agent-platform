@@ -3,7 +3,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { parseEnv } from "node:util";
 // @ts-expect-error plain JS modules without type declarations
-import { gatewayUrl, ownedSettings, setKeys } from "../../desktop/lib/settings.mjs";
+import { gatewayUrl, ownedSettings, removeKeys, setKeys } from "../../desktop/lib/settings.mjs";
 
 test("setKeys: 있는 키는 값만 바꾸고 다른 줄은 그대로", () => {
   const text = "# 주석\nA=1\nGATEWAY_PORT=8080 \nB = keep\n\n";
@@ -62,4 +62,29 @@ test("앱이 정하는 값: 모든 경로는 데이터 폴더 아래 절대 경�
   assert.deepEqual([s.GATEWAY_PORT, s.AGENT_PORT, s.LISTEN_HOST, s.ALLOW_FREE_PROFILES], ["47080", "47081", "127.0.0.1", "1"]);
   assert.equal(s.LIBRARY_ANY_SOURCE, "true");
   assert.equal(Object.keys(s).length, 11);
+});
+
+test("removeKeys: 그 키의 살아 있는 줄만 지우고 주석과 다른 줄은 그대로", () => {
+  assert.equal(removeKeys("A=1\n# WEB_DIR=x\nWEB_DIR='c:/a'\nB=2\n", ["WEB_DIR"]), "A=1\n# WEB_DIR=x\nB=2\n");
+  assert.equal(removeKeys("A=1\nB=2\n", ["WEB_DIR"]), "A=1\nB=2\n");
+  assert.equal(removeKeys("WEB_DIR=a\r\nB=2\r\n", ["WEB_DIR"]), "B=2\r\n");
+  assert.equal(removeKeys("WEB_DIR=a\nWEB_DIR_X=1\n", ["WEB_DIR"]), "WEB_DIR_X=1\n");
+});
+
+test("ownedSettings: 앱 화면 폴더가 없으면 열한 개 그대로, 있으면 WEB_DIR을 절대 경로(/ 구분)로 더함", () => {
+  const data = path.resolve("C:/x/data");
+  assert.equal(Object.keys(ownedSettings(data, 1, 2)).length, 11);
+  assert.ok(!("WEB_DIR" in ownedSettings(data, 1, 2)));
+  const s = ownedSettings(data, 1, 2, "C:\\x\\app-web");
+  assert.equal(s.WEB_DIR, "C:/x/app-web");
+  assert.equal(Object.keys(s).length, 12);
+});
+
+test("removeKeys: 앞 공백, export, = 둘레 공백 형태도 parseEnv가 그 키로 읽으므로 지움", () => {
+  for (const l of ["  WEB_DIR=a", "\tWEB_DIR=a", "export WEB_DIR=a", "export   WEB_DIR = a", "WEB_DIR = a", "WEB_DIR =a", "  export WEB_DIR= 'a'"]) {
+    assert.equal(parseEnv(l).WEB_DIR !== undefined, true, l);
+    assert.equal(removeKeys(`A=1\n${l}\nB=2\n`, ["WEB_DIR"]), "A=1\nB=2\n", l);
+  }
+  const keep = "# WEB_DIR=a\n  # WEB_DIR=a\nWEB_DIR_X=1\nexport WEB_DIR_X=1\nXWEB_DIR=1\n";
+  assert.equal(removeKeys(keep, ["WEB_DIR"]), keep);
 });

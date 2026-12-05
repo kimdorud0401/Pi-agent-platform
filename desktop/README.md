@@ -1,6 +1,6 @@
 # MAGENTA Cowork 데스크탑 앱
 
-Windows용 설치 파일 하나로 플랫폼을 이 PC에서만 씁니다. 앱을 켜면 서버(`tools/single-node.mjs`)가 뜨고 창 하나에 관문의 웹 화면이 열리며, 창을 닫으면 서버가 내려갑니다. 설계는 `docs/superpowers/specs/2026-12-04-desktop-app-design.md`, 결정의 이유는 `docs/adr/0005-desktop-app-launches-the-unchanged-server-with-its-own-node.md`, 사용자용 안내는 `docs/runbook.md` 25장에 있습니다.
+Windows용 설치 파일 하나로 플랫폼을 이 PC에서만 씁니다. 앱을 켜면 서버(`tools/single-node.mjs`)가 뜨고 창 하나에 앱 화면(이 폴더의 `web/`, 관문이 `WEB_DIR`로 내보냅니다)이 열리며, 창을 닫으면 서버가 내려갑니다. 앱 화면은 관문의 웹 화면(저장소의 `web/`)을 복사해 따로 고친 것이고, 설계는 `docs/superpowers/specs/2026-12-04-app-screen-design.md`, 결정의 이유는 `docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md`입니다. 앱의 설계는 `docs/superpowers/specs/2026-12-04-desktop-app-design.md`, 결정의 이유는 `docs/adr/0005-desktop-app-launches-the-unchanged-server-with-its-own-node.md`, 사용자용 안내는 `docs/runbook.md` 25장에 있습니다.
 
 이 폴더는 자기 `package.json`을 가집니다(`web/`과 같은 방식). 루트의 `npm ci`, `npm test`, `npm run typecheck`는 Electron을 받지 않습니다.
 
@@ -8,18 +8,35 @@ Windows용 설치 파일 하나로 플랫폼을 이 PC에서만 씁니다. 앱�
 
 | 파일 | 하는 일 |
 |---|---|
-| `main.mjs` | Electron 주 프로세스. 한 벌만 뜨게 하고, 포트를 고르고, `cowork.env`를 준비하고, 실행기를 띄우고, 창을 연다 |
-| `lib/settings.mjs` | 앱이 정하는 값(`ownedSettings`)과 설정 파일 덮어쓰기(`setKeys`) |
+| `main.mjs` | Electron 주 프로세스. 한 벌만 뜨게 하고, 포트를 고르고, `cowork.env`를 준비하고, 실행기를 띄우고, 창을 연다. 시작·끄는 중·실패 쪽은 HTML을 `<데이터>\app\page.html`에 써서 `loadFile`로 띄운다(`data:` 주소는 `file:` 그림을 읽지 못하고 그림을 주소에 넣으면 길이 한도를 넘는다). 쓰기가 실패하면(디스크가 가득 참, 파일이 잠김) 스플래시 그림을 뺀 같은 HTML을 `data:` 주소로 띄우고(`lib/page-source.mjs`), 끄는 일과 실패 처리는 그 때문에 멈추지 않는다. 쪽의 두 링크(`cowork:open-logs`, `cowork:retry`)는 지금 주소가 `file:`이나 `data:`이면 처리한다(경로에 `%`, `[`, `]`가 있어도 맞는다) |
+| `preload.cjs` | 창과 화면 사이 통로. 화면에 `window.cowork`의 함수 셋(`pickFolder`, `readCards`, `writeCards`)만 내준다. 샌드박스 창의 preload라 CommonJS이고 `contextBridge`와 `ipcRenderer`만 쓴다. 주 프로세스는 요청을 보낸 쪽 주소가 관문의 출처일 때만 답한다 |
+| `lib/cards-file.mjs` | 시작 카드 파일(`<데이터>\app\start-cards.json`)의 검사·읽기·쓰기(모르는 항목은 상속된 이름 `constructor` 등까지 거절). 읽기는 파일을 고치지 않고, 쓰기는 임시 파일에 쓴 뒤 이름을 바꾼다 |
+| `lib/settings.mjs` | 앱이 정하는 값(`ownedSettings`)과 설정 파일 덮어쓰기(`setKeys`), 줄 지우기(`removeKeys`: 앞 공백, `export `, `=` 둘레 공백이 있는 줄도 `parseEnv`가 그 키로 읽으므로 지운다) |
+| `lib/page-source.mjs` | 쪽 파일을 쓰지 못할 때 `data:` 주소로 바꾸는 판단 |
 | `lib/ports.mjs` | `pickPort`: 원하는 포트가 비어 있으면 그것, 아니면 운영체제가 주는 빈 포트 |
 | `lib/readiness.mjs` | 관문 `/healthz`가 200이고 에이전트 서버 포트에 접속되면 준비된 것 |
 | `lib/runner.mjs` | 실행기를 IPC 통로와 함께 띄우고, `"stop"`을 보내고, 늦으면 프로세스 트리를 끝낸다 |
 | `lib/state.mjs` | 앱 상태 하나: `starting → ready → stopping → stopped`, 그리고 `failed` |
-| `lib/layout.mjs` | 설치판과 개발 실행이 다른 유일한 곳: 어떤 `node`와 어떤 플랫폼 폴더를 쓰는가 |
-| `lib/pages.mjs` | "시작하는 중"(CSS로만 움직이는 우주 배경, 스크립트 없음), "끄는 중", 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기", 화면만 못 열었을 때 "다시 열기") |
+| `lib/layout.mjs` | 설치판과 개발 실행이 다른 유일한 곳: 어떤 `node`, 어떤 플랫폼 폴더, 어떤 앱 화면 폴더(설치판 `resources\app-web`, 개발 `desktop/web/dist`)를 쓰는가(`runtimeLayout`). `useAppWeb`은 그 폴더에 `index.html`이 있는지만 본다. 있으면 `cowork.env`의 `WEB_DIR`을 그 폴더로 쓰고, 없으면 `WEB_DIR` 줄을 지워 관문이 웹 화면을 내보내게 한다 |
+| `web/` | 앱 화면. 자기 `package.json`과 빌드를 가진다. `web/README.md`와 기능 목록 `web/docs/parity.md` |
+| `lib/pages.mjs` | "시작하는 중"(소유자의 스플래시 그림 `pages/splash.webp`를 가운데에, 뒤에 CSS로만 흐르는 별, 스크립트 없음), "끄는 중", 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기", 화면만 못 열었을 때 "다시 열기"). 셋 다 앱 화면과 같은 짙은 바탕 |
+| `pages/splash.webp`, `pages/icon.png`, `build/icon.png` | 소유자의 원본(`brand/`)에서 만든 파생 그림(스플래시, 창의 아이콘, 설치 파일의 아이콘). `build/`는 포장 파일에 들지 않으므로 창은 `pages/icon.png`를 쓴다(`main.mjs`는 설치판과 개발 실행에서 같은 경로). 실행 파일과 설치 파일의 아이콘은 electron-builder가 `build/icon.png`로 넣는다(`electron-builder.yml`의 `signExecutable: false`: 서명만 하지 않는다). `scripts/brand.mjs`가 만든다 |
+| `scripts/brand.mjs` | `npm --prefix desktop run brand`: `brand/`의 원본에서 파생 그림을 다시 만든다(`sharp` 필요, 개발 의존). 결과는 커밋하므로 빌드에는 `sharp`가 필요 없다 |
 | `scripts/dist.mjs` | 설치 파일을 만드는 명령 |
 | `electron-builder.yml` | 포장 설정 |
 
 `lib/`는 `electron`을 가져오지 않으므로 루트 `npm test`가 `test/desktop/`에서 그대로 시험합니다.
+
+## 표지 그림
+
+원본 다섯 장은 `brand/`에 그대로 둡니다(고치지 않습니다). `npm --prefix desktop run brand`가 파생 그림을 만듭니다.
+
+| 파생 | 어떻게 |
+|---|---|
+| `web/public/brand/icon.png` (256), `build/icon.png`와 `pages/icon.png` (512) | 둥근 네모 밖의 검정을 투명하게. 모서리에서 어두운 픽셀을 따라 닿는 곳을 바깥으로 보고 마스크를 조금 줄여 검은 띠가 남지 않게 했다 |
+| `web/public/brand/logo-dark.webp` | **투명하게 했다.** 검은 바탕: 가장 밝은 채널을 투명도로 삼고 색을 그 값으로 나눈다(어두운 화면 위에서만 쓴다) |
+| `web/public/brand/logo-light.webp`, `logo-light-full.webp` | **투명하게 했다.** 밝은 바탕(254,252,253)을 흰색으로 맞춘 뒤 흰색을 투명으로 바꾼다(밝은 화면 위에서만 쓴다) |
+| `pages/splash.webp` | 투명하게 하지 않고 높이 1200px로 줄이기만 했다. 시작 쪽에서 양옆을 바탕에 녹인다 |
 
 ## 개발 중 실행
 
@@ -27,7 +44,8 @@ Windows용 설치 파일 하나로 플랫폼을 이 PC에서만 씁니다. 앱�
 
 ```sh
 npm ci                        # 저장소 루트
-npm run build:web             # 웹 화면(web/dist). 없으면 관문은 API만 냅니다
+npm run build:web             # 웹 화면(web/dist). 앱 화면이 없을 때 대신 뜹니다
+npm run build:app-web         # 앱 화면(desktop/web/dist). 없으면 창에 웹 화면이 뜹니다
 npm run setup:pi              # 채팅을 하려면(Pi 런타임)
 npm --prefix desktop ci
 npm --prefix desktop start
@@ -50,14 +68,14 @@ npm --prefix desktop run dist
 
 1. 이 PC의 Node가 22.19 이상인지 봅니다. 설치 파일에 들어가는 `node.exe`가 이 Node이기 때문입니다.
 2. `tools/pi-runtime/node_modules`가 없으면 `npm run setup:pi`를 안내하고 멈춥니다.
-3. 설치 파일에 들어갈 폴더(`src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`, `web/`, 루트의 `package.json`·`package-lock.json`·`single-node.env.example`)에 git이 모르는 파일(추적하지 않는 파일과 무시하는 파일)이 있으면 그 목록을 보이고 멈춥니다(`git status --porcelain --ignored`). 예외는 npm이 만드는 `tools/pi-runtime/node_modules/`, `web/node_modules/`, `web/dist/`뿐입니다. 고쳤지만 커밋하지 않은 파일은 멈추지 않고 고친 그대로 들어갑니다. 그래서 git이 있어야 하고, 저장소가 아닌 폴더에서는 만들 수 없습니다.
-4. `npm run build:web`. 이 명령은 `npm --prefix web ci`로 `web/node_modules`를 지우고 다시 받고, `web/dist`를 새로 만듭니다.
-5. `desktop/stage/`를 지우고 `desktop/stage/platform/`에 `src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`(`node_modules` 포함), `web/dist/`, `package.json`, `package-lock.json`, `single-node.env.example`을 복사하고, 거기서 `npm ci --omit=dev`를 합니다(저장소의 `node_modules`는 건드리지 않습니다).
+3. 설치 파일에 들어갈 폴더(`src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`, `web/`, `desktop/web/`, 루트의 `package.json`·`package-lock.json`·`single-node.env.example`)에 git이 모르는 파일(추적하지 않는 파일과 무시하는 파일)이 있으면 그 목록을 보이고 멈춥니다(`git status --porcelain --ignored`). 예외는 npm이 만드는 `tools/pi-runtime/node_modules/`, `web/node_modules/`, `web/dist/`, `desktop/web/node_modules/`, `desktop/web/dist/`뿐입니다. 고쳤지만 커밋하지 않은 파일은 멈추지 않고 고친 그대로 들어갑니다. 그래서 git이 있어야 하고, 저장소가 아닌 폴더에서는 만들 수 없습니다.
+4. `npm run build:web`과 `npm run build:app-web`. 각각 `npm --prefix web ci`, `npm --prefix desktop/web ci`로 `node_modules`를 지우고 다시 받고, `web/dist`와 `desktop/web/dist`를 새로 만듭니다.
+5. `desktop/stage/`를 지우고 `desktop/stage/platform/`에 `src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`(`node_modules` 포함), `web/dist/`, `package.json`, `package-lock.json`, `single-node.env.example`을 복사하고, `desktop/web/dist/`를 `desktop/stage/app-web/`으로 복사한 뒤(플랫폼 폴더 밖입니다. 플랫폼 폴더는 서버 코드 그대로입니다), `stage/platform`에서 `npm ci --omit=dev`를 합니다(저장소의 `node_modules`는 건드리지 않습니다).
 6. 이 PC의 `node.exe`를 `desktop/stage/node.exe`로 복사합니다.
-7. `desktop/dist/`를 지운 뒤(전에 만든 파일이 아래 비교를 통과시키지 않게) electron-builder가 `desktop/dist/MAGENTA-Cowork-Setup-<버전>.exe`(사용자별 NSIS, 서명 없음)를 만듭니다. 플랫폼은 asar 밖 `resources/platform/`에, `node.exe`는 `resources/node/`에 들어갑니다.
-8. `stage/platform`과 `dist/win-unpacked/resources/platform`의 파일을 하나씩 견줍니다. electron-builder는 `node_modules`를 말없이 빼는 일이 있어서, 빠진 파일이 있으면 목록을 보이고 실패로 끝냅니다. 빠져도 되는 것은 `scripts/dist.mjs`의 `MAY_BE_MISSING`에 이름으로 적은 것뿐입니다(지금은 의존 패키지의 시험 폴더에 있는 빈 표시 파일 `.gitkeep`).
+7. `desktop/dist/`를 지운 뒤(전에 만든 파일이 아래 비교를 통과시키지 않게) electron-builder가 `desktop/dist/MAGENTA-Cowork-Setup-<버전>.exe`(사용자별 NSIS, 서명 없음)를 만듭니다. 실행 파일에는 아이콘과 버전 정보를 넣습니다(서명만 하지 않습니다. `signExecutable: false`). 그 도구(rcedit)는 처음 만들 때 electron-builder가 내려받습니다(`winCodeSign-2.6.0`). 플랫폼은 asar 밖 `resources/platform/`에, 앱 화면은 `resources/app-web/`에, `node.exe`는 `resources/node/`에 들어갑니다. 창 코드(`main.mjs`, `preload.cjs`, `lib/`, `pages/`)는 `resources/app.asar` 안에 있습니다.
+8. `stage/platform`과 `dist/win-unpacked/resources/platform`, `stage/app-web`과 `dist/win-unpacked/resources/app-web`의 파일을 하나씩 견줍니다. electron-builder는 `node_modules`를 말없이 빼는 일이 있어서, 빠진 파일이 있으면 목록을 보이고 실패로 끝냅니다. 빠져도 되는 것은 `scripts/dist.mjs`의 `MAY_BE_MISSING`에 이름으로 적은 것뿐입니다(지금은 의존 패키지의 시험 폴더에 있는 빈 표시 파일 `.gitkeep`).
 
-만들기가 저장소에 쓰는 곳은 `web/node_modules`, `web/dist`, `desktop/stage`, `desktop/dist` 넷입니다. `desktop/dist`, `desktop/stage`, `desktop/node_modules`는 git에 올리지 않습니다.
+만들기가 저장소에 쓰는 곳은 `web/node_modules`, `web/dist`, `desktop/web/node_modules`, `desktop/web/dist`, `desktop/stage`, `desktop/dist` 여섯입니다. `desktop/dist`, `desktop/stage`, `desktop/node_modules`는 git에 올리지 않습니다.
 
 조용히 설치하려면 `MAGENTA-Cowork-Setup-<버전>.exe /S /D=<설치 폴더>`입니다(`/D=`는 맨 끝에 두고 따옴표를 쓰지 않습니다).
 
@@ -73,11 +91,13 @@ npm --prefix desktop run dist
 | `logs\<서비스>.log` | 서비스별 실행 로그(`RUN_LOG_DIR`) |
 | `lot-logs\` | `LOG_ROOT` |
 | `run\`, `wiki-run\` | `LOCAL_RUN_DIR`, `WIKI_RUN_DIR` |
-| `electron\` | Electron의 저장 폴더(쿠키, 캐시). 앱이 준비되기 전에 여기로 정합니다 |
+| `electron\` | Electron의 저장 폴더(쿠키, 캐시, 앱 화면의 밝기 `cowork.theme`가 든 `localStorage`). 앱이 준비되기 전에 여기로 정합니다 |
+| `app\start-cards.json` | 시작 카드(설정의 "시작 카드"에서 저장). 없으면 카드가 없는 것입니다 |
+| `app\page.html` | 시작하는 중·끄는 중·실패 쪽. 앱이 띄울 때마다 다시 씁니다 |
 
 ## `cowork.env`에서 앱이 덮어쓰는 값
 
-앱은 켤 때마다 아래 열한 개의 줄만 다시 씁니다(`lib/settings.mjs`의 `ownedSettings`와 `setKeys`). 그 줄이 없거나 주석뿐이면 파일 끝에 새 줄을 더하고, 다른 줄은 한 글자도 바꾸지 않습니다. 이 열한 개를 고쳐도 다음에 켤 때 되돌아옵니다.
+앱은 켤 때마다 아래 열두 개의 줄만 다시 씁니다(`lib/settings.mjs`의 `ownedSettings`와 `setKeys`). 그 줄이 없거나 주석뿐이면 파일 끝에 새 줄을 더하고, 다른 줄은 한 글자도 바꾸지 않습니다. 이 열두 개를 고쳐도 다음에 켤 때 되돌아옵니다.
 
 값은 따옴표로 감싸 씁니다(`NFS_ROOT='C:/Users/.../nfs'`). 따옴표가 없으면 실행기가 쓰는 `node:util`의 `parseEnv`가 `#` 뒤를 주석으로 잘라, 사용자 이름이나 폴더 이름에 `#`이 있을 때 모든 경로가 틀어집니다. 작은따옴표를 쓰고, 값에 작은따옴표가 있으면 `` ` ``, 그것도 있으면 큰따옴표를 씁니다(큰따옴표 안에서는 `\n`이 줄바꿈으로 바뀌므로 그런 값에는 쓰지 않습니다). 어느 것으로도 그대로 되읽히지 않는 값이면 앱은 설정 파일을 쓰지 않고 실패 화면에 "cowork.env에 NFS_ROOT 값을 쓸 수 없습니다: <값>"을 보입니다. Windows 경로에는 큰따옴표가 들어갈 수 없으므로 데이터 폴더 경로로는 이 경우가 생기지 않습니다(`setKeys`가 멈추는 것만 자동 시험합니다).
 
@@ -93,9 +113,10 @@ npm --prefix desktop run dist
 | `LISTEN_HOST` | `127.0.0.1` |
 | `ALLOW_FREE_PROFILES` | `1` |
 | `LIBRARY_ANY_SOURCE` | `true`. 라이브러리 카테고리의 원본이 `LIBRARY_ROOTS` 없이 이 PC의 어느 폴더든 될 수 있습니다(금지 구역은 빠짐. `docs/runbook.md` 25장 "라이브러리") |
+| `WEB_DIR` | 앱 화면 폴더의 절대 경로(설치판 `<설치 폴더>/resources/app-web`). 그 폴더에 `index.html`이 없으면 앱은 이 줄을 써넣지 않고 지웁니다(`removeKeys`). 그러면 관문이 웹 화면을 내보냅니다. 남겨 두면 관문이 `WEB_DIR has no index.html`로 끝나기 때문입니다 |
 
 그 밖의 값(모델, 메신저, `MAX_ACTIVE` 등)은 `cowork.env`를 메모장으로 고치고 앱을 다시 켜면 됩니다. 값의 뜻은 `docs/runbook.md` 16장과 `single-node.env.example`에 있습니다.
 
 ## 시험
 
-`test/desktop/`(루트 `npm test`가 돌립니다): `setKeys`, 앱이 정하는 값, `pickPort`, 준비 확인, 상태 전이, 그리고 Electron 없이 앱과 같은 함수로 실행기를 띄워 준비되고 `default`·`free` 프로파일이 생기고 `127.0.0.1`에서만 듣고 `"stop"`에 끝나는지 보는 시험. Electron 창(`main.mjs`)과 설치 파일은 자동 시험이 없고 `docs/desktop-app-cautions.md`의 "확인하지 않은 것"에 적었습니다.
+`test/desktop/`와 `test/desktop-web/`(루트 `npm test`가 돌립니다). 앞의 것은 `lib/`를, 뒤의 것은 앱 화면의 로직(`web/src`)을 시험하며, 뒤의 것과 루트 `npm run typecheck`는 `npm --prefix desktop/web ci`가 되어 있어야 통과합니다. `test/desktop/`: `setKeys`, `removeKeys`, `useAppWeb`, 시작 카드 파일, 앱이 정하는 값, `pickPort`, 준비 확인, 상태 전이, 그리고 Electron 없이 앱과 같은 함수로 실행기를 띄워 준비되고 `default`·`free` 프로파일이 생기고 `127.0.0.1`에서만 듣고 `"stop"`에 끝나는지 보는 시험. Electron 창(`main.mjs`)과 설치 파일은 자동 시험이 없고 `docs/desktop-app-cautions.md`의 "확인하지 않은 것"에 적었습니다.

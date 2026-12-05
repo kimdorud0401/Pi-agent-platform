@@ -1,13 +1,15 @@
-import { app, BrowserWindow, dialog, Menu, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "electron";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { runtimeLayout } from "./lib/layout.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { readCards, writeCards } from "./lib/cards-file.mjs";
+import { runtimeLayout, useAppWeb } from "./lib/layout.mjs";
 import { failedPage, startingPage, stoppingPage, tailOf } from "./lib/pages.mjs";
+import { pageSource } from "./lib/page-source.mjs";
 import { pickPorts } from "./lib/ports.mjs";
 import { waitReady } from "./lib/readiness.mjs";
 import { startRunner } from "./lib/runner.mjs";
-import { gatewayUrl, ownedSettings, setKeys } from "./lib/settings.mjs";
+import { gatewayUrl, ownedSettings, removeKeys, setKeys } from "./lib/settings.mjs";
 import { next } from "./lib/state.mjs";
 
 const TITLE = "MAGENTA Cowork";
@@ -15,6 +17,10 @@ const READY_TIMEOUT_MS = 120_000;
 const dataDir = path.resolve(process.env.MAGENTA_COWORK_DATA || path.join(process.env.LOCALAPPDATA ?? app.getPath("home"), "MagentaCowork"));
 const logDir = path.join(dataDir, "logs");
 const runnerLog = path.join(logDir, "runner.log");
+const cardsFile = path.join(dataDir, "app", "start-cards.json");
+const pageFile = path.join(dataDir, "app", "page.html"); // the starting, stopping and failure pages are written here and loaded as a file
+const here = path.dirname(fileURLToPath(import.meta.url));
+const windowIcon = path.join(here, "pages", "icon.png"); // under pages/, which the packaged app ships (build/ is not in files); win.icon in electron-builder.yml keeps build/icon.png for the installer
 app.setPath("userData", path.join(dataDir, "electron")); // before ready: later, Electron makes an empty folder under %APPDATA%
 
 /** @type {import("./lib/state.mjs").State} */
@@ -27,7 +33,15 @@ let url = "";
 let shuttingDown;
 const send = (event) => { state = next(state, event); };
 // A load rejects when a later load replaces it (the stopping page, a failure page): that is not a failure.
-const show = (page) => { if (win && !win.isDestroyed()) win.loadURL(page).catch(() => {}); };
+// The page is a file, not a data: address: a data: page cannot read the splash (a file: image), and the image would not fit in an address.
+const show = (html) => {
+  if (!win || win.isDestroyed()) return Promise.resolve();
+  try {
+    // A failed write (disk full, file locked) falls back to a data: page; nothing here may throw into shutdown() or fail().
+    const src = pageSource(html, (h) => { mkdirSync(path.dirname(pageFile), { recursive: true }); writeFileSync(pageFile, h); });
+    return ("file" in src ? win.loadFile(pageFile) : win.loadURL(src.url)).catch(() => {});
+  } catch { return Promise.resolve(); }
+};
 const fail = (reason, retry = false) => show(failedPage(reason, tailOf(runnerLog), retry));
 
 async function shutdown() {
@@ -47,10 +61,13 @@ function openApp() {
 }
 
 async function boot(gatewayPort, agentPort) {
-  const { nodeExe, platformDir } = runtimeLayout({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, repoDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..") });
+  const { nodeExe, platformDir, appWebDir } = runtimeLayout({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, repoDir: path.resolve(here, "..") });
   const envFile = path.join(dataDir, "cowork.env");
   if (!existsSync(envFile)) copyFileSync(path.join(platformDir, "single-node.env.example"), envFile);
-  writeFileSync(envFile, setKeys(readFileSync(envFile, "utf8"), ownedSettings(dataDir, gatewayPort, agentPort)));
+  // Without the app screen's index.html the gateway would stop on "WEB_DIR has no index.html", so the line goes and the web screen is served.
+  const own = useAppWeb({ appWebDir, exists: existsSync });
+  const text = readFileSync(envFile, "utf8");
+  writeFileSync(envFile, own ? setKeys(text, ownedSettings(dataDir, gatewayPort, agentPort, appWebDir)) : setKeys(removeKeys(text, ["WEB_DIR"]), ownedSettings(dataDir, gatewayPort, agentPort)));
   runner = startRunner({ nodeExe, platformDir, envFile, logFile: runnerLog, cwd: dataDir });
   runner.exited.then(({ code, signal }) => {
     const before = state;
@@ -75,13 +92,23 @@ else {
     session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => allowed(permission, origin));
     const { gateway, agent } = await pickPorts(47080, 47081);
     url = gatewayUrl(gateway);
-    win = new BrowserWindow({ title: TITLE, width: 1280, height: 860, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    win = new BrowserWindow({ title: TITLE, width: 1280, height: 860, ...(existsSync(windowIcon) ? { icon: windowIcon } : {}), minWidth: 1024, minHeight: 700, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(here, "preload.cjs") } });
+    // The three functions of preload.cjs. Only a frame of the gateway's own origin is answered; the starting and failure pages are refused.
+    const fromGateway = (e) => { if (URL.parse(e.senderFrame?.url ?? "")?.origin !== url) throw new Error("이 화면에서는 쓸 수 없습니다."); };
+    ipcMain.handle("cowork:pick-folder", async (e) => {
+      fromGateway(e);
+      const r = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+      return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+    });
+    ipcMain.handle("cowork:read-cards", (e) => { fromGateway(e); return readCards(cardsFile); });
+    ipcMain.handle("cowork:write-cards", (e, cards) => { fromGateway(e); writeCards(cardsFile, cards); });
     const wc = win.webContents;
     win.on("page-title-updated", (e) => e.preventDefault());
     wc.setWindowOpenHandler(({ url: target }) => { openOutside(target); return { action: "deny" }; });
     wc.on("will-navigate", (e, target) => {
       const to = URL.parse(target);
-      if (wc.getURL().startsWith("data:")) {
+      // The app shows one file: page (or its data: fallback). Comparing whole URLs misses when the data path has %, [, ], ^, {, } or a lowercase drive letter.
+      if (/^(file|data):/.test(wc.getURL())) {
         e.preventDefault();
         if (target === "cowork:open-logs") shell.openPath(logDir);
         else if (target === "cowork:retry" && state === "ready") openApp();
@@ -94,7 +121,7 @@ else {
     // While stopping, an unsaved admin form (beforeunload) must not keep the window, the lock and the app alive.
     wc.on("will-prevent-unload", (e) => { if (state === "stopping" || state === "stopped") e.preventDefault(); });
     win.on("close", (e) => { if (state !== "stopped") { e.preventDefault(); shutdown(); } });
-    await win.loadURL(startingPage());
+    await show(startingPage(pathToFileURL(path.join(here, "pages", "splash.webp")).href));
     await boot(gateway, agent).catch((e) => { if (state === "starting") { send("timeout"); fail(String(e?.message ?? e)); runner?.stop(); } });
   }).catch((e) => {
     // No window to show it in (or none yet): never stay alive holding the single-instance lock without one.

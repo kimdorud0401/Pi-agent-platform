@@ -1,12 +1,13 @@
 appId: com.magenta.cowork
 productName: MAGENTA Cowork
 directories: { output: dist }
-files: [main.mjs, lib/**, package.json]
+files: [main.mjs, preload.cjs, lib/**, pages/**, package.json]
 asar: true
 artifactName: MAGENTA-Cowork-Setup-${version}.${ext}
 win:
   target: [{ target: nsis, arch: [x64] }]
-  signAndEditExecutable: false
+  signExecutable: false # the exe gets its icon and version info; nothing is signed
+  icon: build/icon.png
 nsis:
   oneClick: false
   perMachine: false
@@ -16,4 +17,5 @@ nsis:
 extraResources:
   - { from: stage/platform, to: platform, filter: ["**/*"] }
   - { from: stage/platform/node_modules, to: platform/node_modules, filter: ["**/*"] }
+  - { from: stage/app-web, to: app-web, filter: ["**/*"] }
   - { from: stage/node.exe, to: node/node.exe }

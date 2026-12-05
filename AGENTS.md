@@ -9,11 +9,12 @@
 | `examples/agent-api/` | `client.ts`(함수와 `MessageRequest`·`MessageReply`·`AgentEvent`·`ErrorBody` 타입), `chat.ts`, `README.md`의 메시지 JSON 형식 |
 | `examples/mcp-client/` | `client.ts`, `ask.ts`, `README.md`의 도구 표 |
 | `examples/web-client/` | `agent-web.js`(함수와 `@typedef`), `index.html`, `server.mjs`(넘기는 경로), `README.md` |
+| `desktop/web/`(데스크탑 앱의 앱 화면) | `src/api.ts`·`src/sse.ts`와 그 엔드포인트를 쓰는 화면(`src/*.tsx`, `src/admin/*.tsx`), `test/desktop-web/`. 웹 화면(`web/`)을 고쳤다면 같은 곳을 여기서도 고친다(ADR 0006) |
 
 - 리뷰 연결 서비스(`src/review-bridge/`)의 `POST /review`를 바꾸면 `examples/review-actions/`(`review.yml`, `README.md`)도 같은 커밋에서 함께 고친다.
-- 테스트: `test/examples/*.test.ts`를 함께 고치고 돌린다.
+- 테스트: `test/examples/*.test.ts`와 `test/desktop-web/*.test.ts`를 함께 고치고 돌린다(뒤의 것은 `npm --prefix desktop/web ci`가 되어 있어야 루트 `npm test`가 돌린다).
 - 운영 안내서(`docs/runbook.md`, `docs/ops-manual.html`)에 그 엔드포인트 설명이 있으면 같이 고친다.
-- 세 예제는 서로 코드를 가져다 쓰지 않는다. 같은 타입이 여러 곳에 있으므로 한 곳만 고치지 않는다.
+- 세 예제와 앱 화면은 서로 코드를 가져다 쓰지 않고, 앱 화면은 웹 화면(`web/`)도 가져다 쓰지 않는다. 같은 타입이 여러 곳에 있으므로 한 곳만 고치지 않는다.
 
 ## 변경은 문서와 함께 끝낸다
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { chmodSync, closeSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -295,7 +295,7 @@ test("새 프로파일을 등록부 모델로 만들기: models.json·profile.js
   assert.deepEqual(Object.keys(modelsOf(e, "n1").providers).sort(), ["vllm-a", "vllm-b"]);
   assert.equal(modelsOf(e, "n1").providers["vllm-a"].apiKey, "ab$$cd");
   assert.equal(readFileSync(path.join(e.p.profileDir("n1"), "agent", "SYSTEM.md"), "utf8"), "hi");
-  const { existsSync } = await import("node:fs");
+
   for (const [body, status] of [[{ name: "n2", runtimeVersion: "1", refs: ["vllm-a/qwen"], default: "vllm-a/qwen" }, 422], [{ name: "n3", refs: ["vllm-a/nope"], default: "vllm-a/nope" }, 400],
     [{ name: "n4", refs: ["vllm-a/qwen"] }, 400], [{ name: "n5", refs: ["vllm-a/qwen"], default: "vllm-a/llama" }, 400], [{ name: "n6", refs: ["vllm-a/qwen"], default: "vllm-a/qwen", model: { baseUrl: BASE, id: "x" } }, 400]] as const) {
     r = await create(body);
@@ -436,4 +436,46 @@ test("기존 설치: 손으로 modelRefs에 anthropic/x와 providers.anthropic�
   assert.deepEqual(g.json.subscriptionRefs, []);
   assert.deepEqual(g.json.modelRefs, ["anthropic/x"]);
   assert.deepEqual(g.json.models, [{ ref: "anthropic/x", managed: true, reasoning: false, contextWindow: 50000 }]);
+});
+
+test("A2: a hand-made anthropic entry with hand-written modelRefs and no subscriptionRefs: a save naming it is 409 and both files stay byte for byte", async () => {
+  const { e, save, bytes } = await setupSub();
+  const dir = e.p.profileDir("m");
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pjOf(e, "m"), model: "anthropic/claude-a", modelRefs: ["anthropic/claude-a"] }));
+  writeFileSync(path.join(dir, "agent", "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: "https://api.anthropic.com", api: "anthropic-messages", apiKey: "sk-ant-api-HANDKEY", models: [{ id: "claude-a" }] } } }));
+  const before = bytes();
+  // what the screens send: the existing modelRefs again, plus a registry model
+  const r = await save(["anthropic/claude-a", "vllm-a/qwen"], "anthropic/claude-a");
+  assert.deepEqual([r.status, r.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
+  assert.deepEqual(bytes(), before);
+  // A save that leaves the hand-written ref out behaves as before the feature (f474772): registry models only.
+  const s = await save(["vllm-a/qwen"]);
+  assert.equal(s.status, 200);
+  assert.deepEqual([pjOf(e, "m").modelRefs, pjOf(e, "m").subscriptionRefs], [["vllm-a/qwen"], undefined]);
+});
+
+test("B10: a clone runs the catalogue and isolation checks of a model save", async () => {
+  const { e } = await setupSub();
+  const clone = (from: string, name: string) => e.call("POST", "/v1/admin/profiles", e.k.admin, { name, from });
+  addProfile(e, "gone", { runtimeVersion: "1.5.3", subscriptionRefs: ["anthropic/claude-a"], model: "anthropic/claude-a" }); // the 1.5.3 catalogue lacks it
+  let r = await clone("gone", "gone2");
+  assert.deepEqual([r.status, r.json.error], [400, 'unknown model "anthropic/claude-a"']);
+  assert.equal(existsSync(e.p.profileDir("gone2")), false);
+  addProfile(e, "box", { runtimeVersion: "1.5.2", isolation: "container", subscriptionRefs: ["anthropic/claude-a"], model: "anthropic/claude-a" });
+  r = await clone("box", "box2");
+  assert.deepEqual([r.status, r.json.error], [400, "컨테이너 프로파일에서는 구독 모델을 쓸 수 없습니다."]);
+  assert.equal(existsSync(e.p.profileDir("box2")), false);
+  assert.equal((await clone("m", "m2")).status, 201); // no subscription models: as before
+});
+
+test("B10: the model-server fan-out runs the same check; a failing profile is listed and its models.json stays", async () => {
+  const { e, save, bytes } = await setupSub();
+  assert.equal((await save(MIXED)).status, 200);
+  const pf = path.join(e.p.profileDir("m"), "profile.json");
+  writeFileSync(pf, JSON.stringify({ ...pjOf(e, "m"), runtimeVersion: "1.5.3" }));
+  const before = bytes();
+  const u = await e.call("PUT", `${URL_}/vllm-a`, e.k.admin, { baseUrl: "http://10.0.0.9/v1" });
+  assert.equal(u.status, 200);
+  assert.deepEqual(u.json.failed, [{ profile: "m", error: 'unknown model "anthropic/claude-a"' }]);
+  assert.deepEqual(bytes(), before);
 });

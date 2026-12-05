@@ -288,6 +288,11 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     await checkSubRefs(sub, (id) => subs.catalog(runtimeVersion, id), "account");
     if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
     const src = fresh ? "" : await dirOf(from);
+    if (!fresh) { // a copy carries subscriptionRefs: the same check as a model save (an unreadable profile.json is copied as before)
+      const spj = await readJson<any>(join(src, "profile.json")).catch(() => null);
+      const ssub: string[] = Array.isArray(spj?.subscriptionRefs) ? spj.subscriptionRefs.filter((r: unknown) => typeof r === "string") : [];
+      await checkSubRefs(ssub, (id) => subs.catalog(spj.runtimeVersion, id), spj?.isolation);
+    }
     const dst = p.profileDir(name);
     const profileJson = fresh ? { agent: "pi", runtimeVersion, model: refs ? def : `${PROVIDER}/${model!.id}`, ...(reg.length ? { modelRefs: reg } : {}), ...(sub.length ? { subscriptionRefs: sub } : {}), tools: ["read", "grep", "find", "ls"], isolation: "account", allowShellWithoutContainer: false, ...(runtimeAtLeast15(runtimeVersion) ? { piContextFiles: false, piMcp: false, piExtensions: false } : {}) } : null;
     if (profileJson) { validateProfile(name, profileJson, dst); gateProfileJson(profileJson); } // 422 before anything is written

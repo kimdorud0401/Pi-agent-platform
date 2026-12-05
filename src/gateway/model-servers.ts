@@ -72,18 +72,21 @@ async function planModels(dir: string, servers: Record<string, RegServer>, refs:
   let data: any;
   try { data = (await readJson<any>(file)) ?? {}; } catch (e) { if (e instanceof SyntaxError) throw fail(422, "models.json is not valid JSON; fix it on NFS first"); throw e; }
   if (!isObj(data)) throw fail(422, "models.json must be an object; fix it on NFS first");
-  const providers: Record<string, any> = isObj(data.providers) ? { ...data.providers } : {};
-  for (const r of [...prevRefs, ...prevSub]) { const s = splitRef(r); if (s) delete providers[s.provider]; }
+  const found: Record<string, any> = isObj(data.providers) ? data.providers : {};
   const subIds = new Map<string, string[]>();
   for (const r of sub) { const s = splitRef(r)!; subIds.set(s.provider, [...(subIds.get(s.provider) ?? []), s.id]); }
   if (subIds.size) {
     const authFile = await agentFile(dir, "auth.json");
     let auth: unknown;
     try { auth = await readJson<unknown>(authFile); } catch (e) { if (e instanceof SyntaxError) throw fail(422, "auth.json is not valid JSON; fix it on NFS first"); throw e; }
+    // Judged on the file as it is, before anything below deletes through the previous refs (hand-written modelRefs may name this provider).
+    const ours = new Set(prevSub.map((r) => splitRef(r)?.provider));
     for (const name of subIds.keys()) {
-      if ((Object.hasOwn(providers, name) && !onlyIds(providers[name])) || (isObj(auth) && Object.hasOwn(auth, name))) throw fail(409, handMade(name));
+      if ((!ours.has(name) && Object.hasOwn(found, name) && !onlyIds(found[name])) || (isObj(auth) && Object.hasOwn(auth, name))) throw fail(409, handMade(name));
     }
   }
+  const providers: Record<string, any> = { ...found };
+  for (const r of [...prevRefs, ...prevSub]) { const s = splitRef(r); if (s) delete providers[s.provider]; }
   const chosen = new Map<string, Set<string>>();
   for (const r of refs) {
     const s = splitRef(r);
@@ -246,6 +249,7 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
         return profileLock(dir, async () => {
           const pj = await readJson<any>(join(dir, "profile.json"));
           const refs = Array.isArray(pj?.modelRefs) ? pj.modelRefs : [], sub = strings(pj?.subscriptionRefs);
+          await checkSubRefs(sub, (id) => subs.catalog(pj.runtimeVersion, id), pj.isolation); // the check of a model save; no-op without subscription models
           await syncProfileModels(dir, all, refs, refs, sub, sub);
         });
       }) };

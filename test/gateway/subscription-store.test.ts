@@ -80,3 +80,39 @@ test("a lock held past waitMs makes update fail with 503", async () => {
   await release;
   assert.ok(!existsSync(s.file));
 });
+
+test("A4: an entry is exactly logged in, expired or logged out; any other shape is a corrupt file", async () => {
+  const bads = [
+    { anthropic: { gen: 1, rev: 1, access: "a", expires: 9e12 } }, // no refresh: a refresh would send "" and erase a live token
+    { anthropic: { gen: 1, rev: 1, access: "a", refresh: 5, expires: 9e12 } },
+    { anthropic: { gen: 1, rev: 1, access: "a", refresh: "r" } },
+    { anthropic: { gen: 1, rev: 1, access: "a", refresh: "r", expires: "9e12" } },
+    { anthropic: { gen: 1, rev: 1, access: "a", refresh: "r", expires: null } },
+    { "openai-codex": { gen: 1, rev: 1, access: "a", refresh: "r", expires: 9e12 } }, // no accountId
+    { anthropic: { gen: 1, rev: 1, access: "a", refresh: "r", expires: 9e12, expired: true } },
+    { anthropic: { gen: 1, rev: 1, expired: false } },
+    { anthropic: { gen: 1, rev: 1, refresh: "r" } },
+    { anthropic: { gen: 1, rev: 1, expires: 9e12 } },
+    { anthropic: { gen: 1, rev: 1, access: "a", refresh: "r", expires: 9e12, loggedInAt: 7 } },
+    { anthropic: { gen: 1, rev: 1, access: "a\nb", refresh: "r", expires: 9e12 } },
+  ];
+  for (const bad of bads.map((b) => JSON.stringify(b))) {
+    const { p, s } = fresh();
+    await mkdir(p.authDir, { recursive: true });
+    await writeFile(s.file, bad);
+    const is503 = (e: any) => e.statusCode === 503 && e.message === SUB_FILE_ERROR;
+    await assert.rejects(s.read(), is503, bad);
+    await assert.rejects(s.update("anthropic", async () => ({ write: LOGIN, result: 0 })), is503, bad);
+    assert.equal(readFileSync(s.file, "utf8"), bad);
+  }
+  const goods = [
+    { anthropic: { gen: 1, rev: 1, access: "a", refresh: "r", expires: 9e12 }, "openai-codex": { gen: 1, rev: 1, access: "a", refresh: "", expires: 1, accountId: "x", loggedInAt: "2026-12-05T00:00:00.000Z" } },
+    { anthropic: { gen: 1, rev: 1, expired: true }, "openai-codex": { gen: 0, rev: 0 } },
+  ];
+  for (const good of goods) {
+    const { p, s } = fresh();
+    await mkdir(p.authDir, { recursive: true });
+    await writeFile(s.file, JSON.stringify(good));
+    assert.deepEqual(await s.read(), good);
+  }
+});

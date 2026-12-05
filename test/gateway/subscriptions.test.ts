@@ -8,10 +8,10 @@ import type { PiInteraction, PiOAuth } from "../../src/gateway/subscription-pi.t
 import { SUB_FILE_ERROR } from "../../src/gateway/subscription-store.ts";
 import { mkEnv, TOKEN } from "./env.ts";
 
-// One fetch stub for the file (callPi wraps it once). Only the fake token endpoint is answered here.
+// One fetch stub for the file (callPi wraps it once). Only the token endpoint is answered here.
 let token: { status: number; body: unknown } = { status: 200, body: {} };
 const realFetch = globalThis.fetch;
-globalThis.fetch = async (u, o) => (String(u).startsWith("https://fake.token/") ? new Response(JSON.stringify(token.body), { status: token.status }) : realFetch(u, o));
+globalThis.fetch = async (u, o) => (String(u) === "https://platform.claude.com/v1/oauth/token" ? new Response(JSON.stringify(token.body), { status: token.status }) : realFetch(u, o));
 const T0 = Date.now();
 const good = { access: "sk-ant-oat01-FAKE-API-A", refresh: "sk-ant-ort01-FAKE-API-R", expires: T0 + 8 * 3600_000, accountId: "acct-FAKE" };
 
@@ -25,7 +25,7 @@ const fakeOAuth: PiOAuth = {
       i.notify({ type: "device_code", userCode: "UC-1", verificationUri: "https://auth.openai.com/codex/device" });
       await new Promise((_, rej) => i.signal.addEventListener("abort", () => rej(new Error("aborted"))));
     }
-    const r = await fetch("https://fake.token/oauth", { method: "POST" });
+    const r = await fetch("https://platform.claude.com/v1/oauth/token", { method: "POST" });
     if (!r.ok) throw new Error(`token ${r.status}`);
     return r.json();
   },
@@ -139,4 +139,14 @@ test("another gateway on the same NFS does not know this gateway's attempt", asy
     const g = await gw2.inject({ method: "GET", url: `/v1/admin/subscriptions?attempt=${s.json.attempt}`, headers: h });
     assert.deepEqual(g.json().providers[0].attempt, { status: "gone" });
   } finally { await gw2.close(); }
+});
+
+test("B3: cancelling a login that already finished answers 409 with the text the screen shows", async () => {
+  const e = await setup();
+  const u = "/v1/admin/subscriptions/anthropic/login";
+  const s = await e.call("POST", u, e.k.admin);
+  token = { status: 200, body: good };
+  assert.equal((await e.call("POST", `${u}/code`, e.k.admin, { attempt: s.json.attempt, code: "PASTED#ST" })).status, 200);
+  const r = await e.call("DELETE", u, e.k.admin, { attempt: s.json.attempt });
+  assert.deepEqual([r.status, r.json.error], [409, "이미 끝난 로그인입니다."]);
 });

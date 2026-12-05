@@ -1,7 +1,7 @@
 // The hand-off value the gateway sends with a message, and the refresh behind it. No timer: a refresh is tried when a send needs a
 // token with less than 75 minutes left. A refresh is not tied to the request that started it and catches its own failures.
 import type { Handoff, HandoffItem, SubProviderId } from "../shared/subscription.ts";
-import { callPi, validCred, type PiOAuth } from "./subscription-pi.ts";
+import { callPi, rejected, validCred, type PiOAuth } from "./subscription-pi.ts";
 import { LOCK_WAIT_MS, SUB_FILE_ERROR, type SubEntry, type SubStore } from "./subscription-store.ts";
 
 export const REFRESH_BEFORE_MS = 75 * 60_000, REFRESH_TIMEOUT_MS = 15_000;
@@ -26,17 +26,17 @@ export function createSubTokens(d: { store: SubStore; oauth(id: SubProviderId): 
     try {
       kind = await d.store.update(id, async (c) => {
         cur = c;
-        if (!c?.access || fresh(c)) return { result: "kept" as const };
+        // A different rev means another gateway refreshed (or logged in or out) while this one waited: use what it stored, even under 75 minutes.
+        if (!c?.access || c.rev !== seen.rev || fresh(c)) return { result: "kept" as const };
         const oauth = await d.oauth(id);
         if (!oauth) return { result: "failed" as const };
-        const old = { access: c.access, refresh: c.refresh ?? "", expires: c.expires ?? 0, ...(c.accountId ? { accountId: c.accountId } : {}) };
+        // The store only reads a logged-in entry that has a string refresh and a finite expires.
+        const old = { access: c.access, refresh: c.refresh!, expires: c.expires!, ...(c.accountId ? { accountId: c.accountId } : {}) };
         const r = await callPi(() => oauth.refresh(old, AbortSignal.timeout(d.refreshTimeoutMs ?? REFRESH_TIMEOUT_MS)));
-        if (!r.ok) {
-          const last = r.statuses.at(-1);
-          return last === 400 || last === 401 ? { result: "rejected" as const, write: { gen: c.gen, expired: true as const } } : { result: "failed" as const };
-        }
-        const v = r.value as Partial<typeof old> | null;
-        const next = { ...v, refresh: typeof v?.refresh === "string" && v.refresh !== "" ? v.refresh : old.refresh, accountId: v?.accountId ?? old.accountId };
+        if (!r.ok) return rejected(r.calls) ? { result: "rejected" as const, write: { gen: c.gen, expired: true as const } } : { result: "failed" as const };
+        const v = r.value as Partial<Record<keyof typeof old, unknown>> | null;
+        // No new refresh token (absent or empty): keep the old one. Any other non-string is a failed validation below.
+        const next = { ...v, refresh: v?.refresh === undefined || v.refresh === "" ? old.refresh : v.refresh, accountId: v?.accountId ?? old.accountId };
         if (!validCred(id, next, now())) return { result: "failed" as const };
         return { result: "kept" as const, write: { gen: c.gen, access: next.access, refresh: next.refresh, expires: next.expires, ...(next.accountId ? { accountId: next.accountId } : {}), ...(c.loggedInAt ? { loggedInAt: c.loggedInAt } : {}) } };
       }, d.lockWaitMs ?? LOCK_WAIT_MS);

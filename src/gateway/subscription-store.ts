@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withLock, writeJson } from "../shared/json-file.ts";
 import type { paths } from "../shared/paths.ts";
-import { nextRev, SUBSCRIPTION_PROVIDERS, type SubProviderId } from "../shared/subscription.ts";
+import { headerSafe, nextRev, SUBSCRIPTION_PROVIDERS, type SubProviderId } from "../shared/subscription.ts";
 
 export type SubEntry = { gen: number; rev: number; access?: string; refresh?: string; expires?: number; loggedInAt?: string; accountId?: string; expired?: true };
 export type SubFile = Partial<Record<SubProviderId, SubEntry>>;
@@ -33,10 +33,22 @@ async function readRaw(file: string): Promise<Record<string, unknown> | null> {
   for (const p of SUBSCRIPTION_PROVIDERS) {
     if (!(p.id in raw)) continue;
     const e = raw[p.id];
-    if (!isObj(e) || !count(e.gen) || !count(e.rev)) throw corrupt();
-    if (e.access !== undefined && (typeof e.access !== "string" || e.access === "")) throw corrupt();
+    if (!isObj(e) || !count(e.gen) || !count(e.rev) || !validEntry(p.id, e)) throw corrupt();
   }
   return raw;
+}
+
+// The three shapes an entry may have: logged out { gen, rev }, expired { gen, rev, expired: true }, logged in with every field.
+// Anything else (a missing refresh, a missing accountId) is a corrupt file: refreshing it would erase a still-valid token.
+const LOGGED_IN = new Set(["gen", "rev", "access", "refresh", "expires", "loggedInAt", "accountId"]);
+function validEntry(id: SubProviderId, e: Record<string, unknown>): boolean {
+  const keys = Object.keys(e);
+  if (keys.length === 2) return true;
+  if (keys.length === 3 && e.expired === true) return true;
+  return keys.every((k) => LOGGED_IN.has(k))
+    && headerSafe(e.access) && typeof e.refresh === "string" && typeof e.expires === "number" && Number.isFinite(e.expires)
+    && (e.loggedInAt === undefined || typeof e.loggedInAt === "string")
+    && (e.accountId !== undefined ? headerSafe(e.accountId) : id !== "openai-codex");
 }
 
 export function subscriptionStore(p: ReturnType<typeof paths>): SubStore {

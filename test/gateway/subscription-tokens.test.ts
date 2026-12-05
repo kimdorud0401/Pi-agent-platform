@@ -19,7 +19,7 @@ let answer: { status: number; body: unknown; delayMs?: number } = { status: 200,
 let refreshCalls = 0;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (u, o) => {
-  if (!String(u).startsWith("https://fake.refresh/")) return realFetch(u, o);
+  if (!String(u).startsWith("https://platform.claude.com/v1/oauth/token")) return realFetch(u, o);
   if (answer.delayMs) await new Promise((r) => setTimeout(r, answer.delayMs));
   return new Response(JSON.stringify(answer.body), { status: answer.status });
 };
@@ -27,7 +27,7 @@ const oauth: PiOAuth = {
   async login() { throw new Error("not used"); },
   async refresh(c: PiCred) {
     refreshCalls++;
-    const r = await fetch("https://fake.refresh/token", { method: "POST" });
+    const r = await fetch("https://platform.claude.com/v1/oauth/token", { method: "POST" });
     const body = await r.json();
     if (!r.ok) throw new Error(`refresh ${r.status} ${c.refresh} ${JSON.stringify(body)}`);
     return body;
@@ -163,10 +163,11 @@ const run = (code: string) => new Promise<{ code: number; out: string; err: stri
   c.on("exit", (x) => res({ code: x ?? 1, out, err }));
 });
 
-test("two Node processes refreshing at once: the provider sees one refresh", async () => {
+// B4: also with a new token of under 75 minutes, the second process uses the stored value instead of refreshing again.
+for (const life of [8 * H, H]) test(`two Node processes refreshing at once: the provider sees one refresh (new token lives ${life / H}h)`, async () => {
   const e = await env(A(Date.now() + H));
   let hits = 0;
-  const srv = http.createServer((_, r) => { hits++; setTimeout(() => r.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ access: "sk-ant-oat01-CHILD-A", refresh: "sk-ant-ort01-CHILD-R", expires: Date.now() + 8 * H })), 200); });
+  const srv = http.createServer((_, r) => { hits++; setTimeout(() => r.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ access: "sk-ant-oat01-CHILD-A", refresh: "sk-ant-ort01-CHILD-R", expires: Date.now() + life })), 200); });
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`;
   try {
@@ -193,4 +194,25 @@ test("a refresh left behind by its caller fails quietly: no unhandled rejection,
   assert.equal(r.code, 0);
   assert.ok(!r.err.includes("UNHANDLED"), r.err);
   assert.ok(!r.err.includes("sk-ant") && !r.out.includes("sk-ant"), r.err);
+});
+
+test("B5: the old refresh token is kept only when none comes back; a wrong type is a failed validation", async () => {
+  const e = await env(A(T0 + H));
+  answer = { status: 200, body: { access: NEW.access, expires: NEW.expires } }; // no refresh at all
+  await e.tokens.handoff(["anthropic"]);
+  assert.equal(JSON.parse(e.bytes()!).anthropic.refresh, "sk-ant-ort01-OLD-R");
+  const w = await env(A(T0 + H));
+  const before = w.bytes();
+  answer = { status: 200, body: { ...NEW, refresh: 5 } };
+  assert.deepEqual(await w.tokens.handoff(["anthropic"]), { anthropic: { rev: 10, access: "sk-ant-oat01-OLD-A", expires: T0 + H } });
+  assert.equal(w.bytes(), before);
+  assert.deepEqual(w.logs, ["subscription refresh failed provider=anthropic code=failed"]);
+});
+
+test("B1: a refreshed token that cannot go in an HTTP header is not stored", async () => {
+  const e = await env(A(T0 + H));
+  const before = e.bytes();
+  answer = { status: 200, body: { ...NEW, access: "sk-ant-oat01-NEW\r\nx-evil: 1" } };
+  await e.tokens.handoff(["anthropic"]);
+  assert.equal(e.bytes(), before);
 });

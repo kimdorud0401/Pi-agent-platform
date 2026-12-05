@@ -5,7 +5,7 @@ import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { paths } from "../shared/paths.ts";
-import { subProvider, type SubProviderId } from "../shared/subscription.ts";
+import { headerSafe, subProvider, type SubProviderId } from "../shared/subscription.ts";
 
 export type PiCred = { access: string; refresh: string; expires: number; accountId?: string };
 export type PiInteraction = { signal: AbortSignal; prompt(p: { type: string }): Promise<string>; notify(n: { type: string; url?: string; userCode?: string; verificationUri?: string }): void };
@@ -72,37 +72,49 @@ export async function loadCatalog(runtimeDir: string, id: SubProviderId): Promis
   } catch { return null; }
 }
 
-export type PiResult<T> = { ok: true; value: T } | { ok: false; statuses: number[] };
+// Pi's OAuth token endpoints (constants in pi-ai's auth/oauth/*.js; the contract test pins them). Only these can reject a login.
+export const TOKEN_URLS: ReadonlySet<string> = new Set(["https://platform.claude.com/v1/oauth/token", "https://auth.openai.com/oauth/token"]);
+// One fetch made inside a pi call: written down before it is sent, the status added when a response comes.
+export type PiCall = { token: boolean; status?: number };
+export type PiResult<T> = { ok: true; value: T } | { ok: false; calls: PiCall[] };
 
-const calls = new AsyncLocalStorage<number[]>();
+const store = new AsyncLocalStorage<PiCall[]>();
 let wrapped = false;
+const urlOf = (input: Parameters<typeof fetch>[0]) => (typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
 function wrapFetch() {
   if (wrapped) return;
   wrapped = true;
   const real = globalThis.fetch;
   globalThis.fetch = async (...args: Parameters<typeof fetch>) => {
+    const list = store.getStore(); // only a request made inside a callPi is written down
+    if (!list) return real(...args);
+    const u = new URL(urlOf(args[0]));
+    const call: PiCall = { token: TOKEN_URLS.has(`${u.origin}${u.pathname}`) };
+    list.push(call);
     const res = await real(...args);
-    calls.getStore()?.push(res.status); // only a request made inside a callPi is written down
+    call.status = res.status;
     return res;
   };
 }
 
-// Runs one pi call and keeps the status of every HTTP response it got, in order. Never throws; the error and its text are dropped.
-export async function callPi<T>(fn: () => Promise<T>): Promise<PiResult<T>> {
+// Runs one pi call and keeps every fetch it made, in order (into `calls`, so a caller can count them meanwhile). Never throws; the error and its text are dropped.
+export async function callPi<T>(fn: () => Promise<T>, calls: PiCall[] = []): Promise<PiResult<T>> {
   wrapFetch();
-  const statuses: number[] = [];
   try {
-    return { ok: true, value: await calls.run(statuses, fn) };
+    return { ok: true, value: await store.run(calls, fn) };
   } catch {
-    return { ok: false, statuses: [...statuses] };
+    return { ok: false, calls: [...calls] };
   }
 }
+
+// rejected: the provider's token endpoint itself answered 400 or 401 to the last request. A network failure or any other endpoint is not a rejection.
+export const rejected = (calls: PiCall[]): boolean => { const last = calls.at(-1); return !!last?.token && (last.status === 400 || last.status === 401); };
 
 export function validCred(id: SubProviderId, c: unknown, now: number): c is PiCred {
   const o = c as Partial<PiCred> | null;
   if (typeof o !== "object" || o === null) return false;
-  if (typeof o.access !== "string" || o.access === "") return false;
+  if (!headerSafe(o.access)) return false; // it goes into an Authorization header
   if (typeof o.expires !== "number" || !Number.isFinite(o.expires) || !(o.expires > now)) return false;
   if (typeof o.refresh !== "string") return false;
-  return id !== "openai-codex" || (typeof o.accountId === "string" && o.accountId !== "");
+  return o.accountId !== undefined ? headerSafe(o.accountId) : id !== "openai-codex";
 }

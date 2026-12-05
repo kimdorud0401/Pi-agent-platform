@@ -4,11 +4,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { paths } from "../../src/shared/paths.ts";
-import { callPi, compareVersions, installedRuntimes, loadCatalog, loadOAuth, validCred } from "../../src/gateway/subscription-pi.ts";
+import { callPi, compareVersions, installedRuntimes, loadCatalog, loadOAuth, rejected, validCred } from "../../src/gateway/subscription-pi.ts";
 
 // One stub for the whole file; tests change what it answers. callPi wraps whatever fetch is here the first time it runs.
 let answers: Record<string, number> = {};
-globalThis.fetch = async (input) => new Response("{}", { status: answers[String(input)] ?? 200 });
+globalThis.fetch = async (input) => { const st = answers[String(input).split("?")[0]!] ?? 200; if (st === 0) throw new TypeError("fetch failed"); return new Response("{}", { status: st }); }; // 0: the network fails
 
 const root = await mkdtemp(join(tmpdir(), "sub-pi-"));
 after(() => rm(root, { recursive: true, force: true }));
@@ -34,27 +34,27 @@ test("loadOAuth and loadCatalog return null for a folder without pi", async () =
   assert.equal(await loadCatalog(empty, "anthropic"), null);
 });
 
-test("callPi keeps the statuses of its own requests and drops the error", async () => {
+test("callPi keeps every request of its own, with its status and drops the error", async () => {
   answers = { "https://x/1": 503, "https://x/2": 401 };
   const r = await callPi(async () => { await fetch("https://x/1"); await fetch("https://x/2"); throw new Error("x sk-ant-oat01-SECRET"); });
-  assert.deepEqual(r, { ok: false, statuses: [503, 401] });
+  assert.deepEqual(r, { ok: false, calls: [{ token: false, status: 503 }, { token: false, status: 401 }] });
   assert.ok(!JSON.stringify(r).includes("SECRET"));
   await fetch("https://x/1"); // outside any callPi
   const next = await callPi(async () => { await fetch("https://x/2"); return "v"; });
   assert.deepEqual(next, { ok: true, value: "v" });
   const again = await callPi(async () => { throw new Error("e"); });
-  assert.deepEqual(again, { ok: false, statuses: [] });
+  assert.deepEqual(again, { ok: false, calls: [] });
 });
 
-test("two callPi at once do not see each other's statuses", async () => {
+test("two callPi at once do not see each other's requests", async () => {
   answers = { "https://x/a": 400, "https://x/b": 401 };
   const gap = () => new Promise((r) => setTimeout(r, 20));
   const [a, b] = await Promise.all([
     callPi(async () => { await fetch("https://x/a"); await gap(); await fetch("https://x/a"); throw 1; }),
     callPi(async () => { await gap(); await fetch("https://x/b"); throw 1; }),
   ]);
-  assert.deepEqual(a, { ok: false, statuses: [400, 400] });
-  assert.deepEqual(b, { ok: false, statuses: [401] });
+  assert.deepEqual(a.ok ? null : a.calls.map((c) => c.status), [400, 400]);
+  assert.deepEqual(b.ok ? null : b.calls.map((c) => c.status), [401]);
 });
 
 test("validCred checks each of the four conditions", () => {
@@ -68,4 +68,21 @@ test("validCred checks each of the four conditions", () => {
   assert.equal(validCred("openai-codex", good, now), false);
   assert.equal(validCred("openai-codex", { ...good, accountId: "" }, now), false);
   assert.equal(validCred("openai-codex", { ...good, accountId: "acct" }, now), true);
+});
+
+test("B1: validCred refuses a token or account id that cannot go in an HTTP header", () => {
+  const good = { access: "a", refresh: "r", expires: 2000, accountId: "acct" };
+  for (const bad of [{ access: "a\r\nx: 1" }, { access: "a b" }, { access: "ä" }, { accountId: "acct\n" }, { accountId: "a b" }]) {
+    assert.equal(validCred("openai-codex", { ...good, ...bad }, 1000), false, JSON.stringify(bad));
+  }
+});
+
+test("B6: a request is written down before its answer, with whether it went to a token endpoint", async () => {
+  answers = { "https://platform.claude.com/v1/oauth/token": 400 };
+  const r = await callPi(async () => { await fetch("https://platform.claude.com/v1/oauth/token?x=1"); throw 1; });
+  assert.ok(!r.ok && rejected(r.calls));
+  answers = { "https://platform.claude.com/v1/oauth/token": 0 };
+  const net = await callPi(async () => { await fetch("https://platform.claude.com/v1/oauth/token"); });
+  assert.deepEqual(net, { ok: false, calls: [{ token: true }] }); // tried, no answer: not a rejection, not "no request"
+  assert.equal(rejected(net.ok ? [] : net.calls), false);
 });

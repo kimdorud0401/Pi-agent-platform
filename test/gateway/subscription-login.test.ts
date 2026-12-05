@@ -13,7 +13,7 @@ import { stateOf, subscriptionStore } from "../../src/gateway/subscription-store
 // One fetch stub for the file (callPi wraps it once); tests change what the token endpoint answers.
 let token: { status: number; body: unknown } = { status: 200, body: {} };
 let n = 0;
-globalThis.fetch = async () => new Response(JSON.stringify(token.body), { status: token.status });
+globalThis.fetch = async () => { if (token.status === 0) throw new TypeError("fetch failed"); return new Response(JSON.stringify(token.body), { status: token.status }); }; // status 0: the network fails
 const T0 = 1_900_000_000_000;
 const good = (id: SubProviderId) => {
   n++;
@@ -137,9 +137,9 @@ test("gen: a logout during an attempt wins, here and from another gateway", asyn
   const e = env();
   token = good("anthropic");
   const s = await e.login.start("anthropic", "root");
-  await e.login.start("openai-codex", "root"); // no entry yet: logout writes nothing
+  await e.login.start("openai-codex", "root"); // no entry yet: logout still writes { gen, rev } (B2)
   await e.login.logout("openai-codex");
-  assert.equal(e.bytes(), null);
+  assert.deepEqual(Object.keys(JSON.parse(e.bytes()!)["openai-codex"]).sort(), ["gen", "rev"]);
   // another gateway logs in and out (gen 0 -> 1) while this attempt is open: the late success is never written
   await e.store.update("anthropic", async () => ({ write: { gen: 0, access: "x", refresh: "y", expires: T0 + 1e9 }, result: 0 }));
   await e.mk().logout("anthropic");
@@ -206,17 +206,83 @@ test("oauth null is 422 with the unsupported text; stop() cancels every attempt"
   assert.deepEqual(e.login.status("anthropic", s.attempt), { status: "gone" });
 });
 
-test("two overlapping starts: the first is dropped and aborted, no failure is recorded", async () => {
+test("two overlapping starts: one is dropped and aborted, the other lives, no failure is recorded", async () => {
   const e = env();
   const signals: AbortSignal[] = [];
   const login = createSubLogin({ store: e.store, oauth: async () => ({ ...fakeOAuth, login: (i) => { signals.push(i.signal); return fakeOAuth.login(i); } }), audit: (x) => e.audit.push(x), log: (m) => e.logs.push(m), now: () => e.clock.t });
   const [a, b] = await Promise.all([login.start("anthropic", "root"), login.start("anthropic", "root")]);
   assert.equal(signals.length, 2);
   assert.deepEqual(signals.map((s) => s.aborted), [true, false]);
-  assert.deepEqual(login.status("anthropic", a.attempt), { status: "gone" });
-  assert.deepEqual(login.status("anthropic", b.attempt), { status: "pending" });
+  // Which start reads the file first is up to the file system; exactly one survives either way.
+  assert.deepEqual([a, b].map((x) => login.status("anthropic", x.attempt).status).sort(), ["gone", "pending"]);
+  const live = [a, b].find((x) => login.status("anthropic", x.attempt).status === "pending")!;
   e.clock.t += LOGIN_TTL_MS; // only the live attempt can time out
-  login.status("anthropic", b.attempt);
+  login.status("anthropic", live.attempt);
   assert.equal(e.audit.length, 1);
   login.stop();
+});
+
+test("B2: a logout with no record still writes { gen, rev }, so a login started elsewhere at gen 0 is not saved", async () => {
+  const e = env();
+  token = good("anthropic");
+  const s = await e.login.start("anthropic", "root"); // gateway A, no file yet
+  await e.mk().logout("anthropic"); // gateway B
+  const f = (await e.store.read())!.anthropic!;
+  assert.deepEqual([Object.keys(f).sort(), f.gen], [["gen", "rev"], 1]);
+  await assert.rejects(e.login.submitCode("anthropic", s.attempt, CODE), is409);
+  assert.equal(stateOf((await e.store.read())!.anthropic), "none");
+});
+
+// A store whose writes wait at a gate, inside the lock, after the login has been marked final.
+function gated(e: ReturnType<typeof env>) {
+  let open!: () => void, reached!: () => void;
+  const gate = new Promise<void>((r) => (open = r)), at = new Promise<void>((r) => (reached = r));
+  let armed = true;
+  const store = { ...e.store, update: ((id, fn, w) => e.store.update(id, async (cur) => { const r = await fn(cur); if (armed && r.write) { armed = false; reached(); await gate; } return r; }, w)) as typeof e.store.update };
+  const login = createSubLogin({ store, oauth: async () => fakeOAuth, audit: (x) => e.audit.push(x), log: (m) => e.logs.push(m), now: () => e.clock.t });
+  return { login, open, at };
+}
+
+test("B3: a cancel that arrives while the login is being saved is 409 'already finished'; a restart then reads the new gen", async () => {
+  const e = env();
+  const g = gated(e);
+  token = good("anthropic");
+  const s = await g.login.start("anthropic", "root");
+  const submit = g.login.submitCode("anthropic", s.attempt, CODE);
+  await g.at;
+  assert.throws(() => g.login.cancel("anthropic", s.attempt), (x: any) => x.statusCode === 409 && x.message === "이미 끝난 로그인입니다.");
+  const restart = g.login.start("anthropic", "root"); // in the same window
+  g.open();
+  await submit;
+  assert.equal(stateOf((await e.store.read())!.anthropic), "ok");
+  const t = await restart;
+  token = good("anthropic");
+  await g.login.submitCode("anthropic", t.attempt, CODE); // a stale gen 0 would make this 409
+  assert.equal((await e.store.read())!.anthropic!.gen, 2);
+});
+
+test("B6: a network failure after a pasted code is failed, not bad_code; a 400 outside the token endpoint is failed, not rejected", async () => {
+  const e = env();
+  const s = await e.login.start("anthropic", "root");
+  token = { status: 0, body: {} };
+  await assert.rejects(e.login.submitCode("anthropic", s.attempt, CODE), code("failed"));
+  const startFails: PiOAuth = { ...fakeOAuth, async login(i) {
+    await i.prompt({ type: "select" });
+    const r = await fetch("https://auth.openai.com/api/accounts/deviceauth/usercode", { method: "POST" });
+    throw new Error(`device code request failed with status ${r.status}`);
+  } };
+  const l = createSubLogin({ store: e.store, oauth: async () => startFails, audit: () => {}, log: () => {} });
+  token = { status: 400, body: {} };
+  await assert.rejects(l.start("openai-codex", "root"), code("failed"));
+});
+
+test("B7: a start that never shows a URL or user code ends as failed after its limit", async () => {
+  const e = env();
+  let signal: AbortSignal | null = null;
+  const silent: PiOAuth = { ...fakeOAuth, async login(i) { signal = i.signal; await i.prompt({ type: "select" }); return aborted(i.signal); } };
+  const l = createSubLogin({ store: e.store, oauth: async () => silent, audit: (x) => e.audit.push(x), log: () => {}, startMs: 50 });
+  const t0 = Date.now();
+  await assert.rejects(l.start("openai-codex", "root"), code("failed"));
+  assert.ok(Date.now() - t0 < 5000);
+  assert.ok(signal!.aborted);
 });

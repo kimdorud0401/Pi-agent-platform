@@ -9,9 +9,10 @@ import type { GatewayConfig } from "./http.ts";
 import { createSubLogin, SUB_ERROR_TEXT, type SubErrorCode, type SubLogin } from "./subscription-login.ts";
 import { installedRuntimes, loadCatalog, loadOAuth, type CatalogModel, type PiOAuth } from "./subscription-pi.ts";
 import { stateOf, subscriptionStore, type SubStore } from "./subscription-store.ts";
+import { createSubTokens, type SubTokens } from "./subscription-tokens.ts";
 
 export type Subscriptions = {
-  store: SubStore; login: SubLogin;
+  store: SubStore; login: SubLogin; tokens: SubTokens;
   highest(): Promise<string | null>;
   oauth(id: SubProviderId): Promise<PiOAuth | null>;
   catalog(version: unknown, id: SubProviderId): Promise<CatalogModel[] | null>;
@@ -35,7 +36,8 @@ export function createSubscriptions(p: ReturnType<typeof paths>, d: { audit(e: O
     return (await installedRuntimes(p)).includes(version) ? loadCatalog(p.runtime("pi", version), id) : null;
   });
   const login = createSubLogin({ store, oauth, audit: d.audit, log: d.log, ...(seam.now ? { now: seam.now } : {}), ...(seam.ttlMs ? { ttlMs: seam.ttlMs } : {}) });
-  return { store, login, highest, oauth, catalog, stop: () => login.stop() };
+  const tokens = createSubTokens({ store, oauth, log: d.log, ...(seam.now ? { now: seam.now } : {}) });
+  return { store, login, tokens, highest, oauth, catalog, stop: () => login.stop() };
 }
 
 type Prov = { Params: { provider: string } };

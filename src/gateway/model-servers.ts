@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { FastifyInstance } from "fastify";
 import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
@@ -63,8 +64,10 @@ const handRef = (r: string, prevSub: string[]) => isSubRef(r) && !prevSub.some((
 // sub: subscription refs, written as { models: [{ id }] } only; the agent server points them at its relay in the run copy.
 export async function syncProfileModels(dir: string, servers: Record<string, RegServer>, refs: string[], prevRefs: string[], sub: string[] = [], prevSub: string[] = []): Promise<void> {
   const { file, data, providers } = await planModels(dir, servers, refs, prevRefs, sub, prevSub);
+  const out = { ...data, providers };
+  if (isDeepStrictEqual(out, data)) return; // nothing changed: the admin's file stays byte-identical
   await mkdir(join(dir, "agent"), { recursive: true });
-  await writeJson(file, { ...data, providers });
+  await writeJson(file, out);
 }
 // Every check of syncProfileModels and the file it would write; writes nothing, so a caller can check before its own first write.
 async function planModels(dir: string, servers: Record<string, RegServer>, refs: string[], prevRefs: string[], sub: string[], prevSub: string[]) {
@@ -336,20 +339,24 @@ export function registerModelServers(v1: FastifyInstance, p: Paths, h: AdminHelp
       const servers = await loadModelServers(p);
       checkRefs(servers, reg);
       await checkSubRefs(sub, (id) => subs.catalog(pj.runtimeVersion, id), pj.isolation);
+      // The hand-made conflict (409) is judged before the default-model check, so the admin sees the same text either way.
+      await planModels(dir, servers, reg, prev, sub, prevSub); // a 409 or 422 before profile.json is touched
       if (!refs.includes(def)) {
         // Otherwise only a hand-made provider's model already in models.json; a provider that the old or new selection manages is rewritten below.
         const managed = new Set([...refs, ...prev.filter((r) => !handRef(r, prevSub)), ...prevSub].map((r) => splitRef(r)?.provider));
         await agentFile(dir, "models.json");
         if (managed.has(splitRef(def)?.provider) || !(await listModelRefs(join(dir, "agent"))).includes(def)) throw fail(400, `default model "${def}" is not in the chosen models or models.json`);
       }
+      // A hand-written ref of a subscription provider that subscriptionRefs does not own stays in modelRefs where it was, whatever refs hold.
+      const modelRefs = [...reg];
+      prev.forEach((r, i) => { if (handRef(r, prevSub) && !modelRefs.includes(r)) modelRefs.splice(Math.min(i, modelRefs.length), 0, r); });
       const { modelRefs: _old, subscriptionRefs: _oldSub, ...rest } = pj;
-      const next = { ...rest, model: def, ...(reg.length ? { modelRefs: reg } : {}), ...(sub.length ? { subscriptionRefs: sub } : {}) };
+      const next = { ...rest, model: def, ...(modelRefs.length ? { modelRefs } : {}), ...(sub.length ? { subscriptionRefs: sub } : {}) };
       validateProfile(req.params.name, next, dir);
       // subscriptionRefs is written before models.json: an interrupted save leaves the profile marked, never an unmarked anthropic entry.
-      await planModels(dir, servers, reg, prev, sub, prevSub); // a 409 or 422 before profile.json is touched
       if (sub.some((r) => !prevSub.includes(r))) await writeJson(join(dir, "profile.json"), { ...pj, subscriptionRefs: [...new Set([...prevSub, ...sub])] });
       await syncProfileModels(dir, servers, reg, prev, sub, prevSub);
-      await writeJson(join(dir, "profile.json"), next);
+      if (!isDeepStrictEqual(next, pj)) await writeJson(join(dir, "profile.json"), next);
     }));
     return { ok: true };
   });

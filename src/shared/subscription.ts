@@ -88,5 +88,10 @@ export function decodeHandoff(v: string): { items: Handoff; ignored: SubProvider
 
 // Fastify logs a malformed request at trace with err.rawPacket, the bytes that came in (a pasted code, an x-subscription header).
 // Both services' loggers drop that field and nothing else; pino redacts after the err serializer.
-export const withoutRawPacket = <T>(logger: T): T =>
-  (logger ? { ...(logger === true ? {} : logger), redact: { paths: ["err.rawPacket"], remove: true } } : logger) as T;
+// A caller's own redact is kept: its paths (array or { paths, censor, remove }) gain err.rawPacket and its other fields stay, so a censor-style redact censors that field too instead of removing it.
+export const withoutRawPacket = <T>(logger: T): T => {
+  if (!logger) return logger;
+  const o: any = logger === true ? {} : logger, r = o.redact;
+  const redact = r === undefined ? { paths: ["err.rawPacket"], remove: true } : Array.isArray(r) ? [...r, "err.rawPacket"] : { ...r, paths: [...(r.paths ?? []), "err.rawPacket"] };
+  return { ...o, redact } as T;
+};

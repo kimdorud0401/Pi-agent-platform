@@ -121,6 +121,16 @@ test("F1, F2: hand-made anthropic entries survive model saves when the catalogue
   const r3 = await save("f2", [], "anthropic/x");
   assert.equal(r3.status, 200, r3.text);
   const pj = JSON.parse(bytes("f2")[0]!);
-  assert.deepEqual([pj.modelRefs, pj.subscriptionRefs, pj.model], [undefined, undefined, "anthropic/x"]);
+  assert.deepEqual([pj.modelRefs, pj.subscriptionRefs, pj.model], [["anthropic/x"], undefined, "anthropic/x"]);
   assert.equal(JSON.stringify(JSON.parse(bytes("f2")[1]!).providers.anthropic), JSON.stringify(entry));
+  // L2, L3: the save the screens send with nothing changed leaves both files byte for byte, in any formatting; a ticked catalogue model beside it is the Korean 409.
+  const odd = ['{ "model":"anthropic/x", "modelRefs":["anthropic/x"], "agent":"pi", "runtimeVersion":"1.5.2" }', '{ "providers": {"anthropic": {"baseUrl":"http://127.0.0.1:9/v1","api":"anthropic-messages","apiKey":"sk-ant-api-HAND","models":[{"id":"x"}]}} }'];
+  writeFileSync(path.join(e.p.profileDir("f2"), "profile.json"), odd[0]!);
+  writeFileSync(path.join(e.p.profileDir("f2"), "agent", "models.json"), odd[1]!);
+  const r4 = await save("f2", [], "anthropic/x");
+  assert.equal(r4.status, 200, r4.text);
+  assert.deepEqual(bytes("f2"), odd);
+  const r5 = await save("f2", ["anthropic/x"], "anthropic/x");
+  assert.deepEqual([r5.status, r5.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
+  assert.deepEqual(bytes("f2"), odd);
 });

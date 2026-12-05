@@ -454,14 +454,14 @@ test("A2: a hand-made anthropic entry with hand-written modelRefs and no subscri
   const r = await save(["anthropic/claude-a", "vllm-a/qwen"], "anthropic/claude-a");
   assert.deepEqual([r.status, r.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
   assert.deepEqual(bytes(), before);
-  // F2: a save that leaves the hand-written ref out takes it out of modelRefs; the hand-made entry and its key stay, and its model may stay the default.
+  // F2: a save that leaves the hand-written ref out keeps it in modelRefs where it was; the hand-made entry and its key stay, and its model may stay the default.
   const hand = JSON.stringify(modelsOf(e, "m").providers.anthropic);
   const s = await save(["vllm-a/qwen"], "anthropic/claude-a");
   assert.equal(s.status, 200, s.text);
-  assert.deepEqual([pjOf(e, "m").modelRefs, pjOf(e, "m").subscriptionRefs, pjOf(e, "m").model], [["vllm-a/qwen"], undefined, "anthropic/claude-a"]);
+  assert.deepEqual([pjOf(e, "m").modelRefs, pjOf(e, "m").subscriptionRefs, pjOf(e, "m").model], [["anthropic/claude-a", "vllm-a/qwen"], undefined, "anthropic/claude-a"]);
   assert.equal(JSON.stringify(modelsOf(e, "m").providers.anthropic), hand);
   const g = await e.call("GET", "/v1/admin/profiles/m", e.k.admin);
-  assert.equal(g.json.models.find((m: any) => m.ref === "anthropic/claude-a")?.managed, false);
+  assert.equal(g.json.models.find((m: any) => m.ref === "anthropic/claude-a")?.managed, true); // as on any install with the hand-written ref in modelRefs; the screens list it under "프로파일 전용 설정"
   assert.equal((await save(["vllm-a/qwen"])).status, 200);
   assert.equal(JSON.stringify(modelsOf(e, "m").providers.anthropic), hand);
 });
@@ -473,8 +473,27 @@ test("F2: unticking a hand-written anthropic ref never deletes the hand-made ent
   const entry = '{"baseUrl":"https://api.anthropic.com","api":"anthropic-messages","apiKey":"sk-ant-api-HANDKEY","models":[{"id":"x"}]}';
   writeFileSync(mf, `{"providers":{"anthropic":${entry}}}`);
   assert.equal((await save(["vllm-a/qwen"])).status, 200);
-  assert.deepEqual(pjOf(e, "m").modelRefs, ["vllm-a/qwen"]);
+  assert.deepEqual(pjOf(e, "m").modelRefs, ["anthropic/x", "vllm-a/qwen"]);
   assert.equal(JSON.stringify(modelsOf(e, "m").providers.anthropic), entry);
+});
+
+test("L2, L3: a hand-written anthropic ref survives a save; a no-change save leaves both files byte for byte; the 409 is judged before the default-model check", async () => {
+  const { e, save, bytes } = await setupSub();
+  const dir = e.p.profileDir("m");
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pjOf(e, "m"), model: "anthropic/claude-a", modelRefs: ["anthropic/claude-a"] }, null, 1));
+  writeFileSync(path.join(dir, "agent", "models.json"), '{ "providers": {"anthropic": {"baseUrl":"https://api.anthropic.com","api":"anthropic-messages","apiKey":"sk-ant-api-HANDKEY","models":[{"id":"claude-a"}]}} }');
+  const before = bytes();
+  // what the screens send for it: no ref of the hand-written entry, and it as the default
+  const same = await save([], "anthropic/claude-a");
+  assert.equal(same.status, 200, same.text);
+  assert.deepEqual(bytes(), before);
+  // ticking a catalogue model next to it while the default stays the hand-made one: the Korean 409, not the English 400
+  const tick = await save(["anthropic/claude-a"], "anthropic/claude-a");
+  assert.deepEqual([tick.status, tick.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
+  assert.deepEqual(bytes(), before);
+  const other = await save(["anthropic/claude-b"], "anthropic/claude-a");
+  assert.deepEqual([other.status, other.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
+  assert.deepEqual(bytes(), before);
 });
 
 test("B10: a clone runs the catalogue and isolation checks of a model save", async () => {

@@ -172,7 +172,7 @@ pi의 `login`과 `refresh`가 던진 오류의 글, `cause`, 스택은 어디에
 - 프로파일의 모델 고르기(`refs`)가 `anthropic/<id>`, `openai-codex/<id>`를 받는다. 조건은 그 프로파일 런타임의 카탈로그에 그 id가 있는 것이다. 없으면 400이고 빠진 이름을 알려 준다. 로그인 상태는 보지 않는다.
 - 프로파일을 만들 때, 복제할 때, 고칠 때, 모델 서버를 고쳐 프로파일들을 다시 쓸 때, 프로파일의 런타임 판을 바꿀 때 모두 같은 판정(카탈로그와 격리 방식)을 쓴다. 복제는 원본의 `runtimeVersion`과 `isolation`으로 본다. 다시 쓰기에서 걸린 프로파일은 응답의 `failed`에 문구와 함께 나오고 파일은 그대로다. 복제는 `subscriptionRefs`와 그 항목을 그대로 가져간다.
 - 프로파일의 `models.json`에는 `providers.<제공자> = { models: [{ id }] }`만 쓴다. 기존 `listModelRefs`, `chatModels`, 시작 검사, `setModel`은 고치지 않아도 이 항목을 읽는다. `subscriptionRefs`는 `models.json`보다 먼저 쓴다.
-- 그 프로파일의 `models.json`에 같은 이름의 제공자 항목이 이미 있고 `subscriptionRefs`에 그 제공자가 없으면(판정은 무엇이든 지우기 전, 파일 그대로를 본다. 손으로 적은 `modelRefs`가 그 제공자를 가리켜도 마찬가지다), 그 항목은 모양과 관계없이 손으로 만든 것이므로 409이고 `profile.json`과 `models.json`은 한 바이트도 바뀌지 않는다(`subscriptionRefs`를 먼저 쓰므로 우리 저장이 표시 없는 항목을 남기는 경우는 없다). 프로파일 폴더의 `auth.json`에 그 제공자 항목이 있어도 409다. 문구: "이 프로파일에는 손으로 만든 <제공자> 설정이 있습니다." 모델 저장은 `subscriptionRefs`가 갖지 않은 구독 제공자의 항목을 지우거나 고치지 않는다. 손으로 적은 그 ref를 빼고 저장하면 ref는 `modelRefs`에서 빠지고 그 항목과 키는 그대로이며, 그 모델은 기본으로 남길 수 있다. 화면은 그런 ref를 카탈로그 묶음에 체크된 것으로 보이지 않고 "프로파일 전용 설정"의 기본 후보로만 보인다.
+- 그 프로파일의 `models.json`에 같은 이름의 제공자 항목이 이미 있고 `subscriptionRefs`에 그 제공자가 없으면(판정은 무엇이든 지우기 전, 파일 그대로를 본다. 손으로 적은 `modelRefs`가 그 제공자를 가리켜도 마찬가지다), 그 항목은 모양과 관계없이 손으로 만든 것이므로 409이고 `profile.json`과 `models.json`은 한 바이트도 바뀌지 않는다(`subscriptionRefs`를 먼저 쓰므로 우리 저장이 표시 없는 항목을 남기는 경우는 없다). 프로파일 폴더의 `auth.json`에 그 제공자 항목이 있어도 409다. 문구: "이 프로파일에는 손으로 만든 <제공자> 설정이 있습니다." 모델 저장은 `subscriptionRefs`가 갖지 않은 구독 제공자의 항목을 지우거나 고치지 않는다. 손으로 적은 그 ref는 요청의 `refs`에 무엇이 있든 `modelRefs`의 제자리에 남고, 그 항목과 키도 그대로이며, 그 모델은 기본으로 남길 수 있다. 화면은 그 ref를 `refs`에 담지 않고 보내므로 바꾼 것이 없는 저장은 200이고 `profile.json`과 `models.json`이 바이트까지 같다(바뀐 것이 없으면 두 파일을 다시 쓰지 않는다). 손으로 만든 항목의 409는 기본 모델 검사보다 먼저 판정하므로, 같은 제공자의 카탈로그 모델을 더 체크하고 기본을 손으로 만든 모델로 둬도 한국어 409다(영어 400이 아니다). 화면은 그런 ref를 카탈로그 묶음에 체크된 것으로 보이지 않고 "프로파일 전용 설정"의 기본 후보로만 보인다.
 - 격리 방식이 컨테이너인 프로파일에는 넣을 수 없다. 400, 문구: "컨테이너 프로파일에서는 구독 모델을 쓸 수 없습니다." 컨테이너에서 중계기에 닿는 길은 실제로 돌려 본 뒤에 연다.
 - 관리 화면에 보이는 모델 값(생각 지원, 컨텍스트 크기)은 카탈로그에서 읽는다.
 - 모델을 저장해도 떠 있는 프로세스는 다시 뜨지 않는다(지금도 그렇다). 구독 모델을 넣기 전에 뜬 프로세스에서 그 모델로 바꾸면 pi가 모델을 찾지 못해 실패하고, 기존 규칙대로 그 프로세스가 내려갔다 다시 뜨면서 넣기가 된다.
@@ -304,7 +304,7 @@ pi가 낸 오류 글에 아래 낱말이 있으면 그 답의 오류를 바꿔 �
 | 감사 로그 사건 | `subscription_login_start`(시작 요청), `subscription_login`(성공), `subscription_login_failed`(실패, `code`에 네 코드 중 하나), `subscription_logout`. 취소와 코드 제출은 관리 요청의 기본 사건 `admin`으로 남는다. 취소되거나 다시 시작해 버린 시도에는 `subscription_` 끝 줄이 없다 | `src/gateway/subscriptions.ts:84`, `:104`, `src/gateway/subscription-login.ts:49-66`, `src/gateway/http.ts:102` |
 | 가져오는 pi 파일 | OAuth 객체는 `pi-ai/dist/providers/anthropic.js`의 `anthropicProvider().auth.oauth`와 `dist/providers/openai-codex.js`의 `openaiCodexProvider().auth.oauth`. 카탈로그는 `dist/providers/*.models.js`. 판마다 한 번 가져오고, 실패는 기억하지 않는다 | `src/shared/subscription.ts:16-31`, `src/gateway/subscription-pi.ts:44-73` |
 | 시도 결과 | 끝난 시도의 결과는 끝난 뒤 15분(`LOGIN_TTL_MS`) 기억한다. 그 뒤와 다른 관문의 시도는 `gone`이다. 시작은 30초(`START_MS`) 안에 URL이나 사용자 코드가 와야 한다 | `src/gateway/subscription-login.ts:16`, `:47`, `:150-158` |
-| 관리 API의 답 | 코드 제출 성공은 `{ ok: true }`, 취소와 로그아웃도 `{ ok: true }`. 네 코드의 실패는 400 `{ error: <문구>, code }`. 모르는 제공자는 404 `unknown subscription provider`, 설치된 pi에 객체가 없으면 시작이 422 "설치된 pi가 구독 로그인을 지원하지 않습니다.", 깨진 파일은 503 "구독 로그인 파일을 읽을 수 없습니다". 카탈로그에 없는 모델은 400 `unknown model "<ref>"` | `src/gateway/subscriptions.ts:46-107`, `src/gateway/subscription-store.ts:11`, `src/gateway/model-servers.ts:56` |
+| 관리 API의 답 | 코드 제출 성공은 `{ ok: true }`, 취소와 로그아웃도 `{ ok: true }`. 네 코드의 실패는 400 `{ error: <문구>, code }`. 모르는 제공자는 404 `unknown subscription provider`, 설치된 pi에 객체가 없으면 시작이 422 "설치된 pi가 구독 로그인을 지원하지 않습니다.", 깨진 파일은 503 "구독 로그인 파일을 읽을 수 없습니다". 카탈로그에 없는 모델은 400 `unknown model "<ref>"` | `src/gateway/subscriptions.ts:46-107`, `src/gateway/subscription-store.ts:11`, `src/gateway/model-servers.ts:57` |
 | 계획이 더한 문구 | "로그인했습니다", "로그아웃했습니다", "로그아웃할까요?", "이미 끝난 로그인입니다.", 단추 "다시 로그인", 고르기 칸의 "카탈로그에 없음" | `web/src/admin/subscription-form.ts:32`, `:74`, `web/src/admin/SubscriptionLogin.tsx:48-82`, `web/src/admin/Profiles.tsx:74-79` |
 | 채팅 오류 통과 | 채팅 화면은 502의 글에 "구독 로그인"이 들어 있으면 그 글을 그대로 보이고 "상태 확인" 동작을 붙이지 않는다. 앱 화면도 같은 파일이다 | `web/src/chat-error.ts:17`, `desktop/web/src/chat-error.ts:17` |
 | 기록의 실패 | 세션을 다시 열면 구독 오류로 끝난 답도 "(응답 실패)"다. 한국어 문구는 보낸 그 순간에만 보인다 | `web/src/history.ts:81-82` |
@@ -356,6 +356,8 @@ pi가 낸 오류 글에 아래 낱말이 있으면 그 답의 오류를 바꿔 �
 |---|---|---|
 | 오류 응답의 `retry-after`를 그대로 | 숫자 1–6자리나 HTTP 날짜, 토큰이 없을 때만 | 제공자가 받은 bearer를 그 헤더에 되비추면 세션에 샌다 |
 | 손으로 만든 항목 판정을 이전 ref로 지운 뒤에 | 지우기 전 파일 그대로로 | 손으로 적은 `modelRefs`가 있으면 그 항목을 지우고 200이 됐다 |
+| 손으로 적은 구독 제공자 ref를 저장 때 `modelRefs`에서 뺌, `models.json`을 늘 다시 씀 | `subscriptionRefs`가 갖지 않은 그 ref는 제자리에 남김. 바뀐 것이 없으면 두 파일을 쓰지 않음 | 아무것도 안 바꾼 저장이 `modelRefs`에서 그 ref를 지우고 `models.json` 서식을 바꿨다 |
+| 기본 모델 검사를 손으로 만든 항목 409보다 먼저 | 409를 먼저 | 손으로 만든 `anthropic` 모델이 기본인 채 같은 제공자의 카탈로그 모델을 체크하면 한국어 409 대신 영어 400이 났다 |
 | 링크인 `agent/` 폴더도 넣기 | 실행 폴더 밖이면 시작 거절 | 가짜 토큰과 중계기 주소가 NFS 원본에 쓰였다 |
 | `access`만 있으면 로그인됨 | 세 모양만, 그 밖은 깨진 파일 | 빠진 `refresh`로 갱신하면 살아 있는 토큰까지 지운다 |
 | 헤더에 쓸 수 없는 글자 검사 없음 | 검사, 인계 항목 무시, 중계기 예외 막기 | 중계기에서 `https.request`가 던져 에이전트 서버가 끝난다 |

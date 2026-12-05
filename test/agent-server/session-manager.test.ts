@@ -1357,3 +1357,13 @@ test("세션 묶음: create의 group은 meta에 남고, setGroup은 바꾸거나
   assert.ok(!("group" in (await m.get("p1", s.id))));
   await assert.rejects(m.setGroup("p1", "nope", null), NotFoundError);
 });
+
+test("relay 없이 만든 관리자: subscriptionRefs가 없는 프로파일은 전과 같이 돌고 onOwned가 불린다", async () => {
+  const { mk } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  let owned = 0;
+  assert.equal((await m.send("p1", s.id, "a", { onOwned: () => void owned++ })).text, "echo: a");
+  assert.equal(owned, 1);
+});

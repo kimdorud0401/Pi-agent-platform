@@ -8,7 +8,7 @@ import type { AgentEvent } from "../shared/types.ts";
 // subject: who sent the turn (usage lines); onUsage: the turn's usage, also for turns that failed after the model answered.
 // noWait: an agent's call (another Pi through MCP); it is refused instead of queued while the session has work, see busy().
 // prepare: reads that must be current when the turn starts (it runs inside the turn, so its error fails only this turn); returns the summary file.
-export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean };
+export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean; onOwned?: () => void };
 export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; stopReason?: string }; // stopReason: lot wiki only, never sent to chat clients
 
 export class TimeoutError extends Error {

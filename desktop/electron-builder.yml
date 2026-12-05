@@ -3,8 +3,6 @@ productName: MAGENTA Cowork
 directories: { output: dist }
 files: [main.mjs, preload.cjs, lib/**, pages/**, package.json]
 asar: true
-# rcedit from the win-codesign 1.1.0 zip; the default winCodeSign 7z holds symlinks that fail to unpack without symlink rights on Windows
-toolsets: { winCodeSign: "1.1.0" }
 artifactName: MAGENTA-Cowork-Setup-${version}.${ext}
 win:
   target: [{ target: nsis, arch: [x64] }]

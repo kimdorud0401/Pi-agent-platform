@@ -237,5 +237,5 @@
 작업 10에서 계획과 다른 것:
 
 - 3단계: 설치 파일을 조용히 설치하지 않았다(소유자가 설치 파일 실행과 `AppData\Local\Programs` 설치를 금함). `desktop\dist\win-unpacked`를 `MAGENTA_COWORK_DATA`의 임시 폴더로 띄워 CDP로 봤다. `resources\app-web`의 이름을 바꿔 웹 화면이 뜨는 것도 그 폴더에서 봤다. 시작 카드가 다시 켠 뒤에도 남는지는 이번에 보지 않았다.
-- 더한 것: 실행 파일 아이콘(`electron-builder.yml`의 `signExecutable: false`, `toolsets.winCodeSign: "1.1.0"`), `.pick` 들여쓰기 고침, `parity.md`의 전체 셈.
+- 더한 것: 실행 파일 아이콘(`electron-builder.yml`의 `signExecutable: false`), `.pick` 들여쓰기 고침, `parity.md`의 전체 셈.
 - 4단계의 `docs/design-overview.html`은 5장 "데스크탑 앱" 절의 첫 문단만 고쳤다.

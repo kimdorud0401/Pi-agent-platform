@@ -174,9 +174,9 @@ desktop/web/
 
 - **바꾸기:** 환경 변수 `MAGENTA_COWORK_APP_SCREEN`을 없앴다. 앱은 설치판이든 개발 실행이든 앱 화면 폴더에 `index.html`이 있으면 `WEB_DIR`을 그 폴더로 쓰고, 없으면 줄을 지워 웹 화면을 띄운다(`useAppWeb({ appWebDir, exists })`). 앱 화면을 끄는 설정은 두지 않았다. 폴더가 없을 때의 대비가 이미 웹 화면으로 가는 길이고, 웹 화면을 쓰게 할 까닭(소유자의 요청)이 없으며, 스위치가 하나 늘면 시험할 조합도 는다. 필요하면 설치 폴더의 `resources\app-web`의 이름을 바꾸면 웹 화면이 뜬다(2026-12-05 포장 폴더에서 확인).
 - **설치 파일:** `dist.mjs`가 `npm run build:app-web`을 돌리고 `desktop/web/dist`를 `stage/app-web`으로 모아 `resources/app-web`에 넣는다. 낯선 파일 검사에 `desktop/web`을, 포장 뒤 비교에 `app-web`을 더했다(모은 98개, 포장 98개).
-- **실행 파일 아이콘:** 계획에는 없던 변경. `signAndEditExecutable: false`를 `signExecutable: false`와 `toolsets: { winCodeSign: "1.1.0" }`로 바꿔 실행 파일에 아이콘과 버전 정보를 넣는다. 서명은 하지 않는다. 기본 도구 묶음은 이 PC에서 풀리지 않는다(`docs/desktop-app-cautions.md`).
+- **실행 파일 아이콘:** 계획에는 없던 변경. `signAndEditExecutable: false`를 `signExecutable: false`로 바꿔 실행 파일에 아이콘과 버전 정보를 넣는다. 서명은 하지 않는다. 첫 판 때 풀리지 않던 도구 묶음(`winCodeSign-2.6.0`)이 지금의 electron-builder에서는 이 PC에서 풀린다(`docs/desktop-app-cautions.md`).
 - **확인 방법이 계획과 다른 것:** 계획 작업 10의 3단계는 설치 파일을 조용히 설치해 보는 것이었으나, 소유자의 나중 지시로 설치 파일은 실행하지 않고 포장된 폴더(`desktop\dist\win-unpacked`)를 임시 데이터 폴더로 띄워 CDP로만 확인했다.
-- **작은 고침:** 목록 단추의 `.pick` 모양이 경로 칸을 감싸는 `.pick`에도 걸려 라이브러리 자료 위치 칸이 8px 들어가 있었다. 목록 쪽 규칙을 `button.pick`으로 좁혔다(포장된 앱에서 이름 칸과 왼쪽 끝이 같음을 잼).
+- **작은 고침:** 목록 단추의 `.pick` 모양이 경로 칸을 감싸는 `.pick`에도 걸려 라이브러리 자료 위치 칸이 8px 들어가 있었다. 목록 쪽 규칙을 `button.pick`으로 좁히고, 칸을 감싸는 `.pick`에는 `flex: 1`만 남겼다(프로파일의 추가할 경로처럼 가로 줄 안에 있는 칸이 줄어들지 않게). 포장된 앱에서 자료 위치 칸이 이름 칸과 왼쪽 끝이 같음을 쟀다.
 
 ## 표지 그림 (소유자가 준 다섯 장)
 

@@ -3941,7 +3941,7 @@ npm --prefix desktop ci           # Electron과 electron-builder
 npm --prefix desktop run dist     # 설치 파일 만들기
 ```
 
-결과는 `desktop\dist\MAGENTA-Cowork-Setup-<버전>.exe`입니다(이 저장소에서 잰 크기 약 187MB, 2026-12-05). 처음 만들 때 electron-builder가 실행 파일에 아이콘을 넣는 도구(`win-codesign` 1.1.0)를 내려받습니다. 버전은 `desktop/package.json`의 `version`입니다.
+결과는 `desktop\dist\MAGENTA-Cowork-Setup-<버전>.exe`입니다(이 저장소에서 잰 크기 약 187MB, 2026-12-05). 처음 만들 때 electron-builder가 실행 파일에 아이콘을 넣는 도구(`winCodeSign-2.6.0`)를 내려받습니다. 버전은 `desktop/package.json`의 `version`입니다.
 
 알아 둘 것:
 

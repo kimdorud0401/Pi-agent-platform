@@ -236,3 +236,13 @@ test("scripts: 기본값 [], 올바른 이름 통과, 잘못된 모양은 422", 
   await put("s9", { ...ok, scripts: many.slice(0, 20) });
   assert.equal((await loadProfile(P, "s9")).scripts.length, 20);
 });
+
+test("subscriptionRefs: default, valid, invalid", async () => {
+  await put("sub0", ok);
+  assert.deepEqual((await loadProfile(P, "sub0")).subscriptionRefs, []);
+  await put("sub1", { ...ok, subscriptionRefs: ["anthropic/claude-a"] });
+  assert.deepEqual((await loadProfile(P, "sub1")).subscriptionRefs, ["anthropic/claude-a"]);
+  const reason = "subscriptionRefs must be an array of <provider>/<model> for a subscription provider";
+  await assert422("sub2", { ...ok, subscriptionRefs: ["vllm/a"] }, reason);
+  await assert422("sub3", { ...ok, subscriptionRefs: "anthropic/a" }, reason);
+});

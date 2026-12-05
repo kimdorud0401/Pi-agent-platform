@@ -4,6 +4,7 @@ import { readJson } from "./json-file.ts";
 import { assertName } from "./names.ts";
 import { type ExtraPath, extraPathsShape } from "./extra-paths.ts";
 import { paths } from "./paths.ts";
+import { isSubRef } from "./subscription.ts";
 
 export class ProfileError extends Error {
   statusCode: number;
@@ -46,6 +47,7 @@ export type Profile = {
   codeRepos: string[]; // names from the server's CODE_REPOS_FILE
   scripts: string[]; // script bundle names: folders directly under the agent server's SCRIPT_ROOT
   free: boolean; // no path guard and every tool; a session starts only where the agent server has ALLOW_FREE_PROFILES=1
+  subscriptionRefs: string[]; // "<provider>/<model>" of subscription providers; the only mark of a subscription model
   agentDir: string;
 };
 
@@ -129,6 +131,10 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
       return fail(`profile "${name}": ${k} must be an array of non-empty strings`);
     }
   }
+  const subscriptionRefs: unknown = raw.subscriptionRefs ?? [];
+  if (!Array.isArray(subscriptionRefs) || subscriptionRefs.length > 200 || !subscriptionRefs.every((x) => typeof x === "string" && isSubRef(x))) {
+    return fail(`profile "${name}": subscriptionRefs must be an array of <provider>/<model> for a subscription provider`);
+  }
   const extraPaths: unknown = raw.extraPaths ?? [];
   const shapeError = extraPathsShape(extraPaths);
   if (shapeError) return fail(`profile "${name}": extraPaths ${shapeError}`);
@@ -166,6 +172,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     codeRepos: codeRepos as string[],
     scripts: scripts as string[],
     free: raw.free === true,
+    subscriptionRefs: subscriptionRefs as string[],
     agentDir: join(dir, "agent"),
   };
 }

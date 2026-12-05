@@ -1,7 +1,7 @@
 // An install where no profile has subscriptionRefs behaves as before the feature: same bytes to the agent server, no relay port,
 // the same run copy (a hand-made providers.anthropic included), no new file under auth/.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,8 @@ import { createRelay } from "../../src/agent-server/subscription-relay.ts";
 import { addProfile, announce, mkEnv, mkSession, TOKEN } from "./env.ts";
 
 const files = (d: string) => existsSync(d) ? readdirSync(d, { recursive: true }).map(String).sort() : [];
+// Every file under d with its bytes (folders as names only).
+const tree = (d: string) => Object.fromEntries(files(d).map((f) => { const p = path.join(d, f); return [f, statSync(p).isFile() ? readFileSync(p).toString("base64") : "<dir>"]; }));
 
 // Captured from the gateway at 0015091 (before subscription login) with the same calls; <addr> is the agent server, S1 the session.
 const BEFORE = (addr: string) => [
@@ -68,7 +70,7 @@ test("no subscriptionRefs anywhere: no relay port, no auth file, the run copy as
   const hmAgent = path.join(e.p.profileDir("hm"), "agent");
   writeFileSync(path.join(hmAgent, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: "http://127.0.0.1:9/v1", api: "anthropic-messages", apiKey: "k", models: [{ id: "x" }] } } }, null, 2));
   const admin = (await e.keys.issue({ subject: "root2", profiles: ["p1", "hm"], admin: true })).key;
-  const authBefore = files(e.p.authDir);
+  const authBefore = tree(e.p.authDir);
   const profileBytes = () => ["profile.json", "agent/models.json"].map((f) => readFileSync(path.join(e.p.profileDir("hm"), f), "utf8"));
   const hmBefore = profileBytes();
 
@@ -78,25 +80,47 @@ test("no subscriptionRefs anywhere: no relay port, no auth file, the run copy as
     const key = profile === "p1" ? e.k.admin : admin;
     assert.equal((await e.call("POST", `/v1/sessions/${profile}/${sid}/messages`, key, { message: "hi" })).status, 200);
     assert.equal((await e.call("GET", `/v1/sessions/${profile}/${sid}/messages`, key)).status, 200);
-    // The run copy holds the profile's files plus what session start always adds; no auth.json; models.json byte for byte.
+    // The run copy holds every file of the profile's agent folder byte for byte, plus what session start always adds; no auth.json.
     const runAgent = readdirSync(e.root).filter((d) => d.startsWith("local")).flatMap((d) => files(path.join(e.root, d)).filter((f) => f.endsWith(`${sid}${path.sep}agent`)).map((f) => path.join(e.root, d, f)))[0]!;
     assert.ok(runAgent, "the run copy exists while the session lives");
-    const profAgent = path.join(e.p.profileDir(profile), "agent");
-    const extra = files(runAgent).filter((f) => !files(profAgent).includes(f));
-    assert.ok(extra.every((f) => f === "APPEND_SYSTEM.md"), JSON.stringify(extra));
-    assert.equal(existsSync(path.join(runAgent, "auth.json")), false);
-    if (existsSync(path.join(profAgent, "models.json"))) assert.equal(readFileSync(path.join(runAgent, "models.json"), "utf8"), readFileSync(path.join(profAgent, "models.json"), "utf8"));
+    const run = tree(runAgent), prof = tree(path.join(e.p.profileDir(profile), "agent"));
+    const { "APPEND_SYSTEM.md": _added, ...same } = run;
+    assert.deepEqual(same, prof);
+    assert.equal("auth.json" in run, false);
   }
   assert.equal(relay.address(), null, "no relay port was opened");
   assert.deepEqual(accepted, [], "no hand-off reached the agent server");
 
-  // A model save naming the hand-made provider is refused and both files stay byte for byte.
-  const save = await e.call("PUT", "/v1/admin/profiles/hm/models", admin, { refs: ["anthropic/x"], default: "anthropic/x" });
-  assert.equal(save.status, 400, save.text); // no pi runtime here, so no catalogue knows anthropic/x; with one it is the 409 of model-servers.test.ts A2
-  assert.deepEqual(profileBytes(), hmBefore);
-
-  // Opening the admin page's subscription section creates nothing under auth/.
+  // Opening the admin page's subscription section creates and changes nothing under auth/.
   assert.equal((await e.call("GET", "/v1/admin/subscriptions", admin)).status, 200);
-  assert.deepEqual(files(e.p.authDir), authBefore);
+  assert.deepEqual(tree(e.p.authDir), authBefore);
   assert.equal(files(e.p.authDir).includes("subscriptions.json"), false);
+  assert.deepEqual(profileBytes(), hmBefore);
+});
+
+// With a catalogue that lists the model, so the save reaches the hand-made check itself (not a 400 for an unknown model).
+test("F1, F2: hand-made anthropic entries survive model saves when the catalogue lists the model", async () => {
+  const e = await mkEnv({ gw: { _subscription: { catalog: async (v: unknown, id: string) => (v === "1.5.2" && id === "anthropic" ? [{ id: "x", name: "X", reasoning: false, contextWindow: 200000 }] : null) } } });
+  const bytes = (p: string) => ["profile.json", "agent/models.json"].map((f) => readFileSync(path.join(e.p.profileDir(p), f), "utf8"));
+  const save = (p: string, refs: string[], def: string) => e.call("PUT", `/v1/admin/profiles/${p}/models`, e.k.admin, { refs, default: def });
+  // F1: no subscriptionRefs, and an entry shaped exactly like ours: still the operator's.
+  addProfile(e, "f1", { runtimeVersion: "1.5.2", model: "internal/fake" });
+  writeFileSync(path.join(e.p.profileDir("f1"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: "http://h/v1", api: "openai-completions", apiKey: "K", models: [{ id: "fake" }] }, anthropic: { models: [{ id: "A" }] } } }));
+  const f1 = bytes("f1");
+  const r1 = await save("f1", ["anthropic/x"], "anthropic/x");
+  assert.deepEqual([r1.status, r1.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
+  assert.deepEqual(bytes("f1"), f1);
+  // F2: hand-written modelRefs and a keyed entry. Naming it is 409; leaving it out takes the ref out of modelRefs and keeps the entry.
+  addProfile(e, "f2", { runtimeVersion: "1.5.2", model: "anthropic/x", modelRefs: ["anthropic/x"] });
+  const entry = { baseUrl: "http://127.0.0.1:9/v1", api: "anthropic-messages", apiKey: "sk-ant-api-HAND", models: [{ id: "x" }] };
+  writeFileSync(path.join(e.p.profileDir("f2"), "agent", "models.json"), JSON.stringify({ providers: { anthropic: entry } }));
+  const f2 = bytes("f2");
+  const r2 = await save("f2", ["anthropic/x"], "anthropic/x");
+  assert.deepEqual([r2.status, r2.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
+  assert.deepEqual(bytes("f2"), f2);
+  const r3 = await save("f2", [], "anthropic/x");
+  assert.equal(r3.status, 200, r3.text);
+  const pj = JSON.parse(bytes("f2")[0]!);
+  assert.deepEqual([pj.modelRefs, pj.subscriptionRefs, pj.model], [undefined, undefined, "anthropic/x"]);
+  assert.equal(JSON.stringify(JSON.parse(bytes("f2")[1]!).providers.anthropic), JSON.stringify(entry));
 });

@@ -2,7 +2,7 @@
 // Afterwards no access token, refresh token, pasted code, login URL or hand-off value is anywhere the system wrote or answered.
 import "../fixtures/subscription/offline.mjs";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,16 +16,22 @@ import { addProfile, mkEnv, sleep } from "../gateway/env.ts";
 const cli = process.env.PI_CLI;
 const runtimeDir = cli ? cli.slice(0, cli.indexOf("node_modules")) : "";
 const t0 = Date.now();
-const guardLog = path.join(tmpdir(), `leak-guard-${process.pid}.log`);
+// The OS temp folder as this process and its children see it (Windows passes TEMP and TMP on to pi): a private one, swept whole.
+// A walk of the shared one took over two minutes here; its new top-level entries are still swept, for anything that ignores the variables.
+const osTmp = tmpdir();
+const tmpBefore = new Set(readdirSync(osTmp));
+const privateTmp = mkdtempSync(path.join(osTmp, "leak-tmp-"));
+process.env.TEMP = process.env.TMP = process.env.TMPDIR = privateTmp;
+const guardLog = path.join(osTmp, `leak-guard-${process.pid}.log`);
 process.env.GUARD_LOG = guardLog;
-after(() => { const blocked = existsSync(guardLog) ? readFileSync(guardLog, "utf8") : ""; rmSync(guardLog, { force: true }); assert.equal(blocked, "", "a connection left 127.0.0.1"); });
-const tmpBefore = new Set(readdirSync(tmpdir()));
+after(() => { const blocked = existsSync(guardLog) ? readFileSync(guardLog, "utf8") : ""; rmSync(guardLog, { force: true }); rmSync(privateTmp, { recursive: true, force: true }); assert.equal(blocked, "", "a connection left 127.0.0.1"); });
 
-// Everything the processes print: Fastify logs go to the streams below; anything else would come through stderr or a stray rejection.
+// Everything the processes print: Fastify logs go to the streams below; anything else would come through stdout, stderr or a stray rejection.
 const logLines: string[] = [];
 const stream = { write: (l: string) => void logLines.push(l) };
-const stderrWrite = process.stderr.write.bind(process.stderr);
+const stderrWrite = process.stderr.write.bind(process.stderr), stdoutWrite = process.stdout.write.bind(process.stdout);
 process.stderr.write = ((c: any, ...a: any[]) => { logLines.push(String(c)); return stderrWrite(c, ...a); }) as typeof process.stderr.write;
+process.stdout.write = ((c: any, ...a: any[]) => { logLines.push(String(c)); return stdoutWrite(c, ...a); }) as typeof process.stdout.write;
 const stray: unknown[] = [];
 process.on("unhandledRejection", (e) => void stray.push(e));
 
@@ -66,15 +72,16 @@ test("no secret leaves the credential file: login, refresh, chat, logout and the
     gw: { logger: { level: "trace", stream }, _subscription: { runtimeDir, now: () => Date.now() + shift } } });
   const admin = (await e.keys.issue({ subject: "root2", profiles: ["sub"], admin: true })).key;
 
-  const answers: string[] = [], startAnswers: string[] = [];
+  const answers: string[] = [];
+  const startAnswers: { text: string; url: string; userCode?: string }[] = []; // each may hold only its own URL and user code
   const call = async (method: string, url: string, body?: unknown) => { const r = await e.call(method, url, admin, body); answers.push(JSON.stringify(r.headers), r.text); return r; };
   const state = async (id: string) => (await call("GET", "/v1/admin/subscriptions")).json.providers.find((p: any) => p.id === id);
   const fileEntry = (id: string) => JSON.parse(readFileSync(path.join(e.p.authDir, "subscriptions.json"), "utf8"))[id];
   const pasted: string[] = [], urls: string[] = [];
   const start = async (id: string) => {
     const r = await e.call("POST", `/v1/admin/subscriptions/${id}/login`, admin);
-    startAnswers.push(JSON.stringify(r.headers), r.text);
     assert.equal(r.status, 200, r.text);
+    startAnswers.push({ text: JSON.stringify(r.headers) + r.text, url: r.json.url, ...(r.json.userCode ? { userCode: r.json.userCode } : {}) });
     urls.push(r.json.url);
     return r.json;
   };
@@ -96,10 +103,16 @@ test("no secret leaves the credential file: login, refresh, chat, logout and the
 
   const anth = (await loadCatalog(runtimeDir, "anthropic"))![0]!.id, codex = (await loadCatalog(runtimeDir, "openai-codex"))![0]!.id;
   addProfile(e, "sub", { runtimeVersion: "1.5.2" });
+  // Every model change answers 200. reached: the fake provider got a call on the chat endpoint of the model's provider during this send.
+  let current = "";
   const chat = async (sid: string, model?: string) => {
-    if (model) await call("PUT", `/v1/sessions/sub/${sid}/model`, { model });
-    return call("POST", `/v1/sessions/sub/${sid}/messages`, { message: "ping" });
+    if (model) { assert.equal((await call("PUT", `/v1/sessions/sub/${sid}/model`, { model })).status, 200, model); current = model; }
+    const at = fake.seen.length;
+    const r = await call("POST", `/v1/sessions/sub/${sid}/messages`, { message: "ping" });
+    const path_ = current.startsWith("openai-codex/") ? "/chatgpt.com/backend-api/codex/responses" : "/api.anthropic.com/v1/messages";
+    return Object.assign(r, { reached: fake.seen.slice(at).some((s) => s.url.split("?")[0] === path_), other: fake.seen.slice(at).some((s) => /\/(v1\/messages|codex\/responses)/.test(s.url) && s.url.split("?")[0] !== path_) });
   };
+  const answered = (r: { json?: any; reached: boolean; other: boolean }, what: string) => assert.deepEqual([r.json?.text, r.reached, r.other], ["pong", true, false], what);
 
   try {
     // Logins, a profile with one model of each, a chat with each.
@@ -107,8 +120,9 @@ test("no secret leaves the credential file: login, refresh, chat, logout and the
     assert.equal((await loginCodex()).status, "done");
     assert.equal((await call("PUT", "/v1/admin/profiles/sub/models", { refs: [`anthropic/${anth}`, `openai-codex/${codex}`], default: `anthropic/${anth}` })).status, 200);
     const sid = (await call("POST", "/v1/sessions", { profile: "sub" })).json.id as string;
-    assert.equal((await chat(sid)).json?.text, "pong");
-    assert.equal((await chat(sid, `openai-codex/${codex}`)).json?.text, "pong");
+    current = `anthropic/${anth}`;
+    answered(await chat(sid), "the default anthropic model");
+    answered(await chat(sid, `openai-codex/${codex}`), "the codex model");
     // Positive control: the walker sees the live tokens where they belong.
     const live = fileEntry("anthropic").access as string;
     assert.ok(allFiles(e.root).some((f) => f.endsWith("subscriptions.json") && readFileSync(f, "utf8").includes(live)));
@@ -151,8 +165,10 @@ test("no secret leaves the credential file: login, refresh, chat, logout and the
     // Failing model answers: 401, 500 and one that echoes the bearer in its body and headers.
     for (const c of ["401", "500", "echo"] as const) {
       fake.set({ chat: c });
-      await chat(sid, `anthropic/${anth}`);
-      await chat(sid, `openai-codex/${codex}`);
+      for (const m of [`anthropic/${anth}`, `openai-codex/${codex}`]) {
+        const r = await chat(sid, m);
+        assert.deepEqual([r.reached, r.other, r.json?.text === "pong"], [true, false, false], `${c} ${m}`);
+      }
     }
     fake.set({ chat: "ok" });
 
@@ -167,21 +183,22 @@ test("no secret leaves the credential file: login, refresh, chat, logout and the
 
     // Log in again, answer, log out of both, told again.
     await loginAnthropic();
-    assert.equal((await chat(sid, `anthropic/${anth}`)).json?.text, "pong");
+    answered(await chat(sid, `anthropic/${anth}`), "anthropic after a new login");
     for (const id of ["anthropic", "openai-codex"]) assert.equal((await call("DELETE", `/v1/admin/subscriptions/${id}/login`, { logout: true })).status, 200);
     assert.ok((await chat(sid, `anthropic/${anth}`)).text.includes(SUB_USER_TEXT[LOGIN_REQUIRED]!));
     assert.ok((await chat(sid, `openai-codex/${codex}`)).text.includes(SUB_USER_TEXT[LOGIN_REQUIRED]!));
 
     // The secrets. "a.b.c" (the codex token without an account id) is too short to search for; it was never stored (asserted above).
     const states = urls.map((u) => new URL(u).searchParams.get("state")).filter((s): s is string => !!s);
-    const secrets = [...new Set([...fake.secrets.filter((s) => s.length > 8), ...pasted, ...urls, ...states, ...handoffs, "fake-authz-code", "fake-device-auth-id", "fake-verifier"])];
-    assert.ok(fake.secrets.length >= 10 && pasted.length >= 7 && handoffs.length >= 10 && dummies.length >= 1, JSON.stringify([fake.secrets.length, pasted.length, handoffs.length, dummies.length]));
+    const secrets = [...new Set([...fake.secrets.filter((s) => s.length > 8), ...pasted, ...urls, ...states, ...handoffs, ...fake.userCodes])];
+    assert.ok(fake.secrets.length >= 10 && pasted.length >= 7 && handoffs.length >= 10 && dummies.length >= 1 && fake.userCodes.length >= 7, JSON.stringify([fake.secrets.length, pasted.length, handoffs.length, dummies.length, fake.userCodes.length]));
+    assert.equal(new Set(startAnswers.map((s) => s.userCode).filter(Boolean)).size, fake.userCodes.length, "each OpenAI start answered its own user code");
     const found: string[] = [];
     const look = (where: string, text: string, list: string[]) => { for (const s of list) if (text.includes(s)) found.push(`${where}: ${s.slice(0, 12)}…`); };
     const sweep = (label: string) => {
       const credFile = path.join(e.p.authDir, "subscriptions.json");
-      const newTmp = readdirSync(tmpdir()).filter((n) => !tmpBefore.has(n)).map((n) => path.join(tmpdir(), n)).filter((d) => d !== e.root);
-      for (const f of [...allFiles(e.root), ...newTmp.flatMap((d) => { try { return statSync(d).isDirectory() ? allFiles(d) : [d]; } catch { return []; } })]) {
+      const newTmp = [privateTmp, ...readdirSync(osTmp).filter((n) => !tmpBefore.has(n)).map((n) => path.join(osTmp, n))].filter((d) => d !== e.root);
+      for (const f of new Set([...allFiles(e.root), ...newTmp.flatMap((d) => { try { return statSync(d).isDirectory() ? allFiles(d) : [d]; } catch { return []; } })])) {
         if (f === credFile) continue;
         let st; try { st = statSync(f); } catch { continue; }
         if (st.mtimeMs < t0 - 1000 || st.size > 50_000_000) continue;
@@ -192,8 +209,11 @@ test("no secret leaves the credential file: login, refresh, chat, logout and the
       }
       look(`${label} log`, logLines.join("") + relayLog.join("\n"), [...secrets, ...dummies]);
       look(`${label} answer`, answers.join("\n"), [...secrets, ...dummies]);
-      // The login-start answers hold their own URL and user code, nothing else.
-      look(`${label} start answer`, startAnswers.join("\n"), [...secrets.filter((s) => !urls.includes(s) && !states.includes(s)), ...dummies]);
+      // A login-start answer holds its own URL (with its state) and its own user code, nothing else: not another attempt's.
+      for (const s of startAnswers) {
+        const own = new Set([s.url, new URL(s.url).searchParams.get("state"), s.userCode].filter(Boolean));
+        look(`${label} start answer`, s.text, [...secrets.filter((x) => !own.has(x)), ...dummies]);
+      }
     };
     sweep("running");
     assert.ok(logLines.length > 50, "the loggers wrote");
@@ -209,6 +229,7 @@ test("no secret leaves the credential file: login, refresh, chat, logout and the
       ["subscription_login", "subscription_login_failed", "subscription_login_start", "subscription_logout"]);
   } finally {
     process.stderr.write = stderrWrite;
+    process.stdout.write = stdoutWrite;
     await relay.close();
     fake.close();
   }

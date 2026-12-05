@@ -7,7 +7,8 @@ export type FakeMode = {
 export type FakeProvider = {
   url: string; // http://127.0.0.1:<port>
   seen: { method: string; url: string; headers: Record<string, string | string[] | undefined>; body: unknown }[];
-  secrets: string[]; // every access and refresh token handed out, for leak checks
+  secrets: string[]; // every access and refresh token handed out and the device-flow values, for leak checks (unique per run)
+  userCodes: string[]; // one OpenAI user code per device-code start, in order
   set(m: Partial<FakeMode>): void;
   close(): void;
 };

@@ -10,13 +10,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function startFakeProvider(o = {}) {
   const mode = { token: "ok", devicePending: 0, chat: "ok" };
-  const seen = [], secrets = [];
+  // tag: every value differs per run, so a search of shared folders never finds another run's. userCodes: one per device-code start.
+  const tag = Math.random().toString(36).slice(2, 10);
+  const device = { id: `fake-device-auth-id-${tag}`, authz: `fake-authz-code-${tag}`, verifier: `fake-verifier-${tag}` };
+  const seen = [], secrets = [device.id, device.authz, device.verifier], userCodes = [];
   let n = 0;
 
   const issue = (codex) => {
     const i = ++n;
-    const access = codex ? (mode.token === "no_account" ? "a.b.c" : jwt("acct-FAKE", i)) : `sk-ant-oat01-FAKE-A${i}`;
-    const refresh = codex ? `fake-codex-r${i}` : `sk-ant-ort01-FAKE-R${i}`;
+    const access = codex ? (mode.token === "no_account" ? "a.b.c" : jwt("acct-FAKE", `${i}-${tag}`)) : `sk-ant-oat01-FAKE-A${i}-${tag}`;
+    const refresh = codex ? `fake-codex-r${i}-${tag}` : `sk-ant-ort01-FAKE-R${i}-${tag}`;
     secrets.push(access, refresh);
     return { access, refresh, expiresIn: codex ? 3600 : 28800 };
   };
@@ -101,10 +104,14 @@ export async function startFakeProvider(o = {}) {
       switch (path) {
         case "/platform.claude.com/v1/oauth/token": return send(...token(false, body));
         case "/auth.openai.com/oauth/token": return send(...token(true, body));
-        case "/auth.openai.com/api/accounts/deviceauth/usercode": return send(200, JSON.stringify({ device_auth_id: "fake-device-auth-id", user_code: "FAKE-CODE", interval: "0" }));
+        case "/auth.openai.com/api/accounts/deviceauth/usercode": {
+          const code = `FAKE-CODE-${tag}-${userCodes.length + 1}`;
+          userCodes.push(code);
+          return send(200, JSON.stringify({ device_auth_id: device.id, user_code: code, interval: "0" }));
+        }
         case "/auth.openai.com/api/accounts/deviceauth/token":
           if (mode.devicePending > 0) { mode.devicePending--; return send(403, JSON.stringify({ error: { code: "deviceauth_authorization_pending" } })); }
-          return send(200, JSON.stringify({ authorization_code: "fake-authz-code", code_verifier: "fake-verifier" }));
+          return send(200, JSON.stringify({ authorization_code: device.authz, code_verifier: device.verifier }));
         case "/api.anthropic.com/v1/messages":
         case "/chatgpt.com/backend-api/codex/responses": {
           if (mode.chat === "401") return send(401, JSON.stringify({ error: { type: "authentication_error", message: "fake 401" } }));
@@ -122,7 +129,7 @@ export async function startFakeProvider(o = {}) {
   server.on("upgrade", (req, socket) => socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"));
   await new Promise((r) => server.listen(o.port ?? 0, "127.0.0.1", r));
   return {
-    url: `http://127.0.0.1:${server.address().port}`, seen, secrets,
+    url: `http://127.0.0.1:${server.address().port}`, seen, secrets, userCodes,
     set: (m) => void Object.assign(mode, m),
     close: () => { server.close(); server.closeAllConnections(); },
   };

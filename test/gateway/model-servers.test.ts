@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -302,4 +302,138 @@ test("새 프로파일을 등록부 모델로 만들기: models.json·profile.js
     assert.equal(r.status, status, `${JSON.stringify(body)} ${r.text}`);
     assert.ok(!existsSync(e.p.profileDir(body.name)), body.name);
   }
+});
+
+// Subscription models: the catalog seam knows 1.5.2 only.
+const CAT = { anthropic: [{ id: "claude-a", name: "Claude A", reasoning: true, contextWindow: 1_000_000 }, { id: "claude-b", name: "Claude B", reasoning: false, contextWindow: 200_000 }], "openai-codex": [{ id: "gpt-x", name: "GPT X", reasoning: true, contextWindow: 400_000 }] };
+async function setupSub() {
+  const e = await mkEnv({ gw: { _subscription: { catalog: async (v: unknown, id: "anthropic" | "openai-codex") => (v === "1.5.2" ? CAT[id] : null) } } });
+  const post = (body: object) => e.call("POST", URL_, e.k.admin, body);
+  assert.equal((await post({ name: "vllm-a", baseUrl: BASE, models: [{ id: "qwen" }] })).status, 201);
+  addProfile(e, "m", { runtimeVersion: "1.5.2" });
+  writeFileSync(path.join(e.p.profileDir("m"), "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: "http://h/v1", api: "openai-completions", apiKey: "K", models: [{ id: "fake" }] } } }));
+  const save = (refs: string[], def = refs[0], prof = "m") => e.call("PUT", `/v1/admin/profiles/${prof}/models`, e.k.admin, { refs, default: def });
+  const bytes = (prof = "m") => ["profile.json", "agent/models.json"].map((f) => { try { return readFileSync(path.join(e.p.profileDir(prof), f), "utf8"); } catch { return null; } });
+  return { e, save, bytes };
+}
+const MIXED = ["vllm-a/qwen", "anthropic/claude-a", "openai-codex/gpt-x"];
+
+test("구독 모델: 섞인 선택은 modelRefs와 subscriptionRefs로 나뉘고 models.json에는 { models: [{ id }] }만", async () => {
+  const { e, save } = await setupSub();
+  assert.equal((await save(MIXED)).status, 200);
+  const pj = pjOf(e, "m"), mj = modelsOf(e, "m");
+  assert.deepEqual([pj.modelRefs, pj.subscriptionRefs, pj.model], [["vllm-a/qwen"], ["anthropic/claude-a", "openai-codex/gpt-x"], "vllm-a/qwen"]);
+  assert.deepEqual(mj.providers.anthropic, { models: [{ id: "claude-a" }] });
+  assert.deepEqual(mj.providers["openai-codex"], { models: [{ id: "gpt-x" }] });
+  assert.equal(mj.providers["vllm-a"].baseUrl, BASE);
+  assert.equal(mj.providers.internal.apiKey, "K");
+  // all subscription models out: the field and the entries go
+  assert.equal((await save(["vllm-a/qwen"])).status, 200);
+  assert.equal(pjOf(e, "m").subscriptionRefs, undefined);
+  assert.equal(modelsOf(e, "m").providers.anthropic, undefined);
+  assert.equal(modelsOf(e, "m").providers["openai-codex"], undefined);
+});
+
+test("구독 모델: 카탈로그에 없는 모델·카탈로그가 없는 판은 400, 컨테이너 프로파일은 400 — 파일 불변", async () => {
+  const { e, save, bytes } = await setupSub();
+  let before = bytes();
+  let r = await save(["anthropic/nope"]);
+  assert.deepEqual([r.status, r.json.error], [400, 'unknown model "anthropic/nope"']);
+  assert.deepEqual(bytes(), before);
+  addProfile(e, "old", { runtimeVersion: "1.5.3" });
+  before = bytes("old");
+  r = await save(["anthropic/claude-a"], "anthropic/claude-a", "old");
+  assert.deepEqual([r.status, r.json.error], [400, 'unknown model "anthropic/claude-a"']);
+  assert.deepEqual(bytes("old"), before);
+  addProfile(e, "box", { runtimeVersion: "1.5.2", isolation: "container" });
+  before = bytes("box");
+  r = await save(["anthropic/claude-a"], "anthropic/claude-a", "box");
+  assert.deepEqual([r.status, r.json.error], [400, "컨테이너 프로파일에서는 구독 모델을 쓸 수 없습니다."]);
+  assert.deepEqual(bytes("box"), before);
+});
+
+test("구독 모델: 손으로 만든 anthropic 항목이나 auth.json 키가 있으면 409, 우리가 쓰다 만 모양이면 덮어씀", async () => {
+  const { e, save, bytes } = await setupSub();
+  const mf = path.join(e.p.profileDir("m"), "agent", "models.json"), af = path.join(e.p.profileDir("m"), "agent", "auth.json");
+  writeFileSync(mf, JSON.stringify({ providers: { anthropic: { baseUrl: "https://api.anthropic.com", apiKey: "sk-x", models: [{ id: "claude-a" }] } } }));
+  let before = bytes();
+  let r = await save(["anthropic/claude-a"]);
+  assert.deepEqual([r.status, r.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
+  assert.deepEqual(bytes(), before);
+  writeFileSync(mf, JSON.stringify({ providers: { anthropic: { models: [{ id: "old" }] } } }));
+  writeFileSync(af, JSON.stringify({ anthropic: { type: "api_key", key: "x" } }));
+  r = await save(["anthropic/claude-a"]);
+  assert.deepEqual([r.status, r.json.error], [409, "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."]);
+  writeFileSync(af, JSON.stringify({ openai: { type: "api_key", key: "x" } }));
+  assert.equal((await save(["anthropic/claude-a"])).status, 200);
+  assert.deepEqual(modelsOf(e, "m").providers.anthropic, { models: [{ id: "claude-a" }] });
+});
+
+test("구독 모델: subscriptionRefs를 models.json보다 먼저 씀", async (t) => {
+  const { e, save } = await setupSub();
+  const agent = path.join(e.p.profileDir("m"), "agent"), mf = path.join(agent, "models.json");
+  // models.json can be read but not replaced: Windows refuses a rename over an open file, elsewhere the folder is read-only
+  const h = process.platform === "win32" ? openSync(mf, "r") : (chmodSync(agent, 0o555), null);
+  try {
+    if (h === null && process.getuid?.() === 0) return t.skip("root ignores folder permissions");
+    assert.ok((await save(["anthropic/claude-a", "vllm-a/qwen"])).status >= 400);
+  } finally { if (h !== null) closeSync(h); else chmodSync(agent, 0o755); }
+  assert.deepEqual(pjOf(e, "m").subscriptionRefs, ["anthropic/claude-a"]);
+  assert.equal(modelsOf(e, "m").providers.anthropic, undefined);
+});
+
+test("구독 모델: 새로 만들기와 복제, 모델 서버 수정의 다시 쓰기", async () => {
+  const { e, save } = await setupSub();
+  const r = await e.call("POST", "/v1/admin/profiles", e.k.admin, { name: "n", runtimeVersion: "1.5.2", refs: MIXED, default: "anthropic/claude-a" });
+  assert.equal(r.status, 201);
+  assert.deepEqual([pjOf(e, "n").modelRefs, pjOf(e, "n").subscriptionRefs, pjOf(e, "n").model], [["vllm-a/qwen"], ["anthropic/claude-a", "openai-codex/gpt-x"], "anthropic/claude-a"]);
+  assert.deepEqual(modelsOf(e, "n").providers.anthropic, { models: [{ id: "claude-a" }] });
+  assert.equal((await e.call("POST", "/v1/admin/profiles", e.k.admin, { name: "bad", runtimeVersion: "1.5.2", refs: ["anthropic/nope"], default: "anthropic/nope" })).status, 400);
+  assert.equal((await e.call("POST", "/v1/admin/profiles", e.k.admin, { name: "c", from: "n" })).status, 201);
+  assert.deepEqual(pjOf(e, "c").subscriptionRefs, pjOf(e, "n").subscriptionRefs);
+  assert.deepEqual(modelsOf(e, "c"), modelsOf(e, "n"));
+  assert.equal((await save(MIXED)).status, 200);
+  const u = await e.call("PUT", `${URL_}/vllm-a`, e.k.admin, { baseUrl: "http://10.0.0.9/v1" });
+  assert.equal(u.status, 200);
+  assert.deepEqual(u.json.failed, []);
+  assert.ok(u.json.rewritten.includes("m"));
+  assert.equal(modelsOf(e, "m").providers["vllm-a"].baseUrl, "http://10.0.0.9/v1");
+  assert.deepEqual(modelsOf(e, "m").providers.anthropic, { models: [{ id: "claude-a" }] });
+});
+
+test("Review Focus 2: 구독 모델이 든 프로파일을 직접 고쳐 컨테이너·낮은 판으로 바꾸거나 subscriptionRefs를 바꾸면 거절, profile.json 불변", async () => {
+  const { e, save, bytes } = await setupSub();
+  assert.equal((await save(MIXED)).status, 200);
+  const pj = pjOf(e, "m"), before = bytes();
+  const put = (profileJson: object) => e.call("PUT", "/v1/admin/profiles/m", e.k.admin, { profileJson });
+  let r = await put({ ...pj, isolation: "container" });
+  assert.deepEqual([r.status, r.json.error], [400, "컨테이너 프로파일에서는 구독 모델을 쓸 수 없습니다."]);
+  r = await put({ ...pj, runtimeVersion: "1.0.0" });
+  assert.equal(r.status, 422);
+  r = await put({ ...pj, runtimeVersion: "1.5.3" }); // a 1.5 runtime whose catalog lacks the model
+  assert.deepEqual([r.status, r.json.error], [400, 'unknown model "anthropic/claude-a"']);
+  r = await put({ ...pj, subscriptionRefs: ["anthropic/claude-b"] });
+  assert.equal(r.status, 400);
+  assert.deepEqual(bytes(), before);
+  assert.equal((await put({ ...pj, idleTimeoutSec: 900 })).status, 200);
+});
+
+test("구독 모델: 조회에 subscriptionRefs와 카탈로그 값, 구독 모델이 기본인 프로파일의 model-test는 400", async () => {
+  const { e, save } = await setupSub();
+  assert.equal((await save(MIXED, "anthropic/claude-a")).status, 200);
+  const g = await e.call("GET", "/v1/admin/profiles/m", e.k.admin);
+  assert.deepEqual(g.json.subscriptionRefs, ["anthropic/claude-a", "openai-codex/gpt-x"]);
+  assert.deepEqual(g.json.models.find((m: any) => m.ref === "anthropic/claude-a"), { ref: "anthropic/claude-a", managed: true, reasoning: true, contextWindow: 1_000_000 });
+  assert.equal(g.json.model, null);
+  assert.equal((await e.call("POST", "/v1/admin/profiles/m/model-test", e.k.admin, {})).status, 400);
+});
+
+test("기존 설치: 손으로 modelRefs에 anthropic/x와 providers.anthropic을 적은 프로파일의 조회는 subscriptionRefs: []만 더해짐", async () => {
+  const { e } = await setupSub();
+  addProfile(e, "hand", { runtimeVersion: "1.5.2", modelRefs: ["anthropic/x"], model: "anthropic/x" });
+  writeFileSync(path.join(e.p.profileDir("hand"), "agent", "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: "https://gw.example/v1", api: "anthropic-messages", apiKey: "K", models: [{ id: "x", contextWindow: 50000 }] } } }));
+  const g = await e.call("GET", "/v1/admin/profiles/hand", e.k.admin);
+  assert.deepEqual(g.json.subscriptionRefs, []);
+  assert.deepEqual(g.json.modelRefs, ["anthropic/x"]);
+  assert.deepEqual(g.json.models, [{ ref: "anthropic/x", managed: true, reasoning: false, contextWindow: 50000 }]);
 });

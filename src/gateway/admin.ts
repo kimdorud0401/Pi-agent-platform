@@ -21,7 +21,8 @@ import { commandServersIn, localMcp, registerMcpRegistry } from "./mcp-registry.
 import { registerLimits } from "./limits.ts";
 import type { GatewayConfig } from "./http.ts";
 import { profileLock } from "./profile-refs.ts";
-import { checkRefs, loadModelServers, registerModelServers, syncProfileModels } from "./model-servers.ts";
+import { checkRefs, checkSubRefs, loadModelServers, registerModelServers, splitRefs, syncProfileModels } from "./model-servers.ts";
+import { subProvidersOf } from "../shared/subscription.ts";
 import { fromPiLiteral, piLiteral } from "./pi-literal.ts";
 import { readHead, sameOrigin, scrubber } from "./probe.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
@@ -37,12 +38,12 @@ export const gate = (profileJson: any) => { if (!runtimeAtLeast15(profileJson?.r
 export const gateProfileJson = (pj: any) => {
   if (runtimeAtLeast15(pj?.runtimeVersion)) return;
   const used = (v: unknown) => Array.isArray(v) && v.length > 0;
-  if (pj?.piContextFiles === false || pj?.piMcpLocal === true || pj?.piExtensions === false || used(pj?.modelRefs) || used(pj?.skills) || used(pj?.mcpServers) || used(pj?.mcpTools)) throw fail(422, PI15);
+  if (pj?.piContextFiles === false || pj?.piMcpLocal === true || pj?.piExtensions === false || used(pj?.modelRefs) || used(pj?.subscriptionRefs) || used(pj?.skills) || used(pj?.mcpServers) || used(pj?.mcpTools)) throw fail(422, PI15);
 };
 // Registry-derived fields are changed on their own screens; the raw editor must not drift from the managed files.
 export const keepDerived = (oldPj: any, newPj: any) => {
-  for (const k of ["modelRefs", "skills", "mcpServers", "mcpTools", "piMcp", "piMcpLocal"])
-    if (JSON.stringify(oldPj?.[k] ?? null) !== JSON.stringify(newPj?.[k] ?? null)) throw fail(400, "modelRefs, skills, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens");
+  for (const k of ["modelRefs", "subscriptionRefs", "skills", "mcpServers", "mcpTools", "piMcp", "piMcpLocal"])
+    if (JSON.stringify(oldPj?.[k] ?? null) !== JSON.stringify(newPj?.[k] ?? null)) throw fail(400, "modelRefs, subscriptionRefs, skills, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens");
 };
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const MAX_PROMPT = 200_000;
@@ -145,7 +146,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     await writeJson(file, { ...data, providers });
   };
   const helpers: AdminHelpers = { opts, fail, dirOf, agentFile, writeText, gate, commandMcp: cfg.mcpCommandServers === true, reauth };
-  registerModelServers(v1, p, helpers);
+  registerModelServers(v1, p, helpers, subs);
   registerPiSettings(v1, helpers);
   registerPrompts(v1, helpers);
   registerSkills(v1, p, helpers);
@@ -281,19 +282,21 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     if ((refs === undefined) !== (def === undefined)) throw fail(400, "refs and default go together");
     if (refs && !refs.includes(def!)) throw fail(400, `default model "${def}" is not in the chosen models`);
     const servers = refs ? await loadModelServers(p) : {};
-    if (refs) checkRefs(servers, refs);
+    const { reg, sub } = splitRefs(refs ?? []);
+    if (refs) checkRefs(servers, reg);
     if (runtimeVersion === "." || runtimeVersion === "..") throw fail(400, "invalid runtimeVersion");
+    await checkSubRefs(sub, (id) => subs.catalog(runtimeVersion, id), "account");
     if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
     const src = fresh ? "" : await dirOf(from);
     const dst = p.profileDir(name);
-    const profileJson = fresh ? { agent: "pi", runtimeVersion, model: refs ? def : `${PROVIDER}/${model!.id}`, ...(refs ? { modelRefs: refs } : {}), tools: ["read", "grep", "find", "ls"], isolation: "account", allowShellWithoutContainer: false, ...(runtimeAtLeast15(runtimeVersion) ? { piContextFiles: false, piMcp: false, piExtensions: false } : {}) } : null;
+    const profileJson = fresh ? { agent: "pi", runtimeVersion, model: refs ? def : `${PROVIDER}/${model!.id}`, ...(reg.length ? { modelRefs: reg } : {}), ...(sub.length ? { subscriptionRefs: sub } : {}), tools: ["read", "grep", "find", "ls"], isolation: "account", allowShellWithoutContainer: false, ...(runtimeAtLeast15(runtimeVersion) ? { piContextFiles: false, piMcp: false, piExtensions: false } : {}) } : null;
     if (profileJson) { validateProfile(name, profileJson, dst); gateProfileJson(profileJson); } // 422 before anything is written
     await mkdir(p.profilesRoot, { recursive: true });
     try { await mkdir(dst); } catch (e: any) { throw e.code === "EEXIST" ? fail(409, `profile "${name}" already exists`) : e; }
     try {
       if (!fresh) await cp(src, dst, { recursive: true, force: false, filter: (f) => basename(f) !== "profile.json.lock" }); // the source's lock folder is not ours
       else {
-        if (refs) await syncProfileModels(dst, servers, refs, []); else await writeModel(dst, model!);
+        if (refs) await syncProfileModels(dst, servers, reg, [], sub, []); else await writeModel(dst, model!);
         await writeText(join(dst, "agent", "SYSTEM.md"), systemPrompt ?? "");
         await writeJson(join(dst, "profile.json"), profileJson); // last: the profile is listed only once it is complete
       }
@@ -481,16 +484,22 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const promptMode = promptModeOf(sys);
     const systemPrompt = promptMode === "append" ? sys.append! : sys.system ?? "";
     const modelRefs: string[] = Array.isArray(profileJson?.modelRefs) ? profileJson.modelRefs.filter((r: unknown) => typeof r === "string") : [];
-    const managed = new Set(modelRefs.map((r) => splitRef(r)?.provider));
+    const subscriptionRefs: string[] = Array.isArray(profileJson?.subscriptionRefs) ? profileJson.subscriptionRefs.filter((r: unknown) => typeof r === "string") : [];
+    const managed = new Set([...modelRefs, ...subscriptionRefs].map((r) => splitRef(r)?.provider));
+    // A subscription model's values come from pi's catalog for the profile's runtime; without a catalog, what models.json says.
+    const cats = new Map(await Promise.all(subProvidersOf(subscriptionRefs).map(async (id) => [id as string, await subs.catalog(profileJson?.runtimeVersion, id)] as const)));
     const linked = await agentFile(dir, "models.json").then(() => false, (e) => { if (e?.statusCode === 422) return true; throw e; });
     const info = linked ? new Map<string, { reasoning: boolean; contextWindow: number }>() : await modelInfo(join(dir, "agent"));
-    const models = linked ? [] : (await listModelRefs(join(dir, "agent"))).map((ref) => ({ ref, managed: managed.has(splitRef(ref)?.provider), reasoning: info.get(ref)?.reasoning ?? false, contextWindow: info.get(ref)?.contextWindow ?? 128000 }));
+    const models = linked ? [] : (await listModelRefs(join(dir, "agent"))).map((ref) => {
+      const s = splitRef(ref), c = s ? cats.get(s.provider)?.find((m) => m.id === s.id) : undefined;
+      return { ref, managed: managed.has(s?.provider), reasoning: c ? c.reasoning : info.get(ref)?.reasoning ?? false, contextWindow: c ? c.contextWindow : info.get(ref)?.contextWindow ?? 128000 };
+    });
     // The legacy editor shows the default model only when its provider is hand-made ("프로파일 전용 설정").
     const model = typeof profileJson?.model === "string" && managed.has(splitRef(profileJson.model)?.provider) ? null
       : await readModel(dir, profileJson?.model).catch((e) => { if (e?.statusCode === 422) return null; throw e; });
     const skills: string[] = Array.isArray(profileJson?.skills) ? profileJson.skills.filter((r: unknown) => typeof r === "string") : [];
     const mcpServers: string[] = Array.isArray(profileJson?.mcpServers) ? profileJson.mcpServers.filter((r: unknown) => typeof r === "string") : [];
-    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), model, modelRefs, models, skills, localSkills: await localSkills(dir, skills), mcpServers, localMcp: await localMcp(dir, mcpServers), runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
+    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), model, modelRefs, subscriptionRefs, models, skills, localSkills: await localSkills(dir, skills), mcpServers, localMcp: await localMcp(dir, mcpServers), runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
   });
 
   v1.put<{ Params: { name: string }; Body: { profileJson?: object; systemPrompt?: string; promptMode?: "replace" | "append" } }>("/admin/profiles/:name", opts({
@@ -505,6 +514,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       if (profileJson !== undefined) {
         validateProfile(req.params.name, profileJson, dir); // 422 before anything is written
         gateProfileJson(profileJson);
+        const pj = profileJson as any;
+        await checkSubRefs(Array.isArray(pj.subscriptionRefs) ? pj.subscriptionRefs : [], (id) => subs.catalog(pj.runtimeVersion, id), pj.isolation);
         // The other way round (assigning one to a container profile) is refused in mcp-registry.ts.
         const cmds = (profileJson as any).isolation === "container" ? await commandServersIn(p, (profileJson as any).mcpServers) : [];
         if (cmds.length) throw fail(422, `take the command MCP servers (${cmds.join(", ")}) out of this profile before switching it to container isolation`);

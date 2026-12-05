@@ -27,6 +27,7 @@ import { readHead, sameOrigin, scrubber } from "./probe.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
 import { listServers, liveServers, STALE_MAX_MS } from "./route.ts";
 import { DEFAULT_ADMIN } from "./users.ts";
+import { registerSubscriptions, type Subscriptions } from "./subscriptions.ts";
 import type { UserPatch } from "./users.ts";
 
 export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -75,7 +76,7 @@ export type AdminHelpers = { opts: (schema?: object) => object; fail: typeof fai
 export type Reauth = (req: FastifyRequest, password: string | undefined) => Promise<void>;
 type ModelInput = { baseUrl: string; id: string; apiKey?: string; contextWindow?: number; maxTokens?: number; api?: string };
 
-export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: ReturnType<typeof paths>, reauth: Reauth): void {
+export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: ReturnType<typeof paths>, reauth: Reauth, subs: Subscriptions): void {
   const adminOnly = async (req: FastifyRequest) => {
     if (!req.caller!.admin) throw fail(403, "admin only");
   };
@@ -151,6 +152,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   registerMcpRegistry(v1, p, helpers);
   registerLimits(v1, p, helpers);
   registerExtensions(v1, helpers);
+  registerSubscriptions(v1, helpers, subs);
   const runtimeInstalled = (version: unknown) =>
     typeof version === "string" && /^[0-9A-Za-z._-]+$/.test(version) && version !== "." && version !== ".."
       ? stat(join(p.runtime("pi", version), PI_CLI)).then((s) => s.isFile(), () => false)

@@ -15,7 +15,6 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const [q, setQ] = useState("");
   const [list, setList] = useState<SessionMeta[]>([]);
   const [err, setErr] = useState("");
-  const [newLot, setNewLot] = useState("");
   const [xp, setXp] = useState<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean } | null>(null);
   const [paths, setPaths] = useState<ExtraPath[]>([]);
   const [root, setRoot] = useState(""), [sub, setSub] = useState(""), [subW, setSubW] = useState(false), [pathErr, setPathErr] = useState("");
@@ -63,7 +62,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     const ws = !hasWs ? undefined : free ? wsSub.trim() : workspacePath(wsRoot, wsSub);
     if (ws === null) { setWsErr("하위 경로는 상대 경로여야 하고 ..를 쓸 수 없습니다"); return; }
     setWsErr("");
-    return run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(ws ? { workspace: ws } : newLot ? { lot: newLot } : {}), ...(paths.length ? { extraPaths: paths } : {}) } }).then((s) => { setNewLot(""); setPaths([]); setWsRoot(""); setWsSub(""); return s; }));
+    return run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, ...(ws ? { workspace: ws } : {}), ...(paths.length ? { extraPaths: paths } : {}) } }).then((s) => { setPaths([]); setWsRoot(""); setWsSub(""); return s; }));
   };
   const createIn = (g: SessionGroup) => run(() => api<SessionMeta>("/v1/sessions", { method: "POST", body: { profile, group: g.id } }));
   // 세션 묶음 form: a new group takes its workspace as a new session does (root and sub path, a free profile's absolute path);
@@ -192,7 +191,6 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     <>
       {/* New session first: the app screen puts it on top of the list */}
       <div className="new">
-        <input aria-label="새 세션 lot (선택)" placeholder="lot (선택)" disabled={hasWs} title={hasWs ? "작업 폴더 세션은 lot에 묶을 수 없습니다" : undefined} value={newLot} onChange={(e) => setNewLot(e.target.value)} />
         {wsOn && free && <div className="pick"><input aria-label="작업 폴더 절대 경로" placeholder="작업 폴더 절대 경로 (선택)" value={wsSub} onChange={(e) => setWsSub(e.target.value)} /><Browse label="작업 폴더 절대 경로" value={wsSub} onPick={setWsSub} /></div>}
         {wsOn && !free && (
           <>

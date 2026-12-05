@@ -379,7 +379,9 @@ wc -l mirror-pi-1.5.2.txt          # 122 (2026-11-18 공개 레지스트리 기�
 <p>모델에 "ping"이라고 묻고 짧은 답을 받습니다.</p></li>
 <li>로그 구조화 서비스 호스트(와 모델 목록 불러오기를 쓰면 관문 호스트)에서도 같은 명령을 실행합니다.</li></ol>
 <div class="callout ok"><b>확인</b> <code>"choices":[...]</code>가 든 JSON이 오면 됩니다.</div>
-<p><strong>구독 로그인을 쓸 때.</strong> 사내 모델 서버 대신 구독 계정의 모델(7.4절 "구독 로그인")을 쓰면, 관문 호스트는 로그인과 갱신을 위해 <code>platform.claude.com</code>(Anthropic)과 <code>auth.openai.com</code>(OpenAI)에, 에이전트 서버 호스트는 <code>api.anthropic.com</code>과 <code>chatgpt.com</code>에 HTTPS로 닿아야 합니다. 로그인 페이지를 여는 관리자의 브라우저는 <code>claude.ai</code>나 <code>auth.openai.com</code>에 닿아야 합니다. 앞단 프록시(<code>HTTPS_PROXY</code>)를 거쳐야만 밖으로 나가는 망은 지원하지 않습니다.</p>
+<p><strong>구독 로그인을 쓸 때.</strong> 사내 모델 서버 대신 구독 계정의 모델(7.4절 "구독 로그인")을 쓰면, 아래 호스트에 HTTPS(443)로 닿아야 합니다(제공자 표 <code>src/shared/subscription.ts</code>와 Pi의 상수 <code>pi-ai/dist/auth/oauth/anthropic.js</code>, <code>openai-codex.js</code>에서 옮겼습니다).</p>
+<ul><li>관문 호스트(로그인과 갱신): <code>platform.claude.com</code>(Anthropic 토큰), <code>auth.openai.com</code>(OpenAI 기기 코드와 토큰).</li><li>에이전트 서버 호스트(모델 호출, 중계기가 나가는 곳): <code>api.anthropic.com</code>, <code>chatgpt.com</code>.</li><li>로그인 페이지를 여는 관리자의 브라우저: Anthropic은 <code>claude.ai</code>(로그인)와 <code>platform.claude.com</code>(코드를 보여 주는 쪽), OpenAI는 <code>auth.openai.com</code>.</li></ul>
+<p>관문과 에이전트 서버는 이 호스트에 앞단 프록시(<code>HTTPS_PROXY</code>) 없이 곧바로 닿아야 합니다. 프록시를 거쳐야만 밖으로 나가는 망은 지원하지 않습니다. 프로파일 Pi 설정의 프록시도 구독 모델의 호출에는 쓰이지 않습니다(<code>docs/subscription-login-cautions.md</code>).</p>
 <p><strong>안 될 때.</strong></p>
 <div class="tbl"><table><thead><tr><th>보이는 증상 또는 문구</th><th>뜻</th><th>해결</th></tr></thead><tbody><tr><td><code>401</code>, <code>403</code></td><td>키가 틀렸거나 권한이 없습니다</td><td>모델 서버 담당자에게 키를 확인합니다</td></tr><tr><td><code>404</code></td><td>주소(<code>/v1</code> 빠짐 등)나 모델 ID가 틀렸습니다</td><td>주소와 모델 ID를 고칩니다</td></tr><tr><td>연결 거부, 시간 초과</td><td>네트워크가 막혀 있습니다</td><td>방화벽을 확인합니다</td></tr></tbody></table></div>
 </section>

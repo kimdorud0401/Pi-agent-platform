@@ -282,7 +282,9 @@ test("B7: a start that never shows a URL or user code ends as failed after its l
   const silent: PiOAuth = { ...fakeOAuth, async login(i) { signal = i.signal; await i.prompt({ type: "select" }); return aborted(i.signal); } };
   const l = createSubLogin({ store: e.store, oauth: async () => silent, audit: (x) => e.audit.push(x), log: () => {}, startMs: 50 });
   const t0 = Date.now();
-  await assert.rejects(l.start("openai-codex", "root"), code("failed"));
+  // The start limit timer is unref'd; a gateway's listening server holds the loop, here this timer does.
+  const hold = setTimeout(() => {}, 5000);
+  try { await assert.rejects(l.start("openai-codex", "root"), code("failed")); } finally { clearTimeout(hold); }
   assert.ok(Date.now() - t0 < 5000);
   assert.ok(signal!.aborted);
 });

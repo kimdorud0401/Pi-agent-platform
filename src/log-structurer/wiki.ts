@@ -16,7 +16,7 @@ import { loadProfile, runtimeAtLeast15, type Profile } from "../shared/profile.t
 export type WikiConfig = {
   nfsRoot: string; logRoot: string; profile: string; runDir: string; timeoutSec: number; maxConcurrent: number; instanceId: string;
   log: (o: Record<string, unknown>) => void;
-  adapter?: AgentAdapter; cliPathFor?: (p: Profile) => string; // test seams
+  adapter?: AgentAdapter; cliPathFor?: (p: Profile) => string; now?: () => number; // test seams
 };
 // One Pi process per lot pass; send() resolves with the answer text when the turn ended without error and read or grepped
 // a file in rangeDir, throws WikiStall when the model or Pi was unavailable (not the range's fault), and any other error
@@ -42,6 +42,10 @@ export const folderOf = (name: string): WikiFolder | undefined => {
 };
 
 export class WikiStall extends Error {}
+// Thrown by open() for a profile with subscription models. Not a WikiStall: it moves no counter, so the read offset stays where it is.
+export const SUBSCRIPTION_MSG = "구독 모델은 위키 정제에 쓸 수 없습니다";
+export class SubscriptionProfileError extends Error { constructor() { super(SUBSCRIPTION_MSG); } }
+const SUBSCRIPTION_LOG_MS = 3_600_000;
 // Pi's errorMessage for an unreachable or overloaded model: "Connection error.: ...", "429: {...}", "5xx: {...}" (Pi 1.5.2, verified).
 export const unavailable = (msg: string | undefined) =>
   !!msg && (/^(408|429|5\d\d)\b/.test(msg) || /connection error|timed? ?out|econnrefused|econnreset|enotfound|eai_again|socket hang up|fetch failed/i.test(msg));
@@ -182,6 +186,8 @@ export function wikiPrompt(a: { lot: string; logDir: string; pages: string[]; ra
 export function createWiki(cfg: WikiConfig): Wiki {
   const p = paths(cfg.nfsRoot, cfg.logRoot);
   const adapter = cfg.adapter ?? piAdapter;
+  const now = cfg.now ?? Date.now;
+  const warnedAt = new Map<string, number>(); // profile -> last time the subscription line was logged
   // Slots: `active` counts every running Pi, `perCat` the running ones of each category (key "lot" for the built-in lot).
   // A waiter holds its category's cap; the queue is FIFO but a waiter that does not fit is skipped, so one capped category never blocks another.
   let active = 0;
@@ -238,6 +244,11 @@ export function createWiki(cfg: WikiConfig): Wiki {
       const profileName = where?.wikiProfile ?? cfg.profile;
       try {
         const profile = await loadWikiProfile(p, profileName); // read at every pass, like a chat start: admin edits apply
+        if (profile.subscriptionRefs.length > 0) { // before any folder is touched or Pi started
+          const t = now();
+          if (t - (warnedAt.get(profileName) ?? -Infinity) >= SUBSCRIPTION_LOG_MS) { warnedAt.set(profileName, t); cfg.log({ profile: profileName, msg: SUBSCRIPTION_MSG }); }
+          throw new SubscriptionProfileError();
+        }
         const agentDir = path.join(runDir, "agent");
         const sessionDir = path.join(runDir, "session"); // no session survives the pass: the wiki is the memory
         await rm(runDir, { recursive: true, force: true });

@@ -3,7 +3,7 @@ import { api, errText } from "../api.ts";
 import { MAX_EXTRA_PATHS, reposText, scriptRows, scriptsOf, softIsolationWarning, withPath, withRepos, withScripts, type ExtraPath } from "../extra-paths.ts";
 import { atLeast15, PI15, REPLACE_DROPS_SKILLS } from "./gate.ts";
 import { keyProblem, refsOf } from "./model-form.ts";
-import { asServers, defaultDirect, legacyOpenFor, pickedRefs, staleSubRefs, subsUrl } from "./subscription-form.ts";
+import { asServers, defaultDirect, legacyOpenFor, ownRefs, pickedRefs, staleSubRefs, subsUrl } from "./subscription-form.ts";
 import type { SubsView } from "./subscription-form.ts";
 import type { StoredServer } from "./model-form.ts";
 import { ProfilePrompts } from "./ProfilePrompts.tsx";
@@ -131,7 +131,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [pick, setPick] = useState<Pick>({ sel: {}, def: "" });
   const [own, setOwn] = useState<string[]>([]); // "프로파일 전용 설정" models (hand-made providers)
   const [servers, setServers] = useState<StoredServer[]>([]);
-  const [subs, setSubs] = useState<SubsView | null>(null);
+  const [subs, setSubs] = useState<SubsView | null | undefined>(undefined); // undefined while loading, null when the call failed
   const [subRefs, setSubRefs] = useState<string[]>([]); // the profile's stored subscriptionRefs
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("replace");
@@ -159,7 +159,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         if (take("model", JSON.stringify(c.model) !== c.orig.model)) { setModel(m); setOrig((o) => ({ ...o, model: JSON.stringify(m) })); }
         const pk = pickOf(d);
         if (take("pick", JSON.stringify(c.pick) !== c.orig.pick)) { setPick(pk); setOrig((o) => ({ ...o, pick: JSON.stringify(pk) })); }
-        setOwn(d.models.filter((m) => !m.managed).map((m) => m.ref));
+        setOwn(ownRefs(d));
         setSubRefs(d.subscriptionRefs ?? []);
         if (which === "all") setLegacyOpen(legacyOpenFor(d));
         setMinfo(d.models); setAppendText(d.appendPrompt ?? "");

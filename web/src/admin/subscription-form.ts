@@ -34,10 +34,17 @@ export function afterPoll(mine: Attempt, v: SubsView): { mine: Attempt | null; m
   return { mine: null, err: RESTART };
 }
 
-export const asServers = (v: SubsView | null): StoredServer[] =>
+export const asServers = (v: SubsView | null | undefined): StoredServer[] =>
   v?.supported ? v.providers.map((p) => ({ name: p.id, label: p.label, baseUrl: "", api: "", hasKey: false, keyNeedsReview: false, headerNames: [], models: p.models, updatedAt: "", usedBy: [] })) : [];
 
-export const pickedRefs = (d: { modelRefs: string[]; subscriptionRefs?: string[] }): string[] => [...new Set([...d.modelRefs, ...(d.subscriptionRefs ?? [])])];
+// The gateway's subscription providers (src/shared/subscription.ts). A subscription model is only ever in subscriptionRefs:
+// a hand-written modelRefs entry naming one of these providers points at a hand-made provider entry, so it is never ticked in that catalogue group.
+const SUB_PROVIDERS = ["anthropic", "openai-codex"];
+const isSubProvider = (r: string) => SUB_PROVIDERS.includes(r.slice(0, r.indexOf("/")));
+export const pickedRefs = (d: { modelRefs: string[]; subscriptionRefs?: string[] }): string[] => [...new Set([...d.modelRefs.filter((r) => !isSubProvider(r)), ...(d.subscriptionRefs ?? [])])];
+// The "프로파일 전용 설정" models: hand-made providers, and the hand-made entries that such a hand-written ref names (a default only).
+export const ownRefs = (d: { modelRefs: string[]; models: { ref: string; managed: boolean }[] }): string[] =>
+  d.models.filter((m) => !m.managed || (isSubProvider(m.ref) && d.modelRefs.includes(m.ref))).map((m) => m.ref);
 
 // Login attempts are kept per provider, so a second provider's login start never replaces the first one's.
 export type Attempts = Record<string, Attempt>;
@@ -50,10 +57,11 @@ export const withoutAttempt = (m: Attempts, provider: string, attempt?: string):
 };
 export const canConfirm = (code: string, submitting: boolean): boolean => !submitting && code.trim() !== "";
 
-// The profile's stored subscription models that the loaded catalogue no longer lists; the picker shows them so they can be unticked.
-// Nothing before the catalogue arrives, and never a hand-written or registry ref: those screens stay as they were.
-export const staleSubRefs = (picked: string[], stored: string[], v: SubsView | null): string[] => {
-  if (!v?.supported) return [];
+// The profile's stored subscription models that the catalogue does not list; the picker shows them so they can be unticked.
+// v is undefined while loading (nothing shown) and null when the call failed: then, as with a pi that does not support it, every stored one shows.
+// Never a hand-written or registry ref.
+export const staleSubRefs = (picked: string[], stored: string[], v: SubsView | null | undefined): string[] => {
+  if (v === undefined) return [];
   const cat = asServers(v);
   return picked.filter((r) => stored.includes(r) && !cat.some((s) => s.models.some((m) => `${s.name}/${m.id}` === r)));
 };

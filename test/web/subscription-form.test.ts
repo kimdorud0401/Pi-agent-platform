@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { afterCancel, afterPoll, asServers, badge, canConfirm, defaultDirect, errorText, legacyOpenFor, pickedRefs, staleSubRefs, subsUrl, withAttempt, withoutAttempt } from "../../web/src/admin/subscription-form.ts";
+import { afterCancel, afterPoll, asServers, badge, canConfirm, defaultDirect, errorText, legacyOpenFor, ownRefs, pickedRefs, staleSubRefs, subsUrl, withAttempt, withoutAttempt } from "../../web/src/admin/subscription-form.ts";
 import type { Attempt, SubsView } from "../../web/src/admin/subscription-form.ts";
 
 const mine: Attempt = { provider: "anthropic", attempt: "a1", flow: "copy_code", url: "https://example.invalid/x", expiresAt: "2026-12-05T00:15:00Z" };
@@ -53,6 +53,14 @@ test("asServers", () => {
 test("pickedRefs", () => {
   assert.deepEqual(pickedRefs({ modelRefs: ["a/b"], subscriptionRefs: ["anthropic/c"] }), ["a/b", "anthropic/c"]);
   assert.deepEqual(pickedRefs({ modelRefs: ["a/b"] }), ["a/b"]);
+  // F2: a hand-written anthropic/ ref in modelRefs names a hand-made entry: never ticked in the catalogue group.
+  assert.deepEqual(pickedRefs({ modelRefs: ["anthropic/x", "a/b"], subscriptionRefs: [] }), ["a/b"]);
+});
+
+test("ownRefs: hand-made providers, and the hand-made entry a hand-written subscription-provider ref names", () => {
+  const models = [{ ref: "internal/m", managed: false }, { ref: "anthropic/x", managed: true }, { ref: "a/b", managed: true }];
+  assert.deepEqual(ownRefs({ modelRefs: ["anthropic/x", "a/b"], models }), ["internal/m", "anthropic/x"]);
+  assert.deepEqual(ownRefs({ modelRefs: ["a/b"], models: [{ ref: "anthropic/c", managed: true }] }), []); // a subscription model of ours
 });
 
 test("attempts are kept per provider", () => {
@@ -69,11 +77,14 @@ test("canConfirm", () => {
   assert.equal(canConfirm("  ", false), false);
 });
 
-test("staleSubRefs: only stored subscription refs, only once the catalogue has loaded", () => {
+test("staleSubRefs: only stored subscription refs; none while loading; all of them when pi does not support it or the call failed", () => {
   const picked = ["anthropic/claude-sonnet-5-5", "anthropic/old", "anthropic/x", "vllm/q"];
   assert.deepEqual(staleSubRefs(picked, ["anthropic/claude-sonnet-5-5", "anthropic/old"], view()), ["anthropic/old"]);
   assert.deepEqual(staleSubRefs(picked, [], view()), []); // hand-written modelRefs (no subscriptionRefs): nothing new on screen
-  assert.deepEqual(staleSubRefs(picked, ["anthropic/old"], null), []);
+  assert.deepEqual(staleSubRefs(picked, ["anthropic/old"], undefined), []);
+  // F8: otherwise they could not be unticked, and every model save would fail with 400.
+  assert.deepEqual(staleSubRefs(picked, ["anthropic/claude-sonnet-5-5", "anthropic/old"], null), ["anthropic/claude-sonnet-5-5", "anthropic/old"]);
+  assert.deepEqual(staleSubRefs(picked, ["anthropic/old"], { supported: false, providers: [] }), ["anthropic/old"]);
 });
 
 test("legacyOpenFor counts subscription refs", () => {

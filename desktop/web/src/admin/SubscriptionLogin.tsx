@@ -15,7 +15,8 @@ export function SubscriptionLogin() {
   const [outAsk, setOutAsk] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const reload = useCallback(() => api<SubsView>(subsUrl()).then((v) => { setSubs(v); setErr(""); }, (e) => setErr(errText(e))), []);
+  // keepErr: what a cancel just said (for example "이미 끝난 로그인입니다.") stays after the reload that follows it.
+  const reload = useCallback((keepErr = false) => api<SubsView>(subsUrl()).then((v) => { setSubs(v); if (!keepErr) setErr(""); }, (e) => setErr(errText(e))), []);
   useEffect(() => { reload(); }, [reload]);
   const latest = useRef(mine);
   latest.current = mine;
@@ -57,7 +58,7 @@ export function SubscriptionLogin() {
       if (r.keep) return; // not reached or failed: the attempt stays on screen, so the admin can retry or finish it
     }
     setMine((m) => withoutAttempt(m, a.provider, a.attempt)); setCode(a.provider, "");
-    reload();
+    reload(true);
   };
   const logout = async (provider: string) => {
     setOutAsk(""); note();

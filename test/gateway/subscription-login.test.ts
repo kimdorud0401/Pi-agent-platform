@@ -205,3 +205,18 @@ test("oauth null is 422 with the unsupported text; stop() cancels every attempt"
   assert.ok(lastSignal!.aborted);
   assert.deepEqual(e.login.status("anthropic", s.attempt), { status: "gone" });
 });
+
+test("two overlapping starts: the first is dropped and aborted, no failure is recorded", async () => {
+  const e = env();
+  const signals: AbortSignal[] = [];
+  const login = createSubLogin({ store: e.store, oauth: async () => ({ ...fakeOAuth, login: (i) => { signals.push(i.signal); return fakeOAuth.login(i); } }), audit: (x) => e.audit.push(x), log: (m) => e.logs.push(m), now: () => e.clock.t });
+  const [a, b] = await Promise.all([login.start("anthropic", "root"), login.start("anthropic", "root")]);
+  assert.equal(signals.length, 2);
+  assert.deepEqual(signals.map((s) => s.aborted), [true, false]);
+  assert.deepEqual(login.status("anthropic", a.attempt), { status: "gone" });
+  assert.deepEqual(login.status("anthropic", b.attempt), { status: "pending" });
+  e.clock.t += LOGIN_TTL_MS; // only the live attempt can time out
+  login.status("anthropic", b.attempt);
+  assert.equal(e.audit.length, 1);
+  login.stop();
+});

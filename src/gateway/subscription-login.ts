@@ -105,9 +105,10 @@ export function createSubLogin(d: { store: SubStore; oauth(id: SubProviderId): P
       expireDue();
       const oauth = await d.oauth(id);
       if (!oauth) throw Object.assign(new Error(UNSUPPORTED), { statusCode: 422 });
+      const gen0 = (await d.store.read())?.[id]?.gen ?? 0;
+      // No await from here to current.set: two overlapping starts must not both miss each other.
       const prev = current.get(id);
       if (prev) drop(prev);
-      const gen0 = (await d.store.read())?.[id]?.gen ?? 0;
       const flow = subProvider(id)!.flow;
       let settled!: (s: AttemptStatus) => void, giveCode!: (c: string) => void, noCode!: () => void;
       const ended = new Promise<AttemptStatus>((r) => (settled = r));

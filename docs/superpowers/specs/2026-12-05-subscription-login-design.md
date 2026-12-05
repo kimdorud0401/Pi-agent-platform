@@ -292,6 +292,29 @@ pi가 낸 오류 글에 아래 낱말이 있으면 그 답의 오류를 바꿔 �
 
 파일 안의 함수 나눔, 화면의 정확한 배치, 감사 로그 항목 이름, 관문 식별자를 만드는 법.
 
+## 구현에서 정한 것
+
+작업 1–13을 마친 코드(`feat/subscription-login`, 5cccb64)에서 읽었다. 작업 14의 실제 실행에서 본 것은 `docs/subscription-login-cautions.md`와 `desktop/web/docs/parity.md`에 적었다. 위 본문과 다르게 된 곳은 표 아래에 따로 적었다.
+
+| 곳 | 정한 것 | 코드 |
+|---|---|---|
+| 넣는 자리 | `SessionManager`가 어댑터를 `withSubscription`으로 감싸고, 넣기는 그 `adapter.start` 안에서 한다. 폴더 복사 직후 `session-start.ts`는 링크인 `agent/`만 거른다. 세션의 가짜 토큰은 `expires`가 지금부터 10년 뒤다 | `src/agent-server/session-manager.ts:126`, `src/agent-server/subscription-inject.ts:10`, `:40-64`, `src/agent-server/session-start.ts:68` |
+| 감사 로그 사건 | `subscription_login_start`(시작 요청), `subscription_login`(성공), `subscription_login_failed`(실패, `code`에 네 코드 중 하나), `subscription_logout`. 취소와 코드 제출은 관리 요청의 기본 사건 `admin`으로 남는다. 취소되거나 다시 시작해 버린 시도에는 `subscription_` 끝 줄이 없다 | `src/gateway/subscriptions.ts:84`, `:104`, `src/gateway/subscription-login.ts:49-66`, `src/gateway/http.ts:102` |
+| 가져오는 pi 파일 | OAuth 객체는 `pi-ai/dist/providers/anthropic.js`의 `anthropicProvider().auth.oauth`와 `dist/providers/openai-codex.js`의 `openaiCodexProvider().auth.oauth`. 카탈로그는 `dist/providers/*.models.js`. 판마다 한 번 가져오고, 실패는 기억하지 않는다 | `src/shared/subscription.ts:16-31`, `src/gateway/subscription-pi.ts:44-73` |
+| 시도 결과 | 끝난 시도의 결과는 끝난 뒤 15분(`LOGIN_TTL_MS`) 기억한다. 그 뒤와 다른 관문의 시도는 `gone`이다. 시작은 30초(`START_MS`) 안에 URL이나 사용자 코드가 와야 한다 | `src/gateway/subscription-login.ts:16`, `:47`, `:150-158` |
+| 관리 API의 답 | 코드 제출 성공은 `{ ok: true }`, 취소와 로그아웃도 `{ ok: true }`. 네 코드의 실패는 400 `{ error: <문구>, code }`. 모르는 제공자는 404 `unknown subscription provider`, 설치된 pi에 객체가 없으면 시작이 422 "설치된 pi가 구독 로그인을 지원하지 않습니다.", 깨진 파일은 503 "구독 로그인 파일을 읽을 수 없습니다". 카탈로그에 없는 모델은 400 `unknown model "<ref>"` | `src/gateway/subscriptions.ts:46-107`, `src/gateway/subscription-store.ts:11`, `src/gateway/model-servers.ts:56` |
+| 계획이 더한 문구 | "로그인했습니다", "로그아웃했습니다", "로그아웃할까요?", "이미 끝난 로그인입니다.", 단추 "다시 로그인", 고르기 칸의 "카탈로그에 없음" | `web/src/admin/subscription-form.ts:32`, `:66`, `web/src/admin/SubscriptionLogin.tsx:47-81`, `web/src/admin/Profiles.tsx:74-79` |
+| 채팅 오류 통과 | 채팅 화면은 502의 글에 "구독 로그인"이 들어 있으면 그 글을 그대로 보이고 "상태 확인" 동작을 붙이지 않는다. 앱 화면도 같은 파일이다 | `web/src/chat-error.ts:17`, `desktop/web/src/chat-error.ts:17` |
+| 기록의 실패 | 세션을 다시 열면 구독 오류로 끝난 답도 "(응답 실패)"다. 한국어 문구는 보낸 그 순간에만 보인다 | `web/src/history.ts:81-82` |
+
+설계 본문과 다르게 된 것:
+
+- "확인한 사실"과 제공자 표의 OAuth 객체 경로(`pi-ai/dist/auth/oauth/anthropic.js`의 `anthropicOAuth`)는 쓰지 않는다. pi 1.5.2에서는 위 표의 `dist/providers/*.js`의 제공자 함수가 돌려주는 `auth.oauth`를 쓴다. 계약 시험(`test/contract/subscription-pi.test.ts`)이 이 길을 고정한다.
+- "파일이 없으면 기능이 꺼진 것과 같다": 관리 화면에서는 두 제공자가 모두 "로그인 안 됨"이고 관문은 로그인하기 전까지 파일을 만들지 않는다(`test/gateway/subscription-absent.test.ts`). 보낼 때는 `{ rev: 0 }`을 넘긴다.
+- "파일을 지우고 다시 로그인해도 에이전트 서버가 기억하는 값보다 높다"는 관문들의 시계가 같을 때만 맞다. `rev`는 `max(이전 + 1, 지금 시각)`(`src/shared/subscription.ts:45`)이라 시계가 늦은 관문에서 다시 로그인하면 시계 차이만큼 낮을 수 있다. 또 파일이 없는 동안 넘기는 `{ rev: 0 }`은 에이전트 서버가 무시하므로 이미 받은 접근 토큰은 만료까지 남는다. 운영 문서는 파일을 지우지 말고 로그아웃하라고 적는다(`docs/subscription-login-cautions.md`).
+- "로그아웃은 … 에이전트 서버의 메모리에 있는 접근 토큰은 그 서버로 구독 프로파일의 다음 보내기가 올 때 지워지고": 관문은 그 프로파일의 `subscriptionRefs`에 있는 제공자만 넘기므로(`src/gateway/ops.ts:239-249`), 같은 제공자를 쓰는 프로파일의 보내기여야 지워진다.
+- "에이전트 서버를 관문보다 먼저 올린다. … 'Provider is not configured'로 끝난다": 그 글은 pi 1.5.2에 있지만 옛 에이전트 서버와 섞어 돌려 보지 않았다. 사용자가 보는 글은 "모델이 답하지 못했습니다. 계속되면 관리자에게 알리세요"일 수 있다.
+
 ## 1판에서 바뀐 것
 
 | 1판 | 2판 | 까닭 |

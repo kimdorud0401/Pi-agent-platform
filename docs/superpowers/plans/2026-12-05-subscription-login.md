@@ -624,17 +624,18 @@
 **Interfaces:**
 - Consumes: 앞의 모든 작업. 새로 만드는 코드는 시험뿐이다. 이 작업에서 제품 코드의 결함이 나오면 그 코드를 가진 작업의 파일을 고치고 그 작업의 시험에 경우를 더한다.
 
-- [ ] **Step 1: 비밀 누출 시험을 쓴다**(`test/contract/subscription-leak-pi.test.ts`. 첫 줄에서 `offline.mjs`. `{ skip: !process.env.PI_CLI }`. 관문은 `_subscription.runtimeDir`로 진짜 pi-ai를 쓰고, `fetch` stub 하나가 가짜 제공자로 보낸다. 에이전트 서버는 `relay: createRelay({ upstreams })`와 진짜 pi. 두 서버의 `logger`는 줄을 받아 적는 스트림)
+- [x] **Step 1: 비밀 누출 시험을 쓴다**(`test/contract/subscription-leak-pi.test.ts`. 첫 줄에서 `offline.mjs`. `{ skip: !process.env.PI_CLI }`. 관문은 `_subscription.runtimeDir`로 진짜 pi-ai를 쓰고, `fetch` stub 하나가 가짜 제공자로 보낸다. 에이전트 서버는 `relay: createRelay({ upstreams })`와 진짜 pi. 두 서버의 `logger`는 줄을 받아 적는 스트림)
   - 돌리는 일: 두 제공자 로그인(Anthropic에는 `fake-code#<state>`를 붙여 넣는다) → 구독 프로파일 만들기 → 채팅 한 번 → `token` 모드를 `no_access`, `no_refresh`, `no_account`, `bad_json`, `echo`, `503_quoting_401`, `401`로 차례로 바꾸며 다시 로그인과 갱신(`now`를 당겨 75분 안으로) → 채팅 한 번(`chat: "401"`, `"500"` 포함) → 로그아웃 → 채팅 한 번.
   - 모은 비밀: 가짜 제공자의 `secrets` 전부, 붙여 넣은 코드, 그때그때의 `x-subscription` 값, 중계기가 내준 가짜 토큰.
   - 본다: 받은 모든 HTTP 응답의 글, 두 서버의 로그 줄, 감사 로그 파일, `nfs/`(`agent/auth/subscriptions.json`만 빼고), 로그 폴더, 실행 폴더, 시험이 쓴 임시 폴더의 모든 파일 어디에도 그 문자열이 하나도 없다. 가짜 토큰은 실행 복사본의 `auth.json`에만 있다.
   - 오류 판정을 끝에서 끝으로: `no_access`와 `no_account` 뒤에도 이전 로그인의 항목이 그대로다. `503_quoting_401` 뒤 `state`가 `ok`다. `401` 갱신 뒤 `state`가 `expired`이고 채팅이 "구독 로그인이 필요합니다. 관리자에게 알려 주세요."를 준다.
-- [ ] **Step 2: 기존 설치 시험을 쓴다**(`test/gateway/subscription-absent.test.ts`, `mkEnv()` 그대로, `fake-pi.mjs`)
+- [x] **Step 2: 기존 설치 시험을 쓴다**(`test/gateway/subscription-absent.test.ts`, `mkEnv()` 그대로, `fake-pi.mjs`)
+  - 한 일: 관문과 에이전트 서버 사이의 요청을 이 기능 전 커밋 `0015091`의 관문으로 같은 호출을 해서 받아 둔 값과 바이트로 견준다(시험 파일 머리의 주석).
   - 세션 만들기, 메시지, 기록 읽기, 모델 바꾸기를 한 뒤: `auth/` 아래에 `subscriptions.json`이 없다. 실행 폴더의 파일 이름 목록이 프로파일의 `agent/` 목록에 `session-start.ts`가 지금 더하는 것만 더한 것과 같고 `auth.json`이 생기지 않았다. 에이전트 서버가 듣는 포트는 자기 포트 하나다(`mkEnv`에 넣은 중계기의 `address()`가 null).
   - 손으로 `modelRefs: ["anthropic/x"]`와 `providers.anthropic = { baseUrl: <가짜 모델 서버>, api: "anthropic-messages", apiKey: "k", models: [{ id: "x" }] }`를 적은 프로파일: 메시지가 지금처럼 가고, 요청에 `x-subscription`이 없고, 실행 복사본의 `models.json`이 프로파일의 것과 바이트가 같다.
   - `GET /v1/admin/subscriptions`를 부른 뒤에도 `auth/`에 새 파일이 없다.
-- [ ] **Step 3:** Run: `npm run typecheck && npm test && npm run test:pi`. Expected: 통과. 실패하면 위 Interfaces의 규칙대로 고친다.
-- [ ] **Step 4:** Commit `test(subscription): no secret in any response, log or folder; installs without subscription models unchanged`.
+- [x] **Step 3:** Run: `npm run typecheck && npm test && npm run test:pi`. Expected: 통과. 실패하면 위 Interfaces의 규칙대로 고친다.
+- [x] **Step 4:** Commit `test(subscription): no secret in any response, log or folder; installs without subscription models unchanged`. (5cccb64)
 
 ### Task 14: 실제 실행과 문서
 
@@ -651,15 +652,18 @@ FAKE_PROVIDER_URL='http://127.0.0.1:<가짜 제공자 포트>'
 GUARD_LOG='<임시 폴더>/guard.log'
 ```
 
-- [ ] **Step 1: 준비.** `npm run build:web && npm run build:app-web`. `C:\Users\solus\AppData\Local\Temp\mc-sub\<날짜-시각>\`에 `server\`, `app\`, `evidence\`를 만든다. `node test/fixtures/subscription/fake-provider.mjs <빈 포트>`를 띄운다.
-- [ ] **Step 2: 서버 설치(실행기).** `single-node.env.example`을 `server\single-node.env`로 복사해 `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`을 `server\` 아래로, `GATEWAY_PORT`와 `AGENT_PORT`를 빈 포트로 적고 위 세 줄을 붙인다. `node tools/single-node.mjs <그 파일>`. 브라우저 도구로 `http://127.0.0.1:<관문 포트>`를 연다(첫 로그인 값은 `tools/single-node.mjs`에서 읽어 여기서만 쓰고 보고에 적지 않는다). 쪽 안에서 누른다:
+실제 실행은 `C:\Users\solus\AppData\Local\Temp\mc-sub\20261205-2217\`에서 했다(실행 A = 실행기와 실제 Chrome 창, 실행 B = 데스크탑 개발 앱). 기록은 그 아래 `evidence
+otes.md`.
+
+- [x] **Step 1: 준비.** `npm run build:web && npm run build:app-web`. `C:\Users\solus\AppData\Local\Temp\mc-sub\<날짜-시각>\`에 `server\`, `app\`, `evidence\`를 만든다. `node test/fixtures/subscription/fake-provider.mjs <빈 포트>`를 띄운다.
+- [x] **Step 2: 서버 설치(실행기).** `single-node.env.example`을 `server\single-node.env`로 복사해 `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`을 `server\` 아래로, `GATEWAY_PORT`와 `AGENT_PORT`를 빈 포트로 적고 위 세 줄을 붙인다. `node tools/single-node.mjs <그 파일>`. 브라우저 도구로 `http://127.0.0.1:<관문 포트>`를 연다(첫 로그인 값은 `tools/single-node.mjs`에서 읽어 여기서만 쓰고 보고에 적지 않는다). 쪽 안에서 누른다:
   1. 관리 > 모델 서버. 구역 "구독 로그인"에 두 줄이 "로그인 안 됨"으로 보인다. 찍는다.
   2. Anthropic **로그인**. 링크 "로그인 페이지 열기"의 `href`가 `https://claude.ai/`로 시작하고 `target="_blank"`인 것만 확인한다(누르지 않는다). `href`의 `state` 값을 읽어 `fake-code#<state>`를 "받은 코드 붙여넣기"에 넣고 **확인**. "로그인했습니다"와 "로그인됨". 찍는다.
   3. OpenAI **로그인**. "이 코드를 입력하세요"와 `FAKE-CODE`가 보이고, 3초 안팎 뒤 "로그인됨"이 된다. 찍는다.
   4. 여기서 `netstat -ano`로 에이전트 서버 pid가 듣는 포트를 받아 적는다(채팅을 열기 전이다. 기록 읽기만으로도 pi가 뜨고 중계기가 열린다). 프로파일 관리에서 `default`의 "사용할 모델"에 두 제공자의 모델이 보인다. Anthropic 모델 하나와 codex 모델 하나를 고르고 Anthropic을 기본으로 저장한다. 찍는다.
   5. 채팅에서 `ping`을 보내 `pong`을 받는다. 모델을 codex 모델로 바꿔 다시 `pong`을 받는다. 찍는다.
   6. 모델 서버 화면에서 Anthropic **로그아웃** → "로그아웃할까요?" **예** → "로그아웃했습니다". 채팅을 Anthropic 모델로 돌려 보내면 "구독 로그인이 필요합니다. 관리자에게 알려 주세요."가 보인다. 찍는다.
-- [ ] **Step 3: 서버 설치의 증거를 모은다**(`evidence\server\`):
+- [x] **Step 3: 서버 설치의 증거를 모은다**(`evidence\server\`):
   - 위 화면 여섯 장.
   - `GET <가짜 제공자>/_seen`의 결과: 토큰 요청, `/api.anthropic.com/v1/messages?beta=true`, `/chatgpt.com/backend-api/codex/responses`가 있고 `authorization`이 가짜 제공자가 내준 토큰이다(파일에 적을 때 토큰 값은 앞 16자만 남긴다).
   - `guard.log`(없거나, 있으면 줄 전부).
@@ -667,16 +671,20 @@ GUARD_LOG='<임시 폴더>/guard.log'
   - 4번에서 적은 것과 5번 뒤의 `netstat -ano`에서 에이전트 서버 pid가 듣는 포트: 전에는 하나, 뒤에는 `127.0.0.1`의 것이 하나 더.
   - `nfs\agent\audit\`의 `subscription_` 줄들.
   - 실행기를 끄고(Ctrl+C) 프로세스가 남지 않은 것을 확인한다.
-- [ ] **Step 4: 데스크탑 개발 앱.** `single-node.env.example`을 `app\cowork.env`로 복사하고 위 세 줄을 붙인다(앱은 있는 파일에 자기 값 열두 개만 고쳐 쓴다. `desktop/main.mjs:65-70`). `MAGENTA_COWORK_DATA=<app 폴더>`로 `npm --prefix desktop start -- --remote-debugging-port=<빈 포트>`. CDP로 창의 쪽에 붙어 Step 2의 1~6을 같은 순서로 한다(링크는 누르지 않는다). 앱 화면의 색으로 같은 문구가 보이는지 찍는다.
-- [ ] **Step 5: 앱의 증거를 모은다**(`evidence\app\`): Step 3과 같은 여섯 가지. 여기에 `app\cowork.env`에 앱이 쓴 열두 값이 있고 붙인 세 줄이 남아 있는 것, 창을 닫은 뒤 프로세스가 남지 않은 것을 더한다. `C:\Users\solus\AppData\Local\MagentaCowork`의 수정 시각이 실행 전과 같은지 본다.
-- [ ] **Step 6: 문서를 최종 코드와 맞춘다.** 이름, 기본값, 오류 문구는 코드에서 찾아 대조한다.
+  - 다르게 한 것: `guard.log`만으로는 가드가 실렸는지 알 수 없어 `offline.mjs`에 서비스마다 한 줄을 남기는 `GUARD_LOADED_LOG`를 더했고, 두 서비스의 pid가 로그인 전에 그 파일에 있는 것을 보았다(`guard.log`는 막힌 연결이 없어 생기지 않았다). 합성 입력을 쓰지 않으므로 Ctrl+C를 보낼 수 없어, 실행기, 관문, 에이전트 서버와 pi 둘을 pid로 끝내고 남은 것이 없는 것을 보았다. 화면은 여섯 장보다 많이 찍었다(잘못된 코드, 취소, 만료됨, 두 제공자 동시 로그인, 다시 로그인 취소, 셸 세션이 읽은 `auth.json`). 감사 로그에는 넷 말고 취소와 코드 제출의 `admin` 줄도 있다.
+- [x] **Step 4: 데스크탑 개발 앱.** `single-node.env.example`을 `app\cowork.env`로 복사하고 위 세 줄을 붙인다(앱은 있는 파일에 자기 값 열두 개만 고쳐 쓴다. `desktop/main.mjs:65-70`). `MAGENTA_COWORK_DATA=<app 폴더>`로 `npm --prefix desktop start -- --remote-debugging-port=<빈 포트>`. CDP로 창의 쪽에 붙어 Step 2의 1~6을 같은 순서로 한다(링크는 누르지 않는다). 앱 화면의 색으로 같은 문구가 보이는지 찍는다.
+  - 다르게 한 것: 링크를 눌렀다. 주 프로세스를 `--inspect`로 띄워 그 검사기로 `shell.openExternal`을 바꿔 넣고, 부른 주소(`https://claude.ai/oauth/authorize?…`, `https://auth.openai.com/codex/device`)만 적었다. 아무것도 열리지 않았다. 창은 같은 검사기로 `BrowserWindow.close`를 불러 앱의 끄기로 닫았다.
+- [x] **Step 5: 앱의 증거를 모은다**(`evidence\app\`): Step 3과 같은 여섯 가지. 여기에 `app\cowork.env`에 앱이 쓴 열두 값이 있고 붙인 세 줄이 남아 있는 것, 창을 닫은 뒤 프로세스가 남지 않은 것을 더한다. `C:\Users\solus\AppData\Local\MagentaCowork`의 수정 시각이 실행 전과 같은지 본다.
+- [x] **Step 6: 문서를 최종 코드와 맞춘다.** 이름, 기본값, 오류 문구는 코드에서 찾아 대조한다.
   - `docs/runbook.md`: 1장의 폴더 표(`:356`)와 `auth/` 설명에 `subscriptions.json`. 3장 "모델 서버 등록부"(`:605`) 옆에 구독 로그인(로그인 순서, `subscriptionRefs` 칸, 409와 400의 문구). 8장(`:1127`)에 "pi를 올리면 `npm run test:pi`의 계약 시험을 돌린다"와 "에이전트 서버를 관문보다 먼저 올린다". 13장(`:1616`)에 컨테이너 프로파일에서는 쓸 수 없다는 한 줄. 여러 관문일 때 로그인하는 동안 한 관문에 직접 붙는다는 것. 관문과 에이전트 서버 사이 구간이 보호된 망이어야 한다는 것. 25장(`:3897`)에 데스크탑 앱에서의 로그인.
   - `docs/ops-manual.html`의 2.6, 7.4, 8, 15와 `docs/design-overview.html`: 같은 내용과 채팅 오류 문구 둘(오류 표의 502 줄 옆).
+  - (바로잡음) 아래 항목의 "`rev`가 0으로 돌아가 … 새 토큰도 `rev`가 낮아 그 에이전트 서버가 다시 시작될 때까지 무시된다"는 최종 코드와 다르다. `rev`는 `max(이전 + 1, 지금 시각)`(`src/shared/subscription.ts:45`)이라 파일을 지운 뒤의 새 로그인은 지금 시각이 된다. 파일이 없는 동안 넘기는 `{ rev: 0 }`은 무시되어 옛 토큰이 만료까지 남고, 다시 로그인한 값은 관문들의 시계가 다를 때만 그 차이만큼 무시될 수 있다. 주의사항 문서에는 이쪽을 적었다.
   - `docs/subscription-login-cautions.md`: 설계의 "알고 받아들이는 것" 전부. 여기에 구현에서 나온 것을 더한다: 관리자가 `subscriptions.json`을 손으로 지우면 `rev`가 0으로 돌아가 에이전트 서버의 메모리에 있던 토큰이 만료될 때까지 남고, 그 뒤 다시 로그인한 새 토큰도 `rev`가 낮아 그 에이전트 서버가 다시 시작될 때까지 무시된다는 것(파일을 지우지 말고 로그아웃한다), 실제 계정과 실제 컨테이너로는 돌려 보지 않았다는 것, 이 작업에서 "확인 못 함"으로 남은 줄.
   - `desktop/README.md`, `desktop/web/README.md`, `desktop/web/docs/parity.md`: 모델 서버 화면의 새 구역과 프로파일 화면의 변화를 한 줄씩.
   - 설계 문서에 "구현에서 정한 것": 넣는 자리(`adapter.start` 안), 감사 로그의 사건 이름 넷, 가져오는 파일(`dist/providers/*.js`), 시도 결과를 15분 기억하는 것, 이 계획이 더한 문구 셋, 화면의 `chat-error.ts` 통과 규칙.
   - `single-node.env.example`은 고치지 않는다(새 설정이 없다). `AGENTS.md`도 고치지 않는다: `grep -rn "subscription\|model returned no answer" examples`로 예제가 관리 엔드포인트와 그 오류 글을 쓰지 않는 것을 확인하고 결과를 보고에 적는다.
 - [ ] **Step 7:** Run: `npm run typecheck && npm test && npm run test:pi`, `git status --short -- examples single-node.env.example AGENTS.md`(비어 있어야 한다). Commit `docs(subscription-login): runbook, ops manual, cautions, real-run evidence noted`.
+  - 남은 것: 문서 변경은 작업 트리에 있고 아직 커밋하지 않았다. `git diff 0015091 -- examples`는 비어 있고, `examples/`에서 `subscription`, `model returned no answer`, `구독`, `admin/`을 찾으면 아무것도 없다.
 
 ---
 

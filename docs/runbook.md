@@ -353,7 +353,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `lots/` | 로그 구조화 서비스(`wiki/`, `state.json`, `lease.json.<n>`. 예전 방식의 `summary.md`·`index.jsonl`) | 에이전트 서버 |
 | `library/` (`<카테고리>/<항목>/`: `lots/`와 같은 구조. 21장) | 로그 구조화 서비스(에이전트 서버는 세션을 시작할 때 `<카테고리>/` 폴더만 만듭니다) | 에이전트 서버, 관문(라이브러리 화면) |
 | `registry/` (`library.json`: 자료 라이브러리 등록부. 21장) | 관문(관리 화면의 저장. `registry/` 폴더 쓰기가 필요합니다), ops(손으로) | 로그 구조화 서비스, 에이전트 서버, 관문. 세션은 읽지도 쓰지도 못합니다(허용 목록에도 컨테이너 연결에도 없음) |
-| `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`, `limits.json`) | 관문 | 관문만 |
+| `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`, `limits.json`, `subscriptions.json`: 구독 로그인의 토큰. 3장 "참고: 구독 로그인") | 관문 | 관문만 |
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `skill-library/` (`<스킬>/SKILL.md` 외) | 관문 | 관문만(스킬은 프로파일로 복사되므로 `agent` 계정은 접근할 필요가 없습니다) |
@@ -380,7 +380,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 - 프로파일 쓰기는 `gw`와 ops만 가집니다. 관리 화면에서 `profile.json`의 `allowShellWithoutContainer`(컨테이너 없이 셸 허용, 3장)를 켤 수 있으므로, 관리자 권한은 이것까지 맡길 수 있는 사람에게만 줍니다.
 - `lots/`에 `wiki/`, `state.json`, `lease.json.<n>`을 쓰는 `structurer` 계정에는 쓰기 권한이 필요하고, `agent`는 읽기만 합니다. 권한 설정은 14장 "계정과 권한"에 있습니다.
 
-주의: 에이전트 서버 호스트에는 `auth/`를 마운트하지 않습니다. 세션이 인증키와 비밀번호 해시를 읽을 수 있게 됩니다. NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 떼어 내거나, `agent` 계정이 들어갈 수 없게 700으로 막습니다. 에이전트 서버 코드는 이 경로를 읽지 않습니다.
+주의: 에이전트 서버 호스트에는 `auth/`를 마운트하지 않습니다. 세션이 인증키와 비밀번호 해시를 읽을 수 있게 됩니다. 구독 로그인의 토큰(`subscriptions.json`)도 이 폴더에 있습니다. 에이전트 서버는 이 파일을 읽지 않고, 관문이 메시지를 보낼 때 넘긴 접근 토큰을 메모리에만 둡니다. NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 떼어 내거나, `agent` 계정이 들어갈 수 없게 700으로 막습니다. 에이전트 서버 코드는 이 경로를 읽지 않습니다.
 
 - 원본 로그 폴더(`LOG_ROOT`, 예: `/data/lot-logs`)는 에이전트 서버에 읽기 전용으로 마운트합니다. 다른 시스템이 `<LOG_ROOT>/<lot>/`로 복사해 넣습니다.
 - `LOG_ROOT`는 절대 경로여야 합니다. `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`(에이전트 서버의 로컬 실행 폴더, 4장)과 겹치면 안 됩니다.
@@ -465,6 +465,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 주의: 예약(24장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/schedules/`를 만들어 `gw`에 줍니다(1장 7단계). 관문 계정은 이 폴더를 스스로 만들지 못해, 없으면 예약의 첫 저장이 500 `schedule store is not writable`입니다.
 
 주의: 세션 묶음(11장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/session-groups/`를 만들어 `gw`에 줍니다(1장 7단계). 폴더가 없으면 관문이 첫 저장 때 만들려 하지만, `<NFS>/agent/`를 `ops` 소유 755로 둔 서버(`docs/ops-manual.html` 3.2절)에서는 관문 계정이 `<NFS>/agent/` 바로 아래에 폴더를 만들 수 없어 묶음의 첫 저장이 500 `session group store is not writable`입니다. 또 에이전트 서버를 먼저 올립니다. 예전 에이전트 서버는 세션 만들기의 `group` 칸을 400으로 거절하고 옮기기 경로(`PUT /internal/sessions/<프로파일>/<id>/group`)가 없어 404로 답합니다. 묶음을 쓰지 않는 요청은 예전 서버에서도 그대로 됩니다.
+
+주의: 구독 로그인(3장 "참고: 구독 로그인")이 없던 버전에서 올릴 때는 에이전트 서버를 모두 올린 뒤 관문을 올립니다. 옛 에이전트 서버는 관문이 넘기는 `x-subscription` 헤더를 모르고 세션에 중계기 주소와 가짜 토큰을 넣지 않으므로, 구독 모델을 쓰는 세션은 Pi가 그 제공자의 자격 증명을 찾지 못해 실패합니다(설계는 Pi의 `Provider is not configured`로 끝난다고 적었습니다. 섞어 돌려 보지는 않았습니다). 구독 모델을 넣은 프로파일이 없으면 순서는 상관없습니다.
 
 주의: 단일 노드 실행기(16장)가 기본 프로파일을 만들지 않던 버전에서 올릴 때, `start.bat`·`start.sh`로 쓰던 설치에 Pi가 있고 프로파일이 하나도 없으면 다음 시작에 실행기가 `default`를 만들고, 설정 파일에 `ALLOW_FREE_PROFILES=1`이 이미 있으면 자유 프로파일 `free`도 만듭니다(16장 순서 1). 원하지 않으면 올린 뒤 관리 화면에서 지웁니다(다시 생기지 않습니다). 프로파일이 하나라도 있으면 아무것도 만들지 않습니다.
 
@@ -600,7 +602,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - `codePullRequests`: 불리언, 기본 `false`. `true`이면 그 프로파일의 세션이 `codeRepos` 저장소들의 PR(병합 전 코드)을 `code_pr` 도구로 읽습니다(20장 "참고: PR 읽기"). 불리언이 아니면 422 `profile "<이름>": codePullRequests must be a boolean`. `codeRepos`가 비어 있으면 켜도 효과가 없습니다. 관리 화면에서는 "코드 저장소" 칸 아래의 "PR(병합 전 코드) 읽기" 체크 상자입니다.
 - `scripts`: 스크립트 묶음 이름의 문자열 배열, 기본 `[]`(꺼짐). 최대 20개, 중복 없음, 이름 규칙은 프로파일 이름과 같습니다. 어기면 422 `profile "<이름>": scripts must be an array (max 20, no duplicates) of script bundle names`. 에이전트 서버의 `SCRIPT_ROOT` 아래에 그 이름의 폴더가 있을 때만 적용됩니다(23장). 관리 화면에서는 프로파일 설정의 "스크립트 묶음" 체크 상자로 고릅니다.
 - `piContextFiles`, `piMcp`, `piExtensions`: 아래 "Pi 1.5 자동 로드 플래그".
-- `modelRefs`, `skills`, `mcpServers`, `mcpTools`, `piMcp`, `piMcpLocal`: 관리 화면이 쓰는 값입니다. "profile.json 직접 편집"으로는 바꿀 수 없습니다(400).
+- `modelRefs`, `subscriptionRefs`, `skills`, `mcpServers`, `mcpTools`, `piMcp`, `piMcpLocal`: 관리 화면이 쓰는 값입니다. "profile.json 직접 편집"으로는 바꿀 수 없습니다(400 `modelRefs, subscriptionRefs, skills, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens`). `subscriptionRefs`는 구독 모델(`anthropic/<모델 ID>`, `openai-codex/<모델 ID>`)의 목록입니다(아래 "참고: 구독 로그인").
 
 ### 참고: 모델 서버 등록부(Pi 1.5 이상 프로파일)
 
@@ -629,6 +631,37 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 실제 Pi 1.5.2에서 확인한 것: id만 있는 모델은 128K / 16.4K로 뜨고, `$$`로 저장된 키와 헤더는 `$`로 전송되며, `samplingParams`가 요청에 들어갑니다.
 - **모델 목록 불러오기**는 `<주소>/models`를 GET으로 부릅니다. 제한 시간 10초, 리다이렉트는 실패, 응답은 1 MiB까지 읽습니다. 결과는 `{ok,status,ms,models?,error?}`이고 모델 ID는 정렬되어 최대 500개입니다. 저장된 키와 헤더는 저장된 서버와 같은 origin에만 보내고, 오류 문구에서는 가립니다. API 종류별 인증 헤더: `openai-*`는 `Authorization: Bearer`, `anthropic-messages`는 `x-api-key`, `google-generative-ai`는 `x-goog-api-key`.
 - 실행 중인 세션에는 다음 시작 때 반영됩니다.
+
+### 참고: 구독 로그인
+
+관리자가 Anthropic(Claude Pro/Max)이나 OpenAI(ChatGPT Plus/Pro)의 구독 계정으로 한 번 로그인하면, 세션이 API 키 없이 그 제공자의 모델을 부릅니다. 설치 하나에 제공자마다 로그인 하나이고, 서버 설치와 데스크탑 앱(25장)에서 같습니다. 받아들인 위험과 한계는 `docs/subscription-login-cautions.md`에 있습니다. 먼저 읽습니다.
+
+1. 관리 화면 **모델 서버** 맨 위의 구역 "구독 로그인"을 봅니다. 제공자마다 한 줄에 이름과 배지(로그인됨 / 만료됨 / 로그인 안 됨)가 있습니다.
+2. Anthropic: **로그인**을 누르고 "로그인 페이지 열기"를 눌러 새 창에서 구독 계정으로 로그인합니다. 그 쪽이 보여 주는 코드를 "받은 코드 붙여넣기" 칸에 넣고 **확인**을 누릅니다. "로그인했습니다"와 "로그인됨"이 보입니다.
+3. OpenAI: **로그인**을 누르면 "이 코드를 입력하세요"와 코드가 보입니다. "로그인 페이지 열기"로 열린 쪽에 그 코드를 넣습니다. 화면이 3초마다 상태를 다시 읽어, 끝나면 "로그인했습니다"와 "로그인됨"을 보입니다.
+4. 프로파일 편집의 **사용할 모델**에 두 제공자의 카탈로그 모델이 모델 서버의 모델과 나란히 나옵니다(로그인 여부와 관계없이). 체크하고 **기본**을 골라 **사용할 모델 저장**을 누릅니다. 새 프로파일 화면에서는 "모델 서버에서 고르기"를 고르면 나옵니다(등록된 모델 서버가 없으면 기본이 "직접 입력"입니다).
+
+- 로그인 시도는 15분 안에 끝냅니다. 링크나 코드가 30초 안에 오지 않으면 "로그인하지 못했습니다. 잠시 뒤 다시 하세요."입니다. 화면을 새로 고치면 링크와 코드가 사라지므로 다시 시작합니다. **취소**는 시도를 버립니다. 취소가 늦어 로그인이 이미 저장됐으면 "이미 끝난 로그인입니다."입니다.
+- 실패 문구: "로그인이 거절됐습니다. 다시 로그인하세요."(제공자의 토큰 엔드포인트가 400이나 401로 답함), "코드가 맞지 않습니다. 로그인을 다시 시작하세요.", "시간이 지났습니다. 로그인을 다시 시작하세요.", "로그인하지 못했습니다. 잠시 뒤 다시 하세요."(네트워크, 5xx, 429, 응답 모양). 관문은 Pi의 오류 글을 어디에도 내보내지 않고, 로그에는 제공자, 코드, 시도 id만 남깁니다.
+- 로그인된 줄의 **다시 로그인**은 새 로그인이 성공할 때까지 이전 로그인을 그대로 씁니다. **로그아웃**은 "로그아웃할까요?"를 묻고 "로그아웃했습니다"를 보입니다. 로그아웃은 사용 중지이고, 제공자 쪽 토큰을 폐기하지 않습니다.
+- 설치된 Pi에 로그인 기능이 없으면 구역에 "설치된 pi가 구독 로그인을 지원하지 않습니다."만 보입니다. 로그인과 갱신은 `runtime/pi/` 아래에서 가장 높은 버전(숫자로 견줍니다)으로 합니다.
+
+저장되는 것:
+
+- 토큰은 `<NFS>/agent/auth/subscriptions.json`에 있고 관문만 읽고 씁니다. 같은 폴더에 처음부터 권한 0600으로 만든 임시 파일을 rename해 씁니다. 파일이 없으면 모든 제공자가 "로그인 안 됨"이고, 관문은 처음 로그인할 때까지 이 파일을 만들지 않습니다. 파일이 깨졌으면(JSON이 아님, 항목 모양이 틀림) 빈 것으로 읽지도 덮어쓰지도 않고 503 "구독 로그인 파일을 읽을 수 없습니다"로 답합니다. 이 파일은 손으로 지우지 않습니다. 로그인을 지우려면 로그아웃합니다(`docs/subscription-login-cautions.md`).
+- 모델을 저장하면 관문이 `profile.json`의 `subscriptionRefs`(예: `["anthropic/claude-sonnet-5-5"]`)를 쓰고, 그 프로파일의 `agent/models.json`에는 `providers.<제공자> = { "models": [{ "id": "<모델 ID>" }] }`만 씁니다. 주소도 키도 적지 않습니다. 에이전트 서버가 세션의 실행 복사본에만 중계기 주소와 가짜 토큰을 넣습니다. 모델의 컨텍스트 크기와 생각 지원은 Pi 카탈로그의 값입니다.
+- 고른 모델이 그 프로파일 Pi 버전의 카탈로그에 없으면 400 `unknown model "<ref>"`입니다. 버전을 바꿔 카탈로그에서 빠진 모델은 **사용할 모델**에 "카탈로그에 없음"으로 체크된 채 보이고, 해제할 수 있습니다.
+- 그 프로파일의 `models.json`에 손으로 만든 같은 이름의 제공자 항목이 있거나 `agent/auth.json`에 그 제공자 항목이 있으면 409 "이 프로파일에는 손으로 만든 <제공자> 설정이 있습니다."이고 두 파일은 바뀌지 않습니다. 손으로 만든 항목으로 돌던 프로파일은 전과 같이 돕니다.
+- 격리 방식이 컨테이너인 프로파일은 400 "컨테이너 프로파일에서는 구독 모델을 쓸 수 없습니다."입니다(13장). 위키 정제(14장)는 구독 모델이 든 프로파일을 돌리지 않고, 로그에 "구독 모델은 위키 정제에 쓸 수 없습니다"를 프로파일마다 한 시간에 한 번 남깁니다. 읽은 자리는 넘어가지 않습니다.
+
+쓰는 동안:
+
+- 관문은 구독 모델이 든 프로파일로 메시지를 보낼 때 그 제공자의 접근 토큰을 헤더 `x-subscription`에 넣어 에이전트 서버로 넘깁니다(7장 "관문에서 에이전트 서버로 가는 연결"). 토큰이 75분 넘게 남지 않았으면 그때 갱신합니다. 타이머는 없습니다. 갱신이 거절되면 배지가 "만료됨"이 되고 다시 로그인해야 합니다.
+- 채팅에 보이는 글(API로는 502): "구독 로그인이 필요합니다. 관리자에게 알려 주세요."(로그인이 없음, 로그아웃함, 갱신이 거절됨), "구독 로그인 토큰이 만료됐습니다. 다시 보내 주세요."(넘겨받은 토큰이 답 도중에 만료됨. 다시 보내면 새 토큰이 갑니다). 세션을 다시 열면 그 답은 "(응답 실패)"로 보입니다.
+- 에이전트 서버는 구독 모델이 든 세션의 Pi를 처음 띄울 때(기록 읽기만으로도 뜹니다) `127.0.0.1`의 빈 포트에 중계기를 엽니다. 설정은 없습니다. 구독 모델이 든 프로파일이 없으면 포트가 열리지 않습니다.
+- 관문이 여러 대이면 로그인하는 동안 관문 하나의 주소로 직접 붙습니다. 진행 중인 시도는 그 관문의 메모리에만 있어, 코드가 다른 관문으로 가면 409이고 화면은 "로그인을 다시 시작하세요."를 보입니다. 관문이 다시 시작되면 진행 중이던 시도는 사라집니다(저장된 로그인은 그대로입니다).
+- 감사 로그에는 `subscription_login_start`, `subscription_login`, `subscription_login_failed`(`code`에 실패 코드), `subscription_logout`이 남습니다(취소와 코드 제출은 `admin`). URL, 코드, 토큰은 남지 않습니다.
+- 관리 API(관리자 전용, 어느 응답에도 토큰이 없습니다): 상태와 카탈로그 `GET /v1/admin/subscriptions[?runtime=<Pi 버전>&attempt=<시도 id>]`, 로그인 시작 `POST /v1/admin/subscriptions/<제공자>/login`(링크와 사용자 코드는 이 응답에만), 코드 `POST /v1/admin/subscriptions/<제공자>/login/code {"attempt","code"}`, 취소 `DELETE /v1/admin/subscriptions/<제공자>/login {"attempt"}`, 로그아웃은 같은 경로에 `{"logout":true}`. 제공자는 `anthropic`, `openai-codex`입니다.
 
 ### 참고: Pi 1.5 자동 로드 플래그
 
@@ -718,6 +751,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 모델 변경: `PUT /v1/admin/profiles/<이름>/model`. `api`(`openai-completions`, `openai-responses`, `anthropic-messages`, `google-generative-ai`)를 보내지 않으면 저장된 값을 유지합니다(새 provider는 `openai-completions`).
 - 등록부 모델 고르기: `PUT /v1/admin/profiles/<이름>/models {"refs":["<서버>/<모델 ID>",…],"default":"<provider>/<모델 ID>"}`. Pi 1.5 미만 프로파일에 `refs`를 저장하면 422.
 - 모델 서버 등록부: `GET|POST /v1/admin/model-servers`, `PUT|DELETE /v1/admin/model-servers/<이름>`, 모델 목록 불러오기 `POST /v1/admin/model-servers/fetch-models {"name"?,"baseUrl"?,"apiKey"?,"api"?}`.
+- 구독 로그인: `GET /v1/admin/subscriptions`, `POST|DELETE /v1/admin/subscriptions/<제공자>/login`, `POST /v1/admin/subscriptions/<제공자>/login/code`(위 "참고: 구독 로그인"). 등록부 모델 고르기와 만들기의 `refs`에 `anthropic/<모델 ID>`, `openai-codex/<모델 ID>`도 넣습니다.
 - 삭제: `DELETE /v1/admin/profiles/<이름>`(204). 세션 폴더에 세션이 있으면 409.
 - 모델 연결 시험: `POST /v1/admin/profiles/<이름>/model-test`(위 "잘 됐는지 확인하는 방법").
 - 설치된 Pi 버전 목록: `GET /v1/admin/runtimes`.
@@ -1113,6 +1147,7 @@ SIGTERM을 받으면 에이전트 서버는 바로 꺼지지 않고 다음 순�
 - 모든 요청에 TCP keepalive(15초)를 켭니다.
 - 메시지 스트림은 15초마다 신호(핑)가 오므로, 60초 동안 아무것도 오지 않으면 에이전트 서버가 사라진 것으로 보고 끊습니다. 호출자에게는 502 `agent server connection lost` 또는 스트림의 `agent stream interrupted`가 갑니다.
 - 대화 기록 조회와 모델 변경은 실행 중인 답이 끝나기를 조용히 기다리므로 이 제한이 없습니다.
+- 구독 모델이 든 프로파일로 메시지를 보낼 때는 헤더 `x-subscription`에 구독 로그인의 접근 토큰이 함께 갑니다(base64일 뿐 암호화가 아닙니다). `x-internal-token`과 같은 평문 HTTP이므로, 관문과 에이전트 서버가 다른 호스트이면 그 구간은 보호된 망이어야 합니다(3장 "참고: 구독 로그인"). 기록 읽기, 세션 만들기, 중단, 모델 변경에는 붙지 않습니다.
 
 ### 참고: 외부 감시
 
@@ -1149,6 +1184,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
    PI_CLI=<NFS>/agent/runtime/pi/<새 버전>/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js npm run test:pi
    ```
    실제 Pi를 쓰는 시험(`test/contract/*`, `test/agent-server/pi-adapter.test.ts`, `test/agent-server/session-manager.test.ts`)이 모두 통과해야 합니다. 서브에이전트 확장을 쓰는 프로파일이 있으면 그중 `test/contract/subagent-pi.test.ts`(자식 Pi의 경로 차단과 도구 제한)를 꼭 확인합니다. `npm run test:pi`는 실제 Pi를 쓰는 시험 파일만 하나씩 차례로 돌립니다(Windows 11에서 약 2분). `PI_CLI`(시험이 쓸 Pi 실행 파일 경로)를 주지 않으면 `tools/pi-runtime/`의 Pi(`npm run setup:pi`로 설치)를 쓰고, 그것도 없으면 이 시험들은 건너뜁니다. 새 버전을 시험할 때는 위처럼 `PI_CLI`를 꼭 줍니다. `npm test`는 `PI_CLI`가 있을 때만 이 시험들을 돌리고, 다른 시험과 동시에 돌려 시간에 민감한 시험이 가끔 실패할 수 있습니다(`docs/pi-runtime-cautions.md`). `npm test`는 시험 파일을 최대 8개씩만 동시에 돌립니다(`--test-concurrency=8`). 한 번에 뜨는 프로세스가 CPU 스레드 수(20개 스레드 PC에서 최대 약 90개)만큼 늘면 부하 때문에 시험이 가끔, 매번 다른 곳에서 실패하기 때문입니다. 기본값으로 돌리면 둘에 한 번꼴로 실패했고, 8개로 줄이면 여섯 번 모두 통과했으며 걸린 시간은 같았습니다. `node --test`를 직접 부르면 이 제한이 없으니 같은 옵션을 붙입니다. 새 버전을 기본으로 삼으려면 `tools/pi-runtime/package.json`의 버전을 바꾸고 `npm --prefix tools/pi-runtime install --ignore-scripts`로 lock 파일을 다시 만듭니다.
+   구독 로그인(3장 "참고: 구독 로그인")을 쓰면 이 시험을 꼭 돌립니다. `test/contract/subscription-*.test.ts`가 새 버전에서 Pi의 로그인·갱신 객체, 모델 카탈로그, 토큰 엔드포인트 주소를 그대로 찾는지, 세션이 중계기를 거쳐 답하는지 봅니다. 관문은 로그인과 갱신을 `runtime/pi/` 아래 **가장 높은 버전**으로 하므로, 1단계에서 새 버전을 설치한 순간부터 그 버전의 코드로 로그인하고 갱신합니다. 시험이 실패하면 새 버전 폴더를 `runtime/pi/` 밖으로 옮겨 두고 제공자 표(`src/shared/subscription.ts`)를 고칩니다. 서비스 코드까지 바꾸는 갱신이면 에이전트 서버를 관문보다 먼저 올립니다(2장 "서비스 코드를 갱신할 때").
 4. 시험용 프로파일 하나의 `profile.json`에서 `runtimeVersion`만 새 버전으로 바꿔 써 봅니다(새로 뜨는 프로세스부터 적용).
 5. 문제가 없으면 다른 프로파일도 같은 방식으로 올립니다. 문제가 생기면 `runtimeVersion`을 되돌립니다.
 6. **내장 provider 목록을 다시 확인합니다.** 모델 서버 등록부가 거부하는 이름 목록(`src/gateway/pi-providers.ts`)은 새 버전의 `node_modules/@earendil-works/pi-ai/dist/types.d.ts`에 있는 `KnownProvider`와 같아야 합니다. 새로 생긴 이름이 있으면 목록에 더합니다. 이미 그 이름으로 등록된 모델 서버가 있으면 이름을 바꿔 다시 등록하고 프로파일에서 다시 고릅니다.
@@ -1414,7 +1450,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 ### 참고: 감사 로그
 
-- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장).
+- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장), 구독 로그인(event `subscription_login_start`, `subscription_login`, `subscription_login_failed`, `subscription_logout`, 3장).
 - 본문, 키, 비밀번호는 기록하지 않습니다.
 - 파일은 `<NFS>/agent/audit/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`입니다(날짜는 UTC, 관문마다 파일이 따로라 여러 대가 한 파일에 덧붙이지 않습니다). 한 줄이 JSON 하나입니다.
 - 90일이 지난 파일은 시작할 때와 하루마다 지웁니다.
@@ -1459,7 +1495,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 ### 참고: 관리 화면별 안내
 
-- **모델 서버**: 사내 모델 서버를 등록하고(주소, API 종류, 키, 추가 헤더, 호환 설정, 모델 표), **모델 목록 불러오기**로 서버가 알려 주는 모델 ID를 골라 표에 더합니다. 프로파일 편집의 **사용할 모델**에서 체크하고 **기본**을 고른 뒤 저장합니다(3장). 직접 입력하던 모델 설정은 "프로파일 전용 설정 (직접 입력)" 아래에 있고 그대로 동작합니다. 저장하지 않은 편집이 있는 화면을 떠나면 먼저 묻습니다.
+- **모델 서버**: 사내 모델 서버를 등록하고(주소, API 종류, 키, 추가 헤더, 호환 설정, 모델 표), **모델 목록 불러오기**로 서버가 알려 주는 모델 ID를 골라 표에 더합니다. 프로파일 편집의 **사용할 모델**에서 체크하고 **기본**을 고른 뒤 저장합니다(3장). 직접 입력하던 모델 설정은 "프로파일 전용 설정 (직접 입력)" 아래에 있고 그대로 동작합니다(구독 모델만 고른 프로파일에서는 접혀 있습니다). 저장하지 않은 편집이 있는 화면을 떠나면 먼저 묻습니다. 맨 위의 구역 "구독 로그인"은 3장 "참고: 구독 로그인"입니다.
 - **스킬**과 프로파일의 스킬 구역: 3장 "스킬 보관함"과 같습니다. 보관함을 백업할 때는 `agent/skill-library/`도 넣습니다(18장).
 - **MCP**와 프로파일의 MCP 서버 구역: 17장과 같습니다. 등록 목록은 `agent/auth/mcp-servers.json`이라 `auth/` 백업에 들어갑니다(18장).
 - **라이브러리**: 왼쪽 메뉴 "채팅" 아래의 "라이브러리"는 채팅 권한이 있는 모든 사용자에게 보입니다(그래서 일반 사용자에게도 왼쪽 메뉴가 있습니다). 관리자는 "에이전트 설정" 묶음의 "라이브러리"에서 카테고리를 등록합니다. **현황** 화면에는 카테고리별 표가 있습니다. 모두 21장입니다.
@@ -1623,6 +1659,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 
 프로파일에 `read`, `grep`, `find`, `ls` 밖의 도구(`bash`, `write`, `edit` 등)를 줄 때 씁니다. 읽기 도구만 쓰면 건너뜁니다.
 `"isolation": "container"`이면 `allowShellWithoutContainer`는 필요 없습니다(그 값은 `account`에서 셸 도구를 쓸 때만 필요합니다). 프로파일에는 이미지나 네트워크를 적지 않습니다. 그 설정은 에이전트 서버의 환경 변수에만 있습니다.
+컨테이너 프로파일에서는 구독 로그인의 모델(3장 "참고: 구독 로그인")을 쓸 수 없습니다. 넣거나, 구독 모델이 든 프로파일을 `container`로 바꾸면 400 "컨테이너 프로파일에서는 구독 모델을 쓸 수 없습니다."입니다.
 
 ### 준비물
 
@@ -2774,7 +2811,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 | 폴더·파일 | 내용 |
 |---|---|
-| `auth/` | `keys.json`, `users.json`(비밀번호 해시), `model-servers.json`(모델 서버 키), `mcp-servers.json`(MCP 토큰), `limits.json` |
+| `auth/` | `keys.json`, `users.json`(비밀번호 해시), `model-servers.json`(모델 서버 키), `mcp-servers.json`(MCP 토큰), `limits.json`, `subscriptions.json`(구독 로그인 토큰) |
 | `profiles/` | 프로파일. `<프로파일>/agent/models.json`에 모델 서버 접속 키가 들어 있습니다 |
 | `sessions/` | 세션 대화와 `<프로파일>/<id>/uploads/`(첨부 파일), `lease.json.<n>` |
 | `skill-library/` | 스킬 보관함 |
@@ -3982,6 +4019,7 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 - **시작 카드:** **설정** → **시작 카드**에서 카드(제목, 설명, 보낼 글, 프로파일)를 더하고 저장합니다. 빈 채팅 아래에 지금 프로파일에 맞는 카드가 6장까지 보이고, 누르면 보낼 글이 입력 칸에 들어갑니다(보내지는 않습니다). 카드는 데이터 폴더의 `app\start-cards.json`에 있고 이 PC에만 있습니다. 내보내기와 가져오기로 다른 PC에 옮깁니다. 파일이 깨졌으면 카드가 없는 것으로 보이고 **시작 카드**에 까닭이 보이며, 다음에 저장할 때까지 그 파일은 덮어쓰지 않습니다.
 - **찾아보기:** 폴더 경로를 적는 여덟 칸(세션 묶음과 새 세션의 워크스페이스, 세션 추가 경로, 관리 화면 라이브러리의 자료 위치, 프로파일의 추가할 경로) 옆의 **찾아보기**가 Windows 폴더 선택 창을 띄웁니다. 직접 적어도 됩니다. 상위 폴더 아래의 하위 경로 칸에서 그 밖의 폴더를 고르면 넣지 않고 "고른 폴더가 <상위 폴더> 안에 있지 않습니다."를 보입니다.
 - 앱은 켤 때마다 `cowork.env`의 `WEB_DIR`을 설치 폴더의 `resources\app-web`으로 씁니다. 그 폴더에 `index.html`이 없으면(지워졌거나 설치 파일에서 빠짐) `WEB_DIR` 줄을 지우고, 창에는 웹 화면이 뜹니다. 앱 화면과 웹 화면 중 하나를 고르는 설정은 없습니다.
+- **구독 로그인:** **관리** → **모델 서버** 맨 위의 구역 "구독 로그인"에서 웹 화면과 같이 로그인합니다(3장 "참고: 구독 로그인"). "로그인 페이지 열기"는 PC의 기본 브라우저로 열립니다. 앱은 관문과 에이전트 서버를 같은 Windows 계정으로 돌리므로, 셸 도구가 있는 세션과 자유 프로파일 `free`의 세션은 토큰 파일(`nfs\agent\auth\subscriptions.json`)을 읽을 수 있습니다(`docs/subscription-login-cautions.md`).
 - 웹 화면에 새로 생긴 기능은 앱 화면에 저절로 오지 않습니다(`docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md`). 앱 화면에서 확인한 기능과 확인하지 못한 기능은 `desktop/web/docs/parity.md`에 있습니다.
 - 서버 설치(1장부터 16장, `start.bat`·`start.sh`)는 `WEB_DIR`을 쓰지 않으므로 늘 웹 화면입니다.
 

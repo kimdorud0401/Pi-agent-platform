@@ -4,6 +4,8 @@ Windows용 설치 파일 하나로 플랫폼을 이 PC에서만 씁니다. 앱�
 
 이 폴더는 자기 `package.json`을 가집니다(`web/`과 같은 방식). 루트의 `npm ci`, `npm test`, `npm run typecheck`는 Electron을 받지 않습니다.
 
+구독 로그인: 앱 화면의 관리 → 모델 서버 맨 위에 구역 "구독 로그인"이 있고, 프로파일 편집의 "사용할 모델"에 Anthropic·OpenAI 구독 카탈로그의 모델이 모델 서버의 모델과 나란히 나옵니다. "로그인 페이지 열기"는 `main.mjs`의 `setWindowOpenHandler`가 기본 브라우저로 엽니다. 안내는 `docs/runbook.md` 3장 "참고: 구독 로그인"과 25장, 위험은 `docs/subscription-login-cautions.md`(앱에서는 셸이 있는 세션이 토큰 파일을 읽을 수 있습니다).
+
 ## 폴더
 
 | 파일 | 하는 일 |

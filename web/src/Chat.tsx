@@ -120,6 +120,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
           phase: (p) => { if (live) setPhase(p); },
           sleep,
         }, ac.signal);
+        if (live) named();
       } catch (e) { if (live) { setErr(errText(e)); setFix("reload"); } }
       if (live) setRemote(false);
     };
@@ -202,7 +203,10 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     const f = failed.current as ChatErr | null; // set by fail(); TS cannot see that through the closure
     if (!f) { known.current = { users: p.users + 1, last: text }; lastSent.current = { message, files: att }; }
     else if (f.action === "check") { pending.current = p; unsynced.current = true; recover(false); } // once, automatically; never a resend
-    // The server names an unnamed session after its first message: fetch it so the list and header show it.
+    named();
+  };
+  // The server names an unnamed session after its first message: fetch it so the list and header show it (after a turn sent or followed here).
+  const named = () => {
     if (!session.name) {
       api<SessionMeta[]>(`/v1/sessions?profile=${encodeURIComponent(session.profile)}`)
         .then((l) => { const m = l.find((x) => x.id === session.id); if (m?.name) onMeta(m); }, () => {});

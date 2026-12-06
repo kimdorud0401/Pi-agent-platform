@@ -4,7 +4,7 @@ export type Card = { title: string; note: string; text: string; profile: string 
 export type PiBusy = { kind: "install" | "remove"; version: string; since: number };
 export type PiResult = { ok: boolean; text: string };
 export type PiInstalled = { version: string; bundled: boolean; tested: boolean; usedBy: string[]; removeProblem: string };
-export type PiState = { installed: PiInstalled[]; available: { versions: { version: string; tested: boolean }[] } | { error: string }; busy: PiBusy | null; last: PiResult | null };
+export type PiState = { installed: PiInstalled[]; available: { versions: { version: string; tested: boolean; blocked: string }[] } | { error: string }; busy: PiBusy | null; last: PiResult | null };
 export type Cowork = {
   pickFolder(): Promise<string | null>;
   readCards(): Promise<{ cards: Card[]; error?: string }>;

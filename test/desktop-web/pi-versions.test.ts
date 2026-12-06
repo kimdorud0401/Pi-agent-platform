@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { busyText, removeConfirm, testedBadge } from "../../desktop/web/src/admin/pi-versions.ts";
+import { busyText, installConfirm, removeConfirm, takesOverLogin, testedBadge } from "../../desktop/web/src/admin/pi-versions.ts";
 
 test("pi-versions: 진행 중 문구는 설치와 삭제를 나눈다", () => {
   assert.equal(busyText({ kind: "install", version: "1.6.1", since: 0 }), "Pi 1.6.1 버전을 설치하는 중입니다. 몇 분 걸릴 수 있습니다.");
@@ -11,4 +11,15 @@ test("pi-versions: 시험한 버전과 시험하지 않은 버전의 배지, 지
   assert.deepEqual(testedBadge(true), { className: "badge success", text: "시험함" });
   assert.deepEqual(testedBadge(false), { className: "badge warn", text: "시험하지 않은 버전" });
   assert.equal(removeConfirm("1.6.1"), "Pi 1.6.1 버전을 지울까요? 다시 쓰려면 새로 설치해야 합니다.");
+});
+
+test("pi-versions: 설치된 어느 버전보다 높은 버전만 구독 로그인을 넘겨받음(숫자 순서)", () => {
+  assert.equal(takesOverLogin("1.9.0", ["1.8.0", "1.5.2"]), true);
+  assert.equal(takesOverLogin("1.10.0", ["1.9.0", "1.8.0"]), true); // not string order
+  assert.equal(takesOverLogin("2.0.0", ["1.10.0"]), true);
+  assert.equal(takesOverLogin("1.9.0", ["1.10.0", "1.5.2"]), false);
+  assert.equal(takesOverLogin("1.8.0", ["1.8.0"]), false);
+  assert.equal(takesOverLogin("1.6.1", ["1.8.0", "1.5.2"]), false);
+  assert.equal(takesOverLogin("1.9.0", []), false);
+  assert.equal(installConfirm("1.9.0"), "Pi 1.9.0 버전을 설치할까요? 설치된 어느 버전보다 높아, 설치하면 구독 로그인과 갱신이 이 버전의 코드로 바뀝니다.");
 });

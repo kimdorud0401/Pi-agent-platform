@@ -117,6 +117,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     });
     if (!off) return reply.code(204).send();
     begin();
+    raw.write(": ping\n\n"); // the head goes out with the first bytes: a turn with no events yet must not look like a silent server
     raw.on("error", () => {});
     raw.on("close", () => { clearInterval(ping); off(); });
     ping = setInterval(() => { if (!raw.destroyed) raw.write(": ping\n\n"); }, opts.pingMs ?? 15_000);

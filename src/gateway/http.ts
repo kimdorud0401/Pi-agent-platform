@@ -165,7 +165,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     reply.hijack();
     const raw = reply.raw;
     let closed = false;
-    raw.on("close", () => { closed = true; if (!o.keepReading) (up.body as { destroy?: () => void }).destroy?.(); });
+    const gone = () => { closed = true; if (!o.keepReading) (up.body as { destroy?: () => void }).destroy?.(); };
+    raw.on("close", gone);
+    if (raw.destroyed) gone(); // left while the agent server was answering: no close event comes
     raw.on("error", () => {});
     raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     const out = (s: string) => { if (s && !closed) raw.write(s); };

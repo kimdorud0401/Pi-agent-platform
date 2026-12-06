@@ -128,7 +128,9 @@ test("agent-api: 프로파일·세션·메시지·삭제가 선언한 모양대�
   await assert.rejects(api.send({ profile: PROFILE, id: "nope" }, "x"), (e: any) => e instanceof ApiError && e.status === 404);
   await assert.rejects(agentClient({ url, key: "ak_wrong" }).profiles(), (e: any) => e instanceof ApiError && e.status === 401 && e.message === "unauthorized");
 
-  await attachToTurn(api, s);
+  const plain = await api.createSession(PROFILE); // not the lot session: once the lot has a wiki, its overview goes in front of the prompt
+  await attachToTurn(api, plain);
+  await api.deleteSession(plain);
 
   await api.deleteSession(s);
   await assert.rejects(api.send(s, "x"), (e: any) => e.status === 404);

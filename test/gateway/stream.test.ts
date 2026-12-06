@@ -37,12 +37,13 @@ test("GET …/stream: 쉬는 세션은 임대·프로세스 없이 204, 남은 �
   assert.equal((await e.auditLines()).filter((l) => String(l.route).endsWith("/stream")).length, 0);
 });
 
-test("GET …/stream: 도는 턴의 지금까지 사건을 임대 소유 서버에서 받고, 턴이 끝나면 end로 닫힌다(done·error 없음)", async () => {
+test("GET …/stream: 도는 턴의 지금까지 사건을 임대 소유 서버에서 받고, 턴이 끝나면 end로 닫힌다(done·error 없음)", async (t) => {
   const e = await mkEnv({ maxActive: [5, 5] });
   const id = await mine(e);
   const owner = e.agents[1]!.mgr; // not the server the default pick would choose
   const run = owner.send("p1", id, "__partial__");
   run.catch(() => {});
+  t.after(() => owner.abort("p1", id).catch(() => {})); // a failed check must not leave the turn (and app.close()) hanging
   await promptReached(e, "p1", id, "__partial__");
   const s = open(e, `/v1/sessions/p1/${id}/stream`, e.k.alice);
   await until(() => s.text().includes("tool_end"));
@@ -59,12 +60,13 @@ test("GET …/stream: 도는 턴의 지금까지 사건을 임대 소유 서버�
   assert.equal((await e.call("GET", `/v1/sessions/p1/${id}/stream`, e.k.alice)).status, 204);
 });
 
-test("GET …/stream: 호출자가 떠나면 에이전트 서버의 구독도 끊기고, 세션을 지우면 열린 스트림이 end로 닫힌다", async () => {
+test("GET …/stream: 호출자가 떠나면 에이전트 서버의 구독도 끊기고, 세션을 지우면 열린 스트림이 end로 닫힌다", async (t) => {
   const e = await mkEnv({ maxActive: [5] });
   const id = await mine(e);
   const m = e.agents[0]!.mgr;
   const run = m.send("p1", id, "__partial__");
   run.catch(() => {});
+  t.after(() => m.abort("p1", id).catch(() => {})); // a failed check must not leave the turn (and app.close()) hanging
   await promptReached(e, "p1", id, "__partial__");
   const subs = () => (m as any).turns.get(`p1/${id}`)?.subs.size ?? 0;
   const gone = open(e, `/v1/sessions/p1/${id}/stream`, e.k.alice);
@@ -80,13 +82,14 @@ test("GET …/stream: 호출자가 떠나면 에이전트 서버의 구독도 �
   await run.catch(() => {});
 });
 
-test("GET …/messages?live=1: 도는 턴 중에도 바로 답하고, live가 없으면 턴 뒤에 답한다. 에이전트 호출은 live 없이 409", async () => {
+test("GET …/messages?live=1: 도는 턴 중에도 바로 답하고, live가 없으면 턴 뒤에 답한다. 에이전트 호출은 live 없이 409", async (t) => {
   const e = await mkEnv({ maxActive: [5] });
   const id = await mine(e);
   assert.equal((await e.call("GET", `/v1/sessions/p1/${id}/messages?live=1`, e.k.alice)).status, 200); // no turn: as before
   const m = e.agents[0]!.mgr;
   const run = m.send("p1", id, "__partial__");
   run.catch(() => {});
+  t.after(() => m.abort("p1", id).catch(() => {})); // a failed check must not leave the turn (and app.close()) hanging
   await promptReached(e, "p1", id, "__partial__");
   const t0 = Date.now();
   const live = await e.call("GET", `/v1/sessions/p1/${id}/messages?live=1`, e.k.alice);
@@ -102,4 +105,21 @@ test("GET …/messages?live=1: 도는 턴 중에도 바로 답하고, live가 �
   await m.abort("p1", id);
   await run.catch(() => {});
   assert.equal((await waited).status, 200);
+});
+
+test("GET …/stream: 사건이 아직 없는 턴도 바로 200으로 열리고, 끝나면 end만 받는다", async (t) => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mine(e);
+  const m = e.agents[0]!.mgr;
+  const run = m.send("p1", id, "__hang__");
+  run.catch(() => {});
+  t.after(() => m.abort("p1", id).catch(() => {})); // a failed check must not leave the turn (and app.close()) hanging
+  await promptReached(e, "p1", id, "__hang__");
+  const s = open(e, `/v1/sessions/p1/${id}/stream`, e.k.alice);
+  await until(() => s.status() === 200, 2000); // not after the first 15 s ping
+  assert.deepEqual(sseEvents(s.text()), []);
+  await m.abort("p1", id);
+  await s.done;
+  assert.deepEqual(sseEvents(s.text()), [{ type: "end" }]);
+  await run.catch(() => {});
 });

@@ -613,7 +613,7 @@ export class SessionManager {
     await this.stopForRemoval(profile, id);
     await this.orch.halt(profile, id);
     for (const c of (await this.list(profile)).filter((m) => m.parent === id)) {
-      await this.stopForRemoval(profile, c.id);
+      try { await this.stopForRemoval(profile, c.id); } catch (e) { if (e instanceof NotFoundError) continue; throw e; } // gone meanwhile: nothing to do
       await this.wipe(profile, c.id);
     }
     await this.wipe(profile, id);

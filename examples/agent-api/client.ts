@@ -157,7 +157,8 @@ export function agentClient(o: { url: string; key: string }) {
     },
     /**
      * 세션의 기록(Pi의 메시지 목록). 답이 도는 중이면 그 답이 끝날 때까지 기다린다.
-     * live: 기다리지 않고 지금까지를 준다(이번 질문과 끝난 메시지까지. 흘러나오는 중인 글은 없으니 attach로 받는다)
+     * live: 답이 끝나기를 기다리지 않고 지금까지를 준다(끝난 메시지까지. 흘러나오는 중인 글은 없으니 attach로 받는다). 에이전트가 뜨는 중이면
+     * 뜰 때까지, 3초 안에 답하지 않으면 답이 끝날 때까지 기다린다. 이번 질문은 attach의 첫 사건 뒤에 읽어야 확실히 들어 있다
      */
     messages: async (s: { profile: string; id: string }, opt: { live?: boolean } = {}) =>
       (await json<{ messages: unknown[] }>("GET", `${at(s)}/messages${opt.live ? "?live=1" : ""}`)).messages,

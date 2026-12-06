@@ -93,7 +93,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     names(req.params);
     return { ...(await manager.get(req.params.profile, req.params.id)), running: manager.running(req.params.profile, req.params.id) }; // true on the lease owner only
   });
-  // ?live=1: while a turn runs, Pi is asked at once instead of after the turn (session-runner.ts history).
+  // ?live=1: while a turn runs, Pi is asked at once (once the turn's process is up) instead of after the turn (session-runner.ts history).
   app.get<{ Params: P; Querystring: { noWait?: string; live?: string } }>("/internal/sessions/:profile/:id/messages", async (req) => {
     names(req.params);
     return { messages: await manager.history(req.params.profile, req.params.id, req.query.noWait === "1", req.query.live === "1") };

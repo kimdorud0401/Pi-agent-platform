@@ -740,7 +740,7 @@ data: {"type":"error","message":"…","status":503}
 
 보낸 연결을 끊었거나 다른 곳(다른 창, 예약, 메신저, 맡긴 일)이 시작한 답도 볼 수 있다. 규칙과 사건 모양은 `examples/agent-api/README.md`의 "기록 읽기와 도는 답에 다시 붙기"에 있다.
 
-- `GET …/messages?live=1`(A·W `messages(s, { live: true })`): 도는 답을 기다리지 않고 지금까지의 기록을 준다. 흘러나오는 중인 글은 없다.
+- `GET …/messages?live=1`(A·W `messages(s, { live: true })`): 도는 답이 끝나기를 기다리지 않고 지금까지의 기록을 준다. 흘러나오는 중인 글은 없다. 에이전트 프로세스가 뜨는 중이면 뜰 때까지, 에이전트가 3초 안에 답하지 않으면 답이 끝날 때까지 기다린다. 답이 막 시작한 때에는 이번 질문이 아직 없을 수 있다(붙기 스트림의 첫 사건 뒤에 읽으면 있다).
 - `GET …/stream`(A·W `attach(s, onEvent, signal)`): 답이 없으면 204(함수는 `false`). 있으면 지금까지의 사건과 이후 사건(`text`, `tool_start`, `tool_end`)을 보내고, 턴이 끝나면 `{"type":"end"}`로 닫는다. 앞부분을 버렸으면 맨 앞에 `{"type":"gap"}`이 온다. `done`과 `error`는 오지 않으니 `end` 뒤에 기록을 다시 읽는다. 타입은 `client.ts`의 `AttachEvent`다.
 
 ### 7.3 최종 답
@@ -867,7 +867,7 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `GET /v1/sessions?profile=…` | 키, 쿠키 | 프로파일의 내 세션 목록(`lot=…`로 거를 수 있다) | A `sessions`, M `sessions`, W `sessions` |
 | `POST /v1/sessions` | 키, 쿠키 | 세션 만들기. 본문 `profile`(필수), `lot`, `name` | A `createSession`, M `createSession`, W `createSession` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 지금 답을 만드는 중인지(`{ "running": false }`) | 없음 |
-| `GET /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 대화 기록(`{ "messages": [{ "role", "content" }] }`). 답이 도는 동안에는 끝난 뒤에 온다. `?live=1`이면 기다리지 않고 지금까지(7.2) | A `messages`, M `history`, W `messages` |
+| `GET /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 대화 기록(`{ "messages": [{ "role", "content" }] }`). 답이 도는 동안에는 끝난 뒤에 온다. `?live=1`이면 답이 끝나기를 기다리지 않고 지금까지(7.2) | A `messages`, M `history`, W `messages` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/stream` | 키, 쿠키 | 도는 답에 붙기(없으면 204). 7.2 | A `attach`, W `attach` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/tasks` | 키, 쿠키 | 그 세션이 `delegate` 도구로 맡긴 태스크 목록(`{ "tasks": [{ "id", "title", "session", "state", "createdAt", "startedAt", "endedAt", "now", "reason" }] }`, `id`·`title`·`state`·`createdAt` 말고는 있을 때만. `session`은 메시지를 받기 전에 실패해 지운 세션이면 없고, `now`는 도는 동안에만. 기록 파일을 읽지 못하면 200과 읽은 만큼(빈 목록)). 맡긴 적이 없으면 `{ "tasks": [] }`. 일 나눠 맡기기(`docs/runbook.md` 19장, 6장 "참고: 맡긴 일 목록") | A `tasks`, W `tasks` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 메시지 보내기. 7장 | A `send`, M `send`, W `send` |

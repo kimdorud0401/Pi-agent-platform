@@ -1,6 +1,6 @@
 /* Design tokens: dark is the default, the user picks light. Values are the spec's colour table
    (docs/superpowers/specs/2026-12-04-app-screen-design.md); contrast is pinned in test/desktop-web/contrast.test.ts.
-   The accent face (--acc) only on the selected tab, the primary button, the own bubble; --acc-text on links and the selected item's line. */
+   The accent face (--acc) only on the selected tab and the primary button; the own bubble is a soft tint (--acc-soft fill, --acc-border edge); --acc-text on links and the selected item's line. */
 :root {
   color-scheme: dark;
   --bg: #17131A;
@@ -11,11 +11,12 @@
   --edge: #7A6B83;
   --text: #ECE6EE;
   --dim: #A89BB0;
-  --acc: #C2187A;
-  --acc-hover: #AD156D;
+  --acc: #9C3A74;
+  --acc-hover: #8A3166;
   --acc-text: #E86BB0;
   --acc-ink: #FFFFFF;
-  --acc-soft: rgb(194 24 122 / 0.16);
+  --acc-soft: rgb(156 58 116 / 0.18);
+  --acc-border: rgb(156 58 116 / 0.38);
   --danger: #F08C8C;
   --danger-soft: rgb(240 140 140 / 0.1);
   --danger-border: rgb(240 140 140 / 0.4);
@@ -60,11 +61,12 @@
   --edge: #8F818E;
   --text: #241A26;
   --dim: #6F6272;
-  --acc: #A8136A;
-  --acc-hover: #8C1059;
+  --acc: #93336C;
+  --acc-hover: #7F2A5C;
   --acc-text: #A8136A;
   --acc-ink: #FFFFFF;
-  --acc-soft: rgb(168 19 106 / 0.09);
+  --acc-soft: rgb(147 51 108 / 0.09);
+  --acc-border: rgb(147 51 108 / 0.38);
   --danger: #B42626;
   --danger-soft: rgb(180 38 38 / 0.07);
   --danger-border: rgb(180 38 38 / 0.35);
@@ -281,10 +283,9 @@ button.pick { /* a list entry; the .pick row around a path field and its 찾아�
 .msg { position: relative; min-width: 0; overflow-wrap: anywhere; }
 .msg.user {
   align-self: flex-end; max-width: min(78%, 620px); padding: 10px 14px;
-  background: var(--acc); border: 1px solid var(--acc); border-radius: var(--r-lg); color: var(--acc-ink);
+  background: var(--acc-soft); border: 1px solid var(--acc-border); border-radius: var(--r-lg); color: var(--text);
   white-space: pre-wrap; font-size: var(--fs-md); line-height: 1.55;
 }
-.msg.user ::selection { background: var(--acc-ink); color: var(--acc); }
 /* the answer is plain text on the page, the full reading column wide (like ChatGPT); flow-root holds the 26px gutter float so an empty or one-line answer does not collapse */
 .msg.assistant { align-self: stretch; display: flow-root; padding: 4px 0; font-size: var(--fs-md); line-height: 1.55; }
 .msg.note { align-self: flex-start; font-size: var(--fs-xs); color: var(--dim); padding: 2px var(--s-2); border: 1px dashed var(--edge); border-radius: var(--r); }
@@ -488,10 +489,6 @@ section.lib-view:focus-visible { outline-offset: -2px; }
 /* B2/B3: message time and tokens, edit and regenerate buttons */
 .msg .meta { display: block; margin-top: var(--s-1, 4px); font-size: var(--fs-xs); color: var(--dim); }
 .msg .msg-act { margin-top: var(--s-2); margin-right: var(--s-2); }
-.msg.user .meta { color: var(--acc-ink); }
-.msg.user :focus-visible { outline-color: var(--acc-ink); }
-.msg.user .msg-act { background: transparent; border-color: var(--acc-ink); color: var(--acc-ink); }
-.msg.user .msg-act:hover:not(:disabled) { background: rgb(255 255 255 / .14); }
 .msg.user .msg-act { display: block; margin: var(--s-2) 0 0 auto; } /* own line: the bubble keeps the text's line breaks */
 .list > li.in { padding-left: var(--s-3); }
 .list > li.ws { padding: 5px var(--s-2); margin-top: var(--s-1); color: var(--text); font-size: var(--fs-sm); font-weight: 600; gap: var(--s-1); }

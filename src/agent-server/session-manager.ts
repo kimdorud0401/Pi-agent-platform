@@ -8,7 +8,7 @@ import { readJson, writeJson } from "../shared/json-file.ts";
 import { overlap, resolveReal, RUN_DIR_MARKERS } from "../shared/extra-paths.ts";
 import type { ExtraPath } from "../shared/extra-paths.ts";
 import { listModelRefs, splitRef } from "../shared/models.ts";
-import { assertName, ATTACH_MARK, uploadName } from "../shared/names.ts";
+import { assertName, ATTACH_MARK, AUTO_NAME_MAX, cleanName, NAME_MAX, uploadName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { loadProfile } from "../shared/profile.ts";
 import type { SessionMeta } from "../shared/types.ts";
@@ -24,6 +24,7 @@ import { bundleNames } from "./scripts.ts";
 import type { SendOptions, SendResult } from "./session-runner.ts";
 import { withSubscription } from "./subscription-inject.ts";
 import type { Relay } from "./subscription-relay.ts";
+import { createOrchestration, type TaskRecord } from "./orchestration.ts";
 
 export type ManagerConfig = StartConfig & {
   serverId: string; addr: string; maxActive: number;
@@ -37,12 +38,7 @@ export class NotFoundError extends Error {
   statusCode = 404;
 }
 
-export const NAME_MAX = 100, AUTO_NAME_MAX = 40;
-// One line, no control characters, at most max characters (code points, so a cut never splits an emoji); longer gets "…".
-export function cleanName(text: string, max: number): string {
-  const chars = Array.from(text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim());
-  return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : chars.join("");
-}
+export { AUTO_NAME_MAX, cleanName, NAME_MAX } from "../shared/names.ts";
 export class NotOwnerError extends Error {
   statusCode = 409;
   ownerAddr: string;
@@ -108,6 +104,7 @@ export class SessionManager {
   private stopped = false;
   private usageQ: Promise<void> = Promise.resolve(); // never rejects
   private usageWarnAt = -Infinity;
+  private orch: ReturnType<typeof createOrchestration>;
   private metaCache = new Map<string, { key: string; meta: SessionMeta }>(); // `profile/id`; list() only, never trusted without a stat (other servers write meta.json over NFS)
 
   constructor(cfg: ManagerConfig) {
@@ -124,6 +121,11 @@ export class SessionManager {
       return a;
     };
     this.adapter = withSubscription({ start: (s) => pick(s).start(s) }, cfg.relay);
+    // Built without ALLOW_ORCHESTRATION too: GET .../tasks still reads records written while it was on (the numbers are then unused).
+    this.orch = createOrchestration(cfg.orchestration ?? { maxParallel: 4, maxChildren: 20, taskTimeoutSec: 1800 }, {
+      sessionDir: (profile, id) => this.p.sessionDir(profile, id), get: (profile, id) => this.get(profile, id), create: (i) => this.create(i),
+      send: (profile, id, message, opts) => this.send(profile, id, message, opts), release: (profile, id) => this.releaseIdle(profile, id), ...(cfg.log ? { log: cfg.log } : {}),
+    });
   }
 
   get activeCount(): number {
@@ -316,11 +318,23 @@ export class SessionManager {
     const [profile, meta] = await Promise.all([loadProfile(this.p, profileName), readJson<SessionMeta>(this.metaFile(profileName, id))]);
     if (!meta) throw new NotFoundError(`session "${id}" not found`);
     if (profile.isolation === "account" && profile.allowShellWithoutContainer) this.cfg.log?.(`session ${profileName}/${id} started with shell tools and no container`);
-    return this.sessionStart.specFor(profile, meta);
+    return this.sessionStart.specFor(profile, meta, (args, signal) => this.orch.handle(profileName, id, args, signal));
   }
 
-  // What the screen may offer, as confinement.ts answers; free: the profile's sessions run unconfined here.
-  async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean }> {
+  // A delegated child that answered: its process goes now instead of holding a MAX_ACTIVE slot until the idle timeout. Not while anything else uses the session.
+  private async releaseIdle(profile: string, id: string): Promise<void> {
+    const h = this.held.get(`${profile}/${id}`);
+    if (h && h.ops === 0) await this.drop(h);
+  }
+
+  // The delegated tasks of a parent session (orchestration.ts); [] for a session that never delegated.
+  async tasks(profile: string, id: string): Promise<TaskRecord[]> {
+    await this.get(profile, id); // 404 for a missing session; checks the names
+    return this.orch.list(profile, id);
+  }
+
+  // What the screen may offer, as confinement.ts answers; free: the profile's sessions run unconfined here; orchestration/orchestrate: only with ALLOW_ORCHESTRATION.
+  async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean; orchestration?: true; orchestrate?: boolean }> {
     this.notStopped();
     assertName("profile", profile);
     const pr = await loadProfile(this.p, profile);
@@ -341,7 +355,8 @@ export class SessionManager {
   }
 
   // The answer is the meta plus free: true for a free profile's session (for the gateway's audit; never written to meta.json).
-  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[]; workspace?: string; group?: string }): Promise<SessionMeta & { free?: true }> {
+  // parent, task: set only by the delegate tool (orchestration.ts); the internal HTTP body cannot carry them.
+  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[]; workspace?: string; group?: string; parent?: string; task?: string }): Promise<SessionMeta & { free?: true }> {
     this.notStopped();
     assertName("profile", input.profile);
     if (input.lot !== undefined) assertName("lot", input.lot);
@@ -355,7 +370,7 @@ export class SessionManager {
     const meta: SessionMeta = {
       id, profile: input.profile, owner: input.owner,
       ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}), ...(extra.length ? { extraPaths: extra } : {}), ...(input.workspace ? { workspace: input.workspace } : {}),
-      ...(input.group ? { group: input.group } : {}), filesDir: "pi", createdAt: now, lastUsedAt: now,
+      ...(input.group ? { group: input.group } : {}), ...(input.parent ? { parent: input.parent } : {}), ...(input.task ? { task: input.task } : {}), filesDir: "pi", createdAt: now, lastUsedAt: now,
     };
     await mkdir(piFilesDir(this.p.sessionDir(input.profile, id), meta), { recursive: true });
     await writeJson(this.metaFile(input.profile, id), meta);
@@ -580,5 +595,6 @@ export class SessionManager {
     await this.drop(h); // runner stopped, renewing stopped
     await rm(this.p.sessionDir(profile, id), { recursive: true, force: true });
     this.sessionStart.forget(profile, id);
+    this.orch.forget(profile, id);
   }
 }

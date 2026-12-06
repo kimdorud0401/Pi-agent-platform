@@ -2,7 +2,7 @@
 
 일 나눠 맡기기(오케스트레이션)는 자유 프로파일의 세션(오케스트레이터)이 `delegate` 도구로 태스크 여러 개를 맡기면, 에이전트 서버가 같은 프로파일의 실제 자식 세션을 만들어 돌리고 결과를 모아 돌려주는 기능입니다. 에이전트 서버에 `ALLOW_ORCHESTRATION=1`(그리고 `ALLOW_FREE_PROFILES=1`)이 있고 프로파일의 `profile.json`에 `"orchestrate": true`가 있어야 합니다. 데스크탑 앱은 자기 서버에 이 설정을 켭니다. "맡긴 일" 화면은 앱 화면(`desktop/web`)에만 있습니다.
 
-설정 방법은 `docs/runbook.md` 19장 "일 나눠 맡기기"와 25장 "일 나눠 맡기기", 설계는 `docs/superpowers/specs/2026-12-06-app-orchestration-design.md`에 있습니다. 이 문서는 운영에 올리기 전에 알아야 할 위험과 확인하지 않은 것을 모읍니다. 서버 문구는 `src/agent-server/orchestration.ts`, `session-start.ts`, `src/gateway/admin.ts`에서, 화면 문구는 `desktop/web/src/Tasks.tsx`, `tasks.ts`, `Chat.tsx`, `admin/Profiles.tsx`에서 옮겼습니다.
+설정 방법은 `docs/runbook.md` 19장 "일 나눠 맡기기"와 25장 "일 나눠 맡기기", `docs/ops-manual.html` 7.18절과 15.9절, 설계는 `docs/superpowers/specs/2026-12-06-app-orchestration-design.md`에 있습니다. 이 문서는 운영에 올리기 전에 알아야 할 위험과 확인하지 않은 것을 모읍니다. 서버 문구는 `src/agent-server/orchestration.ts`, `session-start.ts`, `src/gateway/admin.ts`에서, 화면 문구는 `desktop/web/src/Tasks.tsx`, `tasks.ts`, `Chat.tsx`, `admin/Profiles.tsx`에서 옮겼습니다.
 
 ## 용어 풀이
 
@@ -105,7 +105,7 @@
 
 ## 확인하지 않은 것
 
-- **Pi가 `delegate`를 여러 번 동시에 부르는 경우:** 확인하지 않았습니다. 같은 부모의 동시 호출은 한 기록과 실행 자리를 나눠 쓰므로 한도는 부모 단위로 지켜집니다(단위 시험 없음, 코드로 읽음).
+- **Pi가 `delegate`를 여러 번 동시에 부르는 경우:** 확인하지 않았습니다. 같은 부모의 동시 호출은 한 기록과 실행 자리를 나눠 쓰므로 한도는 부모 단위로 지켜집니다(코드로 읽음. 같은 부모의 동시 호출을 다루는 시험은 없음).
 - **여러 대 배치:** 시험하지 않았습니다. `GET …/tasks`는 관문이 그 세션을 맡은 서버로 보냅니다. 임대가 다른 서버로 넘어가 그 서버가 답하면, 다른 서버에서 도는 태스크를 파일에서 읽어 `failed`(`agent server restarted`)로 잘못 보일 수 있습니다(코드로 읽음).
 - **토큰 만료 중의 자식:** 위 "구독 토큰"의 만료 안내는 코드로 읽었습니다.
 - **Linux와 실제 모델:** 실제 모델로 돌리지 않았습니다. 시험은 가짜 모델과 가짜 제공자만 썼습니다.

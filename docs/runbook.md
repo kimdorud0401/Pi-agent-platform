@@ -85,6 +85,7 @@
 | 예약 | 정해진 때에 정해진 프로파일로 세션을 하나 만들어 정해진 글을 보내고, 답을 정해진 곳에 전하는 약속 하나. 관리자만 만들고 고칩니다(24장) |
 | 깨움 | 예약을 실행하게 하는 일. 정해진 시각이 되는 것(매일 몇 시, N분마다)과 한 카테고리의 항목 위키가 갱신되는 것 두 가지가 있습니다 |
 | 추가 경로 | 세션이 자기 세션 폴더 밖에서 읽거나 쓸 수 있게 허락한 폴더(19장) |
+| 일 나눠 맡기기, `delegate` | 자유 프로파일의 세션(오케스트레이터)이 `delegate` 도구로 태스크를 같은 프로파일의 새 세션(자식 세션)들에 맡기고 결과를 모으는 기능(19장 "일 나눠 맡기기") |
 | 워크스페이스 | 세션의 작업 폴더를 세션 폴더 대신 정한 폴더(19장) |
 | 세션 묶음 | 한 사용자가 한 프로파일 안에서 세션을 모아 두는 이름 붙은 단위. 워크스페이스를 가지면 그 묶음에서 만드는 세션의 워크스페이스가 됩니다(11장 "참고: 세션 묶음") |
 | 코드 저장소 | 세션이 `code_at` 도구로 읽는 git 저장소(20장) |
@@ -605,6 +606,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - `isolation`: `"account"`(기본) 또는 `"container"`. `"container"`는 세션을 컨테이너 안에서 실행합니다(13장). 에이전트 서버에 컨테이너 설정(`CONTAINER_*`)이 없으면 세션을 시작할 때 422로 거절됩니다.
 - `allowShellWithoutContainer`: 불리언, 기본 `false`.
 - `free`: 불리언, 기본 `false`. 자유 프로파일입니다. `true`이고 에이전트 서버에 `ALLOW_FREE_PROFILES=1`이 있으면 세션이 경로 차단과 도구 제한 없이 돕니다. `"isolation": "container"`와 함께 쓰면 422입니다(19장 "자유 프로파일").
+- `orchestrate`: 불리언, 기본 `false`. 일 나눠 맡기기입니다. `true`이고 에이전트 서버에 `ALLOW_ORCHESTRATION=1`(그리고 `ALLOW_FREE_PROFILES=1`)이 있으면 부모가 없는 세션이 `delegate` 도구를 받습니다. `"free": true` 없이 켜면 422 `profile "<이름>": orchestrate needs free: true`, 불리언이 아니면 422 `profile "<이름>": orchestrate must be a boolean`입니다(19장 "일 나눠 맡기기").
 - `attachLotSummary`: 불리언, 기본 `true`. lot 세션의 메시지마다 lot 요약을 붙입니다(6장).
 - `idleTimeoutSec`: 양수, 기본 600. 요청이 없으면 이 시간(초) 뒤 Pi 프로세스를 내립니다.
 - `responseSchema`: 선택, JSON Schema 객체. 넣으면 답은 이 형식에 맞는 JSON이어야 합니다. 맞지 않으면 서버가 형식을 알려 주며 한 번 다시 묻고, 그래도 맞지 않으면 502 `agent response does not match the response schema`로 끝납니다. MCP `send_message`의 결과에는 `structured`로도 옵니다.
@@ -830,6 +832,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 등록부 모델 고르기: `PUT /v1/admin/profiles/<이름>/models {"refs":["<서버>/<모델 ID>",…],"default":"<provider>/<모델 ID>"}`. Pi 1.5 미만 프로파일에 `refs`를 저장하면 422.
 - 모델 서버 등록부: `GET|POST /v1/admin/model-servers`, `PUT|DELETE /v1/admin/model-servers/<이름>`, 모델 목록 불러오기 `POST /v1/admin/model-servers/fetch-models {"name"?,"baseUrl"?,"apiKey"?,"api"?}`.
 - 구독 로그인: `GET /v1/admin/subscriptions`, `POST|DELETE /v1/admin/subscriptions/<제공자>/login`, `POST /v1/admin/subscriptions/<제공자>/login/code`(위 "참고: 구독 로그인"). 등록부 모델 고르기와 만들기의 `refs`에 `anthropic/<모델 ID>`, `openai-codex/<모델 ID>`도 넣습니다.
+- 일 나눠 맡기기: `PUT /v1/admin/profiles/<이름> {"profileJson":{…,"orchestrate":true}}`로 켭니다. 저장된 값이 `true`가 아니었을 때만 살아 있는 에이전트 서버마다 `GET /internal/health`를 2초 제한으로 묻고, 답한 서버가 없거나 답한 서버 가운데 `ALLOW_ORCHESTRATION=1`이 없는 서버가 있으면 422 `orchestration is not allowed on this server (ALLOW_ORCHESTRATION)`입니다. 이미 켜진 프로파일의 다른 수정과 복사(`{"name","from"}`)는 묻지 않습니다(19장 "일 나눠 맡기기").
 - 삭제: `DELETE /v1/admin/profiles/<이름>`(204). 세션 폴더에 세션이 있으면 409.
 - 모델 연결 시험: `POST /v1/admin/profiles/<이름>/model-test`(위 "잘 됐는지 확인하는 방법").
 - 설치된 Pi 버전 목록: `GET /v1/admin/runtimes`.
@@ -969,6 +972,10 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `SCRIPT_ROOT` | 아니오 | `<NFS>/agent/run_script` | 스크립트 묶음 폴더들이 있는 스크립트 뿌리(23장). 기본 위치에 폴더가 없으면 묶음이 없는 것으로 보고 정상 시작합니다. 직접 준 값이 절대 경로가 아니거나, 있는 폴더가 아니거나, `EXTRA_PATH_ROOTS`·`LIBRARY_ROOTS`·`LOCAL_RUN_DIR`·세션 폴더·프로파일 폴더·`LOG_ROOT`·lot과 라이브러리 결과 폴더·`code/`와 겹치면 시작 실패. 관문과 로그 구조화 서비스도 이 값을 읽어 겹치는 라이브러리 원본을 막으므로 세 서비스에 같은 값을 줍니다(23장) |
 | `SCRIPT_TIMEOUT_SEC` | 아니오 | 300 | `run_script` 한 번의 제한 시간(초). 1~86400. 넘으면 프로세스 트리를 끝냅니다 |
 | `ALLOW_FREE_PROFILES` | 아니오 | 끔 | `1`이면 이 서버에서 자유 프로파일(`profile.json`의 `"free": true`)의 세션이 시작됩니다. 다른 값이거나 없으면 그 세션을 만들 때와 시작할 때 422입니다(19장 "자유 프로파일"). 모든 에이전트 서버에 같은 값을 줍니다 |
+| `ALLOW_ORCHESTRATION` | 아니오 | 끔 | `1`이면 `"orchestrate": true`인 자유 프로파일의 부모 없는 세션이 `delegate` 도구를 받습니다(19장 "일 나눠 맡기기"). `ALLOW_FREE_PROFILES=1`도 있어야 쓸모가 있습니다. 없으면 시작할 때 로그에 `ALLOW_ORCHESTRATION=1 has no effect without ALLOW_FREE_PROFILES=1: only free profiles delegate`가 남습니다. 관문은 이 값을 읽지 않고, 프로파일에서 켜는 저장 때 에이전트 서버의 health로 묻습니다. 모든 에이전트 서버에 같은 값을 줍니다 |
+| `ORCH_MAX_PARALLEL` | 아니오 | 4 | 부모 세션 하나에서 동시에 도는 태스크 수. 1~64. `ALLOW_ORCHESTRATION=1`일 때만 읽고, 범위 밖이면 시작 실패 `ORCH_MAX_PARALLEL must be an integer between 1 and 64, got "<값>"` |
+| `ORCH_MAX_CHILDREN` | 아니오 | 20 | 부모 세션 하나가 맡길 수 있는 태스크의 합계(실패한 것 포함). 1~1000. 읽는 조건과 실패 문구는 위와 같습니다 |
+| `ORCH_TASK_TIMEOUT_SEC` | 아니오 | 1800 | 태스크 하나의 시간 제한(초). 1~86400. 읽는 조건과 실패 문구는 위와 같습니다 |
 
 주의: `SESSION_RETENTION_DAYS`를 켜기 전에 관리 화면 **세션**에서 지워질 대상을 확인합니다. 지운 세션은 되돌릴 수 없습니다.
 
@@ -1126,6 +1133,24 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
 - **기준 세션과 세션 복사 기능은 없어졌습니다.** 예전에 만든 기준 세션(`lot-<lot>`)과 복사본은 `meta.json`에 `kind`(`base`/`copy`)와 `source`가 남아 있어도 무시하고(응답에는 보일 수 있습니다), 그 `owner`의 일반 세션으로 동작합니다(목록, 메시지, 삭제는 소유자와 관리자만). 예전 기준 세션을 모두가 보던 일은 더 없습니다. 필요 없으면 관리 화면에서 지웁니다. `users.json`·`keys.json`에 남은 `canWriteBaseSession`도 무시하고 API에 내보내지 않으며 다음에 쓸 때 사라집니다.
 - `<NFS>/agent/lots/<lot>/wiki/overview.md`(없으면 예전 `summary.md`)가 일반 파일로 있으면(심볼릭 링크는 붙이지 않습니다) 그 lot 세션의 메시지마다 앞 16 KB가 `[lot 현황 요약]`으로 붙습니다(프로파일의 `attachLotSummary`가 켜져 있을 때).
 - 메시지 글은 1,000,000자까지, 제한 시간 `timeoutSec`은 1~3600초입니다.
+- 다른 세션이 `delegate` 도구로 맡겨 만든 세션(19장 "일 나눠 맡기기")의 세션 정보에는 `parent`(맡긴 세션의 id)와 `task`(태스크 제목)가 있습니다. 보통 세션에는 둘 다 없습니다. `GET /v1/sessions`, MCP `list_sessions` 등 세션 정보를 주는 모든 응답에 같습니다.
+
+### 참고: 맡긴 일 목록
+
+`GET /v1/sessions/<프로파일>/<id>/tasks`는 그 세션이 `delegate` 도구로 맡긴 태스크를 줍니다(19장 "일 나눠 맡기기").
+
+```sh
+curl -s $GW/v1/sessions/<프로파일>/<ID>/tasks -H "Authorization: Bearer $KEY"
+```
+
+- 권한은 메시지 보내기, 중단과 같습니다. 소유자와 관리자만 읽습니다. 남의 세션이나 쓸 수 없는 프로파일은 403, 없는 세션은 404, 인증이 없으면 401입니다.
+- 답은 200 `{"tasks":[…]}`입니다. 맡긴 적이 없는 세션은 `{"tasks":[]}`입니다. 에이전트 서버에 `ALLOW_ORCHESTRATION`이 없어도 답합니다(켜져 있을 때 쓴 기록을 읽습니다).
+- 태스크 하나는 `{ "id", "title", "session"?, "state", "createdAt", "startedAt"?, "endedAt"?, "now"?, "reason"? }`입니다.
+  - `session`: 자식 세션 id. 자식을 만든 뒤에만 있습니다.
+  - `state`: `queued`(차례를 기다림), `running`, `done`, `failed`, `stopped`, `timeout`.
+  - `now`: 도는 동안 지금 하는 일. 자식이 도구를 시작하면 `tool: <도구 이름>`, 글을 내면 답의 끝 200자입니다.
+  - `reason`: 실패, 멈춤, 시간 초과의 까닭. 서버 문구 그대로입니다(예: `run aborted`, `stopped before it started`, `agent server restarted`, `server is at its active process limit`, `request timed out after <초>s`).
+- 관문은 그 세션을 맡은 에이전트 서버로 넘깁니다. 그 서버는 도구 호출이 도는 동안 메모리의 기록을, 아니면 부모 세션 폴더의 `tasks.json`을 줍니다. 파일에서 읽은 `queued`·`running`은 앞 프로세스가 끊긴 것이므로 `failed`(`agent server restarted`)로 답합니다.
 
 ### 참고: 모델 바꾸기의 자세한 동작
 
@@ -1555,6 +1580,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 ### 참고: 감사 로그
 
 - 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장), 구독 로그인(event `subscription_login_start`, `subscription_login`, `subscription_login_failed`, `subscription_logout`, 3장), 확장 보관함 npm 설치의 결과(event `extension_install`, `extension_install_failed`와 `code`, 3장 "참고: 확장 보관함").
+- `delegate` 도구가 만든 자식 세션(19장 "일 나눠 맡기기")은 관문을 거치지 않으므로 감사 로그에 `session_paths` 줄이 없습니다. 에이전트 서버 로그에 `delegate profile=<프로파일> parent=<부모 id> child=<자식 id> owner=<URL 인코딩한 소유자>` 한 줄이 남습니다.
 - 본문, 키, 비밀번호는 기록하지 않습니다.
 - 파일은 `<NFS>/agent/audit/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`입니다(날짜는 UTC, 관문마다 파일이 따로라 여러 대가 한 파일에 덧붙이지 않습니다). 한 줄이 JSON 하나입니다.
 - 90일이 지난 파일은 시작할 때와 하루마다 지웁니다.
@@ -1732,7 +1758,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | 도구 | 입력 | 결과 |
 |---|---|---|
 | `list_profiles` | 없음 | 쓸 수 있는 프로파일 목록 `profiles` |
-| `list_sessions` | `profile`, 선택 `lot` | 본인 세션 목록 `sessions`(관리자는 전체) |
+| `list_sessions` | `profile`, 선택 `lot` | 본인 세션 목록 `sessions`(관리자는 전체). 다른 세션이 맡겨 만든 세션에는 `parent`와 `task`가 있습니다(19장 "일 나눠 맡기기") |
 | `create_session` | `profile`, 선택 `lot`, `name` | 만든 세션 정보 |
 | `send_message` | `profile`, `id`, `message`, 선택 `timeoutSec`(1~3600) | 답 `text`(끝날 때까지 기다립니다). 프로파일에 `responseSchema`가 있으면 `structured`도 옵니다 |
 | `get_history` | `profile`, `id` | 메시지 기록 `messages` |
@@ -3077,7 +3103,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 - `allowSessionPaths`가 `true`이면 사용자가 세션을 만들 때 루트를 고르고 그 아래 경로를 입력합니다(최대 8개, 같은 모양). 프로파일의 8개와 세션의 8개는 따로 셉니다. 같은 폴더를 양쪽에 적으면 하나로 합쳐집니다.
 - 웹과 API에서 세션을 만들 때만 할 수 있습니다. MCP `create_session` 도구로는 붙일 수 없습니다(12장).
-- `GET /v1/extra-paths?profile=<프로파일>`은 호출자가 그 프로파일을 쓸 수 있을 때 `{ roots, sessionPaths, container, workspace, free }`를 돌려줍니다. `sessionPaths`는 서버에 루트가 있고 프로파일의 `allowSessionPaths`가 `true`이며 자유 프로파일이 아닐 때만 `true`입니다. `container`는 그 프로파일이 컨테이너에서 도는지 알려 줍니다. `workspace`는 아래 워크스페이스 절에, `free`는 아래 "자유 프로파일" 절에 있습니다.
+- `GET /v1/extra-paths?profile=<프로파일>`은 호출자가 그 프로파일을 쓸 수 있을 때 `{ roots, sessionPaths, container, workspace, free }`를 돌려줍니다. `sessionPaths`는 서버에 루트가 있고 프로파일의 `allowSessionPaths`가 `true`이며 자유 프로파일이 아닐 때만 `true`입니다. `container`는 그 프로파일이 컨테이너에서 도는지 알려 줍니다. `workspace`는 아래 워크스페이스 절에, `free`는 아래 "자유 프로파일" 절에 있습니다. 에이전트 서버에 `ALLOW_ORCHESTRATION=1`이 있으면 `orchestration: true`와 `orchestrate`가 더해집니다(아래 "일 나눠 맡기기"). 없으면 두 칸이 없습니다.
 - `POST /v1/sessions`는 `extraPaths` 필드를 받습니다. 세션의 추가 경로는 요청에만 있고, 세션 응답(`POST`·`GET /v1/sessions`, 이름·모델 바꾸기의 답, MCP `list_sessions`·`create_session`)에는 담기지 않습니다. 응답에는 `workspace`가 그대로 남습니다. 에이전트 서버와 `meta.json`은 경로를 그대로 저장하고 씁니다.
 - `allowSessionPaths`를 나중에 끄면, 그 설정으로 만들어진 세션은 다음 시작 때 422 `this profile no longer takes session paths; create a new session`으로 거절됩니다. 그 세션은 새로 만들어야 합니다.
 
@@ -3180,6 +3206,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 에이전트 서버 로그에 세션을 시작할 때마다 `session <프로파일>/<id> started as a free profile: no path guard, every tool` 한 줄이 남습니다.
 - 세션 만들기는 감사 로그에 `session_paths`(`"free": "1"`)로 남습니다. 웹, `POST /v1/sessions`, MCP `create_session`, 메신저 연결 모두 같습니다.
 - 위키 실행(로그 구조화 서비스)은 자유 프로파일을 써도 경로 차단을 그대로 받습니다.
+- 프로파일에 `"orchestrate": true`를 더하면 세션이 `delegate` 도구로 같은 프로파일의 자식 세션들에 일을 맡길 수 있습니다(아래 "일 나눠 맡기기"). 자식 세션도 자유 프로파일의 세션이지만 관문을 거치지 않고 만들어지므로 `session_paths` 감사 줄이 없습니다.
 
 #### 거절되는 경우
 
@@ -3192,7 +3219,43 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 #### 일반 프로파일로 되돌릴 때
 
-이미 있는 세션은 그대로 두고, 다음에 시작할 때 새 설정을 따릅니다. 자유 프로파일일 때 잡은 워크스페이스가 일반 규칙에 맞지 않으면(루트 밖, 금지 구역, 또는 `sessionWorkspace`가 꺼짐) 위 워크스페이스 절 "거절되는 경우"의 시작할 때 422(`this profile no longer takes a workspace; create a new session` 또는 `extra path "<경로>" is not an existing directory inside an allowed root`)로 시작하지 않습니다. 그 세션은 새로 만듭니다. 일반 프로파일을 자유 프로파일로 바꾸면 그 전에 만든 세션에는 `free` 감사 줄이 없습니다.
+이미 있는 세션은 그대로 두고, 다음에 시작할 때 새 설정을 따릅니다. 자유 프로파일일 때 잡은 워크스페이스가 일반 규칙에 맞지 않으면(루트 밖, 금지 구역, 또는 `sessionWorkspace`가 꺼짐) 위 워크스페이스 절 "거절되는 경우"의 시작할 때 422(`this profile no longer takes a workspace; create a new session` 또는 `extra path "<경로>" is not an existing directory inside an allowed root`)로 시작하지 않습니다. 그 세션은 새로 만듭니다. 일반 프로파일을 자유 프로파일로 바꾸면 그 전에 만든 세션에는 `free` 감사 줄이 없습니다. `"orchestrate": true`인 프로파일은 `orchestrate`를 먼저 끄거나 함께 꺼야 일반 프로파일로 저장됩니다(아래 "일 나눠 맡기기").
+
+### 일 나눠 맡기기
+
+자유 프로파일의 세션(오케스트레이터)이 `delegate` 도구로 태스크 여러 개를 맡기면, 에이전트 서버가 같은 프로파일의 자식 세션을 태스크마다 만들어 돌리고 결과를 모아 그 도구의 답으로 돌려줍니다. 자식 세션은 보통 세션이라 열어 읽고 이어서 말할 수 있습니다. 데스크탑 앱은 이 설정을 켜고 뜨며, "맡긴 일" 화면은 앱 화면에만 있습니다(25장 "일 나눠 맡기기"). 남은 위험은 `docs/orchestration-cautions.md`, 설계는 `docs/superpowers/specs/2026-12-06-app-orchestration-design.md`에 있습니다. 확장이 띄우는 자식 Pi(`extensions/subagent`)와 달리 맡긴 일마다 실제 세션이 생깁니다.
+
+#### 켜는 법
+
+1. 에이전트 서버 환경 변수에 `ALLOW_FREE_PROFILES=1`과 `ALLOW_ORCHESTRATION=1`을 적고 다시 시작합니다. 모든 에이전트 서버에 같은 값을 줍니다. 숫자는 `ORCH_MAX_PARALLEL`, `ORCH_MAX_CHILDREN`, `ORCH_TASK_TIMEOUT_SEC`로 바꿉니다(4장 "참고: 에이전트 서버 환경 변수").
+2. 자유 프로파일(위 "자유 프로파일")의 `profile.json`에 `"orchestrate": true`를 적습니다. 앱 화면에서는 프로파일의 "도구·실행 설정"에서 "일 나눠 맡기기 허용"을 켜고 저장합니다. 웹 화면에는 이 체크 상자가 없으므로 "고급: profile.json 직접 편집"에서 적습니다.
+3. 켜는 저장일 때 관문이 살아 있는 에이전트 서버마다 `GET /internal/health`를 묻습니다(2초 제한). 답한 서버가 하나 이상이고 모두 `ALLOW_ORCHESTRATION=1`이면 저장합니다. 이미 켜진 프로파일의 다른 수정과 프로파일 복사는 묻지 않습니다.
+
+#### 달라지는 것
+
+- 그 프로파일에서 부모가 없는 세션은 `delegate` 도구를 받고, 시스템 지시 끝에 `[일 나눠 맡기기]` 묶음(언제 나눌지, 태스크 글 쓰는 법, 같은 파일을 두 태스크에 맡기지 말 것, 세 숫자)이 붙습니다. 자식 세션은 도구를 받지 않으므로 다시 나눠 맡기지 못합니다. Pi 1.5 미만이고 `agent/SYSTEM.md`가 없는 프로파일은 도구를 받지 않고 에이전트 서버 로그에 `profile <이름>: delegate tool skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [일 나눠 맡기기] instructions`가 남습니다.
+- 도구 인자는 `{ "tasks": [{ "title", "prompt" }] }`입니다. 부모 세션마다 `ORCH_MAX_PARALLEL`개까지 동시에 돌고 나머지는 차례를 기다립니다. 맡긴 일이 모두 끝날 때까지 오케스트레이터의 턴이 기다립니다.
+- 자식 세션은 부모의 소유자, 프로파일, 묶음을 받고, 이름이 태스크 제목입니다. 세션 정보에 `parent`(부모 세션 id)와 `task`(제목)가 붙습니다. 작업 폴더는 부모에 lot이 있으면 그 lot, 워크스페이스가 있으면 그 워크스페이스, 둘 다 없으면 부모 세션 폴더(자식의 `workspace`에 그 절대 경로가 적힘)입니다. 모델은 프로파일의 기본 모델입니다.
+- 자식에게 보내는 글은 관문을 거치지 않습니다. 사용량은 부모 세션의 소유자 앞으로 적히지만 하루 사용량 한도 검사는 다음 사용자 메시지 때 합니다.
+- 답을 끝낸 자식의 Pi 프로세스는 바로 내립니다. 이어서 말하면 다시 뜹니다. 동시 실행 자리(`MAX_ACTIVE`)가 없으면 그 태스크는 `failed`입니다.
+- 도구의 답은 JSON 글 `{ "tasks": [{ "title", "state", "session"?, "text" }] }`입니다. `state`는 `done`, `failed`, `stopped`, `timeout`입니다. `done`이면 `text`가 자식의 마지막 답이고 30,000자를 넘으면 잘라 `[잘림: 전체 <글자 수>자 중 앞 30000자]`를 붙입니다. 그 밖에는 `text`가 까닭입니다.
+- 오케스트레이터를 멈추거나 그 턴이 시간 제한에 걸리면 돌던 자식은 `stopped`(까닭 `run aborted`), 시작하지 않은 태스크는 `stopped`(까닭 `stopped before it started`)입니다. 자식 하나만 멈추려면 그 자식 세션을 중단합니다(`POST /v1/sessions/<프로파일>/<자식 id>/abort`). 태스크 하나가 `ORCH_TASK_TIMEOUT_SEC`을 넘으면 `timeout`(까닭 `request timed out after <초>s`)입니다.
+- 오케스트레이터의 턴은 `timeoutSec`(기본 600초, 최대 3600초) 안에 끝나야 합니다. 앱 화면은 오케스트레이터 세션에 3600을 보냅니다. API로 부를 때는 직접 보냅니다.
+- 기록은 부모 세션 폴더의 `tasks.json`에 있고, `GET /v1/sessions/<프로파일>/<id>/tasks`로 읽습니다(6장 "참고: 맡긴 일 목록"). 에이전트 서버가 다시 뜨면 돌던 태스크는 끊기고 `failed`(까닭 `agent server restarted`)로 보입니다.
+- 관문의 감사 로그는 자식 세션을 만든 것을 보지 못합니다. 대신 에이전트 서버 로그에 자식마다 `delegate profile=<프로파일> parent=<부모 id> child=<자식 id> owner=<URL 인코딩한 소유자>` 한 줄이 남습니다. 오케스트레이터 자신의 `session_paths` 줄은 그대로 남습니다.
+- `GET /v1/extra-paths?profile=<프로파일>`은 `ALLOW_ORCHESTRATION=1`인 서버에서만 `orchestration: true`와 `orchestrate`(이 프로파일의 부모 없는 세션이 도구를 받는지)를 더합니다. 꺼진 서버의 답은 전과 같습니다.
+
+#### 거절되는 경우
+
+| 언제 | 상태 | 메시지 | 뜻과 조치 |
+|---|---|---|---|
+| 프로파일 저장 | 422 | `profile "<이름>": orchestrate needs free: true` | 자유 프로파일에서만 켭니다. 웹 화면에서 `orchestrate`가 켜진 프로파일의 "자유 프로파일"을 끄고 저장해도 이 오류입니다. "profile.json 직접 편집"에서 `orchestrate`를 먼저 끕니다 |
+| 프로파일 저장 | 422 | `profile "<이름>": orchestrate must be a boolean` | `orchestrate`는 `true`나 `false`만 씁니다 |
+| 프로파일 저장(켤 때) | 422 | `orchestration is not allowed on this server (ALLOW_ORCHESTRATION)` | 답한 에이전트 서버 가운데 `ALLOW_ORCHESTRATION=1`이 없는 서버가 있거나, 답한 서버가 없습니다 |
+| 도구 오류 | | `tasks must be a non-empty array of { title, prompt } (title up to 100 characters, prompt not empty)` | 인자가 틀렸습니다. 아무것도 만들지 않습니다. 100자를 넘는 제목은 거절하지 않고 잘라 "…"을 붙입니다 |
+| 도구 오류 | | `at most <한도> tasks per session; <수> already delegated` | 이 세션이 맡길 수 있는 합계(`ORCH_MAX_CHILDREN`, 실패한 것 포함)를 넘습니다. 새 세션을 만듭니다 |
+| 태스크 `failed` | | `server is at its active process limit` | 에이전트 서버의 `MAX_ACTIVE`가 찼습니다 |
+| 자식에 메시지 | 422 | `workspace "<경로>" is not an existing directory` | 작업 폴더였던 부모 세션 폴더를 지웠습니다 |
 
 ## 20. 코드 저장소 읽기 (`code_at`, `code_pr`)
 
@@ -4118,7 +4181,7 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 
 모델, 메신저, `MAX_ACTIVE` 같은 값은 `%LOCALAPPDATA%\MagentaCowork\cowork.env`를 메모장으로 고치고 앱을 다시 켭니다. 값의 뜻은 16장의 "참고: 설정 파일"과 `single-node.env.example`의 주석을 봅니다.
 
-주의: 앱은 켤 때마다 다음 열두 개의 줄을 다시 씁니다. 이 줄을 고쳐도 되돌아옵니다. `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`, `WIKI_RUN_DIR`(모두 데이터 폴더 아래), `GATEWAY_PORT`, `AGENT_PORT`(기본 47080, 47081), `PUBLIC_URL`(`http://127.0.0.1:<GATEWAY_PORT>`), `LISTEN_HOST`(`127.0.0.1`), `ALLOW_FREE_PROFILES`(`1`), `LIBRARY_ANY_SOURCE`(`true`, 아래 "라이브러리"), `WEB_DIR`(앱 화면 폴더 `<설치 폴더>\resources\app-web`, 아래 "앱 화면"). 값은 따옴표로 감싸 씁니다(`NFS_ROOT='C:/Users/.../nfs'`). 사용자 이름이나 폴더 이름에 `#`이 있어도 경로가 잘리지 않게 하려는 것입니다. 다른 줄은 한 글자도 바꾸지 않습니다. 데이터를 다른 폴더에 두려면 앱을 켜기 전에 사용자 환경 변수 `MAGENTA_COWORK_DATA`를 그 폴더로 정해 둡니다(아래 "참고").
+주의: 앱은 켤 때마다 다음 열세 개의 줄을 다시 씁니다. 이 줄을 고쳐도 되돌아옵니다. `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`, `WIKI_RUN_DIR`(모두 데이터 폴더 아래), `GATEWAY_PORT`, `AGENT_PORT`(기본 47080, 47081), `PUBLIC_URL`(`http://127.0.0.1:<GATEWAY_PORT>`), `LISTEN_HOST`(`127.0.0.1`), `ALLOW_FREE_PROFILES`(`1`), `ALLOW_ORCHESTRATION`(`1`, 아래 "일 나눠 맡기기"), `LIBRARY_ANY_SOURCE`(`true`, 아래 "라이브러리"), `WEB_DIR`(앱 화면 폴더 `<설치 폴더>\resources\app-web`, 아래 "앱 화면"). 값은 따옴표로 감싸 씁니다(`NFS_ROOT='C:/Users/.../nfs'`). 사용자 이름이나 폴더 이름에 `#`이 있어도 경로가 잘리지 않게 하려는 것입니다. 다른 줄은 한 글자도 바꾸지 않습니다. 데이터를 다른 폴더에 두려면 앱을 켜기 전에 사용자 환경 변수 `MAGENTA_COWORK_DATA`를 그 폴더로 정해 둡니다(아래 "참고").
 
 ### 앱 화면
 
@@ -4179,6 +4242,46 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 - 앱의 관문과 에이전트 서버는 같은 PC, 같은 Windows이므로 운영체제가 다른 문제는 없습니다. 설치 스크립트를 돌리지 않는 것은 같습니다.
 - Pi 버전 화면의 설치와 확장 설치는 서로 막지 않습니다. 확장 설치끼리만 한 번에 하나입니다.
 
+### 일 나눠 맡기기
+
+앱의 에이전트 서버는 `ALLOW_ORCHESTRATION=1`로 뜹니다. 자유 프로파일에서 이 기능을 켜면, 에이전트가 큰 일을 태스크로 나눠 같은 프로파일의 새 세션들에 맡기고 결과를 모아 답합니다(19장 "일 나눠 맡기기"). 남은 위험은 `docs/orchestration-cautions.md`에 있습니다. 이 화면은 앱 창에서 보지 않았습니다(`desktop/web/docs/parity.md`).
+
+켜는 법:
+
+1. **관리** → **프로파일 관리**에서 자유 프로파일(예: `free`)을 엽니다.
+2. **도구·실행 설정**의 "일 나눠 맡기기 허용"을 켜고 저장합니다. 체크 상자 아래에 "에이전트가 일을 태스크로 나눠 같은 프로파일의 새 세션들에 맡깁니다. 맡은 세션들은 같은 작업 폴더에서 동시에 돕니다."가 보입니다. 자유 프로파일이 아니면 잠겨 있습니다.
+
+쓰는 법:
+
+1. 그 프로파일로 채팅을 열고 나눌 수 있는 일을 시킵니다. 에이전트가 나눌지 스스로 정합니다. 나누게 하려면 "세 가지를 따로 조사해서 합쳐 줘"처럼 따로 할 수 있는 일을 적습니다.
+2. 앱 화면은 이 세션의 메시지마다 턴 제한 3600초를 보냅니다. 맡긴 일 전체가 한 시간 안에 끝나야 합니다.
+3. 맡은 세션들은 이 세션과 같은 작업 폴더에서 일합니다. 같은 파일을 고치는 일은 나누지 않게 합니다.
+
+화면에서 보이는 것:
+
+- 채팅의 대화 위에 "맡긴 일" 목록이 나옵니다. 머리는 `맡긴 일 <수>개`이고, 도는 것이 있으면 ` · 진행 중 <수>`가 붙습니다. 맡긴 일이 없으면 목록이 없습니다.
+- 줄마다 제목, 상태(`대기`, `진행 중`, `끝`, `실패`, `멈춤`, `시간 초과`), 걸린 시간, **열기**, 진행 중이면 **멈춤**이 있습니다. 진행 중이면 지금 하는 일(`도구 <이름> 실행 중` 또는 답의 마지막 줄), 실패·멈춤·시간 초과이면 까닭이 보입니다.
+- 이 세션이 답을 만드는 동안 목록은 2초마다 새로 읽습니다. 새 자식 세션이 생기면 왼쪽 세션 목록을 한 번 새로 읽습니다.
+- 왼쪽 세션 목록에서 자식 세션은 부모 바로 아래에 들여 써서 보입니다. 부모와 같은 묶음에 있을 때만 그렇습니다.
+- 자식 세션을 열면 대화 위에 `<부모 이름>이(가) 맡긴 일`과 **부모 세션 열기**가 보입니다. 자식 세션에서도 이어서 말할 수 있습니다.
+
+멈추는 법:
+
+- 전부 멈추려면 오케스트레이터 채팅의 **중단**(입력 칸 옆 정지 단추)을 누릅니다. 도는 자식은 모두 멈추고 시작하지 않은 태스크는 시작하지 않습니다.
+- 하나만 멈추려면 "맡긴 일" 줄의 **멈춤**을 누릅니다(누르면 `멈추는 중`). 나머지는 계속 돕니다. 대기 중인 태스크에는 **멈춤**이 없습니다.
+
+| 보이는 증상 또는 문구 | 뜻 | 해결 |
+|---|---|---|
+| "일 나눠 맡기기 허용"이 잠겨 있고 "이 서버에서는 일 나눠 맡기기가 꺼져 있습니다(ALLOW_ORCHESTRATION)." | 서버 설정이 꺼져 있습니다. 앱은 켜고 뜨므로 앱으로 띄운 서버에서는 생기지 않습니다 | 앱으로 켭니다 |
+| "일 나눠 맡기기 허용"이 잠겨 있고 문구가 없음 | 자유 프로파일이 아니거나, 서버 설정을 읽지 못했습니다 | 자유 프로파일인지 봅니다. 화면을 다시 엽니다 |
+| 저장 때 `orchestration is not allowed on this server (ALLOW_ORCHESTRATION)` | 관문이 에이전트 서버의 설정을 확인하지 못했습니다(서버가 2초 안에 답하지 않음 등) | 잠시 뒤 다시 저장합니다 |
+| 에이전트가 나누지 않고 직접 함 | 에이전트가 나눌 일이 아니라고 판단했습니다 | 따로 할 수 있는 일을 분명히 적습니다 |
+| 태스크가 `실패`, 까닭 "서버가 동시에 돌릴 수 있는 수에 이르러 시작하지 못했습니다" | 동시에 뜬 Pi가 `MAX_ACTIVE`에 닿았습니다 | 다른 세션을 끝내거나 `cowork.env`의 `MAX_ACTIVE`를 늘립니다 |
+| 태스크가 `시간 초과` | 태스크 하나가 30분(`ORCH_TASK_TIMEOUT_SEC`)을 넘었습니다 | 태스크를 작게 나누게 하거나 `cowork.env`에 `ORCH_TASK_TIMEOUT_SEC`를 적습니다 |
+| 오케스트레이터가 오류로 끝나고 태스크가 모두 `멈춤` | 맡긴 일 전체가 한 시간을 넘었습니다 | 일을 여러 번의 메시지로 나눕니다 |
+| 태스크가 `실패`, 까닭 "에이전트 서버가 다시 시작되어 멈췄습니다" | 맡긴 일이 도는 중에 앱을 껐습니다 | 다시 맡깁니다 |
+| **열기**를 눌렀는데 "세션을 찾을 수 없습니다" | 자식 세션이 지워졌습니다 | |
+
 ### 잘 됐는지 확인하는 방법
 
 - 창에 앱 화면의 로그인 화면(MAGENTA 로고와 **로그인**)이 열리고, 창 제목은 `MAGENTA Cowork`입니다. 웹 화면의 로그인("Agent Chat")이 보이면 앱 화면 폴더가 없는 것입니다(아래 "안 될 때").
@@ -4223,5 +4326,5 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 ### 참고
 
 - **데이터 폴더 바꾸기:** 환경 변수 `MAGENTA_COWORK_DATA`를 폴더 경로로 정하고 앱을 켭니다(시험과 개발용). 그 폴더가 기본 `%LOCALAPPDATA%\MagentaCowork\` 대신 쓰입니다. 앱을 같은 폴더로 두 번 켜면 두 번째는 바로 끝나고, 첫 창이 최소화돼 있었으면 다시 펼칩니다.
-- **보안:** 앱은 `ALLOW_FREE_PROFILES=1`과 `LIBRARY_ANY_SOURCE=true`로 뜹니다. 관리자는 금지 구역 밖이면 이 Windows 계정이 읽을 수 있는 어느 폴더든 모든 프로파일의 세션에 읽게 할 수 있습니다(자유 프로파일은 이미 그렇습니다). 같은 PC의 다른 Windows 계정과 다른 프로그램도 `127.0.0.1`의 두 포트에 접속할 수 있고, 비밀번호를 바꾸기 전에는 첫 로그인 값이 누구에게나 알려진 값입니다. 자세한 것은 `docs/desktop-app-cautions.md`.
+- **보안:** 앱은 `ALLOW_FREE_PROFILES=1`, `ALLOW_ORCHESTRATION=1`, `LIBRARY_ANY_SOURCE=true`로 뜹니다. 일 나눠 맡기기의 자식 세션도 자유 프로파일의 세션입니다(`docs/orchestration-cautions.md`). 관리자는 금지 구역 밖이면 이 Windows 계정이 읽을 수 있는 어느 폴더든 모든 프로파일의 세션에 읽게 할 수 있습니다(자유 프로파일은 이미 그렇습니다). 같은 PC의 다른 Windows 계정과 다른 프로그램도 `127.0.0.1`의 두 포트에 접속할 수 있고, 비밀번호를 바꾸기 전에는 첫 로그인 값이 누구에게나 알려진 값입니다. 자세한 것은 `docs/desktop-app-cautions.md`.
 - **창:** 메뉴와 주소창이 없습니다. 창은 관문이 내보내는 화면(주소 `/`와 그 뒤의 `#화면`)에만 머뭅니다. 답에 든 링크가 관문의 다른 경로(`/v1/sessions`, `/healthz` 등)를 가리키면 눌러도 아무 일이 없습니다. 다른 주소의 `http`·`https` 링크와 새 창은 PC의 기본 브라우저로, `mailto:` 링크는 기본 메일 프로그램으로 열고, `file:`이나 그 밖의 형식의 링크는 열지 않습니다. 앱은 화면에 브라우저 권한을 주지 않습니다(복사 단추에 필요한 클립보드 쓰기만 줍니다). 화면이 창에 부를 수 있는 것은 폴더 고르기, 시작 카드 읽기와 쓰기, Pi 버전 목록·설치·지우기 여섯뿐이고, 관문 주소의 화면에서 부를 때만 답합니다. Pi 버전의 셋은 창에 로그인한 사용자가 관리자일 때만 답합니다. 대화 **내보내기**는 저장 위치를 묻는 Windows 창을 띄웁니다.

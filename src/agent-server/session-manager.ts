@@ -11,7 +11,7 @@ import { listModelRefs, splitRef } from "../shared/models.ts";
 import { assertName, ATTACH_MARK, AUTO_NAME_MAX, cleanName, NAME_MAX, uploadName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import { loadProfile } from "../shared/profile.ts";
-import type { SessionMeta } from "../shared/types.ts";
+import type { AgentEvent, SessionMeta } from "../shared/types.ts";
 import type { AgentAdapter, StartSpec, TurnUsage } from "./adapter.ts";
 import { appendUsage } from "./usage.ts";
 import type { UsageLine } from "./usage.ts";
@@ -62,6 +62,15 @@ type Held = {
   metaQ?: Promise<unknown>; // serializes meta.json read-modify-writes; never rejects
   uploadQ?: Promise<unknown>; // serializes uploads, so two cannot both pass the limit check; never rejects
 };
+
+// What an attached client gets (attach()): gap (the log's head was dropped), the turn's events, end (the turn settled).
+export type AttachEvent = AgentEvent | { type: "gap" } | { type: "end" };
+// The events of one turn, for clients that attach while it runs. owned: a turn started into it; else attach() made it for a send
+// that has not started yet, and the next turn to start adopts it.
+type Turn = { events: AgentEvent[]; bytes: number; gap: boolean; subs: Set<(e: AttachEvent) => void>; owned: boolean };
+const TURN_LOG_MAX = 2 * 1024 * 1024, TURN_ARGS_MAX = 20_000;
+const sizeOf = (e: AgentEvent) => Buffer.byteLength(JSON.stringify(e));
+const notify = (t: Turn, e: AttachEvent) => { for (const s of [...t.subs]) try { s(e); } catch {} };
 
 const RUN_DIR_MARKER = RUN_DIR_MARKERS.agent;
 const CLOCK_WARN_MS = 5000;
@@ -468,21 +477,83 @@ export class SessionManager {
     return (this.sending.get(`${profile}/${id}`) ?? 0) > 0;
   }
 
+  // The current turn's log per `profile/id`; at most one, dropped when its send settles. In memory only, like `sending`.
+  private turns = new Map<string, Turn>();
+
+  // Replays the session's current turn (gap first if its head was dropped) and subscribes to the rest in one synchronous step, so no
+  // event is sent twice or lost; end comes once the turn settles. null: no send is queued or running here. Read-only: no lease, no process.
+  // Returns the unsubscribe function.
+  attach(profile: string, id: string, sub: (e: AttachEvent) => void): (() => void) | null {
+    if (!this.running(profile, id)) return null;
+    const key = `${profile}/${id}`;
+    let t = this.turns.get(key);
+    if (!t) this.turns.set(key, (t = { events: [], bytes: 0, gap: false, subs: new Set(), owned: false })); // queued or starting: the turn adopts it
+    if (t.gap) sub({ type: "gap" });
+    for (const e of t.events) sub(e);
+    t.subs.add(sub);
+    return () => { t.subs.delete(sub); };
+  }
+
+  // A turn starts: it takes the record attach() made for it, else a fresh one (the previous turn is over: its clients get end).
+  private beginTurn(key: string): Turn {
+    const cur = this.turns.get(key);
+    if (cur && !cur.owned) { cur.owned = true; return cur; }
+    if (cur) this.closeTurn(key, cur);
+    const t: Turn = { events: [], bytes: 0, gap: false, subs: new Set(), owned: true };
+    this.turns.set(key, t);
+    return t;
+  }
+
+  private closeTurn(key: string, t: Turn) {
+    if (this.turns.get(key) === t) this.turns.delete(key);
+    notify(t, { type: "end" });
+    t.subs.clear();
+  }
+
+  // Live events go out as they came; the log merges consecutive text, cuts long tool arguments and keeps the newest TURN_LOG_MAX bytes.
+  private logEvent(t: Turn, e: AgentEvent) {
+    if (e.type === "done" || e.type === "error") return; // the answer's end is the client's history read
+    notify(t, e);
+    const last = t.events.at(-1);
+    if (e.type === "text" && last?.type === "text") {
+      t.events[t.events.length - 1] = { type: "text", delta: last.delta + e.delta }; // a new object: the caller may keep the old one
+      t.bytes += Buffer.byteLength(JSON.stringify(e.delta)) - 2;
+    } else {
+      const args = e.type === "tool_start" && e.args !== undefined ? JSON.stringify(e.args) : "";
+      const entry: AgentEvent = e.type === "tool_start" && args.length > TURN_ARGS_MAX ? { ...e, args: `${args.slice(0, TURN_ARGS_MAX)}…` } : { ...e };
+      t.events.push(entry);
+      t.bytes += sizeOf(entry);
+    }
+    while (t.bytes > TURN_LOG_MAX && t.events.length > 1) { t.bytes -= sizeOf(t.events.shift()!); t.gap = true; }
+    const only = t.events[0];
+    if (t.bytes > TURN_LOG_MAX && only?.type === "text") { // one answer longer than the cap: keep its tail
+      t.events[0] = { type: "text", delta: only.delta.slice(-TURN_LOG_MAX / 4) };
+      t.bytes = sizeOf(t.events[0]);
+      t.gap = true;
+    }
+  }
+
   send(profile: string, id: string, message: string, opts: SendOptions = {}): Promise<SendResult> {
     const key = `${profile}/${id}`;
     this.sending.set(key, (this.sending.get(key) ?? 0) + 1);
-    return this.doSend(profile, id, message, opts).finally(() => {
+    let turn: Turn | undefined; // set when this send's turn starts
+    const onEvent = (e: AgentEvent) => { if (turn) this.logEvent(turn, e); opts.onEvent?.(e); };
+    return this.doSend(profile, id, message, { ...opts, onEvent }, () => { turn = this.beginTurn(key); }).finally(() => {
       const n = this.sending.get(key)! - 1;
-      if (n > 0) this.sending.set(key, n); else this.sending.delete(key);
+      if (n > 0) this.sending.set(key, n); else this.sending.delete(key); // first: a client that gets end and asks sees running false
+      if (turn) this.closeTurn(key, turn);
+      const waiting = this.turns.get(key);
+      if (waiting && n <= 0) this.closeTurn(key, waiting); // attach() made it for a send that never started
     });
   }
 
-  private doSend(profile: string, id: string, message: string, opts: SendOptions): Promise<SendResult> {
+  private doSend(profile: string, id: string, message: string, opts: SendOptions, begin: () => void): Promise<SendResult> {
     return this.use(profile, id, true, async (h) => {
       opts.onOwned?.(); // this server holds the lease: a hand-off from the gateway is for us
       // Queued before any read, so turns reach the agent in the order the requests came; the reads run when the turn starts, so they are current.
       let meta!: SessionMeta;
       const prepare = async () => {
+        begin(); // the turn is the session's current one from here (the runner calls prepare first)
         const [m, prof] = await Promise.all([this.get(profile, id), loadProfile(this.p, profile)]);
         meta = m;
         return m.lot && prof.attachLotSummary ? await lotSummary(this.p.lotOut(m.lot)) : opts.summaryFile;

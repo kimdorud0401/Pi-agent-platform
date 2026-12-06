@@ -32,8 +32,8 @@ function ratio(a: string, b: string): number {
 
 // docs/superpowers/specs/2026-12-04-app-screen-design.md, "색": the table's values exactly.
 const SPEC = {
-  dark: { "--bg": "#17131A", "--card": "#201A24", "--raise": "#2A2230", "--line": "#3A2F40", "--text": "#ECE6EE", "--dim": "#A89BB0", "--acc": "#C2187A", "--acc-text": "#E86BB0", "--acc-ink": "#FFFFFF" },
-  light: { "--bg": "#F6F2F5", "--card": "#FFFFFF", "--raise": "#F0E9EE", "--line": "#E2D8E0", "--text": "#241A26", "--dim": "#6F6272", "--acc": "#A8136A", "--acc-text": "#A8136A", "--acc-ink": "#FFFFFF" },
+  dark: { "--bg": "#17131A", "--card": "#201A24", "--raise": "#2A2230", "--line": "#3A2F40", "--text": "#ECE6EE", "--dim": "#A89BB0", "--acc": "#9C3A74", "--acc-text": "#E86BB0", "--acc-ink": "#FFFFFF" },
+  light: { "--bg": "#F6F2F5", "--card": "#FFFFFF", "--raise": "#F0E9EE", "--line": "#E2D8E0", "--text": "#241A26", "--dim": "#6F6272", "--acc": "#93336C", "--acc-text": "#A8136A", "--acc-ink": "#FFFFFF" },
 };
 
 const SURFACES = ["--bg", "--card", "--raise"];

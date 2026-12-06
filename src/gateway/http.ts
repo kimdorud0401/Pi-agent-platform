@@ -25,6 +25,8 @@ import type { UserPatch, UserStore } from "./users.ts";
 import { withoutRawPacket, type SubProviderId } from "../shared/subscription.ts";
 import type { CatalogModel, PiOAuth } from "./subscription-pi.ts";
 import { createSubscriptions } from "./subscriptions.ts";
+import { createExtensionLibrary, type ExtensionLibraryOpts } from "./extension-library.ts";
+import { findNpm, REGISTRY } from "./npm-install.ts";
 
 export type GatewayConfig = {
   nfsRoot: string; logRoot: string; internalToken: string; keys: KeyStore; users: UserStore; logger?: FastifyServerOptions["logger"];
@@ -33,6 +35,9 @@ export type GatewayConfig = {
   webDir?: string; // built browser app, served at /
   mcpCommandServers?: boolean; // MCP_COMMAND_SERVERS=true: command (stdio) MCP servers can be registered on the admin screen (docs/adr/0002)
   scriptRoot?: string; // SCRIPT_ROOT; absent: the default <NFS_ROOT>/agent/run_script (never "no check")
+  extensionRegistry?: string; // EXTENSION_NPM_REGISTRY, already checked (parseRegistry); absent: the public npm registry
+  npmCliPath?: string; // NPM_CLI_PATH; absent: the npm beside this node. Not found: npm installs are refused, file uploads still work
+  _extensions?: Pick<ExtensionLibraryOpts, "timeoutMs" | "retryMs" | "maxBytes" | "leaseTtlMs">; // test seam
   // BRIDGE_URL and BRIDGE_SEND_TOKEN: the messenger bridge a schedule sends its answer through; either absent: schedules with a conversation are refused
   bridgeUrl?: string; bridgeSendToken?: string;
   libraryRoots?: string[]; // LIBRARY_ROOTS, given only with LIBRARY_SOURCE_VIEW=true and already checked (parseExtraRoots); empty or absent: the source view is off
@@ -121,6 +126,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
 
   const groups = groupStore(p.sessionGroupsDir, (m) => app.log.error(m));
   const subs = createSubscriptions(p, { audit: (e) => audit.record(e), log: (m) => app.log.warn(m), seam: cfg._subscription });
+  const extensions = createExtensionLibrary(p, { registry: cfg.extensionRegistry ?? REGISTRY, npmCli: findNpm(process.execPath, cfg.npmCliPath), instance: cfg.instance ?? "gw", audit: (e) => audit.record(e), log: (m) => app.log.warn(m), ...cfg._extensions });
   const ops = createOps(cfg, p, groups, (m) => app.log.warn(m), (ids) => subs.tokens.handoff(ids));
   // Everything but the source view lists the registry as written (registry()). The source view reads a source folder only
   // through categories(), the agent server's location check against this gateway's LIBRARY_ROOTS and private folders.
@@ -142,11 +148,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   cfg._scheduler?.take?.(scheduler);
   app.addHook("onReady", async () => scheduler.start(cfg._scheduler?.ticks !== false));
   app.addHook("preClose", async () => scheduler.halt()); // no new run while requests drain; runs going on finish normally meanwhile
-  // One hook, so the order is fixed: the leases go back first, then the audit lines of runs that ended until then are flushed.
+  // One hook, so the order is fixed: the leases go back first (a running npm is killed), then the audit lines of runs that ended until then are flushed.
   app.addHook("onClose", async () => {
     subs.stop(); // login attempts live in this process only
     const bound = new Promise((r) => setTimeout(r, 5000).unref()); // one bound for both: a hung NFS write or lease release must not block shutdown
-    try { await Promise.race([scheduler.stop(), bound]); }
+    try { await Promise.race([Promise.all([scheduler.stop(), extensions.stop()]), bound]); }
     finally { await Promise.race([audit.flush(), bound]); }
   });
   type Params = { Params: { profile: string; id: string } };
@@ -409,7 +415,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       // 403, not 401: the web client treats 401 as "logged out".
       if (!ok) { if (n === MAX_FAILS) req.auditEvent = "lockout"; throw fail(403, "wrong password"); }
       fails.delete(id);
-    }, subs);
+    }, subs, extensions);
     registerSchedules(v1, {
       adminOnly, store: schedules, scheduler, users: cfg.users, bridge: !!(cfg.bridgeUrl && cfg.bridgeSendToken),
       profileExists: (n) => stat(join(p.profileDir(n), "profile.json")).then((s) => s.isFile(), () => false),

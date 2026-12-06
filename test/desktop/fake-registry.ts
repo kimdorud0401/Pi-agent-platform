@@ -1,4 +1,5 @@
-// A tiny npm registry on 127.0.0.1 for the Pi version tests: a fake @earendil-works/pi-coding-agent and one dependency, with real integrity values.
+// A tiny npm registry on 127.0.0.1 for the Pi version and extension library tests: a fake @earendil-works/pi-coding-agent and one dependency,
+// with real integrity values, plus any package a test publishes.
 import { createHash } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -24,7 +25,9 @@ export function tgz(files: Record<string, string>): Buffer {
   return gzipSync(Buffer.concat([...parts, Buffer.alloc(1024)]));
 }
 
-export type Fake = { url: string; requests: { path: string; auth?: string }[]; close: () => Promise<void>; /** Adds a good Pi version whose dependencies are `dependencies` (not listed in the first packument, so tests that count versions are unaffected until it is called). */ addPi: (version: string, dependencies: Record<string, string>) => void };
+export type Fake = { url: string; requests: { path: string; auth?: string }[]; close: () => Promise<void>; /** Adds a good Pi version whose dependencies are `dependencies` (not listed in the first packument, so tests that count versions are unaffected until it is called). */ addPi: (version: string, dependencies: Record<string, string>) => void;
+  /** Publishes `name@version` with package.json fields `extra` and `files` (each under package/); hang: its tarball never answers. Returns the tarball URL. */
+  add: (name: string, version: string, extra: object, files: Record<string, string>, opts?: { hang?: boolean }) => string };
 
 /**
  * Versions: 1.4.0, 1.5.2, 1.6.1, 1.8.0 and 1.7.0-beta.1 are good; 1.6.2 has a wrong integrity value; 1.6.3's tarball is missing (404);
@@ -33,6 +36,7 @@ export type Fake = { url: string; requests: { path: string; auth?: string }[]; c
 export async function fakeRegistry(scriptMarker: string): Promise<Fake> {
   const requests: Fake["requests"] = [];
   const tarballs = new Map<string, Buffer>();
+  const others = new Map<string, { name: string; "dist-tags": Record<string, string>; versions: Record<string, unknown> }>(), hanging = new Set<string>();
   const server = http.createServer((req, res) => {
     const p = decodeURIComponent(req.url ?? "");
     requests.push({ path: p, auth: req.headers.authorization });
@@ -40,7 +44,8 @@ export async function fakeRegistry(scriptMarker: string): Promise<Fake> {
     if (p === `/${PKG}`) return json(packument);
     if (p === "/fake-dep") return json(depPackument);
     if (p.endsWith("1.6.3.tgz")) { res.statusCode = 404; return res.end("{}"); }
-    if (p.endsWith("1.6.4.tgz")) return; // hangs until the test ends
+    if (p.endsWith("1.6.4.tgz") || hanging.has(p)) return; // hangs until the test ends
+    if (others.has(p.slice(1))) return json(others.get(p.slice(1)));
     const t = tarballs.get(p);
     if (t) return res.end(t);
     res.statusCode = 404; res.end("{}");
@@ -62,5 +67,13 @@ export async function fakeRegistry(scriptMarker: string): Promise<Fake> {
   const packument = { name: PKG, "dist-tags": { latest: "1.8.0" }, versions: Object.fromEntries([...["1.4.0", "1.5.2", "1.6.1", "1.6.3", "1.6.4", "1.7.0-beta.1", "1.8.0"].map((v) => pi(v)), pi("1.6.2", true)]) };
   const addPi = (version: string, dependencies: Record<string, string>) => { const [v, doc] = publish(PKG, version, { scripts, dependencies }, { "dist/bundle/cli.js": `console.log(${JSON.stringify(version)});
 ` }); (packument.versions as Record<string, unknown>)[v as string] = doc; };
-  return { url, requests, addPi, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) };
+  const add: Fake["add"] = (name, version, extra, files, opts = {}) => {
+    const [v, doc] = publish(name, version, extra, files) as [string, { dist: { tarball: string } }];
+    const pk = others.get(name) ?? { name, "dist-tags": { latest: v }, versions: {} };
+    pk.versions[v] = doc;
+    others.set(name, pk);
+    if (opts.hang) hanging.add(new URL(doc.dist.tarball).pathname);
+    return doc.dist.tarball;
+  };
+  return { url, requests, addPi, add, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }

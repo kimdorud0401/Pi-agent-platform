@@ -17,6 +17,7 @@ import { registerPiSettings } from "./pi-settings.ts";
 import { registerPrompts } from "./prompts.ts";
 import { localSkills, registerSkills } from "./skills.ts";
 import { registerExtensions } from "./extensions.ts";
+import { type ExtensionLibrary, registerExtensionLibrary } from "./extension-library.ts";
 import { commandServersIn, localMcp, registerMcpRegistry } from "./mcp-registry.ts";
 import { registerLimits } from "./limits.ts";
 import type { GatewayConfig } from "./http.ts";
@@ -77,7 +78,7 @@ export type AdminHelpers = { opts: (schema?: object) => object; fail: typeof fai
 export type Reauth = (req: FastifyRequest, password: string | undefined) => Promise<void>;
 type ModelInput = { baseUrl: string; id: string; apiKey?: string; contextWindow?: number; maxTokens?: number; api?: string };
 
-export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: ReturnType<typeof paths>, reauth: Reauth, subs: Subscriptions): void {
+export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: ReturnType<typeof paths>, reauth: Reauth, subs: Subscriptions, extensionLibrary: ExtensionLibrary): void {
   const adminOnly = async (req: FastifyRequest) => {
     if (!req.caller!.admin) throw fail(403, "admin only");
   };
@@ -153,6 +154,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   registerMcpRegistry(v1, p, helpers);
   registerLimits(v1, p, helpers);
   registerExtensions(v1, helpers);
+  registerExtensionLibrary(v1, p, helpers, extensionLibrary);
   registerSubscriptions(v1, helpers, subs);
   const runtimeInstalled = (version: unknown) =>
     typeof version === "string" && /^[0-9A-Za-z._-]+$/.test(version) && version !== "." && version !== ".."

@@ -307,7 +307,7 @@ export class SessionRunner {
       if (!crashed) throw e;
       if (this.stopped) throw stoppedError();
       const err = e instanceof AgentCrashedError ? e : new AgentCrashedError(e);
-      if (flight.h?.exitDetail) Object.assign(err, { internalDetail: flight.h.exitDetail }); // logged, never in the response
+      if (flight.h?.exitDetail) Object.defineProperty(err, "internalDetail", { value: flight.h.exitDetail, enumerable: false }); // logged once (http.ts adds it beside err; a non-enumerable property stays out of err itself), never in the response
       throw err;
     } finally {
       clearTimeout(timer);

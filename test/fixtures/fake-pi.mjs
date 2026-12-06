@@ -3,7 +3,9 @@
 // __reject__ makes prompt fail, __handled__ returns disposition handled, __late__ emits a stray late response,
 // __modelerror__ ends with stopReason "error" and no text, __model__ answers "model: <provider>/<id>" (the current model),
 // __tool__ / __toolfail__ add a read call that succeeds / fails with "ENOENT: no such file", __partial__ streams "part" and a
-// failed bash call ("boom"), then hangs like __hang__.
+// failed bash call ("boom"), then hangs like __hang__. __lateuser__: like real Pi, the question joins the history only when the run
+// starts (400 ms after the prompt's response here; get_messages meanwhile still ends with the previous question), then streams "late"
+// and hangs like __hang__.
 // __ui__<json> emits an extension_ui_request; extension_ui_response lines from the adapter are appended to ui-responses.jsonl.
 // Lot wiki prompts have their own markers (see the "[새 로그 범위]" branch below).
 // Behavior flags ride in --session-id (the adapter passes no other env): "failstate" makes get_state fail,
@@ -116,6 +118,7 @@ function handle(c) {
       if (m === "__reject__") return out({ id: c.id, type: "response", command: "prompt", success: false, error: "prompt rejected" });
       if (m === "__handled__") return ok("prompt", { disposition: "handled" });
       ok("prompt");
+      if (m === "__lateuser__") return void setTimeout(() => { append({ role: "user", content: m }); out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "late" } }); hanging = true; }, 400);
       append({ role: "user", content: m });
       if (m === "__hang__") return void (hanging = true);
       if (m === "__partial__") {

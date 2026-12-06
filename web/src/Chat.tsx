@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Md } from "./md.ts";
 import { api, attachStream, errText, history as readHistory, sendStream, unauthorized } from "./api.ts";
-import { follow } from "./reattach.ts";
+import { follow, sleep } from "./reattach.ts";
 import type { Phase } from "./reattach.ts";
 import { sendsOnKey, slashMatches } from "./composer.ts";
 import type { Cmd } from "./composer.ts";
@@ -105,20 +105,20 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     const running = async (): Promise<boolean> => {
       for (let fails = 0;; fails++) {
         try { return (await api<{ running?: boolean }>(base)).running === true; }
-        catch (e) { if (fails >= 2 || ac.signal.aborted) throw e; await new Promise((r) => setTimeout(r, 3000)); }
+        catch (e) { if (fails >= 2 || ac.signal.aborted) throw e; await sleep(3000, ac.signal); if (ac.signal.aborted) throw e; }
       }
     };
     const attached = async () => {
       try {
         await follow({
           attach: (on, signal) => attachStream(`${base}/stream`, on, signal),
-          history: async () => toChat(await readHistory(base, { live: true })),
+          history: async (signal) => toChat(await readHistory(base, { live: true, signal })),
           running,
           event: (e) => { if (live) onEvent(e); },
           show: (l) => { if (live) setLines(l); },
           finish: (l) => { if (live) synced(l); },
           phase: (p) => { if (live) setPhase(p); },
-          sleep: (ms, s) => new Promise<void>((res) => { const h = setTimeout(res, ms); s.addEventListener("abort", () => { clearTimeout(h); res(); }, { once: true }); }),
+          sleep,
         }, ac.signal);
       } catch (e) { if (live) { setErr(errText(e)); setFix("reload"); } }
       if (live) setRemote(false);

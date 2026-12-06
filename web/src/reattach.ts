@@ -5,7 +5,7 @@ import type { Line } from "./history.ts";
 export type Phase = "wait" | "stream" | "poll"; // wait: no event yet ("답변을 준비하고 있습니다"); stream: events come; poll: no stream, waiting for the turn to end
 export type Deps = {
   attach(onEvent: (e: unknown) => void, signal: AbortSignal): Promise<boolean>; // false: no stream; resolves when the stream ends
-  history(): Promise<Line[]>; // live=1; may wait while the process starts
+  history(signal: AbortSignal): Promise<Line[]>; // live=1; waits while the turn's process starts, then asks Pi (after the turn if Pi does not answer in 3 s)
   running(): Promise<boolean>;
   event(e: unknown): void; // the screen's onEvent (text, tool_start, tool_end, and gap)
   show(lines: Line[]): void; // replace the shown lines
@@ -15,51 +15,65 @@ export type Deps = {
 };
 export const POLL_MS = 3000, RETRY_MS = 500;
 
+// Resolves after ms, or at once on abort; leaves no listener on the signal either way.
+export const sleep = (ms: number, signal: AbortSignal): Promise<void> => new Promise((res) => {
+  if (signal.aborted) return res();
+  const done = () => { clearTimeout(t); signal.removeEventListener("abort", done); res(); };
+  const t = setTimeout(done, ms);
+  signal.addEventListener("abort", done);
+});
+
 // Up to and including the last user line: what follows belongs to the running turn and comes from the stream.
 export const upToLastUser = (l: Line[]): Line[] => l.slice(0, l.map((x) => x.role).lastIndexOf("user") + 1);
 
 type Hist = { lines: Line[] } | { error: unknown };
 
+// Two history reads per pass. The display read starts at once and is shown uncut, only while no event came: before Pi starts the
+// run its history may still end with the previous question, so it is never cut. The seam read starts at the first event (Pi has
+// started the run, so the question is in): cut at the last user line, then the events buffered meanwhile and the rest, each once.
 export async function follow(d: Deps, signal: AbortSignal): Promise<void> {
-  let current = true; // a late history answer may still be shown
-  const hist = (): Promise<Hist> => d.history().then((lines): Hist => ({ lines }), (error): Hist => ({ error }));
-  // skip: the last pass found no stream, so do not ask for the history again (it may wait for the whole turn) unless a stream shows up now.
+  let reads = 0; // bumped by each seam read and by the final read: a display read shows only if none came after it started
+  let now: Phase | undefined;
+  const phase = (p: Phase) => { if (p !== now) { now = p; d.phase(p); } };
+  const hist = (): Promise<Hist> => d.history(signal).then((lines): Hist => ({ lines }), (error): Hist => ({ error }));
+  // skip: the last pass found no stream, so its display read stands (and the phase stays) unless a stream shows up now.
   const once = async (skip: boolean): Promise<boolean> => {
     const ac = new AbortController(), stop = () => ac.abort();
     signal.addEventListener("abort", stop);
     try {
       const buf: unknown[] = [];
-      let ready = false, any = false;
+      let seam: Promise<Hist> | undefined, ready = false, any = false, evented!: () => void;
+      const first = new Promise<void>((r) => { evented = r; });
       const deliver = (e: unknown) => {
         const t = (e as { type?: string })?.type;
         if (t === "end") return; // the close follows; the caller reads the record
-        if (t !== "gap" && !any) { any = true; d.phase("stream"); }
+        if (t !== "gap" && !any) { any = true; phase("stream"); }
         d.event(e);
       };
-      d.phase("wait");
-      let hr: Promise<Hist> | undefined, open!: (v: "history" | "none") => void;
-      const gate = new Promise<"history" | "none">((r) => { open = r; });
-      const start = () => { if (!hr) { hr = hist(); void hr.then(() => open("history")); } };
-      if (!skip) start();
-      const sp = d.attach((e) => { start(); if (ready) deliver(e); else buf.push(e); }, ac.signal)
-        .catch((e) => { if (ac.signal.aborted) return false; throw e; })
-        .then((v) => { if (v) start(); else open("none"); return v; });
-      const first = await gate;
-      if (signal.aborted) return false;
-      if (first === "none") { // nothing to attach to: show the history when it answers, and wait for the turn to end
-        d.phase("poll");
-        void hr?.then((r) => { if (current && !signal.aborted && "lines" in r) d.show(r.lines); });
-        return false;
+      if (!skip) {
+        phase("wait");
+        const mine = reads;
+        void hist().then((r) => { if (mine === reads && !signal.aborted && "lines" in r) d.show(r.lines); });
       }
-      const h = await hr!;
-      if ("error" in h) throw h.error;
-      d.show(upToLastUser(h.lines));
-      ready = true;
-      for (const e of buf.splice(0)) deliver(e);
+      const sp = d.attach((e) => {
+        if (ready) return deliver(e);
+        buf.push(e);
+        if (!seam) { reads++; seam = hist(); evented(); }
+      }, ac.signal).catch((e) => { if (ac.signal.aborted) return false; throw e; });
+      await Promise.race([first, sp]);
+      if (signal.aborted) return false;
+      if (seam) { // events wait only for this one read (the signal ends it when the screen is left)
+        const h = await seam;
+        if (signal.aborted) return false;
+        if ("error" in h) throw h.error;
+        d.show(upToLastUser(h.lines));
+        ready = true;
+        for (const e of buf.splice(0)) deliver(e);
+      }
       const had = await sp;
       if (signal.aborted) return false;
-      if (!had) { d.show(h.lines); d.phase("poll"); return false; } // the 204 came after the history
-      return true;
+      if (!had) phase("poll"); // nothing to attach to: the display read shows when it answers; wait for the turn to end
+      return had;
     } finally { signal.removeEventListener("abort", stop); ac.abort(); }
   };
   try {
@@ -74,10 +88,10 @@ export async function follow(d: Deps, signal: AbortSignal): Promise<void> {
       if (had) await d.sleep(RETRY_MS, signal); // the next turn already started: attach again
     }
     if (signal.aborted) return;
-    current = false;
+    reads++; // a display read still out never overwrites the record
     const h = await hist(); // the turn is over: the server's record
     if (signal.aborted) return;
     if ("error" in h) throw h.error;
     d.finish(h.lines);
-  } finally { current = false; }
+  } finally { reads++; } // also after a failure: a late display read is dropped
 }

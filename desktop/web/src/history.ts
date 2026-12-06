@@ -1,4 +1,5 @@
-export type Line = { role: "user" | "assistant" | "tool"; text: string; cmd?: string; at?: number; usage?: { input: number; output: number } };
+// err: a failed tool's message (read back from history only; the live tool_end event carries none).
+export type Line = { role: "user" | "assistant" | "tool"; text: string; cmd?: string; err?: string; at?: number; usage?: { input: number; output: number } };
 
 // Strings must match src/agent-server/session-runner.ts (the lot summary prepended to each prompt).
 const SUMMARY_HEAD = "[lot 현황 요약]\n", REQUEST_MARK = "\n\n[요청]\n";
@@ -33,6 +34,13 @@ export function toolCmd(args: unknown): string | undefined {
   return j === "{}" ? undefined : j;
 }
 
+// A tool result's text parts (Pi puts a thrown error's message there), cut for the screen.
+const ERR_MAX = 2000;
+const errOf = (content: unknown): string => {
+  const t = Array.isArray(content) ? content.map((p) => (p?.type === "text" && typeof p.text === "string" ? p.text : "")).join("\n").trim() : "";
+  return t.length > ERR_MAX ? `${t.slice(0, ERR_MAX)}…` : t;
+};
+
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 // Pi message fields read defensively (unconfirmed against real Pi): timestamp in ms, assistant usage { input, output, cacheRead, cacheWrite }.
 const stampOf = (r: { timestamp?: unknown }) => (num(r.timestamp) ? { at: r.timestamp } : {});
@@ -46,16 +54,20 @@ const tokensOf = (u: unknown): { input: number; output: number } | undefined => 
 export function toChat(history: unknown[]): Line[] {
   const out: Line[] = [];
   let sum: { input: number; output: number } | undefined, answer = -1; // this turn's tokens, and its last answer line (where they are shown)
+  const calls = new Map<string, number>(); // a tool call's id -> its line, so its result marks it done or failed
   const flush = () => { if (sum && answer >= 0) out[answer] = { ...out[answer]!, usage: sum }; sum = undefined; answer = -1; };
   for (const m of history) {
-    const r = m as { role?: unknown; content?: unknown; stopReason?: unknown; isError?: unknown; toolName?: unknown; timestamp?: unknown; usage?: unknown } | null;
+    const r = m as { role?: unknown; content?: unknown; stopReason?: unknown; isError?: unknown; toolName?: unknown; toolCallId?: unknown; timestamp?: unknown; usage?: unknown } | null;
     if (!r) continue;
     if (r.role === "user") flush();
     const u = r.role === "assistant" ? tokensOf(r.usage) : undefined;
     if (u) sum = { input: (sum?.input ?? 0) + u.input, output: (sum?.output ?? 0) + u.output };
     if (r.role === "compactionSummary") { out.push({ role: "assistant", text: "(이전 대화 요약됨)" }); continue; }
     if (r.role === "toolResult") {
-      if (r.isError === true) out.push({ role: "tool", text: `${typeof r.toolName === "string" ? r.toolName : "도구"} 실패` });
+      const failed = r.isError === true, err = failed ? errOf(r.content) : "";
+      const i = typeof r.toolCallId === "string" ? calls.get(r.toolCallId) : undefined;
+      if (i !== undefined) out[i] = { ...out[i]!, text: `${out[i]!.text} ${failed ? "실패" : "완료"}`, ...(err ? { err } : {}) };
+      else if (failed) out.push({ role: "tool", text: `${typeof r.toolName === "string" ? r.toolName : "도구"} 실패`, ...(err ? { err } : {}) });
       continue;
     }
     if (r.role !== "user" && r.role !== "assistant") continue;
@@ -68,11 +80,12 @@ export function toChat(history: unknown[]): Line[] {
     if (typeof r.content === "string") add(r.content);
     else if (Array.isArray(r.content)) {
       let text = "";
-      for (const p of r.content as Array<{ type?: string; text?: unknown; name?: unknown; arguments?: unknown }>) {
+      for (const p of r.content as Array<{ type?: string; text?: unknown; name?: unknown; id?: unknown; arguments?: unknown }>) {
         if (p?.type === "text" && typeof p.text === "string") text += p.text;
         else if (p?.type === "toolCall" && typeof p.name === "string") {
           add(text); text = "";
           const cmd = toolCmd(p.arguments);
+          if (typeof p.id === "string") calls.set(p.id, out.length);
           out.push({ role: "tool", text: p.name, ...(cmd === undefined ? {} : { cmd }) });
         }
       }

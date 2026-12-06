@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { elapsedText, freshChildren, nowText, parentNote, reasonText, spanText, stateClass, stateText, summaryText, turnLimit } from "../../desktop/web/src/tasks.ts";
+import { elapsedText, freshChildren, nowText, parentNote, pending, reasonText, spanText, stateClass, stateText, summaryText, turnLimit } from "../../desktop/web/src/tasks.ts";
 
 const t0 = "2026-12-06T10:00:00.000Z", ms = (s: number) => Date.parse(t0) + s * 1000;
 
@@ -55,8 +55,15 @@ test("보낼 턴 제한: 오케스트레이터(도구를 받고 부모가 없는
 test("목록 요약과 자식 세션 위의 표시", () => {
   assert.equal(summaryText([{ state: "running" }, { state: "done" }, { state: "running" }]), "맡긴 일 3개 · 진행 중 2");
   assert.equal(summaryText([{ state: "done" }]), "맡긴 일 1개");
-  assert.equal(parentNote({ id: "abcdef123456", name: "큰 일" }), "큰 일이(가) 맡긴 일");
-  assert.equal(parentNote({ id: "abcdef123456", lot: "L1" }), "L1이(가) 맡긴 일");
-  assert.equal(parentNote({ id: "abcdef123456" }), "abcdef12이(가) 맡긴 일");
-  assert.equal(parentNote(undefined), "맡긴 일");
+  assert.equal(parentNote({ id: "abcdef123456", name: "큰 일" }), "맡긴 세션: 큰 일");
+  assert.equal(parentNote({ id: "abcdef123456", lot: "L1" }), "맡긴 세션: L1");
+  assert.equal(parentNote({ id: "abcdef123456" }), "맡긴 세션: abcdef12");
+  assert.equal(parentNote(undefined), "맡긴 일로 만든 세션");
+});
+
+test("대기나 진행 중인 태스크가 하나라도 있으면 목록을 계속 읽는다", () => {
+  assert.equal(pending([{ state: "done" }, { state: "queued" }]), true);
+  assert.equal(pending([{ state: "running" }]), true);
+  assert.equal(pending([{ state: "done" }, { state: "stopped" }, { state: "failed" }, { state: "timeout" }]), false);
+  assert.equal(pending([]), false);
 });

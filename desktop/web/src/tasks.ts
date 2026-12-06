@@ -41,6 +41,9 @@ export const nowText = (now: string | undefined): string => {
   return now.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).pop() ?? "";
 };
 
+// A task still to end: the list is read again while one is left.
+export const pending = (tasks: { state: string }[]): boolean => tasks.some((t) => t.state === "queued" || t.state === "running");
+
 // Session ids not seen before (the list of sessions must be read again for them).
 export const freshChildren = (known: ReadonlySet<string>, tasks: { session?: string }[]): string[] => [...new Set(tasks.flatMap((t) => (t.session && !known.has(t.session) ? [t.session] : [])))];
 
@@ -53,4 +56,4 @@ export const summaryText = (tasks: { state: string }[]): string => {
 };
 
 // Above a child session's conversation; without the parent in the list only the plain words.
-export const parentNote = (p: { id: string; name?: string; lot?: string } | undefined): string => (p ? `${p.name || p.lot || p.id.slice(0, 8)}이(가) 맡긴 일` : "맡긴 일");
+export const parentNote = (p: { id: string; name?: string; lot?: string } | undefined): string => (p ? `맡긴 세션: ${p.name || p.lot || p.id.slice(0, 8)}` : "맡긴 일로 만든 세션");

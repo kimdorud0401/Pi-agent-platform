@@ -3,7 +3,7 @@ import { api, errText } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import { MAX_EXTRA_PATHS, joinUnder, softIsolationWarning, withPath, type ExtraPath } from "./extra-paths.ts";
 import { matchSession } from "./session-filter.ts";
-import { groupSessions, nestChildren, type SessionGroup } from "./session-groups.ts";
+import { childCount, deleteQuestion, groupSessions, nestChildren, type SessionGroup } from "./session-groups.ts";
 import { workspacePath } from "./workspaces.ts";
 import { Browse } from "./Browse.tsx";
 
@@ -124,7 +124,7 @@ export function Sessions({ profile, subject, selected, onSelect, refresh }: { pr
   const del = (s: SessionMeta) => run(async () => {
     await api(`/v1/sessions/${s.profile}/${s.id}`, { method: "DELETE" });
     setConfirmId("");
-    if (selected?.id === s.id) onSelect(null);
+    if (selected?.id === s.id || selected?.parent === s.id) onSelect(null); // the server took its delegated sessions with it
   });
   const startEdit = (s: SessionMeta) => { setEditId(s.id); setEditName(label(s)); setConfirmId(""); };
   // Saves the new name; only a selected session is reselected, so renaming another one does not switch the chat.
@@ -149,7 +149,7 @@ export function Sessions({ profile, subject, selected, onSelect, refresh }: { pr
     return (
       <li key={s.id} className={cls}>
         <button className="pick" aria-current={sel ? "true" : undefined} title={s.workspace} onClick={() => onSelect(s)}>
-          <span className="name">{label(s)}</span>
+          {kid && <span className="sr-only">맡긴 일: </span>}<span className="name">{label(s)}</span>
           {s.lot && s.lot !== label(s) && <span className="badge">{s.lot}</span>}
           {s.owner !== subject && <span className="badge" title="소유자">{s.owner}</span>}
         </button>
@@ -163,7 +163,7 @@ export function Sessions({ profile, subject, selected, onSelect, refresh }: { pr
               <button className="sm" onClick={() => closeMove(s.id)}>취소</button>
             </>
           : confirmId === s.id
-          ? <span className="confirm">삭제할까요? <button className="danger sm" onClick={() => del(s)}>예</button><button className="sm" onClick={() => setConfirmId("")}>아니오</button></span>
+          ? <span className="confirm">{deleteQuestion(childCount(list, s.id))} <button className="danger sm" onClick={() => del(s)}>예</button><button className="sm" onClick={() => setConfirmId("")}>아니오</button></span>
           : <>
               {s.owner === subject && <button className="ghost icon" ref={(b) => { if (b) moveBtns.current.set(s.id, b); else moveBtns.current.delete(s.id); }} title="묶음으로 옮기기" aria-label="묶음으로 옮기기" onClick={() => { setMoveId(s.id); setMoveTo(cur); setConfirmId(""); }}><Icon name="move" /></button>}
               <button className="ghost icon" title="이름 바꾸기" aria-label="이름 바꾸기" onClick={() => startEdit(s)}><Icon name="edit" /></button>

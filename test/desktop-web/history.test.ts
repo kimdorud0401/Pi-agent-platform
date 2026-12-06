@@ -14,7 +14,7 @@ test("fake-pi form: string content", () => {
   assert.deepEqual(toChat([{ role: "user", content: "hi" }, { role: "assistant", content: "echo: hi" }]),
     [{ role: "user", text: "hi" }, { role: "assistant", text: "echo: hi" }]);
 });
-test("real-pi form: text parts joined, tool calls become tool lines, thinking and results skipped", () => {
+test("real-pi form: text parts joined, tool calls become tool lines marked by their result, thinking skipped", () => {
   const h = [
     { role: "user", content: [{ type: "text", text: "summarize" }] },
     { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Let me " }, { type: "text", text: "look." },
@@ -25,9 +25,24 @@ test("real-pi form: text parts joined, tool calls become tool lines, thinking an
   assert.deepEqual(toChat(h), [
     { role: "user", text: "summarize" },
     { role: "assistant", text: "Let me look." },
-    { role: "tool", text: "grep", cmd: '{"pattern":"ERROR"}' },
+    { role: "tool", text: "grep 완료", cmd: '{"pattern":"ERROR"}' },
     { role: "assistant", text: "done" },
   ]);
+});
+
+test("실패한 도구 결과는 그 호출 줄을 실패로 바꾸고 오류 글을 싣는다(delegate 포함), 결과가 없는 호출은 이름만", () => {
+  const h = [
+    { role: "assistant", content: [{ type: "toolCall", id: "d1", name: "delegate", arguments: { tasks: [] } }, { type: "toolCall", id: "b1", name: "bash", arguments: { command: "ls" } }, { type: "toolCall", id: "x", name: "read" }] },
+    { role: "toolResult", toolCallId: "d1", toolName: "delegate", isError: true, content: [{ type: "text", text: "at most 20 tasks per session; 0 already delegated" }] },
+    { role: "toolResult", toolCallId: "b1", toolName: "bash", isError: false, content: [{ type: "text", text: "a.txt" }] },
+  ];
+  assert.deepEqual(toChat(h), [
+    { role: "tool", text: "delegate 실패", cmd: '{"tasks":[]}', err: "at most 20 tasks per session; 0 already delegated" },
+    { role: "tool", text: "bash 완료", cmd: "ls" },
+    { role: "tool", text: "read" },
+  ]);
+  const long = toChat([{ role: "toolResult", toolName: "bash", isError: true, content: [{ type: "text", text: "e".repeat(2500) }] }])[0]!;
+  assert.equal(long.err, `${"e".repeat(2000)}…`);
 });
 test("unknown items are ignored", () => {
   assert.deepEqual(toChat([null, 3, { role: "system", content: "x" }, { role: "user" }, { role: "assistant", content: [{ type: "image" }] }, { role: "user", content: "ok" }]),

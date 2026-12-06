@@ -237,6 +237,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
         <details key={i} open className={`tool ${cls}`}>
           <summary><span className="dot" aria-hidden="true" />{l.text.split(" ")[0]}{word && <span>· {word}</span>}</summary>
           {l.cmd && <pre>{l.cmd}</pre>}
+          {l.err && <pre aria-label="실패 까닭">{l.err}</pre>}
         </details>
       );
     }

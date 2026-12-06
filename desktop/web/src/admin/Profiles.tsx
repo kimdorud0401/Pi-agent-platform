@@ -103,7 +103,7 @@ const RO = ["read", "grep", "find", "ls"], RW = ["bash", "powershell", "write", 
 type ToolsForm = { iso: string; tools: string[]; shell: boolean; attach: boolean; idle: string; rv: string; ctx: boolean; mcp: boolean; ext: boolean; paths: ExtraPath[]; allowSp: boolean; ws: boolean; prs: boolean; repos: string; scripts: string[]; free: boolean; orch: boolean };
 const toolsOf = (pj: unknown): ToolsForm => {
   const o = (pj && typeof pj === "object" ? pj : {}) as Record<string, unknown>;
-  return { iso: typeof o.isolation === "string" ? o.isolation : "account", tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "", ctx: o.piContextFiles !== false, mcp: o.piMcp !== false, ext: o.piExtensions !== false, paths: Array.isArray(o.extraPaths) ? o.extraPaths.filter((x): x is ExtraPath => !!x && typeof x.path === "string") : [], allowSp: o.allowSessionPaths === true, ws: o.sessionWorkspace === true, prs: o.codePullRequests === true, repos: reposText(o), scripts: scriptsOf(o), free: o.free === true, orch: o.orchestrate === true };
+  return { iso: typeof o.isolation === "string" ? o.isolation : "account", tools: Array.isArray(o.tools) ? o.tools.filter((t): t is string => typeof t === "string") : RO, shell: o.allowShellWithoutContainer === true, attach: o.attachLotSummary !== false, idle: String(o.idleTimeoutSec ?? 600), rv: typeof o.runtimeVersion === "string" ? o.runtimeVersion : "", ctx: o.piContextFiles !== false, mcp: o.piMcp !== false, ext: o.piExtensions !== false, paths: Array.isArray(o.extraPaths) ? o.extraPaths.filter((x): x is ExtraPath => !!x && typeof x.path === "string") : [], allowSp: o.allowSessionPaths === true, ws: o.sessionWorkspace === true, prs: o.codePullRequests === true, repos: reposText(o), scripts: scriptsOf(o), free: o.free === true, orch: o.orchestrate === true && o.free === true }; // orchestrate counts only on a free profile, as the server reads it
 };
 
 // A flag is written when it is false or already in the file, so profiles that never had it stay byte-for-byte as they were.
@@ -292,7 +292,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         {tf.free && <p className="alert">이 프로파일의 세션은 경로 차단과 도구 제한 없이 서버 계정 권한으로 모든 파일과 명령을 씁니다. 아래 도구 목록, 셸 도구 허용, 추가 경로, 워크스페이스 설정은 쓰이지 않습니다. 에이전트 서버에 ALLOW_FREE_PROFILES=1이 없으면 세션 시작이 422로 거절됩니다.</p>}
         <label><input type="checkbox" checked={tf.orch && tf.free} disabled={!tf.free || !xp?.orchestration} onChange={(e) => setTf({ ...tf, orch: e.target.checked })} /> 일 나눠 맡기기 허용</label>
         <p className="muted">에이전트가 일을 태스크로 나눠 같은 프로파일의 새 세션들에 맡깁니다. 맡은 세션들은 같은 작업 폴더에서 동시에 돕니다.</p>
-        {xp && !xp.orchestration && <p className="muted">이 서버에서는 일 나눠 맡기기가 꺼져 있습니다(ALLOW_ORCHESTRATION).</p>}
+        {xp && !xp.orchestration && <p className="muted">이 서버에서는 일 나눠 맡기기가 꺼져 있습니다(ALLOW_ORCHESTRATION, ALLOW_FREE_PROFILES).</p>}
         <fieldset disabled={tf.free}><legend>도구</legend>
           {[...RO, ...RW, ...tf.tools.filter((t) => ![...RO, ...RW].includes(t))].map((t) => <label key={t}><input type="checkbox" checked={tf.tools.includes(t)} onChange={(e) => flip(t, e.target.checked)} /> {t}{RO.includes(t) ? "" : " (쓰기·실행)"}</label>)}
         </fieldset>

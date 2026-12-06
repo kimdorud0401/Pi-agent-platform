@@ -63,7 +63,7 @@ test("실제 Pi: 자유 프로파일 세션에 delegate가 보이고, 태스크 
     const last = bodies.at(-1);
     const toolResult = JSON.stringify((last.messages ?? []).filter((x: any) => x.role === "tool").map((x: any) => x.content));
     for (const c of children) assert.ok(toolResult.includes(c.id), toolResult);
-    assert.equal((toolResult.match(/\\"state\\": \\"done\\"/g) ?? []).length, 2, toolResult);
+    assert.equal((toolResult.match(/\\"state\\":\\"done\\"/g) ?? []).length, 2, toolResult); // the tool result is JSON without indentation
     assert.match(answer.text, /from the fake model/);
     assert.deepEqual((await m.tasks("p", s.id)).map((t) => t.state), ["done", "done"]);
   } finally { await m.stop(); await model.close(); }

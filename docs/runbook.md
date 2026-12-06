@@ -1034,7 +1034,7 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
 | 502 `agent server sent an invalid response`, `agent server closed the stream without a result` | 에이전트 서버의 답이 깨졌거나 결과 없이 끝났습니다(버전이 다른 서버 등) | 에이전트 서버 로그를 보고, 관문과 에이전트 서버의 버전을 맞춥니다 |
 | 504 `request timed out after 600s` | 답이 제한 시간(`timeoutSec`, 기본 600초)을 넘었습니다 | 본문에 `"timeoutSec"`(1~3600)를 크게 줍니다 |
 | 502 `agent failed to start` | Pi가 시작되지 않았습니다 | 2장 "안 될 때"를 봅니다 |
-| 502 `agent process exited` | Pi가 답하는 중에 끝났습니다. Pi가 줄바꿈 없이 한 줄을 64 MiB(문자 수) 넘게 내보내면 에이전트 서버가 그 Pi를 끕니다(서버 메모리 보호. 컨테이너 세션은 컨테이너도 지웁니다). 에이전트 서버 로그의 `internalDetail`에 Pi의 종료 코드와 stderr 끝부분이 남습니다(한 줄이 너무 길어 끈 때는 `[stdout line over … chars: killed]`). Windows에서 `exit code 3221226505`에 stderr가 비어 있으면 `docs/pi-runtime-cautions.md`의 "Pi 프로세스가 턴 도중 끝나는 일"입니다 | 기록을 확인한 뒤 다시 보냅니다. 같은 세션에서 반복되면 세션이 너무 커진 것이니 새 세션을 씁니다 |
+| 502 `agent process exited` | Pi가 답하는 중에 끝났습니다. Pi가 줄바꿈 없이 한 줄을 64 MiB(문자 수) 넘게 내보내면 에이전트 서버가 그 Pi를 끕니다(서버 메모리 보호. 컨테이너 세션은 컨테이너도 지웁니다). 에이전트 서버 로그의 `internalDetail`에 Pi의 종료 코드와 stderr 끝부분이 남습니다(가려 쓰지 않으니 그 로그는 민감한 파일로 다루고 남에게 보내기 전에 확인합니다. 한 줄이 너무 길어 끈 때는 `[stdout line over … chars: killed]`). Windows에서 `exit code 3221226505`에 stderr가 비어 있으면 `docs/pi-runtime-cautions.md`의 "Pi 프로세스가 턴 도중 끝나는 일"입니다 | 기록을 확인한 뒤 다시 보냅니다. 같은 세션에서 반복되면 세션이 너무 커진 것이니 새 세션을 씁니다 |
 | 400 `model not allowed for this profile` | 그 프로파일의 `models` 목록 밖의 모델입니다 | `GET /v1/profiles`의 `models`에서 고릅니다 |
 | 422(모델 바꾸기) | 런타임이 Pi 1.5 미만입니다(`models`에는 기본 모델 하나뿐) | 런타임을 올립니다 |
 | 502 `model switch failed` | 프로파일에도 없는 모델입니다. 아무것도 바뀌지 않았습니다 | 프로파일의 모델을 확인합니다 |

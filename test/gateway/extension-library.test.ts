@@ -270,4 +270,5 @@ test("NPM_CLI_PATH: 상대 경로는 관문 시작 때 절대 경로로 바뀌�
   assert.equal(findNpm(process.execPath, "package.json"), path.resolve("package.json")); // any file stands in for npm-cli.js here
   assert.equal(findNpm(process.execPath, dirs[0]!), null);
   assert.equal(findNpm(process.execPath, path.join(dirs[0]!, "none.js")), null);
+  assert.equal(findNpm(process.execPath, "bad path"), null); // statSync throws on a NUL (like EACCES): the gateway still starts, without npm
 });

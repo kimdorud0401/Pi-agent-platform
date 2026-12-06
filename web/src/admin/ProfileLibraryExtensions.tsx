@@ -23,7 +23,7 @@ export function ProfileLibraryExtensions({ base, pi15, free, onDirty, onSaved }:
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async () => {
     setErr(""); setMsg(""); setSaving(true);
-    try { await api(`${base}/extensions`, { method: "PUT", body: { extensions: sel } }); setMsg("저장했습니다. 다음에 시작하는 세션부터 반영됩니다"); await load(); onSaved(); } catch (e) { setErr(errText(e)); } finally { setSaving(false); }
+    try { await api(`${base}/extensions`, { method: "PUT", body: { extensions: sel } }); setOrig(sel); setMsg("저장했습니다. 다음에 시작하는 세션부터 반영됩니다"); await load(); onSaved(); } catch (e) { setErr(errText(e)); } finally { setSaving(false); }
   };
   const toggle = (n: string) => setSel(sel.includes(n) ? sel.filter((x) => x !== n) : [...sel, n]);
   return (

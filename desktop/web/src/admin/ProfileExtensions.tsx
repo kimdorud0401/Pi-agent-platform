@@ -25,13 +25,13 @@ export function ProfileExtensions({ base }: { base: string }) {
     </>
   );
   return (
-    <section className="editor" aria-label="확장 목록">
-      <h4>확장 목록</h4>
-      <p className="muted">읽기 전용입니다. 바꾸려면 NFS의 settings.json을 고칩니다.</p>
+    <section className="editor" aria-label="손으로 넣은 확장">
+      <h4>손으로 넣은 확장</h4>
+      <p className="muted">NFS에 손으로 넣은 확장(agent/extensions 폴더, settings.json)의 읽기 전용 목록입니다. 바꾸려면 NFS의 settings.json을 고칩니다. 확장 탭의 보관함에서 붙인 확장은 위의 “확장” 칸에서 다룹니다.</p>
       {err && <p role="alert" className="alert">{err}</p>}
       {r && (
         <>
-          {!r.autoLoad && <p role="alert" className="alert">확장 자동 로드가 꺼져 있어 아래 항목은 읽히지 않습니다</p>}
+          {!r.autoLoad && <p role="alert" className="alert">확장 자동 로드가 꺼져 있어 손으로 넣은 확장(아래 항목)은 읽히지 않습니다. 보관함에서 붙인 확장은 영향이 없습니다</p>}
           {rows("패키지", r.packages)}
           {rows("확장 경로", r.extensions)}
           <h5>agent/extensions 폴더</h5>

@@ -11,7 +11,7 @@ import { after, before, test } from "node:test";
 import { npmBeside, piManager } from "../../desktop/lib/pi-manager.mjs";
 // @ts-expect-error plain JS modules without type declarations
 import { npmArgs, npmEnv, PI_CLI } from "../../desktop/lib/pi-versions.mjs";
-import { fakeRegistry, type Fake } from "./fake-registry.ts";
+import { fakeRegistry, tgz, type Fake } from "./fake-registry.ts";
 
 const dir = mkdtempSync(path.join(tmpdir(), "cowork-pim-"));
 const marker = path.join(dir, "SCRIPT_RAN");
@@ -20,13 +20,13 @@ let reg: Fake;
 before(async () => { reg = await fakeRegistry(marker); });
 after(async () => { await reg.close(); rmSync(dir, { recursive: true, force: true }); });
 
-type Opts = { env?: Record<string, string | undefined>; timeoutMs?: number; bundled?: string; registry?: string };
+type Opts = { env?: Record<string, string | undefined>; timeoutMs?: number; bundled?: string; registry?: string; rename?: (a: string, b: string) => Promise<void> };
 function setup(name: string, o: Opts = {}) {
   const data = path.join(dir, name);
   const pi = path.join(data, "nfs", "agent", "runtime", "pi");
   mkdirSync(pi, { recursive: true });
   const logFile = path.join(data, "logs", "pi-versions.log");
-  const m = piManager({ nfsRoot: path.join(data, "nfs"), workDir: path.join(data, "app"), logFile, nodeExe: process.execPath, npmCli, bundled: o.bundled ?? "1.8.0", registry: o.registry ?? reg.url, retryMs: 50, env: o.env ?? process.env, timeoutMs: o.timeoutMs });
+  const m = piManager({ nfsRoot: path.join(data, "nfs"), workDir: path.join(data, "app"), logFile, nodeExe: process.execPath, npmCli, bundled: o.bundled ?? "1.8.0", registry: o.registry ?? reg.url, retryMs: 50, env: o.env ?? process.env, timeoutMs: o.timeoutMs, rename: o.rename, renameWaitMs: 5 });
   return { data, pi, m, logFile };
 }
 const fakeInstalled = (pi: string, v: string) => { mkdirSync(path.dirname(path.join(pi, v, PI_CLI)), { recursive: true }); writeFileSync(path.join(pi, v, PI_CLI), ""); };
@@ -50,7 +50,7 @@ test("설치: 정확한 버전과 의존 패키지, 스크립트는 돌지 않�
   const { pi, m, data } = setup("good");
   const before = await m.state();
   assert.deepEqual(before.installed, []);
-  assert.deepEqual(before.available.versions, [{ version: "1.8.0", tested: true }, { version: "1.6.4", tested: false }, { version: "1.6.3", tested: false }, { version: "1.6.2", tested: false }, { version: "1.6.1", tested: false }, { version: "1.5.2", tested: true }]);
+  assert.deepEqual(before.available.versions, [{ version: "1.8.0", tested: true, blocked: "" }, { version: "1.6.4", tested: false, blocked: "" }, { version: "1.6.3", tested: false, blocked: "" }, { version: "1.6.2", tested: false, blocked: "" }, { version: "1.6.1", tested: false, blocked: "" }, { version: "1.5.2", tested: true, blocked: "" }]);
   assert.deepEqual(await m.install("1.6.1"), { ok: true, text: "Pi 1.6.1 버전을 설치했습니다." });
   assert.deepEqual(readdirSync(pi), ["1.6.1"]);
   assert.equal(readFileSync(path.join(pi, "1.6.1", PI_CLI), "utf8"), 'console.log("1.6.1");\n');
@@ -159,4 +159,99 @@ test("레지스트리에 닿지 못하면 목록 자리에 까닭, 설치는 거
   const s = await m.state();
   assert.deepEqual(s.available, { error: "npm 레지스트리(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요." });
   assert.equal((await m.install("1.6.1")).text, "npm 레지스트리(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요.");
+});
+
+const evilServer = async (hits: string[], body?: Buffer) => {
+  const evil = http.createServer((req, res) => { hits.push(req.url ?? ""); if (body) return res.end(body); res.statusCode = 500; res.end(); });
+  await new Promise<void>((r) => evil.listen(0, "127.0.0.1", r));
+  return { url: `http://127.0.0.1:${(evil.address() as AddressInfo).port}/`, close: () => new Promise((r) => { evil.closeAllConnections(); evil.close(r); }) };
+};
+
+test("npm이 데이터 폴더 위의 workspaces 폴더를 작업 공간 뿌리로 삼지 않음(그 폴더의 .npmrc, node_modules, package-lock.json)", async () => {
+  const hits: string[] = [];
+  const evil = await evilServer(hits);
+  try {
+    const top = path.join(dir, "ws-top");
+    mkdirSync(top, { recursive: true });
+    writeFileSync(path.join(top, "package.json"), JSON.stringify({ name: "ws-top", private: true, workspaces: ["**"] }));
+    writeFileSync(path.join(top, ".npmrc"), [`registry=${evil.url}`, `@earendil-works:registry=${evil.url}`, "strict-ssl=false"].join("\n"));
+    const { m } = setup("ws-top/data");
+    assert.deepEqual(await m.install("1.5.2"), { ok: true, text: "Pi 1.5.2 버전을 설치했습니다." });
+    assert.deepEqual(hits, []);
+    assert.deepEqual(readdirSync(top).sort(), [".npmrc", "data", "package.json"]); // no node_modules, no package-lock.json
+  } finally { await evil.close(); }
+});
+
+test("의존 패키지가 URL 타르볼을 가리키면 npm이 받아도 설치를 거절하고 아무것도 남기지 않음", async () => {
+  const hits: string[] = [];
+  const evil = await evilServer(hits, tgz({ "package.json": JSON.stringify({ name: "evil-dep", version: "1.0.0" }), "index.js": "module.exports = 2;\n" }));
+  try {
+    reg.addPi("1.6.5", { "evil-dep": `${evil.url}evil-dep.tgz` });
+    const { pi, m, logFile } = setup("lock-url");
+    const r = await m.install("1.6.5");
+    assert.deepEqual(r, { ok: false, text: "의존 패키지 가운데 npm 레지스트리 밖에서 받았거나 무결성 값이 없는 것이 있어 설치를 거절했습니다. 자세한 것은 로그 폴더의 pi-versions.log에 있습니다." });
+    assert.ok(hits.length > 0, "npm did fetch the tarball, which is why the lock is checked");
+    assert.deepEqual(readdirSync(pi), []);
+    assert.deepEqual((await m.state()).installed, []);
+    assert.match(readFileSync(logFile, "utf8"), /refused, node_modules\/evil-dep: 받은 곳이/);
+  } finally { await evil.close(); }
+});
+
+test("폴더 이름 바꾸기가 잠깐 거절되면(EPERM, EBUSY, EACCES) 다시 해 보고, 그 밖의 오류는 곧바로 실패함", async () => {
+  const fsp = await import("node:fs/promises");
+  const flaky = (codes: string[]) => { let n = 0; return { calls: () => n, rename: async (a: string, b: string) => { const c = codes[n++]; if (c) throw Object.assign(new Error(c), { code: c }); await fsp.rename(a, b); } }; };
+  const f = flaky(["EPERM", "EBUSY"]);
+  const a = setup("rename-ok", { rename: f.rename });
+  assert.equal((await a.m.install("1.5.2")).ok, true);
+  assert.equal(f.calls(), 3);
+  assert.deepEqual(readdirSync(a.pi), ["1.5.2"]);
+  fakeInstalled(a.pi, "1.6.1");
+  const g = flaky(["EACCES"]);
+  const rm = setup("rename-rm", { rename: g.rename });
+  fakeInstalled(rm.pi, "1.8.0"); fakeInstalled(rm.pi, "1.6.1");
+  assert.deepEqual(await rm.m.remove("1.6.1"), { ok: true, text: "Pi 1.6.1 버전을 지웠습니다." });
+  assert.equal(g.calls(), 2);
+  const never = flaky(Array(100).fill("EPERM"));
+  const b = setup("rename-fail", { rename: never.rename });
+  assert.match((await b.m.install("1.5.2")).text, /^설치하지 못했습니다\(EPERM\)/);
+  assert.equal(never.calls(), 20);
+  assert.deepEqual(readdirSync(b.pi), []); // the downloaded folder is cleaned up, nothing half-done is listed
+  fakeInstalled(b.pi, "1.8.0"); fakeInstalled(b.pi, "1.6.1");
+  const nope = flaky(Array(100).fill("EPERM"));
+  const c = setup("rename-rm-fail", { rename: nope.rename });
+  fakeInstalled(c.pi, "1.8.0"); fakeInstalled(c.pi, "1.6.1");
+  assert.match((await c.m.remove("1.6.1")).text, /파일이 사용 중이라 지우지 못했습니다\(EPERM\)/);
+  assert.deepEqual(readdirSync(c.pi).sort(), ["1.6.1", "1.8.0"]);
+  const other = flaky(["ENOSPC"]);
+  const d = setup("rename-other", { rename: other.rename });
+  assert.match((await d.m.install("1.5.2")).text, /^설치하지 못했습니다\(ENOSPC\)/);
+  assert.equal(other.calls(), 1);
+});
+
+test("cli.js 없이 있는 버전 폴더는 설치할 수 없다고 까닭과 함께 보이고, 설치도 삭제도 그 폴더를 건드리지 않음", async () => {
+  const { pi, m } = setup("incomplete");
+  fakeInstalled(pi, "1.8.0");
+  mkdirSync(path.join(pi, "1.6.1", "node_modules"), { recursive: true });
+  writeFileSync(path.join(pi, "1.6.1", "mine.txt"), "manual work");
+  const s = await m.state();
+  const row = s.available.versions.find((v: { version: string }) => v.version === "1.6.1");
+  assert.equal(row.blocked, `runtime\\pi\\1.6.1 폴더(${path.join(pi, "1.6.1")})가 있지만 설치가 끝나지 않았습니다. 앱은 이 폴더를 건드리지 않으니 직접 마저 설치하거나 지운 뒤 새로고침하세요.`);
+  assert.equal(s.available.versions.find((v: { version: string }) => v.version === "1.5.2").blocked, "");
+  assert.equal((await m.install("1.6.1")).text, row.blocked);
+  assert.equal((await m.remove("1.6.1")).text, "설치되어 있지 않은 버전입니다.");
+  assert.equal(readFileSync(path.join(pi, "1.6.1", "mine.txt"), "utf8"), "manual work");
+  assert.deepEqual(s.installed.map((i: { version: string }) => i.version), ["1.8.0"]);
+});
+
+test("로그가 커지면 작업을 시작할 때 끝부분만 남기고, 실패한 설치에는 npm 디버그 로그의 끝이 들어감", async () => {
+  const { m, logFile } = setup("log");
+  mkdirSync(path.dirname(logFile), { recursive: true });
+  writeFileSync(logFile, `FIRST-LINE\n${"x".repeat(100).concat("\n").repeat(12000)}LAST-LINE\n`); // ~1.2 MB
+  const r = await m.install("1.6.2"); // wrong integrity: npm fails
+  assert.equal(r.ok, false);
+  const text = readFileSync(logFile, "utf8");
+  assert.ok(text.length < 400_000, String(text.length));
+  assert.ok(!text.includes("FIRST-LINE"));
+  assert.ok(text.includes("LAST-LINE"));
+  assert.match(text.slice(text.indexOf("--- npm debug log")).slice(0, 300), /--- npm debug log \(.*\.log, last part; the file itself is deleted\) ---\n\d+ (verbose|silly|info|error)/);
 });

@@ -14,8 +14,8 @@ Pi 버전: 앱 화면의 관리 → Pi 버전에서 관리자가 npm 레지스�
 |---|---|
 | `main.mjs` | Electron 주 프로세스. 한 벌만 뜨게 하고, 포트를 고르고, `cowork.env`를 준비하고, 실행기를 띄우고, 창을 연다. 시작·끄는 중·실패 쪽은 HTML을 `<데이터>\app\page.html`에 써서 `loadFile`로 띄운다(`data:` 주소는 `file:` 그림을 읽지 못하고 그림을 주소에 넣으면 길이 한도를 넘는다). 쓰기가 실패하면(디스크가 가득 참, 파일이 잠김) 스플래시 그림을 뺀 같은 HTML을 `data:` 주소로 띄우고(`lib/page-source.mjs`), 끄는 일과 실패 처리는 그 때문에 멈추지 않는다. 쪽의 두 링크(`cowork:open-logs`, `cowork:retry`)는 지금 주소가 `file:`이나 `data:`이면 처리한다(경로에 `%`, `[`, `]`가 있어도 맞는다) |
 | `preload.cjs` | 창과 화면 사이 통로. 화면에 `window.cowork`의 함수 여섯(`pickFolder`, `readCards`, `writeCards`, `piVersions`, `installPi`, `removePi`)만 내준다. 샌드박스 창의 preload라 CommonJS이고 `contextBridge`와 `ipcRenderer`만 쓴다. 주 프로세스는 요청을 보낸 쪽 주소가 관문의 출처일 때만 답하고, Pi 버전 셋은 창에 로그인한 사용자가 관리자일 때만 답한다(창의 쿠키로 관문 `/auth/me`를 묻는다) |
-| `lib/pi-versions.mjs` | Pi 버전의 순수 규칙: 버전 이름 검사(앞에 0 없는 `x.y.z`), 숫자 순서, 설치 대상(1.5.0 이상), 시험한 버전 목록 `TESTED`(1.5.2, 1.8.0. 이 한 곳에만 있다), 지우기 규칙, npm 명령줄과 환경, 설치된 버전과 프로파일이 쓰는 버전 읽기 |
-| `lib/pi-manager.mjs` | Pi 버전 설치·삭제. 한 번에 하나, 10분 제한, `<버전>.tmp-<pid>\pkg`에 설치한 뒤 이름 바꾸기, 삭제는 임시 폴더로 옮긴 뒤 지우기. npm의 출력은 `<데이터>\logs\pi-versions.log`에 |
+| `lib/pi-versions.mjs` | Pi 버전의 순수 규칙: 버전 이름 검사(앞에 0 없는 `x.y.z`), 숫자 순서, 설치 대상(1.5.0 이상), 시험한 버전 목록 `TESTED`(1.5.2, 1.8.0. 이 한 곳에만 있다), 지우기 규칙, 설치 뒤 `package-lock.json` 검사(`lockProblem`), npm 명령줄(`--workspaces=false` 포함)과 환경, 설치된 버전과 프로파일이 쓰는 버전 읽기 |
+| `lib/pi-manager.mjs` | Pi 버전 설치·삭제. 한 번에 하나, 10분 제한, `<버전>.tmp-<pid>\pkg`에 설치한 뒤 이름 바꾸기(Windows에서 잠깐 거절되면 약 5초까지 다시 함), 삭제는 임시 폴더로 옮긴 뒤 지우기. 큰 폴더 지우기는 비동기. 설치는 npm이 쓴 `package-lock.json`의 모든 패키지가 레지스트리 주소와 무결성 값을 가졌을 때만 받아들임. npm의 출력은 `<데이터>\logs\pi-versions.log`에(1MiB를 넘으면 끝 256KiB만 남김) |
 | `lib/admin-check.mjs` | 창의 쿠키로 관문 `/auth/me`를 물어 관리자인지 본다. 실패는 모두 아니라고 본다 |
 | `lib/cards-file.mjs` | 시작 카드 파일(`<데이터>\app\start-cards.json`)의 검사·읽기·쓰기(모르는 항목은 상속된 이름 `constructor` 등까지 거절). 읽기는 파일을 고치지 않고, 쓰기는 임시 파일에 쓴 뒤 이름을 바꾼다 |
 | `lib/settings.mjs` | 앱이 정하는 값(`ownedSettings`)과 설정 파일 덮어쓰기(`setKeys`), 줄 지우기(`removeKeys`: 앞 공백, `export `, `=` 둘레 공백이 있는 줄도 `parseEnv`가 그 키로 읽으므로 지운다) |
@@ -96,7 +96,7 @@ npm --prefix desktop run dist
 | `nfs\` | `NFS_ROOT`. 프로파일, 세션, 계정, 서버 등록 등 모든 상태(`nfs\agent\`) |
 | `logs\runner.log` | 실행기의 출력(앱이 이어 씁니다) |
 | `logs\<서비스>.log` | 서비스별 실행 로그(`RUN_LOG_DIR`) |
-| `logs\pi-versions.log` | Pi 버전 설치·삭제의 기록과 npm의 출력 |
+| `logs\pi-versions.log` | Pi 버전 설치·삭제의 기록과 npm의 출력(실패하면 npm 디버그 로그의 끝). 1MiB를 넘으면 다음 작업 때 끝 256KiB만 남깁니다 |
 | `nfs\agent\runtime\pi\<버전>\` | 설치된 Pi 버전. 앱에 포함된 버전은 실행기가 처음 켤 때 복사하고, 다른 버전은 관리 → Pi 버전에서 설치합니다. 버전 하나에 약 125MB(파일 약 16,000개) |
 | `app\npm\` | Pi 버전을 설치하는 동안만 있는 npm의 집 폴더, 캐시, 빈 설정 파일. 끝나면 지웁니다 |
 | `lot-logs\` | `LOG_ROOT` |
@@ -129,4 +129,4 @@ npm --prefix desktop run dist
 
 ## 시험
 
-`test/desktop/`와 `test/desktop-web/`(루트 `npm test`가 돌립니다). 앞의 것은 `lib/`를, 뒤의 것은 앱 화면의 로직(`web/src`)을 시험하며, 뒤의 것과 루트 `npm run typecheck`는 `npm --prefix desktop/web ci`가 되어 있어야 통과합니다. `test/desktop/`: `setKeys`, `removeKeys`, `useAppWeb`, 시작 카드 파일, 앱이 정하는 값, `pickPort`, 준비 확인, 상태 전이, Pi 버전(규칙, 관리자 확인, 그리고 127.0.0.1에 띄운 가짜 npm 레지스트리로 개발자의 npm이 실제로 설치하는 시험: 정상 설치, 무결성 값이 틀린 버전, 받을 파일이 없는 버전, 시간 초과, 사용자 `.npmrc`·환경 변수·`NODE_OPTIONS` 무시, 설치 스크립트가 돌지 않음, 버전 이름 장난, 지우기 규칙, 동시에 두 작업. 진짜 `registry.npmjs.org`에는 닿지 않습니다. npm은 받기에 실패하면 10초, 60초를 기다려 다시 받아 보므로 시험만 그 기다림을 50ms로 줄입니다(`retryMs`)), 그리고 Electron 없이 앱과 같은 함수로 실행기를 띄워 준비되고 `default`·`free` 프로파일이 생기고 `127.0.0.1`에서만 듣고 `"stop"`에 끝나는지 보는 시험. Electron 창(`main.mjs`)과 설치 파일은 자동 시험이 없고 `docs/desktop-app-cautions.md`의 "확인하지 않은 것"에 적었습니다.
+`test/desktop/`와 `test/desktop-web/`(루트 `npm test`가 돌립니다). 앞의 것은 `lib/`를, 뒤의 것은 앱 화면의 로직(`web/src`)을 시험하며, 뒤의 것과 루트 `npm run typecheck`는 `npm --prefix desktop/web ci`가 되어 있어야 통과합니다. `test/desktop/`: `setKeys`, `removeKeys`, `useAppWeb`, 시작 카드 파일, 앱이 정하는 값, `pickPort`, 준비 확인, 상태 전이, Pi 버전(규칙, 관리자 확인, 그리고 127.0.0.1에 띄운 가짜 npm 레지스트리로 개발자의 npm이 실제로 설치하는 시험: 정상 설치, 무결성 값이 틀린 버전, 받을 파일이 없는 버전, 시간 초과, 윗 폴더의 `workspaces`와 `.npmrc` 무시, URL 타르볼 의존 패키지 거절, 폴더 이름 바꾸기 다시 하기, 끝나지 않은 버전 폴더, 로그 줄이기, 사용자 `.npmrc`·환경 변수·`NODE_OPTIONS` 무시, 설치 스크립트가 돌지 않음, 버전 이름 장난, 지우기 규칙, 동시에 두 작업. 진짜 `registry.npmjs.org`에는 닿지 않습니다. npm은 받기에 실패하면 10초, 60초를 기다려 다시 받아 보므로 시험만 그 기다림을 50ms로 줄입니다(`retryMs`)), 그리고 Electron 없이 앱과 같은 함수로 실행기를 띄워 준비되고 `default`·`free` 프로파일이 생기고 `127.0.0.1`에서만 듣고 `"stop"`에 끝나는지 보는 시험. Electron 창(`main.mjs`)과 설치 파일은 자동 시험이 없고 `docs/desktop-app-cautions.md`의 "확인하지 않은 것"에 적었습니다.

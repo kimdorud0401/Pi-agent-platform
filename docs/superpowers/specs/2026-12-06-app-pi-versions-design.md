@@ -26,7 +26,7 @@
 
 | 파일 | 하는 일 |
 |---|---|
-| `desktop/lib/pi-versions.mjs` | 순수 규칙: 버전 이름 검사(`parseVersion`, 앞에 0 없는 `x.y.z`만), 숫자 순서, 설치 대상(1.5.0 이상), 지우기 규칙(`removalProblem`), npm 명령줄(`npmArgs`)과 환경(`npmEnv`), 설치된 버전과 프로파일 읽기 |
+| `desktop/lib/pi-versions.mjs` | 순수 규칙: 버전 이름 검사(`parseVersion`, 앞에 0 없는 `x.y.z`만), 숫자 순서, 설치 대상(1.5.0 이상), 지우기 규칙(`removalProblem`), 설치 뒤 `package-lock.json` 검사(`lockProblem`), 끝나지 않은 버전 폴더의 문구(`incompleteProblem`), npm 명령줄(`npmArgs`)과 환경(`npmEnv`), 설치된 버전과 프로파일 읽기 |
 | `desktop/lib/pi-manager.mjs` | 레지스트리 목록 읽기, 설치, 삭제, 한 번에 하나, 10분 제한, 로그. 시험용 매개변수(`registry`, `timeoutMs`, `retryMs`, `env`, `fetch`)는 코드로만 줄 수 있고 앱은 주지 않습니다 |
 | `desktop/lib/admin-check.mjs` | 창의 쿠키로 관문 `/auth/me`를 물어 관리자인지 봅니다 |
 | `desktop/main.mjs`, `desktop/preload.cjs` | IPC 세 개를 잇기만 합니다 |
@@ -40,7 +40,10 @@
 2. `<버전>` 폴더가 이미 있으면 거절합니다.
 3. `<버전>.tmp-<앱 주 프로세스 pid>\pkg\`에 정확한 버전을 적은 `package.json`을 쓰고 그 안에서 npm을 돌립니다. 바깥 이름은 실행기의 남은 폴더 규칙(`.tmp-<pid>`이고 그 pid가 살아 있지 않으면 다음 시작에 지움)에 맞추고, `cli.js`는 한 단계 더 안쪽에 생기므로 관문이 그 폴더를 설치된 버전으로 보지 않습니다. 요청의 모양(형제 임시 폴더 `<버전>.tmp-<pid>`)에서 한 단계를 더한 까닭이 이것입니다: npm이 `cli.js`를 풀어 놓은 순간부터 이름을 바꾸기 전까지 `1.6.1.tmp-1234`가 관문의 이름 규칙(`^[0-9A-Za-z._-]+$`)을 통과해 프로파일 화면에 버전으로 보였을 것입니다.
 4. 설치된 패키지의 `package.json` 버전이 요청한 버전과 같고 `cli.js`가 있는지 봅니다.
-5. `pkg`를 `<버전>`으로 이름을 바꾸고(같은 디스크라 한 번에 바뀝니다) 바깥 임시 폴더를 지웁니다. 실패하면 임시 폴더만 지웁니다.
+5. npm이 쓴 `pkg\package-lock.json`을 읽어 `packages`의 뿌리(`""`)가 아닌 모든 항목이 레지스트리 주소(`https://registry.npmjs.org/`)로 시작하는 `resolved`와 비어 있지 않은 `integrity`를 가졌는지 봅니다(`pi-versions.mjs`의 `lockProblem`). 받아들이는 모양은 둘입니다. 레지스트리 주소와 무결성 값이 모두 있는 항목, 그리고 npm이 `inBundle`로 표시한 항목(레지스트리 패키지의 타르볼 안에 들어 있어 부모 항목의 무결성 값이 덮고, 잠금 파일에 두 값이 없습니다). 거절하는 것은 URL 타르볼과 git 주소(`resolved`가 레지스트리 밖), 무결성 값이 없는 항목, `resolved`가 없는 선택(optional) 항목, 다른 폴더를 가리키는 `link` 항목, 읽지 못하거나 모양이 틀린 잠금 파일입니다. 앱에 든 `tools/pi-runtime`의 잠금 파일 122개 항목(뿌리 하나와 레지스트리 항목 121개)은 모두 받아들이는 모양입니다. 거절하면 임시 폴더를 지우고 "의존 패키지 가운데 npm 레지스트리 밖에서 받았거나 무결성 값이 없는 것이 있어 설치를 거절했습니다."와 로그 안내를 보이며 어느 항목인지는 로그에만 적습니다.
+6. `pkg`를 `<버전>`으로 이름을 바꿉니다(같은 디스크라 한 번에 바뀝니다). Windows에서 백신이 막 풀린 파일 약 16,000개를 검사하는 동안 폴더 이름 바꾸기가 `EPERM`, `EBUSY`, `EACCES`로 잠깐 거절될 수 있어, 이 세 코드는 0.25초 간격으로 20번(약 5초)까지 다시 해 보고 그 밖의 오류는 곧바로 실패로 칩니다. 기다림은 비동기라 창이 멈추지 않습니다. 삭제의 이름 바꾸기도 같습니다. 그 뒤 바깥 임시 폴더를 지웁니다. 실패하면 임시 폴더만 지웁니다.
+
+설치된 모양이 아닌 폴더: `runtime\pi\<버전>`이 있는데 `cli.js`가 없으면(손으로 하던 설치가 끝나지 않은 것일 수 있습니다. `tools/single-node.mjs`도 그렇게 봅니다) 설치할 수 있는 버전 표에 "설치할 수 없음"으로 두고 그 폴더 경로와 "직접 마저 설치하거나 지운 뒤 새로고침하세요"를 보입니다. 앱은 그 폴더를 덮어쓰거나 지우지 않습니다.
 
 삭제: 이름 검사와 지우기 규칙을 통과하면 `<버전>.tmp-<pid>\`를 만들고 `<버전>`을 그 안으로 옮긴 뒤 통째로 지웁니다. 옮기기가 실패하면(파일 사용 중) 아무것도 바뀌지 않습니다. 지우기가 덜 되면 남은 것은 이름이 바뀐 임시 폴더라 목록에 나오지 않고, 다음에 켤 때 실행기가 지웁니다.
 
@@ -52,19 +55,28 @@
 |---|---|
 | 사용자 `.npmrc`(토큰, 다른 레지스트리, 프록시, `ignore-scripts=false`, `script-shell`) | `--userconfig=<데이터>\app\npm\user-npmrc`(빈 파일). 또 `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`가 모두 `<데이터>\app\npm\home` 아래를 가리킵니다 |
 | 전역 `npmrc`(`<prefix>\etc\npmrc`) | `--globalconfig=<데이터>\app\npm\global-npmrc`(빈 파일. npm은 한 파일을 둘에 쓰지 못하게 합니다) |
-| 프로젝트 `.npmrc` | npm은 `package.json`이 있는 가장 가까운 폴더를 프로젝트로 봅니다. 그 폴더는 앱이 막 만든 `pkg\`이고 거기에는 `.npmrc`가 없습니다. 위 폴더(`runtime\pi`, 데이터 폴더)의 `.npmrc`는 읽지 않습니다 |
+| 프로젝트 `.npmrc` | npm은 `package.json`이 있는 가장 가까운 폴더(앱이 막 만든 `pkg\`, 거기에는 `.npmrc`가 없음)를 프로젝트로 보지만, 거기서 멈추지 않고 위 폴더를 계속 올라가 그 폴더의 `package.json`이 `workspaces`로 `pkg\`를 가리키면 그 폴더를 작업 공간 뿌리로 삼아 그곳에 설치하고 그곳의 `.npmrc`(범위 레지스트리, 토큰, 프록시, `strict-ssl`, `cafile`)를 읽습니다(`@npmcli/config`의 `loadLocalPrefix`, 이 PC의 npm 11.12.1에서 읽음). `--workspaces=false`가 그 걸음을 멈추는 스위치라 명령줄에 넣었습니다. 그러면 위 폴더(`runtime\pi`, 데이터 폴더, 그 위 어느 폴더)의 `.npmrc`는 읽히지 않고 거기에 아무것도 쓰이지 않습니다. 시험은 데이터 폴더의 윗 폴더에 `"workspaces": ["**"]`인 `package.json`과 다른 레지스트리를 가리키는 `.npmrc`를 두고, 그 서버가 받은 요청이 0개이고 윗 폴더에 `node_modules`와 `package-lock.json`이 생기지 않는 것을 보며, 스위치를 빼면 실패합니다 |
 | 환경 변수(`npm_config_*`, `NODE_OPTIONS`, `HTTP(S)_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED`, `PATH` 등) | 자식의 환경은 허용 목록(`SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`)과 위의 집 폴더만으로 새로 만듭니다(이름은 대소문자를 가리지 않고 찾습니다) |
 | npm 자체의 `npmrc`(설치 폴더의 npm 옆. 명령줄로 끌 수 없습니다) | `desktop/scripts/dist.mjs`가 만드는 PC의 이 파일이 Node 설치 때의 한 줄 `prefix=${APPDATA}\npm`과 다르면 설치 파일을 만들지 않습니다. 그 한 줄은 `APPDATA`(앱의 집 폴더) 아래를 가리킵니다. 개발 실행은 개발자의 npm이라 이 검사가 없습니다 |
-| 명령줄 | `--registry=https://registry.npmjs.org/`, `--cache=<데이터>\app\npm\cache`, `--ignore-scripts`, `--no-audit`, `--no-fund`, `--omit=dev`, `--no-update-notifier`, `--no-progress`. 셸 없이(`spawn`, 인자 배열, `shell: false`, `windowsHide: true`) 돌립니다 |
+| 명령줄 | `--workspaces=false`, `--registry=https://registry.npmjs.org/`, `--cache=<데이터>\app\npm\cache`, `--ignore-scripts`, `--no-audit`, `--no-fund`, `--omit=dev`, `--no-update-notifier`, `--no-progress`. 셸 없이(`spawn`, 인자 배열, `shell: false`, `windowsHide: true`) 돌립니다 |
 
 `<데이터>\app\npm\`(집 폴더, 캐시, 빈 설정 파일)은 작업마다 새로 만들고 끝나면 지웁니다. npm의 출력은 `<데이터>\logs\pi-versions.log`에만 쓰고 화면에는 짧은 문장만 보입니다.
 
 시험(`test/desktop/pi-manager.test.ts`)은 집 폴더의 `.npmrc`, `AppData\Roaming\npm\etc\npmrc`, 데이터 폴더와 `runtime\pi`의 `.npmrc`에 다른 레지스트리, 범위 레지스트리(`@earendil-works:registry=`), 그 가짜 레지스트리 주소의 토큰, `ignore-scripts=false`, `script-shell`, 프록시를 적고, 환경 변수 `npm_config_registry`, `NPM_CONFIG_IGNORE_SCRIPTS=false`, `npm_config_userconfig`, `NODE_OPTIONS=--require <표시 파일을 쓰는 스크립트>`, `HTTP(S)_PROXY`를 준 채로 설치합니다. 다른 레지스트리 자리의 서버가 받은 요청이 0개이고, 가짜 레지스트리가 받은 요청에 `authorization` 머리글이 없고, 설치 스크립트와 `NODE_OPTIONS` 스크립트의 표시 파일이 생기지 않는 것을 봅니다.
 
+## 의존 패키지의 고정
+
+앱에 포함된 버전(1.8.0)은 잠금 파일(`package-lock.json`)로 의존 패키지가 고정되어 있지만, 그 밖의 버전에는 그런 고정이 없습니다. 의존 패키지는 설치하는 날 레지스트리에서 새로 정해지므로, 같은 버전을 다른 날 설치하면 하위 의존 패키지의 버전이 다를 수 있습니다. 앱은 npm이 끝난 뒤 npm이 쓴 `package-lock.json`을 읽어, 모든 패키지가 레지스트리 주소에서 왔고 무결성 값이 있을 때만 설치를 받아들입니다. 의존 패키지가 URL 타르볼이나 git 주소를 가리키면 npm은 받아 오지만 앱이 설치를 거절하고 지웁니다. 잠금 파일을 읽지 못해도 거절합니다.
+
+## 로그
+
+`logs\pi-versions.log`는 작업을 시작할 때 1MiB를 넘었으면 끝의 256KiB만 남기고 줄입니다(데스크탑 코드에는 다른 로그를 줄이는 방식이 없어 이 파일에만 둡니다). npm은 실패하면 캐시 폴더(`_logs`)의 자세한 로그를 가리키는데 그 폴더는 작업이 끝나며 지워지므로, 실패한 설치에서는 그 로그의 끝 16KiB를 `pi-versions.log`에 옮겨 적습니다.
+
 ## 화면과 IPC
 
 - `cowork:pi-versions`(상태), `cowork:pi-install`(버전), `cowork:pi-remove`(버전). 상태는 설치된 버전(앱에 포함, 시험함, 쓰는 프로파일, 지울 수 없는 까닭), 레지스트리에서 설치할 수 있는 버전 또는 읽지 못한 까닭, 진행 중인 작업, 마지막 결과입니다.
 - 셋 다 다른 IPC처럼 관문의 출처에서 온 요청만 받고(`fromGateway`), 더해서 창에 로그인한 사용자가 관리자여야 합니다. 주 프로세스가 창 세션의 쿠키(`session.cookies.get`)로 관문 `/auth/me`를 묻고 `admin`이 `true`일 때만 답합니다. 실패하면 모두 "관리자만 쓸 수 있습니다."입니다.
+- 설치할 수 있는 버전 가운데 설치된 어느 버전보다 숫자로 높은 것에는 "설치된 어느 버전보다 높아, 설치하면 구독 로그인과 갱신이 이 버전의 코드로 바뀝니다."를 한 줄 보이고, 그 줄의 **설치**는 같은 문장으로 한 번 묻습니다(`admin/pi-versions.ts`의 `takesOverLogin`). 관문이 구독 로그인과 갱신을 설치된 버전 가운데 가장 높은 것으로 하기 때문입니다(`src/gateway/subscriptions.ts`의 `highest`). 단추는 버전 이름이 든 이름("Pi 1.6.1 설치", "Pi 1.6.1 지우기")을 갖고, "불러오는 중…"은 `role="status"`입니다.
 - 앱 밖(브라우저, `window.cowork`가 없음)에서는 메뉴에 없고 `#piVersions`는 채팅으로 갑니다(`views.ts`의 `groupsFor`, `fromHash`).
 - 프로파일 화면은 열릴 때마다 `GET /v1/admin/runtimes`를 읽으므로, 설치나 삭제 뒤 프로파일 관리로 옮기면 새 목록이 보입니다(고친 곳 없음).
 

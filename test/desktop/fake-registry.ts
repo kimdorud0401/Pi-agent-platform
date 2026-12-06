@@ -7,7 +7,7 @@ import { gzipSync } from "node:zlib";
 const PKG = "@earendil-works/pi-coding-agent";
 
 /** A .tgz with each file under package/, as npm packs it. */
-function tgz(files: Record<string, string>): Buffer {
+export function tgz(files: Record<string, string>): Buffer {
   const parts: Buffer[] = [];
   for (const [name, body] of Object.entries(files)) {
     const data = Buffer.from(body), h = Buffer.alloc(512);
@@ -24,7 +24,7 @@ function tgz(files: Record<string, string>): Buffer {
   return gzipSync(Buffer.concat([...parts, Buffer.alloc(1024)]));
 }
 
-export type Fake = { url: string; requests: { path: string; auth?: string }[]; close: () => Promise<void> };
+export type Fake = { url: string; requests: { path: string; auth?: string }[]; close: () => Promise<void>; /** Adds a good Pi version whose dependencies are `dependencies` (not listed in the first packument, so tests that count versions are unaffected until it is called). */ addPi: (version: string, dependencies: Record<string, string>) => void };
 
 /**
  * Versions: 1.4.0, 1.5.2, 1.6.1, 1.8.0 and 1.7.0-beta.1 are good; 1.6.2 has a wrong integrity value; 1.6.3's tarball is missing (404);
@@ -60,5 +60,7 @@ export async function fakeRegistry(scriptMarker: string): Promise<Fake> {
   const depPackument = { name: "fake-dep", "dist-tags": { latest: "1.0.0" }, versions: Object.fromEntries([publish("fake-dep", "1.0.0", { scripts }, { "index.js": "module.exports = 1;\n" })]) };
   const pi = (v: string, bad = false) => publish(PKG, v, { scripts, dependencies: { "fake-dep": "1.0.0" } }, { "dist/bundle/cli.js": `console.log(${JSON.stringify(v)});\n` }, bad);
   const packument = { name: PKG, "dist-tags": { latest: "1.8.0" }, versions: Object.fromEntries([...["1.4.0", "1.5.2", "1.6.1", "1.6.3", "1.6.4", "1.7.0-beta.1", "1.8.0"].map((v) => pi(v)), pi("1.6.2", true)]) };
-  return { url, requests, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) };
+  const addPi = (version: string, dependencies: Record<string, string>) => { const [v, doc] = publish(PKG, version, { scripts, dependencies }, { "dist/bundle/cli.js": `console.log(${JSON.stringify(version)});
+` }); (packument.versions as Record<string, unknown>)[v as string] = doc; };
+  return { url, requests, addPi, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }

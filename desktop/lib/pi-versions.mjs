@@ -54,9 +54,35 @@ export function removalProblem({ version, installed, bundled, usedBy }) {
  */
 export const npmArgs = ({ npmCli, registry, work, retryMs }) => [
   npmCli, "install", "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev", "--no-update-notifier", "--no-progress",
+  "--workspaces=false", // else npm keeps walking up from pkg\ and adopts an ancestor folder whose package.json lists pkg as a workspace, and with it that folder's .npmrc
   `--registry=${registry}`, `--cache=${path.join(work, "cache")}`, `--userconfig=${path.join(work, "user-npmrc")}`, `--globalconfig=${path.join(work, "global-npmrc")}`,
   ...(retryMs ? [`--fetch-retry-mintimeout=${retryMs}`, `--fetch-retry-maxtimeout=${retryMs}`] : []),
 ];
+
+/**
+ * Why the package-lock.json npm wrote must not be accepted, or "" when it may. Versions other than the bundled one have no lock of ours, so a
+ * dependency may name any address; npm then fetches a URL tarball or a git repository without an integrity value. Allowed: the root "", entries npm
+ * marks `inBundle` (they come out of a tarball whose own entry is checked and have neither field), and every entry with a `resolved` under
+ * `registry` and a non-empty `integrity`. Refused: everything else, also optional entries without `resolved` and `link` entries (a local path).
+ * @param {string | null} lockText the file's text, null when it could not be read
+ * @param {string} registry
+ */
+export function lockProblem(lockText, registry) {
+  let packages;
+  try { packages = JSON.parse(lockText ?? "").packages; } catch { return "package-lock.json을 읽지 못했습니다."; }
+  if (!packages || typeof packages !== "object") return "package-lock.json에 패키지 목록이 없습니다.";
+  for (const [key, e] of Object.entries(packages)) {
+    if (key === "" || e?.inBundle === true) continue;
+    if (e?.link === true) return `${key}: 다른 폴더를 가리키는 연결입니다.`;
+    if (typeof e?.resolved !== "string" || !e.resolved.startsWith(registry)) return `${key}: 받은 곳이 ${registry} 밖입니다(${e?.resolved ?? "없음"}).`;
+    if (typeof e.integrity !== "string" || !e.integrity) return `${key}: 무결성 값이 없습니다.`;
+  }
+  return "";
+}
+
+/** The sentence for a version folder that exists without cli.js. It may be someone's manual install (tools/single-node.mjs assumes so too), so the app never touches it. */
+export const incompleteProblem = (version, dir) =>
+  `runtime\\pi\\${version} 폴더(${dir})가 있지만 설치가 끝나지 않았습니다. 앱은 이 폴더를 건드리지 않으니 직접 마저 설치하거나 지운 뒤 새로고침하세요.`;
 
 // What Windows and Node need to start; nothing that npm or Node reads as configuration (npm_config_*, NODE_OPTIONS, *_PROXY, PATH).
 const KEEP = ["SystemRoot", "windir", "ComSpec", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS"];

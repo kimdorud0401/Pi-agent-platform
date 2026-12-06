@@ -203,7 +203,7 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .model-slot { display: contents; }
 .who { color: var(--dim); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16ch; }
 .cols { display: flex; flex: 1; min-height: 0; min-width: 0; }
-/* The admin tab's left list: the three groups of the fourteen admin views */
+/* The admin tab's left list: the three groups of the admin views (src/views.ts GROUPS: fifteen, sixteen in the desktop app) */
 .nav {
   display: flex; flex-direction: column; gap: var(--s-4); width: 220px; flex: none;
   padding: var(--s-3) var(--s-2); border-right: 1px solid var(--line); background: var(--card); overflow-y: auto;

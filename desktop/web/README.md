@@ -29,7 +29,7 @@ git log b53b81d.. -- web
 
 모델 서버 화면 맨 위의 구역 "구독 로그인"(`src/admin/SubscriptionLogin.tsx`, 로직은 `src/admin/subscription-form.ts`)과 프로파일 "사용할 모델"에 함께 나오는 구독 카탈로그 모델(`src/admin/Profiles.tsx`)은 웹 화면의 같은 파일을 복사했습니다. `subscription-form.ts`와 `chat-error.ts`는 웹 화면과 글자까지 같습니다. 앱에서 확인한 것은 `docs/parity.md`의 SL1~SL6입니다.
 
-확장 보관함 화면(관리 > 확장, 프로파일 편집의 확장 칸)은 아직 없습니다. 웹 화면과 같이 만들고, 설계 문서(`docs/superpowers/specs/2026-12-06-extension-library-design.md`)의 "화면" 절과 `docs/parity.md`의 EX1~EX6을 따릅니다. 앱에서는 npm 설치를 앱이 띄운 관문이 앱에 든 npm으로 합니다(서버 API는 웹 화면과 같습니다).
+확장 보관함 화면(관리 > 확장, 프로파일 편집의 확장 칸)은 웹 화면의 같은 파일(`src/admin/Extensions.tsx`, `ProfileLibraryExtensions.tsx`, `extension-form.ts`)을 복사했고 글자까지 같습니다. `Profiles.tsx`의 확장 칸 연결도 웹 화면과 같습니다. 화면 문구는 설계 문서(`docs/superpowers/specs/2026-12-06-extension-library-design.md`)의 "화면" 절, 확인 표시는 `docs/parity.md`의 EX1~EX7에 있습니다. 앱 창에서는 보지 않았습니다(빌드와 단위 시험 `test/desktop-web/extension-form.test.ts`만). 앱에서는 npm 설치를 앱이 띄운 관문이 앱에 든 npm으로 합니다(서버 API는 웹 화면과 같습니다).
 
 ## 웹 화면과 다른 점
 

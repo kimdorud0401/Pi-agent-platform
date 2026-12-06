@@ -175,7 +175,11 @@ export function createOrchestration(cfg: OrchestrationConfig, d: Deps) {
   const free = (r: Rec) => { r.running--; for (const w of r.wake.splice(0)) w(); };
   // A known error's text as it is; anything else (a file path in a file system error, say) is "internal error", the text goes to the log.
   const reasonOf = (e: unknown, where: string): string => {
-    if (known(e)) return e.message;
+    if (known(e)) {
+      const detail = (e as { internalDetail?: unknown }).internalDetail; // log only, like http.ts: never in the reason or the tool result
+      if (detail) d.log?.(`delegate: ${e.message} in ${where}: ${String(detail)}`);
+      return e.message;
+    }
     d.log?.(`delegate: ${INTERNAL} in ${where}: ${msg(e)}`);
     return INTERNAL;
   };

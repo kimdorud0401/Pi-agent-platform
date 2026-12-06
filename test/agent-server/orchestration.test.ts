@@ -648,6 +648,11 @@ test("알려진 오류만 까닭에 그대로 싣고, 그 밖의 내부 오류�
   fail = Object.assign(new Error(`workspace "w" is not an existing directory`), { statusCode: 422 });
   const [y] = result(await delegate([{ title: "b", prompt: "x" }]));
   assert.equal(y!.text, `workspace "w" is not an existing directory`);
+  fail = Object.assign(new Error("agent failed to start"), { statusCode: 502, internalDetail: "pi stderr: no such model zz9" }); // a known error with a log-only detail
+  const [z] = result(await delegate([{ title: "c", prompt: "x" }]));
+  assert.equal(z!.text, "agent failed to start");
+  assert.ok(logs.some((l) => l.includes("no such model zz9")), logs.join("\n"));
+  assert.equal((await m.tasks("p1", s.id)).some((t) => JSON.stringify(t).includes("zz9")), false);
 });
 
 test("서버를 멈추면 도는 맡김이 멈추고 마지막 기록이 쓰인 뒤에 끝난다", async () => {

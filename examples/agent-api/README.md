@@ -42,7 +42,7 @@ await api.deleteSession(session);
 
 세션(`Session`)에는 선택 칸 `parent`와 `task`가 있을 수 있다. 일 나눠 맡기기가 켜진 자유 프로파일의 세션이 `delegate` 도구로 태스크를 맡겨 만든 세션이면 `parent`는 맡긴 세션의 id, `task`는 태스크 제목이다. 보통 세션에는 둘 다 없다.
 
-- `api.tasks(session)`: 그 세션이 맡긴 태스크 목록(`GET /v1/sessions/<프로파일>/<id>/tasks`의 `tasks`, `TaskRecord[]`). 맡긴 적이 없으면 `[]`, 없는 세션은 404 `ApiError`. `state`는 `queued`, `running`, `done`, `failed`, `stopped`, `timeout` 가운데 하나다. `session`(맡은 세션의 id)은 메시지를 보내지 못한 태스크에는 없다. `now`는 도는 동안에만 있다(맡은 세션의 마지막 도구 `tool: <이름>`이나 답의 끝 200자). `reason`은 `done`이 아닌 태스크가 끝난 까닭(영어 문장)이다.
+- `api.tasks(session)`: 그 세션이 맡긴 태스크 목록(`GET /v1/sessions/<프로파일>/<id>/tasks`의 `tasks`, `TaskRecord[]`). 맡긴 적이 없으면 `[]`, 없는 세션은 404 `ApiError`. `state`는 `queued`, `running`, `done`, `failed`, `stopped`, `timeout` 가운데 하나다. `session`(맡은 세션의 id)은 메시지를 받기 전에 실패해 그 세션을 지운 태스크에는 없다(다른 에이전트 서버가 쥐었거나 다른 요청이 쓰는 중이라 남긴 세션은 있다). `now`는 도는 동안에만 있다(맡은 세션의 마지막 도구 `tool: <이름>`이나 답의 끝 200자). `reason`은 `done`이 아닌 태스크가 끝난 까닭(영어 문장. 알려진 오류가 아니면 `internal error`)이다. 기록 파일을 읽지 못하면 200과 읽은 만큼(빈 목록)이 온다.
 - `api.deleteSession(session)`은 그 세션이 맡겨 만든 세션(`parent`가 그 세션의 id)도 함께 지운다. 응답은 그대로(204)다. 맡은 세션 하나만 지우면 그것만 지워진다.
 
 ## 세션 묶음

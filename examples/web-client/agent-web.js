@@ -4,7 +4,7 @@
 
 /**
  * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, filesDir?: "pi", model?: string, workspace?: string, group?: string, contextPct?: number, parent?: string, task?: string, createdAt: string, lastUsedAt: string }} Session group: 세션 묶음 id(지워진 묶음의 id는 묶음 없음으로 본다). parent, task: 다른 세션이 일을 맡겨 만든 세션이면 그 세션의 id와 태스크 제목
- * @typedef {{ id: string, title: string, session?: string, state: "queued" | "running" | "done" | "failed" | "stopped" | "timeout", createdAt: string, startedAt?: string, endedAt?: string, now?: string, reason?: string }} TaskRecord 일 나눠 맡기기로 세션이 맡긴 태스크 하나. session: 맡은 세션 id(메시지를 보내지 못한 태스크에는 없다). now: 도는 동안의 마지막 도구("tool: <이름>")나 답의 끝 200자. reason: done이 아닌 태스크가 끝난 까닭
+ * @typedef {{ id: string, title: string, session?: string, state: "queued" | "running" | "done" | "failed" | "stopped" | "timeout", createdAt: string, startedAt?: string, endedAt?: string, now?: string, reason?: string }} TaskRecord 일 나눠 맡기기로 세션이 맡긴 태스크 하나. session: 맡은 세션 id(메시지를 받기 전에 실패해 그 세션을 지운 태스크에는 없다). now: 도는 동안의 마지막 도구("tool: <이름>")나 답의 끝 200자. reason: done이 아닌 태스크가 끝난 까닭(알려진 오류가 아니면 "internal error")
  * @typedef {{ id: string, name: string, workspace?: string }} SessionGroup 내 세션 묶음 하나(프로파일마다 따로). workspace: 이 묶음에서 만드는 세션의 기본 워크스페이스
  * @typedef {{ name: string, agent: string, model: string, models: string[] }} Profile
  * @typedef {{ message: string, timeoutSec?: number, files?: string[] }} MessageRequest

@@ -123,3 +123,23 @@ test("GET …/stream: 사건이 아직 없는 턴도 바로 200으로 열리고,
   assert.deepEqual(sseEvents(s.text()), [{ type: "end" }]);
   await run.catch(() => {});
 });
+
+test("메시지 스트림 호출자가 턴 도중 끊어도 턴은 끝까지 돌고 답이 기록에 남고 사용량이 기록된다", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mine(e);
+  let got = "";
+  const req = http.request({ host: "127.0.0.1", port: e.port, method: "POST", path: `/v1/sessions/p1/${id}/messages`, headers: { authorization: `Bearer ${e.k.alice}`, "content-type": "application/json" } }, (m) => { m.setEncoding("utf8").on("data", (c) => (got += c)).on("error", () => {}); });
+  req.on("error", () => {});
+  req.end(JSON.stringify({ message: "__slowtext__", stream: true }));
+  await until(() => got.includes('"text"'));
+  const m = e.agents[0]!.mgr;
+  assert.ok((m as any).turns.get(`p1/${id}`), "the turn is still running when the caller leaves");
+  req.destroy(); // the screen left: its POST connection is dropped mid-turn
+  await until(() => (m as any).turns.get(`p1/${id}`) === undefined, 8000); // the turn ran to its end
+  const h = await e.call("GET", `/v1/sessions/p1/${id}/messages`, e.k.alice);
+  assert.ok(JSON.stringify(h.json.messages).includes("echo: __slowtext__"));
+  await m._usageFlush();
+  const u = await e.call("GET", "/v1/admin/usage?groupBy=subject", e.k.admin);
+  assert.deepEqual(u.json.rows.map((r: any) => [r.key, r.turns]), [["alice", 1]]);
+  assert.equal((await e.call("GET", `/v1/sessions/p1/${id}/stream`, e.k.alice)).status, 204);
+});

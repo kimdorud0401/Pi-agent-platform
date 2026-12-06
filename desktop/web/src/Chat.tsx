@@ -85,6 +85,8 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
   const [phase, setPhase] = useState<Phase>("poll"); // while a running turn is followed: wait (no event yet), stream, poll (no stream: waiting for it to end)
   const locked = busy || remote;
   const firstMsg = useRef(first); // the empty chat made this session for this message: sent once, after the first history read
+  const gone = useRef(new AbortController()); // aborted when this screen is left: the POST connection of a turn it sent is dropped (the turn runs on), so left sessions pile up no connections
+  useEffect(() => { gone.current = new AbortController(); return () => gone.current.abort(); }, []);
   const pending = useRef<Sent | null>(null); // a send whose outcome is not known yet
   const known = useRef<Seen>({ users: 0, last: undefined }); // the server's user lines as last seen: the baseline a failed send is judged by
   const unsynced = useRef(true); // the server's history was not read since mount or since a failed send: a send reads it first (the baseline)
@@ -238,8 +240,8 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
       setBusy(false);
       return;
     }
-    try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}), ...turnLimit(orchNow.current, session.parent) }, onEvent); }
-    catch (e) { fail(e as Error); }
+    try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}), ...turnLimit(orchNow.current, session.parent) }, onEvent, gone.current.signal); }
+    catch (e) { if (gone.current.signal.aborted) return; fail(e as Error); }
     setBusy(false);
     // Failures come from the catch or from an error event; both end here, after the stream settled.
     const f = failed.current as ChatErr | null; // set by fail(); TS cannot see that through the closure

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
-import { PI15, REPLACE_DROPS_SKILLS } from "./gate.ts";
+import { PI15, REPLACE_DROPS_SKILLS, saveLocked } from "./gate.ts";
 import type { Skill } from "./Skills.tsx";
 
 // Library skills copied into this profile's agent/skills (own save + dirty flag, like ProfilePrompts).
@@ -10,18 +10,20 @@ export function ProfileSkills({ base, pi15, replaceMode, onDirty, onSaved }: { b
   const [sel, setSel] = useState<string[]>([]);
   const [orig, setOrig] = useState<string[]>([]);
   const [local, setLocal] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState(false); // both reads succeeded: until then the selection is the empty start, not the profile's
+  const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const load = useCallback(() => Promise.all([api<Skill[]>("/v1/admin/skills"), api<{ skills?: string[]; localSkills?: string[] }>(base)]).then(([l, d]) => {
-    setLib(l); setSel(d.skills ?? []); setOrig(d.skills ?? []); setLocal(d.localSkills ?? []);
-  }, (e) => setErr(errText(e))), [base]);
+  const load = useCallback(() => (setLoaded(false), Promise.all([api<Skill[]>("/v1/admin/skills"), api<{ skills?: string[]; localSkills?: string[] }>(base)]).then(([l, d]) => {
+    setLib(l); setSel(d.skills ?? []); setOrig(d.skills ?? []); setLocal(d.localSkills ?? []); setLoaded(true);
+  }, (e) => setErr(errText(e)))), [base]);
   useEffect(() => { load(); }, [load]);
   const dirty = [...sel].sort().join() !== [...orig].sort().join();
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async () => {
-    setErr(""); setMsg("");
-    try { await api(`${base}/skills`, { method: "PUT", body: { skills: sel } }); setMsg("저장했습니다. 실행 중인 세션에는 다음 시작 때 반영됩니다"); await load(); onSaved(); } catch (e) { setErr(errText(e)); }
+    setErr(""); setMsg(""); setSaving(true);
+    try { await api(`${base}/skills`, { method: "PUT", body: { skills: sel } }); setMsg("저장했습니다. 실행 중인 세션에는 다음 시작 때 반영됩니다"); await load(); onSaved(); } catch (e) { setErr(errText(e)); } finally { setSaving(false); }
   };
   const toggle = (n: string) => setSel(sel.includes(n) ? sel.filter((x) => x !== n) : [...sel, n]);
   return (
@@ -40,7 +42,7 @@ export function ProfileSkills({ base, pi15, replaceMode, onDirty, onSaved }: { b
         {!lib.some((s) => s.valid) && <p className="muted">보관함에 스킬이 없습니다. 스킬 탭에서 먼저 올리세요.</p>}
       </fieldset>
       {local.length > 0 && <p className="muted">프로파일 전용(손으로 둔 폴더): {local.join(", ")}</p>}
-      <div className="actions">{dirty && <span className="badge warn" role="status">저장 안 됨</span>}<button type="button" className="primary" disabled={!pi15 && sel.length > 0} onClick={save}>스킬 저장</button></div>
+      <div className="actions">{dirty && <span className="badge warn" role="status">저장 안 됨</span>}<button type="button" className="primary" disabled={saveLocked({ loaded, dirty, saving, pi15, count: sel.length })} onClick={save}>{saving ? "저장하는 중…" : "스킬 저장"}</button></div>
     </section>
   );
 }

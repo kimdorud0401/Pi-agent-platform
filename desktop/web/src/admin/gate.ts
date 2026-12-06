@@ -9,3 +9,6 @@ export function atLeast15(v: string): boolean {
 }
 // E5-1 (Pi 1.5.2): a SYSTEM.md replaces Pi's default prompt text but the skills list, AGENTS.md files and cwd stay. MCP notes under replace: re-check in P7.
 export const REPLACE_DROPS_SKILLS = false;
+/** Whether a profile's library save button (skills, extensions) is locked: until both reads succeeded (the empty start would detach
+ *  everything), when nothing changed, while a save runs, and below Pi 1.5 unless the list is emptied. */
+export const saveLocked = (x: { loaded: boolean; dirty: boolean; saving: boolean; pi15: boolean; count: number }) => !x.loaded || !x.dirty || x.saving || (!x.pi15 && x.count > 0);

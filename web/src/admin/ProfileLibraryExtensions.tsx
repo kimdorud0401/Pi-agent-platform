@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
-import { PI15 } from "./gate.ts";
+import { PI15, saveLocked } from "./gate.ts";
 import { attachLocked, carriesText, toolsHint } from "./extension-form.ts";
 import type { LibExt } from "./Extensions.tsx";
 
@@ -10,18 +10,20 @@ export function ProfileLibraryExtensions({ base, pi15, free, onDirty, onSaved }:
   const [lib, setLib] = useState<LibExt[]>([]);
   const [sel, setSel] = useState<string[]>([]);
   const [orig, setOrig] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState(false); // both reads succeeded: until then the selection is the empty start, not the profile's
+  const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const load = useCallback(() => Promise.all([api<{ extensions: LibExt[] }>("/v1/admin/extensions"), api<{ extensions?: string[] }>(base)]).then(([l, d]) => {
-    setLib(l.extensions); setSel(d.extensions ?? []); setOrig(d.extensions ?? []);
-  }, (e) => setErr(errText(e))), [base]);
+  const load = useCallback(() => (setLoaded(false), Promise.all([api<{ extensions: LibExt[] }>("/v1/admin/extensions"), api<{ extensions?: string[] }>(base)]).then(([l, d]) => {
+    setLib(l.extensions); setSel(d.extensions ?? []); setOrig(d.extensions ?? []); setLoaded(true);
+  }, (e) => setErr(errText(e)))), [base]);
   useEffect(() => { load(); }, [load]);
   const dirty = [...sel].sort().join() !== [...orig].sort().join();
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async () => {
-    setErr(""); setMsg("");
-    try { await api(`${base}/extensions`, { method: "PUT", body: { extensions: sel } }); setMsg("저장했습니다. 다음에 시작하는 세션부터 반영됩니다"); await load(); onSaved(); } catch (e) { setErr(errText(e)); }
+    setErr(""); setMsg(""); setSaving(true);
+    try { await api(`${base}/extensions`, { method: "PUT", body: { extensions: sel } }); setMsg("저장했습니다. 다음에 시작하는 세션부터 반영됩니다"); await load(); onSaved(); } catch (e) { setErr(errText(e)); } finally { setSaving(false); }
   };
   const toggle = (n: string) => setSel(sel.includes(n) ? sel.filter((x) => x !== n) : [...sel, n]);
   return (
@@ -40,7 +42,7 @@ export function ProfileLibraryExtensions({ base, pi15, free, onDirty, onSaved }:
         })}
         {!lib.some((x) => x.valid) && <p className="muted">보관함에 확장이 없습니다. 확장 탭에서 먼저 설치하세요.</p>}
       </fieldset>
-      <div className="actions">{dirty && <span className="badge warn" role="status">저장 안 됨</span>}<button type="button" className="primary" disabled={!pi15 && sel.length > 0} onClick={save}>확장 저장</button></div>
+      <div className="actions">{dirty && <span className="badge warn" role="status">저장 안 됨</span>}<button type="button" className="primary" disabled={saveLocked({ loaded, dirty, saving, pi15, count: sel.length })} onClick={save}>{saving ? "저장하는 중…" : "확장 저장"}</button></div>
     </section>
   );
 }

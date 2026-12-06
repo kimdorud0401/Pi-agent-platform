@@ -54,7 +54,7 @@ test("설치 상태 문구와 목록 문구", () => {
 });
 
 test("보관함 이름: Windows 장치 이름은 화면에서도 거절하고 까닭을 말함", () => {
-  const dev = "con, nul, aux, prn, com1~9, lpt1~9 같은 Windows 장치 이름은 보관함 이름으로 쓸 수 없습니다";
+  const dev = "con, nul, aux, prn, com0~9, lpt0~9 같은 Windows 장치 이름은 보관함 이름으로 쓸 수 없습니다";
   for (const n of ["con", "nul", "aux", "prn", "com1", "lpt9"]) {
     assert.equal(fileProblem({ name: "a.ts", size: 1 }, n), dev, n);
     assert.equal(packageProblem("pkg", "1.0.0", n), dev, n);

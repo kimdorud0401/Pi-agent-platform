@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { PageHeader } from "../ui.tsx";
 import { Confirm } from "./Confirm.tsx";
@@ -13,6 +13,7 @@ const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toF
 export function Extensions() {
   const [lib, setLib] = useState<Lib | null>(null);
   const [picked, setPicked] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [fileEdit, setFileEdit] = useState<string | null>(null); // null: follow the file name
   const [pkg, setPkg] = useState("");
   const [ver, setVer] = useState("");
@@ -48,6 +49,7 @@ export function Extensions() {
         const x = await api<{ ok: true; created: boolean }>(`/v1/admin/extensions/${encodeURIComponent(fileName)}`, { method: "PUT", body: { file: { name: picked.name, content: b64(new Uint8Array(await picked.arrayBuffer())) } } });
         setMsg(`${x.created ? "등록" : "교체"}했습니다: ${fileName}. 쓰는 프로파일에는 다음에 시작하는 세션부터 반영됩니다`);
         setPicked(null); setFileEdit(null);
+        if (fileInput.current) fileInput.current.value = ""; // else picking the same file again (fixed and re-uploaded) fires no change
       } else if (kind === "npm") {
         const x = await api<{ install: Install }>(`/v1/admin/extensions/${encodeURIComponent(pkgName)}/install`, { method: "POST", body: { package: pkg.trim(), version: ver.trim() } });
         setLib((l) => (l ? { ...l, install: x.install } : l));
@@ -71,7 +73,7 @@ export function Extensions() {
       {status && <p role={lib!.install.state === "failed" ? "alert" : "status"} className={lib!.install.state === "failed" ? "alert" : "status"}>{status}</p>}
       <section className="card editor" aria-label="확장 파일 올리기">
         <h3>파일 올리기 (.ts, .js, .mjs 하나)</h3>
-        <label className="field">확장 파일 선택<input type="file" accept=".ts,.js,.mjs" onChange={(e) => { const t = e.target; setPicked(t.files?.[0] ?? null); setFileEdit(null); setAsk(""); setErr(""); }} /></label>
+        <label className="field">확장 파일 선택<input ref={fileInput} type="file" accept=".ts,.js,.mjs" onChange={(e) => { const t = e.target; setPicked(t.files?.[0] ?? null); setFileEdit(null); setAsk(""); setErr(""); }} /></label>
         <label className="field">보관함 이름 (소문자·숫자·하이픈)<input value={fileName} maxLength={64} onChange={(e) => setFileEdit(e.target.value)} /></label>
         {picked && exists(fileName) && <p className="muted">같은 이름이 이미 있으면 통째로 교체됩니다.</p>}
         <div className="actions">

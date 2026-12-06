@@ -19,7 +19,7 @@ export const defaultFileName = (file: string) => slug(file.replace(/\.[^.]*$/, "
 export const defaultPackageName = (pkg: string) => slug(pkg.trim().replace(/[@/]/g, "-"));
 
 const nameProblem = (name: string) => (!NAME_RE.test(name) || name.length > 64 ? "보관함 이름은 소문자·숫자·하이픈으로 64자까지 입력하세요"
-  : DEVICE_RE.test(name) ? "con, nul, aux, prn, com1~9, lpt1~9 같은 Windows 장치 이름은 보관함 이름으로 쓸 수 없습니다" : null);
+  : DEVICE_RE.test(name) ? "con, nul, aux, prn, com0~9, lpt0~9 같은 Windows 장치 이름은 보관함 이름으로 쓸 수 없습니다" : null);
 
 /** null when the upload may be sent; otherwise the sentence for the screen. */
 export function fileProblem(file: { name: string; size: number } | null, name: string): string | null {

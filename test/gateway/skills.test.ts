@@ -210,6 +210,14 @@ test("M4/M8/M12: 읽을 수 없는 profile.json이 있으면 삭제 409, 보관�
   const d = await e.call("DELETE", `${U}/one`, e.k.admin);
   assert.deepEqual([d.status, d.json.skipped], [409, ["broken"]]);
   assert.equal(existsSync(path.join(lib(e), "one")), true);
+  // profile.json that fails to read for another reason than "missing" (here EISDIR; on NFS EACCES or EIO) also blocks the delete
+  rmSync(path.join(e.p.profileDir("broken"), "profile.json")); mkdirSync(path.join(e.p.profileDir("broken"), "profile.json"));
+  const d2 = await e.call("DELETE", `${U}/one`, e.k.admin);
+  assert.deepEqual([d2.status, d2.json.skipped], [409, ["broken"]]);
+  rmSync(path.join(e.p.profileDir("broken")), { recursive: true });
+  mkdirSync(path.join(e.p.profileDir("no-profile-json"))); // a folder without profile.json is not a profile
+  await e.call("PUT", `${U}/two`, e.k.admin, body("two"));
+  assert.equal((await e.call("DELETE", `${U}/two`, e.k.admin)).status, 204);
   const out = path.join(e.root, "outside"); mkdirSync(out); writeFileSync(path.join(out, "s.txt"), "secret");
   try { symlinkSync(out, path.join(lib(e), "one", "link"), "junction"); } catch { return t.skip("symlink not permitted"); }
   const l = (await e.call("GET", U, e.k.admin)).json.find((x: any) => x.name === "one");

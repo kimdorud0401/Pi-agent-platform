@@ -26,6 +26,7 @@ export function ownedSettings(dataDir, gatewayPort, agentPort, appWebDir) {
     PUBLIC_URL: gatewayUrl(gatewayPort),
     LISTEN_HOST: "127.0.0.1",
     ALLOW_FREE_PROFILES: "1",
+    ALLOW_ORCHESTRATION: "1", // the delegate tool for free profiles with orchestrate (the app screen shows the delegated tasks)
     // A library category may point at any folder of this PC except the private ones (no LIBRARY_ROOTS in the app).
     LIBRARY_ANY_SOURCE: "true",
     ...(appWebDir ? { WEB_DIR: fwd(path.resolve(appWebDir)) } : {}),

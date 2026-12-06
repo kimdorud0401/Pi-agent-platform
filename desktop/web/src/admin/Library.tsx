@@ -4,7 +4,7 @@ import { Confirm } from "./Confirm.tsx";
 import { setUnsaved } from "./unsaved.ts";
 import { Browse } from "../Browse.tsx";
 import { PageHeader } from "../ui.tsx";
-import { MAX_CATEGORIES, MAX_DESCRIPTION, MAX_GUIDE, checkRows, newlyWikiOn, rawBody, rowsOf } from "../library.ts";
+import { MAX_CATEGORIES, MAX_DESCRIPTION, MAX_GUIDE, FIRST_SHOWN, checkRows, newlyWikiOn, rowsOf, saveBody } from "../library.ts";
 import type { RawCategory, Row } from "../library.ts";
 
 const WIKI_ON = "위키를 켜면 이 카테고리에 쌓여 있는 자료 전체를 정제합니다. 모델 사용량이 한꺼번에 들 수 있습니다.";
@@ -13,7 +13,7 @@ const DELETE = "카테고리를 지워도 만든 위키는 지워지지 않습�
 export function Library() {
   const [saved, setSaved] = useState<RawCategory[] | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
-  const [sel, setSel] = useState(0);
+  const [sel, setSel] = useState(FIRST_SHOWN);
   const [err, setErr] = useState("");
   const [broken, setBroken] = useState(false); // the file on disk is invalid: saving replaces it
   const [note, setNote] = useState("");
@@ -35,10 +35,9 @@ export function Library() {
   useEffect(() => { if (focusName) nameInput.current?.focus(); }, [focusName]);
 
   const row = rows[sel] as Row | undefined;
-  const lot = !!row?.lot; // the built-in row by identity: a new row typed "lot" is an ordinary row
   const set = (p: Partial<Row>) => { setRows(rows.map((r, i) => i === sel ? { ...r, ...p } : r)); setNote(""); setAskSave(false); };
   const add = () => { setRows([...rows, { name: "", source: "", description: "", wiki: false, guide: "", profiles: "", wikiProfile: "", wikiMaxConcurrent: "", fresh: true }]); setSel(rows.length); setAskDel(false); setAskSave(false); setNote(""); setFocusName((n) => n + 1); };
-  const remove = () => { setRows(rows.filter((_, i) => i !== sel)); setSel(0); setAskDel(false); setAskSave(false); setNote(""); addBtn.current?.focus(); };
+  const remove = () => { setRows(rows.filter((_, i) => i !== sel)); setSel(FIRST_SHOWN); setAskDel(false); setAskSave(false); setNote(""); addBtn.current?.focus(); };
 
   const save = async (confirmed: boolean) => {
     setErr(""); setNote("");
@@ -47,8 +46,8 @@ export function Library() {
     if (!confirmed && newlyWikiOn(saved ?? [], rows).length) { setAskSave(true); return; }
     setAskSave(false); setBusy(true);
     try {
-      const r = await api<{ categories: RawCategory[] }>("/v1/admin/library", { method: "PUT", body: { categories: rawBody(rows) } });
-      setSaved(r.categories); setRows(rowsOf(r.categories)); setSel(0); setBroken(false); setNote("저장했습니다");
+      const r = await api<{ categories: RawCategory[] }>("/v1/admin/library", { method: "PUT", body: { categories: saveBody(saved ?? [], rows) } });
+      setSaved(r.categories); setRows(rowsOf(r.categories)); setSel(FIRST_SHOWN); setBroken(false); setNote("저장했습니다");
     } catch (x) { setErr(errText(x)); }
     setBusy(false);
   };
@@ -65,32 +64,31 @@ export function Library() {
         <div className="table-wrap">
           <table className="data">
             <thead><tr><th>이름</th><th>자료 위치</th><th>설명</th><th>위키</th></tr></thead>
-            <tbody>{rows.map((r, i) => <tr key={i}>
+            <tbody>{rows.map((r, i) => r.lot ? null : <tr key={i}>
               <td><button type="button" className="sm" aria-current={i === sel ? "true" : undefined} onClick={() => { setSel(i); setAskDel(false); }}>{r.name.trim() || "(이름 없음)"}</button>{i === sel && <> <span className="badge">편집 중</span></>}</td>
-              <td className="mono">{r.lot ? "내장" : r.source}</td>
+              <td className="mono">{r.source}</td>
               <td>{r.description}</td>
               <td>{r.wiki ? "켜짐" : "꺼짐"}</td>
             </tr>)}</tbody>
           </table>
         </div>
         {row && <section className="card editor" aria-label="카테고리 편집">
-          <h3>{lot ? "lot (내장)" : row.name.trim() || "새 카테고리"}</h3>
-          {lot && <p className="muted">내장 카테고리라 지울 수 없고 자료 위치와 "볼 수 있는 프로파일" 목록은 바꿀 수 없습니다. 비워 두면 기본 설명과 정리 지침을 씁니다.</p>}
-          {!lot && <>
+          <h3>{row.name.trim() || "새 카테고리"}</h3>
+          <>
             <label className="field">이름 (영문자·숫자·.·_·-, 만든 뒤에는 바꿀 수 없음. code는 쓸 수 없음)<input ref={nameInput} readOnly={!row.fresh} maxLength={64} pattern="[A-Za-z0-9._\-]+" value={row.name} onChange={(e) => set({ name: e.target.value })} /></label>
             <div className="field"><label htmlFor="lib-source">자료 위치 (원본 폴더의 절대 경로)</label><span className="pick"><input id="lib-source" className="mono" value={row.source} onChange={(e) => set({ source: e.target.value })} /><Browse label="자료 위치" value={row.source} onPick={(source) => set({ source })} /></span></div>
-          </>}
-          <label className="field">설명 (한 줄, {MAX_DESCRIPTION}자까지{lot ? ", 비우면 기본 설명" : ""})<input maxLength={MAX_DESCRIPTION} value={row.description} onChange={(e) => set({ description: e.target.value.replace(/[\r\n]/g, " ") })} /></label>
+          </>
+          <label className="field">설명 (한 줄, {MAX_DESCRIPTION}자까지)<input maxLength={MAX_DESCRIPTION} value={row.description} onChange={(e) => set({ description: e.target.value.replace(/[\r\n]/g, " ") })} /></label>
           <label><input type="checkbox" checked={row.wiki} onChange={(e) => set({ wiki: e.target.checked })} /> 위키 적용 (켜면 자료를 정제해 위키로 만듭니다)</label>
           <label className="field">정리 지침 ({MAX_GUIDE}자까지, 비우면 기본 지침)<textarea rows={6} maxLength={MAX_GUIDE} value={row.guide} onChange={(e) => set({ guide: e.target.value })} /></label>
           <label className="field">위키 프로파일 (프로파일 이름 하나, 비우면 서비스 기본 프로파일 WIKI_PROFILE)<input value={row.wikiProfile} onChange={(e) => set({ wikiProfile: e.target.value })} /></label>
           <label className="field">위키 동시 실행 상한 (1에서 100 사이의 정수, 비우면 이 카테고리 상한 없음. 서비스 전체 상한은 따로 적용됩니다)<input inputMode="numeric" value={row.wikiMaxConcurrent} onChange={(e) => set({ wikiMaxConcurrent: e.target.value })} /></label>
-          {!lot && <label className="field">볼 수 있는 프로파일 (쉼표로 구분, 비우면 모든 프로파일)<input value={row.profiles} onChange={(e) => set({ profiles: e.target.value })} /></label>}
-          {!lot && <div className="actions">
+          <label className="field">볼 수 있는 프로파일 (쉼표로 구분, 비우면 모든 프로파일)<input value={row.profiles} onChange={(e) => set({ profiles: e.target.value })} /></label>
+          <div className="actions">
             {askDel
               ? <Confirm text={`${DELETE} 이 카테고리를 지울까요?`} yes={remove} no={() => setAskDel(false)} />
               : <button type="button" className="danger" onClick={() => setAskDel(true)}>카테고리 삭제</button>}
-          </div>}
+          </div>
         </section>}
         <div className="actions">
           {dirty && <span className="badge warn" role="status">저장 안 됨</span>}

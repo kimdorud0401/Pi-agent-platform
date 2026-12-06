@@ -29,6 +29,21 @@ test("끝 이벤트 없이 닫히거나 끊긴 스트림은 '응답이 중간에
   await assert.rejects(run(), /응답이 중간에 끊겼습니다/);
 });
 
+test("sendStream: 이미 중단된 신호는 무시하고 보낸다(읽기를 기다리는 사이 화면을 떠나도 메시지는 간다), 살아 있는 신호는 넘긴다", async () => {
+  const sent: Array<AbortSignal | undefined> = [];
+  globalThis.fetch = async (_u, init) => {
+    if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError"); // what fetch does with an aborted signal
+    sent.push(init?.signal ?? undefined);
+    return new Response('data: {"type":"done","text":"a"}\n\n', { status: 200 });
+  };
+  const gone = new AbortController();
+  gone.abort();
+  await sendStream("/x", { message: "m" }, () => {}, gone.signal);
+  const live = new AbortController();
+  await sendStream("/x", { message: "m" }, () => {}, live.signal);
+  assert.deepEqual(sent, [undefined, live.signal]);
+});
+
 // ---- attachStream, history ----
 const once = (status: number, chunks: string[], cut = false) => {
   globalThis.fetch = async () => status !== 200 ? new Response(null, { status }) : new Response(new ReadableStream({

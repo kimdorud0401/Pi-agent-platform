@@ -19,8 +19,10 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-// POST with stream:true and feed each SSE event to onEvent.
+// POST with stream:true and feed each SSE event to onEvent. signal drops the connection (the turn runs on); one already aborted is
+// ignored, so a message whose screen was left while it waited for a read still goes out.
 export async function sendStream(path: string, body: Record<string, unknown>, onEvent: (e: unknown) => void, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) signal = undefined;
   const res = await fetch(path, {
     method: "POST", credentials: "same-origin", signal,
     headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, stream: true }),

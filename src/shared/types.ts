@@ -9,6 +9,7 @@ export type SessionMeta = {
   workspace?: string; // as sent; the real path is resolved at every start
   group?: string; // 세션 묶음 id from the gateway's session-groups store; an id no longer there means no group
   contextPct?: number; // context window use after the last turn (Pi's estimate); absent: unknown
+  parent?: string; task?: string; // a session made by another session's delegate tool: that session's id and the task title
   createdAt: string; lastUsedAt: string;
 };
 export type AgentEvent =

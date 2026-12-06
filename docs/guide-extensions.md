@@ -366,6 +366,8 @@ npm install <패키지 이름>@<정확한 버전>
 
 ### 설치
 
+이 확장은 파일 여러 개(`index.ts`, `agents.ts`, `gateway-args.ts`)와 에이전트 정의로 되어 있어 화면 설치(1장, 파일 하나 또는 npm 패키지)로는 넣을 수 없습니다. 아래처럼 손으로 설치합니다.
+
 1. 에이전트 서버가 이 확장과 같은 커밋 이후의 코드로 떠 있어야 합니다. 자식 Pi에 가드 경로(`AGENT_GUARD_PATH`)를 넘기는 코드가 그때 들어갔습니다. 옛 서버에서는 `subagent`를 부를 때마다 "AGENT_GUARD_PATH is not set" 오류가 납니다. 코드를 받은 뒤 에이전트 서버를 다시 시작합니다.
 2. 2-2대로 그 프로파일의 **확장 자동 로드**를 켭니다. 런타임 1.5.2에서 시험했고, 그보다 낮은 버전은 확인하지 않았습니다.
 3. 저장소의 `extensions/subagent` 폴더를 **통째로** `<NFS>/agent/profiles/<프로파일>/agent/extensions/subagent`로 복사합니다. `index.ts`가 `agent/extensions/subagent/index.ts`에 있어야 합니다.

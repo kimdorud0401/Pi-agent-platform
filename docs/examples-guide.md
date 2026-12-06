@@ -618,7 +618,7 @@ me: async () => {
 - `me`는 지금 누구인지 묻는다. 로그인하지 않았으면 `null`이다. 돌아오는 값은 `{ subject, admin, profiles, chat, hasPassword }`다.
 - 키 방식에서는 `login`을 부르지 않는다. `me`만으로 이미 누구인지 나온다.
 
-그 밖의 함수(`profiles`, `sessions`, `createSession`, `deleteSession`, `tasks`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`)는 `agent-api`의 `client.ts`와 같은 일을 한다. `send`는 `fetch`의 `res.body.getReader()`로 스트림을 읽는 것만 다르다. 네 번째 인자 `signal`(`AbortController`가 주는 신호)로 받기를 멈출 수 있다. 받기를 멈춰도 서버의 실행은 계속된다. 실행 자체를 멈추려면 `abort`를 부른다.
+그 밖의 함수(`profiles`, `sessions`, `createSession`, `deleteSession`, `tasks`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `messages`, `attach`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`)는 `agent-api`의 `client.ts`와 같은 일을 한다. `send`는 `fetch`의 `res.body.getReader()`로 스트림을 읽는 것만 다르다. 네 번째 인자 `signal`(`AbortController`가 주는 신호)로 받기를 멈출 수 있다. 받기를 멈춰도 서버의 실행은 계속된다. 실행 자체를 멈추려면 `abort`를 부른다.
 
 #### (3) 화면 `index.html`
 
@@ -724,7 +724,7 @@ data: {"type":"done","text":"echo: __tool__","contextPct":12.3,"usage":{"input":
 |---|---|---|
 | `text` | 글자 조각 | `delta` |
 | `tool_start` | 도구 사용 시작 | `name`, `args`(없을 수 있음) |
-| `tool_end` | 도구 사용 끝 | `name`, `ok`(성공이면 `true`) |
+| `tool_end` | 도구 사용 끝 | `name`, `ok`(성공이면 `true`), `error`(실패했고 실패 글이 있을 때만. 2000자를 넘으면 자르고 `…`) |
 | `done` | 끝. 최종 답 | `text`, `structured`(있을 때), `contextPct`, `usage` |
 | `error` | 실패로 끝 | `message`, `status` |
 
@@ -735,6 +735,13 @@ data: {"type":"error","message":"…","status":503}
 ```
 
 답이 오래 걸리면 15초마다 `: ping`으로 시작하는 줄이 끼어든다. 연결을 유지하는 신호이고 `data:`로 시작하지 않으니 무시하면 된다. 관문과 에이전트 서버 사이의 연결이 끊기면 `{"type":"error","message":"agent stream interrupted","status":502}`가 온다.
+
+**기록 읽기와 도는 답에 다시 붙기.**
+
+보낸 연결을 끊었거나 다른 곳(다른 창, 예약, 메신저, 맡긴 일)이 시작한 답도 볼 수 있다. 규칙과 사건 모양은 `examples/agent-api/README.md`의 "기록 읽기와 도는 답에 다시 붙기"에 있다.
+
+- `GET …/messages?live=1`(A·W `messages(s, { live: true })`): 도는 답을 기다리지 않고 지금까지의 기록을 준다. 흘러나오는 중인 글은 없다.
+- `GET …/stream`(A·W `attach(s, onEvent, signal)`): 답이 없으면 204(함수는 `false`). 있으면 지금까지의 사건과 이후 사건(`text`, `tool_start`, `tool_end`)을 보내고, 턴이 끝나면 `{"type":"end"}`로 닫는다. 앞부분을 버렸으면 맨 앞에 `{"type":"gap"}`이 온다. `done`과 `error`는 오지 않으니 `end` 뒤에 기록을 다시 읽는다. 타입은 `client.ts`의 `AttachEvent`다.
 
 ### 7.3 최종 답
 
@@ -860,7 +867,8 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `GET /v1/sessions?profile=…` | 키, 쿠키 | 프로파일의 내 세션 목록(`lot=…`로 거를 수 있다) | A `sessions`, M `sessions`, W `sessions` |
 | `POST /v1/sessions` | 키, 쿠키 | 세션 만들기. 본문 `profile`(필수), `lot`, `name` | A `createSession`, M `createSession`, W `createSession` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 지금 답을 만드는 중인지(`{ "running": false }`) | 없음 |
-| `GET /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 대화 기록(`{ "messages": [{ "role", "content" }] }`) | M `history` |
+| `GET /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 대화 기록(`{ "messages": [{ "role", "content" }] }`). 답이 도는 동안에는 끝난 뒤에 온다. `?live=1`이면 기다리지 않고 지금까지(7.2) | A `messages`, M `history`, W `messages` |
+| `GET /v1/sessions/<프로파일>/<세션 번호>/stream` | 키, 쿠키 | 도는 답에 붙기(없으면 204). 7.2 | A `attach`, W `attach` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/tasks` | 키, 쿠키 | 그 세션이 `delegate` 도구로 맡긴 태스크 목록(`{ "tasks": [{ "id", "title", "session", "state", "createdAt", "startedAt", "endedAt", "now", "reason" }] }`, `id`·`title`·`state`·`createdAt` 말고는 있을 때만. `session`은 메시지를 받기 전에 실패해 지운 세션이면 없고, `now`는 도는 동안에만. 기록 파일을 읽지 못하면 200과 읽은 만큼(빈 목록)). 맡긴 적이 없으면 `{ "tasks": [] }`. 일 나눠 맡기기(`docs/runbook.md` 19장, 6장 "참고: 맡긴 일 목록") | A `tasks`, W `tasks` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 메시지 보내기. 7장 | A `send`, M `send`, W `send` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/abort` | 키, 쿠키 | 실행 중인 답 멈추기 | M `abort`, W `abort` |
@@ -930,7 +938,7 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 - **`/v1/lots/<lot>/wiki…`**: 같은 내용을 8장의 라이브러리 함수로 읽을 수 있다.
 - **비밀번호 바꾸기**(`/auth/password`), **키 로그인**(`/auth/key-login`).
 - **모든 관리자 엔드포인트**(9.2).
-- **MCP로 하는 세션 삭제, 파일 첨부**: MCP 도구에 없다.
+- **MCP로 하는 세션 삭제, 파일 첨부, 도는 답에 붙기**: MCP 도구에 없다. MCP의 기록 보기(`get_history`)에는 `live`도 없다.
 - **실제 브라우저에서의 동작**: 이 문서를 쓰며 화면 파일과 모듈은 서버로 받아 모듈을 Node에서 불러 시험했다. 브라우저 화면을 눈으로 확인하지는 못했다.
 
 ## 11. 보안 주의

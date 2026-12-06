@@ -38,12 +38,12 @@ export const gate = (profileJson: any) => { if (!runtimeAtLeast15(profileJson?.r
 export const gateProfileJson = (pj: any) => {
   if (runtimeAtLeast15(pj?.runtimeVersion)) return;
   const used = (v: unknown) => Array.isArray(v) && v.length > 0;
-  if (pj?.piContextFiles === false || pj?.piMcpLocal === true || pj?.piExtensions === false || used(pj?.modelRefs) || used(pj?.subscriptionRefs) || used(pj?.skills) || used(pj?.mcpServers) || used(pj?.mcpTools)) throw fail(422, PI15);
+  if (pj?.piContextFiles === false || pj?.piMcpLocal === true || pj?.piExtensions === false || used(pj?.modelRefs) || used(pj?.subscriptionRefs) || used(pj?.skills) || used(pj?.extensions) || used(pj?.mcpServers) || used(pj?.mcpTools)) throw fail(422, PI15);
 };
 // Registry-derived fields are changed on their own screens; the raw editor must not drift from the managed files.
 export const keepDerived = (oldPj: any, newPj: any) => {
-  for (const k of ["modelRefs", "subscriptionRefs", "skills", "mcpServers", "mcpTools", "piMcp", "piMcpLocal"])
-    if (JSON.stringify(oldPj?.[k] ?? null) !== JSON.stringify(newPj?.[k] ?? null)) throw fail(400, "modelRefs, subscriptionRefs, skills, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens");
+  for (const k of ["modelRefs", "subscriptionRefs", "skills", "extensions", "mcpServers", "mcpTools", "piMcp", "piMcpLocal"])
+    if (JSON.stringify(oldPj?.[k] ?? null) !== JSON.stringify(newPj?.[k] ?? null)) throw fail(400, "modelRefs, subscriptionRefs, skills, extensions, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens");
 };
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const MAX_PROMPT = 200_000;
@@ -503,8 +503,9 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const model = typeof profileJson?.model === "string" && managed.has(splitRef(profileJson.model)?.provider) ? null
       : await readModel(dir, profileJson?.model).catch((e) => { if (e?.statusCode === 422) return null; throw e; });
     const skills: string[] = Array.isArray(profileJson?.skills) ? profileJson.skills.filter((r: unknown) => typeof r === "string") : [];
+    const extensions: string[] = Array.isArray(profileJson?.extensions) ? profileJson.extensions.filter((r: unknown) => typeof r === "string") : [];
     const mcpServers: string[] = Array.isArray(profileJson?.mcpServers) ? profileJson.mcpServers.filter((r: unknown) => typeof r === "string") : [];
-    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), model, modelRefs, subscriptionRefs, models, skills, localSkills: await localSkills(dir, skills), mcpServers, localMcp: await localMcp(dir, mcpServers), runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
+    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), model, modelRefs, subscriptionRefs, models, skills, localSkills: await localSkills(dir, skills), extensions, mcpServers, localMcp: await localMcp(dir, mcpServers), runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
   });
 
   v1.put<{ Params: { name: string }; Body: { profileJson?: object; systemPrompt?: string; promptMode?: "replace" | "append" } }>("/admin/profiles/:name", opts({

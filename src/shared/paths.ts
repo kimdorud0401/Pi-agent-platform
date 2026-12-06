@@ -27,6 +27,7 @@ export function paths(nfsRoot: string, logRoot: string) {
     feedbackDir: join(root, "feedback"),
     usageDir: join(root, "usage"),
     skillLibrary: join(root, "skill-library"),
+    extensionLibrary: join(root, "extension-library"), // the gateway account writes here, agent servers read
     systemsFile: join(root, "systems.json"),
     codeRoot: join(root, "code"),
     lotsRoot,

@@ -1,0 +1,43 @@
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+
+// The extension library (<NFS>/agent/extension-library/<name>/): the gateway writes it, the agent server reads meta.json to build `pi -e <path>`.
+export const EXT_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const extNameOk = (n: unknown): n is string => typeof n === "string" && n.length <= 64 && EXT_NAME_RE.test(n);
+
+export type Carries = { skills: boolean; prompts: boolean };
+export type ExtMeta =
+  | { kind: "file"; file: string; entry: string; carries: Carries; size: number; addedAt: string }
+  | { kind: "npm"; package: string; version: string; entry: string; carries: Carries; size: number; addedAt: string };
+
+// entry is written with "/" on any OS (a Windows gateway, a Linux agent server): plain segments only, so it never leaves the extension's folder.
+const SEG_RE = /^[A-Za-z0-9@._-]{1,214}$/;
+export const entryOk = (e: unknown): e is string =>
+  typeof e === "string" && e.length <= 500 && e.split("/").every((s) => SEG_RE.test(s) && s !== "." && s !== "..");
+
+const str = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 300;
+function metaError(m: any): string {
+  if (!m || typeof m !== "object" || Array.isArray(m)) return "meta.json이 객체가 아닙니다";
+  if (m.kind !== "file" && m.kind !== "npm") return "meta.json의 kind가 file이나 npm이 아닙니다";
+  if (!entryOk(m.entry)) return "meta.json의 entry가 폴더 안의 상대 경로가 아닙니다";
+  if (m.kind === "file" && !str(m.file)) return "meta.json에 file이 없습니다";
+  if (m.kind === "npm" && (!str(m.package) || !str(m.version))) return "meta.json에 package나 version이 없습니다";
+  return "";
+}
+
+// The extension's meta and the absolute path to hand Pi; error is a Korean sentence for the admin screen and the agent server's log.
+export async function readExtension(lib: string, name: string): Promise<{ ok: true; meta: ExtMeta; path: string } | { ok: false; error: string }> {
+  if (!extNameOk(name)) return { ok: false, error: "확장 이름이 규칙에 맞지 않습니다" };
+  let m: any;
+  try { m = JSON.parse((await readFile(join(lib, name, "meta.json"), "utf8")).replace(/^﻿/, "")); } catch (e: any) {
+    return { ok: false, error: e?.code === "ENOENT" ? "meta.json이 없습니다" : e instanceof SyntaxError ? "meta.json이 올바른 JSON이 아닙니다" : `meta.json을 읽지 못했습니다(${e?.code ?? "error"})` };
+  }
+  const bad = metaError(m);
+  if (bad) return { ok: false, error: bad };
+  const path = join(lib, name, ...m.entry.split("/"));
+  if (!(await stat(path).then(() => true, () => false))) return { ok: false, error: `진입점이 없습니다: ${m.entry}` };
+  const carries = { skills: m.carries?.skills === true, prompts: m.carries?.prompts === true };
+  const size = Number.isFinite(m.size) ? m.size : 0, addedAt = typeof m.addedAt === "string" ? m.addedAt : "";
+  const meta: ExtMeta = m.kind === "file" ? { kind: "file", file: m.file, entry: m.entry, carries, size, addedAt } : { kind: "npm", package: m.package, version: m.version, entry: m.entry, carries, size, addedAt };
+  return { ok: true, meta, path };
+}

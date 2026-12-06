@@ -28,7 +28,7 @@ async function withSession(fn: (m: Model, h: AgentHandle, outside: string) => Pr
   cpSync(path.resolve("extensions/subagent/agents"), path.join(agentDir, "agents"), { recursive: true });
   const profile: Profile = {
     name: "p", agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", tools: ["read", "grep", "find", "ls", "subagent"], isolation: "account",
-    allowShellWithoutContainer: true, attachLotSummary: true, piContextFiles: false, piMcp: false, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], free: false, subscriptionRefs: [], idleTimeoutSec: 600, agentDir,
+    allowShellWithoutContainer: true, attachLotSummary: true, piContextFiles: false, piMcp: false, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], extensions: [], free: false, subscriptionRefs: [], idleTimeoutSec: 600, agentDir,
   };
   const spec: StartSpec = { profile, cliPath: process.env.PI_CLI ?? "", agentDir, sessionDir, sessionId: "s1", cwd: root, allowedRoots: [root, sessionDir], guardPath: path.resolve("src/agent-server/path-guard.ts") };
   const h = await piAdapter.start(spec);

@@ -7,7 +7,7 @@ type Paths = ReturnType<typeof paths>;
 
 // Reads every profile.json once; unreadable or invalid JSON profiles are skipped (they cannot be rewritten anyway) and returned in `skipped`.
 // Only profiles with at least one string value in the field are listed in `uses`.
-export async function profilesUsing(p: Paths, field: "modelRefs" | "skills" | "mcpServers"): Promise<{ uses: { profile: string; values: string[] }[]; skipped: string[] }> {
+export async function profilesUsing(p: Paths, field: "modelRefs" | "skills" | "mcpServers" | "extensions"): Promise<{ uses: { profile: string; values: string[] }[]; skipped: string[] }> {
   const uses: { profile: string; values: string[] }[] = [], skipped: string[] = [];
   for (const profile of await listProfiles(p)) {
     const pj = await readJson<any>(join(p.profileDir(profile), "profile.json")).catch(() => undefined);

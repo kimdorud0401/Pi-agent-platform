@@ -322,6 +322,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
+    v1.get<Params>("/sessions/:profile/:id/tasks", async (req, reply) => {
+      const r = await ops.tasks(ctxOf(req), req.params);
+      return reply.code(r.status).send(r.body);
+    });
+
     v1.get<Params>("/sessions/:profile/:id", async (req, reply) => {
       const r = await ops.status(ctxOf(req), req.params);
       return reply.code(r.status).send(r.body);

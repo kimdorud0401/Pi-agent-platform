@@ -421,6 +421,22 @@ export class SessionManager {
     return free ? { ...meta, free: true } : meta;
   }
 
+  // A folder's meta.json through metaCache (a stat decides whether it is still good); null when unreadable.
+  private async cachedMeta(profile: string, n: string): Promise<SessionMeta | null> {
+    const ck = `${profile}/${n}`;
+    try {
+      const file = path.join(this.p.sessionsRoot(profile), n, "meta.json");
+      const st = await stat(file);
+      const key = `${st.mtimeMs}:${st.size}:${st.ino}`; // writeJson renames, so the inode changes on every write
+      const hit = this.metaCache.get(ck);
+      if (hit?.key === key) return hit.meta;
+      const meta = await readJson<SessionMeta>(file);
+      if (!meta) { this.metaCache.delete(ck); return null; }
+      this.metaCache.set(ck, { key, meta });
+      return meta;
+    } catch { this.metaCache.delete(ck); return null; }
+  }
+
   async list(profile: string): Promise<SessionMeta[]> {
     this.notStopped();
     assertName("profile", profile);
@@ -431,21 +447,7 @@ export class SessionManager {
       if (e.code !== "ENOENT") throw e;
       names = []; // falls through to the sweep below: the folder is gone, so are its cache entries
     }
-    const root = this.p.sessionsRoot(profile);
-    const metas = await Promise.all(names.map(async (n) => {
-      const ck = `${profile}/${n}`;
-      try {
-        const file = path.join(root, n, "meta.json");
-        const st = await stat(file);
-        const key = `${st.mtimeMs}:${st.size}:${st.ino}`; // writeJson renames, so the inode changes on every write
-        const hit = this.metaCache.get(ck);
-        if (hit?.key === key) return hit.meta;
-        const meta = await readJson<SessionMeta>(file);
-        if (!meta) { this.metaCache.delete(ck); return null; }
-        this.metaCache.set(ck, { key, meta });
-        return meta;
-      } catch { this.metaCache.delete(ck); return null; }
-    }));
+    const metas = await Promise.all(names.map((n) => this.cachedMeta(profile, n)));
     const live = new Set(names.map((n) => `${profile}/${n}`));
     for (const k of this.metaCache.keys()) if (k.startsWith(`${profile}/`) && !live.has(k)) this.metaCache.delete(k);
     return metas.filter((m): m is SessionMeta => !!m).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -606,7 +608,7 @@ export class SessionManager {
   // written by an agent or by hand, never leads a deletion to that session; an unreadable one never fails it).
   private metaAt(profile: string, name: string): Promise<SessionMeta | null> {
     try { assertName("session", name); } catch { return Promise.resolve(null); }
-    return readJson<SessionMeta>(path.join(this.p.sessionsRoot(profile), name, "meta.json")).then((m) => (m && typeof m === "object" && m.id === name ? m : null), () => null);
+    return this.cachedMeta(profile, name).then((m) => (m && typeof m === "object" && m.id === name ? m : null));
   }
 
   // Every folder of a profile (names) and the sessions among them (metaAt), read once.
@@ -653,6 +655,8 @@ export class SessionManager {
         try {
           // A turn that ended before the mark wrote lastUsedAt; a new child needs a turn of the root or a folder the scan did not see.
           if (!(await Promise.all(members.map((x) => this.metaAt(profile, x)))).every(old) || (await this.grew(profile, names, root))) continue;
+          // A member another server holds would stop remove() half way (its earlier siblings already gone): leave the whole group.
+          if ((await Promise.all(members.map((x) => readLease(path.join(this.p.sessionDir(profile, x), "lease.json")).catch(() => null)))).some((l) => l && l.owner !== this.cfg.addr)) continue;
           await this.remove(profile, root.id, members.slice(1));
           removed += members.length;
         } catch {} // NotOwnerError, stopping: next time
@@ -674,10 +678,11 @@ export class SessionManager {
     const keys = [`${profile}/${id}`];
     this.mark(keys);
     try {
-      const parent = await this.get(profile, id); // 404 for a missing session
+      await this.get(profile, id); // 404 for a missing session
+      const own = await this.metaAt(profile, id); // a meta naming another session finds no children
       await this.stopForRemoval(profile, id);
       await this.orch.halt(profile, id);
-      const ids = children ?? [...(await this.scan(profile)).metas.values()].filter((m) => childOf(m, parent)).map((m) => m.id);
+      const ids = children ?? (own ? [...(await this.scan(profile)).metas.values()].filter((m) => childOf(m, own)).map((m) => m.id) : []);
       const more = ids.map((c) => `${profile}/${c}`);
       this.mark(more);
       keys.push(...more);

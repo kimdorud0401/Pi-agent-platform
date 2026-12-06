@@ -68,3 +68,33 @@ test("쓰는 중인 세션과 다른 서버가 쥔 세션은 건너뛴다", asyn
   assert.equal(existsSync(other) && existsSync(busy) && existsSync(fresh), true);
   await turn.catch(() => {});
 });
+
+const meta = (dir: string, m: Record<string, unknown>) => { mkdirSync(dir, { recursive: true }); writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ profile: "p1", owner: "u", filesDir: "pi", createdAt: "2020-01-01T00:00:00.000Z", ...m })); };
+
+test("다른 서버가 묶음의 자식 하나를 쥐고 있으면 묶음 전체를 둔다", async () => {
+  const { m, mk } = await setup();
+  const now = Date.now(), at = new Date(now - 200 * DAY).toISOString();
+  mk("fresh", new Date(now).toISOString()); // the clock guard needs a recent session
+  const dirs = ["a", ...Array.from({ length: 12 }, (_, i) => `k${i}`)].map((id) => { const d = mk(id, at); if (id !== "a") meta(d, { id, parent: "a", lastUsedAt: at }); return d; });
+  assert.equal(await acquireLease(path.join(dirs[7]!, "lease.json"), "s2", "s2:1", 60_000), true); // another server runs a turn on one child (many siblings: the old order of removal hit it late)
+  assert.equal(await m.pruneSessions(90, now), 0);
+  assert.equal(dirs.every((d) => existsSync(d)), true);
+});
+
+test("remove: 목록 캐시가 낡아도 방금 부모를 가리키게 된 자식을 함께 지운다", async () => {
+  const { m, mk } = await setup();
+  const at = new Date().toISOString(), par = mk("par", at), kid = mk("kid", at);
+  assert.equal((await m.list("p1")).length, 2); // kid's meta (no parent yet) is cached
+  meta(kid, { id: "kid", parent: "par", lastUsedAt: at, task: "a longer meta, so its stat key moves" });
+  await m.remove("p1", "par");
+  assert.equal(existsSync(par) || existsSync(kid), false);
+});
+
+test("remove: meta.id 가 폴더 이름과 다른 부모는 다른 세션의 자식을 지우지 못한다", async () => {
+  const { m, mk } = await setup();
+  const at = new Date().toISOString(), a = mk("a", at), b = mk("b", at), bk = mk("bk", at);
+  meta(a, { id: "b", lastUsedAt: at }); // folder a claims to be b
+  meta(bk, { id: "bk", parent: "b", lastUsedAt: at });
+  await m.remove("p1", "a").catch(() => {});
+  assert.equal(existsSync(bk) && existsSync(b), true);
+});

@@ -16,6 +16,8 @@ export type StartSpec = {
     handlePr?: (args: { repo?: unknown; number?: unknown; base?: unknown; head?: unknown }, signal: AbortSignal) => Promise<string> };
   // run_script session tool: toolPath is the Pi extension (script-tool.ts); handle runs one prepared script, failures throw Error(message shown to the session)
   runScript?: { toolPath: string; handle: (args: { bundle?: unknown; file?: unknown; args?: unknown }, signal: AbortSignal) => Promise<string> };
+  // delegate session tool (orchestration.ts): only an unconfined spec gets it, so --tools is already "*"; failures throw Error(message shown to the session)
+  delegate?: { toolPath: string; handle: (args: { tasks?: unknown }, signal: AbortSignal) => Promise<string> };
   extensions?: string[]; // absolute paths of the profile's extension library entries, each passed with -e; only session-start.ts sets it (a lot wiki run copies the profile but not this)
   container?: { config: ContainerConfig; mounts: Mount[]; log?: (warning: string) => void }; // log: failed runtime calls
 };

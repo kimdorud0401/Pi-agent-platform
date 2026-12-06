@@ -13,7 +13,8 @@ import type { ContainerSetup, Mount } from "./container.ts";
 import { createConfinement } from "./confinement.ts";
 import { CodeError, type CodeAtResult } from "./code-repos.ts";
 import type { CodeRepos } from "./code-repos.ts";
-import { CODE_TOOL_PATH, SCRIPT_TOOL_PATH } from "./pi-adapter.ts";
+import { CODE_TOOL_PATH, DELEGATE_TOOL_PATH, SCRIPT_TOOL_PATH } from "./pi-adapter.ts";
+import { delegateBlock, type OrchestrationConfig } from "./orchestration.ts";
 import { listBundle, scriptBlock, scriptHandle, type Bundle } from "./scripts.ts";
 import { assertRunCopy } from "./subscription-inject.ts";
 
@@ -29,7 +30,9 @@ export type StartConfig = {
   scriptRoot?: string; // SCRIPT_ROOT (default <NFS_ROOT>/agent/run_script); not a root of any guarded session (a free profile's session reaches it); absent: no script bundles, no tool, no block
   scriptTimeoutSec?: number; // SCRIPT_TIMEOUT_SEC; absent: 300
   allowFreeProfiles?: boolean; // ALLOW_FREE_PROFILES=1; absent: a free profile's sessions are refused (422)
+  orchestration?: OrchestrationConfig; // ALLOW_ORCHESTRATION=1; absent: no session gets the delegate tool
 };
+type DelegateHandle = NonNullable<StartSpec["delegate"]>["handle"];
 
 // The session's uploads folder: true a real folder, null missing, false anything else (a symlink, a file).
 export const uploadsState = (dir: string) => lstat(dir).then((s) => s.isDirectory(), (e) => { if (e.code === "ENOENT") return null; throw e; });
@@ -46,7 +49,8 @@ export function createSessionStart(cfg: StartConfig) {
   const scriptTimeoutSec = cfg.scriptTimeoutSec ?? 300;
   const confinement = createConfinement(cfg);
 
-  async function specFor(profile: Profile, meta: SessionMeta): Promise<StartSpec> {
+  // delegate: the manager's handler for this session; used only where confinement.ts says the session orchestrates.
+  async function specFor(profile: Profile, meta: SessionMeta, delegate?: DelegateHandle): Promise<StartSpec> {
     const sessionDir = p.sessionDir(profile.name, meta.id);
     const runDir = path.join(cfg.localRunDir, profile.name, meta.id);
     const agentDir = path.join(runDir, "agent");
@@ -220,6 +224,12 @@ export function createSessionStart(cfg: StartConfig) {
         return withSlot((mayCreate) => codeRepos.resolvePr({ repo, number, ...(base !== undefined ? { base } : {}), ...(head !== undefined ? { head } : {}), allowed: prNames, mayCreate, signal }));
       };
     }
+    // A parentless session of an orchestrating profile; a child (meta.parent) never delegates again. confinement.ts decides (also what
+    // /v1/extra-paths says): below Pi 1.5 without SYSTEM.md the block has no place, so no tool then.
+    const asks = !!cfg.orchestration && !!delegate && unconfined && !meta.parent && confinement.orchestrates(profile);
+    const orch = asks && promptFile && (await confinement.delegates(profile)) ? cfg.orchestration : undefined;
+    if (asks && !orch) cfg.log?.(`profile ${profile.name}: delegate tool skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [일 나눠 맡기기] instructions`);
+    if (orch) spec.delegate = { toolPath: DELEGATE_TOOL_PATH, handle: delegate! };
     if (bundles.length && scriptRoot) spec.runScript = { toolPath: SCRIPT_TOOL_PATH, handle: scriptHandle({
       root: scriptRoot, bundles: bundles.map((b) => b.name), profile: profile.name, sessionId: meta.id, sessionDir, ...(meta.lot ? { lot: meta.lot } : {}),
       timeoutSec: scriptTimeoutSec, running: scriptsRunning, ...(cfg.log ? { log: cfg.log } : {}),
@@ -249,7 +259,7 @@ ${prNames.length ? "- PR(병합 전 코드)을 보려면 code_pr 도구에 저�
 [추가 경로]
 ${lines}
 쓰기는 세션 폴더와 위의 쓰기 경로 안에서만 한다.
-` : ""}`);
+` : ""}${spec.delegate && orch ? delegateBlock(orch) : ""}`);
       }
     }
     return spec;

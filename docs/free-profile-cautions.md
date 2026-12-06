@@ -38,6 +38,13 @@
   - *무슨 일:* 프로파일을 고치면 새로 뜨는 Pi 프로세스부터 적용됩니다. `"free"`를 끄고 저장해도, 그 전에 뜬 Pi 프로세스는 내려갈 때까지 경로 차단 없이 돕니다.
   - *할 일:* 저장한 뒤 편집 화면 머리의 **실행 중 세션에 바로 적용**을 누릅니다. 이 버튼은 쉬고 있는 Pi 프로세스만 내리므로, 답을 만드는 중인 세션은 그 답이 끝난 뒤 다시 누릅니다.
 
+## 받아들인 위험: 일 나눠 맡기기의 자식 세션
+
+- **자식 세션도 자유 프로파일의 세션입니다.**
+  - *무슨 일:* 프로파일에 `"orchestrate": true`가 있고 에이전트 서버에 `ALLOW_ORCHESTRATION=1`(그리고 이 문서의 `ALLOW_FREE_PROFILES=1`)이 있으면, 세션이 `delegate` 도구로 같은 프로파일의 자식 세션을 만들어 돌립니다(`docs/runbook.md` 19장 "일 나눠 맡기기"). 자식도 경로 차단 없이 모든 도구로 서버 계정 권한 그대로 돕니다. 이 문서의 위험이 모두 그대로 적용되고, 오케스트레이터 하나가 동시에 여러 개(`ORCH_MAX_PARALLEL`, 기본 4)를 돌립니다.
+  - *알아차리는 법:* 자식은 관문을 거치지 않고 에이전트 서버가 직접 만듭니다. 그래서 감사 로그에 `session_paths`(`"free": "1"`) 줄이 없습니다. 대신 에이전트 서버 로그에 자식마다 `delegate profile=<프로파일> parent=<부모 id> child=<자식 id> owner=<URL 인코딩한 소유자>` 한 줄이 남고, 자식이 시작할 때 `session <프로파일>/<id> started as a free profile: no path guard, every tool`도 남습니다. 세션 정보의 `parent`로 자식을 가려냅니다.
+  - *할 일:* 자유 프로파일 세션의 감사를 볼 때 에이전트 서버 로그의 `delegate` 줄도 모읍니다. 이 기능이 필요 없으면 `ALLOW_ORCHESTRATION`을 지웁니다. 부모 세션을 지우면 자식 세션도 함께 지워집니다. 남은 위험은 `docs/orchestration-cautions.md`에 있습니다.
+
 ## 운영자가 할 일
 
 - 단일 노드 실행기(`tools/single-node.mjs`)는 설정 파일에 `ALLOW_FREE_PROFILES=1`이 있으면 처음 켤 때 자유 프로파일 `free`를 `default`와 함께 만듭니다(`<NFS>/agent/profiles/`가 비어 있고 `<NFS>/agent/.default-profiles`가 없을 때만, runbook 16장). 그 설정을 켠 사람이 자유 프로파일을 받는 것이 아니면 켜기 전에 확인합니다. 모델은 아직 없는 `internal/unset`이라 모델을 고르기 전에는 Pi가 뜨지 못합니다. 세션을 열거나 메시지를 보내면 502 `agent failed to start`이고, 까닭은 에이전트 서버 로그의 `Model "internal/unset" not found`에만 있습니다(데스크탑 앱에서 확인, runbook 25장).

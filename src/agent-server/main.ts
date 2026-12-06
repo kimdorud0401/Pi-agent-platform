@@ -68,13 +68,19 @@ if (env.CODE_REPOS_FILE) {
     now: Date.now, log: (m) => app.log.warn(m),
   });
 }
+// Orchestration (delegate tool): off unless ALLOW_ORCHESTRATION=1; the numbers are read (and checked) only then.
+const orchestration = env.ALLOW_ORCHESTRATION === "1"
+  ? { maxParallel: intEnv("ORCH_MAX_PARALLEL", 4, 64), maxChildren: intEnv("ORCH_MAX_CHILDREN", 20, 1000), taskTimeoutSec: intEnv("ORCH_TASK_TIMEOUT_SEC", 1800, 86400) }
+  : undefined;
 const relay = createRelay({ log: (m) => app.log.warn(m) });
 const manager = new SessionManager({ relay,
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
   localRunDir, extraPathRoots, scriptRoot, scriptTimeoutSec, adapters: { pi: piAdapter },
   container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), library, allowFreeProfiles: env.ALLOW_FREE_PROFILES === "1",
+  ...(orchestration ? { orchestration } : {}),
 });
-const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { relay, maxActive, logger: true });
+// health says orchestration only where it works: without free profiles nothing delegates, so the gateway refuses the profile switch.
+const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { relay, maxActive, logger: true, ...(orchestration && env.ALLOW_FREE_PROFILES === "1" ? { orchestration: true } : {}) });
 await manager.start();
 await app.listen({ port, host });
 codeRepos?.warm();
@@ -89,6 +95,7 @@ if (keepDays) {
   void pruneSess();
   setInterval(pruneSess, 24 * 3_600_000).unref();
 }
+if (orchestration && env.ALLOW_FREE_PROFILES !== "1") app.log.warn("ALLOW_ORCHESTRATION=1 has no effect without ALLOW_FREE_PROFILES=1: only free profiles delegate");
 if (container && "missing" in container) app.log.info(`container profiles disabled: missing ${container.missing.join(", ")}`);
 
 let closing = false, draining = false;

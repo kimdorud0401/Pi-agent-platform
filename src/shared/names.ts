@@ -29,3 +29,10 @@ export function uploadName(raw: string): string {
   s = chars.join("").replace(/\.+$/, ""); // Windows drops trailing dots
   return s || "file";
 }
+
+export const NAME_MAX = 100, AUTO_NAME_MAX = 40;
+// One line, no control characters, at most max characters (code points, so a cut never splits an emoji); longer gets "…".
+export function cleanName(text: string, max: number): string {
+  const chars = Array.from(text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim());
+  return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : chars.join("");
+}

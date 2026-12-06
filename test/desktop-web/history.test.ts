@@ -14,7 +14,7 @@ test("fake-pi form: string content", () => {
   assert.deepEqual(toChat([{ role: "user", content: "hi" }, { role: "assistant", content: "echo: hi" }]),
     [{ role: "user", text: "hi" }, { role: "assistant", text: "echo: hi" }]);
 });
-test("real-pi form: text parts joined, tool calls become tool lines, thinking and results skipped", () => {
+test("real-pi form: text parts joined, tool calls become tool lines marked by their result, thinking skipped", () => {
   const h = [
     { role: "user", content: [{ type: "text", text: "summarize" }] },
     { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Let me " }, { type: "text", text: "look." },
@@ -25,9 +25,24 @@ test("real-pi form: text parts joined, tool calls become tool lines, thinking an
   assert.deepEqual(toChat(h), [
     { role: "user", text: "summarize" },
     { role: "assistant", text: "Let me look." },
-    { role: "tool", text: "grep", cmd: '{"pattern":"ERROR"}' },
+    { role: "tool", text: "grep 완료", cmd: '{"pattern":"ERROR"}' },
     { role: "assistant", text: "done" },
   ]);
+});
+
+test("실패한 도구 결과는 그 호출 줄을 실패로 바꾸고 오류 글을 싣는다(delegate 포함), 결과가 없는 호출은 이름만", () => {
+  const h = [
+    { role: "assistant", content: [{ type: "toolCall", id: "d1", name: "delegate", arguments: { tasks: [] } }, { type: "toolCall", id: "b1", name: "bash", arguments: { command: "ls" } }, { type: "toolCall", id: "x", name: "read" }] },
+    { role: "toolResult", toolCallId: "d1", toolName: "delegate", isError: true, content: [{ type: "text", text: "at most 20 tasks per session; 0 already delegated" }] },
+    { role: "toolResult", toolCallId: "b1", toolName: "bash", isError: false, content: [{ type: "text", text: "a.txt" }] },
+  ];
+  assert.deepEqual(toChat(h), [
+    { role: "tool", text: "delegate 실패", cmd: '{"tasks":[]}', err: "at most 20 tasks per session; 0 already delegated" },
+    { role: "tool", text: "bash 완료", cmd: "ls" },
+    { role: "tool", text: "read" },
+  ]);
+  const long = toChat([{ role: "toolResult", toolName: "bash", isError: true, content: [{ type: "text", text: "e".repeat(2500) }] }])[0]!;
+  assert.equal(long.err, `${"e".repeat(2000)}…`);
 });
 test("unknown items are ignored", () => {
   assert.deepEqual(toChat([null, 3, { role: "system", content: "x" }, { role: "user" }, { role: "assistant", content: [{ type: "image" }] }, { role: "user", content: "ok" }]),
@@ -82,4 +97,21 @@ test("toolCmd: 셸 명령은 그대로, 다른 인자는 JSON, 빈 인자는 없
   assert.equal(toolCmd({ path: "a.txt" }), '{"path":"a.txt"}');
   assert.equal(toolCmd({}), undefined);
   assert.equal(toolCmd(undefined), undefined);
+});
+
+test("같은 호출 id의 결과가 두 번 있어도 상태는 한 번만 붙는다", () => {
+  const h = [
+    { role: "assistant", content: [{ type: "toolCall", id: "1", name: "delegate", arguments: {} }] },
+    { role: "toolResult", toolCallId: "1", content: [{ type: "text", text: "ok" }] },
+    { role: "toolResult", toolCallId: "1", isError: true, content: [{ type: "text", text: "again" }] },
+  ];
+  assert.deepEqual(toChat(h), [{ role: "tool", text: "delegate 완료" }]);
+});
+
+test("a tool call id reused by a later call still marks that call; a doubled result marks once", () => {
+  const call = (id: string, name: string) => ({ role: "assistant", content: [{ type: "toolCall", id, name, arguments: {} }] });
+  const res = (id: string, isError?: boolean, text = "ok") => ({ role: "toolResult", toolCallId: id, ...(isError ? { isError } : {}), content: [{ type: "text", text }] });
+  const tools = (h: unknown[]) => toChat(h).filter((l) => l.role === "tool").map((l) => `${l.text}${l.err ? ` [${l.err}]` : ""}`);
+  assert.deepEqual(tools([call("call_0", "read"), res("call_0"), { role: "user", content: "b" }, call("call_0", "bash"), res("call_0", true, "boom")]), ["read 완료", "bash 실패 [boom]"]);
+  assert.deepEqual(tools([call("1", "grep"), res("1"), res("1", true, "late")]), ["grep 완료"]);
 });

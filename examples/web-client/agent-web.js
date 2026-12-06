@@ -3,7 +3,8 @@
 // (이 폴더의 server.mjs, 또는 nginx). 인증 키는 이 파일에 넣지 않는다: 로그인 쿠키를 쓰거나, 서버가 키를 붙인다.
 
 /**
- * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, filesDir?: "pi", model?: string, workspace?: string, group?: string, contextPct?: number, createdAt: string, lastUsedAt: string }} Session group: 세션 묶음 id(지워진 묶음의 id는 묶음 없음으로 본다)
+ * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, filesDir?: "pi", model?: string, workspace?: string, group?: string, contextPct?: number, parent?: string, task?: string, createdAt: string, lastUsedAt: string }} Session group: 세션 묶음 id(지워진 묶음의 id는 묶음 없음으로 본다). parent, task: 다른 세션이 일을 맡겨 만든 세션이면 그 세션의 id와 태스크 제목
+ * @typedef {{ id: string, title: string, session?: string, state: "queued" | "running" | "done" | "failed" | "stopped" | "timeout", createdAt: string, startedAt?: string, endedAt?: string, now?: string, reason?: string }} TaskRecord 일 나눠 맡기기로 세션이 맡긴 태스크 하나. session: 맡은 세션 id(메시지를 받기 전에 실패해 그 세션을 지운 태스크에는 없다). now: 도는 동안의 마지막 도구("tool: <이름>")나 답의 끝 200자. reason: done이 아닌 태스크가 끝난 까닭(알려진 오류가 아니면 "internal error")
  * @typedef {{ id: string, name: string, workspace?: string }} SessionGroup 내 세션 묶음 하나(프로파일마다 따로). workspace: 이 묶음에서 만드는 세션의 기본 워크스페이스
  * @typedef {{ name: string, agent: string, model: string, models: string[] }} Profile
  * @typedef {{ message: string, timeoutSec?: number, files?: string[] }} MessageRequest
@@ -65,8 +66,10 @@ export function agentWeb(o = {}) {
     sessions: (profile) => json("GET", `/v1/sessions?profile=${encodeURIComponent(profile)}`),
     /** group: 그 세션 묶음에 넣고, workspace가 없으면 묶음의 워크스페이스를 쓴다. @param {string} profile @param {{ lot?: string, name?: string, workspace?: string, group?: string }} [opt] @returns {Promise<Session>} */
     createSession: (profile, opt = {}) => json("POST", "/v1/sessions", { profile, ...opt }),
-    /** @param {{ profile: string, id: string }} s */
+    /** 세션을 지운다. 이 세션이 일을 맡겨 만든 세션(parent가 이 세션)도 함께 지워진다. @param {{ profile: string, id: string }} s */
     deleteSession: async (s) => { await call("DELETE", at(s)); },
+    /** 이 세션이 일 나눠 맡기기로 맡긴 태스크 목록(맡긴 적이 없으면 []). @param {{ profile: string, id: string }} s @returns {Promise<TaskRecord[]>} */
+    tasks: async (s) => (await json("GET", `${at(s)}/tasks`)).tasks,
     /** 내 세션을 내 묶음으로 옮긴다. null은 묶음에서 뺀다. @param {{ profile: string, id: string }} s @param {string | null} group @returns {Promise<Session>} */
     moveSession: (s, group) => json("PUT", `${at(s)}/group`, { group }),
     /** 내 세션 묶음 목록. @param {string} profile @returns {Promise<SessionGroup[]>} */

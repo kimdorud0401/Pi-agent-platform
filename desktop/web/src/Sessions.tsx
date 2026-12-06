@@ -3,15 +3,16 @@ import { api, errText } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import { MAX_EXTRA_PATHS, joinUnder, softIsolationWarning, withPath, type ExtraPath } from "./extra-paths.ts";
 import { matchSession } from "./session-filter.ts";
-import { groupSessions, type SessionGroup } from "./session-groups.ts";
+import { childCount, deleteQuestion, groupSessions, nestChildren, type SessionGroup } from "./session-groups.ts";
 import { workspacePath } from "./workspaces.ts";
 import { Browse } from "./Browse.tsx";
 
-export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; workspace?: string; group?: string; name?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
+export type SessionMeta = { id: string; profile: string; owner: string; lot?: string; workspace?: string; group?: string; name?: string; parent?: string; task?: string; model?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
 
 const label = (s: SessionMeta) => s.name || s.lot || s.id.slice(0, 8);
 
-export function Sessions({ profile, subject, selected, onSelect }: { profile: string; subject: string; selected: SessionMeta | null; onSelect: (s: SessionMeta | null) => void }) {
+// refresh: a number the app raises to have the list read again (a delegated task made a new session).
+export function Sessions({ profile, subject, selected, onSelect, refresh }: { profile: string; subject: string; selected: SessionMeta | null; onSelect: (s: SessionMeta | null) => void; refresh: number }) {
   const [q, setQ] = useState("");
   const [list, setList] = useState<SessionMeta[]>([]);
   const [err, setErr] = useState("");
@@ -50,7 +51,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     const g = api<{ groups: SessionGroup[] }>(gUrl).then((r) => r.groups, (e) => { groupErr = errText(e); return [] as SessionGroup[]; });
     return Promise.all([api<SessionMeta[]>(url), g]).then(([l, gs]) => { if (n === asked.current) { setList(l); setGroups(gs); setErr(groupErr); } }, (e) => { if (n === asked.current) setErr(errText(e)); });
   }, [url, gUrl]);
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => { void reload(); }, [reload, refresh]);
   // The chat updates the selected session's meta (model switch); keep the list entry in step so reselecting it shows the same.
   useEffect(() => { if (selected) setList((l) => l.map((x) => (x.id === selected.id ? selected : x))); }, [selected]);
   // A session made elsewhere (the empty chat) is not in the list yet: read it again.
@@ -123,7 +124,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
   const del = (s: SessionMeta) => run(async () => {
     await api(`/v1/sessions/${s.profile}/${s.id}`, { method: "DELETE" });
     setConfirmId("");
-    if (selected?.id === s.id) onSelect(null);
+    if (selected?.id === s.id || selected?.parent === s.id) onSelect(null); // the server took its delegated sessions with it
   });
   const startEdit = (s: SessionMeta) => { setEditId(s.id); setEditName(label(s)); setConfirmId(""); };
   // Saves the new name; only a selected session is reselected, so renaming another one does not switch the chat.
@@ -132,11 +133,13 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
     setEditId("");
     if (selected?.id === s.id) return m;
   });
-  const item = (s: SessionMeta, nested = false) => {
+  // nested: inside a group; kid: a delegated task's session, written under its parent.
+  const item = (s: SessionMeta, nested = false, kid = false) => {
     const sel = selected?.id === s.id;
     const cur = groups.some((g) => g.id === s.group) ? s.group! : "";
+    const cls = (sel ? "sel" : "") + (nested ? " in" : "") + (kid ? " kid" : "");
     if (editId === s.id) return (
-      <li key={s.id} className={(sel ? "sel" : "") + (nested ? " in" : "")}>
+      <li key={s.id} className={cls}>
         <input className="rename" aria-label="세션 이름" maxLength={100} autoFocus value={editName} onChange={(e) => setEditName(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && editName.trim()) void rename(s); else if (e.key === "Escape") setEditId(""); }} />
         <button className="sm" disabled={!editName.trim()} onClick={() => void rename(s)}>저장</button>
@@ -144,9 +147,9 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       </li>
     );
     return (
-      <li key={s.id} className={(sel ? "sel" : "") + (nested ? " in" : "")}>
+      <li key={s.id} className={cls}>
         <button className="pick" aria-current={sel ? "true" : undefined} title={s.workspace} onClick={() => onSelect(s)}>
-          <span className="name">{label(s)}</span>
+          {kid && <span className="sr-only">맡긴 일: </span>}<span className="name">{label(s)}</span>
           {s.lot && s.lot !== label(s) && <span className="badge">{s.lot}</span>}
           {s.owner !== subject && <span className="badge" title="소유자">{s.owner}</span>}
         </button>
@@ -160,7 +163,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
               <button className="sm" onClick={() => closeMove(s.id)}>취소</button>
             </>
           : confirmId === s.id
-          ? <span className="confirm">삭제할까요? <button className="danger sm" onClick={() => del(s)}>예</button><button className="sm" onClick={() => setConfirmId("")}>아니오</button></span>
+          ? <span className="confirm">{deleteQuestion(childCount(list, s.id))} <button className="danger sm" onClick={() => del(s)}>예</button><button className="sm" onClick={() => setConfirmId("")}>아니오</button></span>
           : <>
               {s.owner === subject && <button className="ghost icon" ref={(b) => { if (b) moveBtns.current.set(s.id, b); else moveBtns.current.delete(s.id); }} title="묶음으로 옮기기" aria-label="묶음으로 옮기기" onClick={() => { setMoveId(s.id); setMoveTo(cur); setConfirmId(""); }}><Icon name="move" /></button>}
               <button className="ghost icon" title="이름 바꾸기" aria-label="이름 바꾸기" onClick={() => startEdit(s)}><Icon name="edit" /></button>
@@ -224,8 +227,8 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       <section aria-labelledby="h-mine">
         <h3 id="h-mine">내 세션</h3>
         <ul className="list">
-          {grouped.loose.map((s) => item(s))}
-          {grouped.groups.flatMap((g) => [groupRow(g.group, g.sessions.length), ...g.sessions.map((s) => item(s, true))])}
+          {nestChildren(grouped.loose).map((r) => item(r.s, false, r.child))}
+          {grouped.groups.flatMap((g) => [groupRow(g.group, g.sessions.length), ...nestChildren(g.sessions).map((r) => item(r.s, true, r.child))])}
           {!mine.length && !grouped.groups.length && <li className="none">없음</li>}
         </ul>
         {gForm && !gForm.id ? groupForm() : <button type="button" className="sm" onClick={() => { setGForm({ name: "", ws: "", root: "", sub: "" }); setGErr(""); }}><Icon name="plus" />묶음 만들기</button>}
@@ -233,7 +236,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
       {others.length > 0 && (
         <section aria-labelledby="h-others">
           <h3 id="h-others">다른 사용자 세션</h3>
-          <ul className="list">{others.map((s) => item(s))}</ul>
+          <ul className="list">{nestChildren(others).map((r) => item(r.s, false, r.child))}</ul>
         </section>
       )}
     </>

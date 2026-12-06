@@ -82,6 +82,20 @@ test("자유 프로파일: 기본은 false, 셸 도구에 allowShellWithoutConta
   await assert422("pf3", { ...ok, free: "yes" }, "free must be a boolean");
 });
 
+test("일 나눠 맡기기(orchestrate): 기본은 false, 자유 프로파일에서만 켜지고 아니면 거절 없이 꺼진 것으로 본다", async () => {
+  await put("po0", { ...ok, free: true });
+  assert.equal((await loadProfile(P, "po0")).orchestrate, false);
+  await put("po1", { ...ok, free: true, orchestrate: true });
+  assert.equal((await loadProfile(P, "po1")).orchestrate, true);
+  await put("po2", { ...ok, orchestrate: false });
+  assert.equal((await loadProfile(P, "po2")).orchestrate, false);
+  await put("po3", { ...ok, orchestrate: true });
+  assert.equal((await loadProfile(P, "po3")).orchestrate, false);
+  await put("po5", { ...ok, free: false, orchestrate: true });
+  assert.equal((await loadProfile(P, "po5")).orchestrate, false);
+  await assert422("po4", { ...ok, free: true, orchestrate: "yes" }, "orchestrate must be a boolean");
+});
+
 test("isolation container는 allowShellWithoutContainer 없이 셸 도구 허용", async () => {
   await put("p4", { ...ok, isolation: "container", tools: ["bash"] });
   const p = await loadProfile(P, "p4");

@@ -211,7 +211,7 @@ createSession: (profile: string, opt: { lot?: string; name?: string; group?: str
   { "id": "<세션 번호>", "profile": "<프로파일>", "owner": "<키 주인>", "lot": "L7", "name": "t", "filesDir": "pi", "createdAt": "…", "lastUsedAt": "…" }
   ```
 
-  `lot`과 `name`은 주었을 때만 있다. `model`(채팅에서 고른 모델, 없으면 프로파일 기본값), `workspace`(만들 때 준 작업 폴더), `group`(세션 묶음 id. `createSession`에 `group`을 주거나 `moveSession`으로 옮겼을 때)도 정해졌을 때만 온다. 세션 묶음 함수(`sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `moveSession`)는 `examples/agent-api/README.md`의 "세션 묶음"에 있다. 세션의 추가 경로(`extraPaths`)는 관문의 어느 응답에도 없다(2026-11-28). `sessions(프로파일)`은 이 세션들의 목록(`GET /v1/sessions?profile=…`)이다. 목록의 항목에는 `contextPct`(문맥 사용률)가 더 붙기도 한다.
+  `lot`과 `name`은 주었을 때만 있다. `model`(채팅에서 고른 모델, 없으면 프로파일 기본값), `workspace`(만들 때 준 작업 폴더), `group`(세션 묶음 id. `createSession`에 `group`을 주거나 `moveSession`으로 옮겼을 때)도 정해졌을 때만 온다. 세션 묶음 함수(`sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `moveSession`)는 `examples/agent-api/README.md`의 "세션 묶음"에 있다. 세션의 추가 경로(`extraPaths`)는 관문의 어느 응답에도 없다(2026-11-28). `sessions(프로파일)`은 이 세션들의 목록(`GET /v1/sessions?profile=…`)이다. 목록의 항목에는 `contextPct`(문맥 사용률)가 더 붙기도 한다. 다른 세션이 `delegate` 도구로 일을 맡겨 만든 세션(일 나눠 맡기기, `docs/runbook.md` 19장)에는 `parent`(맡긴 세션의 번호)와 `task`(태스크 제목)도 있다. 보통 세션에는 둘 다 없다. 맡긴 태스크 목록은 `tasks(세션)`(`TaskRecord[]`)으로 읽는다. `deleteSession`은 그 세션이 맡겨 만든 세션(`parent`가 그 세션)도 함께 지운다(응답은 그대로 204).
 
 #### (4) 메시지 보내고 스트림 받기
 
@@ -618,7 +618,7 @@ me: async () => {
 - `me`는 지금 누구인지 묻는다. 로그인하지 않았으면 `null`이다. 돌아오는 값은 `{ subject, admin, profiles, chat, hasPassword }`다.
 - 키 방식에서는 `login`을 부르지 않는다. `me`만으로 이미 누구인지 나온다.
 
-그 밖의 함수(`profiles`, `sessions`, `createSession`, `deleteSession`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`)는 `agent-api`의 `client.ts`와 같은 일을 한다. `send`는 `fetch`의 `res.body.getReader()`로 스트림을 읽는 것만 다르다. 네 번째 인자 `signal`(`AbortController`가 주는 신호)로 받기를 멈출 수 있다. 받기를 멈춰도 서버의 실행은 계속된다. 실행 자체를 멈추려면 `abort`를 부른다.
+그 밖의 함수(`profiles`, `sessions`, `createSession`, `deleteSession`, `tasks`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`)는 `agent-api`의 `client.ts`와 같은 일을 한다. `send`는 `fetch`의 `res.body.getReader()`로 스트림을 읽는 것만 다르다. 네 번째 인자 `signal`(`AbortController`가 주는 신호)로 받기를 멈출 수 있다. 받기를 멈춰도 서버의 실행은 계속된다. 실행 자체를 멈추려면 `abort`를 부른다.
 
 #### (3) 화면 `index.html`
 
@@ -861,9 +861,10 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `POST /v1/sessions` | 키, 쿠키 | 세션 만들기. 본문 `profile`(필수), `lot`, `name` | A `createSession`, M `createSession`, W `createSession` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 지금 답을 만드는 중인지(`{ "running": false }`) | 없음 |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 대화 기록(`{ "messages": [{ "role", "content" }] }`) | M `history` |
+| `GET /v1/sessions/<프로파일>/<세션 번호>/tasks` | 키, 쿠키 | 그 세션이 `delegate` 도구로 맡긴 태스크 목록(`{ "tasks": [{ "id", "title", "session", "state", "createdAt", "startedAt", "endedAt", "now", "reason" }] }`, `id`·`title`·`state`·`createdAt` 말고는 있을 때만. `session`은 메시지를 받기 전에 실패해 지운 세션이면 없고, `now`는 도는 동안에만. 기록 파일을 읽지 못하면 200과 읽은 만큼(빈 목록)). 맡긴 적이 없으면 `{ "tasks": [] }`. 일 나눠 맡기기(`docs/runbook.md` 19장, 6장 "참고: 맡긴 일 목록") | A `tasks`, W `tasks` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 메시지 보내기. 7장 | A `send`, M `send`, W `send` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/abort` | 키, 쿠키 | 실행 중인 답 멈추기 | M `abort`, W `abort` |
-| `DELETE /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 세션 지우기 | A `deleteSession`, W `deleteSession` |
+| `DELETE /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 세션 지우기. 그 세션이 `delegate`로 맡겨 만든 세션도 함께 지운다 | A `deleteSession`, W `deleteSession` |
 | `PUT /v1/sessions/<프로파일>/<세션 번호>/name` | 키, 쿠키 | 세션 이름 바꾸기. 본문 `{ "name" }` | 없음 |
 | `PUT /v1/sessions/<프로파일>/<세션 번호>/model` | 키, 쿠키 | 세션의 모델 바꾸기. 본문 `{ "model" }` | 없음 |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/files` | 키, 쿠키 | 첨부 파일 올리기. 본문 `{ "name", "content" }`(base64) | 없음 |

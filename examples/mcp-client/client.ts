@@ -3,7 +3,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
+// parent, task: 다른 세션이 일을 맡겨(delegate 도구) 만든 세션이면 그 세션의 id와 태스크 제목. 아니면 없다
+export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; contextPct?: number; parent?: string; task?: string; createdAt: string; lastUsedAt: string };
 export type Profile = { name: string; agent: string; model: string; models: string[] };
 export type SessionRef = { profile: string; id: string };
 export type LibraryCategory = { name: string; description: string; kind: "lot" | "library" | "code"; wiki: boolean };

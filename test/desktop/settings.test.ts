@@ -59,9 +59,9 @@ test("앱이 정하는 값: 모든 경로는 데이터 폴더 아래 절대 경�
   }
   assert.equal(s.PUBLIC_URL, gatewayUrl(47080));
   assert.equal(s.PUBLIC_URL, "http://127.0.0.1:47080");
-  assert.deepEqual([s.GATEWAY_PORT, s.AGENT_PORT, s.LISTEN_HOST, s.ALLOW_FREE_PROFILES], ["47080", "47081", "127.0.0.1", "1"]);
+  assert.deepEqual([s.GATEWAY_PORT, s.AGENT_PORT, s.LISTEN_HOST, s.ALLOW_FREE_PROFILES, s.ALLOW_ORCHESTRATION], ["47080", "47081", "127.0.0.1", "1", "1"]);
   assert.equal(s.LIBRARY_ANY_SOURCE, "true");
-  assert.equal(Object.keys(s).length, 11);
+  assert.equal(Object.keys(s).length, 12);
 });
 
 test("removeKeys: 그 키의 살아 있는 줄만 지우고 주석과 다른 줄은 그대로", () => {
@@ -71,15 +71,15 @@ test("removeKeys: 그 키의 살아 있는 줄만 지우고 주석과 다른 줄
   assert.equal(removeKeys("WEB_DIR=a\nWEB_DIR_X=1\n", ["WEB_DIR"]), "WEB_DIR_X=1\n");
 });
 
-test("ownedSettings: 앱 화면 폴더가 없으면 열한 개 그대로, 있으면 WEB_DIR을 절대 경로(/ 구분)로 더함", () => {
+test("ownedSettings: 앱 화면 폴더가 없으면 열두 개 그대로, 있으면 WEB_DIR을 절대 경로(/ 구분)로 더함", () => {
   const data = path.resolve("C:/x/data");
-  assert.equal(Object.keys(ownedSettings(data, 1, 2)).length, 11);
+  assert.equal(Object.keys(ownedSettings(data, 1, 2)).length, 12);
   assert.ok(!("WEB_DIR" in ownedSettings(data, 1, 2)));
   const web = path.resolve("x", "app-web");
   const s = ownedSettings(data, 1, 2, web);
   assert.equal(s.WEB_DIR, web.replaceAll("\\", "/"));
   assert.ok(!s.WEB_DIR.includes("\\"));
-  assert.equal(Object.keys(s).length, 12);
+  assert.equal(Object.keys(s).length, 13);
 });
 
 test("removeKeys: 앞 공백, export, = 둘레 공백 형태도 parseEnv가 그 키로 읽으므로 지움", () => {

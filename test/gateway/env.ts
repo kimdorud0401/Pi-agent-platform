@@ -38,7 +38,7 @@ export const freePort = () => new Promise<number>((res) => {
 
 type Agent = { addr: string; mgr: SessionManager; hits: { n: number } };
 type Pick = (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
-export async function mkEnv(opts: { gw?: object; mcpCommandServers?: boolean; maxActive?: number[]; pingMs?: number; scriptRoot?: string; gatewayScriptRoot?: string; libraryRoots?: string[]; pick?: (agents: Agent[]) => Pick; relay?: (i: number) => Relay; cli?: string; agentLogger?: object } = {}) {
+export async function mkEnv(opts: { gw?: object; mcpCommandServers?: boolean; maxActive?: number[]; pingMs?: number; scriptRoot?: string; gatewayScriptRoot?: string; libraryRoots?: string[]; pick?: (agents: Agent[]) => Pick; relay?: (i: number) => Relay; cli?: string; agentLogger?: object; orchestration?: boolean } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "gw-test-"));
   dirs.push(root);
   const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs");
@@ -62,8 +62,9 @@ export async function mkEnv(opts: { gw?: object; mcpCommandServers?: boolean; ma
     const cfg = { ...(opts.scriptRoot ? { scriptRoot: opts.scriptRoot } : {}),
       nfsRoot, logRoot, serverId: "", addr: "", maxActive: 0, extraPathRoots: [], localRunDir: path.join(root, `local${i}`),
       adapters: { pi: piAdapter }, cliPathFor: () => opts.cli ?? FAKE_PI, leaseTtlMs: 3000, renewMs: 300, ...(relay ? { relay } : {}),
+      ...(opts.orchestration ? { allowFreeProfiles: true, orchestration: { maxParallel: 4, maxChildren: 20, taskTimeoutSec: 1800 } } : {}),
     };
-    const sopts = { maxActive: 0, ...(opts.pingMs ? { pingMs: opts.pingMs } : {}), ...(relay ? { relay } : {}), ...(opts.agentLogger ? { logger: opts.agentLogger } : {}) };
+    const sopts = { maxActive: 0, ...(opts.pingMs ? { pingMs: opts.pingMs } : {}), ...(relay ? { relay } : {}), ...(opts.agentLogger ? { logger: opts.agentLogger } : {}), ...(opts.orchestration ? { orchestration: true } : {}) };
     const mgr = new SessionManager(cfg);
     const app = buildAgentServer(mgr, TOKEN, sopts);
     const hits = { n: 0 };

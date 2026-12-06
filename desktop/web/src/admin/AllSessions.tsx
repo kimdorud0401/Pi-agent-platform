@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { fmt } from "./time.ts";
 import { PageHeader } from "../ui.tsx";
+import { alongText, childCount } from "../session-groups.ts";
 
-type S = { id: string; profile: string; owner: string; lot?: string; name?: string; createdAt: string; lastUsedAt: string };
+type S = { id: string; profile: string; owner: string; lot?: string; name?: string; parent?: string; createdAt: string; lastUsedAt: string };
 const label = (s: S) => s.name || s.lot || s.id.slice(0, 8);
 
 export function AllSessions() {
@@ -29,13 +30,16 @@ export function AllSessions() {
     (!needle || [s.owner, s.name, s.lot, s.id].some((x) => x?.toLowerCase().includes(needle))) &&
     (!days || !(d >= 0) || Date.now() - +new Date(s.lastUsedAt) > d * 86400000));
   const picked = shown.filter((s) => sel.has(s.id)); // only visible rows are deleted
+  // A picked parent takes its delegated sessions with it: those are not sent again (a second DELETE would be 404), the rest are counted for the question.
+  const sent = picked.filter((s) => !(s.parent && picked.some((x) => x.id === s.parent)));
+  const along = sent.reduce((n, s) => n + childCount((list ?? []).filter((c) => !picked.includes(c)), s.id), 0);
   const toggle = (s: S, on: boolean) => setSel((p) => { const n = new Set(p); if (on) n.add(s.id); else n.delete(s.id); return n; });
   const allShown = shown.length > 0 && shown.every((s) => sel.has(s.id));
   const selectAll = () => setSel(allShown ? new Set([...sel].filter((k) => !shown.some((s) => s.id === k))) : new Set([...sel, ...shown.map((s) => s.id)]));
   const remove = async () => {
     setBusy(true); setErr("");
     let m = "";
-    try { for (const s of picked) await api(`/v1/sessions/${encodeURIComponent(s.profile)}/${encodeURIComponent(s.id)}`, { method: "DELETE" }); }
+    try { for (const s of sent) await api(`/v1/sessions/${encodeURIComponent(s.profile)}/${encodeURIComponent(s.id)}`, { method: "DELETE" }); }
     catch (e) { m = errText(e); }
     const l = await reload();
     setSel(new Set()); setAsk(false); setBusy(false); setErr(m || l);
@@ -52,7 +56,7 @@ export function AllSessions() {
             <label className="check"><input type="number" min={0} aria-label="안 쓴 일수" value={days} onChange={(e) => setDays(e.target.value)} /> 일 넘게 안 쓴 것만</label>
             <button disabled={!shown.length} onClick={selectAll}>{allShown ? "선택 해제" : "전체 선택"}</button>
             {ask
-              ? <span className="confirm">{picked.length}개를 지울까요? 되돌릴 수 없습니다.<button className="danger sm" disabled={busy} onClick={remove}>예</button><button className="sm" disabled={busy} onClick={() => setAsk(false)}>아니오</button></span>
+              ? <span className="confirm">{picked.length}개를 지울까요? 되돌릴 수 없습니다.{along ? ` ${alongText(along)}` : ""}<button className="danger sm" disabled={busy} onClick={remove}>예</button><button className="sm" disabled={busy} onClick={() => setAsk(false)}>아니오</button></span>
               : <button className="danger" disabled={!picked.length} onClick={() => setAsk(true)}>선택한 세션 삭제 ({picked.length})</button>}
           </div>
           <div className="table-wrap scroll">

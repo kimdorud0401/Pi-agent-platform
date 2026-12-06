@@ -2,6 +2,8 @@
 
 `extensions/subagent/`(Pi 1.6.0 예제를 고친 것)를 프로파일에 설치할 때 알아 둘 위험과 확인하지 않은 것입니다. 설치 방법은 `docs/guide-extensions.md` 8장에 있습니다.
 
+비슷한 기능인 일 나눠 맡기기(`delegate` 도구, `docs/runbook.md` 19장)와 다릅니다. 서브에이전트는 세션 안에서 자식 Pi 프로세스를 띄울 뿐이고, 일 나눠 맡기기는 맡긴 일마다 열어 읽고 이어서 말할 수 있는 실제 세션을 만듭니다(`docs/orchestration-cautions.md`).
+
 ## 확인한 것
 
 - 실제 Pi 1.5.2에서 확인했습니다(`test/contract/subagent-pi.test.ts`, 가짜 모델 사용). 2026-12-06에는 실제 Pi 1.8.0으로 `npm run test:pi`를 세 번 돌려 이 파일의 시험 세 개가 매번 통과했습니다(Windows 11). 세션 관리자를 거친 아래의 한 번은 1.8.0으로 다시 하지 않았습니다.

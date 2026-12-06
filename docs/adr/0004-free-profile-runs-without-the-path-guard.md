@@ -18,3 +18,7 @@
 - MCP 서버와 스크립트 묶음의 배정은 그대로다. 배정하지 않은 것은 없다.
 - 세션 만들기는 감사 로그에 `session_paths`(`free: "1"`)로 남는다. 프로파일을 바꾼 것은 지금처럼 관리 변경으로 남는다.
 - 받아들인 위험의 목록, 확인하지 않은 것, 운영자 할 일은 `docs/free-profile-cautions.md`에 둔다.
+
+## 덧붙임 (2026-12-06): 일 나눠 맡기기의 자식 세션
+
+일 나눠 맡기기(`ALLOW_ORCHESTRATION=1`, 프로파일의 `"orchestrate": true`)에서는 자유 프로파일의 세션이 `delegate` 도구로 같은 프로파일의 자식 세션을 만든다. 자식은 에이전트 서버가 세션 관리자로 직접 만들므로 관문을 거치지 않고, 위의 `session_paths`(`free: "1"`) 감사 줄이 남지 않는다. 이 한계는 받아들인다. 대신 에이전트 서버 로그에 자식마다 `delegate profile=<프로파일> parent=<부모 id> child=<자식 id> owner=<URL 인코딩한 소유자>` 한 줄을 남긴다(`src/agent-server/orchestration.ts`). 오케스트레이터 자신을 만든 것은 지금처럼 감사 로그에 남는다. 자세한 것은 `docs/orchestration-cautions.md`.

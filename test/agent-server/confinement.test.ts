@@ -27,18 +27,18 @@ const paths = profile({ allowSessionPaths: true });
 const ws = profile({ sessionWorkspace: true });
 const free = profile({ free: true, extraPaths: [{ path: B }] });
 
-test("offer: each profile kind, with and without extraPathRoots; never throws for a free profile on a server that refuses it", () => {
+test("offer: each profile kind, with and without extraPathRoots; never throws for a free profile on a server that refuses it", async () => {
   const on = make({ allowFreeProfiles: true }), off = make(), none = make({ extraPathRoots: [], allowFreeProfiles: true });
-  assert.deepEqual(on.offer(normal), { roots: [ext], sessionPaths: false, workspace: false, free: false });
-  assert.deepEqual(on.offer(paths), { roots: [ext], sessionPaths: true, workspace: false, free: false });
-  assert.deepEqual(on.offer(ws), { roots: [ext], sessionPaths: false, workspace: true, free: false });
-  assert.deepEqual(on.offer(free), { roots: [ext], sessionPaths: false, workspace: true, free: true });
-  assert.deepEqual(off.offer(free), { roots: [ext], sessionPaths: false, workspace: false, free: false });
-  assert.deepEqual(off.offer(profile({ free: true, allowSessionPaths: true, sessionWorkspace: true })), { roots: [ext], sessionPaths: true, workspace: true, free: false });
+  assert.deepEqual(await on.offer(normal), { roots: [ext], sessionPaths: false, workspace: false, free: false });
+  assert.deepEqual(await on.offer(paths), { roots: [ext], sessionPaths: true, workspace: false, free: false });
+  assert.deepEqual(await on.offer(ws), { roots: [ext], sessionPaths: false, workspace: true, free: false });
+  assert.deepEqual(await on.offer(free), { roots: [ext], sessionPaths: false, workspace: true, free: true });
+  assert.deepEqual(await off.offer(free), { roots: [ext], sessionPaths: false, workspace: false, free: false });
+  assert.deepEqual(await off.offer(profile({ free: true, allowSessionPaths: true, sessionWorkspace: true })), { roots: [ext], sessionPaths: true, workspace: true, free: false });
   // Without roots only a free profile keeps a workspace.
-  assert.deepEqual(none.offer(paths), { roots: [], sessionPaths: false, workspace: false, free: false });
-  assert.deepEqual(none.offer(ws), { roots: [], sessionPaths: false, workspace: false, free: false });
-  assert.deepEqual(none.offer(free), { roots: [], sessionPaths: false, workspace: true, free: true });
+  assert.deepEqual(await none.offer(paths), { roots: [], sessionPaths: false, workspace: false, free: false });
+  assert.deepEqual(await none.offer(ws), { roots: [], sessionPaths: false, workspace: false, free: false });
+  assert.deepEqual(await none.offer(free), { roots: [], sessionPaths: false, workspace: true, free: true });
 });
 
 test("checkCreate: a free profile on a server that refuses it is 422 before anything else", async () => {

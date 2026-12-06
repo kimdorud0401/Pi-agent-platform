@@ -69,6 +69,7 @@ export type Ops = {
   extraPaths(ctx: OpCtx, a: { profile: string }): Promise<OpResult>;
   history(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   status(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
+  tasks(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   abort(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   remove(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   setModel(ctx: OpCtx, a: SessionRef & { model: string }): Promise<OpResult>;
@@ -326,6 +327,12 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
       const c = await loadSession(ctx, profile, id, canUse);
       const r = await toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id)));
       return r.status === 200 ? { status: 200, body: { running: (r.body as { running?: unknown } | undefined)?.running === true } } : r;
+    },
+
+    // The tasks a session delegated (its delegate tool); the lease owner answers from memory while they run.
+    async tasks(ctx, { profile, id }) {
+      const c = await loadSession(ctx, profile, id, canUse);
+      return toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, "/tasks")));
     },
 
     async abort(ctx, { profile, id }) {

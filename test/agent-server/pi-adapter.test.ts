@@ -17,7 +17,7 @@ const tmp = () => mkdtempSync(path.join(tmpdir(), "pi-adapter-"));
 
 const profile = (agentDir: string, model = "internal/m"): Profile => ({
   name: "p", agent: "pi", runtimeVersion: "1.5.2", model, tools: ["read", "grep", "find", "ls"], isolation: "account",
-  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], extensions: [], free: false, subscriptionRefs: [], idleTimeoutSec: 600, agentDir,
+  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], extensions: [], free: false, orchestrate: false, subscriptionRefs: [], idleTimeoutSec: 600, agentDir,
 });
 const mkSpec = (cliPath: string, over: Partial<StartSpec> = {}): StartSpec => {
   const root = tmp();
@@ -666,4 +666,31 @@ test("F6: only a process with subscription models gets NO_PROXY for the loopback
   assert.equal("NO_PROXY" in plain || "no_proxy" in plain, false);
   const sub = piEnv({ ...spec, profile: { ...spec.profile, subscriptionRefs: ["anthropic/claude-a"] } });
   assert.deepEqual(sub, { ...plain, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" });
+});
+
+test("delegate: delegate가 있으면 -e toolPath(자유 세션이라 --tools는 *), 없으면 인자가 그대로", () => {
+  const spec = fakeSpec({ unconfined: true, delegate: { toolPath: "/x/delegate-tool.ts", handle: async () => "" } });
+  const a = piArgs(spec);
+  assert.equal(a[a.indexOf("--tools") + 1], "*");
+  assert.deepEqual(a.slice(-2), ["-e", "/x/delegate-tool.ts"]);
+  const { delegate: _d, ...plain } = spec;
+  assert.deepEqual(piArgs(plain), a.slice(0, -2));
+  assert.deepEqual(piEnv(spec), piEnv(plain));
+});
+
+test("delegate 요청은 delegate.handle로 가고, delegate가 없으면 답하지 않는다", async () => {
+  const calls: any[] = [];
+  const spec = fakeSpec({ delegate: { toolPath: "x", handle: async (a) => { calls.push(a); return "delegated"; } } });
+  const h = await piAdapter.start(spec);
+  await h.send(REQ('{"tasks":[{"title":"t","prompt":"p"}]}', { title: "agent-server:delegate" }), () => {});
+  const r = await uiResponses(spec.cwd, 1);
+  assert.deepEqual(calls, [{ tasks: [{ title: "t", prompt: "p" }] }]);
+  assert.deepEqual(r.map((x) => x.value), ['{"ok":true,"text":"delegated"}']);
+  await h.stop();
+  const none = fakeSpec();
+  const h2 = await piAdapter.start(none);
+  await h2.send(REQ('{"tasks":[]}', { title: "agent-server:delegate" }), () => {});
+  await sleep(300);
+  assert.equal(existsSync(path.join(none.cwd, "ui-responses.jsonl")), false);
+  await h2.stop();
 });

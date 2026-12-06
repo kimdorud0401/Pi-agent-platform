@@ -2,7 +2,13 @@
 // 키는 서버 쪽 코드에서만 쓴다. 브라우저 화면 코드에 넣으면 사용자에게 노출되고, 다른 주소의 브라우저 호출은 CORS가 없어 막힌다.
 
 /** group: 세션 묶음 id. 지워진 묶음의 id가 남아 있을 수 있다(묶음 없음으로 본다) */
-export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; group?: string; contextPct?: number; createdAt: string; lastUsedAt: string };
+// parent, task: 다른 세션이 일을 맡겨(delegate 도구) 만든 세션이면 그 세션의 id와 태스크 제목. 아니면 없다
+export type Session = { id: string; profile: string; owner: string; lot?: string; name?: string; filesDir?: "pi"; model?: string; workspace?: string; group?: string; contextPct?: number; parent?: string; task?: string; createdAt: string; lastUsedAt: string };
+// 일 나눠 맡기기로 이 세션이 맡긴 태스크 하나(GET /v1/sessions/<프로파일>/<id>/tasks). session: 맡은 세션의 id(메시지를 받기 전에 실패해
+// 그 세션을 지운 태스크에는 없다). now: 도는 동안 맡은 세션의 마지막 도구("tool: <이름>")나 답의 끝 200자.
+// reason: done이 아닌 태스크가 끝난 까닭(영어 문장. 알려진 오류가 아니면 "internal error")
+export type TaskRecord = { id: string; title: string; session?: string; state: "queued" | "running" | "done" | "failed" | "stopped" | "timeout"; createdAt: string; startedAt?: string; endedAt?: string; now?: string; reason?: string };
+
 /** 세션 묶음 하나. 내 것만, 프로파일마다 따로 있다. workspace: 이 묶음에서 만드는 세션의 기본 워크스페이스 */
 export type SessionGroup = { id: string; name: string; workspace?: string };
 /** 프로파일 하나. models는 이 프로파일의 채팅에서 고를 수 있는 모델(기본 모델이 맨 앞) */
@@ -78,7 +84,10 @@ export function agentClient(o: { url: string; key: string }) {
     sessions: (profile: string) => json<Session[]>("GET", `/v1/sessions?profile=${encodeURIComponent(profile)}`),
     /** 새 세션. lot을 주면 그 lot에 묶인다. group을 주면 그 세션 묶음에 들고, workspace를 주지 않았으면 묶음의 워크스페이스를 쓴다 */
     createSession: (profile: string, opt: { lot?: string; name?: string; workspace?: string; group?: string } = {}) => json<Session>("POST", "/v1/sessions", { profile, ...opt }),
+    /** 세션을 지운다. 이 세션이 일을 맡겨 만든 세션(parent가 이 세션)도 함께 지워진다 */
     deleteSession: async (s: { profile: string; id: string }) => { await call("DELETE", at(s)); },
+    /** 이 세션이 일 나눠 맡기기로 맡긴 태스크 목록. 맡긴 적이 없으면 [] */
+    tasks: async (s: { profile: string; id: string }) => (await json<{ tasks: TaskRecord[] }>("GET", `${at(s)}/tasks`)).tasks,
     /** 세션을 내 묶음으로 옮긴다. null은 묶음에서 뺀다. 내 세션만 옮길 수 있다 */
     moveSession: (s: { profile: string; id: string }, group: string | null) => json<Session>("PUT", `${at(s)}/group`, { group }),
     /** 내 세션 묶음 목록(이 프로파일) */

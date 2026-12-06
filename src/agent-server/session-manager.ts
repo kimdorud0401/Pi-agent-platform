@@ -68,6 +68,7 @@ const CLOCK_WARN_MS = 5000;
 const MiB = 1024 * 1024;
 export const UPLOAD_MAX = 5 * MiB, UPLOAD_FILES = 20, UPLOAD_TOTAL = 50 * MiB;
 const status = (statusCode: number, m: string) => Object.assign(new Error(m), { statusCode });
+const deleting = () => status(409, "session is being deleted"); // no ownerAddr: the gateway passes it on as is
 // The lot wiki's overview; lots processed before the wiki only have summary.md. Regular files only: a symlink is never attached.
 const lotSummary = async (lotOut: string): Promise<string | undefined> => {
   for (const f of [path.join(lotOut, "wiki", "overview.md"), path.join(lotOut, "summary.md")]) {
@@ -75,6 +76,10 @@ const lotSummary = async (lotOut: string): Promise<string | undefined> => {
   }
   return undefined;
 };
+
+// A delegated child of `parent` for a deletion: it names that session as parent and has its owner (another user's session that
+// names it, or the parent itself, is never one).
+const childOf = (m: SessionMeta, parent: SessionMeta) => m.parent === parent.id && m.id !== parent.id && m.owner === parent.owner;
 
 // Every session reads all of LOG_ROOT: it must not be, hold or sit inside the NFS agent folder (auth/, other sessions) or LOCAL_RUN_DIR (profile copies with keys).
 export function assertLogRootSeparate(logRoot: string, nfsRoot: string, localRunDir: string, runDirName = "LOCAL_RUN_DIR"): void {
@@ -95,6 +100,8 @@ export class SessionManager {
   private held = new Map<string, Held>();
   private acquiring = new Map<string, Promise<Held>>();
   private releasing = new Map<string, Promise<void>>();
+  // `profile/id` -> how many deletions (remove, prune, discard) hold it: no new turn, child or lease until they end.
+  private removing = new Map<string, number>();
   private timers: NodeJS.Timeout[] = [];
   private active = 0;
   private starting = 0; // processes being started on behalf of sessions not yet counted
@@ -255,9 +262,18 @@ export class SessionManager {
     return h.runner!;
   }
 
-  private acquire(profile: string, id: string): Promise<Held> {
+  private mark(keys: string[]) { for (const k of keys) this.removing.set(k, (this.removing.get(k) ?? 0) + 1); }
+  private unmark(keys: string[]) {
+    for (const k of keys) { const n = (this.removing.get(k) ?? 1) - 1; if (n > 0) this.removing.set(k, n); else this.removing.delete(k); }
+  }
+  // In use here: a turn or request holds it, is taking it, is letting it go, or a deletion has it.
+  private busy(key: string): boolean { return this.held.has(key) || this.acquiring.has(key) || this.releasing.has(key) || this.removing.has(key); }
+
+  // removal: the deletion's own acquire, which a session being deleted still lets through.
+  private acquire(profile: string, id: string, removal = false): Promise<Held> {
     this.notStopped();
     const key = `${profile}/${id}`;
+    if (!removal && this.removing.has(key)) throw deleting();
     const have = this.held.get(key);
     if (have) return Promise.resolve(have);
     if (this.draining) throw Object.assign(new Error("server is draining"), { statusCode: 503 }); // the gateway tries another server
@@ -373,6 +389,7 @@ export class SessionManager {
     if (input.lot !== undefined) assertName("lot", input.lot);
     const id = input.id ?? randomUUID();
     assertName("session", id);
+    if (input.parent && this.removing.has(`${input.profile}/${input.parent}`)) throw deleting(); // no child for a parent being deleted
     const profile = await loadProfile(this.p, input.profile); // 404 / 422 for an unknown or unusable profile
     const { free } = await this.confinement.checkCreate(profile, { extraPaths: input.extraPaths ?? [], workspace: input.workspace, lot: input.lot });
     const extra = input.extraPaths ?? [];
@@ -569,60 +586,98 @@ export class SessionManager {
     return this.use(profile, id, false, async (h) => { await h.runner?.abort(); });
   }
 
-  // Removes sessions whose lastUsedAt is older than `days`; returns how many. Sessions this server holds, owned by another server,
-  // without a readable meta.json/lastUsedAt, or failing in any way are left alone.
-  // shortcut: a message arriving between the check and the delete is not stopped (the session is N days idle); if that matters, take the lease first and re-read meta.
+  // A folder's session for a deletion: its readable meta.json naming that very folder, else null (a meta that names another session,
+  // written by an agent or by hand, never leads a deletion to that session; an unreadable one never fails it).
+  private metaAt(profile: string, name: string): Promise<SessionMeta | null> {
+    try { assertName("session", name); } catch { return Promise.resolve(null); }
+    return readJson<SessionMeta>(path.join(this.p.sessionsRoot(profile), name, "meta.json")).then((m) => (m && typeof m === "object" && m.id === name ? m : null), () => null);
+  }
+
+  // Every folder of a profile (names) and the sessions among them (metaAt), read once.
+  private async scan(profile: string): Promise<{ names: Set<string>; metas: Map<string, SessionMeta> }> {
+    let names: string[];
+    try { names = await readdir(this.p.sessionsRoot(profile)); } catch (e: any) { if (e.code !== "ENOENT") throw e; names = []; }
+    const metas = new Map<string, SessionMeta>();
+    await Promise.all(names.map(async (n) => { const m = await this.metaAt(profile, n); if (m) metas.set(n, m); }));
+    return { names: new Set(names), metas };
+  }
+
+  // A child of `parent` in a folder the scan did not see (made since): its group is not what was judged.
+  private async grew(profile: string, seen: Set<string>, parent: SessionMeta): Promise<boolean> {
+    const fresh = (await readdir(this.p.sessionsRoot(profile))).filter((n) => !seen.has(n));
+    return (await Promise.all(fresh.map((n) => this.metaAt(profile, n)))).some((m) => !!m && childOf(m, parent));
+  }
+
+  // Removes sessions whose lastUsedAt is older than `days`; returns how many. A group (a session that is no child of a listed one, with
+  // its children: what remove() takes) goes only when every member is past the cutoff. Members in use here, owned by another server,
+  // without a readable lastUsedAt, or failing in any way keep the group. A child of a child is in no group this pass (remove() leaves it;
+  // next pass it stands alone), so a hand-made chain never takes a session inside retention.
   async pruneSessions(days: number, now = Date.now()): Promise<number> {
     this.notStopped();
     const ms = days * 86_400_000;
     let profiles: string[];
     try { profiles = await readdir(this.p.sessionsBase); } catch { return 0; }
-    // A parent and its delegated children are one group (remove() takes the children with the parent); a child whose parent is gone stands alone.
-    const groups = new Map<string, { profile: string; root: string; at: number[]; held: boolean }>();
-    for (const profile of profiles) {
-      try {
-        const metas = await this.list(profile), ids = new Set(metas.map((m) => m.id));
-        for (const m of metas) {
-          const root = m.parent && ids.has(m.parent) ? m.parent : m.id, key = `${profile}/${root}`;
-          const g = groups.get(key) ?? { profile, root, at: [], held: false };
-          g.at.push(Date.parse(m.lastUsedAt));
-          g.held ||= this.held.has(`${profile}/${m.id}`);
-          groups.set(key, g);
-        }
-      } catch {}
-    }
+    const seen: { profile: string; names: Set<string>; metas: Map<string, SessionMeta> }[] = [];
+    for (const profile of profiles) { try { assertName("profile", profile); seen.push({ profile, ...(await this.scan(profile)) }); } catch {} }
+    const at = (m: SessionMeta | null | undefined) => Date.parse(m?.lastUsedAt ?? "");
     // A clock far ahead of the sessions must not delete everything: also keep `days` before the newest lastUsedAt (like pruneAudit).
-    const newest = [...groups.values()].flatMap((g) => g.at).filter(Number.isFinite).reduce((m, at) => Math.max(m, at), -Infinity);
+    const newest = seen.flatMap((x) => [...x.metas.values()].map(at)).filter(Number.isFinite).reduce((a, b) => Math.max(a, b), -Infinity);
     const cutoff = Math.min(now - ms, newest - ms);
+    const old = (m: SessionMeta | null | undefined) => at(m) < cutoff; // NaN is never old: an unreadable lastUsedAt keeps its group
     let removed = 0;
-    // A group goes only when every member is idle past the cutoff, none unreadable, none held here.
-    for (const g of groups.values()) {
-      if (g.held || g.at.some((at) => !Number.isFinite(at) || at >= cutoff)) continue;
-      try { await this.remove(g.profile, g.root); removed += g.at.length; } catch {} // NotOwnerError, stopping, bad name: next time
+    for (const { profile, names, metas } of seen) {
+      const parentOf = (m: SessionMeta) => { const p = m.parent === undefined ? undefined : metas.get(m.parent); return p && childOf(m, p) ? p : undefined; };
+      const kids = new Map<string, string[]>();
+      for (const m of metas.values()) { const p = parentOf(m); if (p) kids.set(p.id, [...(kids.get(p.id) ?? []), m.id]); }
+      for (const root of metas.values()) {
+        if (parentOf(root)) continue;
+        const members = [root.id, ...(kids.get(root.id) ?? [])], keys = members.map((x) => `${profile}/${x}`);
+        if (!members.every((x) => old(metas.get(x))) || keys.some((k) => this.busy(k))) continue;
+        this.mark(keys); // in the same tick as the check: from here no turn, child or lease starts on them
+        try {
+          // A turn that ended before the mark wrote lastUsedAt; a new child needs a turn of the root or a folder the scan did not see.
+          if (!(await Promise.all(members.map((x) => this.metaAt(profile, x)))).every(old) || (await this.grew(profile, names, root))) continue;
+          await this.remove(profile, root.id, members.slice(1));
+          removed += members.length;
+        } catch {} // NotOwnerError, stopping: next time
+        finally { this.unmark(keys); }
+      }
     }
     return removed;
   }
 
-  // A parent goes with its delegated children (meta.parent, same profile): they may work in its folder, and Windows refuses to delete
-  // a running process's cwd. Order: the parent's process and delegate calls stop (no new child), each child goes (process first),
-  // then the parent's folder. A child that cannot be removed leaves the parent's folder in place and fails the call.
-  async remove(profile: string, id: string): Promise<void> {
+  // A parent goes with its delegated children (childOf, same profile): they may work in its folder, and Windows refuses to delete a
+  // running process's cwd. Order: the parent's process and delegate calls stop (no new child), each child goes (process first), then
+  // the parent's folder. A child that cannot be removed leaves the parent's folder in place and fails the call. Until the call ends the
+  // parent and its children refuse new turns, children and leases (409 session is being deleted).
+  // children: the ones pruneSessions already read; else the profile's folders are read once.
+  async remove(profile: string, id: string, children?: string[]): Promise<void> {
     this.notStopped();
     assertName("profile", profile);
     assertName("session", id);
-    await this.stopForRemoval(profile, id);
-    await this.orch.halt(profile, id);
-    for (const c of (await this.list(profile)).filter((m) => m.parent === id)) {
-      try { await this.stopForRemoval(profile, c.id); } catch (e) { if (e instanceof NotFoundError) continue; throw e; } // gone meanwhile: nothing to do
-      await this.wipe(profile, c.id);
-    }
-    await this.wipe(profile, id);
+    const keys = [`${profile}/${id}`];
+    this.mark(keys);
+    try {
+      const parent = await this.get(profile, id); // 404 for a missing session
+      await this.stopForRemoval(profile, id);
+      await this.orch.halt(profile, id);
+      const ids = children ?? [...(await this.scan(profile)).metas.values()].filter((m) => childOf(m, parent)).map((m) => m.id);
+      const more = ids.map((c) => `${profile}/${c}`);
+      this.mark(more);
+      keys.push(...more);
+      for (const c of ids) {
+        try { await this.stopForRemoval(profile, c); } catch (e) { if (e instanceof NotFoundError) continue; throw e; } // gone meanwhile: nothing to do
+        await this.wipe(profile, c);
+        this.cfg.log?.(`session ${profile}/${c} removed with its parent ${id}`);
+      }
+      await this.wipe(profile, id);
+    } finally { this.unmark(keys); }
   }
 
   // Takes the lease and stops the process and renewing; the lease files go away with the folder.
   private async stopForRemoval(profile: string, id: string): Promise<void> {
     let h: Held;
-    do { h = await this.acquire(profile, id); this.notStopped(); } while (h.dead);
+    do { h = await this.acquire(profile, id, true); this.notStopped(); } while (h.dead);
     h.noRelease = true;
     await this.drop(h);
   }

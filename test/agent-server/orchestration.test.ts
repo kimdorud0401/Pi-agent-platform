@@ -412,3 +412,98 @@ test("/v1/extra-paths의 orchestrate는 도구가 실제로 실릴 때만: 자�
   await m2.send("p1", s.id, "hi");
   assert.equal(old.specs.findLast((x) => x.sessionId === s.id)!.delegate?.toolPath, DELEGATE_TOOL_PATH);
 });
+
+const metaOf = (p: ReturnType<typeof paths>, id: string) => path.join(p.sessionDir("p1", id), "meta.json");
+const ageTo = (p: ReturnType<typeof paths>, id: string, at: number) => {
+  const f = metaOf(p, id);
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), lastUsedAt: new Date(at).toISOString() }));
+};
+
+test("부모를 지울 때 자식은 폴더 이름·parent·owner가 맞는 세션만: 꾸며진 meta로 남의 세션이 지워지지 않고, 읽지 못하는 meta가 삭제를 막지 않는다", async () => {
+  const { mk, p } = setup();
+  const m = mk({ orchestration: ORCH });
+  await m.start();
+  const par = await m.create({ profile: "p1", owner: "u1" });
+  const victim = await m.create({ profile: "p1", owner: "u2" });
+  const otherOwner = await m.create({ profile: "p1", owner: "u2", parent: par.id, task: "t" }); // claims the parent, another user's
+  const kid = await m.create({ profile: "p1", owner: "u1", parent: par.id, task: "t" });
+  const forged = path.join(p.sessionsRoot("p1"), "forged"); // a folder whose meta names the victim's id
+  mkdirSync(forged);
+  writeFileSync(path.join(forged, "meta.json"), JSON.stringify({ ...(await m.get("p1", victim.id)), owner: "u1", parent: par.id }));
+  const broken = path.join(p.sessionsRoot("p1"), "broken");
+  mkdirSync(broken);
+  writeFileSync(path.join(broken, "meta.json"), "{");
+  await m.remove("p1", par.id);
+  assert.deepEqual([par.id, kid.id].map((id) => existsSync(p.sessionDir("p1", id))), [false, false]);
+  assert.deepEqual([victim.id, otherOwner.id].map((id) => existsSync(metaOf(p, id))), [true, true]);
+  assert.deepEqual([existsSync(forged), existsSync(broken)], [true, true]);
+});
+
+test("지우는 중인 세션은 새 턴·새 자식을 거절하고(409), 삭제가 실패로 끝나면 풀린다", async () => {
+  const { mk, specs, root } = setup();
+  const m = mk({ orchestration: ORCH });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  const [c] = result(await delegate([{ title: "a", prompt: "x" }]));
+  const m2 = mk({ orchestration: ORCH, serverId: "s2", addr: "s2:1", localRunDir: path.join(root, "run2") });
+  await m2.start();
+  await m2.send("p1", c!.session!, "held elsewhere"); // the other server holds the child: the delete fails at it
+  const del = m.remove("p1", s.id);
+  const deleting = (e: any) => e.statusCode === 409 && e.message === "session is being deleted";
+  await assert.rejects(m.send("p1", s.id, "late"), deleting);
+  await assert.rejects(m.create({ profile: "p1", owner: "u1", parent: s.id, task: "t" }), deleting);
+  await assert.rejects(del, (e: any) => e.statusCode === 409 && e.message === "session is owned by another server");
+  assert.equal((await m.send("p1", s.id, "again")).text, "echo: again");
+});
+
+test("오래된 세션 정리: 정리가 도는 사이에 쓰인 세션은 남는다(설정 없는 서버, 자식 없는 세션)", async () => {
+  const { mk, p } = setup({ orchestrate: false });
+  const m = mk();
+  await m.start();
+  const now = Date.now();
+  const a = await m.create({ profile: "p1", owner: "u1" });
+  await sleep(20);
+  const b = await m.create({ profile: "p1", owner: "u1" });
+  await m.create({ profile: "p1", owner: "u1" });
+  for (const s of [a, b]) ageTo(p, s.id, now - 40 * 86_400_000);
+  // While the pass removes its first session, the other one gets a message (the answer comes back, the process stays up).
+  const remove = m.remove.bind(m);
+  let first = true;
+  (m as any).remove = async (profile: string, id: string, ...rest: any[]) => {
+    if (first) { first = false; await m.send("p1", id === a.id ? b.id : a.id, "hi"); }
+    return (remove as any)(profile, id, ...rest);
+  };
+  assert.equal(await m.pruneSessions(30, now), 1);
+  assert.equal([a, b].filter((s) => existsSync(metaOf(p, s.id))).length, 1);
+});
+
+test("오래된 세션 정리: 기간 안의 세션은 어떤 묶음으로도 지워지지 않는다(손으로 고친 사슬, 다른 소유자, 정리 중에 생긴 자식)", async () => {
+  const { mk, p } = setup({ orchestrate: false });
+  const m = mk();
+  await m.start();
+  const DAY = 86_400_000, now = Date.now(), OLD = now - 40 * DAY;
+  const mkS = (owner: string, parentId?: string) => m.create({ profile: "p1", owner, ...(parentId ? { parent: parentId, task: "t" } : {}) });
+  const A = await mkS("u1"), B = await mkS("u1", A.id), C = await mkS("u1", B.id); // A old, B fresh, C old
+  const A2 = await mkS("u1"), B2 = await mkS("u1", A2.id), C2 = await mkS("u1", B2.id); // A2, B2 old, C2 fresh
+  const P = await mkS("u1"), Q = await mkS("u2", P.id); // P old, Q fresh and another owner's: not P's child
+  const P2 = await mkS("u1"), Q2 = await mkS("u2", P2.id); // P2 fresh, Q2 old
+  const R = await mkS("u1"); // old; a child of it appears while the pass runs
+  const F = await mkS("u1");
+  for (const s of [A, C, A2, B2, P, Q2, R]) ageTo(p, s.id, OLD);
+  const remove = m.remove.bind(m);
+  let first = true, late = "";
+  const calls: string[] = [];
+  (m as any).remove = async (profile: string, id: string, ...rest: any[]) => {
+    calls.push(id);
+    if (first && id !== R.id) { first = false; late = (await mkS("u1", R.id)).id; }
+    return (remove as any)(profile, id, ...rest);
+  };
+  const removed = await m.pruneSessions(30, now);
+  const left = new Set((await m.list("p1")).map((x) => x.id));
+  for (const s of [B, C2, Q, P2, F]) assert.ok(left.has(s.id), `fresh ${s.id} kept`);
+  assert.ok(late && left.has(late), "the child made during the pass is kept");
+  // R went first (its child came after, an orphan), or its group grew meanwhile and was skipped.
+  if (calls[0] !== R.id) assert.ok(left.has(R.id) && !calls.includes(R.id), "a group that grew is skipped");
+  for (const s of [A2, B2, P, Q2]) assert.ok(!left.has(s.id), `old ${s.id} removed`);
+  assert.ok(removed >= 4);
+});

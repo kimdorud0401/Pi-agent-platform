@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkRows, filesUrl, newlyWikiOn, parseProfiles, rawBody, rowsOf, saveBody, searchable, searchUrl, showMenu, sourceError, visibleCategories, wikiTitle, wikiUrl } from "../../desktop/web/src/library.ts";
+import { checkRows, filesUrl, newlyWikiOn, parseProfiles, rawBody, rowsOf, saveBody, searchable, searchUrl, showMenu, sourceError, visibleCategories, visibleHits, wikiTitle, wikiUrl } from "../../desktop/web/src/library.ts";
 import type { Row } from "../../desktop/web/src/library.ts";
 
 test("filesUrl·sourceError: 원본 주소는 조각마다 인코딩, 415와 꺼진 원본 보기는 사람 말로", () => {
@@ -73,8 +73,6 @@ test("checkRows: 이름 비었음, 중복, lot 중복", () => {
   assert.match(checkRows(rows), /이름/);
   rows[2].name = "a";
   assert.match(checkRows(rows), /중복/);
-  rows[2].name = "lot";
-  assert.match(checkRows(rows), /중복/);
 });
 
 test("checkRows: 자료 위치와 설명이 비면 알린다", () => {
@@ -114,10 +112,10 @@ test("rowsOf: 빈 목록이면 내장 lot 행 하나뿐", () => {
   assert.equal(rowsOf([{ name: "a", source: "/a", description: "d" }])[1].lot, undefined);
 });
 
-test("새 행 이름이 lot이어도 내장이 아니고, 저장 전 검사가 중복을 알린다", () => {
+test("새 행 이름이 lot이면 내장이 아니고, 저장 전 검사가 쓸 수 없는 이름이라고 알린다", () => {
   const rows: Row[] = [...rowsOf([]), fresh("lot")];
   assert.equal(rows[1].lot, undefined);
-  assert.match(checkRows(rows), /중복/);
+  assert.match(checkRows(rows), /lot은 쓸 수 없는 이름/);
 });
 
 test("새 행 이름이 lots면 보통 카테고리로 PUT 본문에 들어간다", () => {
@@ -173,9 +171,9 @@ test("monthOf·monthGroups·pickMonth: 이름 3~8번째 YYMMDD로 년/월을 묶
   assert.equal(names.filter((n) => inMonth(n, "all")).length, 4);
 });
 
-test("visibleCategories: 내장 lot은 종류로 가리고, 이름만 lot인 카테고리는 남긴다", () => {
-  const cats = [{ name: "lot", kind: "lot" }, { name: "docs", kind: "library" }, { name: "code", kind: "code" }, { name: "lot", kind: "library" }];
-  assert.deepEqual(visibleCategories(cats), [{ name: "docs", kind: "library" }, { name: "code", kind: "code" }, { name: "lot", kind: "library" }]);
+test("visibleCategories: 내장 lot은 종류로 가린다", () => {
+  const cats = [{ name: "lot", kind: "lot" }, { name: "docs", kind: "library" }, { name: "code", kind: "code" }];
+  assert.deepEqual(visibleCategories(cats), [{ name: "docs", kind: "library" }, { name: "code", kind: "code" }]);
   assert.deepEqual(visibleCategories([{ name: "lot", kind: "lot" }]), []);
 });
 
@@ -194,8 +192,8 @@ test("saveBody: 파일에 lot 항목이 없었으면 보내지 않는다", () =>
   assert.deepEqual(saveBody([], rowsOf([])), []);
 });
 
-test("saveBody: 관리자가 새로 만든 lot 이름 행은 가려지지 않고 일반 행으로 간다", () => {
-  const rows = rowsOf([]);
-  rows.push({ name: "lot", source: "/s", description: "d", wiki: false, guide: "", profiles: "", wikiProfile: "", wikiMaxConcurrent: "", fresh: true });
-  assert.deepEqual(saveBody([], rows), [{ name: "lot", source: "/s", description: "d", wiki: false }]);
+test("visibleHits: 내장 lot 카테고리의 검색 결과는 빼고 나머지는 순서대로 남긴다", () => {
+  const h = (category: string) => ({ category, item: "i", path: "p.md" });
+  assert.deepEqual(visibleHits([h("lot"), h("docs"), h("lot"), h("code")]), [h("docs"), h("code")]);
+  assert.deepEqual(visibleHits([h("lot")]), []);
 });

@@ -75,7 +75,7 @@ export function Library() {
         {row && <section className="card editor" aria-label="카테고리 편집">
           <h3>{row.name.trim() || "새 카테고리"}</h3>
           <>
-            <label className="field">이름 (영문자·숫자·.·_·-, 만든 뒤에는 바꿀 수 없음. code는 쓸 수 없음)<input ref={nameInput} readOnly={!row.fresh} maxLength={64} pattern="[A-Za-z0-9._\-]+" value={row.name} onChange={(e) => set({ name: e.target.value })} /></label>
+            <label className="field">이름 (영문자·숫자·.·_·-, 만든 뒤에는 바꿀 수 없음. code와 lot은 쓸 수 없음)<input ref={nameInput} readOnly={!row.fresh} maxLength={64} pattern="[A-Za-z0-9._\-]+" value={row.name} onChange={(e) => set({ name: e.target.value })} /></label>
             <div className="field"><label htmlFor="lib-source">자료 위치 (원본 폴더의 절대 경로)</label><span className="pick"><input id="lib-source" className="mono" value={row.source} onChange={(e) => set({ source: e.target.value })} /><Browse label="자료 위치" value={row.source} onPick={(source) => set({ source })} /></span></div>
           </>
           <label className="field">설명 (한 줄, {MAX_DESCRIPTION}자까지)<input maxLength={MAX_DESCRIPTION} value={row.description} onChange={(e) => set({ description: e.target.value.replace(/[\r\n]/g, " ") })} /></label>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "./api.ts";
 import { fmt } from "./admin/time.ts";
-import { inMonth, LIST_CAP, monthGroups, pickMonth, SEARCH_MAX, searchable, searchUrl, visibleCategories, wikiTitle } from "./library.ts";
+import { inMonth, LIST_CAP, monthGroups, pickMonth, SEARCH_MAX, searchable, searchUrl, visibleCategories, visibleHits, wikiTitle } from "./library.ts";
 import { MonthPick } from "./MonthPick.tsx";
 import { PageHeader } from "./ui.tsx";
 import { Source } from "./Source.tsx";
@@ -19,7 +19,7 @@ export function Library() {
   const [month, setMonth] = useState(""); // "" = the newest month
   const [wiki, setWiki] = useState<{ category: string; item: string; page?: string } | null>(null);
   const [q, setQ] = useState("");
-  const [hits, setHits] = useState<{ results: Hit[]; truncated: boolean } | null>(null);
+  const [hits, setHits] = useState<{ results: Hit[]; truncated: boolean; dropped: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [source, setSource] = useState<{ category: string; item: string } | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -57,7 +57,7 @@ export function Library() {
   }, [viewTitle]);
   const search = () => {
     setBusy(true); setErr("");
-    api<{ results: Hit[]; truncated: boolean }>(searchUrl(q)).then(setHits, (e) => { setErr(errText(e)); setHits(null); }).finally(() => setBusy(false));
+    api<{ results: Hit[]; truncated: boolean }>(searchUrl(q)).then((r) => { const results = visibleHits(r.results); setHits({ results, truncated: r.truncated, dropped: results.length < r.results.length }); }, (e) => { setErr(errText(e)); setHits(null); }).finally(() => setBusy(false));
   };
   const names = (items ?? []).map((i) => i.name);
   const shown = pickMonth(monthGroups(names), month);
@@ -72,7 +72,7 @@ export function Library() {
       {err && <p role="alert" className="alert">{err}</p>}
       {hits && <section className="card" aria-label="위키 검색 결과">
         <h3>검색 결과 {hits.results.length}건</h3>
-        {hits.truncated && <p className="muted">한도(50건, 한 페이지 5건, 페이지 2,000개, 3초)에 닿아 일부만 찾았습니다. 더 긴 글로 찾아 보세요.</p>}
+        {hits.truncated && <p className="muted">한도(50건, 한 페이지 5건, 페이지 2,000개, 3초)에 닿아 일부만 찾았습니다.{hits.dropped && " 한도에는 이 화면에 보이지 않는 결과도 셉니다."} 더 긴 글로 찾아 보세요.</p>}
         {!hits.results.length && !hits.truncated && <p className="muted">위키에서 찾지 못했습니다. 원본은 찾지 않습니다.</p>}
         {!!hits.results.length && <ul className="hits">{hits.results.map((h) => <li key={`${h.category}/${h.item}/${h.path}:${h.line}`}>
           <button type="button" className="sm" onClick={(e) => { opener.current = e.currentTarget; openWiki({ category: h.category, item: h.item, page: h.path }); }}>{h.category} / {h.item} / {h.title}</button>

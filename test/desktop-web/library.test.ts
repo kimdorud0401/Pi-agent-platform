@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkRows, filesUrl, newlyWikiOn, parseProfiles, rawBody, rowsOf, searchable, searchUrl, showMenu, sourceError, wikiTitle, wikiUrl } from "../../desktop/web/src/library.ts";
+import { checkRows, filesUrl, newlyWikiOn, parseProfiles, rawBody, rowsOf, saveBody, searchable, searchUrl, showMenu, sourceError, visibleCategories, wikiTitle, wikiUrl } from "../../desktop/web/src/library.ts";
 import type { Row } from "../../desktop/web/src/library.ts";
 
 test("filesUrl·sourceError: 원본 주소는 조각마다 인코딩, 415와 꺼진 원본 보기는 사람 말로", () => {
@@ -171,4 +171,31 @@ test("monthOf·monthGroups·pickMonth: 이름 3~8번째 YYMMDD로 년/월을 묶
   assert.deepEqual(names.filter((n) => inMonth(n, "2026-11")), ["AB261123001", "CD261101002"]);
   assert.deepEqual(names.filter((n) => inMonth(n, "none")), ["TEST1"]);
   assert.equal(names.filter((n) => inMonth(n, "all")).length, 4);
+});
+
+test("visibleCategories: 내장 lot은 종류로 가리고, 이름만 lot인 카테고리는 남긴다", () => {
+  const cats = [{ name: "lot", kind: "lot" }, { name: "docs", kind: "library" }, { name: "code", kind: "code" }, { name: "lot", kind: "library" }];
+  assert.deepEqual(visibleCategories(cats), [{ name: "docs", kind: "library" }, { name: "code", kind: "code" }, { name: "lot", kind: "library" }]);
+  assert.deepEqual(visibleCategories([{ name: "lot", kind: "lot" }]), []);
+});
+
+test("saveBody: 가려진 lot 항목은 받은 그대로 다시 보내고, 다른 카테고리를 고치거나 지워도 남는다", () => {
+  const lot = { name: "lot", description: "로그", wiki: true, guide: "  지침  ", wikiMaxConcurrent: 3 };
+  const saved = [lot, { name: "docs", source: "/s", description: "d", wiki: false }];
+  const rows = rowsOf(saved);
+  rows[1].description = "새 설명";
+  assert.deepEqual(saveBody(saved, rows), [lot, { name: "docs", source: "/s", description: "새 설명", wiki: false }]);
+  assert.deepEqual(saveBody(saved, rows.slice(0, 1)), [lot]);
+});
+
+test("saveBody: 파일에 lot 항목이 없었으면 보내지 않는다", () => {
+  const saved = [{ name: "docs", source: "/s", description: "d", wiki: false }];
+  assert.deepEqual(saveBody(saved, rowsOf(saved)), saved);
+  assert.deepEqual(saveBody([], rowsOf([])), []);
+});
+
+test("saveBody: 관리자가 새로 만든 lot 이름 행은 가려지지 않고 일반 행으로 간다", () => {
+  const rows = rowsOf([]);
+  rows.push({ name: "lot", source: "/s", description: "d", wiki: false, guide: "", profiles: "", wikiProfile: "", wikiMaxConcurrent: "", fresh: true });
+  assert.deepEqual(saveBody([], rows), [{ name: "lot", source: "/s", description: "d", wiki: false }]);
 });

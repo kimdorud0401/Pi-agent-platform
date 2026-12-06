@@ -32,6 +32,13 @@ export const rowsOf = (cats: RawCategory[]): Row[] => [
   ...cats.filter((c) => c.name !== LOT).map((c) => rowOf(c, c.name)),
 ];
 
+// The app screen never shows the built-in lot category (by kind, not by name). The gateway still sends it.
+export const visibleCategories = <T extends { kind: string }>(cats: T[]): T[] => cats.filter((c) => c.kind !== LOT);
+// rowsOf puts the built-in row first, so the first row the admin sees is at this index.
+export const FIRST_SHOWN = 1;
+// The admin view hides the built-in row, so it is sent back as it was received (nothing if the file had none), never rebuilt from the form.
+export const saveBody = (saved: RawCategory[], rows: Row[]): RawCategory[] => [...saved.filter((c) => c.name === LOT), ...rawBody(rows.filter((r) => !r.lot))];
+
 export const rawBody = (rows: Row[]): RawCategory[] => rows.flatMap((r): RawCategory[] => {
   const name = r.lot ? LOT : r.name.trim(), description = r.description.trim(), guide = r.guide.trim();
   const wikiProfile = r.wikiProfile.trim(), cap = r.wikiMaxConcurrent.trim();

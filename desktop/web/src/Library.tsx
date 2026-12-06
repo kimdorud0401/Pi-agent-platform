@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "./api.ts";
 import { fmt } from "./admin/time.ts";
-import { inMonth, LIST_CAP, monthGroups, pickMonth, SEARCH_MAX, searchable, searchUrl, wikiTitle } from "./library.ts";
+import { inMonth, LIST_CAP, monthGroups, pickMonth, SEARCH_MAX, searchable, searchUrl, visibleCategories, wikiTitle } from "./library.ts";
 import { MonthPick } from "./MonthPick.tsx";
 import { PageHeader } from "./ui.tsx";
 import { Source } from "./Source.tsx";
@@ -25,10 +25,9 @@ export function Library() {
   const opener = useRef<HTMLElement | null>(null);
   const pane = useRef<HTMLElement>(null);
   const side = useRef<HTMLDivElement>(null);
-  useEffect(() => { api<{ categories: Category[] }>("/v1/library").then((r) => { setErr(""); setCats(r.categories); setSel(r.categories[0]?.name ?? ""); }, (e) => { setErr(errText(e)); setCats([]); }); }, []);
+  useEffect(() => { api<{ categories: Category[] }>("/v1/library").then((r) => { setErr(""); const v = visibleCategories(r.categories); setCats(v); setSel(v[0]?.name ?? ""); }, (e) => { setErr(errText(e)); setCats([]); }); }, []);
   const cat = cats?.find((c) => c.name === sel);
-  // A wiki-less library category lists its source items when the gateway has the source view on; a wiki-off lot has none.
-  const needsItems = !!cat && (cat.wiki || cat.kind !== "lot");
+  const needsItems = !!cat;
   const raw = cat?.kind === "library" && !cat.wiki;
   useEffect(() => {
     setItems(null); setErr(""); setMonth(""); // an items error belongs to the category that failed
@@ -60,7 +59,6 @@ export function Library() {
     setBusy(true); setErr("");
     api<{ results: Hit[]; truncated: boolean }>(searchUrl(q)).then(setHits, (e) => { setErr(errText(e)); setHits(null); }).finally(() => setBusy(false));
   };
-  const onlyLot = !!cats && cats.length === 1 && cats[0].kind === "lot";
   const names = (items ?? []).map((i) => i.name);
   const shown = pickMonth(monthGroups(names), month);
   return (
@@ -83,6 +81,7 @@ export function Library() {
         </li>)}</ul>}
       </section>}
       {!cats && !err && <p className="muted">불러오는 중…</p>}
+      {cats && !cats.length && !err && <p className="muted">아직 자료가 없습니다. 관리자가 카테고리를 등록하면 여기에 나타납니다.</p>}
       {!!cats?.length && <div className="lib">
         <div className="lib-side" ref={side}>
         <ul className="list card" aria-label="카테고리 목록">
@@ -103,7 +102,7 @@ export function Library() {
           {cat.kind !== "code" && !cat.wiki && (!raw || (!!items && !items.length)) && <p className="muted">이 카테고리는 원본만 있습니다. 세션에서 읽을 수 있습니다.</p>}
           {raw && !!items?.length && <p className="muted">위키가 없는 카테고리입니다. 항목을 누르면 원본 파일을 봅니다.</p>}
           {cat.kind !== "code" && needsItems && !items && <p className="muted">불러오는 중…</p>}
-          {cat.kind !== "code" && cat.wiki && !!items && !items.length && <p className="muted">{onlyLot ? "아직 자료가 없습니다. 관리자가 카테고리를 등록하면 여기에 나타납니다." : "아직 정제된 항목이 없습니다."}</p>}
+          {cat.kind !== "code" && cat.wiki && !!items && !items.length && <p className="muted">아직 정제된 항목이 없습니다.</p>}
           {cat.kind !== "code" && (cat.wiki || raw) && !!items?.length && <div className="toolbar">
             <MonthPick names={names} value={month} onChange={setMonth} />
             {items.length >= LIST_CAP && <span className="muted">이름순으로 {LIST_CAP}개까지만 불러옵니다. 그 뒤의 항목은 여기에 나오지 않습니다.</span>}

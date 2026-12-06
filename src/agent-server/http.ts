@@ -119,8 +119,10 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     begin();
     raw.write(": ping\n\n"); // the head goes out with the first bytes: a turn with no events yet must not look like a silent server
     raw.on("error", () => {});
-    raw.on("close", () => { clearInterval(ping); off(); });
+    const close = () => { clearInterval(ping); off(); };
+    raw.on("close", close);
     ping = setInterval(() => { if (!raw.destroyed) raw.write(": ping\n\n"); }, opts.pingMs ?? 15_000);
+    if (raw.destroyed) close(); // the client left before this handler ran: its "close" already fired
   });
   // The delegated tasks of a parent session: this server's memory while one of its delegate calls runs, else the record file.
   app.get<{ Params: P }>("/internal/sessions/:profile/:id/tasks", async (req) => {

@@ -516,3 +516,26 @@ test("GET …/stream: 클라이언트가 끊으면 구독만 끊는다", async (
     assert.equal(offs, 1);
   } finally { await app.close(); }
 });
+
+test("GET …/stream: 처리기에 닿기 전에 연결이 닫혔으면 바로 구독을 끊는다", async () => {
+  const f = fake();
+  let offs = 0, attached = 0;
+  f.manager.attach = () => { attached++; return () => { offs++; }; };
+  const app = build(f);
+  // The client is gone before the route runs: its "close" already fired, so a listener added in the route never hears it.
+  app.addHook("preHandler", async (req, reply) => {
+    if (!req.url.endsWith("/stream")) return;
+    const closed = new Promise((r) => reply.raw.once("close", r));
+    req.raw.socket.destroy();
+    await closed;
+  });
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  try {
+    const port = (app.server.address() as { port: number }).port;
+    const q = http.get({ host: "127.0.0.1", port, path: "/internal/sessions/p1/s1/stream", headers: H });
+    q.on("error", () => {});
+    for (let i = 0; i < 200 && attached === 0; i++) await sleep(10);
+    assert.equal(attached, 1);
+    assert.equal(offs, 1);
+  } finally { await app.close(); }
+});

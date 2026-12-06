@@ -39,7 +39,7 @@ test("가짜 Pi: 프로세스가 뜨기 전에 붙어도 이전 대화가 앞 �
         if (!off) return res(false);
         signal.addEventListener("abort", () => { off(); res(false); });
       }),
-      history: async () => toChat(await m.history("p1", id, false, true)),
+      history: async (_s, wait) => toChat(await m.history("p1", id, false, !wait)),
       running: async () => m.running("p1", id),
       event: (e) => { if (!events.length) atFirstEvent.push(shown.at(-1) ?? []); events.push(e); },
       show: (l) => { shown.push(l); },
@@ -55,6 +55,52 @@ test("가짜 Pi: 프로세스가 뜨기 전에 붙어도 이전 대화가 앞 �
     await run.catch(() => {});
     await done;
     assert.deepEqual(brief(finished!).slice(0, 3), ["user:q1", "assistant:echo: q1", "user:__lateuser__"]);
+  } finally {
+    ac.abort();
+    await m.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("가짜 Pi: 쉬는 것을 본 바로 뒤 다른 턴이 시작해도 마지막 기록은 그 턴이 끝난 뒤에 읽혀 반쯤 된 기록으로 끝나지 않는다", { timeout: 30_000 }, async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "reattach-pi-"));
+  const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
+  mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
+  writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", idleTimeoutSec: 600 }));
+  const m = new SessionManager({
+    nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
+    extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
+    cliPathFor: () => path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs"), leaseTtlMs: 3000, renewMs: 300,
+  });
+  const ac = new AbortController();
+  try {
+    await m.start();
+    const { id } = await m.create({ profile: "p1", owner: "u" });
+    await m.send("p1", id, "q1");
+    let next: Promise<unknown> | undefined, finished: Line[] | undefined;
+    const done = follow({
+      attach: async () => false,
+      history: async (_s, wait) => toChat(await m.history("p1", id, false, !wait)),
+      running: async () => { // idle now; another turn starts right after this answer, before the final read
+        const idle = !m.running("p1", id);
+        let started!: () => void;
+        const streaming = new Promise<void>((r) => (started = r));
+        next = m.send("p1", id, "__partial__", { onEvent: () => started() });
+        next.catch(() => {});
+        await streaming;
+        return !idle;
+      },
+      event: () => {}, show: () => {},
+      finish: (l) => { finished = l; },
+      phase: () => {},
+      sleep: (_ms, s) => sleep(10, s),
+    }, ac.signal);
+    await sleep(500, ac.signal);
+    assert.equal(finished, undefined); // still behind the running turn, not its half-done record
+    await m.abort("p1", id);
+    await next!.catch(() => {});
+    await done;
+    assert.ok(brief(finished!).includes("user:__partial__"), JSON.stringify(brief(finished!)));
   } finally {
     ac.abort();
     await m.stop();

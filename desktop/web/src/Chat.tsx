@@ -136,7 +136,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
       try {
         await follow({
           attach: (on, signal) => attachStream(`${base}/stream`, on, signal),
-          history: async (signal) => toChat(await readHistory(base, { live: true, signal })),
+          history: async (signal, wait) => toChat(await readHistory(base, { live: !wait, signal })),
           running,
           event: (e) => { if (live) onEvent(e); },
           show: (l) => { if (live) setLines(l); },

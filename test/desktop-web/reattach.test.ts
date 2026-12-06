@@ -15,8 +15,8 @@ function rig(opt: { histories?: Array<Line[] | Promise<Line[]> | Error>; running
   const hs = [...(opt.histories ?? [])], rs = [...(opt.runnings ?? [])], as = [...opt.attaches];
   const d: Deps = {
     attach: (on, s) => (as.shift() ?? (async () => false))(on, s),
-    history: (s) => { // like fetch: the signal ends a read still out
-      log.push("history"); signals.push(s);
+    history: (s, wait) => { // like fetch: the signal ends a read still out
+      log.push(wait ? "history:wait" : "history"); signals.push(s);
       const h = hs.shift() ?? [];
       if (h instanceof Error) return Promise.reject(h);
       return new Promise<Line[]>((res, rej) => { s.addEventListener("abort", () => rej(new DOMException("x", "AbortError"))); void Promise.resolve(h).then(res); });
@@ -29,7 +29,7 @@ function rig(opt: { histories?: Array<Line[] | Promise<Line[]> | Error>; running
     sleep: async (_ms, s) => { log.push("sleep"); if (s.aborted) return; await tick(); },
   };
   const phases = () => log.filter((x) => x.startsWith("phase:")).map((x) => x.slice(6));
-  const reads = () => log.filter((x) => x === "history").length;
+  const reads = () => log.filter((x) => x.startsWith("history")).length;
   return { d, log, shown, finished, events, signals, phases, reads };
 }
 const text = (delta: string) => ({ type: "text", delta });
@@ -199,6 +199,40 @@ test("이음매 기록 읽기가 실패하면 오류를 던지고 붙기를 끊�
   const r = rig({ histories: [[U("q")], new Error("HTTP 500")], attaches: [(on, s) => new Promise<boolean>((res) => { on(text("a")); s.addEventListener("abort", () => { stopped = true; res(false); }); })] });
   await assert.rejects(follow(r.d, new AbortController().signal), /HTTP 500/);
   assert.equal(stopped, true);
+});
+
+test("다시 붙기 전 쉬는 동안 화면을 떠나면 새 붙기도 기록 읽기도 열지 않는다", async () => {
+  const ac = new AbortController();
+  let attaches = 0;
+  const r = rig({
+    histories: [[U("q")], [U("q")]],
+    runnings: [true],
+    attaches: [async (on) => { attaches++; on(text("a")); return true; }, async () => { attaches++; return true; }],
+  });
+  r.d.sleep = async () => { ac.abort(); }; // left during the 0.5 s retry sleep
+  await follow(r.d, ac.signal);
+  assert.equal(attaches, 1);
+  assert.equal(r.reads(), 2); // the first pass's display and seam reads only
+  assert.equal(r.finished.length, 0);
+});
+
+test("첫 사건이 end뿐이면(질문이 기록되기 전에 끝난 턴) 이음매 읽기도 자르기도 없이 앞 답이 남고, 마지막 읽기가 실패해도 남는다", async () => {
+  const endOnly = async (on: (e: unknown) => void) => { await tick(); on({ type: "end" }); return true; };
+  const r = rig({ histories: [[U("q1"), A("a1")], [U("q1"), A("a1"), U("q2"), A("(응답 실패)")]], attaches: [endOnly] });
+  await follow(r.d, new AbortController().signal);
+  assert.deepEqual(r.shown, [[U("q1"), A("a1")]]); // uncut: never [q1, a1] cut at q1 or anything without a1
+  assert.equal(r.reads(), 2); // display and final, no seam
+  assert.deepEqual(r.events, []);
+  assert.deepEqual(r.finished, [[U("q1"), A("a1"), U("q2"), A("(응답 실패)")]]);
+  const f = rig({ histories: [[U("q1"), A("a1")], new Error("HTTP 500")], attaches: [endOnly] });
+  await assert.rejects(follow(f.d, new AbortController().signal), /HTTP 500/);
+  assert.deepEqual(f.shown, [[U("q1"), A("a1")]]);
+});
+
+test("마지막 기록 읽기만 줄 서는 읽기다(쉬는 것을 본 뒤 다른 턴이 시작해도 반쯤 된 기록으로 끝나지 않는다)", async () => {
+  const r = rig({ histories: [[U("q")], [U("q")], [U("q"), A("x")]], attaches: [async (on) => { on(text("t")); return true; }] });
+  await follow(r.d, new AbortController().signal);
+  assert.deepEqual(r.log.filter((x) => x.startsWith("history")), ["history", "history", "history:wait"]);
 });
 
 test("sleep: 시간이 되거나 중단되면 풀리고, 어느 쪽이든 신호에 듣는 이를 남기지 않는다", async () => {

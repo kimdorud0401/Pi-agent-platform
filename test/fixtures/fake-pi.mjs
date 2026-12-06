@@ -173,6 +173,10 @@ function handle(c) {
         out({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: `401: {"type":"error","error":{"type":"authentication_error","message":"${word}"}}` } });
         return settle();
       }
+      if (m === "__emptylength__") { // like real Pi: get_last_assistant_text still gives the previous answer
+        out({ type: "message_end", message: { role: "assistant", stopReason: "length", content: [] } });
+        return settle();
+      }
       if (m === "__modelerror__") {
         lastText = undefined;
         spent++; // the failed call still used tokens

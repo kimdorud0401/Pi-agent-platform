@@ -219,6 +219,14 @@ test("마지막 assistant가 stopReason error면 ModelError(502), 이전 답을 
   } finally { await h.stop(); }
 });
 
+test("마지막 assistant가 글 없이 끝나면 Pi가 이전 답을 주어도 ModelError", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    await h.send("first", () => {});
+    await assert.rejects(h.send("__emptylength__", () => {}), (e: any) => e instanceof ModelError && e.message === "model returned no answer" && (e as any).piDetail.emptyText === true);
+  } finally { await h.stop(); }
+});
+
 test("start는 get_state 실패 시 거부", async () => {
   await assert.rejects(piAdapter.start(fakeSpec({ sessionId: "failstate" })), (e: any) => e instanceof AgentStartError && e.statusCode === 502 && e.message === "agent failed to start" && /bad model/.test(e.internalDetail));
 });
@@ -335,6 +343,20 @@ test("실제 Pi: 모델 서버가 500이면 send가 ModelError, 이전 답을 �
     await h.send("fine", () => {});
     m.setMode("fail");
     await assert.rejects(h.send("boom", () => {}), (e: any) => e instanceof ModelError && e.statusCode === 502);
+  } finally { await h.stop(); await m.close(); }
+});
+
+// Pi (1.5.2 and 1.8.0) answers get_last_assistant_text with the previous reply when the last one has no text.
+test("실제 Pi: 글 없이 길이 한도로 끝난 답은 ModelError, 이전 답을 돌려주지 않음", { skip, timeout: 30000 }, async () => {
+  const m = await startFakeModel();
+  const spec = await realSpec(m);
+  const h = await piAdapter.start(spec);
+  try {
+    await h.send("fine", () => {});
+    for (const mode of ["emptyLength", "thinkingLength"]) {
+      m.setMode(mode as any);
+      await assert.rejects(h.send("cut", () => {}), (e: any) => e instanceof ModelError && e.message === "model returned no answer", mode);
+    }
   } finally { await h.stop(); await m.close(); }
 });
 

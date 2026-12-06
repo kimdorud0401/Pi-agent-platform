@@ -182,7 +182,7 @@ class PiHandle implements AgentHandle {
   // Must not be called concurrently on one handle (the session runner serializes).
   async send(message: string, onEvent: (e: AgentEvent) => void): Promise<string> {
     const emit = (e: AgentEvent) => safe(() => onEvent(e));
-    let lastStop: string | undefined, lastError: string | undefined;
+    let lastStop: string | undefined, lastError: string | undefined, lastEmpty = false;
     this.lastStop = undefined;
     this.abortAsked = false;
     let settle!: () => void, fail!: (e: Error) => void;
@@ -199,6 +199,8 @@ class PiHandle implements AgentHandle {
       else if (ev.type === "message_end" && ev.message?.role === "assistant") {
         lastStop = ev.message.stopReason ?? "";
         lastError = typeof ev.message.errorMessage === "string" ? ev.message.errorMessage.slice(0, 500) : undefined;
+        const c = ev.message.content;
+        lastEmpty = Array.isArray(c) && !c.some((x: any) => x?.type === "text" && typeof x.text === "string" && x.text.trim());
       }
       else if (ev.type === "agent_settled") { this.runSettled = true; settle(); }
     });
@@ -212,7 +214,8 @@ class PiHandle implements AgentHandle {
       }
       await settled;
       const t = await this.proc.request({ type: "get_last_assistant_text" });
-      const text: string = t.success && typeof t.data?.text === "string" ? t.data.text : "";
+      // A last reply without text (e.g. a "length" stop) is no answer: Pi then returns an older reply here (seen on 1.5.2 and 1.8.0).
+      const text: string = !lastEmpty && t.success && typeof t.data?.text === "string" ? t.data.text : "";
       // lastStop undefined means no assistant message ended in this run, so `text` would be an older answer.
       this.lastStop = lastStop;
       if (lastStop === undefined || lastStop === "error" || lastStop === "aborted" || !text) {

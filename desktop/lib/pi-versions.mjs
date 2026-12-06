@@ -59,23 +59,37 @@ export const npmArgs = ({ npmCli, registry, work, retryMs }) => [
   ...(retryMs ? [`--fetch-retry-mintimeout=${retryMs}`, `--fetch-retry-maxtimeout=${retryMs}`] : []),
 ];
 
+/** scheme, host and path of an address; no credentials, query or fragment (it goes into a log). */
+const plainUrl = (s) => { try { const u = new URL(s); return `${u.protocol}//${u.host}${u.pathname}`; } catch { return "(주소 형식이 아님)"; } };
+
 /**
  * Why the package-lock.json npm wrote must not be accepted, or "" when it may. Versions other than the bundled one have no lock of ours, so a
- * dependency may name any address; npm then fetches a URL tarball or a git repository without an integrity value. Allowed: the root "", entries npm
- * marks `inBundle` (they come out of a tarball whose own entry is checked and have neither field), and every entry with a `resolved` under
- * `registry` and a non-empty `integrity`. Refused: everything else, also optional entries without `resolved` and `link` entries (a local path).
+ * dependency may name any address; npm then fetches a URL tarball or a git repository without an integrity value. Required: the entry of the Pi
+ * package itself with `version`. Allowed: the root "", every entry with a `resolved` under `registry` and a non-empty `integrity`, and an entry
+ * npm marks `inBundle` (it comes out of its parent's tarball and has neither field) only when it lies under a parent entry that passed itself.
+ * Refused: everything else, also optional entries without `resolved` and `link` entries (a local path).
  * @param {string | null} lockText the file's text, null when it could not be read
  * @param {string} registry
+ * @param {string} version the Pi version that was asked for
  */
-export function lockProblem(lockText, registry) {
+export function lockProblem(lockText, registry, version) {
   let packages;
   try { packages = JSON.parse(lockText ?? "").packages; } catch { return "package-lock.json을 읽지 못했습니다."; }
   if (!packages || typeof packages !== "object") return "package-lock.json에 패키지 목록이 없습니다.";
-  for (const [key, e] of Object.entries(packages)) {
-    if (key === "" || e?.inBundle === true) continue;
+  if (packages[`node_modules/${PI_PKG}`]?.version !== version) return `Pi 패키지 ${version} 항목이 없습니다.`;
+  const passed = new Set();
+  for (const key of Object.keys(packages).sort((a, b) => a.length - b.length)) { // a parent's key is a prefix of its children's, so it comes first
+    const e = packages[key];
+    if (key === "") continue;
     if (e?.link === true) return `${key}: 다른 폴더를 가리키는 연결입니다.`;
-    if (typeof e?.resolved !== "string" || !e.resolved.startsWith(registry)) return `${key}: 받은 곳이 ${registry} 밖입니다(${e?.resolved ?? "없음"}).`;
-    if (typeof e.integrity !== "string" || !e.integrity) return `${key}: 무결성 값이 없습니다.`;
+    if (e?.inBundle === true) {
+      const i = key.lastIndexOf("node_modules/");
+      if (i < 1 || !passed.has(key.slice(0, i - 1))) return `${key}: 묶음 안의 항목인데 그것을 담은 패키지가 검사를 통과하지 못했습니다.`;
+    } else {
+      if (typeof e?.resolved !== "string" || !e.resolved.startsWith(registry)) return `${key}: 받은 곳이 ${registry} 밖입니다(${e?.resolved === undefined ? "없음" : plainUrl(e.resolved)}).`;
+      if (typeof e.integrity !== "string" || !e.integrity) return `${key}: 무결성 값이 없습니다.`;
+    }
+    passed.add(key);
   }
   return "";
 }
@@ -112,15 +126,28 @@ export function installedVersions(piRoot) {
 
 const isFile = (f) => { try { return statSync(f).isFile(); } catch { return false; } };
 
-/** Profile names (folder names under `profilesDir`) by the runtimeVersion their profile.json names. A missing or broken profile.json is skipped. */
-export function profilesByVersion(profilesDir) {
+/**
+ * Profile names (folder names under `profilesDir`) by the runtimeVersion their profile.json names. A folder without profile.json is not a profile,
+ * as the gateway sees it (src/shared/profile.ts listProfiles). A profile.json that cannot be read or parsed is skipped, or with `strict` (the decision
+ * to remove a version) it throws an Error whose message is the sentence for the screen, as does an unreadable `profilesDir`; a missing one is "none".
+ * @param {string} profilesDir
+ * @param {boolean} [strict]
+ */
+export function profilesByVersion(profilesDir, strict = false) {
   /** @type {Map<string, string[]>} */
   const out = new Map();
   let names;
-  try { names = readdirSync(profilesDir).sort(); } catch { return out; }
+  try { names = readdirSync(profilesDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); }
+  catch (e) {
+    if (strict && e?.code !== "ENOENT") throw new Error(`프로파일 폴더(${profilesDir})를 읽지 못해 그 버전을 쓰는 프로파일이 있는지 알 수 없습니다. 지우지 않았습니다.`);
+    return out;
+  }
   for (const n of names) {
+    const file = path.join(profilesDir, n, "profile.json");
+    if (!isFile(file)) continue;
     let v;
-    try { v = JSON.parse(readFileSync(path.join(profilesDir, n, "profile.json"), "utf8").replace(/^﻿/, "")).runtimeVersion; } catch { continue; }
+    try { v = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, "")).runtimeVersion; }
+    catch { if (strict) throw new Error(`프로파일 폴더(${path.join(profilesDir, n)})의 profile.json을 읽지 못해 그 버전을 쓰는지 알 수 없습니다. 지우지 않았습니다.`); continue; }
     if (typeof v === "string") out.set(v, [...(out.get(v) ?? []), n]);
   }
   return out;

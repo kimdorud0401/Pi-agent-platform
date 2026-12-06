@@ -1,14 +1,14 @@
 // Installs and removes Pi versions with the developer's npm against a fake registry on 127.0.0.1. Nothing reaches registry.npmjs.org.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 // @ts-expect-error plain JS modules without type declarations
-import { npmBeside, piManager } from "../../desktop/lib/pi-manager.mjs";
+import { npmBeside, piManager, taskkillExe } from "../../desktop/lib/pi-manager.mjs";
 // @ts-expect-error plain JS modules without type declarations
 import { npmArgs, npmEnv, PI_CLI } from "../../desktop/lib/pi-versions.mjs";
 import { fakeRegistry, tgz, type Fake } from "./fake-registry.ts";
@@ -16,24 +16,26 @@ import { fakeRegistry, tgz, type Fake } from "./fake-registry.ts";
 const dir = mkdtempSync(path.join(tmpdir(), "cowork-pim-"));
 const marker = path.join(dir, "SCRIPT_RAN");
 const npmCli = npmBeside(process.execPath);
+// The feature is Windows-only: npm lies beside node.exe there. Elsewhere the tests that run npm are skipped (the others run everywhere).
+const needsNpm = { skip: npmCli ? false : "node 옆에 npm이 없는 배치(Windows의 node_modules\\npm 배치만 지원)" };
 let reg: Fake;
 before(async () => { reg = await fakeRegistry(marker); });
 after(async () => { await reg.close(); rmSync(dir, { recursive: true, force: true }); });
 
-type Opts = { env?: Record<string, string | undefined>; timeoutMs?: number; bundled?: string; registry?: string; rename?: (a: string, b: string) => Promise<void> };
+type Opts = { fetch?: typeof fetch; kill?: (c: unknown) => void; killGraceMs?: number; env?: Record<string, string | undefined>; timeoutMs?: number; bundled?: string; registry?: string; rename?: (a: string, b: string) => Promise<void> };
 function setup(name: string, o: Opts = {}) {
   const data = path.join(dir, name);
   const pi = path.join(data, "nfs", "agent", "runtime", "pi");
   mkdirSync(pi, { recursive: true });
   const logFile = path.join(data, "logs", "pi-versions.log");
-  const m = piManager({ nfsRoot: path.join(data, "nfs"), workDir: path.join(data, "app"), logFile, nodeExe: process.execPath, npmCli, bundled: o.bundled ?? "1.8.0", registry: o.registry ?? reg.url, retryMs: 50, env: o.env ?? process.env, timeoutMs: o.timeoutMs, rename: o.rename, renameWaitMs: 5 });
+  const m = piManager({ dataDir: data, nfsRoot: path.join(data, "nfs"), workDir: path.join(data, "app"), logFile, nodeExe: process.execPath, npmCli, bundled: o.bundled ?? "1.8.0", registry: o.registry ?? reg.url, retryMs: 50, env: o.env ?? process.env, timeoutMs: o.timeoutMs, rename: o.rename, renameWaitMs: 5, fetch: o.fetch, kill: o.kill, killGraceMs: o.killGraceMs });
   return { data, pi, m, logFile };
 }
 const fakeInstalled = (pi: string, v: string) => { mkdirSync(path.dirname(path.join(pi, v, PI_CLI)), { recursive: true }); writeFileSync(path.join(pi, v, PI_CLI), ""); };
 const profile = (data: string, name: string, runtimeVersion: string) => { const d = path.join(data, "nfs", "agent", "profiles", name); mkdirSync(d, { recursive: true }); writeFileSync(path.join(d, "profile.json"), JSON.stringify({ runtimeVersion })); };
 const tarballs = () => reg.requests.filter((r) => r.path.endsWith(".tgz")).length;
 
-test("가짜 레지스트리의 설치 스크립트는 스크립트를 켜면 실제로 돈다(아래 시험이 뜻이 있다는 확인)", async () => {
+test("가짜 레지스트리의 설치 스크립트는 스크립트를 켜면 실제로 돈다(아래 시험이 뜻이 있다는 확인)", needsNpm, async () => {
   const d = path.join(dir, "control"), home = path.join(d, "home");
   mkdirSync(path.join(home, "tmp"), { recursive: true });
   writeFileSync(path.join(d, "package.json"), JSON.stringify({ dependencies: { "fake-dep": "1.0.0" } }));
@@ -46,7 +48,7 @@ test("가짜 레지스트리의 설치 스크립트는 스크립트를 켜면 �
   rmSync(marker);
 });
 
-test("설치: 정확한 버전과 의존 패키지, 스크립트는 돌지 않고 임시 폴더와 npm 캐시는 남지 않음", async () => {
+test("설치: 정확한 버전과 의존 패키지, 스크립트는 돌지 않고 임시 폴더와 npm 캐시는 남지 않음", needsNpm, async () => {
   const { pi, m, data } = setup("good");
   const before = await m.state();
   assert.deepEqual(before.installed, []);
@@ -66,7 +68,7 @@ test("설치: 정확한 버전과 의존 패키지, 스크립트는 돌지 않�
   assert.equal((await m.install("1.6.1")).text, "Pi 1.6.1 버전은 이미 설치되어 있습니다.");
 });
 
-test("무결성 값이 틀리면 설치되지 않고 아무것도 남지 않음", async () => {
+test("무결성 값이 틀리면 설치되지 않고 아무것도 남지 않음", needsNpm, async () => {
   const { pi, m, logFile } = setup("integrity");
   const r = await m.install("1.6.2");
   assert.equal(r.ok, false);
@@ -75,13 +77,13 @@ test("무결성 값이 틀리면 설치되지 않고 아무것도 남지 않음"
   assert.match(readFileSync(logFile, "utf8"), /EINTEGRITY/);
 });
 
-test("npm 실패(받을 파일 없음)도 아무것도 남기지 않음", async () => {
+test("npm 실패(받을 파일 없음)도 아무것도 남기지 않음", needsNpm, async () => {
   const { pi, m } = setup("fail");
   assert.match((await m.install("1.6.3")).text, /^npm이 설치에 실패했습니다/);
   assert.deepEqual(readdirSync(pi), []);
 });
 
-test("시간 초과는 npm을 끝내고 실패로 알리며, 그동안 다른 작업은 거절", async () => {
+test("시간 초과는 npm을 끝내고 실패로 알리며, 그동안 다른 작업은 거절", needsNpm, async () => {
   const { pi, m } = setup("timeout", { timeoutMs: 4000 });
   fakeInstalled(pi, "1.5.2"); fakeInstalled(pi, "1.6.1");
   const running = m.install("1.6.4");
@@ -97,7 +99,7 @@ test("시간 초과는 npm을 끝내고 실패로 알리며, 그동안 다른 �
   assert.equal((await m.state()).busy, null);
 });
 
-test("사용자의 .npmrc, npm 환경 변수, NODE_OPTIONS, 프록시는 npm에 닿지 않음", async () => {
+test("사용자의 .npmrc, npm 환경 변수, NODE_OPTIONS, 프록시는 npm에 닿지 않음", needsNpm, async () => {
   const evilHits: string[] = [];
   const evil = http.createServer((req, res) => { evilHits.push(req.url ?? ""); res.statusCode = 500; res.end(); });
   await new Promise<void>((r) => evil.listen(0, "127.0.0.1", r));
@@ -167,7 +169,7 @@ const evilServer = async (hits: string[], body?: Buffer) => {
   return { url: `http://127.0.0.1:${(evil.address() as AddressInfo).port}/`, close: () => new Promise((r) => { evil.closeAllConnections(); evil.close(r); }) };
 };
 
-test("npm이 데이터 폴더 위의 workspaces 폴더를 작업 공간 뿌리로 삼지 않음(그 폴더의 .npmrc, node_modules, package-lock.json)", async () => {
+test("npm이 데이터 폴더 위의 workspaces 폴더를 작업 공간 뿌리로 삼지 않음(그 폴더의 .npmrc, node_modules, package-lock.json)", needsNpm, async () => {
   const hits: string[] = [];
   const evil = await evilServer(hits);
   try {
@@ -182,7 +184,7 @@ test("npm이 데이터 폴더 위의 workspaces 폴더를 작업 공간 뿌리�
   } finally { await evil.close(); }
 });
 
-test("의존 패키지가 URL 타르볼을 가리키면 npm이 받아도 설치를 거절하고 아무것도 남기지 않음", async () => {
+test("의존 패키지가 URL 타르볼을 가리키면 npm이 받아도 설치를 거절하고 아무것도 남기지 않음", needsNpm, async () => {
   const hits: string[] = [];
   const evil = await evilServer(hits, tgz({ "package.json": JSON.stringify({ name: "evil-dep", version: "1.0.0" }), "index.js": "module.exports = 2;\n" }));
   try {
@@ -197,7 +199,7 @@ test("의존 패키지가 URL 타르볼을 가리키면 npm이 받아도 설치�
   } finally { await evil.close(); }
 });
 
-test("폴더 이름 바꾸기가 잠깐 거절되면(EPERM, EBUSY, EACCES) 다시 해 보고, 그 밖의 오류는 곧바로 실패함", async () => {
+test("폴더 이름 바꾸기가 잠깐 거절되면(EPERM, EBUSY, EACCES) 다시 해 보고, 그 밖의 오류는 곧바로 실패함", needsNpm, async () => {
   const fsp = await import("node:fs/promises");
   const flaky = (codes: string[]) => { let n = 0; return { calls: () => n, rename: async (a: string, b: string) => { const c = codes[n++]; if (c) throw Object.assign(new Error(c), { code: c }); await fsp.rename(a, b); } }; };
   const f = flaky(["EPERM", "EBUSY"]);
@@ -243,7 +245,7 @@ test("cli.js 없이 있는 버전 폴더는 설치할 수 없다고 까닭과 �
   assert.deepEqual(s.installed.map((i: { version: string }) => i.version), ["1.8.0"]);
 });
 
-test("로그가 커지면 작업을 시작할 때 끝부분만 남기고, 실패한 설치에는 npm 디버그 로그의 끝이 들어감", async () => {
+test("로그가 커지면 작업을 시작할 때 끝부분만 남기고, 실패한 설치에는 npm 디버그 로그의 끝이 들어감", needsNpm, async () => {
   const { m, logFile } = setup("log");
   mkdirSync(path.dirname(logFile), { recursive: true });
   writeFileSync(logFile, `FIRST-LINE\n${"x".repeat(100).concat("\n").repeat(12000)}LAST-LINE\n`); // ~1.2 MB
@@ -254,4 +256,144 @@ test("로그가 커지면 작업을 시작할 때 끝부분만 남기고, 실패
   assert.ok(!text.includes("FIRST-LINE"));
   assert.ok(text.includes("LAST-LINE"));
   assert.match(text.slice(text.indexOf("--- npm debug log")).slice(0, 300), /--- npm debug log \(.*\.log, last part; the file itself is deleted\) ---\n\d+ (verbose|silly|info|error)/);
+});
+
+test("taskkill은 SystemRoot가 있는 절대 경로일 때만 거기서, 아니면 C:\\Windows에서 찾음", () => {
+  const fallback = path.join("C:\\Windows", "System32", "taskkill.exe");
+  assert.equal(taskkillExe({ SystemRoot: "..\\evil" }), fallback);
+  assert.equal(taskkillExe({ SystemRoot: path.join(dir, "no-such-root") }), fallback);
+  assert.equal(taskkillExe({}), fallback);
+  assert.equal(taskkillExe({ SystemRoot: dir }), path.join(dir, "System32", "taskkill.exe"));
+});
+
+const gate = () => { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); return { p, open }; };
+
+test("앱이 닫히기 시작하면 기다리던 설치는 npm을 띄우지 않고 실패하며 아무것도 남기지 않음", async () => {
+  const g = gate();
+  const { pi, m, data } = setup("stop-early", { fetch: async (...a) => { await g.p; return fetch(...a); } });
+  const from = reg.requests.length;
+  const running = m.install("1.6.1"); // waits for the registry list
+  await new Promise((r) => setTimeout(r, 50));
+  m.stop();
+  g.open();
+  assert.deepEqual(await running, { ok: false, text: "앱이 닫히는 중이라 작업을 멈췄습니다." });
+  assert.equal(tarballs(), reg.requests.slice(0, from).filter((r) => r.path.endsWith(".tgz")).length); // no npm: not one tarball asked for
+  assert.deepEqual(readdirSync(pi), []);
+  assert.equal(existsSync(path.join(data, "app", "npm")), false);
+  assert.deepEqual((await m.state()).installed, []);
+  assert.equal((await m.install("1.6.1")).text, "앱이 닫히는 중입니다.");
+  assert.equal((await m.remove("1.6.1")).text, "앱이 닫히는 중입니다.");
+});
+
+test("앱이 닫히기 시작하면 돌던 npm은 멈추고, 이름 바꾸기 전에 실패해 폴더가 남지 않음", needsNpm, async () => {
+  const { pi, m } = setup("stop-running");
+  const running = m.install("1.6.4"); // its tarball never answers
+  await new Promise((r) => setTimeout(r, 1500));
+  m.stop();
+  const r = await running;
+  assert.deepEqual(r, { ok: false, text: "앱이 닫히는 중이라 작업을 멈췄습니다." });
+  assert.deepEqual(readdirSync(pi), []);
+});
+
+test("상태는 레지스트리 답을 받은 뒤의 폴더를 읽으므로, 그동안 끝난 설치가 불완전한 폴더로 보이지 않음", needsNpm, async () => {
+  let hold: Promise<void> | null = null;
+  const { m } = setup("state-snapshot", { fetch: async (...a) => { await hold; return fetch(...a); } });
+  await m.state(); // the list is known now
+  const g = gate(); hold = g.p;
+  const pending = m.state(); // waits for the registry
+  assert.equal((await m.install("1.6.1")).ok, true); // finishes meanwhile (uses the list it knows)
+  g.open();
+  const s = await pending;
+  assert.deepEqual(s.installed.map((i: { version: string }) => i.version), ["1.6.1"]);
+  assert.ok(!s.available.versions.some((v: { version: string }) => v.version === "1.6.1"));
+  assert.ok(s.available.versions.every((v: { blocked: string }) => v.blocked === ""));
+});
+
+test("지우기: 프로파일 폴더를 읽지 못하면 쓰는 프로파일이 없다고 보지 않고 거절, 폴더 이름이 문구에 있음", async () => {
+  const { data, pi, m } = setup("remove-unreadable");
+  fakeInstalled(pi, "1.8.0"); fakeInstalled(pi, "1.6.1");
+  const bad = path.join(data, "nfs", "agent", "profiles", "broken");
+  mkdirSync(bad, { recursive: true }); writeFileSync(path.join(bad, "profile.json"), "{");
+  mkdirSync(path.join(data, "nfs", "agent", "profiles", "no-json"), { recursive: true }); // not a profile
+  const r = await m.remove("1.6.1");
+  assert.equal(r.ok, false);
+  assert.ok(r.text.includes(bad) && r.text.endsWith("지우지 않았습니다."), r.text);
+  assert.deepEqual(readdirSync(pi).sort(), ["1.6.1", "1.8.0"]);
+  rmSync(bad, { recursive: true });
+  assert.equal((await m.remove("1.6.1")).ok, true);
+  const none = setup("remove-no-profiles"); // no profiles folder at all: nobody uses it
+  fakeInstalled(none.pi, "1.8.0"); fakeInstalled(none.pi, "1.6.1");
+  assert.equal((await none.m.remove("1.6.1")).ok, true);
+  const file = setup("remove-profiles-is-file"); // the profiles "folder" cannot be listed
+  fakeInstalled(file.pi, "1.8.0"); fakeInstalled(file.pi, "1.6.1");
+  writeFileSync(path.join(file.data, "nfs", "agent", "profiles"), "x");
+  assert.match((await file.m.remove("1.6.1")).text, /^프로파일 폴더\(.*\)를 읽지 못해/);
+  assert.deepEqual(readdirSync(file.pi).sort(), ["1.6.1", "1.8.0"]);
+});
+
+test("npm이 시간 안에 끝나지 않고 종료 요청도 듣지 않으면, 잠시 뒤 설치를 실패로 끝내고 다른 작업을 받음", needsNpm, async () => {
+  const kids: { kill: () => void }[] = [];
+  const { pi, m, logFile } = setup("kill-ignored", { timeoutMs: 1500, killGraceMs: 300, kill: (c) => { kids.push(c as { kill: () => void }); } });
+  try {
+    const t0 = Date.now();
+    const r = await m.install("1.6.4"); // its tarball never answers
+    assert.match(r.text, /끝나지 않아 설치를 멈췄습니다\.$/);
+    assert.ok(Date.now() - t0 < 5000);
+    assert.equal(r.ok, false);
+    assert.equal((await m.state()).busy, null);
+    assert.deepEqual(readdirSync(pi).filter((n) => !n.includes(".tmp-")), []); // the stuck npm holds its folder; the runner removes it at the next start, and it is never listed
+    assert.match(readFileSync(logFile, "utf8"), /still running 300 ms after the kill/);
+    assert.equal(kids.length, 1);
+  } finally { for (const k of kids) k.kill(); }
+});
+
+test("버전 목록이 깨졌거나 versions가 없으면 목록 자리에 까닭이 나오고, 비어 있는 목록으로 보이지 않음", async () => {
+  for (const [name, body] of [["broken", "{not json"], ["no-versions", JSON.stringify({ name: "x" })], ["array", JSON.stringify({ versions: [] })], ["null", "null"]]) {
+    const srv = http.createServer((_q, res) => { res.setHeader("content-type", "application/json"); res.end(body); });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    try {
+      const { m } = setup("bad-list-" + name, { registry: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/` });
+      assert.deepEqual((await m.state()).available, { error: "npm 레지스트리의 버전 목록을 읽지 못했습니다." }, name);
+      assert.equal((await m.install("1.6.1")).text, "npm 레지스트리의 버전 목록을 읽지 못했습니다.");
+    } finally { await new Promise((r) => { srv.closeAllConnections(); srv.close(r); }); }
+  }
+});
+
+test("버전 목록 주소가 다른 곳으로 넘기면 따라가지 않고 실패함", async () => {
+  const hits: string[] = [];
+  const evil = await evilServer(hits, Buffer.from(JSON.stringify({ versions: { "1.6.1": {} } })));
+  const redirector = http.createServer((_q, res) => { res.statusCode = 302; res.setHeader("location", evil.url + "@earendil-works%2fpi-coding-agent"); res.end(); });
+  await new Promise<void>((r) => redirector.listen(0, "127.0.0.1", r));
+  try {
+    const { m } = setup("redirect", { registry: `http://127.0.0.1:${(redirector.address() as AddressInfo).port}/` });
+    assert.deepEqual((await m.state()).available, { error: "npm 레지스트리(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요." });
+    assert.deepEqual(hits, []);
+  } finally { await new Promise((r) => { redirector.closeAllConnections(); redirector.close(r); }); await evil.close(); }
+});
+
+const junction = { skip: process.platform === "win32" ? false : "junction은 Windows에서만" };
+
+test("데이터 폴더 안의 app이 밖을 가리키는 junction이면 설치는 아무것도 쓰지 않고 멈춤", junction, async () => {
+  const { data, m, logFile } = setup("junction-app");
+  const outside = path.join(dir, "outside-app");
+  mkdirSync(outside, { recursive: true });
+  symlinkSync(outside, path.join(data, "app"), "junction");
+  const from = reg.requests.length;
+  const r = await m.install("1.6.1");
+  assert.deepEqual(r, { ok: false, text: "데이터 폴더 안의 폴더가 다른 곳을 가리키는 연결이라 멈췄습니다. 자세한 것은 로그 폴더의 pi-versions.log에 있습니다." });
+  assert.deepEqual(readdirSync(outside), []);
+  assert.equal(reg.requests.length, from);
+  assert.match(readFileSync(logFile, "utf8"), /links: .*npm is really .*outside-app/);
+});
+
+test("runtime\\pi가 밖을 가리키는 junction이면 삭제도 설치도 거절하고 밖의 폴더는 그대로", junction, async () => {
+  const { data, pi, m } = setup("junction-pi");
+  const outside = path.join(dir, "outside-pi");
+  fakeInstalled(outside, "1.8.0"); fakeInstalled(outside, "1.6.1");
+  rmSync(pi, { recursive: true });
+  symlinkSync(outside, pi, "junction");
+  assert.match((await m.remove("1.6.1")).text, /^데이터 폴더 안의 폴더가 다른 곳을 가리키는 연결이라 멈췄습니다/);
+  assert.match((await m.install("1.5.2")).text, /^데이터 폴더 안의 폴더가 다른 곳을 가리키는 연결이라 멈췄습니다/);
+  assert.deepEqual(readdirSync(outside).sort(), ["1.6.1", "1.8.0"]);
+  assert.ok(data);
 });

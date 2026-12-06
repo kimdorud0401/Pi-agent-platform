@@ -24,7 +24,7 @@ const pageFile = path.join(dataDir, "app", "page.html"); // the starting, stoppi
 const here = path.dirname(fileURLToPath(import.meta.url));
 const windowIcon = path.join(here, "pages", "icon.png"); // under pages/, which the packaged app ships (build/ is not in files); win.icon in electron-builder.yml keeps build/icon.png for the installer
 const layout = runtimeLayout({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, repoDir: path.resolve(here, "..") });
-const pi = piManager({ nfsRoot: nfsDir(dataDir), workDir: path.join(dataDir, "app"), logFile: path.join(logDir, "pi-versions.log"), nodeExe: layout.nodeExe, npmCli: layout.npmCli, bundled: bundledVersion(layout.platformDir) });
+const pi = piManager({ dataDir, nfsRoot: nfsDir(dataDir), workDir: path.join(dataDir, "app"), logFile: path.join(logDir, "pi-versions.log"), nodeExe: layout.nodeExe, npmCli: layout.npmCli, bundled: bundledVersion(layout.platformDir) });
 app.setPath("userData", path.join(dataDir, "electron")); // before ready: later, Electron makes an empty folder under %APPDATA%
 
 /** @type {import("./lib/state.mjs").State} */
@@ -108,7 +108,8 @@ else {
     ipcMain.handle("cowork:read-cards", (e) => { fromGateway(e); return readCards(cardsFile); });
     ipcMain.handle("cowork:write-cards", (e, cards) => { fromGateway(e); writeCards(cardsFile, cards); });
     // Pi versions install and delete code, so they also need the window's logged-in user to be an admin (the gateway's /auth/me with the window's cookies).
-    const fromAdmin = async (e) => { fromGateway(e); if (!(await isAdmin(url, await e.sender.session.cookies.get({ url })))) throw new Error("관리자만 쓸 수 있습니다."); };
+    // Only while the runner this app started is up and was reported ready (state "ready" ends at runnerExit): a dead runner's port may be held by another program.
+    const fromAdmin = async (e) => { fromGateway(e); if (state !== "ready") throw new Error("서버가 켜져 있을 때만 쓸 수 있습니다."); if (!(await isAdmin(url, await e.sender.session.cookies.get({ url })))) throw new Error("관리자만 쓸 수 있습니다."); };
     ipcMain.handle("cowork:pi-versions", async (e) => { await fromAdmin(e); return pi.state(); });
     ipcMain.handle("cowork:pi-install", async (e, version) => { await fromAdmin(e); return pi.install(version); });
     ipcMain.handle("cowork:pi-remove", async (e, version) => { await fromAdmin(e); return pi.remove(version); });

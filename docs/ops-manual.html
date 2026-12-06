@@ -2698,9 +2698,10 @@ npm --prefix desktop run dist     # 설치 파일 만들기</code></pre></div>
 <li>단계별 설명은 <code>desktop/README.md</code>와 <code>docs/runbook.md</code> 25장에 있습니다.</li>
 </ul>
 <h3 id="s15-6">15.6 앱 화면</h3>
-<p>앱 창은 관문의 웹 화면이 아니라 앱 전용 화면(앱 화면, 저장소의 <code>desktop/web/</code>)을 띄웁니다. 할 수 있는 일과 화면 문구는 웹 화면과 같고 배치와 색이 다릅니다. 근거는 <code>docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md</code>, 설계는 <code>docs/superpowers/specs/2026-12-04-app-screen-design.md</code>입니다.</p>
+<p>앱 창은 관문의 웹 화면이 아니라 앱 전용 화면(앱 화면, 저장소의 <code>desktop/web/</code>)을 띄웁니다. 할 수 있는 일과 화면 문구는 웹 화면과 거의 같고 배치와 색이 다릅니다. 일부러 다른 것은 아래 세 가지입니다. 근거는 <code>docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md</code>, 설계는 <code>docs/superpowers/specs/2026-12-04-app-screen-design.md</code>입니다.</p>
 <ul>
 <li>위쪽 막대에 메뉴 넷(<strong>채팅</strong>, <strong>라이브러리</strong>, <strong>관리</strong>, <strong>설정</strong>). 관리는 관리자에게만 보입니다. 어두운 화면이 기본이고 <strong>설정</strong> → <strong>화면</strong>에서 밝은 화면으로 바꿉니다(창의 저장소에 두므로 다른 포트로 뜬 날은 기본값으로 보입니다). 창은 1024×700보다 작아지지 않습니다.</li>
+<li><strong>웹 화면과 일부러 다른 세 가지.</strong> 하나, 내장 <code>lot</code> 카테고리가 라이브러리 화면의 목록과 위키 검색 결과, 관리 화면 라이브러리의 표에 보이지 않고, 관리 화면에서 새 카테고리 이름을 <code>lot</code>으로 쓰면 "lot은 쓸 수 없는 이름입니다"라고 막힙니다. 둘, 세션 검색 칸의 글이 "이름·작업 폴더 검색"입니다(웹 화면은 "이름·lot·작업 폴더 검색". 새 세션 칸에는 lot 입력이 없습니다). 셋, 에이전트의 답이 카드 없이 바탕 위의 글로 대화 폭(최대 800px) 전체에 나옵니다. 앱 설치에서 <code>lot</code> 설정을 바꾸려면 등록 파일 <code>&lt;데이터 폴더&gt;\nfs\agent\registry\library.json</code>에서 <code>name</code>이 <code>lot</code>인 항목을 손으로 고칩니다(7.13절). 이 파일이 올바르지 않으면 관리 화면이 <code>lot</code> 항목을 보내지 않아 <code>lot</code>이 기본값(위키 켬)으로 돌아가므로, 이때도 그 파일을 고칩니다(<code>docs/desktop-app-cautions.md</code>).</li>
 <li><strong>시작 카드</strong>(<strong>설정</strong> → <strong>시작 카드</strong>): 빈 채팅 아래에 지금 프로파일에 맞는 카드가 6장까지 보이고, 누르면 보낼 글이 입력 칸에 들어갑니다. 데이터 폴더의 <code>app\start-cards.json</code>에 있고 이 PC에만 있습니다(내보내기·가져오기로 옮깁니다).</li>
 <li><strong>찾아보기</strong>: 폴더 경로를 적는 여덟 칸 옆의 단추가 Windows 폴더 선택 창을 띄웁니다. 직접 적어도 됩니다.</li>
 <li>앱은 켤 때마다 <code>cowork.env</code>의 <code>WEB_DIR</code>을 설치 폴더의 <code>resources\app-web</code>으로 씁니다. 그 폴더에 <code>index.html</code>이 없으면 <code>WEB_DIR</code> 줄을 지우고 웹 화면을 띄웁니다. 두 화면 중 하나를 고르는 설정은 없습니다. 서버 설치는 <code>WEB_DIR</code>을 쓰지 않으므로 늘 웹 화면입니다.</li>

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, test } from "node:test";
 import { attachStream, history, sendStream } from "../../web/src/api.ts";
 
@@ -29,19 +31,45 @@ test("끝 이벤트 없이 닫히거나 끊긴 스트림은 '응답이 중간에
   await assert.rejects(run(), /응답이 중간에 끊겼습니다/);
 });
 
-test("sendStream: 이미 중단된 신호는 무시하고 보낸다(읽기를 기다리는 사이 화면을 떠나도 메시지는 간다), 살아 있는 신호는 넘긴다", async () => {
-  const sent: Array<AbortSignal | undefined> = [];
-  globalThis.fetch = async (_u, init) => {
-    if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError"); // what fetch does with an aborted signal
-    sent.push(init?.signal ?? undefined);
-    return new Response('data: {"type":"done","text":"a"}\n\n', { status: 200 });
-  };
-  const gone = new AbortController();
-  gone.abort();
-  await sendStream("/x", { message: "m" }, () => {}, gone.signal);
-  const live = new AbortController();
-  await sendStream("/x", { message: "m" }, () => {}, live.signal);
-  assert.deepEqual(sent, [undefined, live.signal]);
+// A real server: it reads the whole request, answers the head after headMs and one text event, then keeps the response open.
+async function holdServer(headMs: number) {
+  const got: string[] = [];
+  let closed = false;
+  const srv = http.createServer((req, res) => {
+    let b = "";
+    req.setEncoding("utf8").on("data", (c) => (b += c)).on("end", () => {
+      got.push(b);
+      setTimeout(() => { res.writeHead(200, { "content-type": "text/event-stream" }); res.write('data: {"type":"text","delta":"a"}\n\n'); }, headMs);
+    });
+    res.on("close", () => { closed = true; });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/m`;
+  return { url, got, closed: () => closed, stop: () => { srv.closeAllConnections(); srv.close(); } };
+}
+
+test("sendStream: 머리가 오기 전에 화면을 떠나도 요청은 나가고, 머리가 온 뒤에야 연결을 끊는다", async () => {
+  const s = await holdServer(100);
+  try {
+    const ac = new AbortController();
+    const p = sendStream(s.url, { message: "m" }, () => {}, ac.signal);
+    ac.abort(); // at 0 ms: before the request even left
+    await assert.rejects(p, (e: Error) => e.name === "AbortError");
+    assert.deepEqual(s.got.map((b) => JSON.parse(b)), [{ message: "m", stream: true }]); // the message reached the server
+    for (let i = 0; i < 200 && !s.closed(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(s.closed(), true); // and the connection was dropped after the head
+  } finally { s.stop(); }
+});
+
+test("sendStream: 머리가 온 뒤 떠나면 본문 읽기를 멈추고 연결을 끊는다", async () => {
+  const s = await holdServer(0);
+  try {
+    const ac = new AbortController(), got: unknown[] = [];
+    await assert.rejects(sendStream(s.url, { message: "m" }, (e) => { got.push(e); ac.abort(); }, ac.signal), (e: Error) => e.name === "AbortError");
+    assert.deepEqual(got, [{ type: "text", delta: "a" }]);
+    for (let i = 0; i < 200 && !s.closed(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(s.closed(), true);
+  } finally { s.stop(); }
 });
 
 // ---- attachStream, history ----

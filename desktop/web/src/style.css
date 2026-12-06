@@ -88,6 +88,7 @@ body {
   accent-color: var(--text); scrollbar-color: var(--edge) transparent;
 }
 ::selection { background: var(--acc-soft); color: var(--text); }
+.msg.user ::selection { background: var(--acc-border); }
 :focus-visible { outline: 2px solid var(--acc-text); outline-offset: 2px; }
 h1, h2, h3, h4, h5 { margin: 0; font-weight: 600; letter-spacing: -0.01em; }
 p { margin: 0; }

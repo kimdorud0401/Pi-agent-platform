@@ -3,7 +3,7 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 // Dark ground and light text like the app screen (#17131A, #ECE6EE); the button is the accent fill with white text.
 const page = (body, css = "") => `<!doctype html><html lang="ko"><meta charset="utf-8"><title>MAGENTA Cowork</title>
-<style>html{color-scheme:dark}body{font:15px/1.5 "Segoe UI","Malgun Gothic",sans-serif;margin:0;padding:48px;color:#ece6ee;background:#17131a}h1{font-size:20px}pre{background:#201a24;border:1px solid #3a2f40;padding:12px;overflow:auto;max-height:50vh;font-size:12px}a.button{display:inline-block;padding:8px 16px;background:#c2187a;color:#fff;text-decoration:none;border-radius:6px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}${css}</style>
+<style>html{color-scheme:dark}body{font:15px/1.5 "Segoe UI","Malgun Gothic",sans-serif;margin:0;padding:48px;color:#ece6ee;background:#17131a}h1{font-size:20px}pre{background:#201a24;border:1px solid #3a2f40;padding:12px;overflow:auto;max-height:50vh;font-size:12px}a.button{display:inline-block;padding:8px 16px;background:#9C3A74;color:#fff;text-decoration:none;border-radius:6px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}${css}</style>
 <body>${body}</body></html>`;
 
 /** `n` star positions as one box-shadow list. Seeded, so the page is the same on every start. */

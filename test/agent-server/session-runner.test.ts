@@ -352,6 +352,48 @@ test("send와 같은 틱에 누른 abort도 그 턴을 멈춘다", async () => {
   await runner.stop();
 });
 
+test("signal: 실행 중에 끊으면 그 턴만 run aborted, 뜨는 중에 끊어도 메시지를 보내지 않는다", async () => {
+  const { agent, runner } = setup();
+  agent.script = (m, h) => (m === "slow" ? h.hang() : "ok");
+  const c1 = new AbortController();
+  const p = runner.send("slow", { signal: c1.signal });
+  await sleep(20);
+  c1.abort();
+  await assert.rejects(p, (e: any) => e instanceof ModelError && e.message === "run aborted");
+  assert.equal(agent.handles[0]!.aborts, 1);
+  await runner.stop();
+
+  const s2 = setup();
+  const { open, started } = gateStart(s2.agent);
+  const c2 = new AbortController();
+  const q = s2.runner.send("x", { signal: c2.signal });
+  q.catch(() => {});
+  await started;
+  c2.abort();
+  open();
+  await assert.rejects(q, (e: any) => e instanceof ModelError && e.message === "run aborted");
+  assert.deepEqual(s2.agent.messages, []);
+  await s2.runner.stop();
+});
+
+test("signal: 이미 끊긴 신호의 턴은 보내지 않고, 줄 선 턴의 신호는 앞 턴을 멈추지 않는다", async () => {
+  const { agent, runner } = setup();
+  const done = new AbortController();
+  done.abort();
+  await assert.rejects(runner.send("never", { signal: done.signal }), (e: any) => e.message === "run aborted");
+  agent.script = async (m) => { await sleep(40); return "re:" + m; };
+  const first = runner.send("first");
+  const c = new AbortController();
+  const queued = runner.send("queued", { signal: c.signal });
+  queued.catch(() => {});
+  await sleep(10);
+  c.abort();
+  assert.equal((await first).text, "re:first");
+  await assert.rejects(queued, (e: any) => e.message === "run aborted");
+  assert.deepEqual(agent.messages, ["first"]);
+  await runner.stop();
+});
+
 test("뜨는 중에 abort했는데 시작이 실패하면 시작 실패가 그 턴의 오류", async () => {
   const { agent, runner } = setup();
   agent.failNextStart = true;

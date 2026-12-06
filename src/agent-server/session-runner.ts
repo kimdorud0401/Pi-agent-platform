@@ -8,7 +8,8 @@ import type { AgentEvent } from "../shared/types.ts";
 // subject: who sent the turn (usage lines); onUsage: the turn's usage, also for turns that failed after the model answered.
 // noWait: an agent's call (another Pi through MCP); it is refused instead of queued while the session has work, see busy().
 // prepare: reads that must be current when the turn starts (it runs inside the turn, so its error fails only this turn); returns the summary file.
-export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean; onOwned?: () => void };
+// signal: aborting it stops this turn only, also while it is queued or its process is starting (the delegate tool's child turns).
+export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean; onOwned?: () => void; signal?: AbortSignal };
 export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; stopReason?: string }; // stopReason: lot wiki only, never sent to chat clients
 
 export class TimeoutError extends Error {
@@ -111,7 +112,12 @@ export class SessionRunner {
     const flight: Flight = { aborted: false, crash: () => {} };
     // Nothing ahead: the turn is current at once, so an abort that comes before its job starts still reaches it.
     if (this.pending === 0 && !this.stopped) this.inflight = flight;
-    return this.enqueue(() => this.execute(message, opts, flight));
+    const sig = opts.signal;
+    if (!sig) return this.enqueue(() => this.execute(message, opts, flight));
+    const stop = () => { flight.aborted = true; void flight.h?.abort().catch(() => {}); };
+    if (sig.aborted) flight.aborted = true;
+    else sig.addEventListener("abort", stop, { once: true });
+    return this.enqueue(() => this.execute(message, opts, flight)).finally(() => sig.removeEventListener("abort", stop));
   }
 
   history(noWait = false): Promise<unknown[]> {

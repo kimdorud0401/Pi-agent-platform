@@ -1,4 +1,4 @@
-// Builds the installer: check the sources -> web and app screen builds -> stage the platform and the app screen -> npm ci --omit=dev in the stage -> node.exe -> electron-builder -> compare stage and package.
+// Builds the installer: check the sources -> web and app screen builds -> stage the platform and the app screen -> npm ci --omit=dev in the stage -> node.exe and its npm -> electron-builder -> compare stage and package.
 // usage: npm --prefix desktop run dist
 // Writes in the repo: web/ and desktop/web/ node_modules and dist (the build scripts run npm ci), desktop/stage and desktop/dist (both emptied first).
 import { spawnSync } from "node:child_process";
@@ -12,6 +12,9 @@ const repo = path.resolve(desktop, "..");
 const stage = path.join(desktop, "stage");
 const platform = path.join(stage, "platform");
 const appWeb = path.join(stage, "app-web");
+// The app installs other Pi versions with this npm and node.exe (desktop/lib/pi-manager.mjs): the layout of a Node install, node.exe beside node_modules/npm.
+const nodeDir = path.join(stage, "node");
+const npmSrc = path.join(path.dirname(process.execPath), "node_modules", "npm");
 const die = (msg) => { console.error(`[dist] ${msg}`); process.exit(1); };
 const run = (cmd, args, cwd) => {
   console.log(`[dist] ${cmd} ${args.join(" ")}   (in ${cwd})`);
@@ -24,6 +27,11 @@ const MAY_BE_MISSING = new Set([".gitkeep"]); // electron-builder drops these em
 
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 19)) die(`this Node is ${process.versions.node}; the node.exe shipped in the installer is this one and the platform needs 22.19 or newer`);
+if (!existsSync(path.join(npmSrc, "bin", "npm-cli.js")) || !existsSync(path.join(npmSrc, "LICENSE"))) die(`${npmSrc} has no bin/npm-cli.js or LICENSE; the installer ships this Node's own npm`);
+// npm reads its own npmrc whatever the command line says, so a token, proxy or scoped registry added there on this PC would ship to every app.
+const NPMRC = "prefix=${APPDATA}\\npm"; // what the Node installer for Windows puts there
+const npmrc = path.join(npmSrc, "npmrc");
+if (existsSync(npmrc) && readFileSync(npmrc, "utf8").trim() !== NPMRC) die(`${npmrc} is not the stock "${NPMRC}"; the installer would ship it to every app. Restore it (or reinstall Node) first`);
 if (!existsSync(path.join(repo, "tools", "pi-runtime", "node_modules"))) die("tools/pi-runtime/node_modules is missing; install it with: npm run setup:pi");
 const readVersion = (file, field) => { try { return JSON.parse(readFileSync(file, "utf8"))[field]; } catch { return undefined; } };
 const piDir = path.join(repo, "tools", "pi-runtime");
@@ -47,13 +55,15 @@ for (const p of ["src", "extensions", "skills", "package.json", "package-lock.js
 }
 cpSync(path.join(desktop, "web", "dist"), appWeb, { recursive: true }); // outside platform/, which stays the server as it is
 run("npm", ["ci", "--omit=dev"], platform); // in the stage, never in the repo
-copyFileSync(process.execPath, path.join(stage, "node.exe"));
+mkdirSync(path.join(nodeDir, "node_modules"), { recursive: true });
+copyFileSync(process.execPath, path.join(nodeDir, "node.exe"));
+cpSync(npmSrc, path.join(nodeDir, "node_modules", "npm"), { recursive: true }); // with its LICENSE (Artistic-2.0) and its dependencies' licence files
 
 rmSync(path.join(desktop, "dist"), { recursive: true, force: true }); // an earlier build's files must not pass the comparison below
 run("npx", ["--no-install", "electron-builder", "--win", "nsis"], desktop);
 
 const list = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(path.join(dir, e.name), base) : [path.relative(base, path.join(dir, e.name))]));
-for (const dir of ["platform", "app-web"]) {
+for (const dir of ["platform", "app-web", "node"]) {
   const staged = list(path.join(stage, dir)), have = new Set(list(path.join(desktop, "dist", "win-unpacked", "resources", dir)));
   const missing = staged.filter((f) => !have.has(f) && !MAY_BE_MISSING.has(path.basename(f)));
   console.log(`[dist] ${dir} files: stage ${staged.length}, package ${have.size}`);

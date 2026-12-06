@@ -2,6 +2,9 @@ import path from "node:path";
 
 const fwd = (p) => p.split(path.sep).join("/");
 
+/** NFS_ROOT of the app: where the server keeps profiles, sessions and the Pi versions (nfs\agent\...). */
+export const nfsDir = (dataDir) => path.resolve(dataDir, "nfs");
+
 /**
  * The values the app writes into cowork.env on every start.
  * @param {string} dataDir absolute data folder
@@ -13,7 +16,7 @@ const fwd = (p) => p.split(path.sep).join("/");
 export function ownedSettings(dataDir, gatewayPort, agentPort, appWebDir) {
   const at = (...p) => fwd(path.resolve(dataDir, ...p));
   return {
-    NFS_ROOT: at("nfs"),
+    NFS_ROOT: fwd(nfsDir(dataDir)),
     LOG_ROOT: at("lot-logs"),
     RUN_LOG_DIR: at("logs"),
     LOCAL_RUN_DIR: at("run"),

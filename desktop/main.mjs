@@ -2,14 +2,16 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "elect
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isAdmin } from "./lib/admin-check.mjs";
 import { readCards, writeCards } from "./lib/cards-file.mjs";
 import { runtimeLayout, useAppWeb } from "./lib/layout.mjs";
 import { failedPage, startingPage, stoppingPage, tailOf } from "./lib/pages.mjs";
 import { pageSource } from "./lib/page-source.mjs";
+import { bundledVersion, piManager } from "./lib/pi-manager.mjs";
 import { pickPorts } from "./lib/ports.mjs";
 import { waitReady } from "./lib/readiness.mjs";
 import { startRunner } from "./lib/runner.mjs";
-import { gatewayUrl, ownedSettings, removeKeys, setKeys } from "./lib/settings.mjs";
+import { gatewayUrl, nfsDir, ownedSettings, removeKeys, setKeys } from "./lib/settings.mjs";
 import { next } from "./lib/state.mjs";
 
 const TITLE = "MAGENTA Cowork";
@@ -21,6 +23,8 @@ const cardsFile = path.join(dataDir, "app", "start-cards.json");
 const pageFile = path.join(dataDir, "app", "page.html"); // the starting, stopping and failure pages are written here and loaded as a file
 const here = path.dirname(fileURLToPath(import.meta.url));
 const windowIcon = path.join(here, "pages", "icon.png"); // under pages/, which the packaged app ships (build/ is not in files); win.icon in electron-builder.yml keeps build/icon.png for the installer
+const layout = runtimeLayout({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, repoDir: path.resolve(here, "..") });
+const pi = piManager({ dataDir, nfsRoot: nfsDir(dataDir), workDir: path.join(dataDir, "app"), logFile: path.join(logDir, "pi-versions.log"), nodeExe: layout.nodeExe, npmCli: layout.npmCli, bundled: bundledVersion(layout.platformDir) });
 app.setPath("userData", path.join(dataDir, "electron")); // before ready: later, Electron makes an empty folder under %APPDATA%
 
 /** @type {import("./lib/state.mjs").State} */
@@ -48,6 +52,7 @@ async function shutdown() {
   shuttingDown ??= (async () => {
     send("close");
     show(stoppingPage());
+    try { pi.stop(); } catch {} // the runner must be stopped whatever this does
     await runner?.stop();
     send("stopped");
     app.quit();
@@ -61,7 +66,7 @@ function openApp() {
 }
 
 async function boot(gatewayPort, agentPort) {
-  const { nodeExe, platformDir, appWebDir } = runtimeLayout({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, repoDir: path.resolve(here, "..") });
+  const { nodeExe, platformDir, appWebDir } = layout;
   const envFile = path.join(dataDir, "cowork.env");
   if (!existsSync(envFile)) copyFileSync(path.join(platformDir, "single-node.env.example"), envFile);
   // Without the app screen's index.html the gateway would stop on "WEB_DIR has no index.html", so the line goes and the web screen is served.
@@ -93,7 +98,7 @@ else {
     const { gateway, agent } = await pickPorts(47080, 47081);
     url = gatewayUrl(gateway);
     win = new BrowserWindow({ title: TITLE, width: 1280, height: 860, ...(existsSync(windowIcon) ? { icon: windowIcon } : {}), minWidth: 1024, minHeight: 700, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(here, "preload.cjs") } });
-    // The three functions of preload.cjs. Only a frame of the gateway's own origin is answered; the starting and failure pages are refused.
+    // The functions of preload.cjs. Only a frame of the gateway's own origin is answered; the starting and failure pages are refused.
     const fromGateway = (e) => { if (URL.parse(e.senderFrame?.url ?? "")?.origin !== url) throw new Error("이 화면에서는 쓸 수 없습니다."); };
     ipcMain.handle("cowork:pick-folder", async (e) => {
       fromGateway(e);
@@ -102,6 +107,12 @@ else {
     });
     ipcMain.handle("cowork:read-cards", (e) => { fromGateway(e); return readCards(cardsFile); });
     ipcMain.handle("cowork:write-cards", (e, cards) => { fromGateway(e); writeCards(cardsFile, cards); });
+    // Pi versions install and delete code, so they also need the window's logged-in user to be an admin (the gateway's /auth/me with the window's cookies).
+    // Only while the runner this app started is up and was reported ready (state "ready" ends at runnerExit): a dead runner's port may be held by another program. Not closed: the runner restarts a dead gateway after 5 s (state stays "ready"), and gives up only after the start fails and the stop wait (up to 15 s), so the gap is seconds to ~25 s; using it takes a local program on that port and a window reload.
+    const fromAdmin = async (e) => { fromGateway(e); if (state !== "ready") throw new Error("서버가 켜져 있을 때만 쓸 수 있습니다."); if (!(await isAdmin(url, await e.sender.session.cookies.get({ url })))) throw new Error("관리자만 쓸 수 있습니다."); };
+    ipcMain.handle("cowork:pi-versions", async (e) => { await fromAdmin(e); return pi.state(); });
+    ipcMain.handle("cowork:pi-install", async (e, version) => { await fromAdmin(e); return pi.install(version); });
+    ipcMain.handle("cowork:pi-remove", async (e, version) => { await fromAdmin(e); return pi.remove(version); });
     const wc = win.webContents;
     win.on("page-title-updated", (e) => e.preventDefault());
     wc.setWindowOpenHandler(({ url: target }) => { openOutside(target); return { action: "deny" }; });

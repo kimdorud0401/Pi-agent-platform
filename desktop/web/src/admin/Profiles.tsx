@@ -15,6 +15,7 @@ import { leaveOk, setUnsaved } from "./unsaved.ts";
 import { Browse } from "../Browse.tsx";
 import { PageHeader } from "../ui.tsx";
 import { Confirm } from "./Confirm.tsx";
+import { bridge } from "../bridge.ts";
 
 type P = { name: string; valid: boolean; error?: string };
 type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean; keyNeedsReview?: boolean };
@@ -92,7 +93,7 @@ function ModelPicker({ servers, pick, own, stale = [], set }: { servers: StoredS
 
 function RuntimeWarning({ version }: { version: string }) {
   return (
-    <p className="alert">Pi 런타임 {version || "(버전 없음)"}이 설치되어 있지 않아 채팅이 시작되지 않습니다. 서버에서 <code>&lt;NFS_ROOT&gt;/agent/runtime/pi/{version || "<버전>"}</code> 폴더에 <code>npm install --ignore-scripts @earendil-works/pi-coding-agent@{version || "<버전>"}</code>를 실행하세요.</p>
+    <p className="alert">Pi 런타임 {version || "(버전 없음)"}이 설치되어 있지 않아 채팅이 시작되지 않습니다. {bridge() ? "관리 → Pi 버전에서 설치하거나 설치된 버전으로 바꾸세요." : <>서버에서 <code>&lt;NFS_ROOT&gt;/agent/runtime/pi/{version || "<버전>"}</code> 폴더에 <code>npm install --ignore-scripts @earendil-works/pi-coding-agent@{version || "<버전>"}</code>를 실행하세요.</>}</p>
   );
 }
 

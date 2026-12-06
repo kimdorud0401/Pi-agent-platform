@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromHash, GROUPS, tabsFor, topOf, VIEWS } from "../../desktop/web/src/views.ts";
+import { fromHash, GROUPS, groupsFor, tabsFor, topOf, VIEWS } from "../../desktop/web/src/views.ts";
 
 test("views: 주소의 #이름으로 화면을 연다. 관리자가 아니면 관리 화면은 채팅으로", () => {
   assert.equal(fromHash("#settings", false), "settings");
@@ -11,10 +11,17 @@ test("views: 주소의 #이름으로 화면을 연다. 관리자가 아니면 �
   assert.equal(fromHash("", true), "chat");
 });
 
-test("views: 관리 탭은 열네 화면을 한 번씩 묶는다", () => {
+test("views: 관리 탭은 열다섯 화면을 한 번씩 묶는다(Pi 버전은 앱에서만)", () => {
   const admin = GROUPS.flatMap(([, vs]) => vs);
-  assert.equal(admin.length, 14);
-  assert.equal(new Set(admin).size, 14);
+  assert.equal(admin.length, 15);
+  assert.equal(new Set(admin).size, 15);
+  assert.deepEqual(groupsFor(true), GROUPS);
+  const plain = groupsFor(false).flatMap(([, vs]) => vs);
+  assert.equal(plain.length, 14);
+  assert.ok(!plain.includes("piVersions"));
+  assert.equal(fromHash("#piVersions", true, true), "piVersions");
+  assert.equal(fromHash("#piVersions", true), "chat");
+  assert.equal(fromHash("#piVersions", false, true), "chat");
   for (const v of Object.keys(VIEWS) as (keyof typeof VIEWS)[]) assert.equal(topOf(v) === "admin", admin.includes(v as never), v);
 });
 

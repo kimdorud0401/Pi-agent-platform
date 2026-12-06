@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { acquireLease } from "../../src/shared/lease.ts";
@@ -37,6 +38,12 @@ before(async () => {
 after(async () => { await reg?.close(); await other?.close(); });
 
 const env = async (gw: object = {}) => { const e = await mkEnv({ gw: { extensionRegistry: reg.url, _extensions: { retryMs: 50 }, ...gw } }); addProfile(e, "m", { runtimeVersion: "1.5.2" }); return e; };
+// The work folders go after the result is written: wait for them a moment.
+async function incoming(e: Env) {
+  const left = () => readdirSync(lib(e)).filter((n) => n.startsWith(".incoming"));
+  for (let i = 0; i < 50 && left().length; i++) await sleep(100);
+  return left();
+}
 async function settle(e: Env, ms = 90_000) {
   for (const end = Date.now() + ms; ; await sleep(100)) {
     const s = (await e.call("GET", U, e.k.admin)).json.install;
@@ -119,6 +126,9 @@ test("npm 설치: 패키지·버전 검사(범위·태그 거절), npm이 없으
 
 test("npm 설치: 가짜 레지스트리에서 설치, 스크립트는 돌지 않고 peer(Pi)는 깔리지 않으며 스킬 포함이 표시됨", needsNpm, async () => {
   const e = await env();
+  const stale = path.join(tmpdir(), `ext-npm-stale-${process.pid}`), fresh = path.join(tmpdir(), `ext-npm-fresh-${process.pid}`);
+  mkdirSync(stale, { recursive: true }); mkdirSync(fresh, { recursive: true }); dirs.push(fresh);
+  utimesSync(stale, new Date(Date.now() - 2 * 3_600_000), new Date(Date.now() - 2 * 3_600_000)); // a killed gateway's npm work folder
   const r = await e.call("POST", `${U}/ext-a/install`, e.k.admin, { package: "pi-ext-a", version: "1.0.0" });
   assert.equal(r.status, 202);
   assert.deepEqual({ ...r.json.install, startedAt: "" }, { state: "running", name: "ext-a", package: "pi-ext-a", version: "1.0.0", startedAt: "" });
@@ -133,7 +143,8 @@ test("npm 설치: 가짜 레지스트리에서 설치, 스크립트는 돌지 �
   assert.equal(existsSync(path.join(dir, "node_modules", "@earendil-works")), false, "the peer Pi package was installed");
   assert.equal(existsSync(marker), false, "an install script ran");
   assert.ok(!reg.requests.some((q) => q.path.includes("pi-coding-agent-")), "a Pi tarball was fetched");
-  assert.deepEqual(readdirSync(lib(e)).filter((n) => n.startsWith(".incoming")), []);
+  assert.deepEqual(await incoming(e), []);
+  assert.deepEqual([existsSync(stale), existsSync(fresh)], [false, true], "an install clears ext-npm-* older than an hour");
   // A scoped prerelease whose manifest lists prompts only: its conventional skills folder does not count.
   await e.call("POST", `${U}/ext-b/install`, e.k.admin, { package: "@scope/ext-b", version: "2.0.0-beta.1" });
   assert.equal((await settle(e)).state, "done");
@@ -157,7 +168,7 @@ test("npm 설치: 레지스트리 밖 의존은 잠금 검사로 버리고, 크�
   await e.call("POST", `${U}/none/install`, e.k.admin, { package: "pi-ext-a", version: "9.9.9" });
   assert.match((await settle(e)).error, /^npm이 설치에 실패했습니다\(1\)/);
   assert.deepEqual(visible(e), ["bad"]);
-  assert.deepEqual(readdirSync(lib(e)).filter((n) => n.startsWith(".incoming")), []);
+  assert.deepEqual(await incoming(e), []);
   assert.ok((await e.auditLines()).some((l) => l.event === "extension_install_failed" && l.code === "lock" && l.target === "bad bad-ext@1.0.0"));
 });
 
@@ -176,6 +187,7 @@ test("npm 설치: 한 번에 하나(같은 관문·다른 관문의 임대), 설
   assert.ok(Date.now() - t0 < 6000, `close took ${Date.now() - t0} ms`);
   const st = JSON.parse(readFileSync(path.join(lib(e), ".install.json"), "utf8"));
   assert.deepEqual([st.state, st.error], ["failed", "관문이 멈춰 설치를 멈췄습니다."]);
+  assert.ok((await e.auditLines()).some((l) => l.event === "extension_install_failed" && l.code === "stopped" && l.target === "slow slow-ext@1.0.0"));
   assert.deepEqual(readdirSync(path.join(lib(e), "slow")).sort(), ["hello.ts", "meta.json"], "the uploaded file stays");
 });
 
@@ -197,6 +209,48 @@ test("npm 설치: 다른 관문이 임대를 쥐면 409, 임대 없는 running �
   assert.ok((await e2.auditLines()).some((l) => l.event === "extension_install_failed" && l.code === "timeout"));
 });
 
+test("겹친 삭제와 붙이기: 보관함 잠금으로 한 줄로 서서, 그사이 쓰이게 된 확장의 삭제는 409, 그사이 지워진 확장의 붙이기는 422", async () => {
+  const e = await env();
+  await upload(e, "e1");
+  const lock = path.join(lib(e), ".library.lock"), pjFile = path.join(e.p.profileDir("m"), "profile.json");
+  const base = pj(e, "m");
+  mkdirSync(lock); // another request (or gateway) holds the library
+  const d = e.call("DELETE", `${U}/e1`, e.k.admin);
+  await sleep(300);
+  writeFileSync(pjFile, JSON.stringify({ ...base, extensions: ["e1"] })); // an attach that got in first
+  rmdirSync(lock);
+  assert.deepEqual([(await d).status, (await d).json], [409, { error: "extension in use", usedBy: ["m"] }]);
+  writeFileSync(pjFile, JSON.stringify(base));
+  await upload(e, "e2");
+  mkdirSync(lock);
+  const a = e.call("PUT", "/v1/admin/profiles/m/extensions", e.k.admin, { extensions: ["e2"] });
+  await sleep(300);
+  rmSync(path.join(lib(e), "e2"), { recursive: true }); // a delete that got in first
+  rmdirSync(lock);
+  assert.deepEqual([(await a).status, (await a).json], [422, { error: 'unknown extension "e2"' }]);
+  assert.equal("extensions" in pj(e, "m"), false);
+});
+
+test("보관함 개수 한도: 199개일 때 다른 이름 둘을 동시에 올리면 하나만 들어가고 하나는 409", async () => {
+  const e = await env();
+  for (let i = 0; i < 199; i++) mkdirSync(path.join(lib(e), `x${i}`), { recursive: true });
+  const r = await Promise.all([upload(e, "a1"), upload(e, "a2")]);
+  assert.deepEqual(r.map((x) => x.status).sort(), [200, 409]);
+  assert.equal(visible(e).length, 200);
+});
+
+test("삭제: profile.json을 '없음' 말고 다른 이유로 못 읽는 프로파일이 있으면 409(그 프로파일이 쓰는지 모른다)", async () => {
+  const e = await env();
+  await upload(e, "e1");
+  const f = path.join(e.p.profileDir("p2"), "profile.json");
+  rmSync(f); mkdirSync(f); // EISDIR here; EACCES or EIO on a share
+  const d = await e.call("DELETE", `${U}/e1`, e.k.admin);
+  assert.deepEqual([d.status, d.json], [409, { error: "profile.json unreadable in some profiles; fix them first", usedBy: [], skipped: ["p2"] }]);
+  rmSync(e.p.profileDir("p2"), { recursive: true });
+  mkdirSync(e.p.profileDir("p2")); // a folder without profile.json is not a profile
+  assert.equal((await e.call("DELETE", `${U}/e1`, e.k.admin)).status, 204);
+});
+
 test("보관함 이름: Windows 장치 이름은 400", async () => {
   const e = await env();
   for (const n of ["con", "nul", "com1", "lpt1"]) assert.equal((await upload(e, n)).status, 400, n);
@@ -210,4 +264,10 @@ test("교체에서 남은 .old- 폴더: 그 이름의 폴더가 없으면(되돌
   for (const d of [`${aged}.keep-me`, `${aged}.has-me`, aged]) { mkdirSync(path.join(lib(e), d)); writeFileSync(path.join(lib(e), d, "x.ts"), ""); }
   assert.equal((await upload(e, "other")).status, 200); // an upload cleans the library first
   assert.deepEqual(readdirSync(lib(e)).filter((n) => n.startsWith(".old-")), [`${aged}.keep-me`]);
+});
+
+test("NPM_CLI_PATH: 상대 경로는 관문 시작 때 절대 경로로 바뀌고, 폴더나 없는 파일은 npm 없음", () => {
+  assert.equal(findNpm(process.execPath, "package.json"), path.resolve("package.json")); // any file stands in for npm-cli.js here
+  assert.equal(findNpm(process.execPath, dirs[0]!), null);
+  assert.equal(findNpm(process.execPath, path.join(dirs[0]!, "none.js")), null);
 });

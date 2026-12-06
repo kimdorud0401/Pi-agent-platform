@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { type Carries, extNameOk, type ExtMeta, readExtension } from "../shared/extension-library.ts";
-import { readJson, writeJson } from "../shared/json-file.ts";
+import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import { readLease } from "../shared/lease.ts";
 import { LeaseHolder, type LeaseHandle } from "../shared/lease-holder.ts";
 import { DEVICE_RE } from "../shared/names.ts";
@@ -39,6 +39,11 @@ export type ExtensionLibrary = ReturnType<typeof createExtensionLibrary>;
 const exists = (f: string) => lstat(f).then(() => true, (e) => { if (e?.code !== "ENOENT") throw e; return false; });
 const isDir = (f: string) => stat(f).then((s) => s.isDirectory(), () => false);
 
+// One short library-wide lock (<lib>/.library.lock, shared over NFS) around each check-then-write: delete's in-use check and removal, attach's
+// existence check and profile.json write, an upload's or install's count check and swap. npm itself and removing old trees stay outside it
+// (withLock takes a lock older than 30 s for a crashed holder's). Lock order: this lock first, then profileLock inside, never the other way round.
+const libLock = <T>(lib: string, fn: () => Promise<T>) => withLock(join(lib, ".library"), fn);
+
 // Folder size without following links (node_modules/.bin holds symlinks on Linux); stops counting once past `cap`.
 async function du(dir: string, cap: number): Promise<number> {
   let total = 0;
@@ -69,12 +74,13 @@ async function renameRetry(from: string, to: string): Promise<void> {
 
 // Renames the finished `inc` folder to <lib>/<name>, replacing what was there, so the agent server never reads a half-written extension.
 // The old folder carries the name (.old-<ms>-<uuid>.<name>): if moving it back fails too, clean() keeps it while <lib>/<name> is missing.
-async function swapIn(lib: string, name: string, inc: string): Promise<boolean> {
+// `ready` runs between the two renames (an install that lost its lease stops there and the old folder goes back). Returns the old folder,
+// which the caller removes after leaving the library lock, or null when the name was new.
+async function swapIn(lib: string, name: string, inc: string, ready = () => {}): Promise<string | null> {
   const final = join(lib, name), old = join(lib, `.old-${Date.now()}-${randomUUID()}.${name}`), had = await exists(final);
   if (had) await renameRetry(final, old);
-  try { await renameRetry(inc, final); } catch (e) { if (had) await renameRetry(old, final).catch(() => {}); throw e; }
-  await rm(old, rmOpts).catch(() => {});
-  return had;
+  try { ready(); await renameRetry(inc, final); } catch (e) { if (had) await renameRetry(old, final).catch(() => {}); throw e; }
+  return had ? old : null;
 }
 
 const names = async (lib: string) => (await readdir(lib, { withFileTypes: true }).catch((e) => { if (e?.code !== "ENOENT") throw e; return []; }))
@@ -86,8 +92,19 @@ async function clean(lib: string): Promise<void> {
     const m = /^\.(?:incoming|old)-(\d+)-/.exec(e);
     if (!m || Date.now() - Number(m[1]) <= 3_600_000) continue;
     const owner = /^\.old-.*\.([a-z0-9-]+)$/.exec(e)?.[1]; // swapIn's; the delete route's .old- has no name and always goes
-    if (owner && !(await exists(join(lib, owner)).catch(() => true))) continue;
+    if (owner && !(await exists(join(lib, owner)).catch(() => false))) continue; // cannot tell (EACCES, EIO): keep it
     await rm(join(lib, e), rmOpts).catch(() => {});
+  }
+}
+
+// npm work folders in the OS temp folder: a gateway killed mid-install (Windows: the runner and the app end it at once) leaves its own.
+// One older than an hour is no install's (an install stops after 10 minutes); aged by mtime, as mkdtemp names carry no time.
+async function sweepTmp(): Promise<void> {
+  const t = tmpdir();
+  for (const d of await readdir(t).catch(() => [] as string[])) {
+    if (!d.startsWith("ext-npm-")) continue;
+    const st = await stat(join(t, d)).catch(() => null);
+    if (st?.isDirectory() && Date.now() - st.mtimeMs > 3_600_000) await rm(join(t, d), rmOpts).catch(() => {});
   }
 }
 
@@ -113,41 +130,43 @@ export function createExtensionLibrary(p: Paths, o: ExtensionLibraryOpts) {
   // The name an install is writing now (on any gateway), or null.
   const installing = async () => { const s = await status(); return s.state === "running" ? s.name : null; };
 
-  async function install(name: string, pkg: string, version: string, h: LeaseHandle, lost: { v: boolean }): Promise<void> {
-    const inc = join(lib, `.incoming-${Date.now()}-${randomUUID()}`);
-    const work = await mkdtemp(join(tmpdir(), "ext-npm-"));
+  // trash: the folders the caller removes after it wrote the result (a slow removal must not keep the state file at "running").
+  async function install(name: string, pkg: string, version: string, h: LeaseHandle, lost: { v: boolean }, trash: string[]): Promise<void> {
     const alive = () => { if (stopped) throw new Refused("관문이 멈춰 설치를 멈췄습니다.", "stopped"); if (lost.v || !h.fresh()) throw new Refused("설치 임대를 잃어 설치를 멈췄습니다.", "lease"); };
-    try {
-      await clean(lib);
-      await mkdir(inc);
-      await writeFile(join(inc, "package.json"), JSON.stringify({ name: "extension-library-item", private: true, dependencies: { [pkg]: version } }, null, 2));
-      for (const d of [join(work, "home", "tmp"), join(work, "home", "AppData", "Roaming", "npm"), join(work, "home", "AppData", "Local")]) await mkdir(d, { recursive: true });
-      for (const f of ["user-npmrc", "global-npmrc"]) await writeFile(join(work, f), "");
-      alive();
-      const r = await runNpm({ nodeExe: o.nodeExe ?? process.execPath, npmCli: o.npmCli!, cwd: inc, work, registry: o.registry, timeoutMs, ...(o.retryMs ? { retryMs: o.retryMs } : {}), onChild: (c) => { child = c; } });
-      alive(); // a stop or a lost lease killed npm: say so, not "npm failed"
-      if (r.code === "timeout" || r.code === "stuck") throw new Refused(`${Math.round(timeoutMs / 60_000) || 1}분 안에 끝나지 않아 설치를 멈췄습니다.`, "timeout");
-      if (r.code !== 0) {
-        o.log(`extension install ${name} (${pkg}@${version}): npm exit ${r.code}\n${r.tail}`);
-        const line = r.tail.split(/\r?\n/).reverse().find((l) => /^npm (error|ERR!)/.test(l) && !/complete log|A complete log/i.test(l)) ?? "";
-        throw new Refused(`npm이 설치에 실패했습니다(${r.code})${line ? `: ${line.slice(0, 300)}` : "."}`, "npm");
-      }
-      const root = join(inc, "node_modules", ...pkg.split("/"));
-      const got = (await readJson<any>(join(root, "package.json")).catch(() => null))?.version;
-      if (got !== version) throw new Refused(`설치된 패키지가 ${pkg} ${version}이 아닙니다(${String(got)}).`, "version");
-      const problem = lockProblem(await readFile(join(inc, "package-lock.json"), "utf8").catch(() => null), o.registry, pkg, version);
-      if (problem) { o.log(`extension install ${name} (${pkg}@${version}): refused, ${problem}`); throw new Refused(`레지스트리 밖에서 받았거나 무결성 값이 없는 패키지가 있어 설치를 거절했습니다: ${problem}`, "lock"); }
-      const size = await du(inc, maxBytes);
-      if (size > maxBytes) throw new Refused(`설치 결과가 ${Math.round(maxBytes / 1048576)} MiB를 넘어 설치를 거절했습니다.`, "size");
-      const meta: ExtMeta = { kind: "npm", package: pkg, version, entry: `node_modules/${pkg}`, carries: await carriesOf(root), size, addedAt: new Date().toISOString() };
-      await writeJson(join(inc, "meta.json"), meta);
-      if (!(await exists(join(lib, name))) && (await names(lib)).length >= MAX_EXTENSIONS) throw new Refused(`보관함이 가득 찼습니다(${MAX_EXTENSIONS}개).`, "full");
-      alive(); // the last check before the folder goes live
-      await swapIn(lib, name, inc);
-    } finally {
-      await rm(work, rmOpts).catch(() => {});
-      await rm(inc, rmOpts).catch(() => {}); // gone after the swap; a leftover is cleaned an hour later
+    await sweepTmp();
+    const inc = join(lib, `.incoming-${Date.now()}-${randomUUID()}`);
+    trash.push(inc);
+    const work = await mkdtemp(join(tmpdir(), "ext-npm-"));
+    trash.push(work);
+    await clean(lib);
+    await mkdir(inc);
+    await writeFile(join(inc, "package.json"), JSON.stringify({ name: "extension-library-item", private: true, dependencies: { [pkg]: version } }, null, 2));
+    for (const d of [join(work, "home", "tmp"), join(work, "home", "AppData", "Roaming", "npm"), join(work, "home", "AppData", "Local")]) await mkdir(d, { recursive: true });
+    for (const f of ["user-npmrc", "global-npmrc"]) await writeFile(join(work, f), "");
+    alive();
+    const r = await runNpm({ nodeExe: o.nodeExe ?? process.execPath, npmCli: o.npmCli!, cwd: inc, work, registry: o.registry, timeoutMs, ...(o.retryMs ? { retryMs: o.retryMs } : {}), onChild: (c) => { child = c; } });
+    alive(); // a stop or a lost lease killed npm: say so, not "npm failed"
+    if (r.code === "timeout" || r.code === "stuck") throw new Refused(`${Math.round(timeoutMs / 60_000) || 1}분 안에 끝나지 않아 설치를 멈췄습니다.`, "timeout");
+    if (r.code !== 0) {
+      o.log(`extension install ${name} (${pkg}@${version}): npm exit ${r.code}\n${r.tail}`);
+      const line = r.tail.split(/\r?\n/).reverse().find((l) => /^npm (error|ERR!)/.test(l) && !/complete log|A complete log/i.test(l)) ?? "";
+      throw new Refused(`npm이 설치에 실패했습니다(${r.code})${line ? `: ${line.slice(0, 300)}` : "."}`, "npm");
     }
+    const root = join(inc, "node_modules", ...pkg.split("/"));
+    const got = (await readJson<any>(join(root, "package.json")).catch(() => null))?.version;
+    if (got !== version) throw new Refused(`설치된 패키지가 ${pkg} ${version}이 아닙니다(${String(got)}).`, "version");
+    const problem = lockProblem(await readFile(join(inc, "package-lock.json"), "utf8").catch(() => null), o.registry, pkg, version);
+    if (problem) { o.log(`extension install ${name} (${pkg}@${version}): refused, ${problem}`); throw new Refused(`레지스트리 밖에서 받았거나 무결성 값이 없는 패키지가 있어 설치를 거절했습니다: ${problem}`, "lock"); }
+    const size = await du(inc, maxBytes);
+    if (size > maxBytes) throw new Refused(`설치 결과가 ${Math.round(maxBytes / 1048576)} MiB를 넘어 설치를 거절했습니다.`, "size");
+    const meta: ExtMeta = { kind: "npm", package: pkg, version, entry: `node_modules/${pkg}`, carries: await carriesOf(root), size, addedAt: new Date().toISOString() };
+    await writeJson(join(inc, "meta.json"), meta);
+    const old = await libLock(lib, async () => {
+      if (!(await exists(join(lib, name))) && (await names(lib)).length >= MAX_EXTENSIONS) throw new Refused(`보관함이 가득 찼습니다(${MAX_EXTENSIONS}개).`, "full");
+      alive();
+      return swapIn(lib, name, inc, alive); // checked again between the renames: the last check before the folder goes live
+    });
+    if (old) trash.push(old);
   }
 
   return {
@@ -176,7 +195,8 @@ export function createExtensionLibrary(p: Paths, o: ExtensionLibraryOpts) {
       job = (async () => {
         finishing = false;
         let end: InstallState = { ...state, state: "done" };
-        try { await install(name, pkg, version, held, lost); } catch (e: any) {
+        const trash: string[] = [];
+        try { await install(name, pkg, version, held, lost, trash); } catch (e: any) {
           if (!(e instanceof Refused)) o.log(`extension install ${name} (${pkg}@${version}): ${e?.stack ?? e}`);
           end = { ...state, state: "failed", error: e instanceof Refused ? e.message : `설치하지 못했습니다(${e?.code ?? e?.message ?? e}).` };
           o.audit({ event: "extension_install_failed", subject, method: "POST", route, status: 400, target, code: e instanceof Refused ? e.code : "error" });
@@ -185,6 +205,7 @@ export function createExtensionLibrary(p: Paths, o: ExtensionLibraryOpts) {
         if (end.state === "done") o.audit({ event: "extension_install", subject, method: "POST", route, status: 200, target });
         try { if (!lost.v) await writeJson(stateFile, { ...end, endedAt: new Date().toISOString() }); } catch (e: any) { o.log(`extension install state not written: ${e?.code ?? e}`); }
         await held.release();
+        for (const d of trash) await rm(d, rmOpts).catch(() => {}); // the incoming folder is gone after a swap; a leftover is cleaned an hour later
       })().finally(() => { job = null; });
       return state;
     },
@@ -230,14 +251,19 @@ export function registerExtensionLibrary(v1: FastifyInstance, p: Paths, h: Admin
     await notInstalling(name);
     await mkdir(lib, { recursive: true });
     await clean(lib);
-    if (!(await exists(join(lib, name))) && (await names(lib)).length >= MAX_EXTENSIONS) throw fail(409, `at most ${MAX_EXTENSIONS} extensions in the library`);
     const inc = join(lib, `.incoming-${Date.now()}-${randomUUID()}`);
     try {
       await mkdir(inc);
       await writeFile(join(inc, file), data);
       const meta: ExtMeta = { kind: "file", file, entry: file, carries: { skills: false, prompts: false }, size: data.length, addedAt: new Date().toISOString() };
       await writeJson(join(inc, "meta.json"), meta);
-      return { ok: true, created: !(await swapIn(lib, name, inc)) };
+      const old = await libLock(lib, async () => {
+        await notInstalling(name);
+        if (!(await exists(join(lib, name))) && (await names(lib)).length >= MAX_EXTENSIONS) throw fail(409, `at most ${MAX_EXTENSIONS} extensions in the library`);
+        return swapIn(lib, name, inc);
+      });
+      if (old) await rm(old, rmOpts).catch(() => {});
+      return { ok: true, created: !old };
     } finally { await rm(inc, rmOpts).catch(() => {}); }
   });
 
@@ -254,15 +280,20 @@ export function registerExtensionLibrary(v1: FastifyInstance, p: Paths, h: Admin
   });
 
   v1.delete<{ Params: { name: string } }>("/admin/extensions/:name", opts(), async (req, reply) => {
-    checkName(req, req.params.name);
-    if (!(await names(lib)).includes(req.params.name)) throw fail(404, "extension not found");
-    await notInstalling(req.params.name);
-    const { uses, skipped } = await profilesUsing(p, "extensions");
-    if (skipped.length) return reply.code(409).send({ error: "profile.json unreadable in some profiles; fix them first", usedBy: [], skipped });
-    const usedBy = uses.filter((u) => u.values.includes(req.params.name)).map((u) => u.profile);
-    if (usedBy.length) return reply.code(409).send({ error: "extension in use", usedBy });
+    const name = req.params.name;
+    checkName(req, name);
     const old = join(lib, `.old-${Date.now()}-${randomUUID()}`); // moved aside first: an agent server never reads a half-deleted folder
-    await renameRetry(join(lib, req.params.name), old);
+    const refused = await libLock(lib, async () => {
+      if (!(await names(lib)).includes(name)) throw fail(404, "extension not found");
+      await notInstalling(name);
+      const { uses, skipped } = await profilesUsing(p, "extensions");
+      if (skipped.length) return { error: "profile.json unreadable in some profiles; fix them first", usedBy: [], skipped };
+      const usedBy = uses.filter((u) => u.values.includes(name)).map((u) => u.profile);
+      if (usedBy.length) return { error: "extension in use", usedBy };
+      await renameRetry(join(lib, name), old);
+      return null;
+    });
+    if (refused) return reply.code(409).send(refused);
     await rm(old, rmOpts).catch(() => {});
     return reply.code(204).send();
   });
@@ -273,17 +304,19 @@ export function registerExtensionLibrary(v1: FastifyInstance, p: Paths, h: Admin
     const dir = await dirOf(req.params.name);
     req.audit = { target: req.params.name };
     const next = req.body.extensions;
-    for (const n of next) {
-      const r = await readExtension(lib, n);
-      if (!r.ok) throw fail(422, (await names(lib)).includes(n) ? `extension "${n}" is not usable: ${r.error}` : `unknown extension "${n}"`);
-    }
-    await profileLock(dir, async () => {
-      const pjFile = join(dir, "profile.json");
-      const pj = await readJson<any>(pjFile).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
-      if (!pj || typeof pj !== "object" || Array.isArray(pj)) throw fail(422, "profile.json is not valid; fix it first");
-      if (next.length) gate(pj);
-      const { extensions: _, ...rest } = pj;
-      await writeJson(pjFile, next.length ? { ...rest, extensions: next } : rest);
+    await libLock(lib, async () => { // a delete cannot take an extension away between this check and the write
+      for (const n of next) {
+        const r = await readExtension(lib, n);
+        if (!r.ok) throw fail(422, (await names(lib)).includes(n) ? `extension "${n}" is not usable: ${r.error}` : `unknown extension "${n}"`);
+      }
+      await profileLock(dir, async () => {
+        const pjFile = join(dir, "profile.json");
+        const pj = await readJson<any>(pjFile).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
+        if (!pj || typeof pj !== "object" || Array.isArray(pj)) throw fail(422, "profile.json is not valid; fix it first");
+        if (next.length) gate(pj);
+        const { extensions: _, ...rest } = pj;
+        await writeJson(pjFile, next.length ? { ...rest, extensions: next } : rest);
+      });
     });
     return { ok: true };
   });

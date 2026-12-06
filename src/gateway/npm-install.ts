@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
 // npm isolation for the extension library, copied from desktop/lib/pi-versions.mjs and pi-manager.mjs: src cannot import desktop/lib
@@ -68,9 +68,9 @@ export function npmEnv(base: Record<string, string | undefined>, home: string): 
 }
 
 // npm-cli.js beside this node: node_modules/npm next to node.exe (Windows, the desktop app), or ../lib/node_modules/npm (Linux tarball and
-// most packages). `override` (NPM_CLI_PATH) wins; null when nothing is there.
+// most packages). `override` (NPM_CLI_PATH) wins, made absolute here (the gateway runs npm from another folder); null when no file is there.
 export function findNpm(nodeExe: string, override?: string): string | null {
-  if (override) return existsSync(override) ? override : null;
+  if (override) { const f = path.resolve(override); return statSync(f, { throwIfNoEntry: false })?.isFile() ? f : null; }
   const dir = path.dirname(nodeExe);
   return [path.join(dir, "node_modules", "npm", "bin", "npm-cli.js"), path.join(dir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")].find((f) => existsSync(f)) ?? null;
 }

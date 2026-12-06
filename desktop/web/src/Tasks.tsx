@@ -19,9 +19,11 @@ export function Tasks({ profile, id, active, onOpen, onChild, onError }: { profi
   const onChildNow = useRef(onChild); onChildNow.current = onChild;
   const last = useRef<{ key: string; tasks: Task[] }>({ key: "", tasks: [] }); // the list last read, kept across effect runs
   const key = `${profile}/${id}`;
-  const read = async (): Promise<Task[]> => {
+  // live: false once this screen moved on (another session, unmounted): a late answer then changes nothing.
+  const read = async (live: () => boolean = () => true): Promise<Task[]> => {
     const r = await api<{ tasks?: Task[] }>(`/v1/sessions/${profile}/${id}/tasks`);
     const l = Array.isArray(r.tasks) ? r.tasks : [];
+    if (!live()) return l;
     last.current = { key, tasks: l };
     setTasks(l);
     const fresh = freshChildren(known.current, l);
@@ -33,7 +35,7 @@ export function Tasks({ profile, id, active, onOpen, onChild, onError }: { profi
     let live = true, t: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       let err: unknown;
-      try { await read(); } catch (e) { err = e; }
+      try { await read(() => live); } catch (e) { err = e; }
       if (live && keepReading(active, last.current.key === key ? last.current.tasks : [], err)) t = setTimeout(() => void tick(), POLL_MS);
     };
     void tick();

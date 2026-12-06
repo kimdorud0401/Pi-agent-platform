@@ -57,7 +57,7 @@
 |---|---|---|
 | `<NFS>` | `single-node.env` 파일의 `NFS_ROOT` 값. 비어 있으면 Windows는 `C:/nfs`, Linux는 저장소 아래 `data/nfs` | `C:/nfs` |
 | `<프로파일>` | 웹 화면 왼쪽 메뉴 **에이전트 설정 › 프로파일 관리** 목록에 보이는 이름 | `lot-status` |
-| `<버전>` | 그 프로파일을 연 화면의 **도구·실행 설정 → 런타임 버전** | `1.5.2` |
+| `<버전>` | 그 프로파일을 연 화면의 **도구·실행 설정 → 런타임 버전** | `1.8.0` |
 
 이 값으로 두 경로가 정해집니다.
 
@@ -127,7 +127,7 @@ node $PI install npm:<패키지 이름>@<정확한 버전>
 예:
 ```powershell
 $env:PI_CODING_AGENT_DIR = "C:/nfs/agent/profiles/lot-status/agent"
-$PI = "C:/nfs/agent/runtime/pi/1.5.2/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
+$PI = "C:/nfs/agent/runtime/pi/1.8.0/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
 cd "C:/nfs/agent/profiles/lot-status"
 node $PI install npm:@example/pi-tools@1.2.3
 ```

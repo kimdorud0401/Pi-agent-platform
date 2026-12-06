@@ -20,6 +20,7 @@ class FakeHandle implements AgentHandle {
   agent: FakeAgent;
   exitCbs: Array<() => void> = [];
   stopped = false;
+  exitDetail?: string;
   aborts = 0;
   abortFails = false;
   abortKeepsHanging = false;
@@ -250,10 +251,10 @@ test("abort가 실패하면 프로세스를 내리고 다음 요청은 새로 �
 test("프로세스가 죽으면 502, 다음 요청은 다시 떠서 성공", async () => {
   const { agent, runner } = setup();
   agent.script = (m, h) => {
-    if (m === "die") { setTimeout(() => h.crash(), 10); return h.hang(); }
+    if (m === "die") { setTimeout(() => { h.exitDetail = "exit code 9"; h.crash(); }, 10); return h.hang(); }
     return "ok";
   };
-  await assert.rejects(runner.send("die"), (e: any) => e instanceof AgentCrashedError && e.statusCode === 502);
+  await assert.rejects(runner.send("die"), (e: any) => e instanceof AgentCrashedError && e.statusCode === 502 && (e as any).internalDetail === "exit code 9" && !JSON.stringify(e).includes("exit code 9") && !Object.keys(e).includes("internalDetail")); // not an own enumerable property: the logger writes it once, beside err
   assert.equal(runner.active, false);
   assert.equal((await runner.send("again")).text, "ok");
   assert.equal(agent.starts, 2);

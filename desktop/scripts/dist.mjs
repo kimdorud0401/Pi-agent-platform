@@ -2,9 +2,10 @@
 // usage: npm --prefix desktop run dist
 // Writes in the repo: web/ and desktop/web/ node_modules and dist (the build scripts run npm ci), desktop/stage and desktop/dist (both emptied first).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { piPinProblem } from "../lib/pi-pin.mjs";
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repo = path.resolve(desktop, "..");
@@ -24,6 +25,10 @@ const MAY_BE_MISSING = new Set([".gitkeep"]); // electron-builder drops these em
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 19)) die(`this Node is ${process.versions.node}; the node.exe shipped in the installer is this one and the platform needs 22.19 or newer`);
 if (!existsSync(path.join(repo, "tools", "pi-runtime", "node_modules"))) die("tools/pi-runtime/node_modules is missing; install it with: npm run setup:pi");
+const readVersion = (file, field) => { try { return JSON.parse(readFileSync(file, "utf8"))[field]; } catch { return undefined; } };
+const piDir = path.join(repo, "tools", "pi-runtime");
+const piProblem = piPinProblem(readVersion(path.join(piDir, "package.json"), "dependencies")?.["@earendil-works/pi-coding-agent"], readVersion(path.join(piDir, "node_modules", "@earendil-works", "pi-coding-agent", "package.json"), "version"));
+if (piProblem) die(piProblem);
 // A stray file in a staged folder (or in web/ or desktop/web/, which build the two screens) would ship in the installer. Changed tracked files are built as they are.
 const SOURCES = ["src", "extensions", "skills", "tools/single-node.mjs", "tools/pi-runtime", "web", "desktop/web", "package.json", "package-lock.json", "single-node.env.example"];
 const EXPECTED = new Set(["!! tools/pi-runtime/node_modules/", "!! web/node_modules/", "!! web/dist/", "!! desktop/web/node_modules/", "!! desktop/web/dist/"]); // installed and built by npm, then staged

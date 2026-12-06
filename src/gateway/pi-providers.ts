@@ -1,5 +1,5 @@
 // Built-in provider IDs: a models.json provider with one of these names changes that provider instead of adding one, so registry names may not use them.
-// Source: <pi runtime>/node_modules/@earendil-works/pi-ai/dist/types.d.ts `KnownProvider` (Pi 1.5.2), plus the former id azure-openai-responses.
+// Source: <pi runtime>/node_modules/@earendil-works/pi-ai/dist/types.d.ts `KnownProvider` (Pi 1.5.2; unchanged in 1.8.0), plus the former id azure-openai-responses.
 // Re-check when the Pi runtime is updated (runbook 8).
 export const PI_BUILTIN_PROVIDERS: readonly string[] = [
   "amazon-bedrock", "ant-ling", "anthropic", "google", "google-vertex", "openai", "azure", "openai-codex", "radius", "typesafe", "nvidia", "deepseek",

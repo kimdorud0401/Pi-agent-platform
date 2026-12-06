@@ -24,7 +24,10 @@ export async function startFakeModel() {
       const chunk = (delta, fin = null) =>
         res.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "fake", choices: [{ index: 0, delta, finish_reason: fin }] })}\n\n`);
       const call = toolQueue.shift();
-      if (call && call.name !== "__text__") { // queueToolCall("__text__", {}) queues a plain text answer
+      if (mode === "emptyLength" || mode === "thinkingLength") { // cut off by the token limit before any text (thinkingLength: while thinking)
+        chunk({ role: "assistant", ...(mode === "thinkingLength" ? { reasoning_content: "thinking about it" } : {}) });
+        chunk({}, "length");
+      } else if (call && call.name !== "__text__") { // queueToolCall("__text__", {}) queues a plain text answer
         chunk({ role: "assistant", tool_calls: [{ index: 0, id: `call_${bodies.length}`, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }] });
         chunk({}, "tool_calls");
       } else {

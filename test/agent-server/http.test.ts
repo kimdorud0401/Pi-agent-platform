@@ -288,6 +288,32 @@ test("I4: 시작 실패의 stderr 끝부분은 로그에만 남고 응답 본문
   }
 });
 
+test("턴 도중 끝난 Pi의 종료 코드는 로그에만 남고 응답은 502 agent process exited", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "http-crash-"));
+  const p = paths(path.join(root, "nfs"), path.join(root, "logs"));
+  mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
+  writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake" }));
+  const manager = new SessionManager({
+    nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), serverId: "t1", addr: "t1:1", maxActive: 5,
+    extraPathRoots: [], localRunDir: path.join(root, "local"), adapters: { pi: piAdapter },
+    cliPathFor: () => path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs"), leaseTtlMs: 3000, renewMs: 300,
+  });
+  const lines: string[] = [];
+  const app = buildAgentServer(manager, TOKEN, { logger: { level: "info", stream: { write: (s: string) => void lines.push(s) } } });
+  try {
+    await manager.start();
+    const id = (await post(app, "/internal/sessions/p1", {})).json().id;
+    const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "__crash__" });
+    // The stream has begun, so the 502 comes as its error event.
+    assert.ok(r.body.includes("agent process exited") && r.body.includes("502") && !r.body.includes("exit code"), r.body);
+    assert.ok(lines.some((l) => l.includes("exit code 1")), "the exit code is in the log");
+  } finally {
+    await app.close();
+    await manager.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("I5: cli.js가 없으면 502 'agent failed to start', 경로는 로그에만", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "http-i5-"));
   const p = paths(path.join(root, "nfs"), path.join(root, "logs"));

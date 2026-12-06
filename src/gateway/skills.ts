@@ -20,7 +20,7 @@ export type Parsed = { ok: true; name: string; description: string } | { ok: fal
 
 const YAML_HINT = "name·description 값이 YAML로 올바르지 않습니다(값에 ': '나 ' #'가 있거나 @ ` * & ! % { } [ ] , ? | > - 로 시작하면 따옴표로 감싸세요)";
 // shortcut: no YAML parser. Accepts the plain subset Pi's YAML parser (yaml package) also accepts and rejects what it rejects
-// (tests pin the cases checked against Pi 1.5.2); upgrade by vendoring the same yaml version if richer front matter is needed.
+// (tests pin the cases checked against Pi 1.5.2 and 1.8.0, both yaml 2.9.0); upgrade by vendoring the same yaml version if richer front matter is needed.
 export function parseSkillMd(text: string): Parsed {
   const t = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   if (!t.startsWith("---\n")) return { ok: false, reason: "SKILL.md는 --- 로 시작하는 머리말이 필요합니다" };

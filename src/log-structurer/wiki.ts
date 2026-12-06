@@ -46,7 +46,7 @@ export class WikiStall extends Error {}
 export const SUBSCRIPTION_MSG = "구독 모델은 위키 정제에 쓸 수 없습니다";
 export class SubscriptionProfileError extends Error { constructor() { super(SUBSCRIPTION_MSG); } }
 const SUBSCRIPTION_LOG_MS = 3_600_000;
-// Pi's errorMessage for an unreachable or overloaded model: "Connection error.: ...", "429: {...}", "5xx: {...}" (Pi 1.5.2, verified).
+// Pi's errorMessage for an unreachable or overloaded model: "Connection error.: ...", "429: {...}", "5xx: {...}" (verified on Pi 1.5.2 and 1.8.0).
 export const unavailable = (msg: string | undefined) =>
   !!msg && (/^(408|429|5\d\d)\b/.test(msg) || /connection error|timed? ?out|econnrefused|econnreset|enotfound|eai_again|socket hang up|fetch failed/i.test(msg));
 

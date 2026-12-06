@@ -285,8 +285,8 @@ button.pick { /* a list entry; the .pick row around a path field and its 찾아�
   white-space: pre-wrap; font-size: var(--fs-md); line-height: 1.55;
 }
 .msg.user ::selection { background: var(--acc-ink); color: var(--acc); }
-/* right padding keeps text out from under the copy and rating buttons (absolute, top right) */
-.msg.assistant { align-self: flex-start; max-width: 100%; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); font-size: var(--fs-md); line-height: 1.55; }
+/* the answer is plain text on the page, the full reading column wide (like ChatGPT); flow-root holds the 26px gutter float so an empty or one-line answer does not collapse */
+.msg.assistant { align-self: stretch; display: flow-root; padding: 4px 0; font-size: var(--fs-md); line-height: 1.55; }
 .msg.note { align-self: flex-start; font-size: var(--fs-xs); color: var(--dim); padding: 2px var(--s-2); border: 1px dashed var(--edge); border-radius: var(--r); }
 .msg.note.bad { color: var(--danger); border-color: var(--danger); border-style: solid; }
 .tool { align-self: flex-start; max-width: 100%; padding-left: 10px; border-left: 2px solid var(--line); }
@@ -457,13 +457,13 @@ section.lib-view:focus-visible { outline-offset: -2px; }
 /* A hand-written SVG usually assumes black on white; Mermaid follows the theme itself. */
 .md img.diagram.svg { background: #fff; border-radius: var(--r); padding: var(--s-2); box-sizing: border-box; }
 /* the copy and rating buttons sit top right: a float keeps only the first line(s) clear of them; blocks that cannot wrap around it start below it */
-.msg-gutter { float: right; width: 84px; height: 26px; }
+.msg-gutter { float: right; width: 92px; height: 34px; } /* buttons: 28px copy + 58px ratings = 86px wide, 28px tall, top 4px; the rest is room to spare */
 .md > .msg-gutter + .sr-only + :is(pre, table, hr, img.diagram, div.code) { clear: right; }
-.copy-btn { position: absolute; top: 6px; right: 6px; opacity: 0; } .msg.assistant:hover .copy-btn, .copy-btn:focus-visible { opacity: 1; }
+.copy-btn { position: absolute; top: 4px; right: 0; opacity: 0; } .msg.assistant:hover .copy-btn, .copy-btn:focus-visible { opacity: 1; }
 .copy-note { font-size: var(--fs-xs); color: var(--dim); }
 .msg.assistant:focus-within .copy-btn { opacity: 1; }
 @media (hover: none) { .copy-btn { opacity: 1; } }
-.fb { position: absolute; top: 6px; right: 34px; display: flex; gap: 2px; opacity: 0; } .msg.assistant:hover .fb, .fb:focus-within, .fb.sent { opacity: 1; } .fb button[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
+.fb { position: absolute; top: 4px; right: 28px; display: flex; gap: 2px; opacity: 0; } .msg.assistant:hover .fb, .fb:focus-within, .fb.sent { opacity: 1; } .fb button[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
 @media (hover: none) { .fb { opacity: 1; } }
 .fb-form { display: flex; gap: 6px; margin-top: 6px; } .fb-form input { flex: 1; }
 

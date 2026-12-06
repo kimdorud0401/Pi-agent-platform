@@ -219,7 +219,7 @@ export function Sessions({ profile, subject, selected, onSelect }: { profile: st
           <button className="primary" onClick={create}><Icon name="plus" />새 세션</button>
         </div>
       </div>
-      <input type="search" aria-label="이름·lot·작업 폴더 검색" placeholder="이름·lot·작업 폴더 검색" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input type="search" aria-label="이름·작업 폴더 검색" placeholder="이름·작업 폴더 검색" value={q} onChange={(e) => setQ(e.target.value)} />
       {err && <p role="alert" className="alert">{err}</p>}
       <section aria-labelledby="h-mine">
         <h3 id="h-mine">내 세션</h3>

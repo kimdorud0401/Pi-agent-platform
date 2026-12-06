@@ -121,6 +121,7 @@ class PiHandle implements AgentHandle {
   private exitWaiters = new Set<() => void>();
 
   lastStop?: string; // stopReason of the last assistant message of the latest send
+  exitDetail?: string;
 
   // Tool calls in flight (code_at, code_pr, run_script; controller -> request id); an entry leaves the map exactly when its one response is written or dropped.
   private codeCalls = new Map<AbortController, unknown>();
@@ -137,8 +138,9 @@ class PiHandle implements AgentHandle {
       if (t) void this.answerCodeAt(t[0], t[1], ev.id, ev.placeholder);
     });
     // The only onExit registration on the process (JsonlProcess cannot unsubscribe).
-    proc.onExit(() => {
+    proc.onExit((code, tail) => {
       this.exited = true;
+      this.exitDetail = `exit code ${code}${tail.trim() ? `, stderr: ${tail.trim().slice(-2048)}` : ""}`;
       this.abortCodeCalls(false);
       for (const w of [...this.exitWaiters]) safe(w);
       for (const cb of this.userExitCbs.splice(0)) safe(cb);
@@ -182,7 +184,7 @@ class PiHandle implements AgentHandle {
   // Must not be called concurrently on one handle (the session runner serializes).
   async send(message: string, onEvent: (e: AgentEvent) => void): Promise<string> {
     const emit = (e: AgentEvent) => safe(() => onEvent(e));
-    let lastStop: string | undefined, lastError: string | undefined;
+    let lastStop: string | undefined, lastError: string | undefined, lastEmpty = false;
     this.lastStop = undefined;
     this.abortAsked = false;
     let settle!: () => void, fail!: (e: Error) => void;
@@ -199,6 +201,8 @@ class PiHandle implements AgentHandle {
       else if (ev.type === "message_end" && ev.message?.role === "assistant") {
         lastStop = ev.message.stopReason ?? "";
         lastError = typeof ev.message.errorMessage === "string" ? ev.message.errorMessage.slice(0, 500) : undefined;
+        const c = ev.message.content;
+        lastEmpty = Array.isArray(c) && !c.some((x: any) => x?.type === "text" && typeof x.text === "string" && x.text.trim());
       }
       else if (ev.type === "agent_settled") { this.runSettled = true; settle(); }
     });
@@ -212,7 +216,8 @@ class PiHandle implements AgentHandle {
       }
       await settled;
       const t = await this.proc.request({ type: "get_last_assistant_text" });
-      const text: string = t.success && typeof t.data?.text === "string" ? t.data.text : "";
+      // A last reply without text (e.g. a "length" stop) is no answer: Pi 1.8.0 skips such a reply (stopReason not "stop", no text; #12119, 1.6.0) and returns an older one here. 1.5.2 was not re-checked.
+      const text: string = !lastEmpty && t.success && typeof t.data?.text === "string" ? t.data.text : "";
       // lastStop undefined means no assistant message ended in this run, so `text` would be an older answer.
       this.lastStop = lastStop;
       if (lastStop === undefined || lastStop === "error" || lastStop === "aborted" || !text) {
@@ -262,7 +267,7 @@ class PiHandle implements AgentHandle {
   async history(): Promise<unknown[]> {
     const r = await this.proc.request({ type: "get_messages" });
     if (!r.success) throw new Error(r.error ?? "get_messages failed");
-    // Real Pi 1.5.2 prepends a role:"system" entry to get_messages; it is not conversation history.
+    // Real Pi (1.5.2, 1.8.0) prepends a role:"system" entry to get_messages, and 1.8.0 adds another when it resumes a 1.5.2 session; neither is conversation history.
     return ((r.data?.messages ?? []) as any[]).filter((m) => m?.role !== "system");
   }
 

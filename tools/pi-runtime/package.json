@@ -3,6 +3,6 @@
   "private": true,
   "description": "The Pi runtime that npm test and tools/single-node.mjs use. Install: npm run setup:pi",
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.5.2"
+    "@earendil-works/pi-coding-agent": "1.8.0"
   }
 }

@@ -366,3 +366,46 @@ test("A3: a subscription profile whose agent folder is a link is refused right a
   writeProfile({});
   await specFor(await load(), meta());
 });
+
+// A library entry as the gateway writes it: meta.json plus its entry.
+const putExt = (p: ReturnType<typeof paths>, name: string, meta: object, files: Record<string, string>) => {
+  const d = path.join(p.extensionLibrary, name);
+  mkdirSync(d, { recursive: true });
+  for (const [f, t] of Object.entries(files)) { mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); writeFileSync(path.join(d, f), t); }
+  writeFileSync(path.join(d, "meta.json"), JSON.stringify(meta));
+};
+
+test("extensions: 붙인 확장은 -e 경로로, 없거나 깨진 것은 log 한 줄과 함께 건너뛰고, 허용 경로에는 넣지 않음", async () => {
+  const { specOf, p, writeProfile } = startSetup();
+  putExt(p, "f1", { kind: "file", file: "a.ts", entry: "a.ts" }, { "a.ts": "" });
+  putExt(p, "n1", { kind: "npm", package: "@s/x", version: "1.0.0", entry: "node_modules/@s/x" }, { "node_modules/@s/x/package.json": "{}" });
+  putExt(p, "gone", { kind: "file", file: "a.ts", entry: "a.ts" }, {});
+  putExt(p, "out", { kind: "file", file: "a.ts", entry: "../f1/a.ts" }, {});
+  writeProfile({ extensions: ["n1", "missing", "gone", "out", "f1"] });
+  const logs: string[] = [];
+  const spec = await specOf({ log: (w) => logs.push(w) });
+  assert.deepEqual(spec.extensions, [path.join(p.extensionLibrary, "n1", "node_modules", "@s", "x"), path.join(p.extensionLibrary, "f1", "a.ts")]);
+  assert.deepEqual(logs.filter((l) => l.includes("extension")), [
+    'profile p1: extension "missing" skipped: meta.json이 없습니다',
+    'profile p1: extension "gone" skipped: 진입점이 없습니다: a.ts',
+    'profile p1: extension "out" skipped: meta.json의 entry가 폴더 안의 상대 경로가 아닙니다',
+  ]);
+  assert.ok(!spec.allowedRoots.some((r) => r.startsWith(p.extensionLibrary)), String(spec.allowedRoots));
+  assert.ok(!(spec.fileWriteRoots ?? []).some((r) => r.startsWith(p.extensionLibrary)));
+  writeProfile({});
+  assert.equal((await specOf()).extensions, undefined);
+});
+
+test("extensions: 컨테이너 프로파일은 붙인 확장 폴더만 읽기 전용으로 마운트", async () => {
+  const { startWith, load, meta, p, writeProfile } = startSetup();
+  putExt(p, "f1", { kind: "file", file: "a.ts", entry: "a.ts" }, { "a.ts": "" });
+  putExt(p, "f2", { kind: "file", file: "b.ts", entry: "b.ts" }, { "b.ts": "" });
+  writeProfile({ isolation: "container", tools: ["read"], extensions: ["f1"] });
+  const container = { runtime: ["x"], image: "i", network: "n", user: "1:1", memory: "1g", pids: 1, extraArgs: [], serverTag: "t" };
+  const m = meta();
+  mkdirSync(path.join(p.sessionDir("p1", m.id), "pi"), { recursive: true });
+  const spec = await startWith({ container }).specFor(await load(), m);
+  const mine = spec.container!.mounts.filter((m) => m.path.startsWith(p.extensionLibrary));
+  assert.deepEqual(mine, [{ path: path.join(p.extensionLibrary, "f1"), readOnly: true }]);
+  assert.deepEqual(spec.extensions, [path.join(p.extensionLibrary, "f1", "a.ts")]);
+});

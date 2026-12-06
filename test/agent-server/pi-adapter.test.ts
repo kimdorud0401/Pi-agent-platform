@@ -69,6 +69,15 @@ test("free 프로파일이어도 unconfined가 없는 spec(위키 실행 등)은
   assert.equal(env.AGENT_WRITE_ROOTS, "/w");
 });
 
+test("piArgs: 보관함 확장은 경로 차단 뒤에 -e 로 붙는다(자유 프로파일도), 없으면 그대로", () => {
+  const spec = { ...fakeSpec(), extensions: ["/lib/a/a.ts", "/lib/b/node_modules/b"] };
+  assert.deepEqual(piArgs(spec).slice(-6), ["-e", spec.guardPath, "-e", "/lib/a/a.ts", "-e", "/lib/b/node_modules/b"]);
+  assert.deepEqual(piArgs({ ...spec, unconfined: true }).slice(-4), ["-e", "/lib/a/a.ts", "-e", "/lib/b/node_modules/b"]);
+  assert.deepEqual(piArgs(spec, ["--fork", "f"]).slice(-2), ["--fork", "f"]);
+  const s = fakeSpec();
+  assert.deepEqual(piArgs({ ...s, profile: { ...s.profile, extensions: ["a"] } }), piArgs(s)); // only the spec's paths count: a wiki run copies the profile
+});
+
 test("piArgs: 플래그 false면 --no-context-files/--no-extensions/--no-mcp, 순서 고정", () => {
   const spec = fakeSpec();
   spec.profile = { ...spec.profile, piContextFiles: false, piMcp: false, piExtensions: false, mcpTools: ["codemode"] };

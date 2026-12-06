@@ -21,5 +21,8 @@ test("pi-versions: 설치된 어느 버전보다 높은 버전만 구독 로그�
   assert.equal(takesOverLogin("1.8.0", ["1.8.0"]), false);
   assert.equal(takesOverLogin("1.6.1", ["1.8.0", "1.5.2"]), false);
   assert.equal(takesOverLogin("1.9.0", []), false);
+  assert.equal(takesOverLogin("1.9.0", ["1.8.0", "custom"]), true); // a hand-made folder name is below every version in the gateway, not "unknown"
+  assert.equal(takesOverLogin("1.7.0", ["1.8.0", "custom"]), false);
+  assert.equal(takesOverLogin("1.9.0", ["custom"]), true);
   assert.equal(installConfirm("1.9.0"), "Pi 1.9.0 버전을 설치할까요? 설치된 어느 버전보다 높아, 설치하면 구독 로그인과 갱신이 이 버전의 코드로 바뀝니다.");
 });

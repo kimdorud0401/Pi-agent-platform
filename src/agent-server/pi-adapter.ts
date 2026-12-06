@@ -121,6 +121,7 @@ class PiHandle implements AgentHandle {
   private exitWaiters = new Set<() => void>();
 
   lastStop?: string; // stopReason of the last assistant message of the latest send
+  exitDetail?: string;
 
   // Tool calls in flight (code_at, code_pr, run_script; controller -> request id); an entry leaves the map exactly when its one response is written or dropped.
   private codeCalls = new Map<AbortController, unknown>();
@@ -137,8 +138,9 @@ class PiHandle implements AgentHandle {
       if (t) void this.answerCodeAt(t[0], t[1], ev.id, ev.placeholder);
     });
     // The only onExit registration on the process (JsonlProcess cannot unsubscribe).
-    proc.onExit(() => {
+    proc.onExit((code, tail) => {
       this.exited = true;
+      this.exitDetail = `exit code ${code}${tail.trim() ? `, stderr: ${tail.trim().slice(-2048)}` : ""}`;
       this.abortCodeCalls(false);
       for (const w of [...this.exitWaiters]) safe(w);
       for (const cb of this.userExitCbs.splice(0)) safe(cb);

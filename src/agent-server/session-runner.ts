@@ -305,7 +305,10 @@ export class SessionRunner {
         throw e instanceof TimeoutError ? e : new TimeoutError(`request timed out after ${opts.timeoutSec ?? 600}s`);
       }
       if (!crashed) throw e;
-      throw this.stopped ? stoppedError() : e instanceof AgentCrashedError ? e : new AgentCrashedError(e);
+      if (this.stopped) throw stoppedError();
+      const err = e instanceof AgentCrashedError ? e : new AgentCrashedError(e);
+      if (flight.h?.exitDetail) Object.assign(err, { internalDetail: flight.h.exitDetail }); // logged, never in the response
+      throw err;
     } finally {
       clearTimeout(timer);
       if (this.inflight === flight) this.inflight = undefined;

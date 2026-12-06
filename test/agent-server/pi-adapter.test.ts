@@ -242,6 +242,7 @@ test("프로세스가 요청 중 죽으면 send 거부, onExit 호출", async ()
   const exited = new Promise<void>((r) => h.onExit(r));
   await assert.rejects(h.send("__crash__", () => {}));
   await exited;
+  assert.equal(h.exitDetail, "exit code 1"); // the server log gets it with the 502
 });
 
 test("abort는 settled를 받으면 프로세스를 살려 둠", async () => {

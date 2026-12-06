@@ -31,6 +31,7 @@ export interface AgentHandle {
   newSession?(): Promise<void>; // fresh conversation in the same process (between turns only)
   models?(): Promise<{ provider: string; id: string; baseUrl?: string }[]>; // Pi's get_available_models
   lastStop?: string; // stopReason of the latest send's last assistant message
+  exitDetail?: string; // once the process has exited: its exit code and stderr tail, for the log only
 }
 export interface AgentAdapter {
   start(spec: StartSpec): Promise<AgentHandle>;

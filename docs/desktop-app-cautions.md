@@ -21,7 +21,7 @@
   - *알아차리는 법:* 관리 화면 라이브러리의 자료 위치. 걸린 카테고리는 `logs\agent-server.log`에 `library category "<이름>" left out: its source is not an existing folder, or overlaps a private folder`.
   - *할 일:* 카테고리에는 세션이 읽어도 되는 폴더만 적습니다. 데이터 폴더 아래는 적지 않습니다. 이 값은 앱 전용이고, 서버 설치는 켜지 말고 `LIBRARY_ROOTS`를 씁니다.
 - **일 나눠 맡기기가 서버에서 켜져 있습니다.**
-  - *무슨 일:* 앱은 켤 때마다 `ALLOW_ORCHESTRATION=1`을 `cowork.env`에 다시 씁니다. 프로파일에서 "일 나눠 맡기기 허용"을 켜기 전에는 아무 세션도 `delegate` 도구를 받지 않습니다. 켜면 그 자유 프로파일의 세션이 같은 프로파일의 자식 세션을 동시에 여럿 돌리고, 자식도 자유 프로파일의 세션입니다(runbook 25장 "일 나눠 맡기기", `docs/orchestration-cautions.md`). 화면은 앱 창에서 보지 않았습니다(`desktop/web/docs/parity.md`의 OR1~OR12).
+  - *무슨 일:* 앱은 켤 때마다 `ALLOW_ORCHESTRATION=1`을 `cowork.env`에 다시 씁니다. 프로파일에서 "일 나눠 맡기기 허용"을 켜기 전에는 아무 세션도 `delegate` 도구를 받지 않습니다. 켜면 그 자유 프로파일의 세션이 같은 프로파일의 자식 세션을 동시에 여럿 돌리고, 자식도 자유 프로파일의 세션입니다(runbook 25장 "일 나눠 맡기기", `docs/orchestration-cautions.md`). 화면은 앱 창에서 보지 않았습니다(`desktop/web/docs/parity.md`의 OR1~OR13).
   - *알아차리는 법:* 프로파일 편집의 "일 나눠 맡기기 허용"이 켜져 있습니다. 채팅에 "맡긴 일" 목록이 보입니다.
   - *할 일:* 필요 없으면 프로파일에서 켜지 않습니다. `ALLOW_ORCHESTRATION`은 앱이 매번 `1`로 되돌리므로 `cowork.env`로는 끌 수 없습니다.
 - **앱 화면과 웹 화면은 세션을 지울 때와 도구 실패를 보일 때 다릅니다.**

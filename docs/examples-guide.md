@@ -861,7 +861,7 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `POST /v1/sessions` | 키, 쿠키 | 세션 만들기. 본문 `profile`(필수), `lot`, `name` | A `createSession`, M `createSession`, W `createSession` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 지금 답을 만드는 중인지(`{ "running": false }`) | 없음 |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 대화 기록(`{ "messages": [{ "role", "content" }] }`) | M `history` |
-| `GET /v1/sessions/<프로파일>/<세션 번호>/tasks` | 키, 쿠키 | 그 세션이 `delegate` 도구로 맡긴 태스크 목록(`{ "tasks": [{ "id", "title", "session", "state", "createdAt", "startedAt", "endedAt", "now", "reason" }] }`, `id`·`title`·`state`·`createdAt` 말고는 있을 때만. `session`은 맡은 세션이 메시지를 받았을 때만, `now`는 도는 동안에만). 맡긴 적이 없으면 `{ "tasks": [] }`. 일 나눠 맡기기(`docs/runbook.md` 19장, 6장 "참고: 맡긴 일 목록") | A `tasks`, W `tasks` |
+| `GET /v1/sessions/<프로파일>/<세션 번호>/tasks` | 키, 쿠키 | 그 세션이 `delegate` 도구로 맡긴 태스크 목록(`{ "tasks": [{ "id", "title", "session", "state", "createdAt", "startedAt", "endedAt", "now", "reason" }] }`, `id`·`title`·`state`·`createdAt` 말고는 있을 때만. `session`은 메시지를 받기 전에 실패해 지운 세션이면 없고, `now`는 도는 동안에만. 기록 파일을 읽지 못하면 200과 읽은 만큼(빈 목록)). 맡긴 적이 없으면 `{ "tasks": [] }`. 일 나눠 맡기기(`docs/runbook.md` 19장, 6장 "참고: 맡긴 일 목록") | A `tasks`, W `tasks` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 메시지 보내기. 7장 | A `send`, M `send`, W `send` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/abort` | 키, 쿠키 | 실행 중인 답 멈추기 | M `abort`, W `abort` |
 | `DELETE /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 세션 지우기. 그 세션이 `delegate`로 맡겨 만든 세션도 함께 지운다 | A `deleteSession`, W `deleteSession` |

@@ -252,7 +252,7 @@
 
 ### Pi 버전 (앱에만 있음)
 
-확인한 날: 2026-12-06. 저장소에서 개발 실행(`npm --prefix desktop start`와 같은 `electron .`)을 새 임시 데이터 폴더(`MAGENTA_COWORK_DATA`)로 띄우고 창은 CDP로만 움직였습니다(로그인은 화면 안의 `fetch`, 단추는 DOM `click()`). 화면 크기 1264×821. "창에서 봄"은 그 창에서 본 것, "시험만"은 `test/desktop/pi-*.test.ts`, `test/desktop/admin-check.test.ts`, `test/desktop-web/pi-versions.test.ts`, `views.test.ts`로만 확인한 것입니다. 진짜 `registry.npmjs.org`에서 받았습니다.
+확인한 날: 2026-12-06. 저장소에서 개발 실행(`npm --prefix desktop start`와 같은 `electron .`)을 새 임시 데이터 폴더(`MAGENTA_COWORK_DATA`)로 띄우고 창은 CDP로만 움직였습니다(로그인은 화면 안의 `fetch`, 단추는 DOM `click()`). 화면 크기 1264×821. "창에서 봄"은 그 창에서 본 것, "시험만"은 `test/desktop/pi-*.test.ts`, `test/desktop/admin-check.test.ts`, `test/desktop-web/pi-versions.test.ts`, `views.test.ts`로만 확인한 것입니다. 진짜 `registry.npmjs.org`에서 받았습니다. 창에서 본 뒤 문구 셋을 고쳤고(버전 뒤 "을"을 "버전을"로, "npm 저장소"를 "npm 레지스트리"로, 디스크 크기 120MB를 잰 값 125MB로), 고친 글은 시험과 빌드로만 확인했습니다.
 
 | # | 할 수 있는 일 | 확인 |
 |---|---|---|

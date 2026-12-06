@@ -66,7 +66,7 @@ const isStr = (v: unknown) => assert.equal(typeof v, "string");
 const sessionShape = (s: any, extra: Record<string, unknown> = {}) => {
   for (const f of ["id", "profile", "owner", "createdAt", "lastUsedAt"]) isStr(s[f]);
   assert.equal(s.profile, PROFILE);
-  for (const f of ["model", "workspace"]) assert.equal(s[f], undefined, `${f} only when set`); // optional Session fields of the examples
+  for (const f of ["model", "workspace", "parent", "task"]) assert.equal(s[f], undefined, `${f} only when set`); // optional Session fields of the examples
   assert.equal(s.extraPaths, undefined, "the gateway never returns a session's paths");
   for (const [k, v] of Object.entries(extra)) assert.equal(s[k], v);
 };
@@ -112,6 +112,13 @@ test("agent-api: 프로파일·세션·메시지·삭제가 선언한 모양대�
 
   await api.deleteSession(s);
   await assert.rejects(api.send(s, "x"), (e: any) => e.status === 404);
+
+  // A session made by another session's delegate tool carries parent and task (the delegate tool sets them inside the agent server).
+  const child = await mgr.create({ profile: PROFILE, owner: "live", name: "c", parent: "the-parent", task: "조사" });
+  const listed = (await api.sessions(PROFILE)).find((x) => x.id === child.id)!;
+  assert.deepEqual([listed.parent, listed.task], ["the-parent", "조사"]);
+  assert.ok((await connectAgentMcp({ url, key }).then(async (m) => { try { return await m.sessions(PROFILE); } finally { await m.close(); } })).some((x) => x.id === child.id && x.parent === "the-parent" && x.task === "조사"));
+  await api.deleteSession(child);
 });
 
 test("agent-api: 라이브러리와 lot 위키 목록·본문, 없는 카테고리는 404", async () => {

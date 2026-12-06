@@ -51,6 +51,7 @@ console.log(reply.text, reply.usage);
 - 함수: `login`, `logout`, `me`, `profiles`, `sessions`, `createSession`, `deleteSession`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`.
 - 세션 묶음(`/v1/session-groups`, `PUT …/group`, `createSession`의 `group`)의 규칙과 오류는 `examples/agent-api/README.md`의 "세션 묶음"과 같다(`createSession`의 `workspace`를 주면 묶음의 것보다 그것이 이긴다). 예제 화면(`index.html`)에는 이 기능이 없다. `server.mjs`는 `/v1/` 아래를 모두 넘기므로 따로 고칠 것이 없다.
 - 메시지 JSON 형식은 `examples/agent-api/README.md`와 같다(파일 위쪽의 `@typedef`).
+- 세션의 선택 칸 `parent`, `task`(다른 세션이 일을 맡겨 만든 세션)도 `examples/agent-api/README.md`와 같다.
 - 실패는 `ApiError`(`status`, `message`)로 던진다. 401이면 `onUnauthorized`도 부른다.
 
 ## 라이브러리 읽기

@@ -3,7 +3,7 @@
 // (이 폴더의 server.mjs, 또는 nginx). 인증 키는 이 파일에 넣지 않는다: 로그인 쿠키를 쓰거나, 서버가 키를 붙인다.
 
 /**
- * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, filesDir?: "pi", model?: string, workspace?: string, group?: string, contextPct?: number, createdAt: string, lastUsedAt: string }} Session group: 세션 묶음 id(지워진 묶음의 id는 묶음 없음으로 본다)
+ * @typedef {{ id: string, profile: string, owner: string, lot?: string, name?: string, filesDir?: "pi", model?: string, workspace?: string, group?: string, contextPct?: number, parent?: string, task?: string, createdAt: string, lastUsedAt: string }} Session group: 세션 묶음 id(지워진 묶음의 id는 묶음 없음으로 본다). parent, task: 다른 세션이 일을 맡겨 만든 세션이면 그 세션의 id와 태스크 제목
  * @typedef {{ id: string, name: string, workspace?: string }} SessionGroup 내 세션 묶음 하나(프로파일마다 따로). workspace: 이 묶음에서 만드는 세션의 기본 워크스페이스
  * @typedef {{ name: string, agent: string, model: string, models: string[] }} Profile
  * @typedef {{ message: string, timeoutSec?: number, files?: string[] }} MessageRequest

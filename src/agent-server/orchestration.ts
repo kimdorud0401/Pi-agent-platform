@@ -115,7 +115,9 @@ export function createOrchestration(cfg: OrchestrationConfig, d: Deps) {
     try {
       const f = file(profile, id);
       if (!(await lstat(f)).isFile()) throw Object.assign(new Error("not a regular file"), { code: "ENOTREG" });
-      const j = JSON.parse(await readFile(f, "utf8"));
+      const text = await readFile(f, "utf8");
+      let j: any;
+      try { j = JSON.parse(text); } catch { throw Object.assign(new Error("not JSON"), { code: "EJSON" }); } // the log gets a code, never the file's text
       if (!Array.isArray(j?.tasks)) throw Object.assign(new Error("no tasks array"), { code: "ENOTASKS" });
       warned.delete(key);
       return { tasks: j.tasks.map(parseRecord).filter((t: TaskRecord | null): t is TaskRecord => !!t).map(settled) };

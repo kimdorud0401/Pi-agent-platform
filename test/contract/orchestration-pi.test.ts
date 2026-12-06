@@ -27,7 +27,7 @@ after(() => {
   assert.equal(blocked, "", "a connection left 127.0.0.1");
 });
 
-function mkManager(dir: string, profile: object, models: object, extra: object = {}) {
+function mkManager(dir: string, profile: object, models: object, extra: object = {}, onStart?: (s: StartSpec) => void) {
   const nfs = path.join(dir, "nfs"), logs = path.join(dir, "logs");
   const p = paths(nfs, logs);
   mkdirSync(path.join(p.profileDir("p"), "agent"), { recursive: true });
@@ -36,7 +36,7 @@ function mkManager(dir: string, profile: object, models: object, extra: object =
   const specs: StartSpec[] = [];
   const m = new SessionManager({
     nfsRoot: nfs, logRoot: logs, serverId: "s", addr: "s:1", maxActive: 10, extraPathRoots: [], localRunDir: path.join(dir, "local"), allowFreeProfiles: true, orchestration: ORCH,
-    adapters: { pi: { start: async (s) => { specs.push(s); return piAdapter.start(s); } } }, cliPathFor: () => cli ?? "", leaseTtlMs: 5000, renewMs: 500, ...extra,
+    adapters: { pi: { start: async (s) => { specs.push(s); onStart?.(s); return piAdapter.start(s); } } }, cliPathFor: () => cli ?? "", leaseTtlMs: 5000, renewMs: 500, ...extra,
   });
   return { m, specs };
 }
@@ -66,6 +66,29 @@ test("실제 Pi: 자유 프로파일 세션에 delegate가 보이고, 태스크 
     assert.equal((toolResult.match(/\\"state\\": \\"done\\"/g) ?? []).length, 2, toolResult);
     assert.match(answer.text, /from the fake model/);
     assert.deepEqual((await m.tasks("p", s.id)).map((t) => t.state), ["done", "done"]);
+  } finally { await m.stop(); await model.close(); }
+});
+
+test("실제 Pi: 부모 세션을 멈추면(세션 중단) 도는 자식 둘도 멈추고 stopped로 남는다", T, async () => {
+  const model = await startFakeModel();
+  let parentId = "";
+  // A child's start puts the model in hang mode before that child's first call, so both children hang and the parent waits on them.
+  const { m } = mkManager(path.join(root, "c"), { model: "internal/fake" }, { providers: { internal: { baseUrl: model.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }] } } }, {},
+    (s) => { if (s.sessionId !== parentId) model.setMode("hang"); });
+  await m.start();
+  try {
+    const s = await m.create({ profile: "p", owner: "u1" });
+    parentId = s.id;
+    model.queueToolCall("delegate", { tasks: [{ title: "a", prompt: "TASK-A" }, { title: "b", prompt: "TASK-B" }] });
+    const run = m.send("p", s.id, "split");
+    run.catch(() => {});
+    for (const end = Date.now() + 30_000; model.calls() < 3; await new Promise((r) => setTimeout(r, 50))) if (Date.now() > end) throw new Error("the children never called the model");
+    await m.abort("p", s.id);
+    await assert.rejects(run, { message: "run aborted" });
+    for (const end = Date.now() + 15_000; !(await m.tasks("p", s.id)).every((t) => t.state === "stopped"); await new Promise((r) => setTimeout(r, 50))) {
+      if (Date.now() > end) assert.fail(JSON.stringify(await m.tasks("p", s.id)));
+    }
+    for (const t of await m.tasks("p", s.id)) assert.equal(m.running("p", t.session!), false);
   } finally { await m.stop(); await model.close(); }
 });
 

@@ -32,7 +32,8 @@ function setup(pj: object = {}) {
   mkdirSync(path.join(p.profileDir("p1"), "agent"), { recursive: true });
   writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", free: true, orchestrate: true, ...pj }));
   const specs: StartSpec[] = [];
-  const adapter: AgentAdapter = { start: async (s) => { specs.push(s); return piAdapter.start(s); } };
+  const ctl: { hold?: Promise<void> } = {}; // test hook: a start waits for this before the process is spawned
+  const adapter: AgentAdapter = { start: async (s) => { specs.push(s); await ctl.hold; return piAdapter.start(s); } };
   const mk = (over: Partial<ManagerConfig> = {}) => {
     const m = new SessionManager({
       nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [], localRunDir, allowFreeProfiles: true,
@@ -41,7 +42,7 @@ function setup(pj: object = {}) {
     managers.push(m);
     return m;
   };
-  return { p, mk, specs, localRunDir, root };
+  return { p, mk, specs, localRunDir, root, ctl };
 }
 // Starts the parent's process with one turn and returns its delegate handle (from the spec that process started with).
 async function parent(m: SessionManager, specs: StartSpec[], input: { group?: string; workspace?: string } = {}) {
@@ -172,15 +173,18 @@ test("부모가 멈추면(신호) 도는 자식은 멈추고 시작 전 태스�
 });
 
 test("부모가 멈춘 때 자식 프로세스가 아직 뜨는 중이어도 그 자식은 메시지를 받지 않는다", async () => {
-  const { mk, specs } = setup();
+  const { mk, specs, ctl: gate } = setup();
   const m = mk({ orchestration: ORCH });
   await m.start();
   const { delegate } = await parent(m, specs);
   const ctl = new AbortController();
   const n = specs.length;
+  let open!: () => void;
+  gate.hold = new Promise((r) => (open = r));
   const p = delegate([{ title: "a", prompt: "never" }], ctl.signal);
-  await until(() => specs.length > n); // the child's process is starting
+  await until(() => specs.length > n); // the child's process is starting (held until the abort)
   ctl.abort();
+  open();
   const [x] = result(await p);
   assert.equal(x!.state, "stopped");
   const dir = specs.at(-1)!.sessionDir;
@@ -196,7 +200,9 @@ test("태스크 시간 제한은 timeout, 자식 하나만 멈추면 그것만 s
   const [t] = result(await delegate([{ title: "slow", prompt: "__hang__" }]));
   assert.equal(t!.state, "timeout");
 
-  const m2 = mk({ orchestration: ORCH, serverId: "s2", addr: "s2:1", localRunDir: path.join(mkdtempSync(path.join(tmpdir(), "orch-run-")), "r") });
+  const runDir = mkdtempSync(path.join(tmpdir(), "orch-run-"));
+  dirs.push(runDir);
+  const m2 = mk({ orchestration: ORCH, serverId: "s2", addr: "s2:1", localRunDir: path.join(runDir, "r") });
   await m.stop();
   await m2.start();
   const p2 = await parent(m2, specs);

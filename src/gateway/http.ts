@@ -72,6 +72,7 @@ const issueSchema = {
 } as const;
 
 const MAX_FAILS = 5;
+const SLOW_READER_MAX = 4 * 1024 * 1024; // bytes an attach stream may hold unsent before its caller is dropped (the agent server has the same)
 const LOCK_MS = 5 * 60_000;
 const MAX_TRACKED = 10_000;
 
@@ -159,9 +160,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
 
   // An agent server's SSE answer to the caller, block by block (publicBlock drops internal fields). keepReading: the caller leaving
   // never cancels the upstream request; else the upstream request goes with the caller. cut: the caller's last event when the
-  // upstream breaks; absent: the stream just ends.
-  // shortcut: no backpressure toward a slow caller, upgrade if one stream can outrun its reader by megabytes.
-  async function passSse(req: FastifyRequest, reply: FastifyReply, up: Up, o: { keepReading: boolean; cut?: object }) {
+  // upstream breaks; absent: the stream just ends. dropSlow (attach streams): a caller that lets more than SLOW_READER_MAX bytes
+  // pile up unsent is dropped, with its upstream request (the turn goes on).
+  // shortcut: no backpressure toward a slow caller of a message stream (it must be read to the end so the run is recorded); upgrade
+  // if one such stream can outrun its reader by megabytes.
+  async function passSse(req: FastifyRequest, reply: FastifyReply, up: Up, o: { keepReading: boolean; cut?: object; dropSlow?: boolean }) {
     reply.hijack();
     const raw = reply.raw;
     let closed = false;
@@ -170,7 +173,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     if (raw.destroyed) gone(); // left while the agent server was answering: no close event comes
     raw.on("error", () => {});
     raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-    const out = (s: string) => { if (s && !closed) raw.write(s); };
+    const out = (s: string) => {
+      if (!s || closed) return;
+      raw.write(s);
+      if (o.dropSlow && raw.writableLength > SLOW_READER_MAX) { raw.destroy(); gone(); }
+    };
     const dec = new StringDecoder("utf8");
     let buf = "";
     try {
@@ -425,7 +432,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         const r = await toResult(up);
         return reply.code(r.status).send(r.body);
       }
-      await passSse(req, reply, up, { keepReading: false });
+      await passSse(req, reply, up, { keepReading: false, dropSlow: true });
     });
 
     const adminOnly = async (req: FastifyRequest) => {

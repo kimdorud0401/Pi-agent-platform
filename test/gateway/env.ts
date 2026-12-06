@@ -108,7 +108,7 @@ export const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWi
 
 export const OWNER_SECRET = "10.9.8.7:4321";
 // A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
-export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" | "sse-owner" | "bad-sse" | "sse-tools" | "sse-many" | "sse-slow" | "sse-stopped" | "extra", ownerAddr?: string) {
+export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" | "sse-owner" | "bad-sse" | "sse-tools" | "sse-many" | "sse-slow" | "sse-stopped" | "sse-flood" | "extra", ownerAddr?: string) {
   const hits = { n: 0, done: 0, urls: [] as string[], bodies: [] as unknown[], reply: undefined as unknown, list: undefined as unknown };
   const srv = http.createServer((req, res) => {
     hits.n++;
@@ -125,6 +125,16 @@ export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" |
         return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(hits.reply ?? { id: "s1", owner: "alice", ...(body.extraPaths ? { extraPaths: body.extraPaths } : {}), ...(body.workspace ? { workspace: body.workspace } : {}) }));
       }
       if (mode === "reset") return req.socket.destroy();
+      if (mode === "sse-flood") { // 256 KiB text events as fast as the reader takes them, until the reader cuts it (hits.done) or 256 MiB went
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const blk = `data: ${JSON.stringify({ type: "text", delta: "x".repeat(256 * 1024) })}
+
+`;
+        let n = 0;
+        res.on("close", () => { if (!res.writableFinished) hits.done++; }); // cut by the reader, not ended here
+        const pump = () => { while (!res.destroyed && n++ < 1024) if (!res.write(blk)) return void res.once("drain", pump); if (!res.destroyed) res.end(); };
+        return pump();
+      }
       if (mode === "sse-many") { // 400 one-char deltas in one burst
         res.writeHead(200, { "content-type": "text/event-stream" });
         for (let i = 0; i < 400; i++) res.write(`data: ${JSON.stringify({ type: "text", delta: "x" })}\n\n`);

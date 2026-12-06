@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -538,4 +539,38 @@ test("GET …/stream: 처리기에 닿기 전에 연결이 닫혔으면 바로 �
     assert.equal(attached, 1);
     assert.equal(offs, 1);
   } finally { await app.close(); }
+});
+
+test("GET …/stream: 읽지 않는 클라이언트는 보내지 못한 것이 4 MiB를 넘으면 끊고(구독 해제), 다른 클라이언트는 끝까지 받는다", async () => {
+  const f = fake();
+  const subs = new Set<(e: any) => void>();
+  let offs = 0;
+  f.manager.attach = (_p: string, _i: string, s: (e: any) => void) => { subs.add(s); return () => { if (subs.delete(s)) offs++; }; };
+  const app = build(f);
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  let slow: net.Socket | undefined;
+  try {
+    const port = (app.server.address() as { port: number }).port;
+    // A reader that never reads: a raw socket, paused.
+    slow = net.connect(port, "127.0.0.1");
+    slow.on("error", () => {});
+    slow.write(`GET /internal/sessions/p1/s1/stream HTTP/1.1\r\nhost: x\r\n${Object.entries(H).map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n`);
+    slow.pause();
+    let text = "", ended = false;
+    http.get({ host: "127.0.0.1", port, path: "/internal/sessions/p1/s1/stream", headers: H }, (m) => {
+      m.setEncoding("utf8").on("data", (c: string) => (text += c)).on("end", () => (ended = true));
+    }).on("error", () => {});
+    for (let i = 0; i < 200 && subs.size < 2; i++) await sleep(10);
+    assert.equal(subs.size, 2);
+    const chunk = { type: "text", delta: "x".repeat(256 * 1024) };
+    let sent = 0;
+    for (; offs === 0 && sent < 256; sent++) { for (const s of [...subs]) s(chunk); await new Promise((r) => setImmediate(r)); }
+    assert.equal(offs, 1, `still subscribed after ${sent} chunks`); // dropped long before 64 MiB
+    assert.equal(subs.size, 1);
+    for (const s of [...subs]) s({ type: "end" });
+    for (let i = 0; i < 500 && !ended; i++) await sleep(10);
+    assert.equal(ended, true);
+    assert.deepEqual(sse(text).at(-1), { type: "end" });
+    assert.equal(sse(text).length, sent + 1); // the reading client missed nothing
+  } finally { slow?.destroy(); app.server.closeAllConnections(); await app.close(); }
 });

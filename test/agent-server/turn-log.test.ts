@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter, AgentHandle } from "../../src/agent-server/adapter.ts";
 import { ModelError } from "../../src/agent-server/pi-adapter.ts";
-import { SessionManager, type AttachEvent } from "../../src/agent-server/session-manager.ts";
+import { ATTACH_MAX, SessionManager, type AttachEvent } from "../../src/agent-server/session-manager.ts";
 import { paths } from "../../src/shared/paths.ts";
 import type { AgentEvent } from "../../src/shared/types.ts";
 
@@ -199,4 +199,25 @@ test("턴 기록: 서버를 멈추면 붙은 클라이언트가 end를 받는다
   await m2.stop();
   await run.catch(() => {});
   assert.equal(await w.ended, false);
+});
+
+test("턴 기록: 한 턴에 붙는 클라이언트는 32개까지, 하나 더는 null(204), 하나가 떠나면 다시 자리가 난다", async () => {
+  assert.equal(ATTACH_MAX, 32);
+  const id = await session();
+  const run = m.send("p1", id, "q");
+  const t = await reached(turns.length + 1);
+  t.emit({ type: "text", delta: "a" });
+  const ws = Array.from({ length: ATTACH_MAX }, () => watch(m, id));
+  assert.ok(ws.every((w) => w.off));
+  let replayed = 0;
+  assert.equal(m.attach("p1", id, () => { replayed++; }), null);
+  assert.equal(replayed, 0); // refused before any replay
+  ws[0]!.off!();
+  const again = watch(m, id);
+  assert.ok(again.off);
+  assert.deepEqual(again.got, [{ type: "text", delta: "a" }]);
+  t.finish("a");
+  await run;
+  assert.equal(await again.ended, false);
+  assert.ok(ws.slice(1).every((w) => w.got.at(-1)?.type === "end"));
 });

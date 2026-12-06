@@ -12,6 +12,7 @@ type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPa
 export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; orchestration?: boolean; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
+const SLOW_READER_MAX = 4 * 1024 * 1024; // bytes an attach stream may hold unsent before its reader is dropped (the gateway has the same)
 const extraPathsBody = {
   type: "array", maxItems: 8,
   items: { type: "object", additionalProperties: false, required: ["path"], properties: { path: { type: "string", minLength: 1, maxLength: 1024 }, write: { type: "boolean" } } },
@@ -112,8 +113,10 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     };
     const off = manager.attach(req.params.profile, req.params.id, (e) => {
       begin(); // the replay runs inside attach()
-      if (!raw.destroyed) raw.write(`data: ${JSON.stringify(e)}\n\n`);
+      if (raw.destroyed) return;
+      raw.write(`data: ${JSON.stringify(e)}\n\n`);
       if (e.type === "end") { clearInterval(ping); raw.end(); }
+      else if (raw.writableLength > SLOW_READER_MAX) raw.destroy(); // a reader that stopped reading: drop it ("close" unsubscribes); the turn goes on
     });
     if (!off) return reply.code(204).send();
     begin();

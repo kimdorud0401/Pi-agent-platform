@@ -741,7 +741,7 @@ data: {"type":"error","message":"…","status":503}
 보낸 연결을 끊었거나 다른 곳(다른 창, 예약, 메신저, 맡긴 일)이 시작한 답도 볼 수 있다. 규칙과 사건 모양은 `examples/agent-api/README.md`의 "기록 읽기와 도는 답에 다시 붙기"에 있다.
 
 - `GET …/messages?live=1`(A·W `messages(s, { live: true })`): 도는 답이 끝나기를 기다리지 않고 지금까지의 기록을 준다. 흘러나오는 중인 글은 없다. 에이전트 프로세스가 뜨는 중이면 뜰 때까지, 에이전트가 3초 안에 답하지 않거나 묻기가 실패하면, 또는 질문이 다른 작업(모델 바꾸기 등) 뒤에 줄 서 있으면 답이 끝날 때까지 기다린다. 답이 막 시작한 때에는 이번 질문이 아직 없을 수 있다(붙기 스트림의 첫 사건 뒤에 읽으면 있다).
-- `GET …/stream`(A·W `attach(s, onEvent, signal)`): 답이 없으면 204(함수는 `false`). 있으면 지금까지의 사건과 이후 사건(`text`, `tool_start`, `tool_end`)을 보내고, 턴이 끝나면 `{"type":"end"}`로 닫는다. 앞부분을 버렸으면 맨 앞에 `{"type":"gap"}`이 온다. `done`과 `error`는 오지 않으니 `end` 뒤에 기록을 다시 읽는다. 타입은 `client.ts`의 `AttachEvent`다.
+- `GET …/stream`(A·W `attach(s, onEvent, signal)`): 답이 없으면 204(함수는 `false`). 있으면 지금까지의 사건과 이후 사건(`text`, `tool_start`, `tool_end`)을 보내고, 턴이 끝나면 `{"type":"end"}`로 닫는다. 앞부분을 버렸으면 맨 앞에 `{"type":"gap"}`이 온다. `done`과 `error`는 오지 않으니 `end` 뒤에 기록을 다시 읽는다. 타입은 `client.ts`의 `AttachEvent`다. 한 답에 붙은 연결은 32개까지이고 그다음은 204다. 읽지 않아 보내지 못한 것이 4 MiB를 넘은 연결은 서버가 끊는다.
 
 ### 7.3 최종 답
 

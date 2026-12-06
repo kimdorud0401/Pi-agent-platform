@@ -69,6 +69,7 @@ export type AttachEvent = AgentEvent | { type: "gap" } | { type: "end" };
 // that has not started yet, and the next turn to start adopts it.
 type Turn = { events: AgentEvent[]; bytes: number; gap: boolean; subs: Set<(e: AttachEvent) => void>; owned: boolean };
 const TURN_LOG_MAX = 2 * 1024 * 1024, TURN_ARGS_MAX = 20_000;
+export const ATTACH_MAX = 32; // clients per turn; one more gets null (204: the screens poll the status instead)
 const sizeOf = (e: AgentEvent) => Buffer.byteLength(JSON.stringify(e));
 const notify = (t: Turn, e: AttachEvent) => { for (const s of [...t.subs]) try { s(e); } catch {} };
 
@@ -481,12 +482,14 @@ export class SessionManager {
   private turns = new Map<string, Turn>();
 
   // Replays the session's current turn (gap first if its head was dropped) and subscribes to the rest in one synchronous step, so no
-  // event is sent twice or lost; end comes once the turn settles. null: no send is queued or running here. Read-only: no lease, no process.
+  // event is sent twice or lost; end comes once the turn settles. null: no send is queued or running here, or the turn already has
+  // ATTACH_MAX clients (checked before any replay: the route writes its 200 head on the first event). Read-only: no lease, no process.
   // Returns the unsubscribe function.
   attach(profile: string, id: string, sub: (e: AttachEvent) => void): (() => void) | null {
     if (!this.running(profile, id)) return null;
     const key = `${profile}/${id}`;
     let t = this.turns.get(key);
+    if (t && t.subs.size >= ATTACH_MAX) return null;
     if (!t) this.turns.set(key, (t = { events: [], bytes: 0, gap: false, subs: new Set(), owned: false })); // queued or starting: the turn adopts it
     if (t.gap) sub({ type: "gap" });
     for (const e of t.events) sub(e);

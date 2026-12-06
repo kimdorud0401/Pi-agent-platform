@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import { test } from "node:test";
-import { mkEnv, promptReached, sleep, sseEvents } from "./env.ts";
+import { announce, fakeAgent, mkEnv, promptReached, sleep, sseEvents } from "./env.ts";
 
 type Env = Awaited<ReturnType<typeof mkEnv>>;
 const mine = async (e: Env) => (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id as string;
@@ -142,4 +143,23 @@ test("메시지 스트림 호출자가 턴 도중 끊어도 턴은 끝까지 돌
   const u = await e.call("GET", "/v1/admin/usage?groupBy=subject", e.k.admin);
   assert.deepEqual(u.json.rows.map((r: any) => [r.key, r.turns]), [["alice", 1]]);
   assert.equal((await e.call("GET", `/v1/sessions/p1/${id}/stream`, e.k.alice)).status, 204);
+});
+
+test("GET …/stream: 읽지 않는 호출자는 보내지 못한 것이 4 MiB를 넘으면 관문이 끊고 에이전트 서버 쪽 요청도 끊는다", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const id = await mine(e); // never used, so not yet leased to the real agent
+  const flood = await fakeAgent("sse-flood");
+  announce(e, flood.addr);
+  const slow = net.connect(e.port, "127.0.0.1");
+  slow.on("error", () => {});
+  let closed = false;
+  slow.on("close", () => { closed = true; });
+  try {
+    slow.write(`GET /v1/sessions/p1/${id}/stream HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${e.k.alice}\r\n\r\n`);
+    slow.pause(); // never reads
+    await until(() => flood.hits.done > 0, 30_000); // the upstream was dropped long before its 256 MiB
+    assert.deepEqual(flood.hits.urls, [`/internal/sessions/p1/${id}/stream`]);
+    slow.resume(); // drain what the kernel holds: the gateway closed its side
+    await until(() => closed, 10_000);
+  } finally { slow.destroy(); }
 });

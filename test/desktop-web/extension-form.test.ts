@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { carriesText, defaultFileName, defaultPackageName, deleteBlock, fileProblem, installConfirm, installText, packageProblem } from "../../desktop/web/src/admin/extension-form.ts";
+import { attachLocked, carriesText, defaultFileName, defaultPackageName, deleteBlock, fileProblem, installConfirm, installText, packageProblem, poll, toolsHint } from "../../desktop/web/src/admin/extension-form.ts";
+import { fmt } from "../../desktop/web/src/admin/time.ts";
 
 test("기본 이름: 파일은 확장자를 떼고, 패키지는 @와 /를 하이픈으로, 이름 규칙에 맞춤", () => {
   assert.equal(defaultFileName("My_Ext.v2.ts"), "my-ext-v2");
@@ -50,4 +51,45 @@ test("설치 상태 문구와 목록 문구", () => {
   assert.equal(carriesText({ skills: false, prompts: false }), "-");
   assert.equal(deleteBlock([]), null);
   assert.ok(deleteBlock(["a", "b"])!.includes("a, b"));
+});
+
+test("보관함 이름: Windows 장치 이름은 화면에서도 거절하고 까닭을 말함", () => {
+  const dev = "con, nul, aux, prn, com1~9, lpt1~9 같은 Windows 장치 이름은 보관함 이름으로 쓸 수 없습니다";
+  for (const n of ["con", "nul", "aux", "prn", "com1", "lpt9"]) {
+    assert.equal(fileProblem({ name: "a.ts", size: 1 }, n), dev, n);
+    assert.equal(packageProblem("pkg", "1.0.0", n), dev, n);
+  }
+  assert.equal(fileProblem({ name: "a.ts", size: 1 }, "con-x"), null);
+});
+
+test("설치 상태 문구: 끝난 설치는 끝난 시각을 함께 보여 줌(오류 앞), 끝난 시각이 없으면 뺌", () => {
+  const base = { name: "n", package: "p", version: "1.0.0", startedAt: "t" }, at = "2026-12-06T01:02:03.000Z";
+  assert.equal(installText({ ...base, state: "done", endedAt: at }), `설치했습니다: n (p@1.0.0) (끝난 시각 ${fmt(at)})`);
+  assert.equal(installText({ ...base, state: "failed", endedAt: at, error: "e" }), `설치하지 못했습니다: n (p@1.0.0) (끝난 시각 ${fmt(at)}) — e`);
+  assert.equal(installText({ ...base, state: "failed", error: "e" }), "설치하지 못했습니다: n (p@1.0.0) — e");
+});
+
+test("도구 안내: 자유 프로파일은 바로 켜지고, 그 밖에는 원본 편집기의 tools를 가리킴", () => {
+  assert.equal(toolsHint(true), "자유 프로파일은 모든 도구를 쓰므로 확장이 만든 도구가 바로 켜집니다.");
+  assert.ok(toolsHint(false).includes("“고급: profile.json 직접 편집”의 tools"));
+});
+
+test("붙이기 칸: Pi 1.5 미만은 새로 붙이지 못하지만 떼기와 원래 붙어 있던 것을 다시 켜기는 됨", () => {
+  assert.equal(attachLocked({ on: false, valid: true, attached: false, pi15: true }), false);
+  assert.equal(attachLocked({ on: false, valid: true, attached: false, pi15: false }), true);
+  assert.equal(attachLocked({ on: true, valid: true, attached: true, pi15: false }), false);
+  assert.equal(attachLocked({ on: false, valid: true, attached: true, pi15: false }), false);
+  assert.equal(attachLocked({ on: true, valid: false, attached: true, pi15: true }), false);
+  assert.equal(attachLocked({ on: false, valid: false, attached: true, pi15: true }), true);
+});
+
+test("poll: 한 번 실패해도 다음 조회를 하고, 멈추면 더 부르지 않음", async () => {
+  let n = 0;
+  const stop = poll(async () => { n++; if (n === 1) throw new Error("blip"); }, 5);
+  for (let i = 0; i < 100 && n < 3; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(n >= 3, String(n));
+  stop();
+  const at = n;
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(n, at);
 });

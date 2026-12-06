@@ -1,4 +1,6 @@
 // Client side of the extension library screen: the same limits as src/gateway/extension-library.ts (the server re-checks everything).
+import { fmt } from "./time.ts";
+
 export const MAX_FILE = 1_048_576;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(ts|js|mjs)$/;
@@ -16,7 +18,8 @@ export const defaultFileName = (file: string) => slug(file.replace(/\.[^.]*$/, "
 /** Default library name for an npm package: "@" and "/" become hyphens (@scope/pkg gives scope-pkg). */
 export const defaultPackageName = (pkg: string) => slug(pkg.trim().replace(/[@/]/g, "-"));
 
-const nameProblem = (name: string) => (NAME_RE.test(name) && name.length <= 64 ? null : "보관함 이름은 소문자·숫자·하이픈으로 64자까지 입력하세요");
+const nameProblem = (name: string) => (!NAME_RE.test(name) || name.length > 64 ? "보관함 이름은 소문자·숫자·하이픈으로 64자까지 입력하세요"
+  : DEVICE_RE.test(name) ? "con, nul, aux, prn, com1~9, lpt1~9 같은 Windows 장치 이름은 보관함 이름으로 쓸 수 없습니다" : null);
 
 /** null when the upload may be sent; otherwise the sentence for the screen. */
 export function fileProblem(file: { name: string; size: number } | null, name: string): string | null {
@@ -38,14 +41,29 @@ const WARN = "확장은 경로 차단 밖에서 코드로 실행됩니다. 믿�
 export const installConfirm = (kind: "file" | "npm", name: string, replace: boolean) =>
   `${WARN}${kind === "npm" ? " 패키지에 든 스킬과 프롬프트도 함께 읽힙니다." : ""}${replace ? ` 같은 이름(${name})이 이미 있어 교체됩니다. 쓰는 프로파일에는 다음에 시작하는 세션부터 반영됩니다.` : ""} 설치할까요?`;
 
-/** The line for the install state: null for idle; failed shows the server's error as it is. */
+/** The line for the install state: null for idle; an ended one says when (it stays until the next install); failed shows the server's error as it is. */
 export function installText(i: Install): string | null {
   if (i.state === "idle") return null;
-  const what = `${i.name} (${i.package}@${i.version})`;
+  const what = `${i.name} (${i.package}@${i.version})`, ended = i.endedAt ? ` (끝난 시각 ${fmt(i.endedAt)})` : "";
   if (i.state === "running") return `설치하는 중입니다: ${what}. 몇 분 걸릴 수 있습니다.`;
-  if (i.state === "done") return `설치했습니다: ${what}`;
-  return `설치하지 못했습니다: ${what}${i.error ? ` — ${i.error}` : ""}`;
+  if (i.state === "done") return `설치했습니다: ${what}${ended}`;
+  return `설치하지 못했습니다: ${what}${ended}${i.error ? ` — ${i.error}` : ""}`;
 }
+
+/** Calls fn every ms, each call after the last one settled; a failed call does not stop the next. Returns stop. */
+export function poll(fn: () => Promise<unknown>, ms: number): () => void {
+  let t: ReturnType<typeof setTimeout> | undefined, live = true;
+  const next = () => { t = setTimeout(() => { fn().catch(() => {}).finally(() => { if (live) next(); }); }, ms); };
+  next();
+  return () => { live = false; clearTimeout(t); };
+}
+
+/** Where an extension's tool gets turned on: a free profile uses every tool (--tools *); the others name it in profile.json's tools. */
+export const toolsHint = (free: boolean) => (free ? "자유 프로파일은 모든 도구를 쓰므로 확장이 만든 도구가 바로 켜집니다."
+  : "확장이 도구를 만들면 아래 “고급: profile.json 직접 편집”의 tools에 그 이름을 더해야 켜집니다.");
+
+/** Whether a checkbox in the profile's extension list is locked. Below Pi 1.5 nothing new is attached, but an attached one can be taken off (the server takes an empty list) and put back. */
+export const attachLocked = (x: { on: boolean; valid: boolean; attached: boolean; pi15: boolean }) => !x.on && (!x.valid || (!x.pi15 && !x.attached));
 
 /** What the list says a package carries: "스킬, 프롬프트" or "-". */
 export const carriesText = (c: { skills: boolean; prompts: boolean }) => [c.skills && "스킬", c.prompts && "프롬프트"].filter(Boolean).join(", ") || "-";

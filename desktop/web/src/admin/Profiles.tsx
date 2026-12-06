@@ -357,10 +357,10 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
               <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys, ...(mode !== orig.mode ? { promptMode: mode } : {}) }, () => { setOrig((o) => ({ ...o, sys, mode })); load("none"); })}>시스템 프롬프트 저장</button></div>
             </>}
       </section>
-      <ProfileSkills base={base} pi15={pi15} replaceMode={mode === "replace" && sys.trim() !== ""} onDirty={setDSkl} />
+      <ProfileSkills base={base} pi15={pi15} replaceMode={mode === "replace" && sys.trim() !== ""} onDirty={setDSkl} onSaved={() => load("none")} />
       <ProfileMcp base={base} pi15={pi15} onDirty={setDMcp} onSaved={() => load("none")} />
       <ProfilePrompts base={base} pi15={pi15} onDirty={setDPrm} />
-      <ProfileLibraryExtensions base={base} pi15={pi15} onDirty={setDLx} />
+      <ProfileLibraryExtensions base={base} pi15={pi15} free={(JSON.parse(orig.tools) as ToolsForm).free} onDirty={setDLx} onSaved={() => load("none")} />
       <ProfileExtensions base={base} />
       <details>
         <summary>고급: profile.json 직접 편집</summary>

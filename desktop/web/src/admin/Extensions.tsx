@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
 import { PageHeader } from "../ui.tsx";
 import { Confirm } from "./Confirm.tsx";
-import { carriesText, defaultFileName, defaultPackageName, deleteBlock, fileProblem, type Install, installConfirm, installText, packageProblem } from "./extension-form.ts";
+import { carriesText, defaultFileName, defaultPackageName, deleteBlock, fileProblem, type Install, installConfirm, installText, packageProblem, poll } from "./extension-form.ts";
 import { b64 } from "./skill-files.ts";
 import { fmt } from "./time.ts";
 
@@ -25,8 +25,9 @@ export function Extensions() {
   const reload = useCallback(() => api<Lib>("/v1/admin/extensions").then(setLib, (e) => setErr(errText(e))), []);
   useEffect(() => { reload(); }, [reload]);
   const running = lib?.install.state === "running";
-  // An install runs in the background (on any gateway): look again until it ends.
-  useEffect(() => { if (!running) return; const t = setTimeout(reload, 2000); return () => clearTimeout(t); }, [running, lib, reload]);
+  // An install runs in the background (on any gateway): look again until it ends or the screen closes. A failed look is retried quietly
+  // (it must not wipe or fake the alert of an upload made meanwhile).
+  useEffect(() => (running ? poll(() => api<Lib>("/v1/admin/extensions").then(setLib), 2000) : undefined), [running]);
 
   const fileName = fileEdit ?? (picked ? defaultFileName(picked.name) : "");
   const pkgName = pkgEdit ?? defaultPackageName(pkg);

@@ -4,7 +4,8 @@ import { PI15, REPLACE_DROPS_SKILLS } from "./gate.ts";
 import type { Skill } from "./Skills.tsx";
 
 // Library skills copied into this profile's agent/skills (own save + dirty flag, like ProfilePrompts).
-export function ProfileSkills({ base, pi15, replaceMode, onDirty }: { base: string; pi15: boolean; replaceMode: boolean; onDirty: (d: boolean) => void }) {
+// onSaved: the save rewrote profile.json, so the raw editor reloads it.
+export function ProfileSkills({ base, pi15, replaceMode, onDirty, onSaved }: { base: string; pi15: boolean; replaceMode: boolean; onDirty: (d: boolean) => void; onSaved: () => void }) {
   const [lib, setLib] = useState<Skill[]>([]);
   const [sel, setSel] = useState<string[]>([]);
   const [orig, setOrig] = useState<string[]>([]);
@@ -20,7 +21,7 @@ export function ProfileSkills({ base, pi15, replaceMode, onDirty }: { base: stri
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async () => {
     setErr(""); setMsg("");
-    try { await api(`${base}/skills`, { method: "PUT", body: { skills: sel } }); setMsg("저장했습니다. 실행 중인 세션에는 다음 시작 때 반영됩니다"); await load(); } catch (e) { setErr(errText(e)); }
+    try { await api(`${base}/skills`, { method: "PUT", body: { skills: sel } }); setMsg("저장했습니다. 실행 중인 세션에는 다음 시작 때 반영됩니다"); await load(); onSaved(); } catch (e) { setErr(errText(e)); }
   };
   const toggle = (n: string) => setSel(sel.includes(n) ? sel.filter((x) => x !== n) : [...sel, n]);
   return (

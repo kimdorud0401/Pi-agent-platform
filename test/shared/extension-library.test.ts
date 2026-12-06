@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { entryOk, readExtension } from "../../src/shared/extension-library.ts";
+import { entryOk, extNameOk, readExtension } from "../../src/shared/extension-library.ts";
 
 const lib = mkdtempSync(path.join(tmpdir(), "ext-lib-"));
 after(() => rmSync(lib, { recursive: true, force: true }));
@@ -35,4 +35,18 @@ test("readExtension: 파일과 npm 확장의 경로, meta.json 없음·깨짐·�
     "meta.json이 없습니다", "meta.json이 올바른 JSON이 아닙니다", "meta.json의 entry가 폴더 안의 상대 경로가 아닙니다",
     "진입점이 없습니다: x.ts", "meta.json에 package나 version이 없습니다", "확장 이름이 규칙에 맞지 않습니다",
   ]);
+});
+
+test("extNameOk: Windows 장치 이름(con, nul, com1 …)은 공유 폴더에 만들 수 없어 거절", () => {
+  for (const n of ["con", "nul", "aux", "prn", "com1", "lpt9"]) assert.equal(extNameOk(n), false, n);
+  for (const n of ["con-x", "my-nul", "com10", "lpt"]) assert.equal(extNameOk(n), true, n);
+});
+
+test("readExtension: 보관함의 이름이 링크나 파일이면 쓰지 않음(링크 끝의 경로를 읽지 않음)", async (t) => {
+  put("real", { kind: "file", file: "x.ts", entry: "x.ts" }, { "x.ts": "" });
+  writeFileSync(path.join(lib, "plain"), "");
+  assert.deepEqual(await readExtension(lib, "plain"), { ok: false, error: "보관함의 확장이 폴더가 아닙니다(링크나 파일은 쓰지 않습니다)" });
+  try { symlinkSync(path.join(lib, "real"), path.join(lib, "lnk"), "junction"); } catch { return void t.skip("cannot create a directory link"); }
+  assert.deepEqual(await readExtension(lib, "lnk"), { ok: false, error: "보관함의 확장이 폴더가 아닙니다(링크나 파일은 쓰지 않습니다)" });
+  assert.equal((await readExtension(lib, "real")).ok, true);
 });

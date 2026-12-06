@@ -1,9 +1,11 @@
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { DEVICE_RE } from "./names.ts";
 
 // The extension library (<NFS>/agent/extension-library/<name>/): the gateway writes it, the agent server reads meta.json to build `pi -e <path>`.
 export const EXT_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-export const extNameOk = (n: unknown): n is string => typeof n === "string" && n.length <= 64 && EXT_NAME_RE.test(n);
+// Device names (con, nul, com1 ...) cannot be folders on an SMB/NTFS share.
+export const extNameOk = (n: unknown): n is string => typeof n === "string" && n.length <= 64 && EXT_NAME_RE.test(n) && !DEVICE_RE.test(n);
 
 export type Carries = { skills: boolean; prompts: boolean };
 export type ExtMeta =
@@ -28,6 +30,8 @@ function metaError(m: any): string {
 // The extension's meta and the absolute path to hand Pi; error is a Korean sentence for the admin screen and the agent server's log.
 export async function readExtension(lib: string, name: string): Promise<{ ok: true; meta: ExtMeta; path: string } | { ok: false; error: string }> {
   if (!extNameOk(name)) return { ok: false, error: "확장 이름이 규칙에 맞지 않습니다" };
+  // A link would hand Pi (and a container mount) the host path it points to: lstat does not follow it. A missing name falls through to meta.json.
+  if ((await lstat(join(lib, name)).catch(() => null))?.isDirectory() === false) return { ok: false, error: "보관함의 확장이 폴더가 아닙니다(링크나 파일은 쓰지 않습니다)" };
   let m: any;
   try { m = JSON.parse((await readFile(join(lib, name, "meta.json"), "utf8")).replace(/^﻿/, "")); } catch (e: any) {
     return { ok: false, error: e?.code === "ENOENT" ? "meta.json이 없습니다" : e instanceof SyntaxError ? "meta.json이 올바른 JSON이 아닙니다" : `meta.json을 읽지 못했습니다(${e?.code ?? "error"})` };

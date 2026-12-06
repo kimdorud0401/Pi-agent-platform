@@ -68,10 +68,11 @@ async function renameRetry(from: string, to: string): Promise<void> {
 }
 
 // Renames the finished `inc` folder to <lib>/<name>, replacing what was there, so the agent server never reads a half-written extension.
+// The old folder carries the name (.old-<ms>-<uuid>.<name>): if moving it back fails too, clean() keeps it while <lib>/<name> is missing.
 async function swapIn(lib: string, name: string, inc: string): Promise<boolean> {
-  const final = join(lib, name), old = join(lib, `.old-${Date.now()}-${randomUUID()}`), had = await exists(final);
+  const final = join(lib, name), old = join(lib, `.old-${Date.now()}-${randomUUID()}.${name}`), had = await exists(final);
   if (had) await renameRetry(final, old);
-  try { await renameRetry(inc, final); } catch (e) { if (had) await rename(old, final).catch(() => {}); throw e; }
+  try { await renameRetry(inc, final); } catch (e) { if (had) await renameRetry(old, final).catch(() => {}); throw e; }
   await rm(old, rmOpts).catch(() => {});
   return had;
 }
@@ -83,7 +84,10 @@ const names = async (lib: string) => (await readdir(lib, { withFileTypes: true }
 async function clean(lib: string): Promise<void> {
   for (const e of await readdir(lib).catch(() => [] as string[])) {
     const m = /^\.(?:incoming|old)-(\d+)-/.exec(e);
-    if (m && Date.now() - Number(m[1]) > 3_600_000) await rm(join(lib, e), rmOpts).catch(() => {});
+    if (!m || Date.now() - Number(m[1]) <= 3_600_000) continue;
+    const owner = /^\.old-.*\.([a-z0-9-]+)$/.exec(e)?.[1]; // swapIn's; the delete route's .old- has no name and always goes
+    if (owner && !(await exists(join(lib, owner)).catch(() => true))) continue;
+    await rm(join(lib, e), rmOpts).catch(() => {});
   }
 }
 

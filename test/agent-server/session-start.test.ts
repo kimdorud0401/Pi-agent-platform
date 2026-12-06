@@ -396,6 +396,24 @@ test("extensions: 붙인 확장은 -e 경로로, 없거나 깨진 것은 log 한
   assert.equal((await specOf()).extensions, undefined);
 });
 
+test("extensions: 보관함의 이름이 링크면 건너뛰고 -e 경로에도 마운트에도 넣지 않음", async (t) => {
+  const { startWith, load, meta, p, writeProfile } = startSetup();
+  putExt(p, "f1", { kind: "file", file: "a.ts", entry: "a.ts" }, { "a.ts": "" });
+  const host = mkdtempSync(path.join(tmpdir(), "ss-host-"));
+  dirs.push(host);
+  writeFileSync(path.join(host, "a.ts"), "");
+  writeFileSync(path.join(host, "meta.json"), JSON.stringify({ kind: "file", file: "a.ts", entry: "a.ts" }));
+  try { symlinkSync(host, path.join(p.extensionLibrary, "lnk"), "junction"); } catch { return void t.skip("cannot create a directory link"); }
+  writeProfile({ isolation: "container", tools: ["read"], extensions: ["lnk", "f1"] });
+  const container = { runtime: ["x"], image: "i", network: "n", user: "1:1", memory: "1g", pids: 1, extraArgs: [], serverTag: "t" };
+  const m = meta(), logs: string[] = [];
+  mkdirSync(path.join(p.sessionDir("p1", m.id), "pi"), { recursive: true });
+  const spec = await startWith({ container, log: (w) => logs.push(w) }).specFor(await load(), m);
+  assert.deepEqual(spec.extensions, [path.join(p.extensionLibrary, "f1", "a.ts")]);
+  assert.ok(!spec.container!.mounts.some((x) => x.path.startsWith(host) || x.path === path.join(p.extensionLibrary, "lnk")), JSON.stringify(spec.container!.mounts));
+  assert.ok(logs.includes('profile p1: extension "lnk" skipped: 보관함의 확장이 폴더가 아닙니다(링크나 파일은 쓰지 않습니다)'), logs.join("\n"));
+});
+
 test("extensions: 컨테이너 프로파일은 붙인 확장 폴더만 읽기 전용으로 마운트", async () => {
   const { startWith, load, meta, p, writeProfile } = startSetup();
   putExt(p, "f1", { kind: "file", file: "a.ts", entry: "a.ts" }, { "a.ts": "" });

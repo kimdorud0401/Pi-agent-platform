@@ -196,3 +196,18 @@ test("npm 설치: 다른 관문이 임대를 쥐면 409, 임대 없는 running �
   assert.deepEqual([s.state, s.error], ["failed", "1분 안에 끝나지 않아 설치를 멈췄습니다."]);
   assert.ok((await e2.auditLines()).some((l) => l.event === "extension_install_failed" && l.code === "timeout"));
 });
+
+test("보관함 이름: Windows 장치 이름은 400", async () => {
+  const e = await env();
+  for (const n of ["con", "nul", "com1", "lpt1"]) assert.equal((await upload(e, n)).status, 400, n);
+  assert.equal((await e.call("POST", `${U}/aux/install`, e.k.admin, { package: "pi-ext-a", version: "1.0.0" })).status, 400);
+});
+
+test("교체에서 남은 .old- 폴더: 그 이름의 폴더가 없으면(되돌리기 실패) 한 시간이 지나도 지우지 않음", async () => {
+  const e = await env();
+  await upload(e, "has-me");
+  const aged = `.old-${Date.now() - 2 * 3_600_000}-00000000-0000-0000-0000-000000000000`;
+  for (const d of [`${aged}.keep-me`, `${aged}.has-me`, aged]) { mkdirSync(path.join(lib(e), d)); writeFileSync(path.join(lib(e), d, "x.ts"), ""); }
+  assert.equal((await upload(e, "other")).status, 200); // an upload cleans the library first
+  assert.deepEqual(readdirSync(lib(e)).filter((n) => n.startsWith(".old-")), [`${aged}.keep-me`]);
+});

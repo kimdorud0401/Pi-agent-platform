@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
 import { DELEGATE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
-import { capOf, head, tail } from "../../src/agent-server/orchestration.ts";
+import { capOf, head, RESULT_MAX, resultJson, tail } from "../../src/agent-server/orchestration.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -156,8 +156,11 @@ test("답이 30,000자를 넘으면 잘라서 그렇다고 적고, 여러 태스
   assert.equal(result(one)[0]!.text, `echo: ${"y".repeat(29_994)}\n[잘림: 전체 30106자 중 앞 30000자. 전체는 그 세션에서 읽을 수 있다]`);
   assert.ok(!one.includes("\n  "), "no indentation");
   const five = await delegate([1, 2, 3, 4, 5].map((n) => ({ title: `t${n}`, prompt: "y".repeat(30_100) })));
-  for (const x of result(five)) assert.ok(x.text.endsWith("\n[잘림: 전체 30106자 중 앞 24000자. 전체는 그 세션에서 읽을 수 있다]"), x.text.slice(-80));
-  assert.ok(five.length < 121_000, String(five.length));
+  for (const x of result(five)) {
+    const m = /\n\[잘림: 전체 30106자 중 앞 (\d+)자\. 전체는 그 세션에서 읽을 수 있다\]$/.exec(x.text);
+    assert.ok(m && Number(m[1]) > 23_800 && Number(m[1]) <= 24_000 && x.text.length === Number(m[1]) + m[0].length, x.text.slice(-80));
+  }
+  assert.ok(five.length <= RESULT_MAX, String(five.length)); // titles, states, sessions and notices included
   assert.deepEqual([capOf(1), capOf(4), capOf(5), capOf(20)], [30_000, 30_000, 24_000, 6_000]);
 });
 
@@ -545,4 +548,124 @@ test("메시지를 받지 못한 자식이라도 사람이 보낸 턴이 걸려 
   assert.ok(x!.session && existsSync(metaOf(p, x!.session)));
   assert.equal((await human!).text, "echo: __slowtext__");
   assert.equal((await m.tasks("p1", s.id))[0]!.session, x!.session);
+});
+
+test("결과 전체는 제목·까닭·잘림 안내·JSON 표기까지 RESULT_MAX 안: 태스크가 아주 많고 글에 이스케이프할 문자가 많아도", () => {
+  const title = `"\\${"제목😀".repeat(30)}`;
+  const many = Array.from({ length: 1000 }, (_, i) => ({ title, state: i % 2 ? "done" as const : "failed" as const, session: "0123456789abcdef0123456789abcdef0123", text: '"\n\\'.repeat(20_000) }));
+  for (const rs of [many, many.slice(0, 7), many.slice(0, 1)]) {
+    const out = resultJson(rs);
+    assert.ok(out.length <= RESULT_MAX, `${rs.length}: ${out.length}`);
+    const back = JSON.parse(out).tasks as { title: string; state: string; session: string; text: string }[];
+    assert.deepEqual(back.map((x) => [x.state, x.session]), rs.map((x) => [x.state, x.session]));
+    for (const x of back) assert.ok(x.title.isWellFormed() && x.text.isWellFormed());
+  }
+  const one = JSON.parse(resultJson([{ title: "t", state: "done", text: "short" }])).tasks;
+  assert.deepEqual(one, [{ title: "t", state: "done", text: "short" }]);
+});
+
+test("기록 파일을 읽지 못하면(깨진 JSON, 폴더, 링크) 맡기기를 거절하고 파일을 그대로 두며, 목록은 200과 읽은 만큼(빈 목록)", async () => {
+  const { mk, specs, p } = setup();
+  const logs: string[] = [];
+  const m = mk({ orchestration: ORCH, log: (l) => logs.push(l) });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  const file = path.join(p.sessionDir("p1", s.id), "tasks.json");
+  const refused = /^Error: the tasks record of this session \(tasks\.json\) cannot be read; nothing was delegated$/;
+  writeFileSync(file, "{ not json");
+  assert.deepEqual(await m.tasks("p1", s.id), []);
+  await assert.rejects(delegate([{ title: "a", prompt: "x" }]), refused);
+  assert.equal(readFileSync(file, "utf8"), "{ not json");
+  rmSync(file);
+  mkdirSync(file);
+  assert.deepEqual(await m.tasks("p1", s.id), []);
+  await assert.rejects(delegate([{ title: "a", prompt: "x" }]), refused);
+  assert.equal((await m.list("p1")).length, 1); // no child was made
+  assert.ok(logs.some((l) => l.startsWith(`delegate: tasks record of p1/${s.id} cannot be read: `)), logs.join("\n"));
+  rmSync(file, { recursive: true });
+  // A link to another session's record is never followed.
+  const other = await parent(m, specs);
+  await other.delegate([{ title: "남의 것", prompt: "x" }]);
+  try { symlinkSync(path.join(p.sessionDir("p1", other.s.id), "tasks.json"), file); } catch { return; } // no symlink right on this machine
+  assert.deepEqual(await m.tasks("p1", s.id), []);
+  await assert.rejects(delegate([{ title: "a", prompt: "x" }]), refused);
+});
+
+test("기록의 선택 칸도 타입을 보고(틀리면 그 항목을 거른다), 응답에는 정해진 칸만 싣는다", async () => {
+  const { mk, specs, p } = setup();
+  const m = mk({ orchestration: ORCH });
+  await m.start();
+  const { s } = await parent(m, specs);
+  const at = new Date().toISOString();
+  writeFileSync(path.join(p.sessionDir("p1", s.id), "tasks.json"), JSON.stringify({ tasks: [
+    { id: "a", title: "t", state: "failed", createdAt: at, reason: {} },
+    { id: "b", title: "t", state: "done", createdAt: at, session: 5 },
+    { id: "c", title: "t", state: "done", createdAt: at, endedAt: 1 },
+    { id: "d", title: "t", state: "done", createdAt: at, startedAt: [] },
+    { id: "e", title: "t", state: "failed", createdAt: at, startedAt: at, endedAt: at, session: "s", reason: "r", extra: "x", now: "n" },
+  ] }));
+  assert.deepEqual(await m.tasks("p1", s.id), [{ id: "e", title: "t", state: "failed", createdAt: at, startedAt: at, endedAt: at, session: "s", reason: "r" }]);
+});
+
+test("기록을 쓰지 못하면 메모리의 기록을 버리지 않아 다음 호출의 합계가 유지된다", async () => {
+  const { mk, specs, p } = setup();
+  const m = mk({ orchestration: { ...ORCH, maxChildren: 2 } });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  const file = path.join(p.sessionDir("p1", s.id), "tasks.json");
+  const ctl = new AbortController();
+  const run = delegate([{ title: "a", prompt: "__hang__" }], ctl.signal);
+  await until(async () => (await m.tasks("p1", s.id))[0]?.state === "running");
+  rmSync(file);
+  mkdirSync(file); // every write from here fails
+  ctl.abort();
+  assert.equal(result(await run)[0]!.state, "stopped");
+  rmSync(file, { recursive: true }); // the file is gone: only memory knows the task
+  assert.deepEqual((await m.tasks("p1", s.id)).map((t) => t.state), ["stopped"]);
+  await assert.rejects(delegate([{ title: "b", prompt: "x" }, { title: "c", prompt: "x" }]), /at most 2 tasks per session; 1 already delegated/);
+  assert.equal(result(await delegate([{ title: "b", prompt: "x" }]))[0]!.state, "done");
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).tasks.map((t: any) => t.title), ["a", "b"]); // written again once it can be
+});
+
+test("알려진 오류만 까닭에 그대로 싣고, 그 밖의 내부 오류는 internal error로 바꾸고 원문은 로그에", async () => {
+  const { mk, specs } = setup();
+  const logs: string[] = [];
+  const m = mk({ orchestration: ORCH, log: (l) => logs.push(l) });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  let fail: Error = new Error("EACCES: permission denied, mkdir 'C:\\secret\\place'");
+  (m as any).create = async () => { throw fail; };
+  const [x] = result(await delegate([{ title: "a", prompt: "x" }]));
+  assert.deepEqual([x!.state, x!.text], ["failed", "internal error"]);
+  assert.equal((await m.tasks("p1", s.id))[0]!.reason, "internal error");
+  assert.ok(logs.some((l) => l.includes("C:\\secret\\place")), logs.join("\n"));
+  fail = Object.assign(new Error(`workspace "w" is not an existing directory`), { statusCode: 422 });
+  const [y] = result(await delegate([{ title: "b", prompt: "x" }]));
+  assert.equal(y!.text, `workspace "w" is not an existing directory`);
+});
+
+test("서버를 멈추면 도는 맡김이 멈추고 마지막 기록이 쓰인 뒤에 끝난다", async () => {
+  const { mk, specs, p } = setup();
+  const m = mk({ orchestration: { ...ORCH, maxParallel: 2 } });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  const run = delegate([{ title: "a", prompt: "__hang__" }, { title: "b", prompt: "__hang__" }, { title: "c", prompt: "x" }]);
+  await until(async () => (await m.tasks("p1", s.id)).filter((t) => t.state === "running").length === 2);
+  await sleep(200);
+  await m.stop();
+  const file = JSON.parse(readFileSync(path.join(p.sessionDir("p1", s.id), "tasks.json"), "utf8"));
+  assert.deepEqual(file.tasks.map((t: any) => t.state), ["stopped", "stopped", "stopped"]);
+  assert.deepEqual(result(await run).map((x) => x.state), ["stopped", "stopped", "stopped"]);
+});
+
+test("한 번의 맡김이 만든 자식은 맡긴 순서대로 만든 시각이 늘고, 세션 목록도 그 순서다", async () => {
+  const { mk, specs } = setup();
+  const m = mk({ orchestration: { ...ORCH, maxParallel: 3 } });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  const r = result(await delegate([1, 2, 3, 4, 5, 6, 7].map((n) => ({ title: `t${n}`, prompt: "x" }))));
+  const kids = (await m.list("p1")).filter((x) => x.parent === s.id);
+  assert.deepEqual(kids.map((k) => k.id), r.map((x) => x.session));
+  const at = kids.map((k) => Date.parse(k.createdAt));
+  assert.ok(at.every((t, i) => i === 0 || t > at[i - 1]!), kids.map((k) => k.createdAt).join(" "));
 });

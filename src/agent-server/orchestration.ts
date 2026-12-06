@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
-import { readJson, writeJson } from "../shared/json-file.ts";
+import { writeJson } from "../shared/json-file.ts";
 import { cleanName, NAME_MAX } from "../shared/names.ts";
 import type { SessionMeta } from "../shared/types.ts";
 import { TimeoutError } from "./session-runner.ts";
@@ -13,27 +14,32 @@ export type TaskState = "queued" | "running" | "done" | "failed" | "stopped" | "
 export type TaskRecord = { id: string; title: string; session?: string; state: TaskState; createdAt: string; startedAt?: string; endedAt?: string; now?: string; reason?: string };
 export type TaskResult = { title: string; state: TaskState; session?: string; text: string };
 
-// TEXT_MAX per task, RESULT_MAX for all the answers of one call together (the parent's context holds them).
+// TEXT_MAX per answer, RESULT_MAX for the whole tool result of one call (the parent's context holds it).
 export const TEXT_MAX = 30_000, RESULT_MAX = 120_000, NOW_MAX = 200, PROMPT_MAX = 1_000_000;
-export const RESTARTED = "agent server restarted", NOT_STARTED = "stopped before it started";
+export const RESTARTED = "agent server restarted", NOT_STARTED = "stopped before it started", INTERNAL = "internal error";
 const iso = () => new Date().toISOString();
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const status = (statusCode: number, m: string) => Object.assign(new Error(m), { statusCode });
+// The agent server's rule for HTTP answers (http.ts): only an Error with a 4xx/5xx statusCode carries text meant for the caller.
+const known = (e: unknown): e is Error => { const c = (e as { statusCode?: unknown } | null)?.statusCode; return e instanceof Error && Number.isInteger(c) && (c as number) >= 400 && (c as number) <= 599; };
+const UNREADABLE = "the tasks record of this session (tasks.json) cannot be read; nothing was delegated";
 
 type Deps = {
   sessionDir: (profile: string, id: string) => string;
   get: (profile: string, id: string) => Promise<SessionMeta>;
-  create: (input: { profile: string; owner: string; lot?: string; workspace?: string; group?: string; name: string; parent: string; task: string }) => Promise<SessionMeta>;
+  create: (input: { profile: string; owner: string; lot?: string; workspace?: string; group?: string; name: string; parent: string; task: string; createdAt: string }) => Promise<SessionMeta>;
   send: (profile: string, id: string, message: string, opts: SendOptions) => Promise<SendResult>;
   release: (profile: string, id: string) => Promise<void>; // the child's process goes down; session and conversation stay
   discard: (profile: string, id: string) => Promise<boolean>; // a child that never got its message: process and folder go (true), unless in use or held elsewhere
   log?: (line: string) => void;
 };
 // The live state of one parent: its record (the file's list), its users (delegate calls in progress), its run slots,
-// `halt` (stops every call of this parent: its deletion) and `done` (resolves when the last call ended).
-type Rec = { tasks: TaskRecord[]; users: number; running: number; wake: (() => void)[]; writeQ: Promise<void>; halt: AbortController; done: Promise<void>; ended: () => void };
+// `halt` (stops every call of this parent: its deletion) and `done` (resolves when the last call ended). failed: the last write
+// failed (the record then stays in memory); lastAt: the createdAt of its newest child, so children of one call sort in task order.
+type Rec = { tasks: TaskRecord[]; users: number; running: number; wake: (() => void)[]; writeQ: Promise<void>; halt: AbortController; done: Promise<void>; ended: () => void; failed: boolean; lastAt: number };
 
 function parseTasks(a: { tasks?: unknown }): { title: string; prompt: string }[] {
-  const bad = () => new Error(`tasks must be a non-empty array of { title, prompt } (title not empty, a longer one is cut to ${NAME_MAX} characters; prompt not empty, at most ${PROMPT_MAX} characters)`);
+  const bad = () => status(400, `tasks must be a non-empty array of { title, prompt } (title not empty, a longer one is cut to ${NAME_MAX} characters; prompt not empty, at most ${PROMPT_MAX} characters)`);
   if (!Array.isArray(a.tasks) || !a.tasks.length) throw bad();
   return a.tasks.map((t: any) => {
     const title = typeof t?.title === "string" ? cleanName(t.title, NAME_MAX) : "";
@@ -48,15 +54,46 @@ export const head = (s: string, n: number) => (s.length <= n ? s : s.slice(0, hi
 export const tail = (s: string, n: number) => { const t = s.slice(-n); return t.length < s.length && low(t.charCodeAt(0)) ? t.slice(1) : t; };
 // The cap of each answer of one call: TEXT_MAX, less when many tasks share RESULT_MAX.
 export const capOf = (count: number) => Math.min(TEXT_MAX, Math.floor(RESULT_MAX / Math.max(1, count)));
-const cut = (text: string, cap: number) => {
-  if (text.length <= cap) return text;
-  const kept = head(text, cap);
-  return `${kept}\n[잘림: 전체 ${text.length}자 중 앞 ${kept.length}자. 전체는 그 세션에서 읽을 수 있다]`;
+const jlen = (s: string) => JSON.stringify(s).length - 2; // the characters `s` takes inside a JSON string
+// The longest head of `s` (whole code points) that takes at most `room` characters inside a JSON string.
+const fitHead = (s: string, room: number): string => {
+  let used = 0, end = 0;
+  for (const ch of s) { const l = jlen(ch); if (used + l > room) break; used += l; end += ch.length; }
+  return s.slice(0, end);
 };
+// The text whole, else its head (at most `cap` characters) and the cut notice, at most `room` JSON characters together.
+// Without room even for the notice (hundreds of tasks in one call) nothing is left.
+const cut = (text: string, cap: number, room: number): string => {
+  if (text.length <= cap && jlen(text) <= room) return text;
+  const note = (k: number) => `\n[잘림: 전체 ${text.length}자 중 앞 ${k}자. 전체는 그 세션에서 읽을 수 있다]`;
+  const left = room - jlen(note(text.length)); // the notice with the longest count it can carry
+  if (left < 0) return "";
+  const kept = fitHead(head(text, cap), left);
+  return kept + note(kept.length);
+};
+// The tool result of one call: {"tasks":[...]} without indentation, at most RESULT_MAX characters with titles, states, sessions, texts and
+// notices. Each entry gets an equal share; its text (answer or reason) is cut to fit (and to capOf), a title only when nothing else fits.
+export function resultJson(results: TaskResult[]): string {
+  const share = Math.floor((RESULT_MAX - '{"tasks":[]}'.length) / Math.max(1, results.length)), cap = capOf(results.length);
+  return JSON.stringify({ tasks: results.map((x) => {
+    const bare = { title: x.title, state: x.state, ...(x.session ? { session: x.session } : {}), text: "" };
+    const over = JSON.stringify(bare).length + 1 - share; // + its comma
+    if (over > 0) return { ...bare, title: fitHead(x.title, jlen(x.title) - over) };
+    return { ...bare, text: cut(x.text, cap, -over) };
+  }) });
+}
 const STATES = new Set<string>(["queued", "running", "done", "failed", "stopped", "timeout"]);
-// The file sits in a folder the agent can write: an entry without the record's shape is left out instead of breaking the list.
-const wellFormed = (t: any): t is TaskRecord =>
-  !!t && typeof t === "object" && !Array.isArray(t) && typeof t.id === "string" && typeof t.title === "string" && STATES.has(t.state) && typeof t.createdAt === "string";
+const OPTIONAL = ["session", "startedAt", "endedAt", "reason"] as const;
+// The file sits in a folder the agent can write: an entry without the record's shape (a wrong type in any field) is left out instead
+// of breaking the list, and only the record's fields are kept.
+const parseRecord = (t: any): TaskRecord | null => {
+  const str = (v: unknown) => typeof v === "string";
+  if (!t || typeof t !== "object" || Array.isArray(t) || !str(t.id) || !str(t.title) || !STATES.has(t.state) || !str(t.createdAt)) return null;
+  if (OPTIONAL.some((k) => t[k] !== undefined && !str(t[k]))) return null;
+  const r: TaskRecord = { id: t.id, title: t.title, state: t.state, createdAt: t.createdAt };
+  for (const k of OPTIONAL) if (t[k] !== undefined) r[k] = t[k];
+  return r;
+};
 // A record in a file but not in memory was written by an earlier process: what ran then was cut by the restart. now is memory only.
 const settled = ({ now: _now, ...t }: TaskRecord): TaskRecord => (t.state === "queued" || t.state === "running" ? { ...t, state: "failed", reason: RESTARTED } : t);
 
@@ -64,11 +101,29 @@ const settled = ({ now: _now, ...t }: TaskRecord): TaskRecord => (t.state === "q
 export function createOrchestration(cfg: OrchestrationConfig, d: Deps) {
   const recs = new Map<string, Rec>();
   const flushing = new Map<string, Promise<void>>(); // last writes of records that left memory: a reload waits for them
+  const unsaved = new Map<string, TaskRecord[]>(); // records whose last write failed: they stay here, so the next call keeps its count
+  const warned = new Set<string>(); // records reported unreadable in the log (once per parent until it reads again)
+  const calls = new Set<Promise<unknown>>(); // delegate calls in progress (server stop waits for them)
   const file = (profile: string, id: string) => path.join(d.sessionDir(profile, id), "tasks.json");
-  const readFile = async (profile: string, id: string): Promise<TaskRecord[]> => {
-    await flushing.get(`${profile}/${id}`);
-    const j = await readJson<{ tasks?: unknown }>(file(profile, id)).catch(() => null);
-    return Array.isArray(j?.tasks) ? j.tasks.filter(wellFormed).map(settled) : [];
+  // The record outside memory. A missing file is an empty record; anything else that cannot be read (not a regular file: a link is never
+  // followed; not JSON; no tasks array) is `bad`, never an empty record that a write would then replace.
+  const load = async (profile: string, id: string): Promise<{ tasks: TaskRecord[]; bad?: unknown }> => {
+    const key = `${profile}/${id}`;
+    await flushing.get(key);
+    const kept = unsaved.get(key);
+    if (kept) return { tasks: kept.map((t) => ({ ...t })) };
+    try {
+      const f = file(profile, id);
+      if (!(await lstat(f)).isFile()) throw Object.assign(new Error("not a regular file"), { code: "ENOTREG" });
+      const j = JSON.parse(await readFile(f, "utf8"));
+      if (!Array.isArray(j?.tasks)) throw Object.assign(new Error("no tasks array"), { code: "ENOTASKS" });
+      warned.delete(key);
+      return { tasks: j.tasks.map(parseRecord).filter((t: TaskRecord | null): t is TaskRecord => !!t).map(settled) };
+    } catch (e: any) {
+      if (e?.code === "ENOENT") return { tasks: [] };
+      if (!warned.has(key)) { warned.add(key); d.log?.(`delegate: tasks record of ${key} cannot be read: ${e?.code ?? msg(e)}`); }
+      return { tasks: [], bad: e };
+    }
   };
   const opening = new Map<string, Promise<Rec>>();
   // Every concurrent call of one parent shares one Rec: the count check and the push run with no await between them.
@@ -78,10 +133,11 @@ export function createOrchestration(cfg: OrchestrationConfig, d: Deps) {
     if (have) { have.users++; return Promise.resolve(have); }
     let p = opening.get(key);
     if (!p) {
-      p = readFile(profile, id).then((tasks) => {
+      p = load(profile, id).then(({ tasks, bad }) => {
+        if (bad) throw status(500, UNREADABLE);
         let ended!: () => void;
         const done = new Promise<void>((res) => (ended = res));
-        const r: Rec = { tasks, users: 0, running: 0, wake: [], writeQ: Promise.resolve(), halt: new AbortController(), done, ended };
+        const r: Rec = { tasks, users: 0, running: 0, wake: [], writeQ: Promise.resolve(), halt: new AbortController(), done, ended, failed: false, lastAt: 0 };
         recs.set(key, r);
         return r;
       })
@@ -91,13 +147,15 @@ export function createOrchestration(cfg: OrchestrationConfig, d: Deps) {
     return p.then((r) => { r.users++; return r; });
   };
   const save = (r: Rec, profile: string, id: string) => {
-    r.writeQ = r.writeQ.then(() => writeJson(file(profile, id), { tasks: r.tasks.map(({ now: _now, ...t }) => t) })).catch((e) => d.log?.(`delegate: tasks record of ${profile}/${id} not written: ${e?.code ?? msg(e)}`));
+    r.writeQ = r.writeQ.then(() => writeJson(file(profile, id), { tasks: r.tasks.map(({ now: _now, ...t }) => t) })).then(
+      () => { r.failed = false; },
+      (e) => { r.failed = true; d.log?.(`delegate: tasks record of ${profile}/${id} not written: ${e?.code ?? msg(e)}`); });
   };
   const close = (r: Rec, profile: string, id: string) => {
     if (--r.users > 0) return;
     const key = `${profile}/${id}`;
     if (recs.get(key) === r) recs.delete(key);
-    const w = r.writeQ;
+    const w = r.writeQ.then(() => { if (r.failed) unsaved.set(key, r.tasks.map(({ now: _now, ...t }) => t)); else unsaved.delete(key); });
     flushing.set(key, w);
     void w.finally(() => { if (flushing.get(key) === w) flushing.delete(key); });
     r.ended();
@@ -113,8 +171,16 @@ export function createOrchestration(cfg: OrchestrationConfig, d: Deps) {
     return true;
   };
   const free = (r: Rec) => { r.running--; for (const w of r.wake.splice(0)) w(); };
+  // A known error's text as it is; anything else (a file path in a file system error, say) is "internal error", the text goes to the log.
+  const reasonOf = (e: unknown, where: string): string => {
+    if (known(e)) return e.message;
+    d.log?.(`delegate: ${INTERNAL} in ${where}: ${msg(e)}`);
+    return INTERNAL;
+  };
+  // Slots are taken in task order (FIFO wake), and this runs right after one: children of one call get rising createdAt in task order.
+  const stamp = (r: Rec) => { r.lastAt = Math.max(Date.now(), r.lastAt + 1); return new Date(r.lastAt).toISOString(); };
 
-  async function runOne(r: Rec, parent: SessionMeta, e: TaskRecord, prompt: string, signal: AbortSignal, cap: number): Promise<TaskResult> {
+  async function runOne(r: Rec, parent: SessionMeta, e: TaskRecord, prompt: string, signal: AbortSignal): Promise<TaskResult> {
     const { profile, id } = parent;
     const end = (state: TaskState, reason?: string): TaskResult => {
       Object.assign(e, { state, endedAt: iso(), now: undefined }, reason ? { reason } : {});
@@ -137,8 +203,8 @@ export function createOrchestration(cfg: OrchestrationConfig, d: Deps) {
       try {
         // The parent's working folder: its lot's, its workspace, else its own session folder (a free session's cwd).
         const where = parent.lot ? { lot: parent.lot } : { workspace: parent.workspace ?? d.sessionDir(profile, id) };
-        child = await d.create({ profile, owner: parent.owner, ...where, ...(parent.group ? { group: parent.group } : {}), name: e.title, parent: id, task: e.title });
-      } catch (err) { return end("failed", msg(err)); }
+        child = await d.create({ profile, owner: parent.owner, ...where, ...(parent.group ? { group: parent.group } : {}), name: e.title, parent: id, task: e.title, createdAt: stamp(r) });
+      } catch (err) { return signal.aborted ? end("stopped", NOT_STARTED) : end("failed", reasonOf(err, `${profile}/${id}`)); }
       e.session = child.id;
       d.log?.(`delegate profile=${profile} parent=${id} child=${child.id} owner=${encodeURIComponent(parent.owner)}`); // the gateway's audit never sees this session's creation
       if (signal.aborted) return await unsent("stopped", NOT_STARTED);
@@ -154,33 +220,45 @@ export function createOrchestration(cfg: OrchestrationConfig, d: Deps) {
           },
         });
         end("done");
-        return { title: e.title, state: "done", session: child.id, text: cut(res.text, cap) };
+        return { title: e.title, state: "done", session: child.id, text: res.text };
       } catch (err) {
         const state = err instanceof TimeoutError ? "timeout" : signal.aborted || msg(err) === "run aborted" ? "stopped" : "failed";
-        // Not sent: stopped while the child's process started, no free slot (BusyError), the server draining or stopping.
-        if (!sent) return await unsent(state, state === "stopped" ? NOT_STARTED : msg(err));
-        return end(state, msg(err));
+        const reason = reasonOf(err, `${profile}/${child.id}`);
+        // Not sent: any failure before the message reached the child's process (stopped while it started, no free slot, the server
+        // draining or stopping, a start that failed).
+        if (!sent) return await unsent(state, state === "stopped" ? NOT_STARTED : reason);
+        return end(state, reason);
       } finally {
         if (e.session) await d.release(profile, child.id).catch(() => {});
       }
     } finally { free(r); }
   }
 
-  // The tool call of one parent session: all tasks run (cfg.maxParallel at a time per parent), the answer is every task's result.
-  async function handle(profile: string, parentId: string, args: { tasks?: unknown }, signal: AbortSignal): Promise<string> {
-    const tasks = parseTasks(args);
-    const parent = await d.get(profile, parentId);
-    const r = await open(profile, parentId);
-    try {
-      const used = r.tasks.length;
-      if (used + tasks.length > cfg.maxChildren) throw new Error(`at most ${cfg.maxChildren} tasks per session; ${used} already delegated`);
-      const entries: TaskRecord[] = tasks.map((t) => ({ id: randomUUID(), title: t.title, state: "queued", createdAt: iso() }));
-      r.tasks.push(...entries);
-      save(r, profile, parentId);
-      const sig = AbortSignal.any([signal, r.halt.signal]), cap = capOf(entries.length);
-      const results = await Promise.all(entries.map((e, i) => runOne(r, parent, e, tasks[i]!.prompt, sig, cap)));
-      return JSON.stringify({ tasks: results });
-    } finally { close(r, profile, parentId); }
+  // The tool call of one parent session: all tasks run (cfg.maxParallel at a time per parent), the answer is every task's result
+  // (resultJson). An error the tool shows is a known one (statusCode) or "internal error".
+  function handle(profile: string, parentId: string, args: { tasks?: unknown }, signal: AbortSignal): Promise<string> {
+    const p = (async () => {
+      try {
+        const tasks = parseTasks(args);
+        const parent = await d.get(profile, parentId);
+        const r = await open(profile, parentId);
+        try {
+          const used = r.tasks.length;
+          if (used + tasks.length > cfg.maxChildren) throw status(409, `at most ${cfg.maxChildren} tasks per session; ${used} already delegated`);
+          const entries: TaskRecord[] = tasks.map((t) => ({ id: randomUUID(), title: t.title, state: "queued", createdAt: iso() }));
+          r.tasks.push(...entries);
+          save(r, profile, parentId);
+          const sig = AbortSignal.any([signal, r.halt.signal]);
+          return resultJson(await Promise.all(entries.map((e, i) => runOne(r, parent, e, tasks[i]!.prompt, sig))));
+        } finally { close(r, profile, parentId); }
+      } catch (e) {
+        throw known(e) ? e : new Error(reasonOf(e, `${profile}/${parentId}`));
+      }
+    })();
+    calls.add(p);
+    const untrack = () => { calls.delete(p); };
+    p.then(untrack, untrack);
+    return p;
   }
 
   // Before a parent is deleted: its delegate calls stop (no new child is made), every task has ended and the record is written.
@@ -192,15 +270,25 @@ export function createOrchestration(cfg: OrchestrationConfig, d: Deps) {
     await flushing.get(key);
   }
 
-  // Memory while a call of this parent runs (now included), else the file; never writes.
-  async function list(profile: string, id: string): Promise<TaskRecord[]> {
-    const r = recs.get(`${profile}/${id}`);
-    return r ? r.tasks.map((t) => ({ ...t })) : readFile(profile, id);
+  // Server stop: every call stops now (halt of every parent); idle() then waits, at most ms, for them to end and their records to be written.
+  const stopAll = () => { for (const r of recs.values()) r.halt.abort(); };
+  async function idle(ms: number): Promise<void> {
+    let t: NodeJS.Timeout | undefined;
+    const all = (async () => { await Promise.allSettled([...calls]); await Promise.allSettled([...flushing.values()]); })();
+    await Promise.race([all, new Promise<void>((res) => { t = setTimeout(res, ms); t.unref(); })]);
+    clearTimeout(t);
   }
 
-  const forget = (profile: string, id: string) => { recs.delete(`${profile}/${id}`); };
+  // Memory while a call of this parent runs (now included) or after its write failed, else the file (an unreadable one: what could be
+  // read, nothing, and a line in the log); never writes.
+  async function list(profile: string, id: string): Promise<TaskRecord[]> {
+    const r = recs.get(`${profile}/${id}`);
+    return r ? r.tasks.map((t) => ({ ...t })) : (await load(profile, id)).tasks;
+  }
 
-  return { handle, list, forget, halt };
+  const forget = (profile: string, id: string) => { const key = `${profile}/${id}`; recs.delete(key); unsaved.delete(key); warned.delete(key); };
+
+  return { handle, list, forget, halt, stopAll, idle };
 }
 
 // The [일 나눠 맡기기] block of the system prompt.

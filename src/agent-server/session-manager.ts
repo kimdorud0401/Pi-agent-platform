@@ -65,6 +65,7 @@ type Held = {
 
 const RUN_DIR_MARKER = RUN_DIR_MARKERS.agent;
 const CLOCK_WARN_MS = 5000;
+const ORCH_STOP_MS = 3000; // how long a stop waits for delegate calls to end and write their records
 const MiB = 1024 * 1024;
 export const UPLOAD_MAX = 5 * MiB, UPLOAD_FILES = 20, UPLOAD_TOTAL = 50 * MiB;
 const status = (statusCode: number, m: string) => Object.assign(new Error(m), { statusCode });
@@ -228,9 +229,12 @@ export class SessionManager {
 
   async stop(): Promise<void> {
     this.stopped = true; // from here on nothing new may take a lease
+    this.orch.stopAll(); // delegate calls stop their children now, so the tasks end as stopped
     // Timers keep running until everything is settled: a slow acquire or drop must not let held leases expire.
     await Promise.allSettled([...this.acquiring.values()]); // an acquire in flight ends up in `held` and is dropped below
     await Promise.all([...this.held.values()].map((h) => this.drop(h)));
+    await Promise.all([...this.releasing.values()]);
+    await this.orch.idle(ORCH_STOP_MS); // their unsent children go and their records are written (leases still renew meanwhile)
     await Promise.all([...this.releasing.values()]);
     for (const t of this.timers.splice(0)) clearInterval(t);
     this.leases.stop();
@@ -394,8 +398,8 @@ export class SessionManager {
   }
 
   // The answer is the meta plus free: true for a free profile's session (for the gateway's audit; never written to meta.json).
-  // parent, task: set only by the delegate tool (orchestration.ts); the internal HTTP body cannot carry them.
-  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[]; workspace?: string; group?: string; parent?: string; task?: string }): Promise<SessionMeta & { free?: true }> {
+  // parent, task, createdAt: set only by the delegate tool (orchestration.ts); the internal HTTP body cannot carry them.
+  async create(input: { profile: string; id?: string; owner: string; lot?: string; name?: string; extraPaths?: ExtraPath[]; workspace?: string; group?: string; parent?: string; task?: string; createdAt?: string }): Promise<SessionMeta & { free?: true }> {
     this.notStopped();
     assertName("profile", input.profile);
     if (input.lot !== undefined) assertName("lot", input.lot);
@@ -406,7 +410,7 @@ export class SessionManager {
     const { free } = await this.confinement.checkCreate(profile, { extraPaths: input.extraPaths ?? [], workspace: input.workspace, lot: input.lot });
     const extra = input.extraPaths ?? [];
     if (await readJson<SessionMeta>(this.metaFile(input.profile, id))) throw Object.assign(new Error(`session "${id}" already exists`), { statusCode: 409 });
-    const now = new Date().toISOString();
+    const now = input.createdAt ?? new Date().toISOString();
     const meta: SessionMeta = {
       id, profile: input.profile, owner: input.owner,
       ...(input.lot ? { lot: input.lot } : {}), ...(input.name ? { name: input.name } : {}), ...(extra.length ? { extraPaths: extra } : {}), ...(input.workspace ? { workspace: input.workspace } : {}),

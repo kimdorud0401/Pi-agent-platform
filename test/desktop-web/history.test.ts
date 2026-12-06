@@ -115,3 +115,9 @@ test("a tool call id reused by a later call still marks that call; a doubled res
   assert.deepEqual(tools([call("call_0", "read"), res("call_0"), { role: "user", content: "b" }, call("call_0", "bash"), res("call_0", true, "boom")]), ["read 완료", "bash 실패 [boom]"]);
   assert.deepEqual(tools([call("1", "grep"), res("1"), res("1", true, "late")]), ["grep 완료"]);
 });
+
+test("toolCmd: 문자열 인자(잘린 JSON)는 그대로", async () => {
+  const { toolCmd } = await import("../../desktop/web/src/history.ts");
+  assert.equal(toolCmd('{"a":"b…'), '{"a":"b…');
+  assert.equal(toolCmd(""), undefined);
+});

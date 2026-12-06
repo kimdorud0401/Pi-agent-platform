@@ -1,4 +1,4 @@
-export type Line = { role: "user" | "assistant" | "tool"; text: string; cmd?: string; at?: number; usage?: { input: number; output: number } };
+export type Line = { role: "user" | "assistant" | "tool"; text: string; cmd?: string; err?: string; at?: number; usage?: { input: number; output: number } };
 
 // Strings must match src/agent-server/session-runner.ts (the lot summary prepended to each prompt).
 const SUMMARY_HEAD = "[lot 현황 요약]\n", REQUEST_MARK = "\n\n[요청]\n";
@@ -27,11 +27,19 @@ export function splitAttach(t: string): { message: string; files: string[] } {
 // What a tool call ran, as one string: the shell command itself, or the arguments as JSON.
 export function toolCmd(args: unknown): string | undefined {
   if (args === undefined || args === null) return undefined;
+  if (typeof args === "string") return args || undefined; // a replayed call whose arguments were over the cap arrive as cut JSON text
   const c = (args as { command?: unknown }).command;
   if (typeof c === "string") return c;
   const j = JSON.stringify(args);
   return j === "{}" ? undefined : j;
 }
+
+// A tool result's text parts (Pi puts a thrown error's message there), cut for the screen.
+const ERR_MAX = 2000;
+const errOf = (content: unknown): string => {
+  const t = Array.isArray(content) ? content.map((p) => (p?.type === "text" && typeof p.text === "string" ? p.text : "")).join("\n").trim() : "";
+  return t.length > ERR_MAX ? `${t.slice(0, ERR_MAX)}…` : t;
+};
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 // Pi message fields read defensively (unconfirmed against real Pi): timestamp in ms, assistant usage { input, output, cacheRead, cacheWrite }.
@@ -55,7 +63,7 @@ export function toChat(history: unknown[]): Line[] {
     if (u) sum = { input: (sum?.input ?? 0) + u.input, output: (sum?.output ?? 0) + u.output };
     if (r.role === "compactionSummary") { out.push({ role: "assistant", text: "(이전 대화 요약됨)" }); continue; }
     if (r.role === "toolResult") {
-      if (r.isError === true) out.push({ role: "tool", text: `${typeof r.toolName === "string" ? r.toolName : "도구"} 실패` });
+      if (r.isError === true) { const err = errOf(r.content); out.push({ role: "tool", text: `${typeof r.toolName === "string" ? r.toolName : "도구"} 실패`, ...(err ? { err } : {}) }); }
       continue;
     }
     if (r.role !== "user" && r.role !== "assistant") continue;

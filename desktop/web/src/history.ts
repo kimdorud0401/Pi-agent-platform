@@ -1,4 +1,4 @@
-// err: a failed tool's message (read back from history only; the live tool_end event carries none).
+// err: a failed tool's message (from history, or the live tool_end event).
 export type Line = { role: "user" | "assistant" | "tool"; text: string; cmd?: string; err?: string; at?: number; usage?: { input: number; output: number } };
 
 // Strings must match src/agent-server/session-runner.ts (the lot summary prepended to each prompt).
@@ -28,6 +28,7 @@ export function splitAttach(t: string): { message: string; files: string[] } {
 // What a tool call ran, as one string: the shell command itself, or the arguments as JSON.
 export function toolCmd(args: unknown): string | undefined {
   if (args === undefined || args === null) return undefined;
+  if (typeof args === "string") return args || undefined; // a replayed call whose arguments were over the cap arrive as cut JSON text
   const c = (args as { command?: unknown }).command;
   if (typeof c === "string") return c;
   const j = JSON.stringify(args);

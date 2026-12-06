@@ -83,3 +83,18 @@ test("toolCmd: 셸 명령은 그대로, 다른 인자는 JSON, 빈 인자는 없
   assert.equal(toolCmd({}), undefined);
   assert.equal(toolCmd(undefined), undefined);
 });
+
+test("실패한 도구 결과의 글은 err로 싣고 2000자에서 자른다", () => {
+  const [a, b] = toChat([
+    { role: "toolResult", toolName: "bash", isError: true, content: [{ type: "text", text: "boom" }, { type: "text", text: "line2" }] },
+    { role: "toolResult", toolName: "bash", isError: true, content: [{ type: "text", text: "x".repeat(2500) }] },
+  ]);
+  assert.deepEqual(a, { role: "tool", text: "bash 실패", err: "boom\nline2" });
+  assert.equal(b!.err, `${"x".repeat(2000)}…`);
+});
+
+test("toolCmd: 문자열 인자(잘린 JSON)는 그대로", async () => {
+  const { toolCmd } = await import("../../web/src/history.ts");
+  assert.equal(toolCmd('{"a":"b…'), '{"a":"b…');
+  assert.equal(toolCmd(""), undefined);
+});

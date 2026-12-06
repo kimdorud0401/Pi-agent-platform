@@ -49,6 +49,40 @@ export async function sendStream(path: string, body: Record<string, unknown>, on
   if (!ended) throw cut();
 }
 
+// GET the attach stream of a running turn. true: there was a stream (it ended with an end event or closed); false: nothing to attach to
+// (204, 404 from an old server, any other status, no connection). Unlike sendStream a close without an end event is normal here.
+export async function attachStream(path: string, onEvent: (e: unknown) => void, signal?: AbortSignal): Promise<boolean> {
+  let res: Response;
+  try { res = await fetch(path, { credentials: "same-origin", signal }); }
+  catch (e) { if (signal?.aborted) throw e; return false; }
+  if (res.status === 401) onUnauthorized();
+  if (res.status !== 200 || !res.body) { await res.body?.cancel().catch(() => {}); return false; }
+  let ended = false;
+  const sse = parseSse((e) => { if (!ended) { onEvent(e); ended = (e as { type?: string })?.type === "end"; } });
+  const dec = new TextDecoder(), reader = res.body.getReader();
+  try {
+    while (!ended) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sse.push(dec.decode(value, { stream: true }));
+    }
+  } catch (e) { if (signal?.aborted) throw e; }
+  if (!ended) { sse.push(dec.decode()); sse.end(); } else await reader.cancel().catch(() => {});
+  return true;
+}
+
+// The session's Pi history. live: do not wait for a running turn (what it has so far; the answer streaming now is not in it).
+export async function history(base: string, opt: { live?: boolean; signal?: AbortSignal } = {}): Promise<unknown[]> {
+  const res = await fetch(`${base}/messages${opt.live ? "?live=1" : ""}`, { credentials: "same-origin", signal: opt.signal });
+  if (res.status === 401) onUnauthorized();
+  if (!res.ok) {
+    const j = await res.json().catch(() => null) as { error?: string } | null;
+    throw Object.assign(new Error(j?.error ?? `HTTP ${res.status}`), { status: res.status });
+  }
+  const h = await res.json() as unknown[] | { messages: unknown[] };
+  return Array.isArray(h) ? h : h.messages;
+}
+
 export function errText(e: unknown): string {
   const x = e as { status?: number; message?: string };
   if (x.status === 503) return "잠시 후 다시 시도하세요 (503)";

@@ -2692,7 +2692,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 파일의 모든 값이 모든 서비스에 환경 변수로 넘어갑니다. 그래서 4장, 13장, 14장, 15장, 19~21장, 23장의 변수(`MAX_ACTIVE`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CODE_REPOS_FILE`, `SCRIPT_ROOT`, `WIKI_*`, `BRIDGE_*` 등)를 이 파일에 적으면 됩니다. 예시 파일에 주석으로 들어 있는 것도 있습니다. **[바뀜 2026-12-02]** `LIBRARY_ROOTS`도 관문에 넘어가지만 관문의 원본 보기(21장)는 `LIBRARY_SOURCE_VIEW=true`를 함께 적어야 켜집니다. `LIBRARY_ROOTS`만 적어 둔 채로 올리면 원본 보기는 꺼진 채입니다.
 - **`NFS_ROOT`** 기본값은 Windows `C:/nfs`, Linux `data/nfs`(저장소 기준)이고 처음 만들 때 파일에 적힙니다. 다른 폴더(예: `D:/agent-nfs`, `/srv/nfs`)로 바꾸면 다음 실행부터 그곳을 씁니다. 기존 데이터는 옮기지 않으니 직접 옮깁니다. 값을 비우면 다시 기본값을 씁니다.
 - `LOG_ROOT`, `RUN_LOG_DIR`(서비스 로그 폴더)의 기본은 저장소 아래 `data/lot-logs`, `data/run-logs`입니다.
-- 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`, `session-groups`와 로그 폴더)는 실행기가 만듭니다.
+- 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`, `session-groups`, `extension-library`와 로그 폴더)는 실행기가 만듭니다. 확장 보관함의 설정 값 `EXTENSION_NPM_REGISTRY`, `NPM_CLI_PATH`도 이 파일에 적습니다(3장 "참고: 확장 보관함").
 - **포트**: `GATEWAY_PORT`(기본 8080), `AGENT_PORT`(기본 8081), `BRIDGE_PORT`(기본 8083). 밖에서 접속하는 것은 관문뿐입니다.
 - **`LISTEN_HOST`**: 서비스가 듣는 IP 주소입니다. 비우면 `0.0.0.0`(모든 인터페이스)이고, `127.0.0.1`이면 이 PC 안에서만 접속합니다. 실행기가 서비스끼리 잇는 주소(`ADVERTISE_ADDR`, `GATEWAY_URL`, `BRIDGE_URL`)는 `127.0.0.1`이므로 `127.0.0.1`이나 `0.0.0.0`을 씁니다. 다른 주소(예: LAN 주소)를 주면 서비스끼리 닿지 못합니다.
 - **띄우는 것**:

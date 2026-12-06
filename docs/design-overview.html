@@ -364,7 +364,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <li><b>사내 자원 확인</b> <span class="bd unk">미확인</span> <a class="term" href="#g-65" data-term="npm 미러">npm 미러</a><a class="tg" href="#g-65" aria-label="npm 미러 용어 해설">용어</a> 패키지, 컨테이너 <a class="term" href="#g-30" data-term="이미지">이미지</a><a class="tg" href="#g-30" aria-label="이미지 용어 해설">용어</a>, 모델 주소·<a class="term" href="#g-18" data-term="입력 한도">입력 한도</a><a class="tg" href="#g-18" aria-label="입력 한도 용어 해설">용어</a>.</li>
 <li><b>새 폴더 권한과 컨테이너 MCP</b> <span class="bd unk">미확인</span> 실제 NFS에서 <code>audit/</code>·<code>usage/</code>·<code>skill-library/</code>·<code>extension-library/</code> 권한, 컨테이너 격리 프로파일의 MCP 연결.</li>
 <li><b>PR 자동 리뷰·서브에이전트의 실제 환경</b> <span class="bd unk">미확인</span> 실제 GitHub Enterprise Server와 실제 모델로는 돌려 보지 않았다(가짜 GitHub·가짜 모델로 확인).</li>
-<li><b>알려진 한계</b> 로그인 잠금·감사 로그·사용량은 서버마다 따로 세고, 스킬 보관함과 하루 한도 저장에 잠금이 없고, 화면 전체를 보내는 저장은 나중 것만 남는다(키·사용자 파일, 모델 서버·MCP·자료 라이브러리 등록부, 프로파일 저장에는 잠금이 있다). 리뷰 연결은 한 대만 띄우며 돌던 리뷰를 메모리에만 둔다(<a href="#s6-todo">6장</a>).</li>
+<li><b>알려진 한계</b> 로그인 잠금·감사 로그·사용량은 서버마다 따로 세고, 스킬 보관함, 확장 보관함의 올리기·삭제, 하루 한도 저장에 잠금이 없고, 화면 전체를 보내는 저장은 나중 것만 남는다(키·사용자 파일, 모델 서버·MCP·자료 라이브러리 등록부, 프로파일 저장에는 잠금이 있다). 리뷰 연결은 한 대만 띄우며 돌던 리뷰를 메모리에만 둔다(<a href="#s6-todo">6장</a>).</li>
 </ul>
 </div>
 </div>
@@ -1386,7 +1386,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><code>piContextFiles: false</code></td><td><code>--no-context-files</code> (<code>AGENTS.md</code>·<code>CLAUDE.md</code>를 작업 폴더와 상위 폴더에서 읽지 않음)</td><td>Pi 1.5 이상</td></tr>
 <tr><td><code>piExtensions: false</code></td><td><code>--no-extensions</code> (<code>extensions/</code>와 <code>settings.json</code>의 확장·패키지를 읽지 않음)</td><td>Pi 1.5 이상</td></tr>
 <tr><td><code>piExtensions: false</code> + <code>piMcp: true</code></td><td><code>-e builtin:mcp</code>, <code>mcpTools</code>에 있으면 <code>-e builtin:codemode</code>·<code>-e builtin:tool-search</code> (내장 MCP 기능도 <code>--no-extensions</code>에 같이 꺼지므로 다시 켬)</td><td>Pi 1.5 이상</td></tr>
-<tr><td><code>piMcp: false</code></td><td><code>--no-mcp</code></td><td>Pi 1.5 이상</td></tr><tr><td><code>codeRepos</code>(·<code>codePullRequests</code>), <code>scripts</code></td><td><code>--tools</code> 뒤에 <code>code_at</code>(·<code>code_pr</code>)·<code>run_script</code>를 붙이고 <code>-e &lt;code-tool.ts&gt;</code>·<code>-e &lt;script-tool.ts&gt;</code></td><td>서버가 그 저장소·묶음을 실제로 줄 때만(<code>src/agent-server/session-start.ts</code>가 정함)</td></tr>
+<tr><td><code>piMcp: false</code></td><td><code>--no-mcp</code></td><td>Pi 1.5 이상</td></tr><tr><td><code>codeRepos</code>(·<code>codePullRequests</code>), <code>scripts</code></td><td><code>--tools</code> 뒤에 <code>code_at</code>(·<code>code_pr</code>)·<code>run_script</code>를 붙이고 <code>-e &lt;code-tool.ts&gt;</code>·<code>-e &lt;script-tool.ts&gt;</code></td><td>서버가 그 저장소·묶음을 실제로 줄 때만(<code>src/agent-server/session-start.ts</code>가 정함)</td></tr><tr><td><code>extensions</code></td><td>붙인 확장마다 <code>-e &lt;extension-library/이름/진입점&gt;</code>(<code>piExtensions</code>와 무관). 컨테이너면 그 폴더를 읽기 전용으로 연결</td><td>보관함에 있고 <code>meta.json</code>과 진입점이 맞을 때만(아니면 로그 한 줄 남기고 건너뜀). Pi 1.5 미만 검사는 관문에만 있음</td></tr>
 <tr><td>환경 변수</td><td><code>PI_CODING_AGENT_DIR</code>, <code>PI_OFFLINE=1</code>, <code>PI_SKIP_VERSION_CHECK=1</code>, <code>PI_TELEMETRY=0</code>, <code>AGENT_ALLOWED_ROOTS</code>, <code>AGENT_GUARD_PATH</code>(경로 차단 확장 위치. 서브에이전트 확장이 자식 Pi에 같은 가드를 실음), <code>AGENT_SHELL_CHECK</code>(컨테이너가 아닌 세션), <code>AGENT_FILE_WRITE_ROOTS</code>(채팅 세션의 쓰기 범위), <code>AGENT_CODE_PR</code>(<code>codePullRequests</code>를 켠 프로파일), <code>PATH</code>(Windows는 <code>SystemRoot</code>·<code>USERPROFILE</code>·<code>TEMP</code>·<code>TMP</code>도)</td><td>항상. 서버의 다른 환경 변수는 넘기지 않음</td></tr>
 </tbody></table></div>
 <div class="co ok"><b>실험으로 확인한 것</b>세 가지를 모두 꺼도 채팅, 스킬 목록, <code>/skill:이름</code>, 경로 차단이 그대로 동작하고 <code>AGENTS.md</code>만 빠집니다(P1-E1). <code>PI_OFFLINE=1</code>은 MCP 연결을 막지 않습니다(P7-E1). 일반 도구 이름만 준 <code>--tools</code>로는 MCP 도구가 모델에게 보이지 않아, 서버마다 <code>mcp__&lt;이름&gt;__*</code>가 필요합니다(P7-E2). 대체 방식(<code>SYSTEM.md</code>)에서도 스킬 목록과 MCP 서버 안내는 프롬프트에 남습니다(P5-E1, P7-E5).</div>
@@ -1593,6 +1593,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>로그인 실패, 정지된 계정의 로그인, 다섯 번째 실패</td><td><code>login_failed</code>, <code>lockout</code></td></tr>
 <tr><td>자기 비밀번호 변경 성공·실패</td><td><code>password_change</code>, <code>password_change_failed</code></td></tr>
 <tr><td>키 원문 보기(GET이지만 비밀을 내주므로)</td><td><code>key_reveal</code></td></tr><tr><td>쓰기 경로(워크스페이스 또는 <code>write</code> 추가 경로)가 든 세션, 또는 자유 프로파일의 세션 만들기(MCP <code>create_session</code> 포함)</td><td><code>session_paths</code> (쓰기 경로는 <code>extraWrite</code> 칸, 자유 프로파일이면 <code>free</code> 칸이 <code>"1"</code>)</td></tr><tr><td>세션에 파일 올리기</td><td><code>upload</code></td></tr>
+<tr><td>확장 보관함 npm 설치가 끝남(성공·실패. 실패는 까닭 <code>code</code>와 함께, 요청 자체는 <code>admin</code>)</td><td><code>extension_install</code>, <code>extension_install_failed</code></td></tr>
 </tbody></table></div>
 <pre>{"at":"2026-11-18T09:14:02.120Z","event":"admin","subject":"admin","method":"PUT","route":"/v1/admin/model-servers/:name","status":200,"target":"srv-a"}
 {"at":"2026-11-18T09:15:40.003Z","event":"login_failed","subject":"-","method":"POST","route":"/auth/password-login","status":401,"target":"E12345"}</pre>
@@ -1697,7 +1698,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <div class="tbl"><table><caption>표 34. 방화벽 규칙 요약</caption><thead><tr><th>포트</th><th>서비스</th><th>누가 접속</th><th>열어 둘 범위</th></tr></thead><tbody>
 <tr><td>8080</td><td>관문</td><td>브라우저(프록시 경유), API·MCP 이용자, 메신저 연결</td><td>프록시 호스트와 내부 이용자 대역</td></tr>
 <tr><td>8081</td><td>에이전트 서버</td><td>관문만</td><td>관문 호스트만</td></tr>
-<tr><td>8083</td><td>메신저 연결</td><td>사내 메신저 서버</td><td>메신저 서버만</td></tr><tr><td>8084</td><td>리뷰 연결(선택)</td><td>GitHub Enterprise Server 웹훅 또는 Actions 러너</td><td>GHES 호스트나 러너 대역만</td></tr>
+<tr><td>8083</td><td>메신저 연결</td><td>사내 메신저 서버</td><td>메신저 서버만</td></tr><tr><td>레지스트리 포트(나가는 연결)</td><td>관문 → npm 레지스트리</td><td>관문 호스트(확장 보관함의 npm 설치)</td><td><code>EXTENSION_NPM_REGISTRY</code>의 호스트만(기본 <code>registry.npmjs.org</code>). 프록시는 쓰지 않음</td></tr><tr><td>8084</td><td>리뷰 연결(선택)</td><td>GitHub Enterprise Server 웹훅 또는 Actions 러너</td><td>GHES 호스트나 러너 대역만</td></tr>
 <tr><td>—</td><td>로그 구조화</td><td>(포트 없음)</td><td>—</td></tr>
 <tr><td>모델 서버 포트</td><td>사내 모델</td><td>Pi(또는 컨테이너), 구조화 서비스</td><td>사내 정책</td></tr>
 </tbody></table></div>
@@ -1953,7 +1954,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <div class="tbl"><table><caption>표 53. 알려진 한계 (<code>docs/improve1.md</code> "최종 상태"와 그 앞 단계의 기록. 문서에 적고 받아들인 것)</caption><thead><tr><th>한계</th><th>영향</th><th>대응</th></tr></thead><tbody>
 <tr><td>스킬을 부르면 에이전트 서버의 로컬 <code>SKILL.md</code> 경로가 채팅 이력에 남는다</td><td>서버 안쪽 경로가 사용자에게 보임(Pi 동작)</td><td>받아들임. 경로에 비밀을 넣지 않음</td></tr>
 <tr><td>로그인 잠금·감사 로그·사용량 파일은 관문·에이전트 서버 인스턴스마다 따로 세고 쓴다</td><td>관문이 N대면 한 아이디가 최대 5×N번 시도, 기록은 여러 파일</td><td>조회 화면은 합쳐 보여 줌. 여러 대를 인터넷에 열기 전에는 공유 저장소 검토</td></tr>
-<tr><td>화면 전체를 보내는 저장(하루 한도 <code>limits.json</code>, <code>profile.json</code> 전체를 보내는 프로파일 저장, 시스템 프롬프트)은 나중 것만 남고, 하루 한도·스킬 보관함·프로파일 삭제는 잠금을 잡지 않는다. 등록부를 고치면 그 서버를 쓰는 프로파일을 모두 다시 쓰는 동안 등록부 잠금을 쥔다</td><td>두 관리자가 화면을 열어 두고 차례로 저장하면 먼저 저장한 내용이 사라짐. 프로파일이 수천 개인 NFS에서는 등록부 저장이 30초를 넘어 다른 관문이 잠금을 죽은 것으로 볼 수 있음(키·사용자 파일, 모델 서버·MCP·자료 라이브러리 등록부, 프로파일 저장은 잠금 폴더로 막는다. 2026-12-02)</td><td>관리 작업을 나누지 않음, 저장 뒤 확인</td></tr>
+<tr><td>화면 전체를 보내는 저장(하루 한도 <code>limits.json</code>, <code>profile.json</code> 전체를 보내는 프로파일 저장, 시스템 프롬프트)은 나중 것만 남고, 하루 한도·스킬 보관함·확장 보관함의 올리기와 삭제·프로파일 삭제는 잠금을 잡지 않는다(확장 npm 설치는 임대로 하나씩). 등록부를 고치면 그 서버를 쓰는 프로파일을 모두 다시 쓰는 동안 등록부 잠금을 쥔다</td><td>두 관리자가 화면을 열어 두고 차례로 저장하면 먼저 저장한 내용이 사라짐. 프로파일이 수천 개인 NFS에서는 등록부 저장이 30초를 넘어 다른 관문이 잠금을 죽은 것으로 볼 수 있음(키·사용자 파일, 모델 서버·MCP·자료 라이브러리 등록부, 프로파일 저장은 잠금 폴더로 막는다. 2026-12-02)</td><td>관리 작업을 나누지 않음, 저장 뒤 확인</td></tr>
 <tr><td>프로파일을 지우는 도중 실패하면 파일 일부가 남을 수 있다</td><td>반쯤 지워진 폴더</td><td>NFS에서 정리</td></tr>
 <tr><td>프로파일을 지워도 채팅 화면의 프로파일 목록은 다시 들어올 때 갱신된다</td><td>잠시 없는 프로파일이 보임</td><td>새로고침</td></tr>
 <tr><td>답이 끝난 뒤 세션 목록의 컨텍스트 % 값은 목록을 다시 읽을 때 갱신된다</td><td>세션을 오가면 잠시 옛 값</td><td>받아들임(화면 표시만)</td></tr>

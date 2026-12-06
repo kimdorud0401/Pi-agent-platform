@@ -74,7 +74,7 @@
    - **npm 패키지:** 패키지 이름(예: `@example/pi-tools`)과 **정확한 버전**(예: `1.2.3`)을 적고 설치를 누릅니다. `^1.2.3` 같은 범위나 `latest` 같은 태그는 받지 않습니다.
    - **파일 하나:** `.ts`, `.js`, `.mjs` 파일 하나(1 MiB까지)를 골라 올립니다.
 5. 확인 창이 뜹니다. "확장은 경로 차단 밖에서 코드로 실행됩니다. 믿을 수 있는 것만 설치하세요."라는 경고가 정상입니다. npm 패키지면 "패키지에 든 스킬과 프롬프트도 함께 읽힙니다."가 함께 보입니다. 믿을 수 있는 확장이면 확인합니다.
-6. npm 설치는 뒤에서 돕니다. 화면의 진행 상태가 "설치 중"에서 끝남이나 실패로 바뀔 때까지 기다립니다. 10분이 넘으면 멈춥니다. 한 번에 하나만 설치할 수 있습니다.
+6. npm 설치는 뒤에서 돕니다. 화면의 진행 상태가 설치 중에서 끝남이나 실패로 바뀔 때까지 기다립니다. 10분이 넘으면 멈춥니다. 한 번에 하나만 설치할 수 있습니다.
 
 **잘 됐는지 확인:** 확장 목록에 그 이름이 보이고 종류(파일 또는 npm), 버전, 스킬·프롬프트 포함 여부가 나옵니다. 실패했으면 진행 상태에 까닭이 나옵니다(6장 표).
 
@@ -328,7 +328,7 @@ npm install <패키지 이름>@<정확한 버전>
 | 화면 설치 실패 "레지스트리 밖에서 받았거나 무결성 값이 없는 패키지가 있어 설치를 거절했습니다: …" | 의존 패키지가 다른 주소(타르볼, git)를 가리키거나 미러가 다른 주소를 내줌 | 그 패키지는 손 설치(B, C)로. 미러면 `EXTENSION_NPM_REGISTRY`가 타르볼 주소의 앞부분과 같은지 확인 |
 | 화면 설치 실패 "설치 결과가 200 MiB를 넘어 설치를 거절했습니다." | 너무 큼 | 방법 C |
 | 화면 설치 실패 "10분 안에 끝나지 않아 설치를 멈췄습니다." | 망이 느리거나 패키지가 큼 | 다시 하거나 방법 C |
-| 화면 설치는 됐는데 세션이 `agent failed to start` | 확장이 Pi에서 읽히다 실패함(설치 hook이 필요한 패키지 등) | 프로파일의 **확장** 칸에서 떼고 저장. 그 패키지는 손 설치(B, C)로 |
+| 화면 설치는 됐는데 세션이 뜨지 않음(Pi를 띄우지 못할 때의 `agent failed to start`가 보일 것으로 봅니다. 확인하지 않음) | 확장이 Pi에서 읽히다 실패함(설치 hook이 필요한 패키지 등) | 프로파일의 **확장** 칸에서 떼고 저장. 그 패키지는 손 설치(B, C)로 |
 | 화면에서 붙였는데 명령은 되고 도구가 안 보임 | 도구 목록에 이름이 없음 | 1-3 |
 | 붙이기가 `unknown extension "<이름>"` (422) | 보관함에 그 이름이 없음 | 관리 화면 **확장**의 목록에서 이름 확인 |
 | 설치는 됐는데 채팅에서 확장이 안 보임(손 설치) | "확장 자동 로드"가 꺼져 있음 | 2-2 |
@@ -373,7 +373,7 @@ npm install <패키지 이름>@<정확한 버전>
 3. 저장소의 `extensions/subagent` 폴더를 **통째로** `<NFS>/agent/profiles/<프로파일>/agent/extensions/subagent`로 복사합니다. `index.ts`가 `agent/extensions/subagent/index.ts`에 있어야 합니다.
 4. `extensions/subagent/agents/*.md`(scout, planner, reviewer, worker)를 `<프로파일>/agent/agents/`에 복사합니다. 필요한 것만 복사하거나 고쳐도 됩니다. `model:` 줄이 없으면 부모 세션의 모델을 씁니다. 줄을 넣으려면 그 프로파일의 `models.json`에 있는 `<공급자>/<모델>`로 적습니다.
 5. (선택) `extensions/subagent/prompts/*.md`를 `<프로파일>/agent/prompts/`에 복사하면 `/implement`, `/scout-and-plan`, `/implement-and-review` 명령이 생깁니다.
-6. 메모장으로 `<NFS>/agent/profiles/<프로파일>/profile.json`을 열어 `tools` 배열에 `"subagent"`를 더합니다. 관리 화면의 도구 목록에는 새 이름을 더하는 칸이 없지만, 한 번 넣으면 체크 상자로 보이고 저장해도 남습니다. `isolation`이 `account`이면 `"allowShellWithoutContainer": true`도 있어야 합니다(읽기 도구 밖의 도구라서). 없으면 그 프로파일은 `tools other than read, grep, find and ls need allowShellWithoutContainer: true` 오류로 거부되어 세션이 만들어지지 않습니다. 이 값은 셸을 허락할 뿐 켜지는 않습니다. `tools`에 `bash`를 넣지 않으면 부모도 자식도 셸을 쓰지 못합니다. 이 값을 켠 프로파일은 세션을 시작할 때마다 에이전트 서버 로그에 `started with shell tools and no container`가 남습니다.
+6. 1-3과 같은 방법으로 `tools` 배열에 `"subagent"`를 더합니다(프로파일 편집 화면의 **고급: profile.json 직접 편집**, 또는 메모장으로 `<NFS>/agent/profiles/<프로파일>/profile.json`). 관리 화면의 도구 목록에는 새 이름을 더하는 칸이 없지만, 한 번 넣으면 체크 상자로 보이고 저장해도 남습니다. `isolation`이 `account`이면 `"allowShellWithoutContainer": true`도 있어야 합니다(읽기 도구 밖의 도구라서). 없으면 그 프로파일은 `tools other than read, grep, find and ls need allowShellWithoutContainer: true` 오류로 거부되어 세션이 만들어지지 않습니다. 이 값은 셸을 허락할 뿐 켜지는 않습니다. `tools`에 `bash`를 넣지 않으면 부모도 자식도 셸을 쓰지 못합니다. 이 값을 켠 프로파일은 세션을 시작할 때마다 에이전트 서버 로그에 `started with shell tools and no container`가 남습니다.
    ```json
    "tools": ["read", "grep", "find", "ls", "subagent"],
    "allowShellWithoutContainer": true

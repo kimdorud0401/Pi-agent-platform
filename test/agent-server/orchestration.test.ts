@@ -469,15 +469,21 @@ test("오래된 세션 정리: 정리가 도는 사이에 쓰인 세션은 남�
   const b = await m.create({ profile: "p1", owner: "u1" });
   await m.create({ profile: "p1", owner: "u1" });
   for (const s of [a, b]) ageTo(p, s.id, now - 40 * 86_400_000);
+  const c = await m.create({ profile: "p1", owner: "u1" }), d = await m.create({ profile: "p1", owner: "u1" });
+  for (const s of [c, d]) ageTo(p, s.id, now - 40 * 86_400_000);
   // While the pass removes its first session, the other one gets a message (the answer comes back, the process stays up).
   const remove = m.remove.bind(m);
   let first = true;
   (m as any).remove = async (profile: string, id: string, ...rest: any[]) => {
-    if (first) { first = false; await m.send("p1", id === a.id ? b.id : a.id, "hi"); }
+    if (first) {
+      first = false;
+      for (const s of [a, b]) if (s.id !== id) await m.send("p1", s.id, "hi"); // held here afterwards
+      for (const s of [c, d]) if (s.id !== id) ageTo(p, s.id, now); // used elsewhere: lastUsedAt moves inside retention, nothing held here
+    }
     return (remove as any)(profile, id, ...rest);
   };
-  assert.equal(await m.pruneSessions(30, now), 1);
-  assert.equal([a, b].filter((s) => existsSync(metaOf(p, s.id))).length, 1);
+  assert.equal(await m.pruneSessions(30, now), 1); // only the session the pass took first
+  assert.equal([a, b, c, d].filter((s) => existsSync(metaOf(p, s.id))).length, 3);
 });
 
 test("오래된 세션 정리: 기간 안의 세션은 어떤 묶음으로도 지워지지 않는다(손으로 고친 사슬, 다른 소유자, 정리 중에 생긴 자식)", async () => {
@@ -564,7 +570,7 @@ test("결과 전체는 제목·까닭·잘림 안내·JSON 표기까지 RESULT_M
   assert.deepEqual(one, [{ title: "t", state: "done", text: "short" }]);
 });
 
-test("기록 파일을 읽지 못하면(깨진 JSON, 폴더, 링크) 맡기기를 거절하고 파일을 그대로 두며, 목록은 200과 읽은 만큼(빈 목록)", async () => {
+test("기록 파일을 읽지 못하면(깨진 JSON, 폴더, 링크) 맡기기를 거절하고 파일을 그대로 두며, 목록은 200과 읽은 만큼(빈 목록)", async (t) => {
   const { mk, specs, p } = setup();
   const logs: string[] = [];
   const m = mk({ orchestration: ORCH, log: (l) => logs.push(l) });
@@ -586,7 +592,7 @@ test("기록 파일을 읽지 못하면(깨진 JSON, 폴더, 링크) 맡기기�
   // A link to another session's record is never followed.
   const other = await parent(m, specs);
   await other.delegate([{ title: "남의 것", prompt: "x" }]);
-  try { symlinkSync(path.join(p.sessionDir("p1", other.s.id), "tasks.json"), file); } catch { return; } // no symlink right on this machine
+  try { symlinkSync(path.join(p.sessionDir("p1", other.s.id), "tasks.json"), file); } catch (e: any) { t.skip(`link part not run: ${e?.code}`); return; } // no symlink right on this machine
   assert.deepEqual(await m.tasks("p1", s.id), []);
   await assert.rejects(delegate([{ title: "a", prompt: "x" }]), refused);
 });

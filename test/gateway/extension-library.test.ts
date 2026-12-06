@@ -163,18 +163,20 @@ test("npm 설치: 레지스트리 밖 의존은 잠금 검사로 버리고, 크�
 
 test("npm 설치: 한 번에 하나(같은 관문·다른 관문의 임대), 설치 중인 이름은 올리기·삭제 409, 관문이 멈추면 npm을 끝내고 실패로 적음", needsNpm, async () => {
   const e = await env();
+  await upload(e, "slow");
   const r = await e.call("POST", `${U}/slow/install`, e.k.admin, { package: "slow-ext", version: "1.0.0" });
   assert.equal(r.status, 202);
   const again = await e.call("POST", `${U}/other/install`, e.k.admin, { package: "pi-ext-a", version: "1.0.0" });
   assert.deepEqual([again.status, again.json.error], [409, "an extension install is already running"]);
   assert.deepEqual([(await upload(e, "slow")).status, (await upload(e, "slow")).json.error], [409, "extension is being installed; wait until it ends"]);
+  assert.deepEqual([(await e.call("DELETE", `${U}/slow`, e.k.admin)).status, (await e.call("DELETE", `${U}/slow`, e.k.admin)).json.error], [409, "extension is being installed; wait until it ends"]);
   for (let i = 0; i < 100 && !reg.requests.some((q) => q.path.includes("slow-ext-1.0.0.tgz")); i++) await sleep(100); // npm is waiting on the tarball
   const t0 = Date.now();
   await e.gw.close();
   assert.ok(Date.now() - t0 < 6000, `close took ${Date.now() - t0} ms`);
   const st = JSON.parse(readFileSync(path.join(lib(e), ".install.json"), "utf8"));
   assert.deepEqual([st.state, st.error], ["failed", "관문이 멈춰 설치를 멈췄습니다."]);
-  assert.deepEqual(visible(e), []);
+  assert.deepEqual(readdirSync(path.join(lib(e), "slow")).sort(), ["hello.ts", "meta.json"], "the uploaded file stays");
 });
 
 test("npm 설치: 다른 관문이 임대를 쥐면 409, 임대 없는 running 표시는 끊긴 설치로 보임, 시간 제한", needsNpm, async () => {

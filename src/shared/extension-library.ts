@@ -11,7 +11,7 @@ export type ExtMeta =
   | { kind: "npm"; package: string; version: string; entry: string; carries: Carries; size: number; addedAt: string };
 
 // entry is written with "/" on any OS (a Windows gateway, a Linux agent server): plain segments only, so it never leaves the extension's folder.
-const SEG_RE = /^[A-Za-z0-9@._-]{1,214}$/;
+const SEG_RE = /^[A-Za-z0-9@._~-]{1,214}$/; // ~ is legal in npm names
 export const entryOk = (e: unknown): e is string =>
   typeof e === "string" && e.length <= 500 && e.split("/").every((s) => SEG_RE.test(s) && s !== "." && s !== "..");
 

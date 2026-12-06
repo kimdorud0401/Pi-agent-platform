@@ -14,7 +14,7 @@ const put = (name: string, meta: unknown, files: Record<string, string> = {}) =>
 };
 
 test("entryOk: / 로 나눈 평범한 이름만, 폴더 밖이나 절대 경로·역슬래시·콜론은 거절", () => {
-  for (const e of ["a.ts", "node_modules/pkg", "node_modules/@scope/pkg"]) assert.equal(entryOk(e), true, e);
+  for (const e of ["a.ts", "node_modules/pkg", "node_modules/@scope/pkg", "node_modules/a~b"]) assert.equal(entryOk(e), true, e);
   for (const e of ["", "../a", "a/../b", "/a", "a\b", "C:a", "a//b", "./a", 5, null]) assert.equal(entryOk(e), false, String(e));
 });
 

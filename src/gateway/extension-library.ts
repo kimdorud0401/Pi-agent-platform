@@ -95,6 +95,7 @@ export function createExtensionLibrary(p: Paths, o: ExtensionLibraryOpts) {
   const holder = new LeaseHolder({ owner: `${o.instance}-${randomUUID()}`, ttlMs: ttl, renewMs: ttl / 3, unref: true });
   holder.start();
   let job: Promise<void> | "starting" | null = null, child: ChildProcess | null = null, stopped = false;
+  let finishing = false; // npm is done and the result is being written: the state file may already say so
 
   async function status(): Promise<InstallState> {
     const s = await readJson<any>(stateFile).catch(() => null);
@@ -154,6 +155,7 @@ export function createExtensionLibrary(p: Paths, o: ExtensionLibraryOpts) {
     async start(name: string, pkg: string, version: string, subject: string): Promise<InstallState> {
       if (stopped) throw bad("gateway is stopping", 503);
       if (!o.npmCli) throw bad("npm not found on the gateway; set NPM_CLI_PATH", 503);
+      if (job && job !== "starting" && finishing) await job; // a request right after the screen showed the result must not get 409
       if (job) throw bad("an extension install is already running", 409);
       job = "starting"; // set before the first await: a second request on this gateway must not take the same-owner lease
       const lost = { v: false };
@@ -168,12 +170,14 @@ export function createExtensionLibrary(p: Paths, o: ExtensionLibraryOpts) {
       const held = h;
       const target = `${name} ${pkg}@${version}`, route = "/v1/admin/extensions/:name/install";
       job = (async () => {
+        finishing = false;
         let end: InstallState = { ...state, state: "done" };
         try { await install(name, pkg, version, held, lost); } catch (e: any) {
           if (!(e instanceof Refused)) o.log(`extension install ${name} (${pkg}@${version}): ${e?.stack ?? e}`);
           end = { ...state, state: "failed", error: e instanceof Refused ? e.message : `설치하지 못했습니다(${e?.code ?? e?.message ?? e}).` };
           o.audit({ event: "extension_install_failed", subject, method: "POST", route, status: 400, target, code: e instanceof Refused ? e.code : "error" });
         }
+        finishing = true;
         if (end.state === "done") o.audit({ event: "extension_install", subject, method: "POST", route, status: 200, target });
         try { if (!lost.v) await writeJson(stateFile, { ...end, endedAt: new Date().toISOString() }); } catch (e: any) { o.log(`extension install state not written: ${e?.code ?? e}`); }
         await held.release();

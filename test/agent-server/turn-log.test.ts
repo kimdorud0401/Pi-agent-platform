@@ -141,6 +141,7 @@ test("턴 기록: 실패, 중단, 프로세스 종료, 세션 삭제 모두 end�
   await m.remove("p1", id);
   await run.catch(() => {});
   assert.equal(await w.ended, false);
+  assert.equal(m.attach("p1", id, () => {}), null); // the log is freed
 });
 
 test("턴 기록: 사건이 없는 턴(프로세스가 뜨는 중)에도 붙고, 시작하면 그 턴의 사건이 이어 온다", async () => {

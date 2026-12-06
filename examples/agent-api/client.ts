@@ -164,7 +164,7 @@ export function agentClient(o: { url: string; key: string }) {
       (await json<{ messages: unknown[] }>("GET", `${at(s)}/messages${opt.live ? "?live=1" : ""}`)).messages,
     /**
      * 도는 답에 붙는다: 지금까지의 사건(앞을 버렸으면 먼저 gap)과 이후 사건을 onEvent로 받다가 end나 연결이 끊기면 돌아온다.
-     * 도는 답이 없으면 바로 false. 받기만 하므로 signal로 끊어도 답은 서버에서 계속 돈다(멈추려면 POST …/abort).
+     * 도는 답이 없거나 그 답에 이미 32개가 붙어 있으면 바로 false. 읽지 않아 4 MiB가 쌓이면 서버가 끊는다(오류). 받기만 하므로 signal로 끊어도 답은 서버에서 계속 돈다(멈추려면 POST …/abort).
      */
     async attach(s: { profile: string; id: string }, onEvent: (e: AttachEvent) => void, signal?: AbortSignal): Promise<boolean> {
       const res = await call("GET", `${at(s)}/stream`, undefined, signal);

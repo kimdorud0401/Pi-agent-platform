@@ -2,6 +2,7 @@ import { cp, lstat, mkdir, opendir, readFile, rm, stat, writeFile } from "node:f
 import path from "node:path";
 import { visibleTo } from "../shared/library.ts";
 import type { Category, Library } from "../shared/library.ts";
+import { readExtension } from "../shared/extension-library.ts";
 import { listModelRefs } from "../shared/models.ts";
 import { paths } from "../shared/paths.ts";
 import { runtimeAtLeast15 } from "../shared/profile.ts";
@@ -146,6 +147,13 @@ export function createSessionStart(cfg: StartConfig) {
       const b = await listBundle(scriptRoot, n);
       if (b) bundles.push(b); else cfg.log?.(`profile ${profile.name}: script bundle "${n}" skipped, no such folder under the script root`);
     }
+    // Extension library entries the profile attached, loaded with -e whatever piExtensions says. Pi does not start with a missing -e path, so one
+    // that is gone or broken is skipped with a warning. The library is never a guarded root: those are writable, the agent could rewrite the code.
+    const extPaths: string[] = [], extDirs: string[] = [];
+    for (const n of profile.extensions) {
+      const r = await readExtension(p.extensionLibrary, n);
+      if (r.ok) { extPaths.push(r.path); extDirs.push(path.join(p.extensionLibrary, n)); } else cfg.log?.(`profile ${profile.name}: extension "${n}" skipped: ${r.error}`);
+    }
     let libBlock = "";
     if (libCats.length) {
       if (!promptFile) {
@@ -160,7 +168,7 @@ export function createSessionStart(cfg: StartConfig) {
         libBlock = `\n[자료 라이브러리]\nlot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.\n${lines.join("\n")}\n`;
       }
     }
-    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}) };
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
       const mounts: Mount[] = [
@@ -170,6 +178,7 @@ export function createSessionStart(cfg: StartConfig) {
       if (mountUploads) mounts.push({ path: uploads, readOnly: true });
       if (codeNames.length) mounts.push({ path: CODE_TOOL_PATH, readOnly: true }, ...[...codeDirs, ...prDirs].map((d) => ({ path: d, readOnly: true })));
       if (bundles.length) mounts.push({ path: SCRIPT_TOOL_PATH, readOnly: true });
+      mounts.push(...extDirs.map((d) => ({ path: d, readOnly: true })));
       mounts.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]).map((d) => ({ path: d, readOnly: true })));
       for (const dir of [p.lotsRoot, p.logRoot]) {
         if (await stat(dir).then((s) => s.isDirectory(), () => false)) mounts.push({ path: dir, readOnly: true });

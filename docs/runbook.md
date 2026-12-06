@@ -60,7 +60,7 @@
 | 쿠키 로그인 | 웹 화면에서 로그인하면 브라우저에 저장되는 로그인 표시 |
 | 사번(subject) | 사용자를 가리키는 이름. 감사 로그와 사용량에 이 이름이 남습니다 |
 | 관리자 | 관리 화면을 쓸 수 있는 사용자 |
-| 관리 화면 | 관리자가 왼쪽 메뉴에서 여는 화면들. 메뉴는 세 묶음입니다: "사용자·접근"(사용자, 인증키, 감사 로그), "에이전트 설정"(프로파일 관리, 모델 서버, 스킬, MCP, 라이브러리), "운영 현황"(세션, 서버, 현황, 사용량, 답 평가) |
+| 관리 화면 | 관리자가 왼쪽 메뉴에서 여는 화면들. 메뉴는 세 묶음입니다: "사용자·접근"(사용자, 인증키, 감사 로그), "에이전트 설정"(프로파일 관리, 모델 서버, 스킬, 확장, MCP, 라이브러리, 예약), "운영 현황"(세션, 서버, 현황, 사용량, 답 평가) |
 | 임대(lease) | "이 세션은 지금 이 서버가 맡았다"는 표시 파일(`lease.json.<n>`). 30초 동안 유효하고 10초마다 다시 씁니다. 같은 세션을 두 서버가 동시에 돌리지 않게 합니다. 새로 잡을 때마다 번호 `<n>`이 하나 늘고, 번호 n을 잡은 서버가 n-2 이하의 옛 파일을 지우므로 보통은 가장 큰 두 개만 남습니다 |
 | 등록 파일 | 에이전트 서버가 자기 주소를 알리는 파일(`servers/<주소>.json`). 관문은 이 파일을 보고 서버를 고릅니다 |
 | 비우기 종료 | 에이전트 서버가 새 일을 받지 않고, 돌던 답이 끝나기를 기다린 뒤 내려가는 것 |
@@ -93,6 +93,7 @@
 | 리뷰 연결 | GitHub PR을 자동으로 리뷰시키고 결과를 PR 댓글로 쓰는 별도 프로그램(`src/review-bridge/main.ts`, 22장) |
 | 스킬 | Pi가 필요할 때 읽어 쓰는 지시와 보조 파일 묶음(`SKILL.md`) |
 | 확장 | Pi에 기능을 더하는 코드 묶음(extension). 안내서는 `docs/guide-extensions.md` |
+| 확장 보관함 | 관리자가 관리 화면 **확장**에서 확장 파일을 올리거나 npm 패키지를 설치해 두는 곳(`<NFS>/agent/extension-library/`). 프로파일은 여기서 골라 붙이고, 에이전트 서버가 세션을 시작할 때 `-e`로 넘깁니다(3장 "참고: 확장 보관함") |
 | 턴 | 메시지 하나를 보내고 답 하나를 받는 한 번의 주고받기 |
 | 컨텍스트 창 | 모델이 한 번에 볼 수 있는 글의 양(토큰 수). 넘을 듯하면 Pi가 앞 대화를 요약합니다(자동 요약) |
 | 토큰 | 모델이 글을 세는 단위. 사용량과 비용은 토큰으로 셉니다 |
@@ -188,9 +189,9 @@
 1. 폴더를 모두 만듭니다.
    ```sh
    # 중괄호 { } 로 여러 이름을 한 번에 쓰는 것은 bash 문법입니다(sh, dash에서는 중괄호가 든 이름 하나가 그대로 생깁니다)
-   mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,feedback,schedules,session-groups}
+   mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,extension-library,feedback,schedules,session-groups}
    ```
-   `<NFS>/agent/` 아래에 필요한 폴더 열네 개를 만듭니다. `<NFS>`는 공유 저장소를 마운트한 경로로 바꿉니다.
+   `<NFS>/agent/` 아래에 필요한 폴더 열다섯 개를 만듭니다. `<NFS>`는 공유 저장소를 마운트한 경로로 바꿉니다.
 
 2. Pi 런타임 폴더의 소유자와 권한을 정합니다.
    ```sh
@@ -306,6 +307,14 @@
     ```
     서비스는 그 안에 `seen/`을 만들어 웹훅 전달 ID를 남깁니다. 관문과 에이전트 서버는 이 폴더를 쓰지도 읽지도 않습니다. 이 명령은 실제 Linux NFS에서 확인하지 않았습니다.
 
+14. 확장 보관함 폴더(3장 "참고: 확장 보관함")에 권한을 줍니다. 6단계의 `registry/`와 같은 모델입니다.
+    ```sh
+    chown ops:ops <NFS>/agent/extension-library && chmod 750 <NFS>/agent/extension-library
+    setfacl -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/extension-library
+    setfacl -d -m u:gw:rwX,u:agent:rX,m::rwX,o::--- <NFS>/agent/extension-library
+    ```
+    `gw`가 확장 파일과 npm이 만든 `node_modules/`를 쓰고, `agent`는 읽기만 합니다. 셋째 줄(기본 ACL)이 있어야 npm이 새로 만든 파일과 폴더도 `agent`가 읽습니다. 확장 보관함을 쓰지 않아도 폴더는 만들어 둡니다(관문 계정은 `<NFS>/agent/` 바로 아래에 폴더를 만들 수 없습니다). NFSv4는 11단계처럼 `nfs4_setfacl`로 같은 권한을 줍니다. 폴백 그룹 방식에서는 `gw:agentsvc` 소유의 `2750`으로 두고 관문을 umask 027로 돌립니다. 이 명령들은 실제 Linux NFS에서 확인하지 않았습니다(`docs/extension-library-cautions.md`).
+
 ### ACL을 쓸 수 없을 때(폴백 그룹 방식)
 
 NFS가 ACL을 전혀 지원하지 않으면(NFSv4 ACL도 POSIX ACL도 없으면) 3단계 대신 그룹으로 권한을 나눕니다. 계정별로 권한을 주는 대신, 그룹 하나에 `gw`와 `agent`를 넣고 그 그룹에 읽기를 줍니다.
@@ -337,6 +346,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `setfacl` 줄이 적용되지 않음 | 없는 계정 이름이 들어 있습니다 | 계정을 먼저 만들고 다시 실행합니다 |
 | 관리 화면에서 프로파일 만들기·저장이 500 `internal error` | `gw`에게 `profiles/` 쓰기 권한이 없습니다 | 3단계를 다시 실행합니다 |
 | 관리 화면의 라이브러리 저장이 500 `library registry is not writable` | `gw`에게 `registry/` 쓰기 권한이 없습니다 | 6단계를 다시 실행합니다(21장) |
+| 확장 올리기가 500, 설치 상태가 "설치하지 못했습니다(EACCES)." 같은 실패, 또는 에이전트 서버 로그에 `extension "<이름>" skipped: meta.json을 읽지 못했습니다(EACCES)` | `gw`에게 `extension-library/` 쓰기가 없거나 `agent`에게 읽기가 없습니다 | 14단계를 다시 실행합니다 |
 | 저장은 되는데 에이전트가 프로파일을 읽지 못함 | 폴백 그룹 방식에서 `gw`가 그룹에 없거나 umask가 027이 아닙니다 | 위 폴백 방식의 1~3단계를 확인합니다 |
 | `getfacl` 결과에 `user:gw:rw-`가 없고 `#effective`가 좁음 | 마스크(`m::`)는 계정별 권한의 상한선입니다. 이 값이 좁아서 준 권한이 실제로는 적용되지 않습니다 | 마스크를 `m::rwX`로 다시 줍니다(아래 참고) |
 
@@ -357,6 +367,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `skill-library/` (`<스킬>/SKILL.md` 외) | 관문 | 관문만(스킬은 프로파일로 복사되므로 `agent` 계정은 접근할 필요가 없습니다) |
+| `extension-library/` (`<이름>/meta.json`과 확장 파일 또는 `node_modules/`, `.install.json`, `.install.lease.json.<n>`. 3장 "참고: 확장 보관함") | 관문(관리 화면의 올리기·npm 설치·삭제. 관문이 여러 대면 모두) | 관문, 에이전트 서버(세션 시작 때 붙인 확장. 컨테이너 세션에는 그 폴더만 읽기 전용으로 연결). 경로 차단이 있는 세션의 도구는 읽지 못합니다(허용 목록에 없음) |
 | `schedules/` (`<id>.json`: 예약 내용, `<id>.state.json`: 실행 기록, `<id>.lease.json.<n>`: 임대. 24장) | 관문(관리 화면의 저장과 실행 기록. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
 | `session-groups/` (`<프로파일>/<사용자 식별자의 SHA-256>.json`: 그 사용자의 세션 묶음. 11장) | 관문(채팅 화면과 `/v1/session-groups`. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
 | `code/` (`<이름>/repo.git`, `at/`, `pr/`, `tmp/` 등. 20장) | 에이전트 서버 | 에이전트 서버. 세션은 `code/<이름>/at/`만 읽고, `codePullRequests`를 켠 프로파일의 세션은 `code/<이름>/pr/`도 읽습니다(`repo.git`·`tmp/`는 허용 목록에도 컨테이너 연결에도 없음) |
@@ -467,6 +478,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 주의: 세션 묶음(11장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/session-groups/`를 만들어 `gw`에 줍니다(1장 7단계). 폴더가 없으면 관문이 첫 저장 때 만들려 하지만, `<NFS>/agent/`를 `ops` 소유 755로 둔 서버(`docs/ops-manual.html` 3.2절)에서는 관문 계정이 `<NFS>/agent/` 바로 아래에 폴더를 만들 수 없어 묶음의 첫 저장이 500 `session group store is not writable`입니다. 또 에이전트 서버를 먼저 올립니다. 예전 에이전트 서버는 세션 만들기의 `group` 칸을 400으로 거절하고 옮기기 경로(`PUT /internal/sessions/<프로파일>/<id>/group`)가 없어 404로 답합니다. 묶음을 쓰지 않는 요청은 예전 서버에서도 그대로 됩니다.
 
 주의: 구독 로그인(3장 "참고: 구독 로그인")이 없던 버전에서 올릴 때는 에이전트 서버를 모두 올린 뒤 관문을 올립니다. 옛 에이전트 서버는 관문이 넘기는 `x-subscription` 헤더를 모르고 세션에 중계기 주소와 가짜 토큰을 넣지 않으므로, 구독 모델을 쓰는 세션은 Pi가 그 제공자의 자격 증명을 찾지 못해 실패합니다(설계는 Pi의 `Provider is not configured`로 끝난다고 적었습니다. 섞어 돌려 보지는 않았습니다). 구독 모델을 넣은 프로파일이 없으면 순서는 상관없습니다.
+
+주의: 확장 보관함(3장 "참고: 확장 보관함")이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/extension-library/`를 만들어 권한을 줍니다(1장 1단계와 14단계). 관문 계정은 `<NFS>/agent/` 바로 아래에 이 폴더를 만들지 못해, 없으면 첫 올리기나 설치가 실패합니다. 단일 노드 실행기는 시작할 때 이 폴더를 만듭니다. 또 에이전트 서버를 먼저 올립니다. 옛 에이전트 서버는 `profile.json`의 `extensions`를 읽지 않아 붙인 확장이 말없이 빠집니다(섞어 돌려 보지 않았습니다). 관문 호스트에서 npm 설치를 쓰려면 그 호스트가 레지스트리에 닿아야 합니다(`EXTENSION_NPM_REGISTRY`).
 
 주의: 단일 노드 실행기(16장)가 기본 프로파일을 만들지 않던 버전에서 올릴 때, `start.bat`·`start.sh`로 쓰던 설치에 Pi가 있고 프로파일이 하나도 없으면 다음 시작에 실행기가 `default`를 만들고, 설정 파일에 `ALLOW_FREE_PROFILES=1`이 이미 있으면 자유 프로파일 `free`도 만듭니다(16장 순서 1). 원하지 않으면 올린 뒤 관리 화면에서 지웁니다(다시 생기지 않습니다). 프로파일이 하나라도 있으면 아무것도 만들지 않습니다.
 
@@ -602,7 +615,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - `codePullRequests`: 불리언, 기본 `false`. `true`이면 그 프로파일의 세션이 `codeRepos` 저장소들의 PR(병합 전 코드)을 `code_pr` 도구로 읽습니다(20장 "참고: PR 읽기"). 불리언이 아니면 422 `profile "<이름>": codePullRequests must be a boolean`. `codeRepos`가 비어 있으면 켜도 효과가 없습니다. 관리 화면에서는 "코드 저장소" 칸 아래의 "PR(병합 전 코드) 읽기" 체크 상자입니다.
 - `scripts`: 스크립트 묶음 이름의 문자열 배열, 기본 `[]`(꺼짐). 최대 20개, 중복 없음, 이름 규칙은 프로파일 이름과 같습니다. 어기면 422 `profile "<이름>": scripts must be an array (max 20, no duplicates) of script bundle names`. 에이전트 서버의 `SCRIPT_ROOT` 아래에 그 이름의 폴더가 있을 때만 적용됩니다(23장). 관리 화면에서는 프로파일 설정의 "스크립트 묶음" 체크 상자로 고릅니다.
 - `piContextFiles`, `piMcp`, `piExtensions`: 아래 "Pi 1.5 자동 로드 플래그".
-- `modelRefs`, `subscriptionRefs`, `skills`, `mcpServers`, `mcpTools`, `piMcp`, `piMcpLocal`: 관리 화면이 쓰는 값입니다. "profile.json 직접 편집"으로는 바꿀 수 없습니다(400 `modelRefs, subscriptionRefs, skills, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens`). `subscriptionRefs`는 구독 모델(`anthropic/<모델 ID>`, `openai-codex/<모델 ID>`)의 목록입니다(아래 "참고: 구독 로그인").
+- `extensions`: 확장 보관함 이름의 문자열 배열, 기본 `[]`. 최대 50개, 중복 없음. 어기면 422 `profile "<이름>": extensions must be an array (max 50, no duplicates) of extension library names`. 관리 화면의 **확장** 칸이 씁니다(아래 "참고: 확장 보관함").
+- `modelRefs`, `subscriptionRefs`, `skills`, `extensions`, `mcpServers`, `mcpTools`, `piMcp`, `piMcpLocal`: 관리 화면이 쓰는 값입니다. "profile.json 직접 편집"으로는 바꿀 수 없습니다(400 `modelRefs, subscriptionRefs, skills, extensions, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens`). `subscriptionRefs`는 구독 모델(`anthropic/<모델 ID>`, `openai-codex/<모델 ID>`)의 목록입니다(아래 "참고: 구독 로그인").
 
 ### 참고: 모델 서버 등록부(Pi 1.5 이상 프로파일)
 
@@ -669,7 +683,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 - `piContextFiles`: `false`면 Pi에 `--no-context-files`를 줍니다. 작업 폴더와 상위 폴더의 `AGENTS.md`·`CLAUDE.md`(그리고 `agent/AGENTS.md`)를 프롬프트에 넣지 않습니다.
 - `piMcp`: `false`면 `--no-mcp`. `agent/mcp.json`의 서버에 연결하지 않습니다. MCP 서버 선택(17장)이 정하는 값이라 직접 편집으로는 바꿀 수 없습니다(400).
-- `piExtensions`: `false`면 `--no-extensions`. `agent/extensions`, `settings.json`의 `extensions`·`packages`, 내장 확장을 끕니다. 경로 차단(`-e <path-guard>`)은 경로를 직접 지정해 싣는 것이라 계속 실립니다. `piMcp`가 `true`면 `-e builtin:mcp`를 함께 넘깁니다.
+- `piExtensions`: `false`면 `--no-extensions`. `agent/extensions`, `settings.json`의 `extensions`·`packages`, 내장 확장을 끕니다. 경로 차단(`-e <path-guard>`)은 경로를 직접 지정해 싣는 것이라 계속 실립니다. 확장 보관함에서 붙인 확장(아래 "참고: 확장 보관함")도 같은 이유로 이 값과 관계없이 실립니다. `piMcp`가 `true`면 `-e builtin:mcp`를 함께 넘깁니다.
 - NFS에서 손으로 만든 프로파일은 이 칸이 없으면 모두 켜짐입니다. **웹에서 만든 프로파일(런타임 1.5 이상)은 세 값이 `false`로 시작합니다.** 편집 화면 "Pi 1.5 자동 로드"에서 켭니다(켤 때마다 경고가 뜹니다). Pi 1.5 미만 런타임 프로파일에는 `false`를 저장할 수 없습니다(422).
 - 실제 Pi 1.5.2에서 세 플래그를 모두 끄고 확인한 것: 시작, 스킬 목록, `/skill:<이름>`, 경로 차단이 모두 정상이고 `AGENTS.md`만 프롬프트에서 빠집니다.
 - 런타임이 1.5 미만이면 NFS에서 손으로 적은 세 플래그도 Pi에 넘기지 않습니다(옛 Pi가 모르는 옵션이라 거부할 수 있기 때문입니다).
@@ -737,13 +751,76 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 주의: 스킬 업로드는 악성 코드나 비밀 값을 검사하지 않습니다. 스킬에 든 스크립트는 셸 도구가 있는 프로파일에서 실행되므로, 내용을 확인한 스킬만 올립니다(관리자 전용).
 
 - 실행 중인 세션에는 다음 시작 때 반영됩니다.
-- 쓰이는 스킬은 지울 수 없습니다(409). 읽을 수 없는 `profile.json`이 있는 프로파일이 하나라도 있으면 삭제를 막습니다(409, `skipped`).
+- 쓰이는 스킬은 지울 수 없습니다(409). 읽을 수 없는 `profile.json`이 있는 프로파일이 하나라도 있으면 삭제를 막습니다(409, `skipped`). 깨진 JSON만이 아니라 "없음"이 아닌 오류(권한, 입출력 오류)로 읽지 못한 것도 막습니다. `profile.json`이 없는 폴더는 프로파일이 아니므로 막지 않습니다.
 - 프로파일 스킬 저장은 스킬 복사를 잠금 밖에서 하고, `profile.json`은 그 프로파일의 잠금 안에서 다시 읽은 뒤 씁니다. 그사이 다른 저장이 그 프로파일의 스킬을 바꿨으면 이번에 새로 복사한 스킬을 되돌리고 409 `profile skills changed meanwhile; save again`으로 답합니다. 화면을 새로 읽고 다시 저장합니다.
 - API(관리자): `GET /v1/admin/skills`, `GET|PUT|DELETE /v1/admin/skills/<이름>`(PUT 본문 `{files:[{path,content(base64)}]}`, 본문 4 MiB 한도), `PUT /v1/admin/profiles/<이름>/skills {skills:[…]}`.
 
 서브에이전트(작업을 별도 Pi 프로세스에 맡기는 도구)는 저장소의 `extensions/subagent/`를 프로파일에 복사해 씁니다. 자식 Pi에도 경로 차단과 부모의 내장 도구 제한이 걸리며, 설치 방법은 `docs/guide-extensions.md` 8장, 위험은 `docs/subagent-cautions.md`에 있습니다.
 
 따라 하기용 안내서: 확장 `docs/guide-extensions.md`, MCP `docs/guide-mcp.md`, 스킬 `docs/guide-skills.md`.
+
+### 참고: 확장 보관함 (`<NFS>/agent/extension-library/<이름>/`, Pi 1.5 이상)
+
+관리자가 관리 화면 **확장**에서 Pi 확장 파일 하나를 올리거나 npm 패키지를 설치하면 보관함에 저장됩니다. 프로파일 화면의 **확장** 칸에서 골라 붙입니다. 스킬과 달리 프로파일로 **복사하지 않습니다**. 에이전트 서버가 세션을 시작할 때 붙인 확장의 경로를 `-e`로 Pi에 넘깁니다. 따라 하기는 `docs/guide-extensions.md` 1장, 알려진 한계는 `docs/extension-library-cautions.md`, 결정의 이유는 `docs/adr/0008-gateway-runs-npm.md`, 설계는 `docs/superpowers/specs/2026-12-06-extension-library-design.md`입니다. 화면은 아래 "참고: 관리 화면별 안내"의 **확장**과 "참고: 프로파일 편집"에 있고, 이 절은 서버의 동작입니다.
+
+- **붙인 확장은 "확장 자동 로드"(`piExtensions`)와 관계없이 실립니다.** 그 스위치는 손으로 둔 확장(`agent/extensions/`, `settings.json`의 `extensions`·`packages`)에만 적용됩니다.
+- **확장이 만든 도구는 프로파일의 `tools`에 이름을 적어야 켜집니다.** 격리 방식이 `account`이면 `allowShellWithoutContainer: true`도 필요합니다(위 "참고: profile.json 칸"). 화면의 도구 목록에는 이름을 더하는 칸이 없으므로 **고급: profile.json 직접 편집**의 `tools`에 적습니다. 자유 프로파일은 `--tools *`로 뜨므로 적지 않아도 모두 켜집니다. 확장이 만든 명령은 붙이기만 하면 됩니다(채팅의 `/` 자동 완성에는 나오지 않습니다).
+- 이름은 소문자·숫자와 하이픈, 64자 이하입니다. Windows 장치 이름(`con`, `nul`, `aux`, `prn`, `com0`~`com9`, `lpt0`~`lpt9`)은 쓸 수 없습니다. 보관함에는 200개까지 둡니다(넘으면 409 `at most 200 extensions in the library`). 같은 이름으로 다시 올리거나 설치하면 교체이고, 쓰는 프로파일에는 다음 세션부터 반영됩니다. 교체하는 동안 `<이름>` 폴더가 잠깐(보통 순간, 길면 약 5초) 없으므로, 그때 시작한 세션은 그 확장 없이 뜹니다. 진입점 이름이 바뀐 교체(다른 파일 이름, 다른 패키지)와 겹친 세션은 사라진 옛 경로를 받아 시작에 실패할 수도 있습니다(추정. 새 세션을 만들면 됨).
+- 파일 올리기: `.ts`, `.js`, `.mjs` 파일 하나, 1 MiB까지입니다. 파일 이름은 영문·숫자로 시작하고 `A-Za-z0-9._-`만 됩니다(Windows 장치 이름 불가). 요청 본문은 2 MiB까지입니다(넘으면 413).
+- npm 설치: 패키지 이름과 **정확한 버전**(`1.2.3`, 뒤에 `-사전배포` 허용)만 받습니다. 범위와 태그는 400입니다. 관문이 npm을 돌립니다. 설치 스크립트를 돌리지 않고(`--ignore-scripts`), peer 의존을 깔지 않으며(`--omit=peer`. Pi만이 아니라 모든 peer를 빼므로, Pi가 주지 않는 peer가 필요한 확장은 읽히다 실패할 수 있습니다), 이 PC의 npm 설정(`.npmrc`)과 환경 변수(`npm_config_*`, `*_PROXY`, `NODE_OPTIONS` 등)를 읽지 않습니다. npm 캐시와 홈 폴더는 설치마다 OS 임시 폴더(`ext-npm-…`)에 새로 만들고, 결과(상태 파일과 감사 줄)를 적은 뒤 지웁니다. 관문이 즉시 끝나 남은 것은 다음 설치를 시작할 때 한 시간이 넘었으면 지웁니다. 끝난 뒤 `package-lock.json`의 모든 항목에 적힌 받은 주소(`resolved`)가 `EXTENSION_NPM_REGISTRY`로 시작하고 무결성 값(`integrity`)이 있는지 검사하고, 아니면 버립니다. 레지스트리가 타르볼을 다른 호스트로 리디렉션하면 최종으로 받은 주소는 검사하지 못합니다(`docs/extension-library-cautions.md`). 10분, 설치 결과 200 MiB를 넘어도 버립니다.
+- npm 설치는 **모든 관문을 통틀어 한 번에 하나**입니다. 요청은 202로 바로 답하고 뒤에서 돕니다. 진행 상태는 보관함의 `.install.json`에 있어 어느 관문에서 읽어도 같습니다. 임대 파일은 `.install.lease.json.<n>`입니다. 관문이 정상으로 닫히면(SIGTERM, SIGINT) 돌던 npm을 끝내고(Linux 등에서는 npm 프로세스 하나만, 자손이 남을 수 있음) 그 설치를 실패로 적습니다. 상태가 `running`인데 임대를 쥔 관문이 없으면 "설치가 중간에 끊겼습니다(관문이 멈췄거나 임대를 잃었습니다). 다시 설치하세요."로 보입니다. Windows의 단일 노드 실행기와 데스크탑 앱은 관문을 즉시 끝내므로 그때의 설치는 실패 감사 줄 없이 임대가 끝난 뒤(30초 안) 이렇게 보입니다. 관문이 두 대이면 한 관문의 설치가 막 끝난 순간에 다른 관문으로 간 설치 요청이 409 `an extension install is already running`을 받을 수 있습니다(다시 누르면 됨).
+- **설치 스크립트가 필요한 패키지(네이티브 모듈)는 동작하지 않을 수 있고, npm은 관문 호스트의 운영체제에 맞는 파일을 고릅니다.** 이런 패키지는 `docs/guide-extensions.md` 3장의 손 설치를 씁니다.
+- 쓰이는 확장은 지울 수 없습니다(409). 읽을 수 없는 `profile.json`이 있는 프로파일이 하나라도 있으면 삭제를 막습니다(409, `skipped`). 깨진 JSON만이 아니라 "없음"이 아닌 오류(권한, 입출력 오류)로 읽지 못한 것도 막습니다. 스킬 보관함의 삭제도 같습니다.
+- 삭제(쓰는 프로파일 조사부터 폴더 치우기까지), 붙이기(확장 확인부터 `profile.json` 저장까지), 올리기와 npm 설치의 마지막 단계(개수 확인부터 이름 교체까지)는 보관함의 잠금 폴더 `.library.lock` 안에서 합니다. 관문이 여러 대여도 함께 줄을 서므로, 겹치면 한쪽이 거절됩니다(쓰이게 된 확장의 삭제는 409 `extension in use`, 지워진 확장의 붙이기는 422 `unknown extension "<이름>"`). 잠금을 5초 넘게 기다리면 503 `store is busy, try again`이고, 30초 넘게 잡힌 잠금은 죽은 관문의 것으로 보고 치웁니다. 잠금 순서는 보관함 잠금 다음에 프로파일 잠금입니다.
+- 에이전트 서버는 세션 시작 때 붙인 이름마다 `meta.json`을 읽습니다. 폴더나 진입점이 없거나, `<이름>`이 폴더가 아니라 링크나 파일이거나, `meta.json`이 일반 파일이 아니거나(링크, 폴더), 진입점이 안쪽 링크를 따라가 `<이름>` 폴더 밖을 가리키면 `profile <프로파일>: extension "<이름>" skipped: <이유>`를 남기고 그 확장만 빼고 띄웁니다. 진입점 폴더 안의 다른 링크는 보지 않습니다(`docs/extension-library-cautions.md`). 확장의 코드가 Pi에서 읽히다 실패하면(문법 오류, 읽는 중 예외) Pi가 종료 코드 1로 끝나 그 프로파일의 새 세션이 모두 뜨지 못합니다(Pi 1.8.0으로 실행해 확인). 올릴 때 걸러내지 않습니다. 프로파일에서 떼면 풀립니다.
+- 보관함은 경로 차단의 허용 폴더에 넣지 않습니다. 컨테이너 격리 프로파일은 붙인 확장 폴더를 하나씩 읽기 전용으로 연결합니다(13장). lot 위키 실행에는 싣지 않습니다.
+- Pi 1.5 미만 프로파일에는 붙일 수 없습니다(422). 빈 목록 저장(모두 떼기)은 버전과 관계없이 됩니다. 이 검사는 관문에만 있어, NFS에서 손으로 고친 `profile.json`의 `extensions`는 1.5 미만에서도 넘어갑니다.
+- `.`으로 시작하는 보관함 폴더(`.incoming-…`, `.old-…`, `.library.lock`, 상태·임대 파일)는 작업용이라 목록에 나오지 않습니다. 목록은 실제 폴더만 보이므로 `<이름>` 자체가 링크나 파일이면 행이 없습니다. 이름의 시각이 한 시간 넘은 작업 폴더는 다음 올리기나 설치 때 지웁니다. 다만 교체를 되돌리지 못해 남은 `.old-<밀리초>-<uuid>.<이름>` 폴더는 `<이름>` 폴더가 없는 동안(조회가 "없음"이 아닌 오류로 실패해도) 지우지 않습니다. 그 폴더를 `<이름>`으로 바꾸면 옛 확장이 돌아옵니다.
+- 감사 로그: 올리기, 설치 요청, 삭제, 붙이기는 `admin` 줄입니다. 설치가 끝나면 `extension_install`(`status` 200) 또는 `extension_install_failed`(`status` 400)가 한 줄 더 남습니다(관문이 즉시 끝나 끊긴 설치는 남지 않음). `target`은 `<이름> <패키지>@<버전>`이고 실패의 까닭은 `code`입니다(`npm`, `timeout`, `version`, `lock`, `size`, `full`, `stopped`, `lease`, `error`). 감사 로그 화면에는 "확장 설치", "확장 설치 실패"로 보이고 대상 칸에 "(까닭: <code>)"가 붙습니다.
+- 설정 값(관문): `EXTENSION_NPM_REGISTRY`(비우면 `https://registry.npmjs.org/`), `NPM_CLI_PATH`(비우면 관문을 돌리는 `node` 옆의 npm. 상대 경로는 관문을 시작할 때 절대 경로로 바꿈). 4장 "참고: 관문 환경 변수".
+- API(관리자): `GET /v1/admin/extensions`(`{extensions, install, registry, npm}`), `PUT /v1/admin/extensions/<이름>`(본문 `{file:{name, content(base64)}}`, 200 `{ok, created}`), `POST /v1/admin/extensions/<이름>/install`(본문 `{package, version}`, 202 `{install}`), `DELETE /v1/admin/extensions/<이름>`(204), `PUT /v1/admin/profiles/<이름>/extensions {extensions:[…]}`(50개까지). 프로파일 상세(`GET /v1/admin/profiles/<이름>`)에 붙인 이름 `extensions`가 있습니다. 손으로 둔 확장의 읽기 전용 목록 `GET /v1/admin/profiles/<이름>/extensions`는 그대로입니다.
+
+이 표는 확장 보관함의 오류 문구입니다. 이름, 파일, 패키지, 버전은 화면이 먼저 검사하므로, 화면에서는 아래 표의 화면 문구가 먼저 보입니다.
+
+| 상태와 문구 | 뜻 | 할 일 |
+|---|---|---|
+| 400 `invalid extension name` | 보관함 이름이 규칙에 맞지 않습니다(장치 이름 포함) | 소문자·숫자·하이픈, 64자 이하로 |
+| 화면: "보관함 이름은 소문자·숫자·하이픈으로 64자까지 입력하세요" | 위와 같음(화면이 먼저 잡음) | 위와 같음 |
+| 화면: "con, nul, aux, prn, com0~9, lpt0~9 같은 Windows 장치 이름은 보관함 이름으로 쓸 수 없습니다" | 장치 이름은 SMB·NTFS 공유에 폴더로 만들 수 없습니다 | 다른 이름으로 |
+| 화면: "파일을 선택하세요" | 파일을 고르지 않았습니다 | 파일을 고름 |
+| 400 `파일 이름은 영문·숫자·._- 로 된 .ts, .js, .mjs 파일이어야 합니다` | 올린 파일의 이름이나 확장자가 틀립니다 | 파일 이름을 바꿔 다시 올림 |
+| 400 `base64가 올바르지 않습니다`, 400 `파일이 1MiB를 넘습니다`, 413 | 내용이 깨졌거나 큽니다 | 1 MiB 이하의 파일로 |
+| 400 `invalid npm package name`. 화면: "npm 패키지 이름이 올바르지 않습니다(소문자, 예: @scope/name)" | npm 이름 규칙(소문자, `@범위/` 허용)에 맞지 않습니다 | 이름 확인 |
+| 400 `version must be an exact x.y.z (ranges and tags are refused)`. 화면: "버전은 정확한 x.y.z로 입력하세요(^1.0.0 같은 범위와 latest 같은 태그는 받지 않습니다)" | 범위나 태그를 적었습니다 | `1.2.3`처럼 |
+| 409 `an extension install is already running` | 이 관문이나 다른 관문에서 설치 중입니다. 화면은 설치 중에 npm 칸을 잠그고(마우스를 올리면 "다른 설치가 끝난 뒤에 설치할 수 있습니다") 이 문구는 거의 같은 때 누를 때만 나옵니다 | 끝날 때까지 기다림 |
+| 409 `extension is being installed; wait until it ends` | 설치 중인 이름에 올리기나 삭제를 했습니다 | 끝날 때까지 기다림 |
+| 409 `at most 200 extensions in the library` | 보관함이 가득 찼습니다 | 쓰지 않는 것을 지움 |
+| 404 `extension not found` | 지우려는 이름이 없습니다 | 목록 확인 |
+| 409 `extension in use` (`usedBy`) | 그 확장을 붙인 프로파일이 있습니다. 화면은 미리 **삭제** 단추를 끄고 "프로파일 <이름>가 쓰고 있습니다. 먼저 프로파일에서 빼세요."를 보입니다 | 그 프로파일에서 먼저 뗌 |
+| 409 `profile.json unreadable in some profiles; fix them first` (`skipped`) | 읽지 못하는 `profile.json`이 있어 쓰는 곳을 확인할 수 없습니다. 화면은 `skipped`의 프로파일 이름을 보이지 않습니다 | API 응답의 `skipped`에서 프로파일을 찾아 고침 |
+| 422 `unknown extension "<이름>"` | 붙이려는 이름이 보관함에 없습니다 | 목록 확인 |
+| 422 `extension "<이름>" is not usable: <이유>` | 보관함에 있지만 `meta.json`이나 진입점이 깨졌습니다 | 다시 올리거나 설치 |
+| 422 `profile.json is not valid; fix it first` | 그 프로파일의 `profile.json`이 깨졌습니다 | 고친 뒤 다시 |
+| 422 `이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다` | 런타임이 1.5 미만입니다 | 런타임 버전을 올림 |
+| 503 `npm not found on the gateway; set NPM_CLI_PATH` | 관문이 npm을 찾지 못했습니다. 파일 올리기는 됩니다. 화면은 "관문에서 npm을 찾지 못해 npm 설치를 쓸 수 없습니다. 파일 올리기는 쓸 수 있습니다. 서버 설정 NPM_CLI_PATH를 확인하세요."를 보이고 npm 칸을 잠급니다 | `NPM_CLI_PATH`에 `npm-cli.js` 경로 |
+| 503 `gateway is stopping` | 관문이 내려가는 중입니다. 화면에는 503이 모두 "잠시 후 다시 시도하세요 (503)"로 보입니다 | 다른 관문이나 다시 시작한 뒤 |
+| 503 `store is busy, try again` | 올리기·삭제·붙이기가 보관함 잠금(`.library.lock`)을 5초 넘게 기다렸습니다. 화면에는 "잠시 후 다시 시도하세요 (503)" | 다시 누름 |
+
+설치가 실패하면 상태의 `error`에 아래 문구가 보입니다. npm의 출력 끝부분은 관문 로그(`extension install <이름> (<패키지>@<버전>): npm exit <코드>`)에 남습니다.
+
+| `code` | 문구 |
+|---|---|
+| `npm` | `npm이 설치에 실패했습니다(<종료 코드>): <npm의 마지막 오류 줄>` |
+| `timeout` | `10분 안에 끝나지 않아 설치를 멈췄습니다.` |
+| `version` | `설치된 패키지가 <패키지> <버전>이 아닙니다(<설치된 버전>).` |
+| `lock` | `레지스트리 밖에서 받았거나 무결성 값이 없는 패키지가 있어 설치를 거절했습니다: <이유>` |
+| `size` | `설치 결과가 200 MiB를 넘어 설치를 거절했습니다.` |
+| `full` | `보관함이 가득 찼습니다(200개).` |
+| `stopped` | `관문이 멈춰 설치를 멈췄습니다.` |
+| `lease` | `설치 임대를 잃어 설치를 멈췄습니다.` |
+| `error` | `설치하지 못했습니다(<오류 코드>).`(보관함 잠금을 5초 넘게 기다렸으면 `설치하지 못했습니다(store is busy, try again).`) |
+
+주의: 보관함은 확장 코드를 검사하지 않습니다. 확장은 경로 차단 밖에서 에이전트 서버 계정의 권한으로 돌므로, 소스를 확인한 확장만 설치합니다(관리자 전용).
 
 ### 참고: 프로파일 API
 
@@ -756,6 +833,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 삭제: `DELETE /v1/admin/profiles/<이름>`(204). 세션 폴더에 세션이 있으면 409.
 - 모델 연결 시험: `POST /v1/admin/profiles/<이름>/model-test`(위 "잘 됐는지 확인하는 방법").
 - 설치된 Pi 버전 목록: `GET /v1/admin/runtimes`.
+- 확장 붙이기: `PUT /v1/admin/profiles/<이름>/extensions {"extensions":[…]}`(위 "참고: 확장 보관함").
 - 스크립트 묶음 이름 목록: `GET /v1/admin/scripts` → 200 `{"bundles":["<묶음>",…]}`. 살아 있는 에이전트 서버마다 `GET /internal/scripts`로 그 서버 `SCRIPT_ROOT` 바로 아래 폴더 이름만 물어 합칩니다(파일 이름과 README는 주지 않음). 답한 서버가 하나도 없으면 503 `no agent server answered with its script bundles`. 비관리자는 403(23장).
 
 ## 4. 환경 변수와 실행
@@ -855,6 +933,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `SESSION_HOURS` | 아니오 | 8 | 로그인 유지 시간(시간). 0 이하이거나 숫자가 아니면 시작 실패 |
 | `COOKIE_SECURE` | 아니오 | true | `false`는 로컬 개발(http)에서만 씁니다. 브라우저는 localhost가 아닌 http 페이지에서 `Secure` 쿠키를 저장하지 않으므로, http `PUBLIC_URL`과 함께 켜 두면 시작을 거부합니다 |
 | `KEY_LOGIN` | 아니오 | true | 화면에서 인증키로 로그인을 허용합니다. SAML을 붙인 뒤 `false`로 바꿉니다 |
+| `EXTENSION_NPM_REGISTRY` | 아니오 | `https://registry.npmjs.org/` | 관리 화면 **확장**의 npm 설치가 쓰는 레지스트리(3장 "참고: 확장 보관함"). 폐쇄망은 사내 미러를 적습니다. `http://`나 `https://`가 아니거나 사용자 이름·비밀번호·질의·조각이 있으면 시작 실패 `invalid EXTENSION_NPM_REGISTRY (need http:// or https:// without user, password, query or fragment)`. 끝에 `/`가 없으면 붙입니다. 미러가 내주는 타르볼 주소가 이 값으로 시작해야 잠금 검사를 통과합니다 |
+| `NPM_CLI_PATH` | 아니오 | 관문을 돌리는 `node` 옆의 npm | 확장 npm 설치에 쓰는 `npm-cli.js`의 경로. 비우면 `node` 옆의 `node_modules/npm/bin/npm-cli.js`, 없으면 `../lib/node_modules/npm/bin/npm-cli.js`를 찾습니다. 상대 경로는 관문을 시작한 폴더 기준으로 시작 때 절대 경로로 바꿉니다. 적은 경로가 파일이 아니거나(없거나 폴더) 찾지 못하면 npm 설치만 503 `npm not found on the gateway; set NPM_CLI_PATH`이고 파일 올리기는 됩니다(시작은 막지 않습니다) |
 | `MCP_COMMAND_SERVERS` | 아니오 | false | `true`면 관리 화면 **MCP**에서 명령(stdio) MCP 서버를 등록할 수 있습니다. 에이전트 서버에서 명령이 실행되므로 필요한 설치에서만 켭니다(17장 "참고: 명령 서버") |
 | `WEB_DIR` | 아니오 | `<저장소>/web/dist`(있을 때) | 화면 파일 폴더. 지정했는데 `index.html`이 없으면 시작 실패 |
 | `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots`, `<NFS>/agent/library` | lot과 자료 라이브러리의 결과 폴더(위키와 `state.json`)를 두는 곳. 관문은 위키 API와 현황 화면에서 이곳을 읽습니다. 에이전트 서버, 로그 구조화 서비스와 같은 값을 줍니다(14장 "위키 저장 위치 바꾸기") |
@@ -1442,7 +1522,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
   - 프로파일 폴더 안의 `profile.json`, `agent/settings.json`, `agent/models.json`, `agent/mcp.json`은 프로파일마다 잠금 하나(`<프로파일>/profile.json.lock`) 아래에서 저장합니다. 잠금 폴더는 Pi가 읽는 `agent/` 안에 생기지 않습니다.
   - 등록부를 고치거나 프로파일에 MCP 서버·등록부 모델을 배정하면 등록부를 먼저 잠그고, 그다음 프로파일을 이름순으로 하나씩 잠급니다.
   - 저장이 잠금에 닿기 전에 그 프로파일이 지워졌으면 404 `profile "<이름>" not found`입니다. 지운 프로파일 폴더를 잠금이 다시 만들지 않습니다.
-  - 잠그지 않는 것: 하루 한도(`auth/limits.json`), 스킬 보관함, 프롬프트 템플릿, 프로파일 삭제.
+  - 잠그지 않는 것: 하루 한도(`auth/limits.json`), 스킬 보관함, 프롬프트 템플릿, 프로파일 삭제. 확장 보관함은 삭제, 붙이기, 파일 올리기와 npm 설치의 마지막 단계(개수 확인부터 이름 교체까지)를 보관함 잠금(`extension-library/.library.lock`) 안에서 하고, 그다음에 프로파일 잠금을 잡습니다. npm 설치 자체는 잠금 대신 임대로 모든 관문을 통틀어 하나씩 돕니다(3장 "참고: 확장 보관함").
   - 잠금으로 풀리지 않는 것: 화면이 파일 전체를 보내 통째로 바꾸는 저장(`auth/limits.json`, 프로파일 화면의 **도구·실행 설정**과 "profile.json 직접 편집", 시스템 프롬프트)은 나중에 저장한 쪽만 남습니다. 두 관리자가 각자 화면을 열어 두고 차례로 저장하면 먼저 저장한 내용이 말없이 사라집니다. 직접 편집은 연 뒤 다른 곳에서 `profile.json`이 바뀌었으면 덮어쓰기 전에 묻습니다.
   - 5초는 다른 관문(또는 죽은 프로세스)이 쥔 잠금을 기다리는 시간입니다. 같은 관문 안의 저장은 503 없이 차례를 기다립니다.
 - 이미 등록된 사용자의 로그인은 마지막 로그인 시각을 쓰지 못해도(NFS 가득 참, 읽기 전용, 잠금 대기) 통과합니다.
@@ -1474,7 +1554,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 ### 참고: 감사 로그
 
-- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장), 구독 로그인(event `subscription_login_start`, `subscription_login`, `subscription_login_failed`, `subscription_logout`, 3장).
+- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장), 구독 로그인(event `subscription_login_start`, `subscription_login`, `subscription_login_failed`, `subscription_logout`, 3장), 확장 보관함 npm 설치의 결과(event `extension_install`, `extension_install_failed`와 `code`, 3장 "참고: 확장 보관함").
 - 본문, 키, 비밀번호는 기록하지 않습니다.
 - 파일은 `<NFS>/agent/audit/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`입니다(날짜는 UTC, 관문마다 파일이 따로라 여러 대가 한 파일에 덧붙이지 않습니다). 한 줄이 JSON 하나입니다.
 - 90일이 지난 파일은 시작할 때와 하루마다 지웁니다.
@@ -1521,6 +1601,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 - **모델 서버**: 사내 모델 서버를 등록하고(주소, API 종류, 키, 추가 헤더, 호환 설정, 모델 표), **모델 목록 불러오기**로 서버가 알려 주는 모델 ID를 골라 표에 더합니다. 프로파일 편집의 **사용할 모델**에서 체크하고 **기본**을 고른 뒤 저장합니다(3장). 직접 입력하던 모델 설정은 "프로파일 전용 설정 (직접 입력)" 아래에 있고 그대로 동작합니다(구독 모델만 고른 프로파일에서는 접혀 있습니다). 저장하지 않은 편집이 있는 화면을 떠나면 먼저 묻습니다. 맨 위의 구역 "구독 로그인"은 3장 "참고: 구독 로그인"입니다.
 - **스킬**과 프로파일의 스킬 구역: 3장 "스킬 보관함"과 같습니다. 보관함을 백업할 때는 `agent/skill-library/`도 넣습니다(18장).
+- **확장**: 3장 "참고: 확장 보관함"의 화면입니다. 카드 **파일 올리기 (.ts, .js, .mjs 하나)**(확장 파일 선택, 보관함 이름, **올리기**)와 **npm 패키지 설치 (정확한 버전)**(패키지 이름, 버전, 보관함 이름, **설치**)가 있고, 보관함 이름은 파일이나 패키지 이름에서 자동으로 채워집니다. 누르면 단추 자리에 "확장은 경로 차단 밖에서 코드로 실행됩니다. 믿을 수 있는 것만 설치하세요."로 시작해 "설치할까요?"로 끝나는 확인과 **예**/**아니오**가 뜹니다(npm이면 스킬·프롬프트, 같은 이름이면 교체를 함께 알림). 위쪽 줄에 설치 상태("설치하는 중입니다: …", "설치했습니다: … (끝난 시각 <시각>)", "설치하지 못했습니다: … (끝난 시각 <시각>) — <오류>")가 보이고, 설치 중에는 2초마다 다시 읽습니다(한 번 실패해도 계속, 화면을 떠나면 멈춤). 표의 칸은 이름, 종류, 파일 / 패키지, 크기, 갱신, 스킬·프롬프트, 사용 프로파일이고, 쓰이는 확장은 **삭제**가 꺼진 채 "프로파일 <이름>가 쓰고 있습니다. 먼저 프로파일에서 빼세요."가 보입니다. 보관함을 백업할 때는 `agent/extension-library/`도 넣습니다(18장).
 - **MCP**와 프로파일의 MCP 서버 구역: 17장과 같습니다. 등록 목록은 `agent/auth/mcp-servers.json`이라 `auth/` 백업에 들어갑니다(18장).
 - **라이브러리**: 왼쪽 메뉴 "채팅" 아래의 "라이브러리"는 채팅 권한이 있는 모든 사용자에게 보입니다(그래서 일반 사용자에게도 왼쪽 메뉴가 있습니다). 관리자는 "에이전트 설정" 묶음의 "라이브러리"에서 카테고리를 등록합니다. **현황** 화면에는 카테고리별 표가 있습니다. 모두 21장입니다.
 - **세션**(관리 화면): 모든 세션을 보고 지웁니다. 검색 칸 "검색 (소유자·이름·lot·ID)"은 화면에서만 거릅니다.
@@ -1532,7 +1613,8 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 - Pi 1.5 미만 프로파일에서는 Pi 설정과 템플릿이 막혀 있습니다.
 - 컨텍스트 크기보다 요약 토큰의 합이 크면 경고가 뜹니다.
 - 편집 화면 머리의 **실행 중 세션에 바로 적용**은 이 프로파일의 쉬는 세션을 내려 다음 메시지부터 새 설정으로 뜨게 합니다(대화는 이어집니다). 답을 만드는 세션은 건너뛰므로 끝난 뒤 다시 누릅니다.
-- 그 아래 **확장 목록**은 `settings.json`의 패키지·확장 경로와 `agent/extensions/`를 읽기 전용으로 보여 주며(`GET /v1/admin/profiles/<이름>/extensions`), 설치되지 않은 것과 상대 경로를 경고합니다(`docs/guide-extensions.md` 4장).
+- 스킬, MCP, 프롬프트 칸 다음의 **확장** 칸에서 보관함의 확장에 체크하고 **확장 저장**을 누릅니다(3장 "참고: 확장 보관함"). 안내는 자유 프로파일이면 "자유 프로파일은 모든 도구를 쓰므로 확장이 만든 도구가 바로 켜집니다.", 그 밖에는 "확장이 도구를 만들면 아래 “고급: profile.json 직접 편집”의 tools에 그 이름을 더해야 켜집니다."입니다. Pi 1.5 미만 프로파일에서는 "이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다. 이미 붙인 확장은 모두 떼어 저장할 수 있습니다."가 보이고 새로 붙이지는 못합니다. **확장 저장**이나 **스킬 저장** 뒤에는 원본 편집기("고급: profile.json 직접 편집")도 새로 읽습니다(그 편집기를 고치던 중이 아니면). 두 단추는 칸을 읽는 데(보관함 목록과 프로파일 둘 다) 성공하기 전, 바뀐 것이 없을 때, 저장 중("저장하는 중…")에는 꺼집니다. 읽기에 실패한 채 저장하면 빈 목록이 저장되어 붙인 것이 모두 떨어지기 때문입니다.
+- 그 아래 **손으로 넣은 확장**은 `settings.json`의 패키지·확장 경로와 `agent/extensions/`를 읽기 전용으로 보여 주며(`GET /v1/admin/profiles/<이름>/extensions`), 설치되지 않은 것과 상대 경로를 경고합니다(`docs/guide-extensions.md` 4장). 확장 보관함에서 붙인 확장은 여기에 나오지 않습니다. "확장 자동 로드"가 꺼져 있으면 "확장 자동 로드가 꺼져 있어 손으로 넣은 확장(아래 항목)은 읽히지 않습니다. 보관함에서 붙인 확장은 영향이 없습니다"가 보입니다. 도구 설정의 체크 상자 이름은 "확장 자동 로드 (손으로 넣은 확장에만 적용: agent/extensions, settings.json의 extensions·packages)"입니다.
 
 ### 참고: 채팅 화면
 
@@ -1780,6 +1862,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | 그 프로파일이 볼 수 있는 자료 라이브러리 카테고리: 원본 폴더(`source`)와 결과 폴더(`<NFS>/agent/library/<카테고리>`, `LIBRARY_WIKI_ROOT`를 주면 그 아래) (21장) | 읽기 전용 |
 | 코드 저장소를 켠 세션: 도구 확장 파일(`code-tool.ts`)과 `<NFS>/agent/code/<이름>/at/`(켠 저장소마다), `codePullRequests`를 켠 프로파일은 `<NFS>/agent/code/<이름>/pr/`도(20장) | 읽기 전용 |
 | 스크립트 묶음이 배정된 세션: 도구 확장 파일(`script-tool.ts`)만. 스크립트 뿌리는 연결하지 않습니다(스크립트는 호스트에서 돕니다. 23장) | 읽기 전용 |
+| 확장 보관함에서 붙인 확장: `<NFS>/agent/extension-library/<이름>/`(붙인 것마다. 3장 "참고: 확장 보관함") | 읽기 전용 |
 | 추가 경로와 워크스페이스(19장) | 경로마다 `write` 값대로(읽기 전용 또는 읽기·쓰기) |
 
 연결되지 않는 것: 세션 폴더 자체(`meta.json`, `lease.json.N`), 다른 세션, `auth/`, `servers/`. 컨테이너 안에서 이 파일을 고치려는 시도는 실패하고 호스트 파일은 그대로입니다.
@@ -2196,7 +2279,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 - 턴이 오류 없이 끝나고 범위 파일을 `read`/`grep`으로 한 번 이상 읽었으면, 그 턴의 파일마다 읽은 위치를 `state.json`에 저장하고 `wiki/log.md`에 기록합니다. 범위 파일을 한 번도 읽지 않은 턴은 실패(`range not read`)로 세고 위치를 옮기지 않습니다. 차례가 끝나면 프로세스를 끄고 실행 폴더(범위 파일 포함)를 지웁니다.
 - 세션 기록은 남기지 않습니다. 기억은 위키 자체입니다(매번 위키를 읽고 고칩니다).
 - 모델, 키, `SYSTEM.md`, `APPEND_SYSTEM.md`, `settings.json`은 `WIKI_PROFILE` 프로파일(등록부의 `wikiProfile`을 적은 카테고리는 그 프로파일)에서 옵니다. 채팅 프로파일과 같은 형식, 같은 관리 화면으로 관리하고, 차례마다 다시 읽습니다. 런타임은 Pi 1.5 이상이어야 합니다. 차례마다 프로파일의 `agent/`를 `WIKI_RUN_DIR/<lot>/agent`로 복사해 쓰고 차례가 끝나면 지웁니다(`LOCAL_RUN_DIR`과 같은 이유: 키가 든 사본이 NFS의 읽을 수 있는 곳에 남지 않게).
-- 도구는 `read, ls, grep, find, write, edit`로 고정합니다. 프로파일의 `tools`와 관계없이 bash, MCP, 확장, 지시문 파일은 끕니다(`--no-extensions --no-context-files --no-mcp`. 경로 차단 확장은 그대로 싣습니다).
+- 도구는 `read, ls, grep, find, write, edit`로 고정합니다. 프로파일의 `tools`와 관계없이 bash, MCP, 확장, 지시문 파일은 끕니다(`--no-extensions --no-context-files --no-mcp`. 경로 차단 확장은 그대로 싣습니다). 프로파일에 확장 보관함의 확장을 붙였어도 싣지 않습니다.
 - 경로 차단:
   - 작업 폴더는 `lots/<lot>/wiki`입니다.
   - 읽기 허용은 그 폴더와 `<LOG_ROOT>/<lot>`, 사본의 `skills/`, 그리고 맨 뒤에 범위 폴더 `WIKI_RUN_DIR/<lot>/range/`뿐입니다. 키 사본이 있는 `WIKI_RUN_DIR/<lot>/agent/`는 읽지 못합니다. 다른 lot은 읽지 않습니다.
@@ -2615,7 +2698,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 파일의 모든 값이 모든 서비스에 환경 변수로 넘어갑니다. 그래서 4장, 13장, 14장, 15장, 19~21장, 23장의 변수(`MAX_ACTIVE`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CODE_REPOS_FILE`, `SCRIPT_ROOT`, `WIKI_*`, `BRIDGE_*` 등)를 이 파일에 적으면 됩니다. 예시 파일에 주석으로 들어 있는 것도 있습니다. **[바뀜 2026-12-02]** `LIBRARY_ROOTS`도 관문에 넘어가지만 관문의 원본 보기(21장)는 `LIBRARY_SOURCE_VIEW=true`를 함께 적어야 켜집니다. `LIBRARY_ROOTS`만 적어 둔 채로 올리면 원본 보기는 꺼진 채입니다.
 - **`NFS_ROOT`** 기본값은 Windows `C:/nfs`, Linux `data/nfs`(저장소 기준)이고 처음 만들 때 파일에 적힙니다. 다른 폴더(예: `D:/agent-nfs`, `/srv/nfs`)로 바꾸면 다음 실행부터 그곳을 씁니다. 기존 데이터는 옮기지 않으니 직접 옮깁니다. 값을 비우면 다시 기본값을 씁니다.
 - `LOG_ROOT`, `RUN_LOG_DIR`(서비스 로그 폴더)의 기본은 저장소 아래 `data/lot-logs`, `data/run-logs`입니다.
-- 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`, `session-groups`와 로그 폴더)는 실행기가 만듭니다.
+- 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`, `session-groups`, `extension-library`와 로그 폴더)는 실행기가 만듭니다. 확장 보관함의 설정 값 `EXTENSION_NPM_REGISTRY`, `NPM_CLI_PATH`도 이 파일에 적습니다(3장 "참고: 확장 보관함").
 - **포트**: `GATEWAY_PORT`(기본 8080), `AGENT_PORT`(기본 8081), `BRIDGE_PORT`(기본 8083). 밖에서 접속하는 것은 관문뿐입니다.
 - **`LISTEN_HOST`**: 서비스가 듣는 IP 주소입니다. 비우면 `0.0.0.0`(모든 인터페이스)이고, `127.0.0.1`이면 이 PC 안에서만 접속합니다. 실행기가 서비스끼리 잇는 주소(`ADVERTISE_ADDR`, `GATEWAY_URL`, `BRIDGE_URL`)는 `127.0.0.1`이므로 `127.0.0.1`이나 `0.0.0.0`을 씁니다. 다른 주소(예: LAN 주소)를 주면 서비스끼리 닿지 못합니다.
 - **띄우는 것**:
@@ -2804,7 +2887,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
    이 명령은 백업을 `<NFS>/agent/` 아래로 복사합니다. `<백업 위치>`는 백업을 둔 폴더입니다.
    - `-aAX`는 권한, ACL, 확장 속성을 그대로 옮깁니다.
    - `--numeric-ids`는 계정을 이름 대신 번호로 맞춥니다. 복구하는 호스트에서 계정 번호가 달라도 소유자가 바뀌지 않습니다.
-3. **1장의 소유자와 ACL을 다시 적용합니다**(`auth/`·`audit/`·`feedback/`·`skill-library/`·`schedules/`·`session-groups/`는 `gw` 700, `sessions/`는 `agent`, `usage/`는 2750 등).
+3. **1장의 소유자와 ACL을 다시 적용합니다**(`auth/`·`audit/`·`feedback/`·`skill-library/`·`schedules/`·`session-groups/`는 `gw` 700, `extension-library/`는 `registry/`처럼 `gw` 쓰기·`agent` 읽기 ACL(14단계), `sessions/`는 `agent`, `usage/`는 2750 등).
    - 권한이 어긋나면 프로파일 저장이 500으로 실패하거나 에이전트가 프로파일을 읽지 못합니다.
    - 백업에 없는 폴더(`servers/` 등)는 1장의 `mkdir`로 만듭니다.
 4. 환경 변수를 되돌립니다. `INTERNAL_TOKEN`은 관문과 에이전트 서버가 같아야 합니다. `COOKIE_SECRET`은 백업 때와 같은 값을 씁니다.
@@ -2839,6 +2922,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `profiles/` | 프로파일. `<프로파일>/agent/models.json`에 모델 서버 접속 키가 들어 있습니다 |
 | `sessions/` | 세션 대화와 `<프로파일>/<id>/uploads/`(첨부 파일), `lease.json.<n>` |
 | `skill-library/` | 스킬 보관함 |
+| `extension-library/` | 확장 보관함. npm 패키지는 같은 버전을 다시 설치할 수 있지만 하위 의존 버전이 달라질 수 있고, 올린 파일은 원본이 따로 없으면 여기에만 있습니다. `.install.json`과 `.install.lease.json.<n>`은 빼도 됩니다 |
 | `schedules/` | 예약의 내용(`<id>.json`)과 실행 기록(`<id>.state.json`). 임대 파일(`<id>.lease.json.<n>`)은 빼도 됩니다(24장) |
 | `session-groups/` | 사용자별 세션 묶음(이름과 워크스페이스. 11장). 잃으면 묶음만 없어지고 세션은 묶음 없는 세션으로 보입니다 |
 | `systems.json` | 로그 구조화 서비스의 시스템 목록(14장). 없으면 건너뜁니다 |
@@ -2948,7 +3032,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 ### 참고: 금지 구역
 
 다음은 루트로도, 추가 경로로도 열 수 없습니다. 그 안이거나 그것을 품은 경로도 마찬가지입니다.
-- `<NFS>/agent/` 전체: 프로파일, 세션, 인증, 감사, 사용량, 서버 등록, 스킬 보관함, lot 결과 폴더(`lots/`), 코드 저장소, 자료 라이브러리.
+- `<NFS>/agent/` 전체: 프로파일, 세션, 인증, 감사, 사용량, 서버 등록, 스킬 보관함, 확장 보관함, lot 결과 폴더(`lots/`), 코드 저장소, 자료 라이브러리.
 - `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT`로 옮긴 위키 결과 폴더(14장 "위키 저장 위치 바꾸기").
 - 등록한 자료 라이브러리 카테고리의 `source`(21장). `LIBRARY_ROOTS`가 없는 서버도 막습니다.
 - `LOG_ROOT`(원본 로그 폴더).
@@ -4084,6 +4168,16 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 - 설치와 삭제는 시작할 때 `runtime\pi`와 npm 작업 폴더가 데이터 폴더 밖을 가리키는 연결(junction, symlink)이 아닌지 봅니다. 지우기는 프로파일 폴더를 읽지 못하면 지우지 않습니다. 이 기능은 Windows에서만 됩니다(`docs/desktop-app-cautions.md`).
 - `runtime\pi\<버전>` 폴더가 있는데 `cli.js`가 없으면(손으로 하던 설치가 끝나지 않은 경우) 그 버전은 "설치할 수 있는 버전"에서 설치 단추가 잠기고 옆에 폴더 경로와 "직접 마저 설치하거나 지운 뒤 새로고침하세요"가 보입니다. 앱은 그 폴더를 덮어쓰거나 지우지 않습니다.
 - npm의 출력과 설치·삭제 기록은 `logs\pi-versions.log`에 있습니다. 1MiB를 넘으면 다음 작업을 시작할 때 끝의 256KiB만 남깁니다. 설치가 실패하면 npm의 자세한 로그(캐시 폴더 안이라 곧 지워집니다)의 끝도 이 파일에 옮겨 적습니다.
+
+### 확장
+
+앱 화면에도 **관리** → **확장**과 프로파일의 **확장** 칸이 있습니다(웹 화면과 같은 파일의 사본. 앱 창에서는 보지 않았습니다). 하는 일은 서버 설치와 같습니다(3장 "참고: 확장 보관함", `docs/guide-extensions.md` 1장).
+
+- npm 설치는 앱이 띄운 관문이 합니다. 관문은 설치 폴더의 `resources\node\node.exe`로 돌고, 그 옆의 `resources\node\node_modules\npm`을 찾아 씁니다. 이 PC에 따로 깐 Node나 npm은 쓰지 않습니다. 코드로만 확인했고 앱에서 설치해 보지 않았습니다(`docs/extension-library-cautions.md`).
+- 레지스트리는 `registry.npmjs.org`입니다. 사내 미러를 쓰려면 `cowork.env`에 `EXTENSION_NPM_REGISTRY`를 적고 앱을 다시 켭니다. 이 줄은 앱이 다시 쓰지 않습니다. Pi 버전 화면처럼 이 PC의 `.npmrc`와 프록시 환경 변수는 쓰지 않습니다.
+- 보관함은 데이터 폴더의 `nfs\agent\extension-library\`입니다. 실행기가 켤 때 만듭니다.
+- 앱의 관문과 에이전트 서버는 같은 PC, 같은 Windows이므로 운영체제가 다른 문제는 없습니다. 설치 스크립트를 돌리지 않는 것은 같습니다.
+- Pi 버전 화면의 설치와 확장 설치는 서로 막지 않습니다. 확장 설치끼리만 한 번에 하나입니다.
 
 ### 잘 됐는지 확인하는 방법
 

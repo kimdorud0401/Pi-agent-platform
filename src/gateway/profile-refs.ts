@@ -1,16 +1,21 @@
+import { readdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { readJson, withLock } from "../shared/json-file.ts";
+import { withLock } from "../shared/json-file.ts";
 import type { paths } from "../shared/paths.ts";
-import { listProfiles } from "../shared/profile.ts";
 
 type Paths = ReturnType<typeof paths>;
 
 // Reads every profile.json once; unreadable or invalid JSON profiles are skipped (they cannot be rewritten anyway) and returned in `skipped`.
-// Only profiles with at least one string value in the field are listed in `uses`.
-export async function profilesUsing(p: Paths, field: "modelRefs" | "skills" | "mcpServers"): Promise<{ uses: { profile: string; values: string[] }[]; skipped: string[] }> {
+// Only a folder whose profile.json is missing (ENOENT) is not a profile: any other read error (EACCES, EIO on a share) is skipped, so a
+// delete that checks `skipped` refuses rather than missing a user. Only profiles with at least one string value in the field are listed in `uses`.
+export async function profilesUsing(p: Paths, field: "modelRefs" | "skills" | "mcpServers" | "extensions"): Promise<{ uses: { profile: string; values: string[] }[]; skipped: string[] }> {
   const uses: { profile: string; values: string[] }[] = [], skipped: string[] = [];
-  for (const profile of await listProfiles(p)) {
-    const pj = await readJson<any>(join(p.profileDir(profile), "profile.json")).catch(() => undefined);
+  const entries = await readdir(p.profilesRoot, { withFileTypes: true }).catch((e) => { if (e?.code !== "ENOENT") throw e; return []; });
+  for (const profile of entries.filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
+    let text: string;
+    try { text = await readFile(join(p.profileDir(profile), "profile.json"), "utf8"); } catch (e: any) { if (e?.code !== "ENOENT") skipped.push(profile); continue; }
+    let pj: any;
+    try { pj = JSON.parse(text); } catch { pj = undefined; }
     if (!pj || typeof pj !== "object" || Array.isArray(pj)) { skipped.push(profile); continue; }
     const values = Array.isArray(pj[field]) ? pj[field].filter((v: unknown): v is string => typeof v === "string") : [];
     if (values.length) uses.push({ profile, values });

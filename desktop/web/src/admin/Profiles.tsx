@@ -8,6 +8,7 @@ import type { SubsView } from "./subscription-form.ts";
 import type { StoredServer } from "./model-form.ts";
 import { ProfilePrompts } from "./ProfilePrompts.tsx";
 import { ProfileExtensions } from "./ProfileExtensions.tsx";
+import { ProfileLibraryExtensions } from "./ProfileLibraryExtensions.tsx";
 import { ProfileSkills } from "./ProfileSkills.tsx";
 import { ProfileMcp } from "./ProfileMcp.tsx";
 import { ProfileSettings } from "./ProfileSettings.tsx";
@@ -139,7 +140,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [mode, setMode] = useState<Mode>("replace");
   const [appendText, setAppendText] = useState("");
   const [minfo, setMinfo] = useState<Detail["models"]>([]);
-  const [dSet, setDSet] = useState(false), [dPrm, setDPrm] = useState(false), [dSkl, setDSkl] = useState(false), [dMcp, setDMcp] = useState(false);
+  const [dSet, setDSet] = useState(false), [dPrm, setDPrm] = useState(false), [dSkl, setDSkl] = useState(false), [dLx, setDLx] = useState(false), [dMcp, setDMcp] = useState(false);
   const [orig, setOrig] = useState({ json: "", sys: "", mode: "replace", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)), pick: JSON.stringify({ sel: {}, def: "" }) });
   const [test, setTest] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false });
   const [delAsk, setDelAsk] = useState(false);
@@ -183,7 +184,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   }, [runtime.version]);
   const allServers = [...servers, ...asServers(subs)];
   const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys || mode !== orig.mode, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
-  const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm || dSkl || dMcp;
+  const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm || dSkl || dLx || dMcp;
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async (url: string, body: object, after?: () => void) => {
@@ -301,8 +302,9 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
           {tf.ctx && atLeast15(tf.rv) && <p className="alert">작업 폴더와 모든 상위 폴더의 AGENTS.md·CLAUDE.md가 프롬프트에 들어갑니다. 끄면 프로파일 agent 폴더의 AGENTS.md도 읽지 않습니다.</p>}
           <label title="MCP 서버 항목에서 정해짐"><input type="checkbox" checked={tf.mcp} disabled readOnly /> MCP 사용 (MCP 서버를 고르면 켜집니다)</label>
           {tf.mcp && atLeast15(tf.rv) && <p className="alert">agent/mcp.json에 적힌 서버에 연결합니다. 도구 허용 목록과 경로 차단은 MCP 도구를 막지 않습니다.</p>}
-          <label><input type="checkbox" checked={tf.ext} onChange={(e) => setTf({ ...tf, ext: e.target.checked })} /> 확장 자동 로드 (agent/extensions, settings.json의 extensions·packages)</label>
+          <label><input type="checkbox" checked={tf.ext} onChange={(e) => setTf({ ...tf, ext: e.target.checked })} /> 확장 자동 로드 (손으로 넣은 확장에만 적용: agent/extensions, settings.json의 extensions·packages)</label>
           {tf.ext && atLeast15(tf.rv) && <p className="alert">확장은 에이전트 서버에서 코드로 실행됩니다.</p>}
+          <p className="muted">보관함에서 붙인 확장은 이 설정과 무관하게 실립니다.</p>
         </fieldset>
         {!atLeast15(tf.rv) && (!tf.ctx || !tf.ext) && <p className="alert">1.5 미만으로 바꾸려면 먼저 지시문 파일 읽기와 확장 자동 로드를 켜고 저장하세요(MCP 사용은 1.5 미만에서 쓰이지 않음).</p>}
         <fieldset disabled={tf.free}><legend>추가 경로</legend>
@@ -355,9 +357,10 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
               <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys, ...(mode !== orig.mode ? { promptMode: mode } : {}) }, () => { setOrig((o) => ({ ...o, sys, mode })); load("none"); })}>시스템 프롬프트 저장</button></div>
             </>}
       </section>
-      <ProfileSkills base={base} pi15={pi15} replaceMode={mode === "replace" && sys.trim() !== ""} onDirty={setDSkl} />
+      <ProfileSkills base={base} pi15={pi15} replaceMode={mode === "replace" && sys.trim() !== ""} onDirty={setDSkl} onSaved={() => load("none")} />
       <ProfileMcp base={base} pi15={pi15} onDirty={setDMcp} onSaved={() => load("none")} />
       <ProfilePrompts base={base} pi15={pi15} onDirty={setDPrm} />
+      <ProfileLibraryExtensions base={base} pi15={pi15} free={(JSON.parse(orig.tools) as ToolsForm).free} onDirty={setDLx} onSaved={() => load("none")} />
       <ProfileExtensions base={base} />
       <details>
         <summary>고급: profile.json 직접 편집</summary>

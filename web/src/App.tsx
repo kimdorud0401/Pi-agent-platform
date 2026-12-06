@@ -5,6 +5,7 @@ import { Audit } from "./admin/Audit.tsx";
 import { Feedback as FeedbackView } from "./admin/Feedback.tsx";
 import { Usage } from "./admin/Usage.tsx";
 import { Skills } from "./admin/Skills.tsx";
+import { Extensions } from "./admin/Extensions.tsx";
 import { AllSessions } from "./admin/AllSessions.tsx";
 import { Status } from "./admin/Status.tsx";
 import { Keys } from "./admin/Keys.tsx";
@@ -30,11 +31,11 @@ import "./style.css";
 
 export type Me = { subject: string; admin: boolean; profiles: string[]; chat: boolean; hasPassword?: boolean };
 
-const VIEWS = { chat: "채팅", library: "라이브러리", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", skills: "스킬", mcp: "MCP", adminLibrary: "라이브러리", schedules: "예약", usage: "사용량", audit: "감사 로그", feedback: "답 평가" } as const;
+const VIEWS = { chat: "채팅", library: "라이브러리", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", skills: "스킬", extensions: "확장", mcp: "MCP", adminLibrary: "라이브러리", schedules: "예약", usage: "사용량", audit: "감사 로그", feedback: "답 평가" } as const;
 type View = keyof typeof VIEWS;
 // Left menu: chat first, then the admin views in groups (every VIEWS key appears once).
-const GROUPS: [string, View[]][] = [["사용자·접근", ["users", "keys", "audit"]], ["에이전트 설정", ["profiles", "models", "skills", "mcp", "adminLibrary", "schedules"]], ["운영 현황", ["sessions", "servers", "status", "usage", "feedback"]]];
-const ICON: Record<View, IconName> = { chat: "chat", library: "library", adminLibrary: "library", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", skills: "skills", mcp: "mcp", schedules: "clock", usage: "usage", audit: "audit", feedback: "up" };
+const GROUPS: [string, View[]][] = [["사용자·접근", ["users", "keys", "audit"]], ["에이전트 설정", ["profiles", "models", "skills", "extensions", "mcp", "adminLibrary", "schedules"]], ["운영 현황", ["sessions", "servers", "status", "usage", "feedback"]]];
+const ICON: Record<View, IconName> = { chat: "chat", library: "library", adminLibrary: "library", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", skills: "skills", extensions: "mcp", mcp: "mcp", schedules: "clock", usage: "usage", audit: "audit", feedback: "up" };
 // Must match the breakpoints in style.css.
 const PHONE = "(max-width: 720px)", MID = "(min-width: 721px) and (max-width: 1024px)";
 function useMedia(q: string) {
@@ -123,7 +124,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         {drawer && open && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
         <div className="content">
           {view === "library" && me.chat && <main className="admin"><div className="admin-inner"><Library /></div></main>}
-          {me.admin && view !== "chat" && view !== "library" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "schedules" ? <Schedules /> :view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
+          {me.admin && view !== "chat" && view !== "library" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "extensions" ? <Extensions /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "schedules" ? <Schedules /> :view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
           {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} /> : <><Orb /><p className="empty">세션을 선택하세요.</p></>}</main>}
         </div>
       </div>

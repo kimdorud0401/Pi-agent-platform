@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readJson } from "./json-file.ts";
 import { assertName } from "./names.ts";
 import { type ExtraPath, extraPathsShape } from "./extra-paths.ts";
+import { extNameOk } from "./extension-library.ts";
 import { paths } from "./paths.ts";
 import { isSubRef } from "./subscription.ts";
 
@@ -46,6 +47,7 @@ export type Profile = {
   codePullRequests: boolean;
   codeRepos: string[]; // names from the server's CODE_REPOS_FILE
   scripts: string[]; // script bundle names: folders directly under the agent server's SCRIPT_ROOT
+  extensions: string[]; // extension library names; the agent server passes each with -e (Pi 1.5+, set on their own screen)
   free: boolean; // no path guard and every tool; a session starts only where the agent server has ALLOW_FREE_PROFILES=1
   subscriptionRefs: string[]; // "<provider>/<model>" of subscription providers; the only mark of a subscription model
   agentDir: string;
@@ -145,6 +147,10 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   if (!Array.isArray(codeRepos) || codeRepos.length > 20 || new Set(codeRepos).size !== codeRepos.length || !codeRepos.every((n) => typeof n === "string" && NAME_OK(n))) {
     return fail(`profile "${name}": codeRepos must be an array (max 20, no duplicates) of repository names`);
   }
+  const extensions: unknown = raw.extensions ?? [];
+  if (!Array.isArray(extensions) || extensions.length > 50 || new Set(extensions).size !== extensions.length || !extensions.every(extNameOk)) {
+    return fail(`profile "${name}": extensions must be an array (max 50, no duplicates) of extension library names`);
+  }
   const scripts: unknown = raw.scripts ?? [];
   if (!Array.isArray(scripts) || scripts.length > 20 || new Set(scripts).size !== scripts.length || !scripts.every((n) => typeof n === "string" && NAME_OK(n))) {
     return fail(`profile "${name}": scripts must be an array (max 20, no duplicates) of script bundle names`);
@@ -171,6 +177,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     codePullRequests: raw.codePullRequests ?? false,
     codeRepos: codeRepos as string[],
     scripts: scripts as string[],
+    extensions: extensions as string[],
     free: raw.free === true,
     subscriptionRefs: subscriptionRefs as string[],
     agentDir: join(dir, "agent"),

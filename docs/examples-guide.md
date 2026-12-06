@@ -906,8 +906,10 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `GET`, `PUT …/settings` | 프로파일의 Pi 설정 |
 | `GET`, `PUT`, `DELETE …/prompts[/<이름>]` | 프로파일의 프롬프트 |
 | `PUT …/skills`, `PUT …/mcp` | 프로파일에 스킬과 MCP 서버를 연결한다 |
-| `GET …/extensions` | 프로파일의 확장 목록 |
+| `GET …/extensions` | 프로파일에 손으로 넣은 확장의 목록(읽기 전용) |
+| `PUT …/extensions` | 프로파일에 확장 보관함의 확장을 붙인다 |
 | `GET`, `PUT`, `DELETE /v1/admin/skills[/<이름>]` | 스킬 보관소 |
+| `GET /v1/admin/extensions`, `PUT`·`DELETE …/<이름>`, `POST …/<이름>/install` | 확장 보관함(파일 올리기, npm 설치, 삭제) |
 | `GET`, `POST`, `PUT`, `DELETE /v1/admin/mcp-servers[/<이름>]`, `POST …/tools` | 등록된 MCP 서버와 그 도구 목록 |
 | `GET`, `POST`, `PUT`, `DELETE /v1/admin/model-servers[/<이름>]`, `POST …/fetch-models` | 모델 서버 등록과 모델 목록 가져오기 |
 | `GET`, `PUT /v1/admin/limits` | 하루 사용 한도 |

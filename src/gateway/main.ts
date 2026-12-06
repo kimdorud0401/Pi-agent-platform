@@ -12,6 +12,7 @@ import { pruneAudit } from "./audit.ts";
 import { buildGateway, sourceForbidden, validSubject } from "./http.ts";
 import type { GatewayConfig } from "./http.ts";
 import { KeyStore } from "./keys.ts";
+import { parseRegistry } from "./npm-install.ts";
 import { seedDefaultSkills } from "./skills.ts";
 import { DEFAULT_ADMIN, UserStore } from "./users.ts";
 
@@ -81,13 +82,16 @@ if (bridgeUrl) {
   if (!bridgeSendToken) die("BRIDGE_SEND_TOKEN is required when BRIDGE_URL is set");
 }
 if (bridgeSendToken && Buffer.byteLength(bridgeSendToken) < 32) die("BRIDGE_SEND_TOKEN must be at least 32 bytes");
+// The extension library's npm registry; checked here so a typo stops the start instead of every install.
+const extensionRegistry = env.EXTENSION_NPM_REGISTRY?.trim() ? parseRegistry(env.EXTENSION_NPM_REGISTRY.trim()) ?? die("invalid EXTENSION_NPM_REGISTRY (need http:// or https:// without user, password, query or fragment)") : undefined;
+const npmCliPath = env.NPM_CLI_PATH?.trim() || undefined;
 const adminSubjects =(env.ADMIN_SUBJECTS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const users = new UserStore(path.join(paths(env.NFS_ROOT!, env.LOG_ROOT!).authDir, "users.json"), adminSubjects);
 if (login && (await users.ensureDefaultAdmin())) console.error(`created default admin account "${DEFAULT_ADMIN.id}" with the default password; change it on the users page`);
 const defaultWeb =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
-const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, libraryRoots, runDirs, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(bridgeUrl ? { bridgeUrl, bridgeSendToken } : {}), ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
+const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, libraryRoots, runDirs, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(extensionRegistry ? { extensionRegistry } : {}), ...(npmCliPath ? { npmCliPath } : {}), ...(bridgeUrl ? { bridgeUrl, bridgeSendToken } : {}), ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
 await app.listen({ port, host });
 // Not fatal (unlike the default admin, which login needs): a slow or read-only NFS only leaves the library without its defaults. Runs after listen so start is not delayed.
 const defaultSkills = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");

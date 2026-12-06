@@ -1,6 +1,6 @@
 # 앱 화면 설계 (데스크탑 앱 전용 화면)
 
-날짜: 2026-12-04. 결정의 이유는 `docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md`. 용어는 `GLOSSARY.md`의 "화면"(웹 화면, 앱 화면, 시작 카드).
+날짜: 2026-12-04. 2026-12-06 덧붙임: 이 뒤에 확장 화면(`docs/superpowers/specs/2026-12-06-extension-library-design.md`)이 더해져, 관리 화면은 웹 화면 15개(`web/src/App.tsx`의 `GROUPS`), 앱 화면 16개(`desktop/web/src/views.ts`의 `GROUPS`. Pi 버전은 앱에만)이고 웹 화면의 `VIEWS`는 17개입니다. 아래의 "관리 14개"와 "`VIEWS` 16개"는 2026-12-04 기준의 수입니다. 결정의 이유는 `docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md`. 용어는 `GLOSSARY.md`의 "화면"(웹 화면, 앱 화면, 시작 카드).
 
 ## 무엇을, 왜
 

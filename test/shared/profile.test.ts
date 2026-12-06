@@ -246,3 +246,12 @@ test("subscriptionRefs: default, valid, invalid", async () => {
   await assert422("sub2", { ...ok, subscriptionRefs: ["vllm/a"] }, reason);
   await assert422("sub3", { ...ok, subscriptionRefs: "anthropic/a" }, reason);
 });
+
+test("extensions: 기본값 [], 보관함 이름 통과, 잘못된 모양은 422", async () => {
+  await put("e0", ok);
+  assert.deepEqual((await loadProfile(P, "e0")).extensions, []);
+  await put("e1", { ...ok, extensions: ["my-ext", "b2"] });
+  assert.deepEqual((await loadProfile(P, "e1")).extensions, ["my-ext", "b2"]);
+  const many = Array.from({ length: 51 }, (_, i) => `x${i}`);
+  for (const [i, bad] of [{ a: 1 }, ["a", 5], ["../x"], ["A"], ["a--b"], ["a", "a"], ["x".repeat(65)], many].entries()) await assert422(`e${i + 2}`, { ...ok, extensions: bad }, "extensions must be an array");
+});

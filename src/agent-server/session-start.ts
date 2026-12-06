@@ -224,10 +224,12 @@ export function createSessionStart(cfg: StartConfig) {
         return withSlot((mayCreate) => codeRepos.resolvePr({ repo, number, ...(base !== undefined ? { base } : {}), ...(head !== undefined ? { head } : {}), allowed: prNames, mayCreate, signal }));
       };
     }
-    // A parentless session of an orchestrating profile; a child (meta.parent) never delegates again. Below Pi 1.5 without SYSTEM.md the block has no place: no tool then.
-    const orch = cfg.orchestration && delegate && unconfined && confinement.orchestrates(profile) && !meta.parent ? cfg.orchestration : undefined;
-    if (orch && !promptFile) cfg.log?.(`profile ${profile.name}: delegate tool skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [일 나눠 맡기기] instructions`);
-    if (orch && promptFile) spec.delegate = { toolPath: DELEGATE_TOOL_PATH, handle: delegate! };
+    // A parentless session of an orchestrating profile; a child (meta.parent) never delegates again. confinement.ts decides (also what
+    // /v1/extra-paths says): below Pi 1.5 without SYSTEM.md the block has no place, so no tool then.
+    const asks = !!cfg.orchestration && !!delegate && unconfined && !meta.parent && confinement.orchestrates(profile);
+    const orch = asks && promptFile && (await confinement.delegates(profile)) ? cfg.orchestration : undefined;
+    if (asks && !orch) cfg.log?.(`profile ${profile.name}: delegate tool skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [일 나눠 맡기기] instructions`);
+    if (orch) spec.delegate = { toolPath: DELEGATE_TOOL_PATH, handle: delegate! };
     if (bundles.length && scriptRoot) spec.runScript = { toolPath: SCRIPT_TOOL_PATH, handle: scriptHandle({
       root: scriptRoot, bundles: bundles.map((b) => b.name), profile: profile.name, sessionId: meta.id, sessionDir, ...(meta.lot ? { lot: meta.lot } : {}),
       timeoutSec: scriptTimeoutSec, running: scriptsRunning, ...(cfg.log ? { log: cfg.log } : {}),

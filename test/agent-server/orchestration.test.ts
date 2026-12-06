@@ -5,6 +5,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
 import { DELEGATE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { capOf, head, tail } from "../../src/agent-server/orchestration.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -146,13 +147,27 @@ test("동시 실행 한도: 부모당 maxParallel개만 돌고 나머지는 queu
   assert.equal(Math.max(...seen), 2);
 });
 
-test("답이 30,000자를 넘으면 잘라서 그렇다고 적는다", async () => {
+test("답이 30,000자를 넘으면 잘라서 그렇다고 적고, 여러 태스크는 모두 합쳐 120,000자 안에서 나눈다(들여쓰기 없음)", async () => {
   const { mk, specs } = setup();
   const m = mk({ orchestration: ORCH });
   await m.start();
   const { delegate } = await parent(m, specs);
-  const [x] = result(await delegate([{ title: "long", prompt: "y".repeat(30_100) }]));
-  assert.equal(x!.text, `echo: ${"y".repeat(29_994)}\n[잘림: 전체 30106자 중 앞 30000자]`);
+  const one = await delegate([{ title: "long", prompt: "y".repeat(30_100) }]);
+  assert.equal(result(one)[0]!.text, `echo: ${"y".repeat(29_994)}\n[잘림: 전체 30106자 중 앞 30000자. 전체는 그 세션에서 읽을 수 있다]`);
+  assert.ok(!one.includes("\n  "), "no indentation");
+  const five = await delegate([1, 2, 3, 4, 5].map((n) => ({ title: `t${n}`, prompt: "y".repeat(30_100) })));
+  for (const x of result(five)) assert.ok(x.text.endsWith("\n[잘림: 전체 30106자 중 앞 24000자. 전체는 그 세션에서 읽을 수 있다]"), x.text.slice(-80));
+  assert.ok(five.length < 121_000, String(five.length));
+  assert.deepEqual([capOf(1), capOf(4), capOf(5), capOf(20)], [30_000, 30_000, 24_000, 6_000]);
+});
+
+test("자르기와 진행 중 표시(끝 200자)는 서로게이트 쌍을 가르지 않는다", () => {
+  const s = "a".repeat(9) + "😀" + "b"; // the emoji is code units 9 and 10
+  assert.equal(head(s, 10), "a".repeat(9));
+  assert.equal(head(s, 11), "a".repeat(9) + "😀");
+  assert.equal(tail("😀" + "c".repeat(9), 10), "c".repeat(9));
+  assert.equal(tail("x😀" + "c".repeat(8), 10), "😀" + "c".repeat(8));
+  for (const t of [head(s, 10), tail("😀" + "c".repeat(9), 10)]) assert.ok(t.isWellFormed());
 });
 
 test("부모가 멈추면(신호) 도는 자식은 멈추고 시작 전 태스크는 시작하지 않는다", async () => {
@@ -252,4 +267,148 @@ test("부모 세션을 지우면 기록도 잊는다", async () => {
   await delegate([{ title: "a", prompt: "x" }]);
   await m.remove("p1", s.id);
   await assert.rejects(m.tasks("p1", s.id), (e: any) => e.statusCode === 404);
+});
+
+test("기록 파일의 모양이 틀린 항목은 걸러지고, 진행 중 표시(now)는 파일에 쓰지 않는다", async () => {
+  const { mk, specs, p } = setup();
+  const m = mk({ orchestration: ORCH });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  const file = path.join(p.sessionDir("p1", s.id), "tasks.json");
+  const at = new Date().toISOString();
+  writeFileSync(file, JSON.stringify({ tasks: [null, 3, "x", [], { id: "a" }, { id: "b", title: "t", state: "odd", createdAt: at }, { id: "c", title: "좋음", state: "done", createdAt: at, now: "남은 글" }] }));
+  assert.deepEqual((await m.tasks("p1", s.id)).map((t) => [t.id, t.now]), [["c", undefined]]);
+  const run = delegate([{ title: "slow", prompt: "__slowtext__" }]);
+  await until(async () => !!(await m.tasks("p1", s.id)).find((t) => t.title === "slow")?.now);
+  assert.ok(!readFileSync(file, "utf8").includes('"now"'));
+  await run;
+  assert.ok(!readFileSync(file, "utf8").includes('"now"'));
+});
+
+test("메시지를 받지 못한 자식 세션(자리 없음, 서버가 내려가는 중)은 지워지고 기록에 session이 없다", async () => {
+  const { mk, specs } = setup();
+  const m = mk({ orchestration: ORCH, maxActive: 1 });
+  await m.start();
+  const { s, delegate } = await parent(m, specs); // the parent's process holds the one slot
+  const [x] = result(await delegate([{ title: "a", prompt: "x" }]));
+  assert.deepEqual([x!.state, x!.session, x!.text], ["failed", undefined, "server is at its active process limit"]);
+  assert.deepEqual((await m.list("p1")).map((y) => y.id), [s.id]);
+  assert.equal((await m.tasks("p1", s.id))[0]!.session, undefined);
+
+  const { mk: mk2, specs: specs2 } = setup();
+  const m2 = mk2({ orchestration: ORCH });
+  await m2.start();
+  const p2 = await parent(m2, specs2);
+  const drained = m2.drain(5000);
+  const [y] = result(await p2.delegate([{ title: "b", prompt: "x" }]));
+  assert.deepEqual([y!.state, y!.session, y!.text], ["failed", undefined, "server is draining"]);
+  assert.deepEqual((await m2.list("p1")).map((z) => z.id), [p2.s.id]);
+  await drained;
+});
+
+test("부모가 멈춘 때 자식 프로세스가 뜨는 중이면 그 자식 세션은 남지 않는다", async () => {
+  const { mk, specs, ctl: gate } = setup();
+  const m = mk({ orchestration: ORCH });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  const ctl = new AbortController();
+  const n = specs.length;
+  let open!: () => void;
+  gate.hold = new Promise((r) => (open = r));
+  const p = delegate([{ title: "a", prompt: "never" }], ctl.signal);
+  await until(() => specs.length > n);
+  ctl.abort();
+  open();
+  const [x] = result(await p);
+  assert.deepEqual([x!.state, x!.session, x!.text], ["stopped", undefined, "stopped before it started"]);
+  assert.deepEqual((await m.list("p1")).map((y) => y.id), [s.id]);
+  assert.equal(existsSync(specs.at(-1)!.sessionDir), false);
+});
+
+// A parent without a workspace: its children's cwd is the parent's session folder.
+test("부모를 지우면 맡긴 일 세션도 함께 지워진다: 자식 프로세스가 살아 있어도(Windows EBUSY 없이), 자식 하나만 지우면 그것만", async () => {
+  const { mk, specs, p } = setup();
+  const m = mk({ orchestration: ORCH });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  const r = result(await delegate([{ title: "a", prompt: "1" }, { title: "b", prompt: "2" }, { title: "c", prompt: "3" }]));
+  const [a, b, c] = r.map((x) => x.session!);
+  await m.history("p1", a!); // the child's process is up again (as when the user opens it), its cwd the parent's folder
+  assert.equal(specs.findLast((x) => x.sessionId === a)!.cwd, specs.findLast((x) => x.sessionId === s.id)!.cwd);
+  await m.remove("p1", c!); // one child alone: only it
+  assert.deepEqual((await m.list("p1")).map((x) => x.id).sort(), [s.id, a!, b!].sort());
+  await m.remove("p1", s.id);
+  assert.deepEqual(await m.list("p1"), []);
+  assert.equal(existsSync(p.sessionDir("p1", s.id)), false);
+  assert.equal(m.activeCount, 0);
+});
+
+test("도는 중인 부모를 지우면 도는 자식이 멈추고 모두 지워진다", async () => {
+  const { mk, specs, p } = setup();
+  const m = mk({ orchestration: { ...ORCH, maxParallel: 2 } });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  const run = delegate([{ title: "a", prompt: "__hang__" }, { title: "b", prompt: "__hang__" }, { title: "c", prompt: "x" }]); // the test's signal never aborts
+  await until(async () => (await m.tasks("p1", s.id)).filter((t) => t.state === "running").length === 2);
+  await sleep(200);
+  await m.remove("p1", s.id);
+  assert.deepEqual(result(await run).map((x) => x.state), ["stopped", "stopped", "stopped"]);
+  assert.deepEqual(await m.list("p1"), []);
+  assert.equal(existsSync(p.sessionDir("p1", s.id)), false);
+  assert.equal(m.activeCount, 0);
+});
+
+test("오래된 세션 정리: 부모와 자식은 한 묶음(가장 최근 것이 기간 안이면 모두 남김), 부모 없는 자식은 따로", async () => {
+  const { mk, specs, p, root } = setup();
+  const m = mk({ orchestration: ORCH });
+  await m.start();
+  const DAY = 86_400_000, now = Date.now();
+  const age = (id: string, days: number) => {
+    const f = path.join(p.sessionDir("p1", id), "meta.json");
+    writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), lastUsedAt: new Date(now - days * DAY).toISOString() }));
+  };
+  const fam = async () => {
+    const { s, delegate } = await parent(m, specs);
+    const [c] = result(await delegate([{ title: "c", prompt: "x" }]));
+    return { parent: s.id, child: c!.session! };
+  };
+  const kept1 = await fam(), kept2 = await fam(), gone = await fam(), orphan = await m.create({ profile: "p1", owner: "u1", parent: "no-such-parent", task: "t" });
+  const fresh = await m.create({ profile: "p1", owner: "u1" });
+  for (const [d, x] of [[40, kept1.parent], [1, kept1.child], [1, kept2.parent], [40, kept2.child], [40, gone.parent], [35, gone.child], [40, orphan.id]] as const) age(x, d);
+  await m.stop();
+  const m2 = mk({ orchestration: ORCH, serverId: "s2", addr: "s2:1", localRunDir: path.join(root, "run2") });
+  await m2.start();
+  assert.equal(await m2.pruneSessions(30, now), 3);
+  assert.deepEqual((await m2.list("p1")).map((x) => x.id).sort(), [kept1.parent, kept1.child, kept2.parent, kept2.child, fresh.id].sort());
+});
+
+test("ALLOW_ORCHESTRATION 없는 서버: 자식(meta.parent)이 없는 세션의 삭제와 정리는 그 세션만", async () => {
+  const { mk, p } = setup({ orchestrate: false });
+  const m = mk();
+  await m.start();
+  const now = Date.now();
+  const [a, b, c] = [await m.create({ profile: "p1", owner: "u1" }), await m.create({ profile: "p1", owner: "u1" }), await m.create({ profile: "p1", owner: "u1" })];
+  await m.remove("p1", a.id);
+  assert.deepEqual((await m.list("p1")).map((x) => x.id), [b.id, c.id]);
+  const f = path.join(p.sessionDir("p1", b.id), "meta.json");
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), lastUsedAt: new Date(now - 40 * 86_400_000).toISOString() }));
+  assert.equal(await m.pruneSessions(30, now), 1);
+  assert.deepEqual((await m.list("p1")).map((x) => x.id), [c.id]);
+});
+
+test("/v1/extra-paths의 orchestrate는 도구가 실제로 실릴 때만: 자유 프로파일 설정이 꺼진 서버, Pi 1.5 미만(SYSTEM.md 없으면 꺼짐)", async () => {
+  const noFree = setup();
+  const m1 = noFree.mk({ orchestration: ORCH, allowFreeProfiles: false });
+  await m1.start();
+  assert.equal("orchestration" in (await m1.extraPathInfo("p1")), false);
+
+  const old = setup({ runtimeVersion: "1.4.0" });
+  const m2 = old.mk({ orchestration: ORCH });
+  await m2.start();
+  assert.deepEqual([(await m2.extraPathInfo("p1")).orchestration, (await m2.extraPathInfo("p1")).orchestrate], [true, false]);
+  writeFileSync(path.join(old.p.profileDir("p1"), "agent", "SYSTEM.md"), "sys");
+  assert.equal((await m2.extraPathInfo("p1")).orchestrate, true);
+  const s = await m2.create({ profile: "p1", owner: "u1" });
+  await m2.send("p1", s.id, "hi");
+  assert.equal(old.specs.findLast((x) => x.sessionId === s.id)!.delegate?.toolPath, DELEGATE_TOOL_PATH);
 });

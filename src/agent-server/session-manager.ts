@@ -124,7 +124,8 @@ export class SessionManager {
     // Built without ALLOW_ORCHESTRATION too: GET .../tasks still reads records written while it was on (the numbers are then unused).
     this.orch = createOrchestration(cfg.orchestration ?? { maxParallel: 4, maxChildren: 20, taskTimeoutSec: 1800 }, {
       sessionDir: (profile, id) => this.p.sessionDir(profile, id), get: (profile, id) => this.get(profile, id), create: (i) => this.create(i),
-      send: (profile, id, message, opts) => this.send(profile, id, message, opts), release: (profile, id) => this.releaseIdle(profile, id), ...(cfg.log ? { log: cfg.log } : {}),
+      send: (profile, id, message, opts) => this.send(profile, id, message, opts), release: (profile, id) => this.releaseIdle(profile, id),
+      discard: (profile, id) => this.discard(profile, id), ...(cfg.log ? { log: cfg.log } : {}),
     });
   }
 
@@ -327,6 +328,16 @@ export class SessionManager {
     if (h && h.ops === 0) await this.drop(h);
   }
 
+  // A delegated child that never got its message: its process (if one started) and its folder go. Takes no lease, so it works
+  // while the server drains or stops; only this server made the session, a moment ago.
+  private async discard(profile: string, id: string): Promise<void> {
+    const key = `${profile}/${id}`;
+    const h = this.held.get(key) ?? (await this.acquiring.get(key)?.catch(() => undefined));
+    if (h) { h.noRelease = true; await this.drop(h); }
+    await this.releasing.get(key);
+    await this.wipe(profile, id);
+  }
+
   // The delegated tasks of a parent session (orchestration.ts); [] for a session that never delegated.
   async tasks(profile: string, id: string): Promise<TaskRecord[]> {
     await this.get(profile, id); // 404 for a missing session; checks the names
@@ -338,7 +349,7 @@ export class SessionManager {
     this.notStopped();
     assertName("profile", profile);
     const pr = await loadProfile(this.p, profile);
-    return { ...this.confinement.offer(pr), container: pr.isolation === "container" };
+    return { ...(await this.confinement.offer(pr)), container: pr.isolation === "container" };
   }
 
   scriptBundles(): Promise<string[]> { return this.cfg.scriptRoot ? bundleNames(this.cfg.scriptRoot) : Promise.resolve([]); }
@@ -566,33 +577,57 @@ export class SessionManager {
     const ms = days * 86_400_000;
     let profiles: string[];
     try { profiles = await readdir(this.p.sessionsBase); } catch { return 0; }
-    const all: { profile: string; id: string; at: number }[] = [];
+    // A parent and its delegated children are one group (remove() takes the children with the parent); a child whose parent is gone stands alone.
+    const groups = new Map<string, { profile: string; root: string; at: number[]; held: boolean }>();
     for (const profile of profiles) {
       try {
-        for (const m of await this.list(profile)) {
-          const at = Date.parse(m.lastUsedAt);
-          if (Number.isFinite(at)) all.push({ profile, id: m.id, at });
+        const metas = await this.list(profile), ids = new Set(metas.map((m) => m.id));
+        for (const m of metas) {
+          const root = m.parent && ids.has(m.parent) ? m.parent : m.id, key = `${profile}/${root}`;
+          const g = groups.get(key) ?? { profile, root, at: [], held: false };
+          g.at.push(Date.parse(m.lastUsedAt));
+          g.held ||= this.held.has(`${profile}/${m.id}`);
+          groups.set(key, g);
         }
       } catch {}
     }
     // A clock far ahead of the sessions must not delete everything: also keep `days` before the newest lastUsedAt (like pruneAudit).
-    const cutoff = Math.min(now - ms, all.reduce((m, s) => Math.max(m, s.at), -Infinity) - ms);
+    const newest = [...groups.values()].flatMap((g) => g.at).filter(Number.isFinite).reduce((m, at) => Math.max(m, at), -Infinity);
+    const cutoff = Math.min(now - ms, newest - ms);
     let removed = 0;
-    for (const s of all) {
-      if (s.at >= cutoff || this.held.has(`${s.profile}/${s.id}`)) continue;
-      try { await this.remove(s.profile, s.id); removed++; } catch {} // NotOwnerError, stopping, bad name: next time
+    // A group goes only when every member is idle past the cutoff, none unreadable, none held here.
+    for (const g of groups.values()) {
+      if (g.held || g.at.some((at) => !Number.isFinite(at) || at >= cutoff)) continue;
+      try { await this.remove(g.profile, g.root); removed += g.at.length; } catch {} // NotOwnerError, stopping, bad name: next time
     }
     return removed;
   }
 
+  // A parent goes with its delegated children (meta.parent, same profile): they may work in its folder, and Windows refuses to delete
+  // a running process's cwd. Order: the parent's process and delegate calls stop (no new child), each child goes (process first),
+  // then the parent's folder. A child that cannot be removed leaves the parent's folder in place and fails the call.
   async remove(profile: string, id: string): Promise<void> {
     this.notStopped();
     assertName("profile", profile);
     assertName("session", id);
+    await this.stopForRemoval(profile, id);
+    await this.orch.halt(profile, id);
+    for (const c of (await this.list(profile)).filter((m) => m.parent === id)) {
+      await this.stopForRemoval(profile, c.id);
+      await this.wipe(profile, c.id);
+    }
+    await this.wipe(profile, id);
+  }
+
+  // Takes the lease and stops the process and renewing; the lease files go away with the folder.
+  private async stopForRemoval(profile: string, id: string): Promise<void> {
     let h: Held;
     do { h = await this.acquire(profile, id); this.notStopped(); } while (h.dead);
-    h.noRelease = true; // the lease files go away with the folder
-    await this.drop(h); // runner stopped, renewing stopped
+    h.noRelease = true;
+    await this.drop(h);
+  }
+
+  private async wipe(profile: string, id: string): Promise<void> {
     await rm(this.p.sessionDir(profile, id), { recursive: true, force: true });
     this.sessionStart.forget(profile, id);
     this.orch.forget(profile, id);

@@ -8,7 +8,7 @@ import type { SessionManager } from "./session-manager.ts";
 import type { Relay } from "./subscription-relay.ts";
 
 type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "scriptBundles" | "tasks">;
-// orchestration: ALLOW_ORCHESTRATION=1 (health says so, for the gateway's profile save check); absent: health answers as before.
+// orchestration: ALLOW_ORCHESTRATION=1 with ALLOW_FREE_PROFILES=1 (health says so, for the gateway's profile save check); absent: health answers as before.
 export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; orchestration?: boolean; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;

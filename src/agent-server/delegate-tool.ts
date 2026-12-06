@@ -7,7 +7,7 @@ export default function (pi: any): void {
   pi.registerTool({
     name: "delegate",
     label: "delegate",
-    description: "태스크 여러 개를 같은 프로파일의 새 세션들에 맡기고, 모두 끝나면 태스크마다 상태와 마지막 답을 돌려준다. 맡긴 세션들은 같은 작업 폴더에서 동시에 돈다. 시스템 지시의 [일 나눠 맡기기]를 따른다.",
+    description: "태스크 여러 개를 같은 프로파일의 새 세션들에 맡기고, 모두 끝나면 태스크마다 상태와 마지막 답을 돌려준다(긴 답은 앞부분만). 맡긴 세션들은 같은 작업 폴더에서 동시에 돈다. 시스템 지시의 [일 나눠 맡기기]를 따른다.",
     parameters: {
       type: "object",
       properties: {

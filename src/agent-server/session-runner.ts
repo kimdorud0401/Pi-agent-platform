@@ -9,7 +9,8 @@ import type { AgentEvent } from "../shared/types.ts";
 // noWait: an agent's call (another Pi through MCP); it is refused instead of queued while the session has work, see busy().
 // prepare: reads that must be current when the turn starts (it runs inside the turn, so its error fails only this turn); returns the summary file.
 // signal: aborting it stops this turn only, also while it is queued or its process is starting (the delegate tool's child turns).
-export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean; onOwned?: () => void; signal?: AbortSignal };
+// onSent: the message is handed to the agent's process now (before it, nothing of the turn reached the session).
+export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean; onOwned?: () => void; signal?: AbortSignal; onSent?: () => void };
 export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; stopReason?: string }; // stopReason: lot wiki only, never sent to chat clients
 
 export class TimeoutError extends Error {
@@ -370,6 +371,7 @@ export class SessionRunner {
     stopIfAborted(); // a start in flight is waited for: the process serves the next turn
     flight.h = h;
     if (timedOut()) throw new TimeoutError("request timed out");
+    opts.onSent?.();
     let text = await h.send(body, emit);
     const schema = this.schema;
     if (!schema) return { text, ...(h.lastStop !== undefined ? { stopReason: h.lastStop } : {}) };

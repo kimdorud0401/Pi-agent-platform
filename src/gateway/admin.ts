@@ -41,7 +41,7 @@ export const gateProfileJson = (pj: any) => {
   const used = (v: unknown) => Array.isArray(v) && v.length > 0;
   if (pj?.piContextFiles === false || pj?.piMcpLocal === true || pj?.piExtensions === false || used(pj?.modelRefs) || used(pj?.subscriptionRefs) || used(pj?.skills) || used(pj?.extensions) || used(pj?.mcpServers) || used(pj?.mcpTools)) throw fail(422, PI15);
 };
-export const ORCHESTRATION_OFF = "orchestration is not allowed on this server (ALLOW_ORCHESTRATION)";
+export const ORCHESTRATION_OFF = "orchestration is not allowed on this server (ALLOW_ORCHESTRATION and ALLOW_FREE_PROFILES)";
 // Registry-derived fields are changed on their own screens; the raw editor must not drift from the managed files.
 export const keepDerived = (oldPj: any, newPj: any) => {
   for (const k of ["modelRefs", "subscriptionRefs", "skills", "extensions", "mcpServers", "mcpTools", "piMcp", "piMcpLocal"])
@@ -223,8 +223,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     })), ...stale];
   });
 
-  // Turning a profile's orchestrate on: every live agent server that answers must have ALLOW_ORCHESTRATION (its health says so), and one must answer.
-  // The gateway does not know the agent servers' settings otherwise; a profile that already has it saves without this check.
+  // Turning a profile's orchestrate on (on a free profile): every live agent server that answers must hand tasks out (its health says
+  // orchestration: ALLOW_ORCHESTRATION with ALLOW_FREE_PROFILES), and one must answer. A profile that already has it on saves without this check.
   const orchestrationOn = async (): Promise<boolean> => {
     let answered = 0, off = 0;
     await Promise.all((await liveServers(p)).map(async ({ addr }) => {
@@ -546,7 +546,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
         if (cmds.length) throw fail(422, `take the command MCP servers (${cmds.join(", ")}) out of this profile before switching it to container isolation`);
         const old = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return undefined; });
         if (old !== undefined) keepDerived(old && typeof old === "object" && !Array.isArray(old) ? old : {}, profileJson); // unparsable stored file: nothing to compare
-        if (pj.orchestrate === true && old?.orchestrate !== true && !(await orchestrationOn())) throw fail(422, ORCHESTRATION_OFF);
+        const orchOn = (j: any) => j?.orchestrate === true && j?.free === true; // what validateProfile keeps on
+        if (orchOn(pj) && !orchOn(old) && !(await orchestrationOn())) throw fail(422, ORCHESTRATION_OFF);
       }
       // Refuse a symlink and decide the target file before writing anything.
       let write: { file: string; text: string; remove?: string } | null = null;

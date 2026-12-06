@@ -79,7 +79,8 @@ const manager = new SessionManager({ relay,
   container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), library, allowFreeProfiles: env.ALLOW_FREE_PROFILES === "1",
   ...(orchestration ? { orchestration } : {}),
 });
-const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { relay, maxActive, logger: true, ...(orchestration ? { orchestration: true } : {}) });
+// health says orchestration only where it works: without free profiles nothing delegates, so the gateway refuses the profile switch.
+const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { relay, maxActive, logger: true, ...(orchestration && env.ALLOW_FREE_PROFILES === "1" ? { orchestration: true } : {}) });
 await manager.start();
 await app.listen({ port, host });
 codeRepos?.warm();

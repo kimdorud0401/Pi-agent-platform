@@ -2,7 +2,7 @@ import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { extraForbidden, fold, mergeExtraPaths, resolveExtraPaths } from "../shared/extra-paths.ts";
 import type { ExtraPath } from "../shared/extra-paths.ts";
-import type { Profile } from "../shared/profile.ts";
+import { runtimeAtLeast15, type Profile } from "../shared/profile.ts";
 import type { SessionMeta } from "../shared/types.ts";
 import type { StartConfig } from "./session-start.ts";
 
@@ -39,16 +39,22 @@ export function createConfinement(cfg: ConfinementConfig) {
     return real;
   }
 
-  // Whether the profile's parentless sessions get the delegate tool here: a free profile with orchestrate, on a server with both settings.
-  const orchestrates = (profile: Profile) => profile.free && allowFree && profile.orchestrate && !!cfg.orchestration;
+  // This server hands tasks out: ALLOW_ORCHESTRATION with ALLOW_FREE_PROFILES (only free profiles delegate).
+  const orchestrationOn = !!cfg.orchestration && allowFree;
+  // The profile asks for the tool here: a free profile with orchestrate, on a server with both settings.
+  const orchestrates = (profile: Profile) => orchestrationOn && profile.free && profile.orchestrate;
+  // The one answer to "do this profile's parentless sessions get the delegate tool?": it also needs a place for the [일 나눠 맡기기]
+  // block, SYSTEM.md in the agent folder or Pi 1.5+ (APPEND_SYSTEM.md), as session-start.ts writes it.
+  const delegates = async (profile: Profile): Promise<boolean> =>
+    orchestrates(profile) && (runtimeAtLeast15(profile.runtimeVersion) || (await stat(path.join(profile.agentDir, "SYSTEM.md")).then(() => true, () => false)));
 
   // What the screen may offer. Never throws: a free profile on a server that does not allow it is answered as a normal profile.
-  // Only with ALLOW_ORCHESTRATION (absent means off, so the answer is as before): orchestration true whatever the profile says (the profile
+  // Only where this server hands tasks out (otherwise the answer is as before): orchestration true whatever the profile says (the profile
   // editor's switch), orchestrate whether this profile's sessions get the delegate tool.
-  function offer(profile: Profile): { roots: string[]; sessionPaths: boolean; workspace: boolean; free: boolean; orchestration?: true; orchestrate?: boolean } {
+  async function offer(profile: Profile): Promise<{ roots: string[]; sessionPaths: boolean; workspace: boolean; free: boolean; orchestration?: true; orchestrate?: boolean }> {
     const roots = cfg.extraPathRoots, free = profile.free && allowFree;
     return { roots, sessionPaths: !free && roots.length > 0 && profile.allowSessionPaths, workspace: free || (roots.length > 0 && profile.sessionWorkspace), free,
-      ...(cfg.orchestration ? { orchestration: true as const, orchestrate: orchestrates(profile) } : {}) };
+      ...(orchestrationOn ? { orchestration: true as const, orchestrate: await delegates(profile) } : {}) };
   }
 
   // Fast errors at creation; every start checks again. The session meta keeps the paths and the workspace as sent.
@@ -82,5 +88,5 @@ export function createConfinement(cfg: ConfinementConfig) {
     return { unconfined: free, extra };
   }
 
-  return { offer, checkCreate, forStart, orchestrates };
+  return { offer, checkCreate, forStart, orchestrates, delegates };
 }

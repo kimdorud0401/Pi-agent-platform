@@ -24,11 +24,11 @@ export function npmBeside(nodeExe) {
 
 /**
  * Installs and removes Pi versions under <nfsRoot>\agent\runtime\pi, one operation at a time.
- * `registry`, `timeoutMs`, `env` and `fetch` are for the tests; the app passes none of them (nothing on the screen or in a file reaches them).
+ * `registry`, `timeoutMs`, `retryMs`, `env` and `fetch` are for the tests; the app passes none of them (nothing on the screen or in a file reaches them).
  * @param {{ nfsRoot: string, workDir: string, logFile: string, nodeExe: string, npmCli: string, bundled: string,
- *   registry?: string, timeoutMs?: number, env?: Record<string, string | undefined>, fetch?: typeof globalThis.fetch }} o
+ *   registry?: string, timeoutMs?: number, retryMs?: number, env?: Record<string, string | undefined>, fetch?: typeof globalThis.fetch }} o
  */
-export function piManager({ nfsRoot, workDir, logFile, nodeExe, npmCli, bundled, registry = REGISTRY, timeoutMs = INSTALL_TIMEOUT_MS, env = process.env, fetch = globalThis.fetch }) {
+export function piManager({ nfsRoot, workDir, logFile, nodeExe, npmCli, bundled, registry = REGISTRY, timeoutMs = INSTALL_TIMEOUT_MS, retryMs, env = process.env, fetch = globalThis.fetch }) {
   const piRoot = path.join(nfsRoot, "agent", "runtime", "pi");
   const profilesDir = path.join(nfsRoot, "agent", "profiles");
   /** @type {Busy | null} */ let busy = null;
@@ -67,7 +67,7 @@ export function piManager({ nfsRoot, workDir, logFile, nodeExe, npmCli, bundled,
     rmSync(work, rmOpts);
     for (const d of [path.join(home, "tmp"), path.join(home, "AppData", "Roaming", "npm"), path.join(home, "AppData", "Local")]) mkdirSync(d, { recursive: true });
     for (const f of ["user-npmrc", "global-npmrc"]) writeFileSync(path.join(work, f), "");
-    const args = npmArgs({ npmCli: cli, registry, work });
+    const args = npmArgs({ npmCli: cli, registry, work, retryMs });
     log(`npm: ${nodeExe} ${args.join(" ")} (in ${cwd})`);
     const out = openSync(logFile, "a");
     return new Promise((resolve) => {

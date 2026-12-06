@@ -27,7 +27,7 @@
 | 파일 | 하는 일 |
 |---|---|
 | `desktop/lib/pi-versions.mjs` | 순수 규칙: 버전 이름 검사(`parseVersion`, 앞에 0 없는 `x.y.z`만), 숫자 순서, 설치 대상(1.5.0 이상), 지우기 규칙(`removalProblem`), npm 명령줄(`npmArgs`)과 환경(`npmEnv`), 설치된 버전과 프로파일 읽기 |
-| `desktop/lib/pi-manager.mjs` | 저장소 목록 읽기, 설치, 삭제, 한 번에 하나, 10분 제한, 로그. 시험용 매개변수(`registry`, `timeoutMs`, `env`, `fetch`)는 코드로만 줄 수 있고 앱은 주지 않습니다 |
+| `desktop/lib/pi-manager.mjs` | 저장소 목록 읽기, 설치, 삭제, 한 번에 하나, 10분 제한, 로그. 시험용 매개변수(`registry`, `timeoutMs`, `retryMs`, `env`, `fetch`)는 코드로만 줄 수 있고 앱은 주지 않습니다 |
 | `desktop/lib/admin-check.mjs` | 창의 쿠키로 관문 `/auth/me`를 물어 관리자인지 봅니다 |
 | `desktop/main.mjs`, `desktop/preload.cjs` | IPC 세 개를 잇기만 합니다 |
 | `desktop/web/src/admin/PiVersions.tsx`, `admin/pi-versions.ts` | 화면과 그 문구 |

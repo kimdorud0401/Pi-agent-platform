@@ -35,6 +35,8 @@ test("npm 명령: 스크립트 끔, 저장소·캐시 고정, 사용자·전역 
   const a = npmArgs({ npmCli: "C:/n/npm-cli.js", registry: "https://registry.npmjs.org/", work: path.join("D:", "w") });
   assert.equal(a[0], "C:/n/npm-cli.js");
   assert.equal(a[1], "install");
+  assert.ok(!a.some((x: string) => x.startsWith("--fetch-retry")), "the app keeps npm's retry waits");
+  assert.deepEqual(npmArgs({ npmCli: "n", registry: "r", work: "w", retryMs: 50 }).slice(-2), ["--fetch-retry-mintimeout=50", "--fetch-retry-maxtimeout=50"]);
   for (const f of ["--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev", "--registry=https://registry.npmjs.org/", `--cache=${path.join("D:", "w", "cache")}`, `--userconfig=${path.join("D:", "w", "user-npmrc")}`, `--globalconfig=${path.join("D:", "w", "global-npmrc")}`]) assert.ok(a.includes(f), f);
 });
 

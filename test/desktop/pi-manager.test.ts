@@ -26,7 +26,7 @@ function setup(name: string, o: Opts = {}) {
   const pi = path.join(data, "nfs", "agent", "runtime", "pi");
   mkdirSync(pi, { recursive: true });
   const logFile = path.join(data, "logs", "pi-versions.log");
-  const m = piManager({ nfsRoot: path.join(data, "nfs"), workDir: path.join(data, "app"), logFile, nodeExe: process.execPath, npmCli, bundled: o.bundled ?? "1.8.0", registry: o.registry ?? reg.url, env: o.env ?? process.env, timeoutMs: o.timeoutMs });
+  const m = piManager({ nfsRoot: path.join(data, "nfs"), workDir: path.join(data, "app"), logFile, nodeExe: process.execPath, npmCli, bundled: o.bundled ?? "1.8.0", registry: o.registry ?? reg.url, retryMs: 50, env: o.env ?? process.env, timeoutMs: o.timeoutMs });
   return { data, pi, m, logFile };
 }
 const fakeInstalled = (pi: string, v: string) => { mkdirSync(path.dirname(path.join(pi, v, PI_CLI)), { recursive: true }); writeFileSync(path.join(pi, v, PI_CLI), ""); };

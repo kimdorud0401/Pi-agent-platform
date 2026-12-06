@@ -48,12 +48,14 @@ export function removalProblem({ version, installed, bundled, usedBy }) {
 /**
  * The npm command line after node.exe. Every config file npm would read is replaced by an empty one, the registry and the cache are fixed,
  * and no package script runs. Integrity checking has no switch here; npm checks each tarball against the registry's value.
- * `work` holds the cache and the two empty files (npm refuses one file for both).
- * @param {{ npmCli: string, registry: string, work: string }} o
+ * `work` holds the cache and the two empty files (npm refuses one file for both). `retryMs` is for the tests only: npm's own waits
+ * between retries (10 s, then 60 s) make a bad tarball take 140 s to fail.
+ * @param {{ npmCli: string, registry: string, work: string, retryMs?: number }} o
  */
-export const npmArgs = ({ npmCli, registry, work }) => [
+export const npmArgs = ({ npmCli, registry, work, retryMs }) => [
   npmCli, "install", "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev", "--no-update-notifier", "--no-progress",
   `--registry=${registry}`, `--cache=${path.join(work, "cache")}`, `--userconfig=${path.join(work, "user-npmrc")}`, `--globalconfig=${path.join(work, "global-npmrc")}`,
+  ...(retryMs ? [`--fetch-retry-mintimeout=${retryMs}`, `--fetch-retry-maxtimeout=${retryMs}`] : []),
 ];
 
 // What Windows and Node need to start; nothing that npm or Node reads as configuration (npm_config_*, NODE_OPTIONS, *_PROXY, PATH).

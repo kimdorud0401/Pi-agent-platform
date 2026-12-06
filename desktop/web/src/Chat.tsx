@@ -205,9 +205,10 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
     // a retry keeps the user line already shown
     if (again === undefined) { setInput(""); setFiles([]); setLines((l) => [...l, { role: "user", text }]); }
     await orchRead.current; // never rejects
-    if (!gate.current.go()) { // stopped while it waited: never sent; the text goes back to the box
+    if (!gate.current.go()) { // stopped while it waited: never sent; the text goes back to the box (a retry never cleared it: the box holds a draft)
       setLines((l) => (l[l.length - 1]?.role === "user" && l[l.length - 1]!.text === text ? l.slice(0, -1) : l));
-      setInput(message); setFiles(att); setBusy(false);
+      if (again === undefined) { setInput(message); setFiles(att); }
+      setBusy(false);
       return;
     }
     try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}), ...turnLimit(orchNow.current, session.parent) }, onEvent); }

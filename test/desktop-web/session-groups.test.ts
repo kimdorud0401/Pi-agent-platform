@@ -26,6 +26,12 @@ test("nestChildren: 자식은 목록 순서가 아니라 맡긴 순서(만든 �
   assert.deepEqual(nestChildren(l).map((r) => r.s.id), ["p", "c1", "c2", "c3"]);
 });
 
+test("nestChildren: 만든 시각이 같으면 이름이 아니라 목록(서버의 만든 순서) 순서를 지킨다", () => {
+  const at = "2026-12-07T00:00:00.000Z";
+  const l = [{ id: "p", createdAt: at }, { id: "z", name: "가", parent: "p", createdAt: at }, { id: "a", name: "하", parent: "p", createdAt: at }, { id: "m", name: "나", parent: "p", createdAt: "2026-12-07T00:00:00.001Z" }];
+  assert.deepEqual(nestChildren(l).map((r) => r.s.id), ["p", "z", "a", "m"]);
+});
+
 test("삭제 확인: 자식이 있으면 함께 지워지는 수를 알린다(전체 목록에서 센다)", () => {
   const l = [{ id: "p" }, { id: "c1", parent: "p" }, { id: "c2", parent: "p" }, { id: "o", parent: "q" }];
   assert.equal(childCount(l, "p"), 2);

@@ -43,6 +43,19 @@ export const nowText = (now: string | undefined): string => {
 
 // A task still to end: the list is read again while one is left.
 export const pending = (tasks: { state: string }[]): boolean => tasks.some((t) => t.state === "queued" || t.state === "running");
+// Read again while the parent's turn runs or the last list read has a task to end, also after a failed read; a 404 (the parent was
+// deleted) ends it.
+export const keepReading = (active: boolean, last: { state: string }[], err?: unknown): boolean =>
+  (err as { status?: number } | undefined)?.status === 404 ? false : active || pending(last);
+
+// The child a task's 멈춤 may stop: only while that task still runs in the list just read (after it ended a person may be talking to it).
+export const runningChild = (tasks: { id: string; state: string; session?: string }[], task: string): string | undefined => {
+  const t = tasks.find((x) => x.id === task);
+  return t?.state === "running" ? t.session : undefined;
+};
+// 멈추는 중: the button stays off for this long after a stop was asked, then may be pressed again if the task still runs.
+export const STOP_RETRY_MS = 10_000;
+export const stopLocked = (at: number | undefined, now: number): boolean => at !== undefined && now - at < STOP_RETRY_MS;
 
 // Session ids not seen before (the list of sessions must be read again for them).
 export const freshChildren = (known: ReadonlySet<string>, tasks: { session?: string }[]): string[] => [...new Set(tasks.flatMap((t) => (t.session && !known.has(t.session) ? [t.session] : [])))];

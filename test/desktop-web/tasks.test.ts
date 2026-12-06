@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { elapsedText, freshChildren, nowText, parentNote, pending, reasonText, spanText, stateClass, stateText, summaryText, turnLimit } from "../../desktop/web/src/tasks.ts";
+import { elapsedText, freshChildren, keepReading, nowText, parentNote, pending, reasonText, runningChild, spanText, stateClass, stateText, STOP_RETRY_MS, stopLocked, summaryText, turnLimit } from "../../desktop/web/src/tasks.ts";
 
 const t0 = "2026-12-06T10:00:00.000Z", ms = (s: number) => Date.parse(t0) + s * 1000;
 
@@ -66,4 +66,28 @@ test("대기나 진행 중인 태스크가 하나라도 있으면 목록을 계�
   assert.equal(pending([{ state: "running" }]), true);
   assert.equal(pending([{ state: "done" }, { state: "stopped" }, { state: "failed" }, { state: "timeout" }]), false);
   assert.equal(pending([]), false);
+});
+
+test("keepReading: 읽기에 한 번 실패해도 남은 태스크가 있으면 계속, 부모가 지워져 404면 그친다", () => {
+  const left = [{ state: "running" }], ended = [{ state: "done" }];
+  assert.equal(keepReading(false, left, { status: 502 }), true); // a failed read with tasks still to end
+  assert.equal(keepReading(false, left), true);
+  assert.equal(keepReading(false, ended, { status: 502 }), false);
+  assert.equal(keepReading(true, ended, new Error("x")), true); // the parent's turn runs
+  assert.equal(keepReading(true, left, { status: 404 }), false); // the parent is gone
+});
+
+test("runningChild: 멈춤은 그 태스크가 지금도 진행 중일 때만 그 자식을 고른다", () => {
+  const l = [{ id: "t1", state: "running", session: "c1" }, { id: "t2", state: "done", session: "c2" }, { id: "t3", state: "running" }];
+  assert.equal(runningChild(l, "t1"), "c1");
+  assert.equal(runningChild(l, "t2"), undefined); // ended meanwhile: a person may be talking to c2 now
+  assert.equal(runningChild(l, "t3"), undefined);
+  assert.equal(runningChild(l, "nope"), undefined);
+});
+
+test("stopLocked: 멈추는 중으로 잠긴 단추는 STOP_RETRY_MS 뒤 다시 누를 수 있다", () => {
+  assert.equal(STOP_RETRY_MS, 10_000);
+  assert.equal(stopLocked(undefined, 5), false);
+  assert.equal(stopLocked(1000, 1000 + STOP_RETRY_MS - 1), true);
+  assert.equal(stopLocked(1000, 1000 + STOP_RETRY_MS), false);
 });

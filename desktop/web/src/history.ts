@@ -55,6 +55,7 @@ export function toChat(history: unknown[]): Line[] {
   const out: Line[] = [];
   let sum: { input: number; output: number } | undefined, answer = -1; // this turn's tokens, and its last answer line (where they are shown)
   const calls = new Map<string, number>(); // a tool call's id -> its line, so its result marks it done or failed
+  const marked = new Set<string>(); // calls whose line has its state
   const flush = () => { if (sum && answer >= 0) out[answer] = { ...out[answer]!, usage: sum }; sum = undefined; answer = -1; };
   for (const m of history) {
     const r = m as { role?: unknown; content?: unknown; stopReason?: unknown; isError?: unknown; toolName?: unknown; toolCallId?: unknown; timestamp?: unknown; usage?: unknown } | null;
@@ -65,8 +66,9 @@ export function toChat(history: unknown[]): Line[] {
     if (r.role === "compactionSummary") { out.push({ role: "assistant", text: "(이전 대화 요약됨)" }); continue; }
     if (r.role === "toolResult") {
       const failed = r.isError === true, err = failed ? errOf(r.content) : "";
-      const i = typeof r.toolCallId === "string" ? calls.get(r.toolCallId) : undefined;
-      if (i !== undefined) out[i] = { ...out[i]!, text: `${out[i]!.text} ${failed ? "실패" : "완료"}`, ...(err ? { err } : {}) };
+      const id = typeof r.toolCallId === "string" ? r.toolCallId : undefined, i = id === undefined ? undefined : calls.get(id);
+      if (id !== undefined && marked.has(id)) continue; // a second result of one call: its line already has its state
+      if (i !== undefined) { marked.add(id!); out[i] = { ...out[i]!, text: `${out[i]!.text} ${failed ? "실패" : "완료"}`, ...(err ? { err } : {}) }; }
       else if (failed) out.push({ role: "tool", text: `${typeof r.toolName === "string" ? r.toolName : "도구"} 실패`, ...(err ? { err } : {}) });
       continue;
     }

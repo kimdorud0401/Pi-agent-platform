@@ -22,7 +22,7 @@ import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 import { Tasks } from "./Tasks.tsx";
 import { parentNote, turnLimit } from "./tasks.ts";
-import { firstAction, firstInput, sendLock } from "./first-send.ts";
+import { firstAction, firstInput, presend, sendLock } from "./first-send.ts";
 
 type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string; args?: unknown } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
 
@@ -53,6 +53,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
   const [input, setInput] = useState(() => firstInput(loadDraft(draftKey), first)); // a message from the empty chat shows (and is kept as this session's draft) until it is really sent
   const inputNow = useRef(input); inputNow.current = input; // the input as rendered, for the async first send (a closure would hold the old text)
   const lock = useRef(sendLock());
+  const gate = useRef(presend()); // a stop before the POST went out cancels the send here
   useEffect(() => saveDraft(draftKey, input), [draftKey, input]); // also covers the clear on send and slash picks
   const [busy, setBusy] = useState(false);
   const [cmds, setCmds] = useState<Cmd[]>([]); // "/" menu; a failed lookup just leaves it empty
@@ -194,16 +195,21 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
     if (!message || locked || switching || uploading) return;
     if (again === undefined && firstMsg.current !== undefined) { firstMsg.current = undefined; onFirstSent(); } // typed by hand: the waiting first message is this input, never sent twice
     const text = message + (att.length ? attachNote(att) : ""); // matches what history.ts shows after a reload
-    setErr(""); setFix(null); setBusy(true);
+    setErr(""); setFix(null); setBusy(true); gate.current.begin();
     if (again === undefined && unsynced.current) { // an unchecked failed send: read the history first, or nothing is sent
       try { const l = await loadHistory(); pending.current = null; synced(l); }
-      catch (e) { setErr(errText(e)); setFix("reload"); setBusy(false); return; }
+      catch (e) { gate.current.end(); setErr(errText(e)); setFix("reload"); setBusy(false); return; }
     }
     const p: Sent = { message, files: att, text, ...known.current };
     pending.current = null; failed.current = null; // judged only after it failed, never while it streams
     // a retry keeps the user line already shown
     if (again === undefined) { setInput(""); setFiles([]); setLines((l) => [...l, { role: "user", text }]); }
     await orchRead.current; // never rejects
+    if (!gate.current.go()) { // stopped while it waited: never sent; the text goes back to the box
+      setLines((l) => (l[l.length - 1]?.role === "user" && l[l.length - 1]!.text === text ? l.slice(0, -1) : l));
+      setInput(message); setFiles(att); setBusy(false);
+      return;
+    }
     try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}), ...turnLimit(orchNow.current, session.parent) }, onEvent); }
     catch (e) { fail(e as Error); }
     setBusy(false);
@@ -223,7 +229,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
     a.download = exportName(session); a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
-  const abort = () => api(`${base}/abort`, { method: "POST" }).catch((e) => setErr(errText(e)));
+  const abort = () => { if (!gate.current.cancel()) void api(`${base}/abort`, { method: "POST" }).catch((e) => setErr(errText(e))); };
   // B2: only the last question and the last answer carry buttons, hidden while an error shows (a failed send is checked first, A2). Attachments come back only when this screen sent that very message.
   const lastUser = lines.map((x) => x.role).lastIndexOf("user");
   const lastAns = lastUser < 0 ? -1 : lines.reduce((a, x, i) => (i > lastUser && x.role === "assistant" && !Object.hasOwn(NOTES, x.text) ? i : a), -1);

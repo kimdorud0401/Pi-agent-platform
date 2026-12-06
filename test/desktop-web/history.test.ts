@@ -98,3 +98,12 @@ test("toolCmd: 셸 명령은 그대로, 다른 인자는 JSON, 빈 인자는 없
   assert.equal(toolCmd({}), undefined);
   assert.equal(toolCmd(undefined), undefined);
 });
+
+test("같은 호출 id의 결과가 두 번 있어도 상태는 한 번만 붙는다", () => {
+  const h = [
+    { role: "assistant", content: [{ type: "toolCall", id: "1", name: "delegate", arguments: {} }] },
+    { role: "toolResult", toolCallId: "1", content: [{ type: "text", text: "ok" }] },
+    { role: "toolResult", toolCallId: "1", isError: true, content: [{ type: "text", text: "again" }] },
+  ];
+  assert.deepEqual(toChat(h), [{ role: "tool", text: "delegate 완료" }]);
+});

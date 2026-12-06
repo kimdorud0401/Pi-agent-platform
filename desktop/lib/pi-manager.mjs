@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { eligible, eligibleVersions, installedVersions, npmArgs, npmEnv, parseVersion, PI_CLI, PI_PKG, profilesByVersion, REGISTRY, removalProblem, TESTED } from "./pi-versions.mjs";
 
@@ -41,8 +42,8 @@ export function piManager({ nfsRoot, workDir, logFile, nodeExe, npmCli, bundled,
   async function registryVersions() {
     let res;
     try { res = await fetch(`${registry}${PI_PKG.replace("/", "%2f")}`, { headers: { accept: "application/vnd.npm.install-v1+json" }, signal: AbortSignal.timeout(15_000) }); }
-    catch (e) { log(`registry: ${e?.cause?.code ?? e?.message ?? e}`); throw new Refused("npm 저장소(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요."); }
-    if (!res.ok) { log(`registry: HTTP ${res.status}`); throw new Refused(`npm 저장소가 버전 목록을 주지 않았습니다(HTTP ${res.status}).`); }
+    catch (e) { log(`registry: ${e?.cause?.code ?? e?.message ?? e}`); throw new Refused("npm 레지스트리(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요."); }
+    if (!res.ok) { log(`registry: HTTP ${res.status}`); throw new Refused(`npm 레지스트리가 버전 목록을 주지 않았습니다(HTTP ${res.status}).`); }
     const j = await res.json().catch(() => null);
     offered = eligibleVersions(Object.keys(j?.versions ?? {}));
     return offered;
@@ -72,7 +73,7 @@ export function piManager({ nfsRoot, workDir, logFile, nodeExe, npmCli, bundled,
     const out = openSync(logFile, "a");
     return new Promise((resolve) => {
       let timer, timedOut = false, ended = false;
-      const done = (v) => { if (ended) return; ended = true; clearTimeout(timer); child = null; closeSync(out); try { rmSync(work, rmOpts); } catch {} resolve(v); };
+      const done = (v) => { if (ended) return; ended = true; clearTimeout(timer); child = null; closeSync(out); rm(work, rmOpts).catch(() => {}).then(() => resolve(v)); };
       const c = spawn(nodeExe, args, { cwd, env: npmEnv(env, home), stdio: ["ignore", out, out], shell: false, windowsHide: true });
       child = c;
       c.once("error", (e) => { writeSync(out, `${e.message}\n`); if (c.pid === undefined) done(-1); });
@@ -102,9 +103,9 @@ export function piManager({ nfsRoot, workDir, logFile, nodeExe, npmCli, bundled,
       return exclusive("install", String(version), async () => {
         if (!eligible(version)) throw new Refused("설치할 수 없는 버전입니다. 1.5.0 이상의 정식 버전만 설치합니다.");
         const v = /** @type {string} */ (version);
-        if (!(offered ?? (await registryVersions())).includes(v)) throw new Refused(`npm 저장소에 Pi ${v}이 없습니다.`);
+        if (!(offered ?? (await registryVersions())).includes(v)) throw new Refused(`npm 레지스트리에 Pi ${v} 버전이 없습니다.`);
         const dest = path.join(piRoot, v);
-        if (existsSync(dest)) throw new Refused(`Pi ${v}은 이미 설치되어 있습니다.`);
+        if (existsSync(dest)) throw new Refused(`Pi ${v} 버전은 이미 설치되어 있습니다.`);
         // npm fills <version>.tmp-<pid>\pkg; only the rename makes <version>. The outer name is the runner's leftover rule (a dead pid's folder goes
         // at the next start), and the gateway never lists it because cli.js sits one level deeper.
         const tmp = `${dest}.tmp-${process.pid}`, pkg = path.join(tmp, "pkg");
@@ -116,11 +117,11 @@ export function piManager({ nfsRoot, workDir, logFile, nodeExe, npmCli, bundled,
           if (code === "timeout") throw new Refused(`${timeoutMs / 60_000}분 안에 끝나지 않아 설치를 멈췄습니다.`);
           if (code !== 0) throw new Refused(`npm이 설치에 실패했습니다(${code}). 자세한 것은 로그 폴더의 ${path.basename(logFile)}에 있습니다.`);
           const got = JSON.parse(readFileSync(path.join(pkg, "node_modules", ...PI_PKG.split("/"), "package.json"), "utf8")).version;
-          if (got !== v || !existsSync(path.join(pkg, PI_CLI))) throw new Refused(`설치된 패키지가 Pi ${v}이 아닙니다(${got}).`);
+          if (got !== v || !existsSync(path.join(pkg, PI_CLI))) throw new Refused(`설치된 패키지가 Pi ${v} 버전이 아닙니다(${got}).`);
           renameSync(pkg, dest);
-        } finally { try { rmSync(tmp, rmOpts); } catch (e) { log(`install ${v}: ${tmp} stays until the next start: ${e?.code ?? e}`); } }
+        } finally { await rm(tmp, rmOpts).catch((e) => log(`install ${v}: ${tmp} stays until the next start: ${e?.code ?? e}`)); } // async: a failed install may leave thousands of files, and the window must not freeze
         log(`installed Pi ${v}`);
-        return `Pi ${v}을 설치했습니다.`;
+        return `Pi ${v} 버전을 설치했습니다.`;
       });
     },
 
@@ -136,11 +137,11 @@ export function piManager({ nfsRoot, workDir, logFile, nodeExe, npmCli, bundled,
         rmSync(tmp, rmOpts);
         mkdirSync(tmp);
         try { renameSync(dest, path.join(tmp, v)); }
-        catch (e) { rmSync(tmp, rmOpts); log(`remove ${v}: ${e?.stack ?? e}`); throw new Refused(`Pi ${v}의 파일이 사용 중이라 지우지 못했습니다(${e?.code ?? e}). 그 버전으로 돌던 세션이 끝난 뒤 다시 하세요.`); }
-        try { rmSync(tmp, rmOpts); }
-        catch (e) { log(`remove ${v}: ${e?.stack ?? e}`); return `Pi ${v}을 지웠습니다. 남은 파일은 앱을 다시 켤 때 지웁니다.`; }
+        catch (e) { rmSync(tmp, rmOpts); log(`remove ${v}: ${e?.stack ?? e}`); throw new Refused(`Pi ${v} 버전의 파일이 사용 중이라 지우지 못했습니다(${e?.code ?? e}). 그 버전으로 돌던 세션이 끝난 뒤 다시 하세요.`); }
+        try { await rm(tmp, rmOpts); }
+        catch (e) { log(`remove ${v}: ${e?.stack ?? e}`); return `Pi ${v} 버전을 지웠습니다. 남은 파일은 앱을 다시 켤 때 지웁니다.`; }
         log(`removed Pi ${v}`);
-        return `Pi ${v}을 지웠습니다.`;
+        return `Pi ${v} 버전을 지웠습니다.`;
       });
     },
 

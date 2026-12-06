@@ -2687,12 +2687,12 @@ foreach ($s in 'log-structurer', 'agent-server', 'gateway', 'messenger-bridge') 
 <tr><td>세션을 열면 빨간 <code>agent failed to start</code>, 메시지가 보내지지 않음(API는 502)</td><td>모델을 아직 고르지 않음(<code>logs\agent-server.log</code>에 <code>Model "internal/unset" not found</code>). 같은 문구가 다른 원인으로도 나오므로 로그로 가림</td><td>15.1의 3단계</td></tr>
 </tbody></table></div>
 <h3 id="s15-5">15.5 설치 파일 만들기</h3>
-<p>설치 파일은 저장소에 들어 있지 않습니다. 만드는 PC에서 한 번 만들어 나눠 줍니다. 만드는 PC에는 Windows 64비트, Node.js 22.19 이상(이 PC의 <code>node.exe</code>가 설치 파일에 들어갑니다), git과 git으로 받은 저장소, npm 패키지와 Electron을 받을 수 있는 네트워크가 필요합니다. 저장소 루트에서 실행합니다.</p>
+<p>설치 파일은 저장소에 들어 있지 않습니다. 만드는 PC에서 한 번 만들어 나눠 줍니다. 만드는 PC에는 Windows 64비트, Node.js 22.19 이상(이 PC의 <code>node.exe</code>와 그 옆의 npm이 설치 파일에 들어갑니다. npm 폴더의 <code>npmrc</code>가 Node 설치 때의 한 줄 <code>prefix=${APPDATA}\npm</code>이 아니면 멈춥니다), git과 git으로 받은 저장소, npm 패키지와 Electron을 받을 수 있는 네트워크가 필요합니다. 저장소 루트에서 실행합니다.</p>
 <div class="code"><div class="code-title">PowerShell</div><button type="button" class="copy" aria-label="명령 복사">복사</button><pre><code>npm run setup:pi                  # Pi 런타임. 이미 있으면 건너뜁니다
 npm --prefix desktop ci           # Electron과 electron-builder
 npm --prefix desktop run dist     # 설치 파일 만들기</code></pre></div>
 <ul>
-<li>결과는 <code>desktop\dist\MAGENTA-Cowork-Setup-&lt;버전&gt;.exe</code>입니다(약 187MB, 2026-12-05). 처음 만들 때 실행 파일에 아이콘을 넣는 도구(<code>winCodeSign-2.6.0</code>)를 내려받습니다. 버전은 <code>desktop/package.json</code>의 <code>version</code>입니다.</li>
+<li>결과는 <code>desktop\dist\MAGENTA-Cowork-Setup-&lt;버전&gt;.exe</code>입니다(약 187MB, 2026-12-05. npm을 넣은 뒤에는 다시 재지 않았습니다. 포장된 폴더가 약 10.5MB 늘어납니다). 처음 만들 때 실행 파일에 아이콘을 넣는 도구(<code>winCodeSign-2.6.0</code>)를 내려받습니다. 버전은 <code>desktop/package.json</code>의 <code>version</code>입니다.</li>
 <li>웹 화면과 앱 화면은 이 명령이 다시 만듭니다(<code>web/node_modules</code>와 <code>desktop/web/node_modules</code>를 지우고 다시 받습니다). 앱 화면은 <code>resources\app-web\</code>에, 웹 화면은 앱 화면이 없을 때를 위해 <code>resources\platform\web\dist\</code>에 들어갑니다.</li>
 <li>설치 파일에 들어갈 폴더에 git이 모르는 파일이 있으면 목록을 보이고 멈춥니다. 고쳤지만 커밋하지 않은 파일은 고친 그대로 들어가므로, 나눠 줄 파일은 깨끗한 작업 폴더에서 만듭니다.</li>
 <li>마지막에 모은 파일과 포장된 파일을 견주어 빠진 것이 있으면 실패로 끝납니다. 코드 서명은 하지 않습니다.</li>
@@ -2710,9 +2710,9 @@ npm --prefix desktop run dist     # 설치 파일 만들기</code></pre></div>
 <li>웹 화면에 새로 생긴 기능은 앱 화면에 저절로 오지 않습니다. 앱 화면에서 확인한 기능과 확인하지 못한 기능은 <code>desktop/web/docs/parity.md</code>, 남은 위험은 <code>docs/desktop-app-cautions.md</code>에 있습니다.</li>
 </ul>
 <h3 id="s15-7">15.7 Pi 버전</h3>
-<p>앱에는 Pi 한 버전(지금은 1.8.0)이 들어 있습니다. 다른 버전은 관리자가 <strong>관리</strong> → <strong>Pi 버전</strong>에서 npm 저장소(<code>registry.npmjs.org</code>)로부터 설치하고 지웁니다. 앱 화면에만 있는 기능이고 서버 설치는 11.9절대로 손으로 설치합니다. 설계는 <code>docs/superpowers/specs/2026-12-06-app-pi-versions-design.md</code>, 절차와 문구 전체는 <code>docs/runbook.md</code> 25장 "Pi 버전"입니다.</p>
+<p>앱에는 Pi 한 버전(지금은 1.8.0)이 들어 있습니다. 다른 버전은 관리자가 <strong>관리</strong> → <strong>Pi 버전</strong>에서 npm 레지스트리(<code>registry.npmjs.org</code>)로부터 설치하고 지웁니다. 앱 화면에만 있는 기능이고 서버 설치는 11.9절대로 손으로 설치합니다. 설계는 <code>docs/superpowers/specs/2026-12-06-app-pi-versions-design.md</code>, 절차와 문구 전체는 <code>docs/runbook.md</code> 25장 "Pi 버전"입니다.</p>
 <ul>
-<li>"설치된 버전" 표에 버전, 표시(<strong>앱에 포함</strong>, <strong>시험함</strong> 또는 <strong>시험하지 않은 버전</strong>), 쓰는 프로파일, <strong>지우기</strong>가, "설치할 수 있는 버전" 표에 저장소의 1.5.0 이상 정식 버전 가운데 설치하지 않은 것과 <strong>설치</strong>가 보입니다. 시험한 버전은 1.5.2와 1.8.0입니다.</li>
+<li>"설치된 버전" 표에 버전, 표시(<strong>앱에 포함</strong>, <strong>시험함</strong> 또는 <strong>시험하지 않은 버전</strong>), 쓰는 프로파일, <strong>지우기</strong>가, "설치할 수 있는 버전" 표에 레지스트리의 1.5.0 이상 정식 버전 가운데 설치하지 않은 것과 <strong>설치</strong>가 보입니다. 시험한 버전은 1.5.2와 1.8.0입니다.</li>
 <li>한 번에 하나만 하고 취소는 없습니다. 설치는 10분을 넘기면 멈추고 실패로 알립니다. 설치한 버전은 앱을 다시 켜지 않아도 프로파일의 <strong>런타임 버전</strong>에 나옵니다.</li>
 <li>지우기는 한 번 묻고, 그 버전을 쓰는 프로파일이 있으면(이름을 보임), 하나뿐인 버전이면, 앱에 포함된 버전이면 거절합니다.</li>
 <li>설치는 설치 파일에 든 <code>node.exe</code>와 npm(<code>resources\node\node_modules\npm</code>)으로 하고, 설치 스크립트를 돌리지 않으며, 이 PC의 <code>.npmrc</code>와 npm·프록시 환경 변수를 쓰지 않습니다. 인터넷이 되어야 하고 사내 프록시만 되는 망에서는 되지 않습니다. npm의 출력은 <code>logs\pi-versions.log</code>에 있습니다.</li>

@@ -28,6 +28,10 @@ const MAY_BE_MISSING = new Set([".gitkeep"]); // electron-builder drops these em
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 19)) die(`this Node is ${process.versions.node}; the node.exe shipped in the installer is this one and the platform needs 22.19 or newer`);
 if (!existsSync(path.join(npmSrc, "bin", "npm-cli.js")) || !existsSync(path.join(npmSrc, "LICENSE"))) die(`${npmSrc} has no bin/npm-cli.js or LICENSE; the installer ships this Node's own npm`);
+// npm reads its own npmrc whatever the command line says, so a token, proxy or scoped registry added there on this PC would ship to every app.
+const NPMRC = "prefix=${APPDATA}\\npm"; // what the Node installer for Windows puts there
+const npmrc = path.join(npmSrc, "npmrc");
+if (existsSync(npmrc) && readFileSync(npmrc, "utf8").trim() !== NPMRC) die(`${npmrc} is not the stock "${NPMRC}"; the installer would ship it to every app. Restore it (or reinstall Node) first`);
 if (!existsSync(path.join(repo, "tools", "pi-runtime", "node_modules"))) die("tools/pi-runtime/node_modules is missing; install it with: npm run setup:pi");
 const readVersion = (file, field) => { try { return JSON.parse(readFileSync(file, "utf8"))[field]; } catch { return undefined; } };
 const piDir = path.join(repo, "tools", "pi-runtime");

@@ -31,7 +31,7 @@ test("지우기 규칙: 설치되지 않음, 앱에 포함, 하나뿐, 프로파
   assert.equal(removalProblem({ ...base, version: "1.6.1" }), "");
 });
 
-test("npm 명령: 스크립트 끔, 저장소·캐시 고정, 사용자·전역 설정 파일은 빈 파일", () => {
+test("npm 명령: 스크립트 끔, 레지스트리·캐시 고정, 사용자·전역 설정 파일은 빈 파일", () => {
   const a = npmArgs({ npmCli: "C:/n/npm-cli.js", registry: "https://registry.npmjs.org/", work: path.join("D:", "w") });
   assert.equal(a[0], "C:/n/npm-cli.js");
   assert.equal(a[1], "install");

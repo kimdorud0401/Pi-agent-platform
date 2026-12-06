@@ -13,22 +13,23 @@ export function PiVersions({ cowork }: { cowork: Cowork }) {
   const [err, setErr] = useState("");
   const [mine, setMine] = useState<PiBusy | null>(null); // the operation this view started and waits for
   const [ask, setAsk] = useState(""); // the version whose removal waits for 예
-  const reload = useCallback(() => cowork.piVersions().then((s) => { setSt(s); setErr(""); }, (e) => setErr(ipcMessage(e))), [cowork]);
+  const reload = useCallback(() => cowork.piVersions().then(setSt, (e) => setErr(ipcMessage(e))), [cowork]);
   useEffect(() => { reload(); }, [reload]);
   // An operation started before this view opened: look again until it ends.
   useEffect(() => { if (!st?.busy || mine) return; const t = setTimeout(reload, 3000); return () => clearTimeout(t); }, [st, mine, reload]);
   const run = (kind: PiBusy["kind"], version: string) => {
     setAsk(""); setErr(""); setMine({ kind, version, since: Date.now() });
-    (kind === "install" ? cowork.installPi(version) : cowork.removePi(version)).catch((e) => setErr(ipcMessage(e))).finally(() => { setMine(null); reload(); });
+    // A failure is shown here, also the refusal because another operation runs (the main process does not keep that one as the last result).
+    (kind === "install" ? cowork.installPi(version) : cowork.removePi(version)).then((r) => { if (!r.ok) setErr(r.text); }, (e) => setErr(ipcMessage(e))).finally(() => { setMine(null); reload(); });
   };
   const busy = mine ?? st?.busy ?? null;
   const avail = st?.available;
   return (
     <>
-      <PageHeader title="Pi 버전" desc="npm 저장소에서 Pi를 설치하고 지웁니다. 프로파일이 쓸 버전은 프로파일 관리의 도구·실행 설정에서 고릅니다."><button onClick={reload} disabled={!!mine}>새로고침</button></PageHeader>
+      <PageHeader title="Pi 버전" desc="npm 레지스트리에서 Pi를 설치하고 지웁니다. 프로파일이 쓸 버전은 프로파일 관리의 도구·실행 설정에서 고릅니다."><button onClick={() => { setErr(""); reload(); }} disabled={!!mine}>새로고침</button></PageHeader>
       {err && <p role="alert" className="alert">{err}</p>}
       {busy ? <p role="status" className="status">{busyText(busy)}</p>
-        : st?.last && <p role={st.last.ok ? "status" : "alert"} className={st.last.ok ? "status" : "alert"}>{st.last.text}</p>}
+        : st?.last && st.last.text !== err && <p role={st.last.ok ? "status" : "alert"} className={st.last.ok ? "status" : "alert"}>{st.last.text}</p>}
       {!st && !err && <p className="muted">불러오는 중…</p>}
       {st && <>
         <section className="card" aria-label="설치된 버전">

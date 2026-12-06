@@ -33,7 +33,7 @@ const fakeInstalled = (pi: string, v: string) => { mkdirSync(path.dirname(path.j
 const profile = (data: string, name: string, runtimeVersion: string) => { const d = path.join(data, "nfs", "agent", "profiles", name); mkdirSync(d, { recursive: true }); writeFileSync(path.join(d, "profile.json"), JSON.stringify({ runtimeVersion })); };
 const tarballs = () => reg.requests.filter((r) => r.path.endsWith(".tgz")).length;
 
-test("가짜 저장소의 설치 스크립트는 스크립트를 켜면 실제로 돈다(아래 시험이 뜻이 있다는 확인)", async () => {
+test("가짜 레지스트리의 설치 스크립트는 스크립트를 켜면 실제로 돈다(아래 시험이 뜻이 있다는 확인)", async () => {
   const d = path.join(dir, "control"), home = path.join(d, "home");
   mkdirSync(path.join(home, "tmp"), { recursive: true });
   writeFileSync(path.join(d, "package.json"), JSON.stringify({ dependencies: { "fake-dep": "1.0.0" } }));
@@ -51,7 +51,7 @@ test("설치: 정확한 버전과 의존 패키지, 스크립트는 돌지 않�
   const before = await m.state();
   assert.deepEqual(before.installed, []);
   assert.deepEqual(before.available.versions, [{ version: "1.8.0", tested: true }, { version: "1.6.4", tested: false }, { version: "1.6.3", tested: false }, { version: "1.6.2", tested: false }, { version: "1.6.1", tested: false }, { version: "1.5.2", tested: true }]);
-  assert.deepEqual(await m.install("1.6.1"), { ok: true, text: "Pi 1.6.1을 설치했습니다." });
+  assert.deepEqual(await m.install("1.6.1"), { ok: true, text: "Pi 1.6.1 버전을 설치했습니다." });
   assert.deepEqual(readdirSync(pi), ["1.6.1"]);
   assert.equal(readFileSync(path.join(pi, "1.6.1", PI_CLI), "utf8"), 'console.log("1.6.1");\n');
   assert.deepEqual(JSON.parse(readFileSync(path.join(pi, "1.6.1", "package.json"), "utf8")).dependencies, { "@earendil-works/pi-coding-agent": "1.6.1" });
@@ -62,8 +62,8 @@ test("설치: 정확한 버전과 의존 패키지, 스크립트는 돌지 않�
   const after = await m.state();
   assert.deepEqual(after.installed, [{ version: "1.6.1", bundled: false, tested: false, usedBy: [], removeProblem: "하나뿐인 버전이라 지울 수 없습니다." }]);
   assert.ok(!after.available.versions.some((v: { version: string }) => v.version === "1.6.1"));
-  assert.deepEqual(after.last, { ok: true, text: "Pi 1.6.1을 설치했습니다." });
-  assert.equal((await m.install("1.6.1")).text, "Pi 1.6.1은 이미 설치되어 있습니다.");
+  assert.deepEqual(after.last, { ok: true, text: "Pi 1.6.1 버전을 설치했습니다." });
+  assert.equal((await m.install("1.6.1")).text, "Pi 1.6.1 버전은 이미 설치되어 있습니다.");
 });
 
 test("무결성 값이 틀리면 설치되지 않고 아무것도 남지 않음", async () => {
@@ -114,7 +114,7 @@ test("사용자의 .npmrc, npm 환경 변수, NODE_OPTIONS, 프록시는 npm에 
     writeFileSync(path.join(data, ".npmrc"), rc); // project-style .npmrc files above the install folder
     writeFileSync(path.join(pi, ".npmrc"), rc);
     const from = reg.requests.length;
-    assert.deepEqual(await m.install("1.5.2"), { ok: true, text: "Pi 1.5.2을 설치했습니다." });
+    assert.deepEqual(await m.install("1.5.2"), { ok: true, text: "Pi 1.5.2 버전을 설치했습니다." });
     assert.deepEqual(evilHits, []);
     const mine = reg.requests.slice(from);
     assert.ok(mine.some((r) => r.path.endsWith("pi-coding-agent-1.5.2.tgz")));
@@ -124,14 +124,14 @@ test("사용자의 .npmrc, npm 환경 변수, NODE_OPTIONS, 프록시는 npm에 
   } finally { await new Promise((r) => evil.close(r)); }
 });
 
-test("버전 확인: 경로·인자 장난, 정식이 아닌 버전, 1.5.0 미만, 저장소에 없는 버전은 npm을 띄우지 않고 거절", async () => {
+test("버전 확인: 경로·인자 장난, 정식이 아닌 버전, 1.5.0 미만, 레지스트리에 없는 버전은 npm을 띄우지 않고 거절", async () => {
   const { pi, m } = setup("validate");
   const from = tarballs();
   for (const v of ["..", "../1.6.1", "1.6.1 --registry=http://127.0.0.1:1/", "1.6.1\\x", "1.6.1/x", "1.7.0-beta.1", "1.4.0", "", 161, null, { toString: () => "1.6.1" }]) {
     const r = await m.install(v);
     assert.deepEqual(r, { ok: false, text: "설치할 수 없는 버전입니다. 1.5.0 이상의 정식 버전만 설치합니다." }, String(v));
   }
-  assert.deepEqual(await m.install("1.9.9"), { ok: false, text: "npm 저장소에 Pi 1.9.9이 없습니다." });
+  assert.deepEqual(await m.install("1.9.9"), { ok: false, text: "npm 레지스트리에 Pi 1.9.9 버전이 없습니다." });
   assert.equal(tarballs(), from);
   assert.deepEqual(readdirSync(pi), []);
   for (const v of ["..", "1.6.1/..", "1.6.1 x"]) assert.equal((await m.remove(v)).text, "지울 수 없는 이름입니다.");
@@ -146,7 +146,7 @@ test("지우기 규칙: 앱에 포함, 프로파일이 씀, 하나뿐, 없는 �
   assert.match((await m.remove("1.7.0")).text, /^설치되어 있지 않은 버전/);
   const s = await m.state();
   assert.deepEqual(s.installed.map((i: { version: string; usedBy: string[]; removeProblem: string }) => [i.version, i.usedBy, i.removeProblem === ""]), [["1.8.0", [], false], ["1.6.1", [], true], ["1.5.2", ["default", "free"], false]]);
-  assert.deepEqual(await m.remove("1.6.1"), { ok: true, text: "Pi 1.6.1을 지웠습니다." });
+  assert.deepEqual(await m.remove("1.6.1"), { ok: true, text: "Pi 1.6.1 버전을 지웠습니다." });
   assert.deepEqual(readdirSync(pi).sort(), ["1.5.2", "1.8.0"]);
   const one = setup("only", { bundled: "" });
   fakeInstalled(one.pi, "1.6.1");
@@ -154,9 +154,9 @@ test("지우기 규칙: 앱에 포함, 프로파일이 씀, 하나뿐, 없는 �
   assert.deepEqual(readdirSync(one.pi), ["1.6.1"]);
 });
 
-test("저장소에 닿지 못하면 목록 자리에 까닭, 설치는 거절", async () => {
+test("레지스트리에 닿지 못하면 목록 자리에 까닭, 설치는 거절", async () => {
   const { m } = setup("offline", { registry: "http://127.0.0.1:1/" });
   const s = await m.state();
-  assert.deepEqual(s.available, { error: "npm 저장소(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요." });
-  assert.equal((await m.install("1.6.1")).text, "npm 저장소(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요.");
+  assert.deepEqual(s.available, { error: "npm 레지스트리(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요." });
+  assert.equal((await m.install("1.6.1")).text, "npm 레지스트리(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요.");
 });

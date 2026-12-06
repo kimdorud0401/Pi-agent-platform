@@ -72,7 +72,7 @@
    ```json
    {
      "agent": "pi",
-     "runtimeVersion": "1.5.2",
+     "runtimeVersion": "1.8.0",
      "model": "internal/<모델 ID>",
      "tools": ["read", "grep", "find", "ls"],
      "codeRepos": ["equip-control"],

@@ -267,7 +267,7 @@ class PiHandle implements AgentHandle {
   async history(): Promise<unknown[]> {
     const r = await this.proc.request({ type: "get_messages" });
     if (!r.success) throw new Error(r.error ?? "get_messages failed");
-    // Real Pi 1.5.2 prepends a role:"system" entry to get_messages; it is not conversation history.
+    // Real Pi (1.5.2, 1.8.0) prepends a role:"system" entry to get_messages, and 1.8.0 adds another when it resumes a 1.5.2 session; neither is conversation history.
     return ((r.data?.messages ?? []) as any[]).filter((m) => m?.role !== "system");
   }
 

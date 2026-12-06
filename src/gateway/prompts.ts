@@ -8,7 +8,7 @@ import { fail as failWith } from "./ops.ts";
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_BYTES = 100_000, MAX_FILES = 100;
-// Pi's own slash commands (<PI_DOCS>/slash-commands.md, Pi 1.5.2) plus skill and mcp; re-check when the Pi runtime is updated.
+// Pi's own slash commands (<PI_DOCS>/slash-commands.md and core/slash-commands.js, same in Pi 1.5.2 and 1.8.0) plus skill and mcp; re-check when the Pi runtime is updated.
 const RESERVED = new Set(["settings", "model", "thinking", "scoped-models", "login", "logout", "llama", "new", "resume", "name", "session", "tree", "fork", "clone", "compact", "import", "copy", "export", "share", "bug", "trust", "mcp", "reload", "hotkeys", "changelog", "quit", "skill"]);
 
 // Front-matter description, else the first non-empty body line, cut to 200 chars.

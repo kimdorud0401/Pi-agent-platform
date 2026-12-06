@@ -381,7 +381,7 @@ function NewProfile({ runtimes, onCreated }: { runtimes: string[]; onCreated: (n
   const [chosen, setDirect] = useState<boolean | null>(null); // null: the admin has not switched by hand yet
   const [pick, setPick] = useState<Pick>({ sel: {}, def: "" });
   useEffect(() => { api<StoredServer[]>("/v1/admin/model-servers").then(setServers, () => setServers([])); }, []);
-  const runtimeVersion = version || runtimes.at(-1) || "1.5.2";
+  const runtimeVersion = version || runtimes.at(-1) || "1.8.0";
   useEffect(() => {
     let live = true;
     api<SubsView>(subsUrl({ runtime: runtimeVersion })).then((v) => { if (live) setSubs(v); }, () => { if (live) setSubs(null); });

@@ -4,7 +4,7 @@
 
 ## 확인한 것
 
-- 실제 Pi 1.5.2에서 확인했습니다(`test/contract/subagent-pi.test.ts`, 가짜 모델 사용).
+- 실제 Pi 1.5.2에서 확인했습니다(`test/contract/subagent-pi.test.ts`, 가짜 모델 사용). 2026-12-06에는 실제 Pi 1.8.0으로 `npm run test:pi`를 세 번 돌려 이 파일의 시험 세 개가 매번 통과했습니다(Windows 11). 세션 관리자를 거친 아래의 한 번은 1.8.0으로 다시 하지 않았습니다.
   - 1.6.0 예제가 1.5.2에서 실리고 동작합니다.
   - 프로파일 `tools`에 `subagent`가 없으면 모델에게 그 도구가 보이지 않습니다(`--tools` 허용 목록).
   - 자식 Pi는 허용 밖의 파일을 읽지 못합니다("path outside allowed roots").

@@ -260,6 +260,20 @@ test("단일 노드: 두 번째 실행은 아무것도 만들지 않고, 지운 
   assert.ok(existsSync(path.join(root, "nfs", "agent", ".default-profiles")));
 });
 
+test("단일 노드: 새 Pi로 올린 뒤 켜면 새 판을 옛 판 옆에 넣고, 프로파일은 옛 판 그대로이며 새로 만들지 않음", async () => {
+  const first = launch(`ALLOW_FREE_PROFILES=1\n${await badRun()}`, fakePi("1.5.2"));
+  assert.equal(await first.exited, 1);
+  const nfs = path.join(first.root, "nfs");
+  const before = readFileSync(path.join(nfs, "agent", "profiles", "default", "profile.json"), "utf8");
+  const next = launch(`NFS_ROOT=${nfs}\nALLOW_FREE_PROFILES=1\n${await badRun()}`, fakePi("1.8.0"));
+  assert.equal(await next.exited, 1);
+  assert.match(next.out(), /installed Pi 1\.8\.0 to /);
+  assert.doesNotMatch(next.out(), /created profile/);
+  assert.deepEqual(readdirSync(path.join(nfs, "agent", "runtime", "pi")).sort(), ["1.5.2", "1.8.0"]);
+  assert.deepEqual(profileDirs(nfs), ["default", "free"]);
+  assert.equal(readFileSync(path.join(nfs, "agent", "profiles", "default", "profile.json"), "utf8"), before);
+});
+
 test("단일 노드: 반쯤 만들다 멈춘 폴더(profile.json 없음)는 목록에 없고, 다시 켜면 채움", async () => {
   const pi = fakePi("1.5.2");
   const root = mkdtempSync(path.join(tmpdir(), "single-node-half-"));

@@ -50,3 +50,29 @@ test("readExtension: 보관함의 이름이 링크나 파일이면 쓰지 않음
   assert.deepEqual(await readExtension(lib, "lnk"), { ok: false, error: "보관함의 확장이 폴더가 아닙니다(링크나 파일은 쓰지 않습니다)" });
   assert.equal((await readExtension(lib, "real")).ok, true);
 });
+
+test("readExtension: meta.json이 일반 파일이 아니거나, 진입점의 실제 경로가 확장 폴더 밖이면 쓰지 않음(안쪽 링크도 따라가 확인)", async (t) => {
+  const out = mkdtempSync(path.join(tmpdir(), "ext-out-"));
+  after(() => rmSync(out, { recursive: true, force: true }));
+  mkdirSync(path.join(out, "pkg")); writeFileSync(path.join(out, "pkg", "index.ts"), "");
+  put("md", undefined); mkdirSync(path.join(lib, "md", "meta.json"));
+  assert.deepEqual(await readExtension(lib, "md"), { ok: false, error: "meta.json이 일반 파일이 아닙니다(링크는 쓰지 않습니다)" });
+  // an npm entry whose folder is a junction to outside the library, and one to a folder inside the same extension
+  put("jout", { kind: "npm", package: "p", version: "1.0.0", entry: "node_modules/p" });
+  put("jin", { kind: "npm", package: "p", version: "1.0.0", entry: "node_modules/p" }, { "real/index.ts": "" });
+  mkdirSync(path.join(lib, "jout", "node_modules")); mkdirSync(path.join(lib, "jin", "node_modules"));
+  try { symlinkSync(path.join(out, "pkg"), path.join(lib, "jout", "node_modules", "p"), "junction"); } catch { return void t.skip("cannot create a directory link"); }
+  symlinkSync(path.join(lib, "jin", "real"), path.join(lib, "jin", "node_modules", "p"), "junction");
+  assert.deepEqual(await readExtension(lib, "jout"), { ok: false, error: "진입점이 확장 폴더 밖을 가리킵니다(링크는 쓰지 않습니다): node_modules/p" });
+  const jin = await readExtension(lib, "jin");
+  assert.ok(jin.ok && jin.path === path.join(lib, "jin", "node_modules", "p"), JSON.stringify(jin)); // the path Pi gets is not the resolved one
+});
+
+test("readExtension: meta.json이 파일 링크면 쓰지 않음(Windows는 심볼릭 링크 권한이 있어야 돈다)", async (t) => {
+  const out = mkdtempSync(path.join(tmpdir(), "ext-out-"));
+  after(() => rmSync(out, { recursive: true, force: true }));
+  writeFileSync(path.join(out, "meta.json"), JSON.stringify({ kind: "file", file: "x.ts", entry: "x.ts" }));
+  put("mlink", undefined, { "x.ts": "" });
+  try { symlinkSync(path.join(out, "meta.json"), path.join(lib, "mlink", "meta.json"), "file"); } catch { return void t.skip("cannot create a file link"); }
+  assert.deepEqual(await readExtension(lib, "mlink"), { ok: false, error: "meta.json이 일반 파일이 아닙니다(링크는 쓰지 않습니다)" });
+});

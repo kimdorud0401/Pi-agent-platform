@@ -45,7 +45,7 @@ export function PiVersions({ cowork }: { cowork: Cowork }) {
                     <td>{i.bundled && <><span className="badge">앱에 포함</span> </>}<Tested tested={i.tested} /></td>
                     <td>{i.usedBy.join(", ") || <span className="muted">없음</span>}</td>
                     <td>{ask === i.version
-                      ? <Confirm text={removeConfirm(i.version)} yes={() => run("remove", i.version)} no={() => setAsk("")} />
+                      ? <Confirm text={removeConfirm(i.version, st.installed.map((x) => x.version))} yes={() => run("remove", i.version)} no={() => setAsk("")} />
                       : <><button className="danger sm" aria-label={`Pi ${i.version} 지우기`} disabled={!!busy || !!i.removeProblem} onClick={() => setAsk(i.version)}>지우기</button>{i.removeProblem && <> <span className="muted">{i.removeProblem}</span></>}</>}</td>
                   </tr>))}
                 {!st.installed.length && <tr><td colSpan={4} className="none">설치된 버전이 없습니다</td></tr>}

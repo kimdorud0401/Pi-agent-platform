@@ -22,13 +22,13 @@ let reg: Fake;
 before(async () => { reg = await fakeRegistry(marker); });
 after(async () => { await reg.close(); rmSync(dir, { recursive: true, force: true }); });
 
-type Opts = { fetch?: typeof fetch; kill?: (c: unknown) => void; killGraceMs?: number; env?: Record<string, string | undefined>; timeoutMs?: number; bundled?: string; registry?: string; rename?: (a: string, b: string) => Promise<void> };
+type Opts = { npmCli?: string | null; fetch?: typeof fetch; kill?: (c: unknown) => void; killGraceMs?: number; env?: Record<string, string | undefined>; timeoutMs?: number; bundled?: string; registry?: string; rename?: (a: string, b: string) => Promise<void> };
 function setup(name: string, o: Opts = {}) {
   const data = path.join(dir, name);
   const pi = path.join(data, "nfs", "agent", "runtime", "pi");
   mkdirSync(pi, { recursive: true });
   const logFile = path.join(data, "logs", "pi-versions.log");
-  const m = piManager({ dataDir: data, nfsRoot: path.join(data, "nfs"), workDir: path.join(data, "app"), logFile, nodeExe: process.execPath, npmCli, bundled: o.bundled ?? "1.8.0", registry: o.registry ?? reg.url, retryMs: 50, env: o.env ?? process.env, timeoutMs: o.timeoutMs, rename: o.rename, renameWaitMs: 5, fetch: o.fetch, kill: o.kill, killGraceMs: o.killGraceMs });
+  const m = piManager({ dataDir: data, nfsRoot: path.join(data, "nfs"), workDir: path.join(data, "app"), logFile, nodeExe: process.execPath, npmCli: o.npmCli === undefined ? npmCli : o.npmCli, bundled: o.bundled ?? "1.8.0", registry: o.registry ?? reg.url, retryMs: 50, env: o.env ?? process.env, timeoutMs: o.timeoutMs, rename: o.rename, renameWaitMs: 5, fetch: o.fetch, kill: o.kill, killGraceMs: o.killGraceMs });
   return { data, pi, m, logFile };
 }
 const fakeInstalled = (pi: string, v: string) => { mkdirSync(path.dirname(path.join(pi, v, PI_CLI)), { recursive: true }); writeFileSync(path.join(pi, v, PI_CLI), ""); };
@@ -317,7 +317,7 @@ test("지우기: 프로파일 폴더를 읽지 못하면 쓰는 프로파일이 
   mkdirSync(path.join(data, "nfs", "agent", "profiles", "no-json"), { recursive: true }); // not a profile
   const r = await m.remove("1.6.1");
   assert.equal(r.ok, false);
-  assert.ok(r.text.includes(bad) && r.text.endsWith("지우지 않았습니다."), r.text);
+  assert.ok(r.text.includes(bad) && r.text.endsWith("지우지 않았습니다. 그 프로파일을 고치거나 지운 뒤 다시 하세요."), r.text);
   assert.deepEqual(readdirSync(pi).sort(), ["1.6.1", "1.8.0"]);
   rmSync(bad, { recursive: true });
   assert.equal((await m.remove("1.6.1")).ok, true);
@@ -329,6 +329,25 @@ test("지우기: 프로파일 폴더를 읽지 못하면 쓰는 프로파일이 
   writeFileSync(path.join(file.data, "nfs", "agent", "profiles"), "x");
   assert.match((await file.m.remove("1.6.1")).text, /^프로파일 폴더\(.*\)를 읽지 못해/);
   assert.deepEqual(readdirSync(file.pi).sort(), ["1.6.1", "1.8.0"]);
+});
+
+test("주어진 npm 경로에 파일이 없으면 npm을 찾지 못한 것으로 보고, 폴더를 만들기 전에 거절", async () => {
+  const { pi, m, data } = setup("npm-missing", { npmCli: path.join(dir, "no-such", "npm-cli.js") });
+  const r = await m.install("1.6.1");
+  assert.equal(r.ok, false);
+  assert.match(r.text, /^npm을 찾지 못해 설치할 수 없습니다./);
+  assert.deepEqual(readdirSync(pi), []);
+  assert.equal(existsSync(path.join(data, "app", "npm")), false);
+});
+
+test("종료 요청이 예외를 던져도 시간 초과 뒤 설치가 끝나고 다른 작업을 받음", needsNpm, async () => {
+  const kids: { kill: () => void }[] = [];
+  const { m } = setup("kill-throws", { timeoutMs: 1500, killGraceMs: 300, kill: (c) => { kids.push(c as { kill: () => void }); throw new Error("boom"); } });
+  try {
+    const r = await m.install("1.6.4"); // its tarball never answers
+    assert.match(r.text, /끝나지 않아 설치를 멈췄습니다.$/);
+    assert.equal((await m.state()).busy, null);
+  } finally { for (const k of kids) k.kill(); }
 });
 
 test("npm이 시간 안에 끝나지 않고 종료 요청도 듣지 않으면, 잠시 뒤 설치를 실패로 끝내고 다른 작업을 받음", needsNpm, async () => {

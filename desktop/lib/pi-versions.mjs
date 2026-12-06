@@ -139,7 +139,7 @@ export function profilesByVersion(profilesDir, strict = false) {
   let names;
   try { names = readdirSync(profilesDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); }
   catch (e) {
-    if (strict && e?.code !== "ENOENT") throw new Error(`프로파일 폴더(${profilesDir})를 읽지 못해 그 버전을 쓰는 프로파일이 있는지 알 수 없습니다. 지우지 않았습니다.`);
+    if (strict && e?.code !== "ENOENT") throw new Error(`프로파일 폴더(${profilesDir})를 읽지 못해 그 버전을 쓰는 프로파일이 있는지 알 수 없습니다. 지우지 않았습니다. 그 폴더를 고치거나 지운 뒤 다시 하세요.`);
     return out;
   }
   for (const n of names) {
@@ -147,7 +147,7 @@ export function profilesByVersion(profilesDir, strict = false) {
     if (!isFile(file)) continue;
     let v;
     try { v = JSON.parse(readFileSync(file, "utf8").replace(/^﻿/, "")).runtimeVersion; }
-    catch { if (strict) throw new Error(`프로파일 폴더(${path.join(profilesDir, n)})의 profile.json을 읽지 못해 그 버전을 쓰는지 알 수 없습니다. 지우지 않았습니다.`); continue; }
+    catch { if (strict) throw new Error(`프로파일 폴더(${path.join(profilesDir, n)})의 profile.json을 읽지 못해 그 버전을 쓰는지 알 수 없습니다. 지우지 않았습니다. 그 프로파일을 고치거나 지운 뒤 다시 하세요.`); continue; }
     if (typeof v === "string") out.set(v, [...(out.get(v) ?? []), n]);
   }
   return out;

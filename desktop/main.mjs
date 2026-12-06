@@ -52,7 +52,7 @@ async function shutdown() {
   shuttingDown ??= (async () => {
     send("close");
     show(stoppingPage());
-    pi.stop();
+    try { pi.stop(); } catch {} // the runner must be stopped whatever this does
     await runner?.stop();
     send("stopped");
     app.quit();
@@ -108,7 +108,7 @@ else {
     ipcMain.handle("cowork:read-cards", (e) => { fromGateway(e); return readCards(cardsFile); });
     ipcMain.handle("cowork:write-cards", (e, cards) => { fromGateway(e); writeCards(cardsFile, cards); });
     // Pi versions install and delete code, so they also need the window's logged-in user to be an admin (the gateway's /auth/me with the window's cookies).
-    // Only while the runner this app started is up and was reported ready (state "ready" ends at runnerExit): a dead runner's port may be held by another program.
+    // Only while the runner this app started is up and was reported ready (state "ready" ends at runnerExit): a dead runner's port may be held by another program. Not closed: the runner restarts a dead gateway after 5 s (state stays "ready"), and gives up only after the start fails and the stop wait (up to 15 s), so the gap is seconds to ~25 s; using it takes a local program on that port and a window reload.
     const fromAdmin = async (e) => { fromGateway(e); if (state !== "ready") throw new Error("서버가 켜져 있을 때만 쓸 수 있습니다."); if (!(await isAdmin(url, await e.sender.session.cookies.get({ url })))) throw new Error("관리자만 쓸 수 있습니다."); };
     ipcMain.handle("cowork:pi-versions", async (e) => { await fromAdmin(e); return pi.state(); });
     ipcMain.handle("cowork:pi-install", async (e, version) => { await fromAdmin(e); return pi.install(version); });

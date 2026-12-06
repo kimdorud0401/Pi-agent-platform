@@ -144,8 +144,9 @@ export function piManager({ dataDir, nfsRoot, workDir, logFile, nodeExe, npmCli,
       c.once("error", (e) => { writeSync(out, `${e.message}\n`); if (c.pid === undefined) done(-1); });
       c.once("exit", (code) => done(timedOut ? "timeout" : code ?? -1));
       timer = setTimeout(() => {
-        timedOut = true; kill(c);
-        grace = setTimeout(() => { log(`npm: still running ${killGraceMs} ms after the kill (pid ${c.pid}); the install is given up`); done("stuck"); }, killGraceMs);
+        timedOut = true;
+        grace = setTimeout(() => { log(`npm: still running ${killGraceMs} ms after the kill (pid ${c.pid}); the install is given up`); done("stuck"); }, killGraceMs); // armed first: a throwing kill must not leave the operation open
+        try { kill(c); } catch (e) { log(`npm: the kill failed: ${e?.message ?? e}`); }
       }, timeoutMs);
     });
   }
@@ -181,7 +182,7 @@ export function piManager({ dataDir, nfsRoot, workDir, logFile, nodeExe, npmCli,
         const v = /** @type {string} */ (version);
         if (!(offered ?? (await registryVersions())).includes(v)) throw new Refused(`npm 레지스트리에 Pi ${v} 버전이 없습니다.`);
         alive();
-        const cli = npmCli ?? npmBeside(nodeExe);
+        const cli = npmCli ? (existsSync(npmCli) ? npmCli : null) : npmBeside(nodeExe); // a path the packaged app was given may be missing too
         if (!cli) { log(`install ${v}: no npm-cli.js beside ${nodeExe}`); throw new Refused(`npm을 찾지 못해 설치할 수 없습니다. 자세한 것은 로그 폴더의 ${path.basename(logFile)}에 있습니다.`); }
         const dest = path.join(piRoot, v);
         if (installedVersions(piRoot).includes(v)) throw new Refused(`Pi ${v} 버전은 이미 설치되어 있습니다.`);
@@ -234,7 +235,7 @@ export function piManager({ dataDir, nfsRoot, workDir, logFile, nodeExe, npmCli,
     },
 
     /** The app is closing: no operation starts or finishes after this, and a running npm is killed. Its temp folder goes at the next start. */
-    stop() { stopped = true; if (child) kill(child); },
+    stop() { stopped = true; try { if (child) kill(child); } catch (e) { log(`stop: the kill failed: ${e?.message ?? e}`); } },
   };
 }
 

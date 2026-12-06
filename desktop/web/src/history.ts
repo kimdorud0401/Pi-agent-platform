@@ -87,7 +87,7 @@ export function toChat(history: unknown[]): Line[] {
         else if (p?.type === "toolCall" && typeof p.name === "string") {
           add(text); text = "";
           const cmd = toolCmd(p.arguments);
-          if (typeof p.id === "string") calls.set(p.id, out.length);
+          if (typeof p.id === "string") { calls.set(p.id, out.length); marked.delete(p.id); } // a provider may reuse an id in a later call
           out.push({ role: "tool", text: p.name, ...(cmd === undefined ? {} : { cmd }) });
         }
       }

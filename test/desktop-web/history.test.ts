@@ -107,3 +107,11 @@ test("같은 호출 id의 결과가 두 번 있어도 상태는 한 번만 붙�
   ];
   assert.deepEqual(toChat(h), [{ role: "tool", text: "delegate 완료" }]);
 });
+
+test("a tool call id reused by a later call still marks that call; a doubled result marks once", () => {
+  const call = (id: string, name: string) => ({ role: "assistant", content: [{ type: "toolCall", id, name, arguments: {} }] });
+  const res = (id: string, isError?: boolean, text = "ok") => ({ role: "toolResult", toolCallId: id, ...(isError ? { isError } : {}), content: [{ type: "text", text }] });
+  const tools = (h: unknown[]) => toChat(h).filter((l) => l.role === "tool").map((l) => `${l.text}${l.err ? ` [${l.err}]` : ""}`);
+  assert.deepEqual(tools([call("call_0", "read"), res("call_0"), { role: "user", content: "b" }, call("call_0", "bash"), res("call_0", true, "boom")]), ["read 완료", "bash 실패 [boom]"]);
+  assert.deepEqual(tools([call("1", "grep"), res("1"), res("1", true, "late")]), ["grep 완료"]);
+});

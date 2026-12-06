@@ -46,8 +46,8 @@ async function readHead(file: string, max: number): Promise<string> {
 }
 const stoppedError = () => Object.assign(new Error("session stopped"), { statusCode: 503 });
 
-// Test hooks: compile counter and how long to wait for an aborted send to settle.
-export const _internals = { compiles: 0, settleWaitMs: 2000 };
+// Test hooks: compile counter, how long to wait for an aborted send to settle, and for a live history answer.
+export const _internals = { compiles: 0, settleWaitMs: 2000, liveHistoryMs: 3000 };
 
 // Keyed by content: profiles are reloaded on every start, so identity would recompile (and a repeated $id would throw).
 const ajv = new Ajv({ allErrors: true, strict: false, addUsedSchema: false });
@@ -121,9 +121,18 @@ export class SessionRunner {
     return this.enqueue(() => this.execute(message, opts, flight)).finally(() => sig.removeEventListener("abort", stop));
   }
 
-  history(noWait = false): Promise<unknown[]> {
+  // live: while a turn runs on the process, ask it at once (Pi answers during a turn, without the text still streaming); no answer
+  // within _internals.liveHistoryMs, or a failure, falls back to the queue as without live.
+  history(noWait = false, live = false): Promise<unknown[]> {
     if (noWait && this.pending > 0) return Promise.reject(busy());
-    return this.enqueue(async () => (await this.ensure()).history());
+    const queued = () => this.enqueue(async () => (await this.ensure()).history());
+    const h = live ? this.inflight?.h : undefined;
+    if (!h || h !== this.handle) return queued();
+    const direct = h.history();
+    direct.catch(() => {}); // abandoned after the time limit; it still fails when the process exits
+    let t: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((r) => { t = setTimeout(() => r(null), _internals.liveHistoryMs); t.unref(); });
+    return Promise.race([direct, late]).then((m) => m ?? queued(), () => queued()).finally(() => clearTimeout(t));
   }
 
   // One job: RPC on the running process (never starts one) and `commit` (the meta write), so a later start sees the new meta.

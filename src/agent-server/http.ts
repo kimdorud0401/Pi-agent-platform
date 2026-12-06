@@ -93,9 +93,10 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     names(req.params);
     return { ...(await manager.get(req.params.profile, req.params.id)), running: manager.running(req.params.profile, req.params.id) }; // true on the lease owner only
   });
-  app.get<{ Params: P; Querystring: { noWait?: string } }>("/internal/sessions/:profile/:id/messages", async (req) => {
+  // ?live=1: while a turn runs, Pi is asked at once instead of after the turn (session-runner.ts history).
+  app.get<{ Params: P; Querystring: { noWait?: string; live?: string } }>("/internal/sessions/:profile/:id/messages", async (req) => {
     names(req.params);
-    return { messages: await manager.history(req.params.profile, req.params.id, req.query.noWait === "1") };
+    return { messages: await manager.history(req.params.profile, req.params.id, req.query.noWait === "1", req.query.live === "1") };
   });
   // The running turn's events so far, then the rest as they come, then end (manager.attach). 204: no turn here. Read-only: takes no
   // lease and starts nothing; a disconnect only unsubscribes. The head is written at once, so a queued turn's stream opens too.

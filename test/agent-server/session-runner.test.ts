@@ -685,3 +685,58 @@ test("usage 메서드가 없는 핸들은 그대로 동작", async () => {
   assert.equal(called, false);
   await runner.stop();
 });
+
+test("history(live): 턴이 프로세스에서 도는 중이면 줄 서지 않고 바로 묻고, live가 없으면 턴 뒤에 답한다", async () => {
+  const { agent, runner } = setup();
+  agent.script = (_m, h) => h.hang();
+  const run = runner.send("q");
+  run.catch(() => {});
+  while (agent.running === 0) await sleep(5);
+  assert.deepEqual(await runner.history(false, true), [{ role: "user" }]);
+  let plain = false;
+  const queued = runner.history().then((m) => { plain = true; return m; });
+  await sleep(50);
+  assert.equal(plain, false); // waits for the turn as before
+  await assert.rejects(runner.history(true, true), (e: any) => e.statusCode === 409); // an agent's call still never queues
+  await runner.abort();
+  await run.catch(() => {});
+  assert.deepEqual(await queued, [{ role: "user" }]);
+  await runner.stop();
+});
+
+test("history(live): 답이 시간 안에 오지 않거나 실패하면 줄을 선다", async () => {
+  const { agent, runner } = setup();
+  const was = _internals.liveHistoryMs;
+  _internals.liveHistoryMs = 30;
+  try {
+    agent.script = (_m, h) => h.hang();
+    const run = runner.send("q");
+    run.catch(() => {});
+    while (agent.running === 0) await sleep(5);
+    const h = agent.handles[0]!;
+    for (const slow of [() => new Promise<unknown[]>(() => {}), () => Promise.reject(new Error("get_messages failed"))]) {
+      let asked = 0;
+      h.history = async () => (asked++ === 0 ? (slow() as Promise<{ role: string }[]>) : [{ role: "user" }]);
+      let done = false;
+      const r = runner.history(false, true).then((m) => { done = true; return m; });
+      await sleep(80);
+      assert.equal(done, false); // now queued behind the turn
+      assert.equal(asked, 1);
+      agent.script = (_m, x) => x.hang();
+      await runner.abort();
+      assert.deepEqual(await r, [{ role: "user" }]);
+      assert.equal(asked, 2);
+      const again = runner.send("q2"); // the next case needs a running turn again
+      again.catch(() => {});
+      while (agent.running === 0) await sleep(5);
+    }
+    await runner.abort();
+  } finally { _internals.liveHistoryMs = was; await runner.stop(); }
+});
+
+test("history(live): 프로세스가 없으면 지금처럼 띄워 읽는다", async () => {
+  const { agent, runner } = setup();
+  assert.deepEqual(await runner.history(false, true), [{ role: "user" }]);
+  assert.equal(agent.starts, 1);
+  await runner.stop();
+});

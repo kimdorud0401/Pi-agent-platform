@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
-import { ApiError, agentClient } from "../../examples/agent-api/client.ts";
+import { ApiError, agentClient, type AttachEvent } from "../../examples/agent-api/client.ts";
 
 const seen: { method: string; url: string; auth?: string; body: string }[] = [];
 const sse = (...events: unknown[]) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
@@ -17,6 +17,9 @@ const srv = http.createServer((req, res) => {
     if (req.url!.startsWith("/v1/session-groups")) return req.method === "GET" ? json(200, { groups: [{ id: "g1", name: "a" }] }) : req.method === "DELETE" ? void res.writeHead(204).end() : json(req.method === "POST" ? 201 : 200, { id: "g1", ...JSON.parse(body) });
     if (req.url!.endsWith("/group")) return json(200, { id: "s1", profile: "p1", ...(JSON.parse(body).group ? { group: JSON.parse(body).group } : {}) }); // as the gateway: no group key once taken out
     if (req.method === "DELETE") return void res.writeHead(204).end();
+    if (req.url!.endsWith("/idle/stream")) return void res.writeHead(204).end();
+    if (req.url!.endsWith("/stream")) return void res.writeHead(200, { "content-type": "text/event-stream" }).end(": ping\n\n" + sse({ type: "gap" }, { type: "text", delta: "a" }, { type: "end" }));
+    if (req.method === "GET" && req.url!.includes("/messages")) return json(200, { messages: [{ role: "user", content: "q" }] });
     res.writeHead(200, { "content-type": "text/event-stream" });
     if (req.url!.includes("/bad/")) return void res.end(sse({ type: "error", message: "model down", status: 503 }));
     // 묶음 중간, "안"의 바이트 사이에서 끊어 보낸다
@@ -65,4 +68,18 @@ test("예제 모듈: 세션 묶음 목록·만들기·고치기·지우기와 �
   assert.equal((await api.moveSession({ profile: "p1", id: "s1" }, "g1")).group, "g1");
   assert.deepEqual(await api.moveSession({ profile: "p1", id: "s1" }, null), { id: "s1", profile: "p1" }); // no group key
   assert.deepEqual(last(), ["PUT", "/v1/sessions/p1/s1/group", { group: null }]);
+});
+
+test("예제 모듈: 기록 읽기(live는 ?live=1)와 도는 답에 붙기(없으면 false)", async () => {
+  const api = agentClient({ url, key: "ak_ok" });
+  const s = { profile: "p1", id: "s1" };
+  assert.deepEqual(await api.messages(s), [{ role: "user", content: "q" }]);
+  assert.deepEqual([seen.at(-1)!.method, seen.at(-1)!.url], ["GET", "/v1/sessions/p1/s1/messages"]);
+  await api.messages(s, { live: true });
+  assert.equal(seen.at(-1)!.url, "/v1/sessions/p1/s1/messages?live=1");
+  const got: AttachEvent[] = [];
+  assert.equal(await api.attach(s, (e) => void got.push(e)), true);
+  assert.deepEqual(got, [{ type: "gap" }, { type: "text", delta: "a" }, { type: "end" }]);
+  assert.deepEqual([seen.at(-1)!.method, seen.at(-1)!.url], ["GET", "/v1/sessions/p1/s1/stream"]);
+  assert.equal(await api.attach({ profile: "p1", id: "idle" }, () => assert.fail("no events")), false);
 });

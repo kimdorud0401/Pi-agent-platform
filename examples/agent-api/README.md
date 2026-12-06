@@ -134,6 +134,32 @@ data: {"type":"error","message":"…","status":503}
 
 HTTP 오류 본문은 `{ "error": "…" }`다(한도에 걸린 429는 `scope`도 실린다).
 
+## 기록 읽기와 도는 답에 다시 붙기
+
+```ts
+const history = await api.messages(session);                    // 기록(Pi의 메시지 목록). 답이 도는 중이면 끝날 때까지 기다린다
+const sofar = await api.messages(session, { live: true });      // 기다리지 않고 지금까지
+const had = await api.attach(session, (e) => { if (e.type === "text") process.stdout.write(e.delta); }); // 도는 답이 없으면 false
+```
+
+- `messages`(`GET /v1/sessions/<프로파일>/<세션>/messages`, 답은 `{ "messages": [ … ] }`): 보내는 쪽과 같은 줄에 서므로 답이 도는 동안에는 그 답이 끝난 뒤에 온다. `{ live: true }`(`?live=1`)를 주면 도는 답을 기다리지 않고 지금까지를 준다. 이번 질문과 이미 끝난 메시지까지 있고 흘러나오는 중인 글은 없다(그것은 `attach`로 받는다). 에이전트가 3초 안에 답하지 않으면 `live`가 없을 때처럼 기다린다. 답이 돌지 않을 때는 `live`가 있어도 없어도 같다.
+- `attach`(`GET /v1/sessions/<프로파일>/<세션>/stream`): 다른 창, 예약, 메신저, 다른 세션이 맡긴 일처럼 내가 보내지 않은 답도 볼 수 있다. 답이 돌지 않으면 204이고 `attach`는 `false`를 돌려준다. 돌면 `text/event-stream`으로 지금까지의 사건, 이후 사건, 끝을 차례로 보낸다. 끝나면 `true`를 돌려준다. 권한은 기록 읽기와 같다(세션 주인이나 관리자, 아니면 403 `forbidden`). 사용 한도에 세지 않고 감사 기록도 남기지 않는다. 연결을 끊어도 답은 계속 돈다(멈추려면 `POST …/abort`).
+
+```
+data: {"type":"gap"}
+data: {"type":"text","delta":"지금까지 나온 글"}
+data: {"type":"tool_start","name":"bash","args":{"command":"ls"}}
+data: {"type":"tool_end","name":"bash","ok":false,"error":"…"}
+data: {"type":"text","delta":"이어서 나오는 글"}
+data: {"type":"end"}
+```
+
+- 사건 타입은 `client.ts`의 `AttachEvent`다. `text`, `tool_start`, `tool_end`는 메시지 스트림과 같고 `done`과 `error`는 오지 않는다. 답의 마지막 모양(사용량, 오류)은 `end` 뒤에 기록을 다시 읽어 얻는다.
+- 지금까지의 사건에서는 이어진 `text`가 하나로 합쳐져 온다. `tool_start`의 `args`는 JSON으로 20,000자를 넘으면 그 JSON 글의 앞 20,000자에 `…`를 붙인 문자열로 온다(이어서 오는 사건은 그대로다).
+- 한 답의 사건이 2 MiB를 넘으면 오래된 것부터 버리고 맨 앞에 `gap`을 한 번 보낸다.
+- `end`가 마지막이고 연결이 닫힌다. 그 세션에 줄 선 다음 질문이 있으면 다시 붙어서 받는다. 15초마다 `: ping` 줄이 끼어든다.
+- 사건은 그 세션을 맡은 에이전트 서버의 메모리에만 있다. 서버가 다시 시작하면 없어지고, 서버가 여럿일 때 세션을 맡지 않은 서버는 204로 답한다.
+
 실패는 `ApiError`(`status`, `message`)로 던진다. 400은 요청 모양이 틀림(모르는 칸, 없는 첨부 파일), 401은 키가 틀리거나 만료·정지, 403은 그 프로파일 권한 없음, 404는 없는 프로파일·세션·카테고리·페이지, 413은 1 MiB를 넘는 위키 페이지, 422는 프로파일 설정 문제(프로파일 파일이 틀림, 서버에 컨테이너 설정이 없음, 자유 프로파일인데 그 서버에 `ALLOW_FREE_PROFILES=1`이 없음, 세션을 만든 뒤 설정이 바뀌어 그 세션을 이어 쓸 수 없음 등. 마지막 경우는 새 세션을 만든다), 429는 하루 사용 한도 초과, 503은 동시 실행 한도 초과나 서버 없음이다.
 
 ## 알아 둘 것

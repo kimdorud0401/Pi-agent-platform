@@ -13,7 +13,7 @@ import { buildGateway } from "../../src/gateway/http.ts";
 import { KeyStore } from "../../src/gateway/keys.ts";
 import { UserStore } from "../../src/gateway/users.ts";
 import { paths } from "../../src/shared/paths.ts";
-import { ApiError, agentClient, type AgentEvent } from "../../examples/agent-api/client.ts";
+import { ApiError, agentClient, type AgentEvent, type AttachEvent } from "../../examples/agent-api/client.ts";
 import { ToolError, connectAgentMcp } from "../../examples/mcp-client/client.ts";
 // @ts-expect-error plain JS examples without type declarations
 import { ApiError as WebApiError, agentWeb } from "../../examples/web-client/agent-web.js";
@@ -63,6 +63,24 @@ after(async () => {
 });
 
 const isStr = (v: unknown) => assert.equal(typeof v, "string");
+// Starts a turn that streams "part" and a failed tool call and then waits; attach() gets it and the live history has its question.
+// The turn is stopped once both were seen. attach and messages are the example's functions, send starts the turn.
+async function attachToTurn(c: { send: (s: any, m: string) => Promise<unknown>; attach: (s: any, on: (e: AttachEvent) => void) => Promise<boolean>; messages: (s: any, o?: { live?: boolean }) => Promise<unknown[]> }, s: { profile: string; id: string }) {
+  assert.equal(await c.attach(s, () => assert.fail("no turn yet")), false);
+  const turn = c.send(s, "__partial__").catch((e) => e);
+  for (let i = 0; !mgr.running(s.profile, s.id); i++) { if (i > 500) throw new Error("turn never started"); await new Promise((r) => setTimeout(r, 10)); }
+  const got: AttachEvent[] = [];
+  let sawTool!: () => void;
+  const tool = new Promise<void>((r) => (sawTool = r));
+  const attached = c.attach(s, (e) => { got.push(e); if (e.type === "tool_end") sawTool(); });
+  await tool;
+  assert.ok((await c.messages(s, { live: true })).some((m: any) => m.role === "user" && m.content === "__partial__"));
+  await mgr.abort(s.profile, s.id);
+  assert.equal(await attached, true);
+  assert.deepEqual(got, [{ type: "text", delta: "part" }, { type: "tool_start", name: "bash", args: { command: "ls" } }, { type: "tool_end", name: "bash", ok: false, error: "boom" }, { type: "end" }]);
+  assert.equal((await turn as any).status, 502); // run aborted
+  assert.ok((await c.messages(s)).length >= 1);
+}
 const sessionShape = (s: any, extra: Record<string, unknown> = {}) => {
   for (const f of ["id", "profile", "owner", "createdAt", "lastUsedAt"]) isStr(s[f]);
   assert.equal(s.profile, PROFILE);
@@ -109,6 +127,8 @@ test("agent-api: 프로파일·세션·메시지·삭제가 선언한 모양대�
   await assert.rejects(api.send(s, { message: "x", bogus: 1 } as any), (e: any) => e instanceof ApiError && e.status === 400);
   await assert.rejects(api.send({ profile: PROFILE, id: "nope" }, "x"), (e: any) => e instanceof ApiError && e.status === 404);
   await assert.rejects(agentClient({ url, key: "ak_wrong" }).profiles(), (e: any) => e instanceof ApiError && e.status === 401 && e.message === "unauthorized");
+
+  await attachToTurn(api, s);
 
   await api.deleteSession(s);
   await assert.rejects(api.send(s, "x"), (e: any) => e.status === 404);
@@ -248,6 +268,7 @@ test("web-client: server.mjs가 화면을 내고 /v1을 넘기며, agent-web.js�
   await assert.rejects(w.sourceFile("docs", "manual", "a\\b"), (e: any) => e instanceof WebApiError && e.status === 400 && e.message === "invalid file path");
   await assert.rejects(w.libraryItems("nope"), (e: any) => e instanceof WebApiError && e.status === 404);
   assert.deepEqual(await w.tasks(s), []);
+  await attachToTurn(w, s); // through server.mjs: the stream and ?live=1 pass as they are
   await w.deleteSession(s);
   await assert.rejects(w.send(s, "x"), (e: any) => e.status === 404);
 });

@@ -7,8 +7,9 @@ import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 import type { Relay } from "./subscription-relay.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "scriptBundles">;
-export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; logger?: FastifyServerOptions["logger"] };
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "scriptBundles" | "tasks">;
+// orchestration: ALLOW_ORCHESTRATION=1 (health says so, for the gateway's profile save check); absent: health answers as before.
+export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; orchestration?: boolean; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const extraPathsBody = {
@@ -77,7 +78,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     if (p.id !== undefined) assertName("session", p.id);
   };
 
-  app.get("/internal/health", async () => ({ active: manager.activeCount, max: opts.maxActive }));
+  app.get("/internal/health", async () => ({ active: manager.activeCount, max: opts.maxActive, ...(opts.orchestration ? { orchestration: true } : {}) }));
   // Bundle folder names under this server's SCRIPT_ROOT for the admin screen: names only, never files or README text.
   app.get("/internal/scripts", async () => ({ bundles: await manager.scriptBundles() }));
   app.post<{ Params: { profile: string } }>("/internal/profiles/:profile/restart", async (req) => manager.restartProfile(req.params.profile));
@@ -95,6 +96,11 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.get<{ Params: P; Querystring: { noWait?: string } }>("/internal/sessions/:profile/:id/messages", async (req) => {
     names(req.params);
     return { messages: await manager.history(req.params.profile, req.params.id, req.query.noWait === "1") };
+  });
+  // The delegated tasks of a parent session: this server's memory while one of its delegate calls runs, else the record file.
+  app.get<{ Params: P }>("/internal/sessions/:profile/:id/tasks", async (req) => {
+    names(req.params);
+    return { tasks: await manager.tasks(req.params.profile, req.params.id) };
   });
   app.post<{ Params: P }>("/internal/sessions/:profile/:id/abort", async (req, reply) => {
     names(req.params);

@@ -452,3 +452,17 @@ test("x-subscription: handed to the relay once the session is owned, never on ot
   assert.equal((await post(app2, "/internal/sessions/p1/s1/messages", { message: "hi" }, h)).statusCode, 409);
   assert.equal(got.length, 1);
 });
+
+test("GET .../tasks는 맡긴 일 목록을 돌려주고, /internal/health는 ALLOW_ORCHESTRATION일 때만 orchestration을 알린다", async () => {
+  const f = fake();
+  const t = [{ id: "t1", title: "a", session: "c1", state: "running", createdAt: "x", startedAt: "x", now: "tool: bash" }];
+  f.manager.tasks = async (profile: string, id: string) => { f.calls.push({ m: "tasks", args: [profile, id] }); return t; };
+  const app = build(f);
+  const r = await app.inject({ method: "GET", url: "/internal/sessions/p1/s1/tasks", headers: H });
+  assert.deepEqual([r.statusCode, r.json()], [200, { tasks: t }]);
+  assert.deepEqual(f.calls.at(-1), { m: "tasks", args: ["p1", "s1"] });
+  assert.equal((await app.inject({ method: "GET", url: "/internal/sessions/p1/..%2Fx/tasks", headers: H })).statusCode, 400);
+  assert.deepEqual((await app.inject({ method: "GET", url: "/internal/health", headers: H })).json(), { active: 3, max: 50 });
+  const on = build(f, { orchestration: true });
+  assert.deepEqual((await on.inject({ method: "GET", url: "/internal/health", headers: H })).json(), { active: 3, max: 50, orchestration: true });
+});

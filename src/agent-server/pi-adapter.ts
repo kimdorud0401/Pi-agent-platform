@@ -216,7 +216,7 @@ class PiHandle implements AgentHandle {
       }
       await settled;
       const t = await this.proc.request({ type: "get_last_assistant_text" });
-      // A last reply without text (e.g. a "length" stop) is no answer: Pi then returns an older reply here (seen on 1.5.2 and 1.8.0).
+      // A last reply without text (e.g. a "length" stop) is no answer: Pi 1.8.0 skips such a reply (stopReason not "stop", no text; #12119, 1.6.0) and returns an older one here. 1.5.2 was not re-checked.
       const text: string = !lastEmpty && t.success && typeof t.data?.text === "string" ? t.data.text : "";
       // lastStop undefined means no assistant message ended in this run, so `text` would be an older answer.
       this.lastStop = lastStop;

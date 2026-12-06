@@ -347,7 +347,7 @@ test("실제 Pi: 모델 서버가 500이면 send가 ModelError, 이전 답을 �
   } finally { await h.stop(); await m.close(); }
 });
 
-// Pi (1.5.2 and 1.8.0) answers get_last_assistant_text with the previous reply when the last one has no text.
+// Pi 1.8.0 answers get_last_assistant_text with the previous reply when the last one has no text and did not stop normally (1.5.2 was not re-checked).
 test("실제 Pi: 글 없이 길이 한도로 끝난 답은 ModelError, 이전 답을 돌려주지 않음", { skip, timeout: 30000 }, async () => {
   const m = await startFakeModel();
   const spec = await realSpec(m);

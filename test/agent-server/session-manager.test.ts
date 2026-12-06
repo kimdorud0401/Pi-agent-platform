@@ -542,6 +542,26 @@ test("M8: 임대를 잃으면 유예 없이(0) 프로세스를 내림", async ()
   assert.deepEqual(ctl.graces, [0]);
 });
 
+test("임대를 잃으면 도는 send에 붙은 구독자는 end를 받고 닫히며 턴 기록이 지워진다", async () => {
+  const { mk, p } = setup();
+  const m = mk("s1");
+  await m.start();
+  const s = await m.create(plain());
+  await m.send("p1", s.id, "warm"); // the process is up, so the next send reaches Pi at once
+  const run = m.send("p1", s.id, "__partial__"); // streams "part", then hangs until stopped
+  run.catch(() => {});
+  const got: string[] = [];
+  let off: (() => void) | null = null;
+  await until(() => (off ??= m.attach("p1", s.id, (e) => got.push(e.type))) !== null && got.includes("tool_end"));
+  await takeOver(p, s.id);
+  await until(() => got.includes("end"));
+  await run.catch(() => {});
+  assert.equal(got.filter((t) => t === "end").length, 1);
+  assert.equal(got.at(-1), "end");
+  assert.equal(m.running("p1", s.id), false);
+  assert.equal(m.attach("p1", s.id, () => assert.fail("no turn left")), null); // the log is gone
+});
+
 test("I4: shell 도구를 컨테이너 없이 허용한 프로파일은 프로세스가 뜰 때마다 경고 한 줄", async () => {
   const { mk, prof, pids } = setup({ idleTimeoutSec: 600 });
   writeFileSync(path.join(prof, "profile.json"), JSON.stringify({

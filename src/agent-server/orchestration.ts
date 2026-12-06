@@ -25,7 +25,7 @@ type Deps = {
   create: (input: { profile: string; owner: string; lot?: string; workspace?: string; group?: string; name: string; parent: string; task: string }) => Promise<SessionMeta>;
   send: (profile: string, id: string, message: string, opts: SendOptions) => Promise<SendResult>;
   release: (profile: string, id: string) => Promise<void>; // the child's process goes down; session and conversation stay
-  discard: (profile: string, id: string) => Promise<void>; // a child that never got its message: process and folder go
+  discard: (profile: string, id: string) => Promise<boolean>; // a child that never got its message: process and folder go (true), unless in use or held elsewhere
   log?: (line: string) => void;
 };
 // The live state of one parent: its record (the file's list), its users (delegate calls in progress), its run slots,
@@ -121,11 +121,14 @@ export function createOrchestration(cfg: OrchestrationConfig, d: Deps) {
       save(r, profile, id);
       return { title: e.title, state, ...(e.session ? { session: e.session } : {}), text: reason ?? "" };
     };
-    // A child that never got its message goes away; the record keeps the task without a session.
+    // A child that never got its message goes away and the record keeps the task without a session; one that another server holds
+    // or a person's turn uses stays, with its session in the record.
     const unsent = async (state: TaskState, reason: string): Promise<TaskResult> => {
       const child = e.session!;
-      delete e.session;
-      await d.discard(profile, child).catch((err) => d.log?.(`delegate: unsent child ${profile}/${child} not removed: ${err?.code ?? msg(err)}`));
+      const gone = await d.discard(profile, child).then(
+        (ok) => { if (!ok) d.log?.(`delegate: unsent child ${profile}/${child} kept: another server holds it or a request uses it`); return ok; },
+        (err) => { d.log?.(`delegate: unsent child ${profile}/${child} not removed: ${err?.code ?? msg(err)}`); return false; });
+      if (gone) delete e.session;
       return end(state, reason);
     };
     if (!(await slot(r, signal))) return end("stopped", NOT_STARTED);

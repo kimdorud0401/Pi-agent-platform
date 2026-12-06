@@ -344,14 +344,26 @@ export class SessionManager {
     if (h && h.ops === 0) await this.drop(h);
   }
 
-  // A delegated child that never got its message: its process (if one started) and its folder go. Takes no lease, so it works
-  // while the server drains or stops; only this server made the session, a moment ago.
-  private async discard(profile: string, id: string): Promise<void> {
+  // A delegated child that never got its message: its process (if one started) and its folder go (true). Only with this server's lease
+  // and nothing else on it: one another server holds, or one a request uses (a person's turn: releaseIdle's condition), stays (false).
+  // Takes the lease without acquire(), so it works while the server drains or stops.
+  private async discard(profile: string, id: string): Promise<boolean> {
     const key = `${profile}/${id}`;
-    const h = this.held.get(key) ?? (await this.acquiring.get(key)?.catch(() => undefined));
-    if (h) { h.noRelease = true; await this.drop(h); }
-    await this.releasing.get(key);
-    await this.wipe(profile, id);
+    await this.acquiring.get(key)?.catch(() => {});
+    const h = this.held.get(key);
+    if ((h && h.ops > 0) || this.acquiring.has(key) || this.removing.has(key)) return false;
+    this.mark([key]); // in the same tick as the check: no request takes it from here
+    try {
+      if (h) { h.noRelease = true; await this.drop(h); }
+      else {
+        await this.releasing.get(key);
+        const lease = await this.leases.acquire(path.join(this.p.sessionDir(profile, id), "lease.json"), this.cfg.addr, () => {}).catch(() => null);
+        if (!lease) return false;
+        await lease.stopRenewing(); // the lease file goes with the folder
+      }
+      await this.wipe(profile, id);
+      return true;
+    } finally { this.unmark([key]); }
   }
 
   // The delegated tasks of a parent session (orchestration.ts); [] for a session that never delegated.

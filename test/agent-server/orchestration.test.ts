@@ -507,3 +507,42 @@ test("오래된 세션 정리: 기간 안의 세션은 어떤 묶음으로도 �
   for (const s of [A2, B2, P, Q2]) assert.ok(!left.has(s.id), `old ${s.id} removed`);
   assert.ok(removed >= 4);
 });
+
+test("메시지를 받지 못한 자식이라도 다른 서버가 쥐었으면 지우지 않고 기록에 session을 남긴다", async () => {
+  const { mk, specs, root, p } = setup();
+  const m = mk({ orchestration: ORCH });
+  await m.start();
+  const m2 = mk({ orchestration: ORCH, serverId: "s2", addr: "s2:1", localRunDir: path.join(root, "run2") });
+  await m2.start();
+  const { s, delegate } = await parent(m, specs);
+  const create = m.create.bind(m);
+  (m as any).create = async (input: any) => { const c = await create(input); if (input.parent) await m2.send("p1", c.id, "taken"); return c; };
+  const [x] = result(await delegate([{ title: "a", prompt: "x" }]));
+  assert.deepEqual([x!.state, x!.text], ["failed", "session is owned by another server"]);
+  assert.ok(x!.session && existsSync(metaOf(p, x!.session)));
+  assert.equal((await m.tasks("p1", s.id))[0]!.session, x!.session);
+});
+
+test("메시지를 받지 못한 자식이라도 사람이 보낸 턴이 걸려 있으면 지우지 않는다", async () => {
+  const { mk, specs, p } = setup();
+  const m = mk({ orchestration: ORCH });
+  await m.start();
+  const { s, delegate } = await parent(m, specs);
+  const create = m.create.bind(m);
+  let human: Promise<{ text: string }> | undefined;
+  (m as any).create = async (input: any) => {
+    const c = await create(input);
+    if (input.parent) { human = m.send("p1", c.id, "__slowtext__"); await until(() => specs.some((x) => x.sessionId === c.id)); await sleep(300); }
+    return c;
+  };
+  const ctl = new AbortController();
+  const run = delegate([{ title: "a", prompt: "never" }], ctl.signal);
+  await until(() => !!human);
+  await sleep(500); // the delegate's message waits behind the person's turn
+  ctl.abort();
+  const [x] = result(await run);
+  assert.deepEqual([x!.state, x!.text], ["stopped", "stopped before it started"]);
+  assert.ok(x!.session && existsSync(metaOf(p, x!.session)));
+  assert.equal((await human!).text, "echo: __slowtext__");
+  assert.equal((await m.tasks("p1", s.id))[0]!.session, x!.session);
+});

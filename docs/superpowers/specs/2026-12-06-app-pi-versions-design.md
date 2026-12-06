@@ -19,7 +19,7 @@
 
 - **설치된 버전**: `<NFS_ROOT>\agent\runtime\pi\<버전>\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js`가 있는 폴더. 관문의 `GET /v1/admin/runtimes`(`src/gateway/admin.ts`)가 같은 규칙으로 목록을 만들고, 프로파일은 `profile.json`의 `runtimeVersion`으로 하나를 가리킵니다. 폴더 안은 실행기가 복사하는 `tools/pi-runtime`과 같은 모양입니다(정확한 버전을 적은 `package.json`, `package-lock.json`, `node_modules`).
 - **앱에 포함된 버전**: 설치 폴더의 `resources\platform\tools\pi-runtime`에 든 Pi의 버전(`pi-manager.mjs`의 `bundledVersion`).
-- **쓰는 프로파일**: `<NFS_ROOT>\agent\profiles\<이름>\profile.json`의 `runtimeVersion`. 읽지 못하는 파일은 건너뜁니다.
+- **쓰는 프로파일**: `<NFS_ROOT>\agent\profiles\<이름>\profile.json`의 `runtimeVersion`. 화면의 목록에서는 읽지 못하는 파일을 건너뜁니다. 지우기는 그렇지 않고 읽지 못하면 거절합니다("삭제" 순서).
 - **진행 중인 작업과 마지막 결과**: 주 프로세스의 메모리에만 둡니다(앱을 다시 켜면 없음).
 
 ## 모듈
@@ -78,7 +78,7 @@
 ## 화면과 IPC
 
 - `cowork:pi-versions`(상태), `cowork:pi-install`(버전), `cowork:pi-remove`(버전). 상태는 설치된 버전(앱에 포함, 시험함, 쓰는 프로파일, 지울 수 없는 까닭), 레지스트리에서 설치할 수 있는 버전 또는 읽지 못한 까닭, 진행 중인 작업, 마지막 결과입니다.
-- 셋 다 다른 IPC처럼 관문의 출처에서 온 요청만 받고(`fromGateway`), 더해서 창에 로그인한 사용자가 관리자여야 합니다. 주 프로세스가 창 세션의 쿠키(`session.cookies.get`)로 관문 `/auth/me`를 묻고 `admin`이 `true`일 때만 답합니다. 실패하면 모두 "관리자만 쓸 수 있습니다."입니다. 또 앱이 켠 서버가 준비되었다고 알려진 동안(앱의 상태가 `ready`, 서버가 끝나면 `failed`)에만 답하고, 그 밖에는 "서버가 켜져 있을 때만 쓸 수 있습니다."입니다. 서버가 끝난 뒤 그 포트를 다른 프로그램이 잡아도 그 프로그램의 `/auth/me` 답으로 관리자가 되지 못하게 하기 위해서입니다.
+- 셋 다 다른 IPC처럼 관문의 출처에서 온 요청만 받고(`fromGateway`), 더해서 창에 로그인한 사용자가 관리자여야 합니다. 주 프로세스가 창 세션의 쿠키(`session.cookies.get`)로 관문 `/auth/me`를 묻고 `admin`이 `true`일 때만 답합니다. 실패하면 모두 "관리자만 쓸 수 있습니다."입니다. 또 앱이 켠 서버가 준비되었다고 알려진 동안(앱의 상태가 `ready`, 서버가 끝나면 `failed`, 이 상태는 앱을 닫을 때만 벗어나므로 다시 켜야 합니다)에만 답하고, 그 밖에는 "서버가 켜져 있을 때만 쓸 수 있습니다."입니다. 앱의 상태는 실행기가 끝날 때만 `ready`를 벗어납니다. 관문만 끝나면 실행기가 5초 뒤(`RESTART_MS`) 다시 띄우는 동안에도 `ready`이고, 그 사이에 다른 프로그램이 그 포트를 잡으면 실행기가 서비스를 끄는 데 15초까지(`STOP_WAIT_MS`) 쓴 뒤에야 `failed`가 되므로 이 확인이 닫히지 않는 틈은 몇 초에서 많게는 25초쯤입니다. 이 틈을 쓰려면 같은 PC의 프로그램이 그 포트를 잡고 사용자가 창을 새로고침해 그 프로그램에 로그인해야 합니다. 서버가 끝난 뒤 그 포트를 다른 프로그램이 잡아도 그 프로그램의 `/auth/me` 답으로 관리자가 되지 못하게 하기 위해서입니다.
 - 설치할 수 있는 버전 가운데 설치된 어느 버전보다 숫자로 높은 것에는 "설치된 어느 버전보다 높아, 설치하면 구독 로그인과 갱신이 이 버전의 코드로 바뀝니다."를 한 줄 보이고, 그 줄의 **설치**는 같은 문장으로 한 번 묻습니다(`admin/pi-versions.ts`의 `takesOverLogin`. 숫자로 시작하지 않는 이름의 폴더는 관문이 모든 버전보다 낮게 보므로 비교에서 뺍니다). 관문이 구독 로그인과 갱신을 설치된 버전 가운데 가장 높은 것으로 하기 때문입니다(`src/gateway/subscriptions.ts`의 `highest`). 단추는 버전 이름이 든 이름("Pi 1.6.1 설치", "Pi 1.6.1 지우기")을 갖고, "불러오는 중…"은 `role="status"`입니다.
 - 앱 밖(브라우저, `window.cowork`가 없음)에서는 메뉴에 없고 `#piVersions`는 채팅으로 갑니다(`views.ts`의 `groupsFor`, `fromHash`).
 - 프로파일 화면은 열릴 때마다 `GET /v1/admin/runtimes`를 읽으므로, 설치나 삭제 뒤 프로파일 관리로 옮기면 새 목록이 보입니다(고친 곳 없음).

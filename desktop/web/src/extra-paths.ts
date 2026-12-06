@@ -48,3 +48,7 @@ export const withRepos = (o: Record<string, unknown>, text: string): { codeRepos
   const l = parseRepos(text);
   return l.length || "codeRepos" in o ? { codeRepos: l } : {};
 };
+
+// profile.json's orchestrate: only a free profile can have it on (the server refuses otherwise); written when on or already in the file.
+export const withOrchestrate = (o: Record<string, unknown>, on: boolean, free: boolean): { orchestrate?: boolean } =>
+  on && free ? { orchestrate: true } : "orchestrate" in o ? { orchestrate: false } : {};

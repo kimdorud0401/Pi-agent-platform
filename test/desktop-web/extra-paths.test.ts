@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { joinUnder, parseRepos, reposText, scriptRows, scriptsOf, softIsolationWarning, withPath, withRepos, withScripts } from "../../desktop/web/src/extra-paths.ts";
+import { joinUnder, parseRepos, reposText, scriptRows, scriptsOf, softIsolationWarning, withPath, withOrchestrate, withRepos, withScripts } from "../../desktop/web/src/extra-paths.ts";
 
 test("scriptRows: 폴더 목록 뒤에 폴더 없는 배정 이름을 missing으로, 목록을 못 받으면 null", () => {
   assert.deepEqual(scriptRows(["b1", "b2"], ["b2", "old"]), [{ name: "b1", missing: false }, { name: "b2", missing: false }, { name: "old", missing: true }]);
@@ -63,4 +63,12 @@ test("코드 저장소: 저장 JSON은 다른 필드를 그대로 둠", () => {
   const bare = { tools: ["read"] };
   assert.deepEqual(withRepos(bare, ""), {}); // field never existed: stay byte-for-byte
   assert.deepEqual(withRepos(bare, "r1"), { codeRepos: ["r1"] });
+});
+
+test("withOrchestrate: 자유 프로파일일 때만 켜지고, 원래 있던 키는 끌 때도 쓴다", () => {
+  assert.deepEqual(withOrchestrate({}, true, true), { orchestrate: true });
+  assert.deepEqual(withOrchestrate({}, false, false), {});
+  assert.deepEqual(withOrchestrate({ orchestrate: true }, true, false), { orchestrate: false });
+  assert.deepEqual(withOrchestrate({ orchestrate: true }, false, true), { orchestrate: false });
+  assert.deepEqual(withOrchestrate({ x: 1 }, true, false), {});
 });

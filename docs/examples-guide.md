@@ -211,7 +211,7 @@ createSession: (profile: string, opt: { lot?: string; name?: string; group?: str
   { "id": "<세션 번호>", "profile": "<프로파일>", "owner": "<키 주인>", "lot": "L7", "name": "t", "filesDir": "pi", "createdAt": "…", "lastUsedAt": "…" }
   ```
 
-  `lot`과 `name`은 주었을 때만 있다. `model`(채팅에서 고른 모델, 없으면 프로파일 기본값), `workspace`(만들 때 준 작업 폴더), `group`(세션 묶음 id. `createSession`에 `group`을 주거나 `moveSession`으로 옮겼을 때)도 정해졌을 때만 온다. 세션 묶음 함수(`sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `moveSession`)는 `examples/agent-api/README.md`의 "세션 묶음"에 있다. 세션의 추가 경로(`extraPaths`)는 관문의 어느 응답에도 없다(2026-11-28). `sessions(프로파일)`은 이 세션들의 목록(`GET /v1/sessions?profile=…`)이다. 목록의 항목에는 `contextPct`(문맥 사용률)가 더 붙기도 한다.
+  `lot`과 `name`은 주었을 때만 있다. `model`(채팅에서 고른 모델, 없으면 프로파일 기본값), `workspace`(만들 때 준 작업 폴더), `group`(세션 묶음 id. `createSession`에 `group`을 주거나 `moveSession`으로 옮겼을 때)도 정해졌을 때만 온다. 세션 묶음 함수(`sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `moveSession`)는 `examples/agent-api/README.md`의 "세션 묶음"에 있다. 세션의 추가 경로(`extraPaths`)는 관문의 어느 응답에도 없다(2026-11-28). `sessions(프로파일)`은 이 세션들의 목록(`GET /v1/sessions?profile=…`)이다. 목록의 항목에는 `contextPct`(문맥 사용률)가 더 붙기도 한다. 다른 세션이 `delegate` 도구로 일을 맡겨 만든 세션(일 나눠 맡기기, `docs/runbook.md` 19장)에는 `parent`(맡긴 세션의 번호)와 `task`(태스크 제목)도 있다. 보통 세션에는 둘 다 없다.
 
 #### (4) 메시지 보내고 스트림 받기
 
@@ -861,6 +861,7 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `POST /v1/sessions` | 키, 쿠키 | 세션 만들기. 본문 `profile`(필수), `lot`, `name` | A `createSession`, M `createSession`, W `createSession` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 지금 답을 만드는 중인지(`{ "running": false }`) | 없음 |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 대화 기록(`{ "messages": [{ "role", "content" }] }`) | M `history` |
+| `GET /v1/sessions/<프로파일>/<세션 번호>/tasks` | 키, 쿠키 | 그 세션이 `delegate` 도구로 맡긴 태스크 목록(`{ "tasks": [{ "id", "title", "session", "state", "createdAt", "startedAt", "endedAt", "now", "reason" }] }`, `id`·`title`·`state`·`createdAt` 말고는 있을 때만). 맡긴 적이 없으면 `{ "tasks": [] }`. 일 나눠 맡기기(`docs/runbook.md` 19장, 6장 "참고: 맡긴 일 목록") | 없음 |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 메시지 보내기. 7장 | A `send`, M `send`, W `send` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/abort` | 키, 쿠키 | 실행 중인 답 멈추기 | M `abort`, W `abort` |
 | `DELETE /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 세션 지우기 | A `deleteSession`, W `deleteSession` |

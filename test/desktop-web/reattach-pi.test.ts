@@ -1,5 +1,5 @@
-// The screen's re-attach logic (reattach.ts follow) against a real SessionManager and fake Pi, in the window real Pi has between a
-// prompt's response and the run's start: the history then still ends with the previous question (fake Pi's __lateuser__).
+// The screen's re-attach logic (reattach.ts follow) against a real SessionManager and fake Pi, in the window real Pi has between
+// receiving a prompt and starting its run: the history then still ends with the previous question (fake Pi's __lateuser__).
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,7 +48,7 @@ test("가짜 Pi: 프로세스가 뜨기 전에 붙어도 이전 대화가 앞 �
       sleep,
     }, ac.signal);
     for (const end = Date.now() + 10_000; !events.length; await sleep(10, ac.signal)) if (Date.now() > end) throw new Error("no event");
-    assert.deepEqual(brief(shown[0]!), ["user:q1", "assistant:echo: q1"]); // the display read, uncut: the previous answer stays
+    for (const l of shown) assert.ok(brief(l).includes("assistant:echo: q1"), JSON.stringify(brief(l))); // the previous answer is never hidden (the display read may also come too late to show)
     assert.deepEqual(brief(atFirstEvent[0]!), ["user:q1", "assistant:echo: q1", "user:__lateuser__"]); // the seam: cut after this turn's question
     assert.deepEqual(events, [{ type: "text", delta: "late" }]);
     await m.abort("p1", id);

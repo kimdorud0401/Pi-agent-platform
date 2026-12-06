@@ -20,6 +20,8 @@ import { CopyBtn } from "./CopyBtn.tsx";
 import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
+import { Tasks } from "./Tasks.tsx";
+import { parentNote, turnLimit } from "./tasks.ts";
 import { firstAction, firstInput, sendLock } from "./first-send.ts";
 
 type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string; args?: unknown } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
@@ -32,7 +34,8 @@ const userStats = (l: Line[]): Seen => { const u = l.filter((x) => x.role === "u
 const toolState = (t: string) => (t.endsWith(" ...") ? ["run", "실행 중"] : t.endsWith(" 완료") ? ["ok", "완료"] : t.endsWith(" 실패") ? ["fail", "실패"] : ["", ""]);
 
 // modelSlot: the top bar spot for the model select (the select and its locking stay here).
-export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }: { session: SessionMeta; models: string[]; modelSlot: HTMLElement | null; first?: string; onFirstSent: () => void; onMeta: (m: SessionMeta) => void }) {
+// onOpen: another session of the list (a delegated task, or the session that delegated this one); onListStale: the list of sessions lacks a new child.
+export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, onOpen, onListStale }: { session: SessionMeta; models: string[]; modelSlot: HTMLElement | null; first?: string; onFirstSent: () => void; onMeta: (m: SessionMeta) => void; onOpen: (s: SessionMeta) => void; onListStale: () => void }) {
   const base = `/v1/sessions/${session.profile}/${session.id}`;
   const [model, setModel] = useState(session.model ?? "");
   // A chosen model no longer in the profile shows the default (the server falls back the same way); recomputed when the list reloads.
@@ -55,7 +58,20 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }:
   const [cmds, setCmds] = useState<Cmd[]>([]); // "/" menu; a failed lookup just leaves it empty
   useEffect(() => { let live = true; api<Cmd[]>(`/v1/profiles/${encodeURIComponent(session.profile)}/commands`).then((c) => live && setCmds(c), () => {}); return () => { live = false; }; }, [session.profile]);
   const [free, setFree] = useState(false); // the profile runs unconfined on the server; a failed lookup shows no mark
-  useEffect(() => { let live = true; setFree(false); api<{ free?: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(session.profile)}`).then((x) => live && setFree(x.free === true), () => {}); return () => { live = false; }; }, [session.profile]);
+  const [orch, setOrch] = useState(false); // this session may hand tasks out (the server allows it and the profile asks for it); a failed lookup: no
+  const orchNow = useRef(false), orchRead = useRef<Promise<unknown>>(Promise.resolve()); // a send waits for the lookup, so the first message already gets its turn limit
+  useEffect(() => {
+    let live = true; setFree(false); setOrch(false); orchNow.current = false;
+    orchRead.current = api<{ free?: boolean; orchestrate?: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(session.profile)}`).then((x) => { orchNow.current = x.orchestrate === true; if (live) { setFree(x.free === true); setOrch(x.orchestrate === true); } }, () => {});
+    return () => { live = false; };
+  }, [session.profile]);
+  const [parent, setParent] = useState<SessionMeta | undefined>(); // the session that handed this one its task, when the list has it
+  useEffect(() => {
+    let live = true; setParent(undefined);
+    if (session.parent) api<SessionMeta[]>(`/v1/sessions?profile=${encodeURIComponent(session.profile)}`).then((l) => live && setParent(l.find((x) => x.id === session.parent)), () => {});
+    return () => { live = false; };
+  }, [session.profile, session.parent]);
+  const openSession = (id: string) => api<SessionMeta[]>(`/v1/sessions?profile=${encodeURIComponent(session.profile)}`).then((l) => { const m = l.find((x) => x.id === id); if (m) onOpen(m); else setErr("세션을 찾을 수 없습니다"); }, (e) => setErr(errText(e)));
   const [act, setAct] = useState(0), [shut, setShut] = useState(""); // active option; the input Esc closed the menu for
   const sm = shut === input ? [] : slashMatches(input, cmds);
   const pick = (c: Cmd) => { setInput(`/${c.name} `); setAct(0); box.current?.focus(); };
@@ -187,7 +203,8 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }:
     pending.current = null; failed.current = null; // judged only after it failed, never while it streams
     // a retry keeps the user line already shown
     if (again === undefined) { setInput(""); setFiles([]); setLines((l) => [...l, { role: "user", text }]); }
-    try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}) }, onEvent); }
+    await orchRead.current; // never rejects
+    try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}), ...turnLimit(orchNow.current, session.parent) }, onEvent); }
     catch (e) { fail(e as Error); }
     setBusy(false);
     // Failures come from the catch or from an error event; both end here, after the stream settled.
@@ -247,6 +264,8 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta }:
         )}
       </header>
       {wiki && session.lot && <WikiDialog category="lot" item={session.lot} onClose={() => { setWiki(false); wikiBtn.current?.focus(); }} />}
+      {session.parent && <p className="parent-note"><span>{parentNote(parent)}</span>{parent && <button type="button" className="sm" onClick={() => onOpen(parent)}>부모 세션 열기</button>}</p>}
+      {orch && !session.parent && <Tasks profile={session.profile} id={session.id} active={locked} onOpen={(id) => void openSession(id)} onChild={onListStale} onError={(m) => { setErr(m); setFix(null); }} />}
       <div className="lines" aria-busy={busy} ref={list} onScroll={(e) => { const n = nearBottom(e.currentTarget); stick.current = n; setAway(!n); }}>
         <div className="thread">
           {lines.map(line)}

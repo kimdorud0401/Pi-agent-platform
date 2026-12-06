@@ -44,6 +44,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [models, setModels] = useState<Record<string, string[]>>({}); // per profile, default first
   const [profile, setProfile] = useState("");
   const [session, setSession] = useState<SessionMeta | null>(null);
+  const [listStale, setListStale] = useState(0); // bumped when the chat sees a new child session, so the list of sessions reads again
   const [err, setErr] = useState("");
   const [view, setViewState] = useState<View>(() => fromHash(me.admin));
   const [pw, setPw] = useState(false);
@@ -85,7 +86,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   );
   const side = chat && (
     <aside className="side" aria-label="세션">
-      <Sessions profile={profile} subject={me.subject} selected={session} onSelect={setSession} />
+      <Sessions profile={profile} subject={me.subject} selected={session} onSelect={setSession} refresh={listStale} />
     </aside>
   );
   return (
@@ -115,7 +116,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
           {view === "library" && me.chat && <main className="admin"><div className="admin-inner"><Library /></div></main>}
           {view === "settings" && <Settings ready={cardsReady} cards={cards} cardsErr={cardsErr} profiles={profiles ?? []} onSaved={(c) => { setCards(c); setCardsErr(""); }} />}
           {me.admin && top === "admin" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "extensions" ? <Extensions /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "schedules" ? <Schedules /> : view === "piVersions" ? <PiVersions cowork={bridge()!} /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
-          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} modelSlot={modelSlot} first={starter?.id === session.id ? starter.text : undefined} onFirstSent={() => setStarter(null)} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} /> : <EmptyChat key={profile} profile={profile} cards={cards} onBusy={setStarting} onStart={(s, text) => { setStarter({ id: s.id, text }); setSession(s); }} />}</main>}
+          {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} modelSlot={modelSlot} first={starter?.id === session.id ? starter.text : undefined} onFirstSent={() => setStarter(null)} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} onOpen={setSession} onListStale={() => setListStale((n) => n + 1)} /> : <EmptyChat key={profile} profile={profile} cards={cards} onBusy={setStarting} onStart={(s, text) => { setStarter({ id: s.id, text }); setSession(s); }} />}</main>}
         </div>
       </div>
     </div>

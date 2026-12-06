@@ -8,6 +8,7 @@ import { ApiError, agentWeb } from "../../examples/web-client/agent-web.js";
 import { createServer } from "../../examples/web-client/server.mjs";
 
 // 가짜 관문: 받은 요청을 적어 두고, 메시지에는 묶음 중간에서 끊은 스트림으로 답한다.
+const held = { closed: false }; // the open /hold/stream response: closed once the client let go
 const seen: { method: string; url: string; headers: http.IncomingHttpHeaders; body: string }[] = [];
 const gw = http.createServer((req, res) => {
   let body = "";
@@ -21,6 +22,7 @@ const gw = http.createServer((req, res) => {
     if (req.url!.startsWith("/v1/session-groups")) return req.method === "GET" ? json(200, { groups: [{ id: "g1", name: "a" }] }) : req.method === "DELETE" ? void res.writeHead(204).end() : json(req.method === "POST" ? 201 : 200, { id: "g1", ...JSON.parse(body) });
     if (req.url!.endsWith("/group")) return json(200, { id: "s1", profile: "p1", ...(JSON.parse(body).group ? { group: JSON.parse(body).group } : {}) }); // as the gateway: no group key once taken out
     if (req.url!.endsWith("/idle/stream")) return void res.writeHead(204).end();
+    if (req.url!.endsWith("/hold/stream")) { held.closed = false; res.on("close", () => { held.closed = true; }); return void res.writeHead(200, { "content-type": "text/event-stream" }).write(`data: ${JSON.stringify({ type: "text", delta: "a" })}\n\n`); } // stays open
     if (req.url!.endsWith("/stream")) return void res.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${JSON.stringify({ type: "text", delta: "a" })}\n\n: ping\n\ndata: ${JSON.stringify({ type: "end" })}\n\n`);
     if (req.method === "GET" && req.url!.includes("/messages")) return json(200, { messages: [{ role: "user", content: "q" }] });
     if (req.url!.endsWith("/messages")) {
@@ -111,4 +113,11 @@ test("웹 예제: 기록 읽기(live는 ?live=1)와 도는 답에 붙기를 서�
   assert.deepEqual(got, [{ type: "text", delta: "a" }, { type: "end" }]);
   assert.deepEqual([seen.at(-1)!.method, seen.at(-1)!.url], ["GET", "/v1/sessions/p1/s1/stream"]);
   assert.equal(await api.attach({ profile: "p1", id: "idle" }, () => assert.fail("no events")), false);
+});
+
+test("웹 예제: attach의 onEvent가 던지면 그 오류로 돌아오고 연결을 닫는다", async () => {
+  const api = agentWeb({ base: gwUrl });
+  await assert.rejects(api.attach({ profile: "p1", id: "hold" }, () => { throw new Error("stop here"); }), /stop here/);
+  for (let i = 0; i < 200 && !held.closed; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(held.closed, true);
 });

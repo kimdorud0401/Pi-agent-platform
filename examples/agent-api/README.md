@@ -137,9 +137,9 @@ HTTP 오류 본문은 `{ "error": "…" }`다(한도에 걸린 429는 `scope`도
 ## 기록 읽기와 도는 답에 다시 붙기
 
 ```ts
-const history = await api.messages(session);                    // 기록(Pi의 메시지 목록). 답이 도는 중이면 끝날 때까지 기다린다
-const sofar = await api.messages(session, { live: true });      // 기다리지 않고 지금까지
+const sofar = await api.messages(session, { live: true });      // 기다리지 않고 지금까지(이전 대화)
 const had = await api.attach(session, (e) => { if (e.type === "text") process.stdout.write(e.delta); }); // 도는 답이 없으면 false
+const history = await api.messages(session);                    // 기록(Pi의 메시지 목록). 답이 도는 중이면 끝날 때까지 기다리므로 attach가 돌아온 뒤에 읽는다
 ```
 
 - `messages`(`GET /v1/sessions/<프로파일>/<세션>/messages`, 답은 `{ "messages": [ … ] }`): 보내는 쪽과 같은 줄에 서므로 답이 도는 동안에는 그 답이 끝난 뒤에 온다. `{ live: true }`(`?live=1`)를 주면 도는 답이 끝나기를 기다리지 않고 지금까지를 준다. 이미 끝난 메시지까지 있고 흘러나오는 중인 글은 없다(그것은 `attach`로 받는다). 답이 에이전트 프로세스에서 돌고 있으면 바로 묻고, 답이 아직 준비 중이거나 그 프로세스가 뜨는 중이면 프로세스가 뜰 때까지만 기다렸다가 묻는다. 에이전트가 3초 안에 답하지 않거나 묻기가 실패하면, 또는 그 질문이 다른 작업(모델 바꾸기 등) 뒤에 줄 서 있어 아직 시작하지 않았으면 `live`가 없을 때처럼 답이 끝날 때까지 기다린다. 답이 막 시작한 때에 읽으면 이번 질문이 아직 없을 수 있다(Pi는 질문을 실행을 시작할 때 기록에 넣는다). `attach`로 첫 사건을 받은 뒤에 읽으면 들어 있다. 답이 돌지 않을 때는 `live`가 있어도 없어도 같다.

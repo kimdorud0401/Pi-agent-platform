@@ -68,14 +68,16 @@ export function agentWeb(o = {}) {
     };
     let buf = "";
     const dec = new TextDecoder(), reader = res.body.getReader();
-    for (;;) {
-      const { done: end, value } = await reader.read();
-      if (end) break;
-      buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, "\n");
-      let i;
-      while ((i = buf.indexOf("\n\n")) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 2); }
-    }
-    handle(buf + dec.decode());
+    try {
+      for (;;) {
+        const { done: end, value } = await reader.read();
+        if (end) break;
+        buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, "\n");
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 2); }
+      }
+      handle(buf + dec.decode());
+    } finally { reader.cancel().catch(() => {}); reader.releaseLock(); } // also when on throws: close the connection, free the body
   };
 
   return {

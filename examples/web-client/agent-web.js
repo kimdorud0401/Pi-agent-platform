@@ -9,8 +9,8 @@
  * @typedef {{ name: string, agent: string, model: string, models: string[] }} Profile
  * @typedef {{ message: string, timeoutSec?: number, files?: string[] }} MessageRequest
  * @typedef {{ text: string, structured?: unknown, contextPct?: number | null, usage?: { input: number, output: number } }} MessageReply
- * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean }
- *   | ({ type: "done" } & MessageReply) | { type: "error", message: string, status?: number }} AgentEvent
+ * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean, error?: string }
+ *   | ({ type: "done" } & MessageReply) | { type: "error", message: string, status?: number }} AgentEvent tool_end의 error: ok가 false일 때 도구가 낸 실패 글(2000자에서 자르고 "…")
  * @typedef {{ name: string, description: string, kind: "lot" | "library" | "code", wiki: boolean }} LibraryCategory
  * @typedef {{ name: string, pages: number | null, wikiUpdatedAt: string | null }} LibraryItem pages: log.md를 뺀 위키 페이지 수(읽지 못하면 null)
  * @typedef {{ path: string, title: string, bytes: number, updatedAt: string }} WikiPageInfo

@@ -77,6 +77,13 @@ const ABORT_WAIT_MS = 10_000;
 // After a kill the container must go well inside the lease fence margin (about 4 s with the default 30 s lease).
 const FORCED_RM_MS = 2000;
 const safe = (fn: () => void) => { try { fn(); } catch {} };
+// A failed tool's text parts (Pi puts a thrown error's message there), cut as the app screen's history.ts cuts them.
+const TOOL_ERR_MAX = 2000;
+const toolError = (result: any): string => {
+  const c = result?.content;
+  const t = Array.isArray(c) ? c.map((p: any) => (p?.type === "text" && typeof p.text === "string" ? p.text : "")).join("\n").trim() : "";
+  return t.length > TOOL_ERR_MAX ? `${t.slice(0, TOOL_ERR_MAX)}…` : t;
+};
 
 async function spawnPi(spec: StartSpec) {
   const c = spec.container;
@@ -201,7 +208,10 @@ class PiHandle implements AgentHandle {
     const off = this.proc.onEvent((ev) => {
       if (ev.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") emit({ type: "text", delta: String(ev.assistantMessageEvent.delta ?? "") });
       else if (ev.type === "tool_execution_start") emit({ type: "tool_start", name: ev.toolName, ...(ev.args === undefined ? {} : { args: ev.args }) });
-      else if (ev.type === "tool_execution_end") emit({ type: "tool_end", name: ev.toolName, ok: !ev.isError });
+      else if (ev.type === "tool_execution_end") {
+        const error = ev.isError ? toolError(ev.result) : "";
+        emit({ type: "tool_end", name: ev.toolName, ok: !ev.isError, ...(error ? { error } : {}) });
+      }
       else if (ev.type === "message_end" && ev.message?.role === "assistant") {
         lastStop = ev.message.stopReason ?? "";
         lastError = typeof ev.message.errorMessage === "string" ? ev.message.errorMessage.slice(0, 500) : undefined;

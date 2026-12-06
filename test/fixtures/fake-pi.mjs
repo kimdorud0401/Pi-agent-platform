@@ -1,7 +1,9 @@
 // Fake `pi --mode rpc`: just enough of the protocol for adapter tests.
 // Magic prompts: __crash__ exits 1, __hang__ never settles (abort settles it unless the id has "ignoreabort"),
 // __reject__ makes prompt fail, __handled__ returns disposition handled, __late__ emits a stray late response,
-// __modelerror__ ends with stopReason "error" and no text, __model__ answers "model: <provider>/<id>" (the current model).
+// __modelerror__ ends with stopReason "error" and no text, __model__ answers "model: <provider>/<id>" (the current model),
+// __tool__ / __toolfail__ add a read call that succeeds / fails with "ENOENT: no such file", __partial__ streams "part" and a
+// failed bash call ("boom"), then hangs like __hang__.
 // __ui__<json> emits an extension_ui_request; extension_ui_response lines from the adapter are appended to ui-responses.jsonl.
 // Lot wiki prompts have their own markers (see the "[새 로그 범위]" branch below).
 // Behavior flags ride in --session-id (the adapter passes no other env): "failstate" makes get_state fail,
@@ -116,6 +118,12 @@ function handle(c) {
       ok("prompt");
       append({ role: "user", content: m });
       if (m === "__hang__") return void (hanging = true);
+      if (m === "__partial__") {
+        out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "part" } });
+        out({ type: "tool_execution_start", toolCallId: "p1", toolName: "bash", args: { command: "ls" } });
+        out({ type: "tool_execution_end", toolCallId: "p1", toolName: "bash", result: { content: [{ type: "text", text: "boom" }] }, isError: true });
+        return void (hanging = true);
+      }
       // Lot wiki prompts (they carry "[새 로그 범위]"): markers inside the range files pick the behaviour. A normal turn emits a read
       // tool_start per range file (not with __wikinoread__) and appends each header line up to " →" to overview.md in the cwd (the wiki
       // folder); __wikiargs__ also dumps argv, the guard env, the prompt and the range files to args.md, __wikireport__ ends with
@@ -185,9 +193,9 @@ function handle(c) {
       }
       const text = m.startsWith("응답이 정해진 형식에") ? '{"ok":true}' : m === "__model__" ? `model: ${model.provider}/${model.id}` : `echo: ${m}`; // format-retry prompt gets a valid JSON answer
       for (const delta of ["echo: ", m]) out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta } });
-      if (m === "__tool__") {
+      if (m === "__tool__" || m === "__toolfail__") {
         out({ type: "tool_execution_start", toolCallId: "t1", toolName: "read", args: {} });
-        out({ type: "tool_execution_end", toolCallId: "t1", toolName: "read", result: {}, isError: false });
+        out({ type: "tool_execution_end", toolCallId: "t1", toolName: "read", ...(m === "__toolfail__" ? { result: { content: [{ type: "text", text: "ENOENT: no such file" }] }, isError: true } : { result: {}, isError: false }) });
       }
       append({ role: "assistant", content: text });
       lastText = text;

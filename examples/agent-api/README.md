@@ -123,9 +123,12 @@ const text = await api.sourceFile("server-check", "srv01", files[0].path);      
 data: {"type":"text","delta":"안"}
 data: {"type":"tool_start","name":"read","args":{"path":"wiki/overview.md"}}
 data: {"type":"tool_end","name":"read","ok":true}
+data: {"type":"tool_end","name":"bash","ok":false,"error":"ls: cannot access 'x': No such file or directory"}
 data: {"type":"done","text":"안녕","contextPct":12,"usage":{"input":5300,"output":240}}
 data: {"type":"error","message":"…","status":503}
 ```
+
+`tool_end`의 `error`는 도구가 실패했을 때(`ok: false`)만 오는 실패 글이다. 2000자를 넘으면 잘리고 끝에 `…`가 붙는다. 실패 글이 없는 실패에는 오지 않는다.
 
 답이 오래 걸리면 15초마다 `: ping`으로 시작하는 줄이 끼어든다(연결을 유지하는 신호). `data:`로 시작하지 않으므로 `client.ts`는 건너뛴다.
 

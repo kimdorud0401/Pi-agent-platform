@@ -32,7 +32,7 @@ export type MessageReply<T = unknown> = {
 export type AgentEvent =
   | { type: "text"; delta: string }
   | { type: "tool_start"; name: string; args?: unknown }
-  | { type: "tool_end"; name: string; ok: boolean }
+  | { type: "tool_end"; name: string; ok: boolean; error?: string }  // error: ok가 false일 때 도구가 낸 실패 글(2000자에서 자르고 "…")
   | ({ type: "done" } & MessageReply)
   | { type: "error"; message: string; status?: number };
 // ---- 자료 라이브러리 (GET /v1/library...) ----

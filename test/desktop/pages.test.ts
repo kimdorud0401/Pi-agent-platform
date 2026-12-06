@@ -40,10 +40,10 @@ test("tailOf: 마지막 줄들만, 파일이 없으면 빈 문자열", () => {
   assert.equal(tailOf(path.join(dir, "none.log")), "");
 });
 
-test("runtimeLayout: 설치판은 resources의 node.exe와 platform과 app-web, 개발은 PATH의 node와 저장소와 desktop/web/dist", () => {
+test("runtimeLayout: 설치판은 resources의 node.exe와 그 옆 npm, platform, app-web. 개발은 PATH의 node(npm은 그 옆), 저장소, desktop/web/dist", () => {
   const o = { resourcesPath: "R:/res", repoDir: "R:/repo" };
-  assert.deepEqual(runtimeLayout({ ...o, packaged: true }), { nodeExe: path.join("R:/res", "node", "node.exe"), platformDir: path.join("R:/res", "platform"), appWebDir: path.join("R:/res", "app-web") });
-  assert.deepEqual(runtimeLayout({ ...o, packaged: false }), { nodeExe: "node", platformDir: "R:/repo", appWebDir: path.join("R:/repo", "desktop", "web", "dist") });
+  assert.deepEqual(runtimeLayout({ ...o, packaged: true }), { nodeExe: path.join("R:/res", "node", "node.exe"), npmCli: path.join("R:/res", "node", "node_modules", "npm", "bin", "npm-cli.js"), platformDir: path.join("R:/res", "platform"), appWebDir: path.join("R:/res", "app-web") });
+  assert.deepEqual(runtimeLayout({ ...o, packaged: false }), { nodeExe: "node", npmCli: null, platformDir: "R:/repo", appWebDir: path.join("R:/repo", "desktop", "web", "dist") });
 });
 
 test("useAppWeb: 화면 폴더에 index.html이 있으면 설치판이든 개발이든 앱 화면, 없으면 웹 화면", () => {

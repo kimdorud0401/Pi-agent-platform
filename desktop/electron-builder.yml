@@ -18,4 +18,5 @@ extraResources:
   - { from: stage/platform, to: platform, filter: ["**/*"] }
   - { from: stage/platform/node_modules, to: platform/node_modules, filter: ["**/*"] }
   - { from: stage/app-web, to: app-web, filter: ["**/*"] }
-  - { from: stage/node.exe, to: node/node.exe }
+  - { from: stage/node, to: node, filter: ["**/*"] }
+  - { from: stage/node/node_modules, to: node/node_modules, filter: ["**/*"] }

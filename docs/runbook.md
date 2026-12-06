@@ -3219,7 +3219,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 #### 일반 프로파일로 되돌릴 때
 
-이미 있는 세션은 그대로 두고, 다음에 시작할 때 새 설정을 따릅니다. 자유 프로파일일 때 잡은 워크스페이스가 일반 규칙에 맞지 않으면(루트 밖, 금지 구역, 또는 `sessionWorkspace`가 꺼짐) 위 워크스페이스 절 "거절되는 경우"의 시작할 때 422(`this profile no longer takes a workspace; create a new session` 또는 `extra path "<경로>" is not an existing directory inside an allowed root`)로 시작하지 않습니다. 그 세션은 새로 만듭니다. 일반 프로파일을 자유 프로파일로 바꾸면 그 전에 만든 세션에는 `free` 감사 줄이 없습니다. `"orchestrate": true`인 프로파일은 `orchestrate`를 먼저 끄거나 함께 꺼야 일반 프로파일로 저장됩니다(아래 "일 나눠 맡기기").
+이미 있는 세션은 그대로 두고, 다음에 시작할 때 새 설정을 따릅니다. 자유 프로파일일 때 잡은 워크스페이스가 일반 규칙에 맞지 않으면(루트 밖, 금지 구역, 또는 `sessionWorkspace`가 꺼짐) 위 워크스페이스 절 "거절되는 경우"의 시작할 때 422(`this profile no longer takes a workspace; create a new session` 또는 `extra path "<경로>" is not an existing directory inside an allowed root`)로 시작하지 않습니다. 그 세션은 새로 만듭니다. 일반 프로파일을 자유 프로파일로 바꾸면 그 전에 만든 세션에는 `free` 감사 줄이 없습니다. `"orchestrate": true`가 남은 채 일반 프로파일로 저장해도 거절되지 않고, 그 값은 꺼진 것으로 읽힙니다(아래 "일 나눠 맡기기").
 
 ### 일 나눠 맡기기
 

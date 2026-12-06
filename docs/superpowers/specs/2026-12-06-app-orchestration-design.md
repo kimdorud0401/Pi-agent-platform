@@ -80,7 +80,7 @@
 ## 진행 상태
 
 - 에이전트 서버가 부모 세션마다 "맡긴 일" 기록을 둡니다: 태스크 `id`, `title`, 자식 세션 `session`, `state`(`queued`, `running`, `done`, `failed`, `stopped`, `timeout`), `createdAt`, `startedAt`, `endedAt`, `now`(지금 하는 일), `reason`(까닭).
-- `now`는 자식이 도구를 시작하면 `tool: <도구 이름>`, 글을 내면 답의 끝 200자입니다. 메모리에만 있고 파일에는 쓰지 않습니다. 그래서 `now`는 도구 호출이 도는 동안 `GET …/tasks`에만 보입니다.
+- `now`는 자식이 도구를 시작하면 `tool: <도구 이름>`, 글을 내면 답의 끝 200자입니다(서로게이트 쌍을 가르지 않습니다). 메모리에만 있고 파일에는 쓰지 않습니다. 그래서 `now`는 도구 호출이 도는 동안 `GET …/tasks`에만 보입니다.
 - 기록은 부모 세션 폴더의 `tasks.json`에 상태가 바뀔 때마다 씁니다. 화면을 다시 열거나 서버가 다시 떠도 목록이 남습니다. 메모리에 없는 기록을 파일에서 읽을 때 `queued`나 `running`인 것은 앞 프로세스가 돌리다 끊긴 것으로 보고 `failed`(까닭 `agent server restarted`)로 답합니다. 파일은 에이전트가 쓸 수 있는 폴더에 있으므로, 객체가 아니거나 모양이 틀린 항목(`id`·`title`·`createdAt`이 문자열이 아니거나 `state`가 여섯 값 밖)은 읽을 때 걸러 냅니다(500이 나지 않습니다). 파일 쓰기에 실패하면 에이전트 서버 로그에 `delegate: tasks record of <프로파일>/<id> not written: <오류 코드>`만 남기고 일은 계속합니다.
 - 새 엔드포인트 `GET /v1/sessions/<프로파일>/<id>/tasks`. 관문이 그 세션을 맡은 에이전트 서버의 `GET /internal/sessions/<프로파일>/<id>/tasks`로 넘깁니다. 권한은 세션 사용 권한과 같습니다(소유자와 관리자). 답은 `{ "tasks": [...] }`이고, 맡긴 적이 없는 세션은 `{ "tasks": [] }`입니다. 서버에 설정이 없어도 답합니다(설정이 켜져 있을 때 쓴 기록을 읽습니다).
 - 세션 정보 응답(`GET /v1/sessions`, MCP `list_sessions` 등)에 `parent`와 `task`가 더해집니다(있을 때만).

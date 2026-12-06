@@ -118,6 +118,13 @@ test("agent-api: 프로파일·세션·메시지·삭제가 선언한 모양대�
   const listed = (await api.sessions(PROFILE)).find((x) => x.id === child.id)!;
   assert.deepEqual([listed.parent, listed.task], ["the-parent", "조사"]);
   assert.ok((await connectAgentMcp({ url, key }).then(async (m) => { try { return await m.sessions(PROFILE); } finally { await m.close(); } })).some((x) => x.id === child.id && x.parent === "the-parent" && x.task === "조사"));
+  // The delegated tasks of a session (none here), and a parent takes its children with it when deleted.
+  const par = await api.createSession(PROFILE);
+  assert.deepEqual(await api.tasks(par), []);
+  const kid = await mgr.create({ profile: PROFILE, owner: "live", name: "k", parent: par.id, task: "t" });
+  await api.deleteSession(par);
+  assert.equal((await api.sessions(PROFILE)).some((x) => x.id === kid.id), false);
+  await assert.rejects(api.tasks({ profile: PROFILE, id: "nope" }), (e: any) => e instanceof ApiError && e.status === 404);
   await api.deleteSession(child);
 });
 
@@ -240,6 +247,7 @@ test("web-client: server.mjs가 화면을 내고 /v1을 넘기며, agent-web.js�
   assert.equal((await w.sourceFile("docs", "manual", "ch1/안내.txt")).content, "첫 줄\n둘째 줄\n");
   await assert.rejects(w.sourceFile("docs", "manual", "a\\b"), (e: any) => e instanceof WebApiError && e.status === 400 && e.message === "invalid file path");
   await assert.rejects(w.libraryItems("nope"), (e: any) => e instanceof WebApiError && e.status === 404);
+  assert.deepEqual(await w.tasks(s), []);
   await w.deleteSession(s);
   await assert.rejects(w.send(s, "x"), (e: any) => e.status === 404);
 });

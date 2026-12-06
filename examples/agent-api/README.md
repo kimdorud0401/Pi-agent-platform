@@ -42,6 +42,9 @@ await api.deleteSession(session);
 
 세션(`Session`)에는 선택 칸 `parent`와 `task`가 있을 수 있다. 일 나눠 맡기기가 켜진 자유 프로파일의 세션이 `delegate` 도구로 태스크를 맡겨 만든 세션이면 `parent`는 맡긴 세션의 id, `task`는 태스크 제목이다. 보통 세션에는 둘 다 없다.
 
+- `api.tasks(session)`: 그 세션이 맡긴 태스크 목록(`GET /v1/sessions/<프로파일>/<id>/tasks`의 `tasks`, `TaskRecord[]`). 맡긴 적이 없으면 `[]`, 없는 세션은 404 `ApiError`. `state`는 `queued`, `running`, `done`, `failed`, `stopped`, `timeout` 가운데 하나다. `session`(맡은 세션의 id)은 메시지를 보내지 못한 태스크에는 없다. `now`는 도는 동안에만 있다(맡은 세션의 마지막 도구 `tool: <이름>`이나 답의 끝 200자). `reason`은 `done`이 아닌 태스크가 끝난 까닭(영어 문장)이다.
+- `api.deleteSession(session)`은 그 세션이 맡겨 만든 세션(`parent`가 그 세션의 id)도 함께 지운다. 응답은 그대로(204)다. 맡은 세션 하나만 지우면 그것만 지워진다.
+
 ## 세션 묶음
 
 세션 묶음은 내 세션을 모아 두는 이름 붙은 단위다. 키의 주인(subject)마다, 프로파일마다 따로 있고 다른 사람(관리자 포함)에게는 보이지 않는다. 묶음에 워크스페이스를 적어 두면 그 묶음에서 만드는 세션이 그 폴더에서 일한다.

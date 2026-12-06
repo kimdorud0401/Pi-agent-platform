@@ -7,7 +7,7 @@ import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 import type { Relay } from "./subscription-relay.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "scriptBundles" | "tasks">;
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "attach" | "scriptBundles" | "tasks">;
 // orchestration: ALLOW_ORCHESTRATION=1 with ALLOW_FREE_PROFILES=1 (health says so, for the gateway's profile save check); absent: health answers as before.
 export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; orchestration?: boolean; logger?: FastifyServerOptions["logger"] };
 
@@ -96,6 +96,29 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.get<{ Params: P; Querystring: { noWait?: string } }>("/internal/sessions/:profile/:id/messages", async (req) => {
     names(req.params);
     return { messages: await manager.history(req.params.profile, req.params.id, req.query.noWait === "1") };
+  });
+  // The running turn's events so far, then the rest as they come, then end (manager.attach). 204: no turn here. Read-only: takes no
+  // lease and starts nothing; a disconnect only unsubscribes. The head is written at once, so a queued turn's stream opens too.
+  app.get<{ Params: P }>("/internal/sessions/:profile/:id/stream", async (req, reply) => {
+    names(req.params);
+    const raw = reply.raw;
+    let started = false, ping: NodeJS.Timeout | undefined;
+    const begin = () => {
+      if (started) return;
+      started = true;
+      reply.hijack();
+      raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    };
+    const off = manager.attach(req.params.profile, req.params.id, (e) => {
+      begin(); // the replay runs inside attach()
+      if (!raw.destroyed) raw.write(`data: ${JSON.stringify(e)}\n\n`);
+      if (e.type === "end") { clearInterval(ping); raw.end(); }
+    });
+    if (!off) return reply.code(204).send();
+    begin();
+    raw.on("error", () => {});
+    raw.on("close", () => { clearInterval(ping); off(); });
+    ping = setInterval(() => { if (!raw.destroyed) raw.write(": ping\n\n"); }, opts.pingMs ?? 15_000);
   });
   // The delegated tasks of a parent session: this server's memory while one of its delegate calls runs, else the record file.
   app.get<{ Params: P }>("/internal/sessions/:profile/:id/tasks", async (req) => {

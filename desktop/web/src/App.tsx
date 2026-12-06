@@ -15,7 +15,8 @@ import { Library as LibraryAdmin } from "./admin/Library.tsx";
 import { Schedules } from "./admin/Schedules.tsx";
 import { Library } from "./Library.tsx";
 import { Profiles } from "./admin/Profiles.tsx";
-import { fromHash as viewOf, GROUPS, tabsFor, topOf, VIEWS } from "./views.ts";
+import { PiVersions } from "./admin/PiVersions.tsx";
+import { fromHash as viewOf, groupsFor, tabsFor, topOf, VIEWS } from "./views.ts";
 import type { AdminView, View } from "./views.ts";
 import { leaveOk } from "./admin/unsaved.ts";
 import { Servers } from "./admin/Servers.tsx";
@@ -31,11 +32,11 @@ import { Sessions } from "./Sessions.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 import "./style.css";
 
-const fromHash = (admin: boolean) => viewOf(location.hash, admin);
+const fromHash = (admin: boolean) => viewOf(location.hash, admin, !!bridge());
 
 export type Me = { subject: string; admin: boolean; profiles: string[]; chat: boolean; hasPassword?: boolean };
 
-const ICON: Record<AdminView, IconName> = { adminLibrary: "library", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", skills: "skills", mcp: "mcp", schedules: "clock", usage: "usage", audit: "audit", feedback: "up" };
+const ICON: Record<AdminView, IconName> = { adminLibrary: "library", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", skills: "skills", mcp: "mcp", schedules: "clock", piVersions: "box", usage: "usage", audit: "audit", feedback: "up" };
 
 export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [profiles, setProfiles] = useState<string[] | null>(null);
@@ -74,7 +75,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const navItem = (v: AdminView) => <button key={v} className="nav-item" aria-current={view === v ? "page" : undefined} onClick={() => setView(v)}><Icon name={ICON[v]} /><span>{VIEWS[v]}</span></button>;
   const nav = me.admin && top === "admin" && (
     <nav className="nav" aria-label="관리 메뉴">
-      {GROUPS.map(([g, vs], i) => (
+      {groupsFor(!!bridge()).map(([g, vs], i) => (
         <div key={g} className="nav-group" role="group" aria-labelledby={`nav-g${i}`}>
           <p className="nav-head" id={`nav-g${i}`}>{g}</p>
           {vs.map(navItem)}
@@ -112,7 +113,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         <div className="content">
           {view === "library" && me.chat && <main className="admin"><div className="admin-inner"><Library /></div></main>}
           {view === "settings" && <Settings ready={cardsReady} cards={cards} cardsErr={cardsErr} profiles={profiles ?? []} onSaved={(c) => { setCards(c); setCardsErr(""); }} />}
-          {me.admin && top === "admin" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "schedules" ? <Schedules /> :view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
+          {me.admin && top === "admin" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "schedules" ? <Schedules /> : view === "piVersions" ? <PiVersions cowork={bridge()!} /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
           {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} modelSlot={modelSlot} first={starter?.id === session.id ? starter.text : undefined} onFirstSent={() => setStarter(null)} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} /> : <EmptyChat key={profile} profile={profile} cards={cards} onBusy={setStarting} onStart={(s, text) => { setStarter({ id: s.id, text }); setSession(s); }} />}</main>}
         </div>
       </div>

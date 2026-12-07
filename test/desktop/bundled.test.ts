@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 // @ts-expect-error plain JS modules without type declarations
-import { attachBundled, bundledState, DEFAULT_ON, setBundledOn } from "../../desktop/lib/bundled.mjs";
+import { attachBundled, bundledState, DEFAULT_ON, droppedLines, setBundledOn } from "../../desktop/lib/bundled.mjs";
 
 const root = mkdtempSync(path.join(tmpdir(), "cowork-bundled-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -24,6 +24,8 @@ function setup({ sp = true, sub = true, profile = { free: true } as object | nul
     const dir = path.join(bundledDir, "pi-subagents", "node_modules", "pi-subagents");
     put(path.join(dir, "package.json"), JSON.stringify({ pi: { extensions: ["./bundle/index.js"] } }));
     put(path.join(dir, "bundle", "index.js"), "export default () => {};");
+    put(path.join(bundledDir, "pi-subagents", "package-lock.json"), JSON.stringify({ packages: { "": {}, "node_modules/pi-subagents": {}, "node_modules/jsbi": {} } }));
+    put(path.join(bundledDir, "pi-subagents", "node_modules", "jsbi", "package.json"), "{}");
   }
   if (profile) put(path.join(profileDir, "profile.json"), JSON.stringify(profile));
   const logs: string[] = [];
@@ -159,6 +161,46 @@ test("pi-subagents: package.json의 pi.extensions가 가리키는 파일이 없�
   assert.equal(bundledState(t.o)[1].intact, false);
   rmSync(path.join(t.bundledDir, "superpowers", ".pi"), { recursive: true }); // superpowers needs its extension file too
   assert.equal(bundledState(t.o)[0].intact, false);
+});
+
+test("pi-subagents: 잠금 파일에 적힌 패키지가 하나라도 설치돼 있지 않거나 잠금 파일이 없으면 없음", () => {
+  const t = setup();
+  assert.equal(bundledState(t.o)[1].intact, true);
+  rmSync(path.join(t.bundledDir, "pi-subagents", "node_modules", "jsbi", "package.json"));
+  assert.equal(bundledState(t.o)[1].intact, false);
+  put(path.join(t.bundledDir, "pi-subagents", "node_modules", "jsbi", "package.json"), "{}");
+  rmSync(path.join(t.bundledDir, "pi-subagents", "package-lock.json"));
+  assert.equal(bundledState(t.o)[1].intact, false);
+});
+
+test("settings.json이 없는 새 프로파일에 표식만 남아 있으면 지워진 것으로 보지 않고 처음처럼 붙이며 piExtensions도 다시 켬", () => {
+  const t = setup({ profile: { free: true, piExtensions: false } });
+  put(t.markerFile, JSON.stringify({ packages: { superpowers: { path: t.sPath }, "pi-subagents": { path: t.pPath } }, piExtensionsSet: true }));
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, [t.sPath, t.pPath]);
+  assert.deepEqual(json(t.markerFile).packages, { superpowers: { path: t.sPath }, "pi-subagents": { path: t.pPath } });
+  assert.equal(json(t.profileFile).piExtensions, true);
+});
+
+test("표식에 경로가 없던 때부터 사용자가 적어 둔 같은 경로 항목(필터가 든 객체)은 앱 것으로 기록하지 않아 끄거나 온전하지 않아도 지우지 않음", () => {
+  const t = setup();
+  const mine = { source: t.sPath, skills: ["a"] };
+  put(t.settingsFile, JSON.stringify({ packages: [mine] }));
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, [mine, t.pPath]);
+  assert.equal(json(t.markerFile).packages.superpowers.path, null);
+  setBundledOn(t.o, "superpowers", false);
+  rmSync(path.join(t.bundledDir, "superpowers", "skills"), { recursive: true });
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, [mine, t.pPath]);
+});
+
+test("droppedLines: 켬인데 온전하지 않은 패키지마다 한 줄", () => {
+  const t = setup({ sub: false });
+  const lines = droppedLines(attachBundled(t.o));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /pi-subagents/);
+  assert.deepEqual(droppedLines(null), []);
 });
 
 test("깨진 settings.json이나 표식, 모양이 다른 packages는 던지지 않고 한 줄 로그만 남기고 파일을 그대로 둠", () => {

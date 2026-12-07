@@ -53,8 +53,9 @@ try {
   for (const f of ["skills/using-superpowers/SKILL.md", "skills/using-superpowers/references/pi-tools.md", ".pi/extensions/superpowers.ts"]) if (!existsSync(path.join(out, f))) die(`${f} is missing`);
   // No link to a deleted file may be left.
   for (const f of DELETE) {
-    const hit = spawnSync("git", ["grep", "--no-index", "-l", "-F", path.basename(f), "--", "."], { cwd: out, encoding: "utf8" }).stdout.trim();
-    if (hit) die(`${path.basename(f)} is still mentioned in: ${hit}`);
+    const r = spawnSync("git", ["grep", "--no-index", "-l", "-F", path.basename(f), "--", "."], { cwd: out, encoding: "utf8" });
+    if (r.status !== 0 && r.status !== 1) die(`git grep failed (${r.status ?? r.error?.message}): ${(r.stderr ?? "").trim()}`); // exit 1 = no match
+    if (r.status === 0) die(`${path.basename(f)} is still mentioned in: ${r.stdout.trim()}`);
   }
   writeFileSync(path.join(out, "SOURCE.md"), `# superpowers (vendored)
 

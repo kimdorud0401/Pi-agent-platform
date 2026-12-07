@@ -25,7 +25,11 @@ const PACKAGES = [
     intact: (dir) => {
       try {
         const ext = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"))?.pi?.extensions;
-        return Array.isArray(ext) && ext.length > 0 && ext.every((f) => typeof f === "string" && isFile(path.resolve(dir, f)));
+        if (!(Array.isArray(ext) && ext.length > 0 && ext.every((f) => typeof f === "string" && isFile(path.resolve(dir, f))))) return false;
+        // every package the committed lock file lists must be installed (a half-copied node_modules would load and then fail)
+        const root = path.resolve(dir, "..", "..");
+        const locked = JSON.parse(readFileSync(path.join(root, "package-lock.json"), "utf8")).packages;
+        return isObj(locked) && Object.keys(locked).every((k) => k === "" || isFile(path.join(root, k, "package.json")));
       } catch { return false; }
     },
     entry: (source) => source,
@@ -77,31 +81,36 @@ function apply({ bundledDir, profileDir, markerFile }, force) {
   const marker = readObject(markerFile) ?? {};
   if (marker.packages !== undefined && !isObj(marker.packages)) throw new Error(`${markerFile}: packages is not an object`);
 
+  const freshSettings = settings.packages === undefined; // no settings.json or no packages list (profile recreated): a marker path then says nothing about the user
   const packages = [...(settings.packages ?? [])];
   const next = { packages: {}, piExtensionsSet: marker.piExtensionsSet === true };
-  const result = [];
+  const result = [], attachedBy = {};
   for (const p of PACKAGES) {
     const dir = p.dir(bundledDir), source = fwd(path.resolve(dir));
     const rec = record(marker, p.name);
     const intact = p.intact(dir);
     const find = () => packages.findIndex((e) => same(sourceOf(e), source) || (rec?.path != null && same(sourceOf(e), rec.path)));
     let at = find();
+    const owned = at < 0 || rec?.path != null; // an entry for this path that was there before the app recorded one is the user's: never changed, never removed
     let on = force?.name === p.name ? force.on : (rec?.on ?? DEFAULT_ON[p.name]);
     let explicit = force?.name === p.name || rec?.on !== undefined;
-    if (force?.name !== p.name && rec?.path != null && at < 0) { on = false; explicit = true; } // the app wrote it and it is gone: the user removed it
+    if (force?.name !== p.name && rec?.path != null && at < 0 && !freshSettings) { on = false; explicit = true; } // the app wrote it and it is gone: the user removed it
     let path_ = null;
-    if (on && intact) {
+    const attached = on && intact;
+    if (attached) {
       if (at < 0) { packages.push(p.entry(source)); at = packages.length - 1; }
-      else if (!same(sourceOf(packages[at]), source)) packages[at] = p.entry(source);
-      path_ = source;
+      else if (owned && !same(sourceOf(packages[at]), source)) packages[at] = p.entry(source);
+      if (owned) path_ = source;
     } else if (at >= 0 && rec?.path != null) packages.splice(at, 1); // only an entry the marker says the app wrote
     next.packages[p.name] = explicit ? { path: path_, on } : { path: path_ };
-    result.push({ name: p.name, on, intact, attached: path_ !== null });
+    attachedBy[p.name] = attached;
+    result.push({ name: p.name, on, intact, attached });
   }
 
   // Both packages carry an extension, and Pi loads packages' extensions only when the profile's piExtensions is true. Turned on once, never set back.
+  // A recreated profile (no packages list) counts as a first application again, although the marker says it was set once.
   let profileOut;
-  if (PACKAGES.some((p) => next.packages[p.name].path !== null) && !next.piExtensionsSet) {
+  if (PACKAGES.some((p) => attachedBy[p.name]) && (!next.piExtensionsSet || freshSettings)) {
     if (profile.piExtensions !== true) profileOut = { ...profile, piExtensions: true };
     next.piExtensionsSet = true;
   }
@@ -112,6 +121,9 @@ function apply({ bundledDir, profileDir, markerFile }, force) {
   if (!same_(next, { packages: marker.packages ?? {}, piExtensionsSet: marker.piExtensionsSet === true })) writeJson(markerFile, { ...marker, ...next });
   return result;
 }
+
+/** One log line for each package that is on but not intact (so it was not attached), from attachBundled's result. */
+export const droppedLines = (result) => (result ?? []).filter((r) => r.on && !r.intact).map((r) => `[bundled] ${r.name} is on but its files are not intact: not attached`);
 
 /** What a settings toggle shows: each package's on/off from the marker (or its default) and whether its files are all there. */
 export function bundledState({ bundledDir, markerFile }) {

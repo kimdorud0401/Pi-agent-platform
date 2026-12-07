@@ -3,7 +3,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writ
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isAdmin } from "./lib/admin-check.mjs";
-import { attachBundled } from "./lib/bundled.mjs";
+import { attachBundled, droppedLines } from "./lib/bundled.mjs";
 import { readCards, writeCards } from "./lib/cards-file.mjs";
 import { runtimeLayout, useAppWeb } from "./lib/layout.mjs";
 import { failedPage, startingPage, stoppingPage, tailOf } from "./lib/pages.mjs";
@@ -27,8 +27,10 @@ const windowIcon = path.join(here, "pages", "icon.png"); // under pages/, which 
 const layout = runtimeLayout({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, repoDir: path.resolve(here, "..") });
 const freeProfileDir = path.join(nfsDir(dataDir), "agent", "profiles", "free");
 // Gives the free profile the bundled packages (a path in its settings.json). Never throws; a problem is one line in logs/bundled.log.
-const attachPackages = () => attachBundled({ bundledDir: layout.bundledDir, profileDir: freeProfileDir, markerFile: path.join(dataDir, "app", "bundled-packages.json"), log: (line) => { try { appendFileSync(path.join(logDir, "bundled.log"), `${new Date().toISOString()} ${line}
-`); } catch {} } });
+const attachPackages = () => {
+  const log = (line) => { try { appendFileSync(path.join(logDir, "bundled.log"), `${new Date().toISOString()} ${line}\n`); } catch {} };
+  for (const line of droppedLines(attachBundled({ bundledDir: layout.bundledDir, profileDir: freeProfileDir, markerFile: path.join(dataDir, "app", "bundled-packages.json"), log }))) log(line);
+};
 const pi = piManager({ dataDir, nfsRoot: nfsDir(dataDir), workDir: path.join(dataDir, "app"), logFile: path.join(logDir, "pi-versions.log"), nodeExe: layout.nodeExe, npmCli: layout.npmCli, bundled: bundledVersion(layout.platformDir) });
 app.setPath("userData", path.join(dataDir, "electron")); // before ready: later, Electron makes an empty folder under %APPDATA%
 

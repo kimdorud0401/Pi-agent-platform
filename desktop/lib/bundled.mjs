@@ -53,10 +53,13 @@ function writeJson(file, value) {
   renameSync(tmp, file);
 }
 
-/** The marker's record of one package: { path: where the app wrote its entry (null: none now), on?: set only by a toggle or a removal, else the default applies }. Anything else counts as no record. */
-const record = (marker, name) => {
+/** The marker's record of one package: { path: where the app wrote its entry (null: none now), on?: set by a toggle, a removal or by hand, else the default applies }. A record without path counts as path null. A record of the wrong shape is logged and counts as no record. */
+const record = (marker, name, log) => {
   const r = marker.packages?.[name];
-  return isObj(r) && (r.on === undefined || typeof r.on === "boolean") && (typeof r.path === "string" || r.path === null) ? r : undefined;
+  if (r === undefined) return undefined;
+  if (isObj(r) && (r.on === undefined || typeof r.on === "boolean") && (r.path === undefined || r.path === null || typeof r.path === "string")) return { path: r.path ?? null, on: r.on };
+  log(`[bundled] marker record for ${name} has the wrong shape (want { "on": true|false }): ignored`);
+  return undefined;
 };
 
 /**
@@ -69,10 +72,10 @@ const record = (marker, name) => {
  * @returns {{ name: string, on: boolean, intact: boolean, attached: boolean }[] | null} null when nothing was done
  */
 export function attachBundled({ bundledDir, profileDir, markerFile, log }, force) {
-  try { return apply({ bundledDir, profileDir, markerFile }, force); } catch (e) { log(`[bundled] skipped: ${e?.message ?? e}`); return null; }
+  try { return apply({ bundledDir, profileDir, markerFile, log }, force); } catch (e) { log(`[bundled] skipped: ${e?.message ?? e}`); return null; }
 }
 
-function apply({ bundledDir, profileDir, markerFile }, force) {
+function apply({ bundledDir, profileDir, markerFile, log }, force) {
   const profileFile = path.join(profileDir, "profile.json");
   const profile = readObject(profileFile);
   if (profile?.free !== true) return null;
@@ -88,11 +91,13 @@ function apply({ bundledDir, profileDir, markerFile }, force) {
   const result = [], attachedBy = {};
   for (const p of PACKAGES) {
     const dir = p.dir(bundledDir), source = fwd(path.resolve(dir));
-    const rec = record(marker, p.name);
+    const rec = record(marker, p.name, log);
     const intact = p.intact(dir);
     const find = () => packages.findIndex((e) => same(sourceOf(e), source) || (rec?.path != null && same(sourceOf(e), rec.path)));
     let at = find();
-    const owned = at < 0 || rec?.path != null; // an entry for this path that was there before the app recorded one is the user's: never changed, never removed
+    // The app's entry: the path the marker recorded, or a plain string for the current bundled path (so "off" removes it however the marker was edited).
+    // An object entry (filters) the marker does not record is the user's: never changed, never removed.
+    const owned = at < 0 || (rec?.path != null && same(sourceOf(packages[at]), rec.path)) || (typeof packages[at] === "string" && same(packages[at], source));
     let on = force?.name === p.name ? force.on : (rec?.on ?? DEFAULT_ON[p.name]);
     let explicit = force?.name === p.name || rec?.on !== undefined;
     if (force?.name !== p.name && rec?.path != null && at < 0 && !freshSettings) { on = false; explicit = true; } // the app wrote it and it is gone: the user removed it
@@ -102,7 +107,7 @@ function apply({ bundledDir, profileDir, markerFile }, force) {
       if (at < 0) { packages.push(p.entry(source)); at = packages.length - 1; }
       else if (owned && !same(sourceOf(packages[at]), source)) packages[at] = p.entry(source);
       if (owned) path_ = source;
-    } else if (at >= 0 && rec?.path != null) packages.splice(at, 1); // only an entry the marker says the app wrote
+    } else if (at >= 0 && owned) packages.splice(at, 1);
     next.packages[p.name] = explicit ? { path: path_, on } : { path: path_ };
     attachedBy[p.name] = attached;
     result.push({ name: p.name, on, intact, attached });
@@ -130,7 +135,7 @@ export const droppedLines = (result) => (result ?? []).filter((r) => r.on && !r.
 export function bundledState({ bundledDir, markerFile }) {
   let marker = {};
   try { marker = readObject(markerFile) ?? {}; } catch {}
-  return PACKAGES.map((p) => ({ name: p.name, on: record(marker, p.name)?.on ?? DEFAULT_ON[p.name], intact: p.intact(p.dir(bundledDir)) }));
+  return PACKAGES.map((p) => ({ name: p.name, on: record(marker, p.name, () => {})?.on ?? DEFAULT_ON[p.name], intact: p.intact(p.dir(bundledDir)) }));
 }
 
 /** Turns one package on or off in the free profile at once. Same inputs and result as attachBundled. */

@@ -99,12 +99,81 @@ test("끄면 앱이 쓴 항목만 빼고, 표식에 끔이 남아 다시 넣지 
   assert.deepEqual(bundledState(t.o).map((s: any) => [s.name, s.on]), [["superpowers", false], ["pi-subagents", true]]);
 });
 
-test("꺼 둔 패키지와 같은 경로를 사용자가 직접 적어 둔 항목은 표식에 없으니 그대로 둠", () => {
+test("꺼 둔 패키지의 경로 문자열 항목은 표식에 경로가 없어도 앱 것으로 보고 뺌", () => {
   const t = setup();
   put(t.markerFile, JSON.stringify({ packages: { "pi-subagents": { path: null, on: false } }, piExtensionsSet: false }));
   put(t.settingsFile, JSON.stringify({ packages: [t.pPath] }));
-  attachBundled(t.o); // off, and the app never wrote that entry
-  assert.deepEqual(json(t.settingsFile).packages, [t.pPath, t.sPath]);
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, [t.sPath]);
+});
+
+test("표식 파일을 지우면 기본값이 적용됨: pi-subagents 문자열 항목은 빠지고 superpowers는 남음, piExtensions는 다시 한 번 켜짐", () => {
+  const t = setup({ profile: { free: true, piExtensions: false } });
+  put(t.settingsFile, JSON.stringify({ packages: [t.sPath, t.pPath, { source: "D:/mine", skills: ["a"] }] }));
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, [t.sPath, { source: "D:/mine", skills: ["a"] }]);
+  assert.deepEqual(json(t.markerFile), { packages: { superpowers: { path: t.sPath }, "pi-subagents": { path: null } }, piExtensionsSet: true });
+  writeFileSync(t.profileFile, JSON.stringify({ free: true, piExtensions: false })); // the admin turned it off on purpose
+  rmSync(t.markerFile);
+  attachBundled(t.o);
+  assert.equal(json(t.profileFile).piExtensions, true); // marker gone: piExtensions is turned on once more
+  assert.deepEqual(json(t.settingsFile).packages, [t.sPath, { source: "D:/mine", skills: ["a"] }]);
+});
+
+test("표식이 { path: null, on: false }여도 항목은 빠지고, { path: null, on: true }를 다시 적은 뒤 on: false로 고쳐도 빠짐(superpowers도 같음)", () => {
+  const t = setup();
+  attachBundled(t.o); // superpowers on
+  const mark = (name: string, rec: object) => { const m = json(t.markerFile); m.packages[name] = rec; writeFileSync(t.markerFile, JSON.stringify(m)); };
+  mark("superpowers", { path: null, on: false });
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, []);
+  mark("superpowers", { path: null, on: true });
+  attachBundled(t.o);
+  mark("superpowers", { path: null, on: true }); // the "on" snippet written again while already on
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, [t.sPath]);
+  mark("superpowers", { path: null, on: false });
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, []);
+});
+
+test("path가 없는 기록 { on: true } / { on: false }도 유효함", () => {
+  const t = setup();
+  put(t.markerFile, JSON.stringify({ packages: { "pi-subagents": { on: true }, superpowers: { on: false } } }));
+  put(t.settingsFile, JSON.stringify({ packages: [t.sPath] }));
+  attachBundled(t.o);
+  assert.deepEqual(t.logs, []);
+  assert.deepEqual(json(t.settingsFile).packages, [t.pPath]);
+  assert.deepEqual(json(t.markerFile).packages, { superpowers: { path: null, on: false }, "pi-subagents": { path: t.pPath, on: true } });
+  put(t.markerFile, JSON.stringify({ packages: { "pi-subagents": { on: false } } }));
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, [t.sPath]);
+});
+
+test("모양이 틀린 기록은 한 줄 로그를 남기고 기록이 없는 것으로 보며, 나머지는 계속 처리함", () => {
+  const t = setup();
+  put(t.markerFile, JSON.stringify({ packages: { superpowers: "yes", "pi-subagents": { on: "true" } } }));
+  attachBundled(t.o);
+  assert.equal(t.logs.length, 2);
+  assert.match(t.logs[0], /superpowers/);
+  assert.deepEqual(json(t.settingsFile).packages, [t.sPath]); // defaults applied
+  const u = setup();
+  put(u.markerFile, JSON.stringify({ packages: { superpowers: { path: 5 } } }));
+  attachBundled(u.o);
+  assert.equal(u.logs.length, 1);
+  assert.deepEqual(json(u.settingsFile).packages, [u.sPath]);
+});
+
+test("packages 키를 통째로 지우면 새 프로파일로 보아 다시 붙고, packages: []로 두면 사용자가 지운 것으로 보아 꺼짐", () => {
+  const t = setup();
+  attachBundled(t.o);
+  put(t.settingsFile, JSON.stringify({ theme: "dark" })); // key deleted
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, [t.sPath]);
+  put(t.settingsFile, JSON.stringify({ theme: "dark", packages: [] })); // left empty
+  attachBundled(t.o);
+  assert.deepEqual(json(t.settingsFile).packages, []);
+  assert.deepEqual(json(t.markerFile).packages.superpowers, { path: null, on: false });
 });
 
 test("옛 경로(설치 폴더가 바뀜, 역슬래시 표기)는 지금 경로로 바꿈", () => {

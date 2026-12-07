@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import path from "node:path";
 
 /** On/off a package has until the user changes it. */
-export const DEFAULT_ON = { superpowers: true, "pi-subagents": true };
+// pi-subagents is shipped but off: its background sub-agents start parent turns the platform does not track (see docs/subagent-cautions.md).
+export const DEFAULT_ON = { superpowers: true, "pi-subagents": false };
 
 const fwd = (p) => p.split(path.sep).join("/");
 const same = (a, b) => typeof a === "string" && typeof b === "string" && a.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase() === b.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
@@ -107,7 +108,7 @@ function apply({ bundledDir, profileDir, markerFile }, force) {
     result.push({ name: p.name, on, intact, attached });
   }
 
-  // Both packages carry an extension, and Pi loads packages' extensions only when the profile's piExtensions is true. Turned on once, never set back.
+  // Both packages carry an extension (superpowers' injection needs it), and Pi loads packages' extensions only when the profile's piExtensions is true. Turned on once, never set back.
   // A recreated profile (no packages list) counts as a first application again, although the marker says it was set once.
   let profileOut;
   if (PACKAGES.some((p) => attachedBy[p.name]) && (!next.piExtensionsSet || freshSettings)) {

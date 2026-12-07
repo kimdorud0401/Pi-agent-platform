@@ -188,6 +188,6 @@ description: "PDF 보고서를 만들 때 쓴다. 표지, 목차, 요약 순서�
 
 데스크탑 앱(MAGENTA Cowork)의 자유 프로파일에는 이 안내서의 방법(보관함에 올려 붙이기, `agent/skills`에 넣기)을 거치지 않고 obra/superpowers v7.0.2의 스킬 15개가 붙습니다(기본으로 켜져 있음). pi-subagents의 스킬 2개(`council-mode`, `pi-subagents`)는 그 패키지가 기본으로 꺼져 있어 켜기 전에는 붙지 않습니다(`desktop/README.md`). 앱이 `agent/settings.json`의 `packages`에 설치 폴더의 경로를 적을 뿐 프로파일로 복사하지 않습니다(`desktop/README.md`의 "기본 제공 패키지").
 
-- 스킬은 Pi가 모델에 보여 주고 모델이 스스로 고르며, 사용자는 채팅 입력에 `/skill:<이름>`을 손으로 쳐서 부를 수도 있습니다. 앱의 `/` 명령 목록은 프로파일 자신의 `agent/skills`만 나열하므로(`src/gateway/commands.ts`) 이 스킬들은 그 목록에 나오지 않습니다. 이 안내서 4장의 확인 방법으로도 보이지 않습니다.
+- 스킬은 Pi가 모델에 보여 주고 모델이 스스로 고르며, 사용자는 채팅 입력에 `/skill:<이름>`을 손으로 쳐서 부를 수도 있습니다. 앱의 `/` 명령 목록은 프로파일 자신의 `agent/skills`와 `settings.json`의 `packages`에 절대 경로로 적힌 패키지의 스킬을 파일에서 읽어 나열합니다(`src/gateway/commands.ts`). 그래서 이 스킬들도 `/` 목록에 나오고, 프로파일 스킬 탭의 "패키지에서 온 스킬"에 읽기 전용으로 보입니다(지우거나 바꾸려면 확장 탭의 패키지나 앱 설정에서). npm·git·URL 패키지의 스킬과 패키지의 프롬프트는 나오지 않습니다. 목록은 Pi와 다를 수 있습니다. Pi는 받아들이지만 게이트웨이의 읽기(`parseSkillMd`)가 거절하는 스킬(접힌 `description`, `name` 없음, `skills/` 바로 아래의 `.md` 파일)은 목록에 나오지 않고, 컨테이너 격리 프로파일은 호스트의 패키지 경로가 마운트되지 않아 패키지 스킬을 하나도 보여 주지 않습니다.
 - 이름 15개는 `desktop/README.md`에 있습니다. 다른 에이전트용 도구 설명 파일은 뺐습니다(`desktop/bundled/superpowers/SOURCE.md`).
 - 지우려면 `settings.json`의 `packages`에서 그 항목을 지웁니다(앱이 다시 넣지 않음). 주의사항은 `docs/desktop-app-cautions.md`.

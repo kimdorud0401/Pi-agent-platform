@@ -735,7 +735,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 이름은 `^[a-z0-9][a-z0-9-]{0,63}$`(소문자나 숫자로 시작, 소문자·숫자·`-`, 64자 이하)입니다. Pi 명령 이름(`/model`, `/new` 등)과 `skill`, `mcp`는 400입니다.
 - 내용은 1~100,000바이트, 프로파일당 100개까지입니다(101번째는 409). `prompts` 폴더나 파일이 심볼릭 링크면 422입니다.
 - API(쓰기는 관리자, Pi 1.5 이상): `GET /v1/admin/profiles/<이름>/prompts`(`[{name,description,bytes}]`. `description`은 머리말의 `description` 또는 첫 줄), `GET|PUT|DELETE …/prompts/<템플릿>`(PUT 본문 `{"content"}`). 감사 로그의 대상은 프로파일 이름, `id`가 템플릿 이름입니다.
-- 채팅의 `/` 자동 완성용: `GET /v1/profiles/<이름>/commands`(관리자 또는 그 프로파일 권한자). 결과는 `[{name,description,kind:"prompt"|"skill"}]`이고, 스킬은 `skill:<이름>`, Pi 1.5 미만은 `[]`입니다. 파일만 읽으므로 확장이나 패키지가 등록한 명령은 나오지 않습니다.
+- 채팅의 `/` 자동 완성용: `GET /v1/profiles/<이름>/commands`(관리자 또는 그 프로파일 권한자). 결과는 `[{name,description,kind:"prompt"|"skill"}]`이고, 스킬은 `skill:<이름>`, Pi 1.5 미만은 `[]`입니다. `agent/settings.json`의 `packages`에 절대 경로로 적힌 Pi 패키지(앱이 붙이는 기본 제공 superpowers 등)의 스킬도 `skill:<이름>`으로 덧붙습니다(프로파일 자신의 같은 이름 스킬이 우선, 같은 이름은 한 번만). 관리자 프로파일 조회(`GET /v1/admin/profiles/<이름>`)에는 같은 스킬이 `packageSkills:[{name,description,package}]`로 들어가며, 프로파일 스킬 탭이 "패키지에서 온 스킬" 읽기 전용 구역으로 보여 줍니다. 파일만 읽고 Pi에 묻지 않으므로 `npm:`·`git:`·URL·상대 경로 패키지의 스킬, 패키지의 프롬프트, 확장이 등록한 명령은 나오지 않습니다.
 
 ### 참고: 스킬 보관함 (`<NFS>/agent/skill-library/<이름>/`, Pi 1.5 이상)
 

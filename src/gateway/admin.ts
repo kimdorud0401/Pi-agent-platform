@@ -15,7 +15,7 @@ import { readUsage } from "./usage.ts";
 import { nameOk, realDir, wikiStats } from "./wiki.ts";
 import { registerPiSettings } from "./pi-settings.ts";
 import { registerPrompts } from "./prompts.ts";
-import { localSkills, registerSkills } from "./skills.ts";
+import { localSkills, packageSkills, registerSkills } from "./skills.ts";
 import { registerExtensions } from "./extensions.ts";
 import { type ExtensionLibrary, registerExtensionLibrary } from "./extension-library.ts";
 import { commandServersIn, localMcp, registerMcpRegistry } from "./mcp-registry.ts";
@@ -522,9 +522,10 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const model = typeof profileJson?.model === "string" && managed.has(splitRef(profileJson.model)?.provider) ? null
       : await readModel(dir, profileJson?.model).catch((e) => { if (e?.statusCode === 422) return null; throw e; });
     const skills: string[] = Array.isArray(profileJson?.skills) ? profileJson.skills.filter((r: unknown) => typeof r === "string") : [];
+    const own = await localSkills(dir, skills);
     const extensions: string[] = Array.isArray(profileJson?.extensions) ? profileJson.extensions.filter((r: unknown) => typeof r === "string") : [];
     const mcpServers: string[] = Array.isArray(profileJson?.mcpServers) ? profileJson.mcpServers.filter((r: unknown) => typeof r === "string") : [];
-    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), model, modelRefs, subscriptionRefs, models, skills, localSkills: await localSkills(dir, skills), extensions, mcpServers, localMcp: await localMcp(dir, mcpServers), runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
+    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), model, modelRefs, subscriptionRefs, models, skills, localSkills: own, packageSkills: profileJson?.isolation === "container" ? [] : await packageSkills(dir, [...skills, ...own]), extensions, mcpServers, localMcp: await localMcp(dir, mcpServers), runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
   });
 
   v1.put<{ Params: { name: string }; Body: { profileJson?: object; systemPrompt?: string; promptMode?: "replace" | "append" } }>("/admin/profiles/:name", opts({

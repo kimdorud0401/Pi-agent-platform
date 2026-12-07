@@ -109,7 +109,7 @@ npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 
 
 스킬 15개: `brainstorming`, `diagnosing-superpowers`, `dispatching-parallel-agents`, `executing-plans`, `finishing-a-development-branch`, `receiving-code-review`, `requesting-code-review`, `subagent-driven-development`, `systematic-debugging`, `test-driven-development`, `using-git-worktrees`, `using-superpowers`, `verification-before-completion`, `writing-plans`, `writing-skills`.
 
-**기본 동작은 패키지 그대로입니다.** 스킬은 Pi가 `<available_skills>`로 모델에 보여 주고 모델이 스스로 고릅니다. superpowers의 확장은 모델 요청마다 `using-superpowers` 안내 글(4,152자)을 끼웁니다(두 패키지를 모두 켜고 실제 Pi 1.8.0과 가짜 모델로 잰 값. 이전의 4,184자, 4,367자는 정리 전이거나 파일에서 센 값이었습니다). 사용자가 이름으로 부를 때는 채팅 입력에 `/skill:<이름>`을 손으로 칩니다. 앱의 `/` 명령 목록(`src/gateway/commands.ts`)은 프로파일 자신의 `agent/skills`만 나열하므로 기본 제공 스킬은 거기에 나오지 않습니다.
+**기본 동작은 패키지 그대로입니다.** 스킬은 Pi가 `<available_skills>`로 모델에 보여 주고 모델이 스스로 고릅니다. superpowers의 확장은 모델 요청마다 `using-superpowers` 안내 글(4,152자)을 끼웁니다(두 패키지를 모두 켜고 실제 Pi 1.8.0과 가짜 모델로 잰 값. 이전의 4,184자, 4,367자는 정리 전이거나 파일에서 센 값이었습니다). 사용자가 이름으로 부를 때는 채팅 입력에 `/skill:<이름>`을 손으로 칩니다. 앱의 `/` 명령 목록(`src/gateway/commands.ts`)은 프로파일 자신의 `agent/skills`에 더해 `settings.json`의 `packages`에 절대 경로로 적힌 패키지의 스킬도 파일에서 읽어 나열하므로 기본 제공 스킬도 거기에 나오고, 프로파일 스킬 탭에는 "패키지에서 온 스킬"로 읽기 전용으로 보입니다. 패키지의 프롬프트와 확장이 등록한 명령은 나오지 않습니다.
 
 **붙이는 규칙** (패키지마다. 표식 `<데이터>\app\bundled-packages.json`에 앱이 쓴 경로와, 켜고 끈 기록이 있으면 그 상태를 적습니다):
 

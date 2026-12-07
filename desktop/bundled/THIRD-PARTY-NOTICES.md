@@ -5,8 +5,8 @@ The installer carries these next to the app (`resources/bundled`). Each package 
 ## superpowers 7.0.2 (MIT)
 
 - Source: https://github.com/obra/superpowers, tag v7.0.2, commit 22f0b463e7a5e579904dd6211a520321035526f7
-- Shipped: `superpowers/skills/` (15 skills) and `superpowers/LICENSE` (Copyright (c) 2025 Jesse Vincent).
-- Modified: the `SKILL.md` of each skill has the front matter line `disable-model-invocation: true` added. `package.json` is reduced to the skills manifest (details in `superpowers/SOURCE.md`).
+- Shipped: `superpowers/skills/` (15 skills), `superpowers/.pi/extensions/superpowers.ts`, `superpowers/package.json` and `superpowers/LICENSE` (Copyright (c) 2025 Jesse Vincent).
+- Modified: no. The files are byte-identical to the tag; only a subset of the repository is copied (details in `superpowers/SOURCE.md`).
 
 ## pi-subagents 0.90.0 and its dependencies
 

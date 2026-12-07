@@ -9,8 +9,10 @@
  * @typedef {{ name: string, agent: string, model: string, models: string[] }} Profile
  * @typedef {{ message: string, timeoutSec?: number, files?: string[] }} MessageRequest
  * @typedef {{ text: string, structured?: unknown, contextPct?: number | null, usage?: { input: number, output: number } }} MessageReply
- * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean }
- *   | ({ type: "done" } & MessageReply) | { type: "error", message: string, status?: number }} AgentEvent
+ * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean, error?: string }
+ *   | ({ type: "done" } & MessageReply) | { type: "error", message: string, status?: number }} AgentEvent tool_end의 error: ok가 false일 때 도구가 낸 실패 글(2000자에서 자르고 "…")
+ * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean, error?: string }
+ *   | { type: "gap" } | { type: "end" }} AttachEvent 도는 답에 붙은 스트림(…/stream)의 사건. done·error는 없다. gap: 기록이 길어(2 MiB) 앞부분을 버렸다(맨 앞에 한 번). end: 그 턴이 끝났다(마지막)
  * @typedef {{ name: string, description: string, kind: "lot" | "library" | "code", wiki: boolean }} LibraryCategory
  * @typedef {{ name: string, pages: number | null, wikiUpdatedAt: string | null }} LibraryItem pages: log.md를 뺀 위키 페이지 수(읽지 못하면 null)
  * @typedef {{ path: string, title: string, bytes: number, updatedAt: string }} WikiPageInfo
@@ -50,6 +52,33 @@ export function agentWeb(o = {}) {
   const enc = encodeURIComponent;
   /** @param {string} category @param {string} item */
   const wikiAt = (category, item) => `/v1/library/${enc(category)}/${enc(item)}/wiki`;
+  /**
+   * SSE 응답의 `data:` 사건을 오는 대로 on에 넘긴다(`: ping` 줄은 건너뛴다). on이 던지면 읽기를 멈춘다.
+   * @param {Response} res @param {(e: any) => void} on
+   */
+  const events = async (res, on) => {
+    /** @param {string} block */
+    const handle = (block) => {
+      for (const line of block.split("\n")) {
+        if (!line.startsWith("data:")) continue;
+        let e;
+        try { e = JSON.parse(line.slice(5).trimStart()); } catch { continue; }
+        on(e);
+      }
+    };
+    let buf = "";
+    const dec = new TextDecoder(), reader = res.body.getReader();
+    try {
+      for (;;) {
+        const { done: end, value } = await reader.read();
+        if (end) break;
+        buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, "\n");
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 2); }
+      }
+      handle(buf + dec.decode());
+    } finally { reader.cancel().catch(() => {}); reader.releaseLock(); } // also when on throws: close the connection, free the body
+  };
 
   return {
     /** 아이디·비밀번호 로그인(쿠키). 서버가 키를 붙이는 구성에서는 부르지 않는다. @param {string} id @param {string} password */
@@ -109,29 +138,31 @@ export function agentWeb(o = {}) {
       const res = await call("POST", `${at(s)}/messages`, { ...(typeof msg === "string" ? { message: msg } : msg), stream: true }, signal);
       /** @type {MessageReply | undefined} */
       let done;
-      /** @param {string} block */
-      const handle = (block) => {
-        for (const line of block.split("\n")) {
-          if (!line.startsWith("data:")) continue;
-          let e;
-          try { e = JSON.parse(line.slice(5).trimStart()); } catch { continue; }
-          onEvent?.(e);
-          if (e.type === "error") throw new ApiError(e.status ?? 502, e.message);
-          if (e.type === "done") { const { type: _, ...reply } = e; done = reply; }
-        }
-      };
-      let buf = "";
-      const dec = new TextDecoder(), reader = res.body.getReader();
-      for (;;) {
-        const { done: end, value } = await reader.read();
-        if (end) break;
-        buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, "\n");
-        let i;
-        while ((i = buf.indexOf("\n\n")) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 2); }
-      }
-      handle(buf + dec.decode());
+      await events(res, (e) => {
+        onEvent?.(e);
+        if (e.type === "error") throw new ApiError(e.status ?? 502, e.message);
+        if (e.type === "done") { const { type: _, ...reply } = e; done = reply; }
+      });
       if (!done) throw new ApiError(502, "stream ended without an answer");
       return done;
+    },
+    /**
+     * 세션의 기록(Pi의 메시지 목록). 답이 도는 중이면 그 답이 끝날 때까지 기다린다.
+     * live: 답이 끝나기를 기다리지 않고 지금까지를 준다(끝난 메시지까지. 흘러나오는 중인 글은 없으니 attach로 받는다). 에이전트가 뜨는 중이면
+     * 뜰 때까지, 3초 안에 답하지 않으면 답이 끝날 때까지 기다린다. 이번 질문은 attach의 첫 사건 뒤에 읽어야 확실히 들어 있다.
+     * @param {{ profile: string, id: string }} s @param {{ live?: boolean }} [opt] @returns {Promise<unknown[]>}
+     */
+    messages: async (s, opt = {}) => (await json("GET", `${at(s)}/messages${opt.live ? "?live=1" : ""}`)).messages,
+    /**
+     * 도는 답에 붙는다: 지금까지의 사건(앞을 버렸으면 먼저 gap)과 이후 사건을 onEvent로 받다가 end나 연결이 끊기면 돌아온다.
+     * 도는 답이 없거나 그 답에 이미 32개가 붙어 있으면 바로 false. 읽지 않아 4 MiB가 쌓이면 서버가 끊는다(오류). signal로 끊으면 받기만 멈춘다(답은 서버에서 계속 돈다. 멈추려면 abort).
+     * @param {{ profile: string, id: string }} s @param {(e: AttachEvent) => void} onEvent @param {AbortSignal} [signal] @returns {Promise<boolean>}
+     */
+    async attach(s, onEvent, signal) {
+      const res = await call("GET", `${at(s)}/stream`, undefined, signal);
+      if (res.status === 204) return false;
+      await events(res, onEvent);
+      return true;
     },
   };
 }

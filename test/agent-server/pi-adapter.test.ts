@@ -157,6 +157,15 @@ test("tool 이벤트가 변환되고 onEvent 예외는 실행을 멈추지 않�
   } finally { await h.stop(); }
 });
 
+test("실패한 도구의 tool_end에는 결과 글이 error로 실린다", async () => {
+  const h = await piAdapter.start(fakeSpec());
+  try {
+    const ev: AgentEvent[] = [];
+    await h.send("__toolfail__", (e) => ev.push(e));
+    assert.deepEqual(ev.find((e) => e.type === "tool_end"), { type: "tool_end", name: "read", ok: false, error: "ENOENT: no such file" });
+  } finally { await h.stop(); }
+});
+
 test("연속 send 두 번이 모두 처리됨", async () => {
   const h = await piAdapter.start(fakeSpec());
   try {

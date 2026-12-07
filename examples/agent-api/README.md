@@ -123,13 +123,42 @@ const text = await api.sourceFile("server-check", "srv01", files[0].path);      
 data: {"type":"text","delta":"안"}
 data: {"type":"tool_start","name":"read","args":{"path":"wiki/overview.md"}}
 data: {"type":"tool_end","name":"read","ok":true}
+data: {"type":"tool_end","name":"bash","ok":false,"error":"ls: cannot access 'x': No such file or directory"}
 data: {"type":"done","text":"안녕","contextPct":12,"usage":{"input":5300,"output":240}}
 data: {"type":"error","message":"…","status":503}
 ```
 
+`tool_end`의 `error`는 도구가 실패했을 때(`ok: false`)만 오는 실패 글이다. 2000자를 넘으면 잘리고 끝에 `…`가 붙는다. 실패 글이 없는 실패에는 오지 않는다.
+
 답이 오래 걸리면 15초마다 `: ping`으로 시작하는 줄이 끼어든다(연결을 유지하는 신호). `data:`로 시작하지 않으므로 `client.ts`는 건너뛴다.
 
 HTTP 오류 본문은 `{ "error": "…" }`다(한도에 걸린 429는 `scope`도 실린다).
+
+## 기록 읽기와 도는 답에 다시 붙기
+
+```ts
+const sofar = await api.messages(session, { live: true });      // 기다리지 않고 지금까지(이전 대화)
+const had = await api.attach(session, (e) => { if (e.type === "text") process.stdout.write(e.delta); }); // 도는 답이 없으면 false
+const history = await api.messages(session);                    // 기록(Pi의 메시지 목록). 답이 도는 중이면 끝날 때까지 기다리므로 attach가 돌아온 뒤에 읽는다
+```
+
+- `messages`(`GET /v1/sessions/<프로파일>/<세션>/messages`, 답은 `{ "messages": [ … ] }`): 보내는 쪽과 같은 줄에 서므로 답이 도는 동안에는 그 답이 끝난 뒤에 온다. `{ live: true }`(`?live=1`)를 주면 도는 답이 끝나기를 기다리지 않고 지금까지를 준다. 이미 끝난 메시지까지 있고 흘러나오는 중인 글은 없다(그것은 `attach`로 받는다). 답이 에이전트 프로세스에서 돌고 있으면 바로 묻고, 답이 아직 준비 중이거나 그 프로세스가 뜨는 중이면 프로세스가 뜰 때까지만 기다렸다가 묻는다. 에이전트가 3초 안에 답하지 않거나 묻기가 실패하면, 또는 그 질문이 다른 작업(모델 바꾸기 등) 뒤에 줄 서 있어 아직 시작하지 않았으면 `live`가 없을 때처럼 답이 끝날 때까지 기다린다. 답이 막 시작한 때에 읽으면 이번 질문이 아직 없을 수 있다(Pi는 질문을 실행을 시작할 때 기록에 넣는다). `attach`로 첫 사건을 받은 뒤에 읽으면 들어 있다. 답이 돌지 않을 때는 `live`가 있어도 없어도 같다.
+- `attach`(`GET /v1/sessions/<프로파일>/<세션>/stream`): 다른 창, 예약, 메신저, 다른 세션이 맡긴 일처럼 내가 보내지 않은 답도 볼 수 있다. 답이 돌지 않으면 204이고 `attach`는 `false`를 돌려준다. 돌면 `text/event-stream`으로 지금까지의 사건, 이후 사건, 끝을 차례로 보낸다. 끝나면 `true`를 돌려준다. 권한은 기록 읽기와 같다(세션 주인이나 관리자, 아니면 403 `forbidden`). 사용 한도에 세지 않고 감사 기록도 남기지 않는다. 연결을 끊어도 답은 계속 돈다(멈추려면 `POST …/abort`). 한 답에 붙은 연결은 32개까지이고 그다음은 204(`false`)다. 읽지 않아 보내지 못한 것이 4 MiB를 넘은 연결은 서버가 끊는다(답과 다른 연결은 계속, `attach`는 오류를 던진다).
+
+```
+data: {"type":"gap"}
+data: {"type":"text","delta":"지금까지 나온 글"}
+data: {"type":"tool_start","name":"bash","args":{"command":"ls"}}
+data: {"type":"tool_end","name":"bash","ok":false,"error":"…"}
+data: {"type":"text","delta":"이어서 나오는 글"}
+data: {"type":"end"}
+```
+
+- 사건 타입은 `client.ts`의 `AttachEvent`다. `text`, `tool_start`, `tool_end`는 메시지 스트림과 같고 `done`과 `error`는 오지 않는다. 답의 마지막 모양(사용량, 오류)은 `end` 뒤에 기록을 다시 읽어 얻는다.
+- 지금까지의 사건에서는 이어진 `text`가 하나로 합쳐져 온다. `tool_start`의 `args`는 JSON으로 20,000자를 넘으면 그 JSON 글의 앞 20,000자에 `…`를 붙인 문자열로 온다(이어서 오는 사건은 그대로다).
+- 한 답의 사건이 2 MiB를 넘으면 오래된 것부터 버리고(글 하나가 넘으면 그 글의 끝 524,288자만 남기고) 맨 앞에 `gap`을 한 번 보낸다.
+- `end`가 마지막이고 연결이 닫힌다. 그 세션에 줄 선 다음 질문이 있으면 다시 붙어서 받는다. 열자마자 한 번, 그 뒤 15초마다 `: ping` 줄이 끼어든다(사건이 아직 없는 답에서도 연결이 바로 열린다).
+- 사건은 그 세션을 맡은 에이전트 서버의 메모리에만 있다. 서버가 다시 시작하면 없어지고, 서버가 여럿일 때 세션을 맡지 않은 서버는 204로 답한다.
 
 실패는 `ApiError`(`status`, `message`)로 던진다. 400은 요청 모양이 틀림(모르는 칸, 없는 첨부 파일), 401은 키가 틀리거나 만료·정지, 403은 그 프로파일 권한 없음, 404는 없는 프로파일·세션·카테고리·페이지, 413은 1 MiB를 넘는 위키 페이지, 422는 프로파일 설정 문제(프로파일 파일이 틀림, 서버에 컨테이너 설정이 없음, 자유 프로파일인데 그 서버에 `ALLOW_FREE_PROFILES=1`이 없음, 세션을 만든 뒤 설정이 바뀌어 그 세션을 이어 쓸 수 없음 등. 마지막 경우는 새 세션을 만든다), 429는 하루 사용 한도 초과, 503은 동시 실행 한도 초과나 서버 없음이다.
 

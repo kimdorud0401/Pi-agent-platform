@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -25,6 +27,7 @@ function fake(send?: (...a: any[]) => Promise<any>) {
     get: rec("get", async () => meta),
     extraPathInfo: rec("extraPathInfo", async () => ({ roots: ["/r"], sessionPaths: true, container: false, workspace: false })),
     running: () => false,
+    attach: () => null,
     send: rec("send", send ?? (async () => ({ text: "hi" }))),
     history: rec("history", async () => [{ role: "user" }]),
     abort: rec("abort", async () => {}),
@@ -465,4 +468,109 @@ test("GET .../tasks는 맡긴 일 목록을 돌려주고, /internal/health는 AL
   assert.deepEqual((await app.inject({ method: "GET", url: "/internal/health", headers: H })).json(), { active: 3, max: 50 });
   const on = build(f, { orchestration: true });
   assert.deepEqual((await on.inject({ method: "GET", url: "/internal/health", headers: H })).json(), { active: 3, max: 50, orchestration: true });
+});
+
+test("GET …/stream: 턴이 없으면 204, 있으면 쌓인 사건을 먼저 보내고 이어서 보내다 end에서 닫고, 기다리는 동안 ping", async () => {
+  const f = fake();
+  const app = build(f, { pingMs: 20 });
+  const none = await app.inject({ method: "GET", url: "/internal/sessions/p1/s1/stream", headers: H });
+  assert.deepEqual([none.statusCode, none.body], [204, ""]);
+  assert.equal((await app.inject({ method: "GET", url: "/internal/sessions/p1/..%2Fx/stream", headers: H })).statusCode, 400);
+  let sub!: (e: any) => void, offs = 0;
+  f.manager.attach = (profile: string, id: string, s: (e: any) => void) => {
+    f.calls.push({ m: "attach", args: [profile, id] });
+    s({ type: "gap" });
+    s({ type: "text", delta: "ab" });
+    sub = s;
+    return () => { offs++; };
+  };
+  const r = app.inject({ method: "GET", url: "/internal/sessions/p1/s1/stream", headers: H });
+  await sleep(60);
+  sub({ type: "tool_end", name: "bash", ok: false, error: "boom" });
+  sub({ type: "end" });
+  const res = await r;
+  assert.equal(res.statusCode, 200);
+  assert.match(String(res.headers["content-type"]), /^text\/event-stream/);
+  assert.deepEqual(sse(res.body), [{ type: "gap" }, { type: "text", delta: "ab" }, { type: "tool_end", name: "bash", ok: false, error: "boom" }, { type: "end" }]);
+  assert.match(res.body, /: ping\n\n/);
+  assert.deepEqual(f.calls.find((x) => x.m === "attach")!.args, ["p1", "s1"]);
+  assert.equal(offs, 1); // the closed response unsubscribes too (no-op once ended)
+});
+
+test("GET …/stream: 클라이언트가 끊으면 구독만 끊는다", async () => {
+  const f = fake();
+  let offs = 0;
+  f.manager.attach = (_p: string, _i: string, s: (e: any) => void) => { s({ type: "text", delta: "a" }); return () => { offs++; }; };
+  const app = build(f);
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  try {
+    const port = (app.server.address() as { port: number }).port;
+    const first = await new Promise<string>((res, rej) => {
+      const q = http.get({ host: "127.0.0.1", port, path: "/internal/sessions/p1/s1/stream", headers: H }, (m) => {
+        m.setEncoding("utf8").once("data", (c: string) => { res(c); q.destroy(); });
+      });
+      q.on("error", () => {});
+      setTimeout(() => rej(new Error("no data")), 5000);
+    });
+    assert.match(first, /"delta":"a"/);
+    for (let i = 0; i < 100 && offs === 0; i++) await sleep(10);
+    assert.equal(offs, 1);
+  } finally { await app.close(); }
+});
+
+test("GET …/stream: 처리기에 닿기 전에 연결이 닫혔으면 바로 구독을 끊는다", async () => {
+  const f = fake();
+  let offs = 0, attached = 0;
+  f.manager.attach = () => { attached++; return () => { offs++; }; };
+  const app = build(f);
+  // The client is gone before the route runs: its "close" already fired, so a listener added in the route never hears it.
+  app.addHook("preHandler", async (req, reply) => {
+    if (!req.url.endsWith("/stream")) return;
+    const closed = new Promise((r) => reply.raw.once("close", r));
+    req.raw.socket.destroy();
+    await closed;
+  });
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  try {
+    const port = (app.server.address() as { port: number }).port;
+    const q = http.get({ host: "127.0.0.1", port, path: "/internal/sessions/p1/s1/stream", headers: H });
+    q.on("error", () => {});
+    for (let i = 0; i < 200 && attached === 0; i++) await sleep(10);
+    assert.equal(attached, 1);
+    assert.equal(offs, 1);
+  } finally { await app.close(); }
+});
+
+test("GET …/stream: 읽지 않는 클라이언트는 보내지 못한 것이 4 MiB를 넘으면 끊고(구독 해제), 다른 클라이언트는 끝까지 받는다", async () => {
+  const f = fake();
+  const subs = new Set<(e: any) => void>();
+  let offs = 0;
+  f.manager.attach = (_p: string, _i: string, s: (e: any) => void) => { subs.add(s); return () => { if (subs.delete(s)) offs++; }; };
+  const app = build(f);
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  let slow: net.Socket | undefined;
+  try {
+    const port = (app.server.address() as { port: number }).port;
+    // A reader that never reads: a raw socket, paused.
+    slow = net.connect(port, "127.0.0.1");
+    slow.on("error", () => {});
+    slow.write(`GET /internal/sessions/p1/s1/stream HTTP/1.1\r\nhost: x\r\n${Object.entries(H).map(([k, v]) => `${k}: ${v}\r\n`).join("")}\r\n`);
+    slow.pause();
+    let text = "", ended = false;
+    http.get({ host: "127.0.0.1", port, path: "/internal/sessions/p1/s1/stream", headers: H }, (m) => {
+      m.setEncoding("utf8").on("data", (c: string) => (text += c)).on("end", () => (ended = true));
+    }).on("error", () => {});
+    for (let i = 0; i < 200 && subs.size < 2; i++) await sleep(10);
+    assert.equal(subs.size, 2);
+    const chunk = { type: "text", delta: "x".repeat(256 * 1024) };
+    let sent = 0;
+    for (; offs === 0 && sent < 256; sent++) { for (const s of [...subs]) s(chunk); await new Promise((r) => setImmediate(r)); }
+    assert.equal(offs, 1, `still subscribed after ${sent} chunks`); // dropped long before 64 MiB
+    assert.equal(subs.size, 1);
+    for (const s of [...subs]) s({ type: "end" });
+    for (let i = 0; i < 500 && !ended; i++) await sleep(10);
+    assert.equal(ended, true);
+    assert.deepEqual(sse(text).at(-1), { type: "end" });
+    assert.equal(sse(text).length, sent + 1); // the reading client missed nothing
+  } finally { slow?.destroy(); app.server.closeAllConnections(); await app.close(); }
 });

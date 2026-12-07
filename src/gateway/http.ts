@@ -19,7 +19,7 @@ import { createWiki, registerWiki } from "./wiki.ts";
 import { registerCommands } from "./commands.ts";
 import type { KeyStore } from "./keys.ts";
 import { AGENT_CALL_HEADER, createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
-import type { OpCtx } from "./ops.ts";
+import type { OpCtx, Up } from "./ops.ts";
 import { COOKIE_NAME, readCookie, signSession, verifySession } from "./session-cookie.ts";
 import type { UserPatch, UserStore } from "./users.ts";
 import { withoutRawPacket, type SubProviderId } from "../shared/subscription.ts";
@@ -72,6 +72,7 @@ const issueSchema = {
 } as const;
 
 const MAX_FAILS = 5;
+const SLOW_READER_MAX = 4 * 1024 * 1024; // bytes an attach stream may hold unsent before its caller is dropped (the agent server has the same)
 const LOCK_MS = 5 * 60_000;
 const MAX_TRACKED = 10_000;
 
@@ -156,6 +157,42 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     finally { await Promise.race([audit.flush(), bound]); }
   });
   type Params = { Params: { profile: string; id: string } };
+
+  // An agent server's SSE answer to the caller, block by block (publicBlock drops internal fields). keepReading: the caller leaving
+  // never cancels the upstream request; else the upstream request goes with the caller. cut: the caller's last event when the
+  // upstream breaks; absent: the stream just ends. dropSlow (attach streams): a caller that lets more than SLOW_READER_MAX bytes
+  // pile up unsent is dropped, with its upstream request (the turn goes on).
+  // shortcut: no backpressure toward a slow caller of a message stream (it must be read to the end so the run is recorded); upgrade
+  // if one such stream can outrun its reader by megabytes.
+  async function passSse(req: FastifyRequest, reply: FastifyReply, up: Up, o: { keepReading: boolean; cut?: object; dropSlow?: boolean }) {
+    reply.hijack();
+    const raw = reply.raw;
+    let closed = false;
+    const gone = () => { closed = true; if (!o.keepReading) (up.body as { destroy?: () => void }).destroy?.(); };
+    raw.on("close", gone);
+    if (raw.destroyed) gone(); // left while the agent server was answering: no close event comes
+    raw.on("error", () => {});
+    raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    const out = (s: string) => {
+      if (!s || closed) return;
+      raw.write(s);
+      if (o.dropSlow && raw.writableLength > SLOW_READER_MAX) { raw.destroy(); gone(); }
+    };
+    const dec = new StringDecoder("utf8");
+    let buf = "";
+    try {
+      for await (const chunk of up.body) {
+        buf += typeof chunk === "string" ? chunk : dec.write(chunk);
+        let i: number;
+        while ((i = buf.indexOf("\n\n")) >= 0) { out(publicBlock(buf.slice(0, i)) + "\n\n"); buf = buf.slice(i + 2); }
+      }
+      out(publicBlock(buf + dec.end()));
+    } catch {
+      if (o.cut) out(`data: ${JSON.stringify(o.cut)}\n\n`);
+    }
+    if (!closed) raw.end();
+    logLine(req, 200); // onResponse also fires for hijacked replies; the `logged` WeakSet keeps this to one line
+  }
 
   // PUBLIC_URL may list several addresses (comma-separated): the same gateway behind more than one proxy name.
   const origins = new Set((cfg.login?.publicUrl ?? "").split(",").filter((s) => s.trim()).map((s) => new URL(s.trim()).origin));
@@ -317,8 +354,9 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
-    v1.get<Params>("/sessions/:profile/:id/messages", async (req, reply) => {
-      const r = await ops.history(ctxOf(req), req.params);
+    // ?live=1: while a turn runs, the history up to now instead of waiting for the turn to end.
+    v1.get<Params & { Querystring: { live?: string } }>("/sessions/:profile/:id/messages", async (req, reply) => {
+      const r = await ops.history(ctxOf(req), { ...req.params, ...(req.query.live === "1" ? { live: true } : {}) });
       return reply.code(r.status).send(r.body);
     });
 
@@ -381,31 +419,21 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
           return reply.code(r.status).send(r.body);
         }
 
-        reply.hijack();
-        const raw = reply.raw;
-        let closed = false;
-        raw.on("close", () => { closed = true; });
-        raw.on("error", () => {});
-        raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         // The caller leaving never cancels the upstream request: keep reading so the run is recorded.
-        // shortcut: no backpressure toward a slow caller, upgrade if one stream can outrun its reader by megabytes.
-        const out = (s: string) => { if (s && !closed) raw.write(s); };
-        const dec = new StringDecoder("utf8");
-        let buf = "";
-        try {
-          for await (const chunk of up.body) {
-            buf += typeof chunk === "string" ? chunk : dec.write(chunk);
-            let i: number;
-            while ((i = buf.indexOf("\n\n")) >= 0) { out(publicBlock(buf.slice(0, i)) + "\n\n"); buf = buf.slice(i + 2); }
-          }
-          out(publicBlock(buf + dec.end()));
-        } catch {
-          out(`data: ${JSON.stringify({ type: "error", message: "agent stream interrupted", status: 502 })}\n\n`);
-        }
-        if (!closed) raw.end();
-        logLine(req, 200); // onResponse also fires for hijacked replies; the `logged` WeakSet keeps this to one line
+        await passSse(req, reply, up, { keepReading: true, cut: { type: "error", message: "agent stream interrupted", status: 502 } });
       },
     );
+
+    // Attach to the running turn (the agent server's /stream): 204 without one. Read-only: no usage limit, no audit line; the
+    // caller leaving drops the upstream request (the turn goes on).
+    v1.get<Params>("/sessions/:profile/:id/stream", async (req, reply) => {
+      const up = await ops.attach(ctxOf(req), req.params);
+      if (up.status !== 200 || !up.type.startsWith("text/event-stream")) {
+        const r = await toResult(up);
+        return reply.code(r.status).send(r.body);
+      }
+      await passSse(req, reply, up, { keepReading: false, dropSlow: true });
+    });
 
     const adminOnly = async (req: FastifyRequest) => {
       if (!req.caller!.admin) throw fail(403, "admin only");

@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Md } from "./md.ts";
-import { api, errText, sendStream, unauthorized } from "./api.ts";
+import { api, attachStream, errText, history as readHistory, sendStream, unauthorized } from "./api.ts";
+import { follow, sleep } from "./reattach.ts";
+import type { Phase } from "./reattach.ts";
 import { sendsOnKey, slashMatches } from "./composer.ts";
 import type { Cmd } from "./composer.ts";
 import { SlashMenu, SLASH_ID } from "./SlashMenu.tsx";
@@ -20,10 +22,10 @@ import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 
-type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string; args?: unknown } | { type: "tool_end"; name: string; ok: boolean } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
+type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string; args?: unknown } | { type: "tool_end"; name: string; ok: boolean; error?: string } | { type: "gap" } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
 
 // Marker lines written by history.ts; shown as small notes instead of assistant prose (true = failure).
-const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false };
+const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false, "(앞부분이 생략되었습니다)": false };
 type Seen = { users: number; last: string | undefined };
 type Sent = Seen & { message: string; files: string[]; text: string };
 const userStats = (l: Line[]): Seen => { const u = l.filter((x) => x.role === "user"); return { users: u.length, last: u[u.length - 1]?.text }; };
@@ -58,7 +60,10 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const [fix, setFix] = useState<"retry" | "reload" | null>(null); // retry: check, then resend if it surely did not arrive; reload: load the history again
   const [files, setFiles] = useState<string[]>([]), [uploading, setUploading] = useState(0); // uploaded names for the next message
   const [remote, setRemote] = useState(false); // a turn runs on the server that this page does not stream (reload, other tab, lost connection)
+  const [phase, setPhase] = useState<Phase>("poll"); // while a running turn is followed: wait (no event yet), stream, poll (no stream: waiting for it to end)
   const locked = busy || remote;
+  const gone = useRef(new AbortController()); // aborted when this screen is left: the POST connection of a turn it sent is dropped (the turn runs on), so left sessions pile up no connections
+  useEffect(() => { gone.current = new AbortController(); return () => gone.current.abort(); }, []);
   const pending = useRef<Sent | null>(null); // a send whose outcome is not known yet
   const known = useRef<Seen>({ users: 0, last: undefined }); // the server's user lines as last seen: the baseline a failed send is judged by
   const unsynced = useRef(true); // the server's history was not read since mount or since a failed send: a send reads it first (the baseline)
@@ -73,7 +78,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const [wiki, setWiki] = useState(false);
   const wikiBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => setWiki(false), [base]); // another session: close the viewer
-  const loadHistory = async () => { const h = await api<unknown[] | { messages: unknown[] }>(`${base}/messages`); return toChat(Array.isArray(h) ? h : h.messages); };
+  const loadHistory = async () => toChat(await readHistory(base));
   // The server's history is the truth. A pending failed send is judged against it (retry.ts) and resent only after the button.
   const synced = (server: Line[]) => {
     const p = pending.current, again = resendOk.current;
@@ -93,9 +98,33 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   };
   useEffect(() => {
     let live = true, t: ReturnType<typeof setTimeout> | undefined;
+    const ac = new AbortController(); // ends the attach stream and its waits on unmount and on another session
     setFix(null); setBusy(false);
     if (!pending.current) setErr(""); // a failed send keeps its message while it is checked
-    // Status first: while a turn runs, a history request would wait behind it. Every 3 s until idle; 3 failures in a row end it.
+    // A running turn is followed (reattach.ts): its stream and the history read without waiting. Status failures: 3 in a row end it.
+    const running = async (): Promise<boolean> => {
+      for (let fails = 0;; fails++) {
+        try { return (await api<{ running?: boolean }>(base)).running === true; }
+        catch (e) { if (fails >= 2 || ac.signal.aborted) throw e; await sleep(3000, ac.signal); if (ac.signal.aborted) throw e; }
+      }
+    };
+    const attached = async () => {
+      try {
+        await follow({
+          attach: (on, signal) => attachStream(`${base}/stream`, on, signal),
+          history: async (signal, wait) => toChat(await readHistory(base, { live: !wait, signal })),
+          running,
+          event: (e) => { if (live) onEvent(e); },
+          show: (l) => { if (live) setLines(l); },
+          finish: (l) => { if (live) synced(l); },
+          phase: (p) => { if (live) setPhase(p); },
+          sleep,
+        }, ac.signal);
+        if (live) named();
+      } catch (e) { if (live) { setErr(errText(e)); setFix("reload"); } }
+      if (live) setRemote(false);
+    };
+    // Status first: a plain history request would wait behind a running turn. Every 3 s until idle; 3 failures in a row end it.
     const poll = async (fails: number): Promise<void> => {
       let running: boolean;
       try { running = (await api<{ running?: boolean }>(base)).running === true; }
@@ -106,13 +135,13 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         return;
       }
       if (!live) return;
-      if (running) { setRemote(true); t = setTimeout(() => void poll(0), 3000); return; }
+      if (running) { setRemote(true); setPhase("wait"); await attached(); return; }
       try { const l = await loadHistory(); if (live) synced(l); }
       catch (e) { if (live) { setErr(errText(e)); setFix("reload"); } }
       if (live) setRemote(false);
     };
     void poll(0);
-    return () => { live = false; clearTimeout(t); };
+    return () => { live = false; clearTimeout(t); ac.abort(); };
   }, [base, gen]);
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true), seen = useRef(0); // stick: the view sits at the bottom, so new content follows
@@ -135,12 +164,13 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     const e = raw as Ev;
     if (e.type === "text") setLines((l) => {
       const last = l[l.length - 1];
-      return last?.role === "assistant" ? [...l.slice(0, -1), { ...last, text: last.text + e.delta }] : [...l, { role: "assistant", text: e.delta }];
+      return last?.role === "assistant" && !Object.hasOwn(NOTES, last.text) ? [...l.slice(0, -1), { ...last, text: last.text + e.delta }] : [...l, { role: "assistant", text: e.delta }];
     });
     else if (e.type === "tool_start") { const cmd = toolCmd(e.args); setLines((l) => [...l, { role: "tool", text: `${e.name} ...`, ...(cmd === undefined ? {} : { cmd }) }]); }
+    else if (e.type === "gap") setLines((l) => [...l, { role: "assistant", text: "(앞부분이 생략되었습니다)" }]);
     else if (e.type === "tool_end") setLines((l) => {
       const i = l.map((x) => x.text).lastIndexOf(`${e.name} ...`);
-      return i < 0 ? l : l.map((x, j) => (j === i ? { ...x, text: `${e.name} ${e.ok ? "완료" : "실패"}` } : x));
+      return i < 0 ? l : l.map((x, j) => (j === i ? { ...x, text: `${e.name} ${e.ok ? "완료" : "실패"}`, ...(e.error ? { err: e.error } : {}) } : x));
     });
     else if (e.type === "done") {
       if (e.contextPct !== undefined) setCtx(e.contextPct);
@@ -162,18 +192,23 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       try { const l = await loadHistory(); pending.current = null; synced(l); }
       catch (e) { setErr(errText(e)); setFix("reload"); setBusy(false); return; }
     }
+    if (gone.current.signal.aborted) return; // left while the history was read: nothing is sent, the draft stays
     const p: Sent = { message, files: att, text, ...known.current };
     pending.current = null; failed.current = null; // judged only after it failed, never while it streams
     // a retry keeps the user line already shown
-    if (again === undefined) { setInput(""); setFiles([]); setLines((l) => [...l, { role: "user", text }]); }
-    try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}) }, onEvent); }
-    catch (e) { fail(e as Error); }
+    // saveDraft now: the effect never runs for a screen left right after sending
+    if (again === undefined) { setInput(""); saveDraft(draftKey, ""); setFiles([]); setLines((l) => [...l, { role: "user", text }]); }
+    try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}) }, onEvent, gone.current.signal); }
+    catch (e) { if (gone.current.signal.aborted) return; fail(e as Error); }
     setBusy(false);
     // Failures come from the catch or from an error event; both end here, after the stream settled.
     const f = failed.current as ChatErr | null; // set by fail(); TS cannot see that through the closure
     if (!f) { known.current = { users: p.users + 1, last: text }; lastSent.current = { message, files: att }; }
     else if (f.action === "check") { pending.current = p; unsynced.current = true; recover(false); } // once, automatically; never a resend
-    // The server names an unnamed session after its first message: fetch it so the list and header show it.
+    named();
+  };
+  // The server names an unnamed session after its first message: fetch it so the list and header show it (after a turn sent or followed here).
+  const named = () => {
     if (!session.name) {
       api<SessionMeta[]>(`/v1/sessions?profile=${encodeURIComponent(session.profile)}`)
         .then((l) => { const m = l.find((x) => x.id === session.id); if (m?.name) onMeta(m); }, () => {});
@@ -199,6 +234,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         <details key={i} open className={`tool ${cls}`}>
           <summary><span className="dot" aria-hidden="true" />{l.text.split(" ")[0]}{word && <span>· {word}</span>}</summary>
           {l.cmd && <pre>{l.cmd}</pre>}
+          {l.err && <pre aria-label="실패 까닭">{l.err}</pre>}
         </details>
       );
     }
@@ -234,7 +270,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       </div>
       <div className="chat-foot">
         {away && <button type="button" className="sm to-bottom" aria-label="새 내용으로 이동" onClick={toBottom}>새 내용 ↓</button>}
-        {remote && <p role="status" className="hint">답을 생성하고 있습니다. 끝나면 대화가 나타납니다</p>}
+        {remote && phase !== "stream" && <p role="status" className="hint">{phase === "wait" ? "답변을 준비하고 있습니다" : "답을 생성하고 있습니다. 끝나면 대화가 나타납니다"}</p>}
         {err && <p role="alert" className="alert">{err}{fix && <button type="button" className="sm" disabled={locked} onClick={() => recover(fix === "retry")}>{fix === "retry" ? "다시 시도" : "대화 다시 불러오기"}</button>}</p>}
         <AttachChips files={files} setFiles={setFiles} uploading={uploading} />
         <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>

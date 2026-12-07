@@ -67,7 +67,8 @@ export type Ops = {
   listSessions(ctx: OpCtx, a: { profile: string; lot?: string }): Promise<OpResult>;
   createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string; workspace?: string; group?: string; extraPaths?: { path: string; write?: boolean }[] }): Promise<OpResult>;
   extraPaths(ctx: OpCtx, a: { profile: string }): Promise<OpResult>;
-  history(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
+  history(ctx: OpCtx, a: SessionRef & { live?: boolean }): Promise<OpResult>;
+  attach(ctx: OpCtx, a: SessionRef): Promise<Up>;
   status(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   tasks(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   abort(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
@@ -119,7 +120,7 @@ export async function toResult(up: Up): Promise<OpResult> {
   return { status: up.status, body: j };
 }
 
-// A message stream carries a ping every 15 s, so 60 s of silence means the agent server is gone (a host that lost power sends no reset).
+// A message or attach stream carries a ping every 15 s, so 60 s of silence means the agent server is gone (a host that lost power sends no reset).
 // Other requests may rightly stay silent (history and model wait behind a running turn): they only get TCP keepalive.
 const STREAM_IDLE_MS = 60_000, KEEPALIVE_MS = 15_000;
 function rawRequest(addr: string, token: string, subject: string, method: string, urlPath: string, body?: string, idleMs?: number, extra?: Record<string, string>): Promise<http.IncomingMessage> {
@@ -317,9 +318,17 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
       return toResult(await dispatch(profile, null, c.subject, "GET", `/internal/extra-paths/${profile}`));
     },
 
-    async history(ctx, { profile, id }) {
+    // live: while a turn runs, the agent server asks the agent at once instead of waiting for the turn (an agent's call never sends it).
+    async history(ctx, { profile, id, live }) {
       const c = await loadSession(ctx, profile, id, canUse);
-      return toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages")));
+      return toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : live ? "/messages?live=1" : "/messages")));
+    },
+
+    // The running turn's events from the lease owner (its /stream; 204 without a turn, also from a server that does not own it).
+    // Read-only like status: the same check as history, no usage limit, no audit line.
+    async attach(ctx, { profile, id }) {
+      const c = await loadSession(ctx, profile, id, canUse);
+      return dispatch(profile, id, c.subject, "GET", sUrl(profile, id, "/stream"), undefined, cfg._streamIdleMs ?? STREAM_IDLE_MS);
     },
 
     // Asks the lease owner whether a turn runs; takes no lease and starts no process. An agent server without the field: false.

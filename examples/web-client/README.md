@@ -48,7 +48,8 @@ console.log(reply.text, reply.usage);
 ```
 
 - `agentWeb({ base: "/agent" })`: API가 하위 경로에 붙어 있을 때.
-- 함수: `login`, `logout`, `me`, `profiles`, `sessions`, `createSession`, `deleteSession`, `tasks`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`.
+- 함수: `login`, `logout`, `me`, `profiles`, `sessions`, `createSession`, `deleteSession`, `tasks`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `messages`, `attach`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`.
+- `messages(s, { live })`(기록 읽기, `live`면 도는 답을 기다리지 않고 지금까지)와 `attach(s, onEvent, signal)`(도는 답에 다시 붙기, 없으면 `false`)의 규칙과 사건(`AttachEvent`: `text`, `tool_start`, `tool_end`, `gap`, `end`)은 `examples/agent-api/README.md`의 "기록 읽기와 도는 답에 다시 붙기"와 같다. 세션을 다시 열 때 `attach`를 열면서 `messages(s, { live: true })`로 이전 대화를 그대로 그린다. 첫 사건이 오면 `messages(s, { live: true })`를 한 번 더 읽어 마지막 질문까지만 그리고, 그때까지 모아 둔 사건과 이후 사건을 이어 그린다(답이 막 시작한 때의 기록에는 이번 질문이 아직 없을 수 있어서, 처음 읽은 기록을 자르면 앞 답이 숨는다). `end`가 오면 `messages`로 다시 읽는다. `server.mjs`는 `/v1/` 아래를 모두 넘기고 스트림을 오는 대로 흘려보내므로 `…/stream`도 따로 고칠 것이 없다. 예제 화면(`index.html`)에는 이 기능이 없다.
 - 세션 묶음(`/v1/session-groups`, `PUT …/group`, `createSession`의 `group`)의 규칙과 오류는 `examples/agent-api/README.md`의 "세션 묶음"과 같다(`createSession`의 `workspace`를 주면 묶음의 것보다 그것이 이긴다). 예제 화면(`index.html`)에는 이 기능이 없다. `server.mjs`는 `/v1/` 아래를 모두 넘기므로 따로 고칠 것이 없다.
 - 메시지 JSON 형식은 `examples/agent-api/README.md`와 같다(파일 위쪽의 `@typedef`).
 - 세션의 선택 칸 `parent`, `task`(다른 세션이 일을 맡겨 만든 세션), 맡긴 태스크 목록 `tasks`(`TaskRecord`), 맡겨 만든 세션까지 함께 지우는 `deleteSession`도 `examples/agent-api/README.md`와 같다. `server.mjs`는 `/v1/` 아래를 모두 넘기므로 `…/tasks`도 따로 고칠 것이 없다.

@@ -46,8 +46,8 @@ async function readHead(file: string, max: number): Promise<string> {
 }
 const stoppedError = () => Object.assign(new Error("session stopped"), { statusCode: 503 });
 
-// Test hooks: compile counter and how long to wait for an aborted send to settle.
-export const _internals = { compiles: 0, settleWaitMs: 2000 };
+// Test hooks: compile counter, how long to wait for an aborted send to settle, and for a live history answer.
+export const _internals = { compiles: 0, settleWaitMs: 2000, liveHistoryMs: 3000 };
 
 // Keyed by content: profiles are reloaded on every start, so identity would recompile (and a repeated $id would throw).
 const ajv = new Ajv({ allErrors: true, strict: false, addUsedSchema: false });
@@ -78,7 +78,8 @@ function extractJson(text: string): { value: unknown } | undefined {
 type Waiter = { reject: (e: unknown) => void; cancelled: boolean };
 // The session's current send turn (`inflight`). No Flight: nothing preparing or running (queued turns are not current).
 // No h: preparing (prepare, summary read, process start). h: running on that process. aborted: abort() asked for it, also before h existed.
-type Flight = { h?: AgentHandle; aborted: boolean; crash: () => void };
+// started: settles once h is set or the send settles (never rejects), for a live history read that came before the process.
+type Flight = { h?: AgentHandle; aborted: boolean; crash: () => void; started: Promise<void>; start: () => void };
 const abortedError = () => new ModelError("run aborted"); // what the adapter throws for a run aborted while running
 
 export class SessionRunner {
@@ -110,20 +111,34 @@ export class SessionRunner {
 
   send(message: string, opts: SendOptions = {}): Promise<SendResult> {
     if (opts.noWait && this.pending > 0) return Promise.reject(busy());
-    const flight: Flight = { aborted: false, crash: () => {} };
+    let start = () => {};
+    const flight: Flight = { aborted: false, crash: () => {}, started: new Promise<void>((r) => { start = r; }), start: () => start() };
     // Nothing ahead: the turn is current at once, so an abort that comes before its job starts still reaches it.
     if (this.pending === 0 && !this.stopped) this.inflight = flight;
     const sig = opts.signal;
-    if (!sig) return this.enqueue(() => this.execute(message, opts, flight));
+    if (!sig) return this.enqueue(() => this.execute(message, opts, flight)).finally(flight.start);
     const stop = () => { flight.aborted = true; void flight.h?.abort().catch(() => {}); };
     if (sig.aborted) flight.aborted = true;
     else sig.addEventListener("abort", stop, { once: true });
-    return this.enqueue(() => this.execute(message, opts, flight)).finally(() => sig.removeEventListener("abort", stop));
+    return this.enqueue(() => this.execute(message, opts, flight)).finally(() => { sig.removeEventListener("abort", stop); flight.start(); });
   }
 
-  history(noWait = false): Promise<unknown[]> {
+  // live: while a send turn is current, ask its process at once (Pi answers during a turn, without the text still streaming). A turn
+  // still preparing or starting its process is waited for until it runs on one (not until it ends). No answer within
+  // _internals.liveHistoryMs, or a failure, falls back to the queue as without live; so does no current turn.
+  history(noWait = false, live = false): Promise<unknown[]> {
     if (noWait && this.pending > 0) return Promise.reject(busy());
-    return this.enqueue(async () => (await this.ensure()).history());
+    const queued = () => this.enqueue(async () => (await this.ensure()).history());
+    const f = live ? this.inflight : undefined;
+    if (!f) return queued();
+    if (!f.h) return f.started.then(() => (this.inflight === f && !f.h ? queued() : this.history(noWait, live))); // ended without a process: the next turn, else the queue
+    const h = f.h;
+    if (h !== this.handle) return queued();
+    const direct = h.history();
+    direct.catch(() => {}); // abandoned after the time limit; it still fails when the process exits
+    let t: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((r) => { t = setTimeout(() => r(null), _internals.liveHistoryMs); t.unref(); });
+    return Promise.race([direct, late]).then((m) => m ?? queued(), () => queued()).finally(() => clearTimeout(t));
   }
 
   // One job: RPC on the running process (never starts one) and `commit` (the meta write), so a later start sees the new meta.
@@ -370,6 +385,7 @@ export class SessionRunner {
     const h = await this.ensure();
     stopIfAborted(); // a start in flight is waited for: the process serves the next turn
     flight.h = h;
+    flight.start();
     if (timedOut()) throw new TimeoutError("request timed out");
     opts.onSent?.();
     let text = await h.send(body, emit);

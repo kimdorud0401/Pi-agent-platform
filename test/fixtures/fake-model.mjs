@@ -1,10 +1,12 @@
 // Fake OpenAI-compatible chat-completions server (SSE) for tests.
+// Mode "stall": the answer's first chunk goes out at once, the rest only after release() (a turn held mid-stream).
 import http from "node:http";
 
 export async function startFakeModel() {
   let mode = "ok";
   const bodies = [];
   const toolQueue = [];
+  const held = []; // "stall" answers waiting for release()
   const server = http.createServer((req, res) => {
     let b = "";
     req.on("data", (d) => (b += d));
@@ -32,11 +34,15 @@ export async function startFakeModel() {
         chunk({}, "tool_calls");
       } else {
         chunk({ role: "assistant", content: `reply ${bodies.length} ` });
+        if (mode === "stall") return void held.push(() => { chunk({ content: "from the fake model" }); chunk({}, "stop"); finish(); });
         chunk({ content: "from the fake model" });
         chunk({}, "stop");
       }
-      res.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "fake", choices: [], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } })}\n\n`);
-      res.end("data: [DONE]\n\n");
+      finish();
+      function finish() {
+        res.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "fake", choices: [], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } })}\n\n`);
+        res.end("data: [DONE]\n\n");
+      }
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -49,6 +55,7 @@ export async function startFakeModel() {
     lastBody: () => bodies.at(-1),
     setMode: (m) => void (mode = m),
     queueToolCall: (name, args) => void toolQueue.push({ name, args }),
+    release: () => { for (const f of held.splice(0)) f(); },
     close: () =>
       new Promise((r) => {
         server.close(() => r());

@@ -53,6 +53,7 @@ test("실제 Pi: handle이 던진 오류는 도구 결과에 보이고 tool_end�
   const r = await run(async () => { throw new Error("unknown repository"); });
   assert.ok(r.result.includes("unknown repository"), r.result);
   assert.ok(r.ends.length === 1 && r.ends.every((e: any) => e.name === "code_at" && e.ok === false), JSON.stringify(r.ends));
+  assert.match((r.ends[0] as any).error ?? "", /unknown repository/); // real Pi's tool_execution_end carries the text in result.content
 });
 
 test("실제 Pi: handle이 끝나지 않는 중에 abort하면 send가 aborted로 끝나고 다음 send가 동작", T, async () => {

@@ -2716,6 +2716,7 @@ foreach ($s in 'log-structurer', 'agent-server', 'gateway', 'messenger-bridge') 
 <div class="code"><div class="code-title">PowerShell</div><button type="button" class="copy" aria-label="명령 복사">복사</button><pre><code>npm run setup:pi                  # Pi 런타임. 이미 있으면 건너뜁니다
 npm --prefix desktop ci           # Electron과 electron-builder
 npm --prefix desktop run dist     # 설치 파일 만들기</code></pre></div>
+<p>만들 때마다 버전 번호가 저절로 올라갑니다(0.1.0 &rarr; 0.1.1, 끝자리. 가운데나 앞자리는 <code>-- minor</code>, <code>-- major</code>). 잘 끝난 뒤에는 <code>desktop/package.json</code>과 <code>desktop/package-lock.json</code>을 커밋하고, 실패한 만들기는 번호를 되돌립니다. 설치 파일 이름과 창 제목에 이 번호가 보입니다.</p>
 <ul>
 <li>결과는 <code>desktop\dist\MAGENTA-Cowork-Setup-&lt;버전&gt;.exe</code>입니다(약 187MB, 2026-12-05. npm을 넣은 뒤에는 다시 재지 않았습니다. 포장된 폴더가 약 10.5MB 늘어납니다). 처음 만들 때 실행 파일에 아이콘을 넣는 도구(<code>winCodeSign-2.6.0</code>)를 내려받습니다. 버전은 <code>desktop/package.json</code>의 <code>version</code>입니다.</li>
 <li>웹 화면과 앱 화면은 이 명령이 다시 만듭니다(<code>web/node_modules</code>와 <code>desktop/web/node_modules</code>를 지우고 다시 받습니다). 앱 화면은 <code>resources\app-web\</code>에, 웹 화면은 앱 화면이 없을 때를 위해 <code>resources\platform\web\dist\</code>에 들어갑니다.</li>

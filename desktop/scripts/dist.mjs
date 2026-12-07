@@ -1,10 +1,12 @@
 // Builds the installer: check the sources -> web and app screen builds -> stage the platform and the app screen -> npm ci --omit=dev in the stage -> node.exe and its npm -> electron-builder -> compare stage and package.
-// usage: npm --prefix desktop run dist
+// usage: npm --prefix desktop run dist [-- patch|minor|major]   (default patch)
+// The version number goes up first (desktop/package.json and desktop/package-lock.json); a build that fails afterwards puts both files back. Commit them after a build that worked.
 // Writes in the repo: web/ and desktop/web/ node_modules and dist (the build scripts run npm ci), desktop/stage and desktop/dist (both emptied first).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { lockText, nextVersion, packageText } from "../lib/app-version.mjs";
 import { piPinProblem } from "../lib/pi-pin.mjs";
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -16,6 +18,10 @@ const appWeb = path.join(stage, "app-web");
 const nodeDir = path.join(stage, "node");
 const npmSrc = path.join(path.dirname(process.execPath), "node_modules", "npm");
 const die = (msg) => { console.error(`[dist] ${msg}`); process.exit(1); };
+// Puts package.json and package-lock.json back as they were when the process ends in failure (die, a throw, a failed child, Ctrl-C).
+let undo;
+process.on("exit", (code) => { if (code !== 0) undo?.(); });
+process.on("SIGINT", () => process.exit(130));
 const run = (cmd, args, cwd) => {
   console.log(`[dist] ${cmd} ${args.join(" ")}   (in ${cwd})`);
   const r = spawnSync([cmd, ...args].join(" "), { cwd, stdio: "inherit", shell: true }); // npm and npx are .cmd files on Windows
@@ -24,6 +30,9 @@ const run = (cmd, args, cwd) => {
 
 // Files that are in the stage but may be missing from the package without harm. Name each one here.
 const MAY_BE_MISSING = new Set([".gitkeep"]); // electron-builder drops these empty marker files of dependency test folders
+
+const kind = process.argv[2] ?? "patch";
+if (process.argv.length > 3 || !["patch", "minor", "major"].includes(kind)) die(`unknown argument "${process.argv.slice(2).join(" ")}"; use: npm --prefix desktop run dist [-- patch|minor|major]`);
 
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 19)) die(`this Node is ${process.versions.node}; the node.exe shipped in the installer is this one and the platform needs 22.19 or newer`);
@@ -44,6 +53,15 @@ const git = spawnSync("git", ["status", "--porcelain", "--ignored", "--", ...SOU
 if (git.status !== 0) die(`git status failed (${git.error?.message ?? git.stderr.trim()}); the build checks the staged folders with git`);
 const stray = git.stdout.split("\n").filter((l) => /^(\?\?|!!) /.test(l) && !EXPECTED.has(l));
 if (stray.length) die(`untracked or ignored files in the folders that go into the installer; move or delete them first:\n${stray.join("\n")}`);
+
+const pkgFile = path.join(desktop, "package.json"), lockFile = path.join(desktop, "package-lock.json");
+const pkgBefore = readFileSync(pkgFile, "utf8"), lockBefore = readFileSync(lockFile, "utf8");
+const before = JSON.parse(pkgBefore).version, after = nextVersion(before, kind);
+const pkgAfter = packageText(pkgBefore, after), lockAfter = lockText(lockBefore, after); // both computed before either is written
+undo = () => { writeFileSync(pkgFile, pkgBefore); writeFileSync(lockFile, lockBefore); console.error(`[dist] build failed: version stays ${before}`); };
+writeFileSync(pkgFile, pkgAfter);
+writeFileSync(lockFile, lockAfter);
+console.log(`[dist] version ${before} -> ${after}`);
 
 run("npm", ["run", "build:web"], repo);
 run("npm", ["run", "build:app-web"], repo);
@@ -69,4 +87,5 @@ for (const dir of ["platform", "app-web", "node"]) {
   console.log(`[dist] ${dir} files: stage ${staged.length}, package ${have.size}`);
   if (missing.length) die(`${missing.length} files of stage/${dir} are not in the package:\n${missing.slice(0, 50).join("\n")}${missing.length > 50 ? "\n..." : ""}`);
 }
-console.log("[dist] done: desktop/dist/");
+undo = undefined; // the build worked: the new number stays
+console.log(`[dist] done: desktop/dist/ (version ${after}; commit desktop/package.json and desktop/package-lock.json)`);

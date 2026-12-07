@@ -4160,6 +4160,8 @@ npm --prefix desktop ci           # Electron과 electron-builder
 npm --prefix desktop run dist     # 설치 파일 만들기
 ```
 
+만들 때마다 버전 번호가 저절로 올라갑니다(0.1.0 -> 0.1.1, 끝자리. 가운데나 앞자리는 `-- minor`, `-- major`). 잘 끝난 뒤에는 `desktop/package.json`과 `desktop/package-lock.json`을 커밋하고, 실패한 만들기는 번호를 되돌립니다. 설치 파일 이름과 창 제목에 이 번호가 보입니다.
+
 결과는 `desktop\dist\MAGENTA-Cowork-Setup-<버전>.exe`입니다(이 저장소에서 잰 크기 약 187MB, 2026-12-05. npm을 넣은 뒤(포장된 폴더가 약 10.5MB, 파일 1,740개 늘어남)에는 다시 재지 않았습니다). 처음 만들 때 electron-builder가 실행 파일에 아이콘을 넣는 도구(`winCodeSign-2.6.0`)를 내려받습니다. 버전은 `desktop/package.json`의 `version`입니다.
 
 알아 둘 것:

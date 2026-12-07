@@ -101,6 +101,7 @@
   - *등록 파일이 올바르지 않을 때(`broken`):* 관리 화면은 받은 항목이 없어 lot 항목을 보내지 않고, 서버는 lot을 기본값(위키 켬)으로 되돌립니다. "위키를 켜면 …" 확인이 없고 앱에서는 lot 설정을 보거나 바꿀 수 없습니다. 동작을 바꾸지 않았습니다. lot 설정은 등록 파일 `<데이터 폴더>\nfs\agent\registry\library.json`(데이터 폴더는 `%LOCALAPPDATA%\MagentaCowork`, 또는 `MAGENTA_COWORK_DATA`)을 손으로 고쳐 바꿉니다. `name`이 `lot`인 항목에 `description`, `wiki`, `guide`, `wikiProfile`, `wikiMaxConcurrent`만 쓸 수 있습니다(`source`와 `profiles`는 서버가 거절합니다. `docs/runbook.md` 21장 "참고: 등록부").
 - **밝기는 포트가 바뀐 날 기본값(어두운 화면)으로 보입니다.** 밝기는 창의 `localStorage`(`cowork.theme`)에 있고 그 저장소는 주소(포트 포함)마다 따로입니다. 47080이 쓰이고 있어 다른 포트로 뜬 날에는 고른 밝기가 보이지 않고, 다음에 47080으로 뜨면 돌아옵니다. 시작 카드는 데이터 폴더의 파일이라 포트와 상관없습니다.
 - **앱 화면 폴더가 없으면 창에 웹 화면이 뜹니다.** 앱은 `resources\app-web\index.html`이 없으면 `cowork.env`의 `WEB_DIR` 줄을 지우고 관문이 웹 화면을 내보내게 합니다. 고르는 설정은 없습니다(환경 변수 `MAGENTA_COWORK_APP_SCREEN`은 없앴습니다). 2026-12-05에 포장된 폴더에서 `resources\app-web`의 이름을 바꿔 켜 보니 화면의 문서 제목(<title>)이 `Agent Chat`(웹 화면)이고 `WEB_DIR` 줄이 없었으며, 이름을 되돌리고 켜니 앱 화면과 `WEB_DIR` 줄이 돌아왔습니다.
+- **버전 번호는 만들 때마다 올라갑니다.** 기준 0.1.0은 `desktop-v0.1.0` 표지가 붙은 커밋이고, `npm --prefix desktop run dist`는 만들 때마다(시험으로 만든 것도) `desktop/package.json`과 `desktop/package-lock.json`의 번호를 올립니다. 잘 끝난 만들기 뒤에는 두 파일을 커밋해야 하고, 실패한 만들기는 번호를 되돌립니다. 설치 파일 이름과 창 제목(`MAGENTA Cowork <버전>`)이 이 번호를 따릅니다. **더 새 설치 파일을 옛 설치 위에 깔면 어떻게 되는지는 이 저장소에서 확인하지 않았습니다**(데이터 폴더가 그대로 남는지, 실행 중인 앱을 어떻게 다루는지).
 
 ## 확인하지 않은 것
 

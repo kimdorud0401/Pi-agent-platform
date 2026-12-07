@@ -97,7 +97,7 @@ else {
     session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => allowed(permission, origin));
     const { gateway, agent } = await pickPorts(47080, 47081);
     url = gatewayUrl(gateway);
-    win = new BrowserWindow({ title: TITLE, width: 1280, height: 860, ...(existsSync(windowIcon) ? { icon: windowIcon } : {}), minWidth: 1024, minHeight: 700, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(here, "preload.cjs") } });
+    win = new BrowserWindow({ title: `${TITLE} ${app.getVersion()}`, width: 1280, height: 860, ...(existsSync(windowIcon) ? { icon: windowIcon } : {}), minWidth: 1024, minHeight: 700, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: path.join(here, "preload.cjs") } });
     // The functions of preload.cjs. Only a frame of the gateway's own origin is answered; the starting and failure pages are refused.
     const fromGateway = (e) => { if (URL.parse(e.senderFrame?.url ?? "")?.origin !== url) throw new Error("이 화면에서는 쓸 수 없습니다."); };
     ipcMain.handle("cowork:pick-folder", async (e) => {

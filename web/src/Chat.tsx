@@ -192,10 +192,12 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
       try { const l = await loadHistory(); pending.current = null; synced(l); }
       catch (e) { setErr(errText(e)); setFix("reload"); setBusy(false); return; }
     }
+    if (gone.current.signal.aborted) return; // left while the history was read: nothing is sent, the draft stays
     const p: Sent = { message, files: att, text, ...known.current };
     pending.current = null; failed.current = null; // judged only after it failed, never while it streams
     // a retry keeps the user line already shown
-    if (again === undefined) { setInput(""); setFiles([]); setLines((l) => [...l, { role: "user", text }]); }
+    // saveDraft now: the effect never runs for a screen left right after sending
+    if (again === undefined) { setInput(""); saveDraft(draftKey, ""); setFiles([]); setLines((l) => [...l, { role: "user", text }]); }
     try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}) }, onEvent, gone.current.signal); }
     catch (e) { if (gone.current.signal.aborted) return; fail(e as Error); }
     setBusy(false);

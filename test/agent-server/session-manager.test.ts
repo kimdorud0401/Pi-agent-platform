@@ -559,7 +559,8 @@ test("임대를 잃으면 도는 send에 붙은 구독자는 end를 받고 닫�
   assert.equal(got.filter((t) => t === "end").length, 1);
   assert.equal(got.at(-1), "end");
   assert.equal(m.running("p1", s.id), false);
-  assert.equal(m.attach("p1", s.id, () => assert.fail("no turn left")), null); // the log is gone
+  assert.equal(m.attach("p1", s.id, () => assert.fail("no turn left")), null);
+  assert.equal((m as any).turns.size, 0); // the log itself is gone
 });
 
 test("I4: shell 도구를 컨테이너 없이 허용한 프로파일은 프로세스가 뜰 때마다 경고 한 줄", async () => {

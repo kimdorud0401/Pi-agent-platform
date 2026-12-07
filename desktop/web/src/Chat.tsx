@@ -243,6 +243,8 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
       setBusy(false);
       return;
     }
+    if (gone.current.signal.aborted) { if (again === undefined) saveDraft(draftKey, message); return; } // left while it waited: nothing is sent, the draft stays
+    if (again === undefined) saveDraft(draftKey, ""); // now: the effect never runs for a screen left right after sending
     try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}), ...turnLimit(orchNow.current, session.parent) }, onEvent, gone.current.signal); }
     catch (e) { if (gone.current.signal.aborted) return; fail(e as Error); }
     setBusy(false);

@@ -10,3 +10,4 @@ desktop/web/node_modules
 desktop/node_modules
 desktop/dist
 desktop/stage
+desktop/bundled/pi-subagents/node_modules

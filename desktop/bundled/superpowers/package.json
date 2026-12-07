@@ -1,0 +1,19 @@
+{
+  "name": "superpowers",
+  "version": "7.0.2",
+  "description": "Superpowers skills and runtime bootstrap for coding agents",
+  "keywords": [
+    "pi-package",
+    "skills",
+    "tdd",
+    "debugging",
+    "collaboration",
+    "workflow"
+  ],
+  "license": "MIT",
+  "pi": {
+    "skills": [
+      "./skills"
+    ]
+  }
+}

@@ -13,10 +13,11 @@ nsis:
   perMachine: false
   allowToChangeInstallationDirectory: true
   deleteAppDataOnUninstall: false
-# node_modules gets its own unfiltered entry: under a folder-wide entry electron-builder drops it (and .md, .d.ts, test folders) without a message
+# A top-level node_modules of an entry is dropped without a message (and .md, .d.ts, test folders), so platform and node list it on their own. A nested node_modules (bundled/pi-subagents/node_modules) and dot folders (bundled/superpowers/.pi) are kept by the folder-wide bundled entry; scripts/dist.mjs compares every staged file with the output and fails the build on a miss
 extraResources:
   - { from: stage/platform, to: platform, filter: ["**/*"] }
   - { from: stage/platform/node_modules, to: platform/node_modules, filter: ["**/*"] }
   - { from: stage/app-web, to: app-web, filter: ["**/*"] }
+  - { from: stage/bundled, to: bundled, filter: ["**/*"] }
   - { from: stage/node, to: node, filter: ["**/*"] }
   - { from: stage/node/node_modules, to: node/node_modules, filter: ["**/*"] }

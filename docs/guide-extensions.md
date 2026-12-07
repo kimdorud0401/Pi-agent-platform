@@ -391,3 +391,13 @@ npm install <패키지 이름>@<정확한 버전>
 7. 4장대로 새 세션에서 확인합니다. 프로파일 편집 화면의 **손으로 넣은 확장** 칸에는 `subagent` 폴더가 보입니다. "scout로 이 폴더 구조를 요약해 줘"처럼 부탁하면 도구 사용 표시에 `subagent`가 나옵니다.
 
 **업데이트:** Pi에 새 예제가 나오면 원본과 `extensions/subagent`를 비교해 "이 관문에서 바꾼 것"을 다시 적용하고 `test/contract/subagent-pi.test.ts`를 실제 Pi로 돌린 뒤(`PI_CLI` 설정) 프로파일에 다시 복사합니다.
+
+## 9. 데스크탑 앱의 기본 제공 확장
+
+데스크탑 앱(MAGENTA Cowork)의 자유 프로파일에는 이 안내서의 3-C(공용 폴더의 경로를 `settings.json`에 적기)와 같은 방식으로 앱이 superpowers v7.0.2(확장 `.pi/extensions/superpowers.ts`와 스킬 15개)를 자동으로 붙입니다. pi-subagents 0.90.0(`subagent` 도구 등)도 설치 파일에 들어 있지만 기본으로 꺼져 있습니다(켜는 법은 아래). 확장이 읽히도록 앱이 프로파일의 `piExtensions`를 처음 한 번 `true`로 바꿉니다(2-2장의 "확장 자동 로드"). 관리 화면의 프로파일 확장 탭은 `packages`를 읽기만 하므로 붙은 패키지는 거기서 보이기만 합니다.
+
+- 켜면 Pi 내장 도구(`codemode`, `tool_search`)와 `agent/extensions`에 손으로 넣은 확장도 함께 읽힙니다. superpowers의 확장은 모델 요청마다 안내 글을 끼웁니다.
+- 패키지를 켜고 끄려면 앱을 끄고 `<데이터>\app\bundled-packages.json`의 `packages`에서 그 패키지의 `"on"`을 `true` 또는 `false`로 고친 뒤(pi-subagents에 기록이 없으면 `"pi-subagents": { "on": true }`를 더합니다) 앱을 다시 시작합니다. 켜 두면 하위 에이전트가 끝날 때 플랫폼이 모르는 부모 턴이 시작되어 화면이 갱신되지 않고 그 사이 보낸 메시지가 실패할 수 있으므로 사용자의 책임입니다(`docs/subagent-cautions.md`).
+- 지우려면 위처럼 표식에서 `"on": false`로 끄는 것이 가장 쉽습니다. 손으로 `settings.json`의 `packages`에서 그 항목을 지울 때는 목록을 비운 `"packages": []`로 두면 앱이 다시 넣지 않습니다(`packages` 키째 지우면 새 프로파일로 보아 다시 붙입니다). 표식 파일을 지우면 기본값(superpowers 켬, pi-subagents 끔)이 다시 적용되고 `piExtensions`도 한 번 더 켜질 수 있습니다. pi-subagents에서는 다른 회사 CLI를 띄우는 내장 에이전트 여섯 파일을 뺐습니다.
+- 이 장의 8장(저장소의 `extensions/subagent`)과 pi-subagents는 도구 이름 `subagent`가 겹치므로 같은 프로파일에 함께 두지 않습니다(함께 두었을 때의 결과는 확인하지 않았습니다).
+- 규칙과 위험은 `desktop/README.md`, `docs/desktop-app-cautions.md`, `docs/subagent-cautions.md`.

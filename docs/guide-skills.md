@@ -183,3 +183,11 @@ description: "PDF 보고서를 만들 때 쓴다. 표지, 목차, 요약 순서�
 - **검사에 걸리면** 그 스킬만 건너뛰고 관문은 정상으로 시작합니다. 시작 로그(표준 오류)에 `default skill "<이름>" skipped: <이유>` 한 줄이 남습니다. 링크(심볼릭 링크 등)는 따라가지 않고 건너뜁니다. 보관함이 200개로 가득 차면 남은 기본 스킬은 건너뜁니다.
 - 하나라도 새로 넣었으면 `added <N> default skill(s) to the skill library`가 한 번 남습니다. 모두 이미 있으면 아무것도 남지 않습니다.
 - 넣기에 실패해도(NFS가 읽기 전용일 때 등) 관문은 계속 시작합니다. `default skills not added: <이유>`가 남으면 NFS를 고친 뒤 다시 시작합니다. 관문 두 대가 동시에 시작해도 한 번만 들어갑니다.
+
+## 9. 데스크탑 앱의 기본 제공 스킬
+
+데스크탑 앱(MAGENTA Cowork)의 자유 프로파일에는 이 안내서의 방법(보관함에 올려 붙이기, `agent/skills`에 넣기)을 거치지 않고 obra/superpowers v7.0.2의 스킬 15개가 붙습니다(기본으로 켜져 있음). pi-subagents의 스킬 2개(`council-mode`, `pi-subagents`)는 그 패키지가 기본으로 꺼져 있어 켜기 전에는 붙지 않습니다(`desktop/README.md`). 앱이 `agent/settings.json`의 `packages`에 설치 폴더의 경로를 적을 뿐 프로파일로 복사하지 않습니다(`desktop/README.md`의 "기본 제공 패키지").
+
+- 스킬은 Pi가 모델에 보여 주고 모델이 스스로 고르며, 사용자는 채팅 입력에 `/skill:<이름>`을 손으로 쳐서 부를 수도 있습니다. 앱의 `/` 명령 목록은 프로파일 자신의 `agent/skills`만 나열하므로(`src/gateway/commands.ts`) 이 스킬들은 그 목록에 나오지 않습니다. 이 안내서 4장의 확인 방법으로도 보이지 않습니다.
+- 이름 15개는 `desktop/README.md`에 있습니다. 다른 에이전트용 도구 설명 파일은 뺐습니다(`desktop/bundled/superpowers/SOURCE.md`).
+- 지우려면 `settings.json`의 `packages`에서 그 항목을 지웁니다(앱이 다시 넣지 않음). 주의사항은 `docs/desktop-app-cautions.md`.

@@ -1697,6 +1697,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <li>데이터는 설치 폴더 밖 <code>%LOCALAPPDATA%\MagentaCowork</code>에 둡니다(<code>cowork.env</code>, <code>nfs</code>, <code>logs</code>). 새 판을 덮어 깔아도, 지워도 남습니다.</li>
 <li>준비 확인은 관문 <code>/healthz</code> 200과 에이전트 서버 포트 접속 둘 다입니다. 에이전트 서버는 앱이 강제로 끝난 직후에 다시 켜면 20초 뒤에 듣기 시작합니다(창을 닫아 끄면 실행기가 서버 등록 파일을 지우므로 기다리지 않습니다). 앱의 상태는 <code>starting → ready → stopping → stopped</code>와 <code>failed</code> 하나로 관리하고, 시작에 실패하면 이유와 로그 끝줄, "로그 폴더 열기" 단추를 보입니다.</li>
 <li>처음 켜면 실행기가 프로파일 <code>default</code>(읽기 도구만)와 <code>free</code>(자유 프로파일)를 만듭니다. 모델은 아직 없어, 관리자가 모델 서버를 등록한 뒤 프로파일에서 고릅니다.</li>
+<li>설치 파일에는 남이 만든 Pi 패키지 둘, superpowers와 pi-subagents가 <code>resources\bundled</code>에 들어 있습니다. 앱은 시작할 때 자유 프로파일의 <code>settings.json</code> <code>packages</code>에 superpowers를 경로로 붙이고(복사하지 않음) <code>piExtensions</code>를 한 번 켭니다. pi-subagents는 기본으로 꺼져 있고, 켜고 끄는 것은 데이터 폴더 <code>app\bundled-packages.json</code>의 <code>"on"</code>을 고치는 것입니다(<code>desktop/README.md</code>). 이 패키지를 넣은 설치 파일 만들기는 아직 돌리지 않았습니다.</li>
 </ul>
 <div class="co warn"><b>주의</b>앱은 자유 프로파일을 켠 채로 뜨므로 같은 PC의 다른 계정과 프로그램이 <code>127.0.0.1</code> 포트에 접속할 수 있고, 비밀번호를 바꾸기 전에는 첫 로그인 값이 알려진 값입니다. 설치 파일은 코드 서명이 없습니다. 근거와 한계는 <code>docs/desktop-app-cautions.md</code>, 설계는 <code>docs/superpowers/specs/2026-12-04-desktop-app-design.md</code>, 절차는 운영 안내서 25장과 운영 매뉴얼 15장에 있습니다.</div>
 

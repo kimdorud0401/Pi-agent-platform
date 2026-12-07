@@ -26,7 +26,10 @@ Pi 버전: 앱 화면의 관리 → Pi 버전에서 관리자가 npm 레지스�
 | `lib/readiness.mjs` | 관문 `/healthz`가 200이고 에이전트 서버 포트에 접속되면 준비된 것 |
 | `lib/runner.mjs` | 실행기를 IPC 통로와 함께 띄우고, `"stop"`을 보내고, 늦으면 프로세스 트리를 끝낸다 |
 | `lib/state.mjs` | 앱 상태 하나: `starting → ready → stopping → stopped`, 그리고 `failed` |
-| `lib/layout.mjs` | 설치판과 개발 실행이 다른 유일한 곳: 어떤 `node`, 어떤 npm(설치판 `resources\node\node_modules\npm`, 개발은 PATH의 `node` 옆), 어떤 플랫폼 폴더, 어떤 앱 화면 폴더(설치판 `resources\app-web`, 개발 `desktop/web/dist`)를 쓰는가(`runtimeLayout`). `useAppWeb`은 그 폴더에 `index.html`이 있는지만 본다. 있으면 `cowork.env`의 `WEB_DIR`을 그 폴더로 쓰고, 없으면 `WEB_DIR` 줄을 지워 관문이 웹 화면을 내보내게 한다 |
+| `lib/layout.mjs` | 설치판과 개발 실행이 다른 유일한 곳: 어떤 `node`, 어떤 npm(설치판 `resources\node\node_modules\npm`, 개발은 PATH의 `node` 옆), 어떤 플랫폼 폴더, 어떤 앱 화면 폴더(설치판 `resources\app-web`, 개발 `desktop/web/dist`), 어떤 기본 제공 패키지 폴더(`bundledDir`: 설치판 `resources\bundled`, 개발 `desktop/bundled`)를 쓰는가(`runtimeLayout`). `useAppWeb`은 그 폴더에 `index.html`이 있는지만 본다. 있으면 `cowork.env`의 `WEB_DIR`을 그 폴더로 쓰고, 없으면 `WEB_DIR` 줄을 지워 관문이 웹 화면을 내보내게 한다 |
+| `lib/bundled.mjs` | 자유 프로파일에 기본 제공 패키지를 붙이는 규칙(아래 "기본 제공 패키지"). 파일을 읽고 쓰지만 `electron`은 모르며 던지지 않는다. `attachBundled`, 켜고 끄기 `setBundledOn`, 상태 읽기 `bundledState`, 기본값 `DEFAULT_ON`(superpowers 켬, pi-subagents 끔) |
+| `lib/prune-subagents.mjs`, `scripts/prune-subagents.mjs` | pi-subagents에서 다른 회사 CLI를 띄우는 내장 에이전트 파일 여섯을 지운다(만들기가 부르고, 개발 실행은 손으로 부른다) |
+| `bundled/` | 설치 파일에 실리는 남의 패키지: `superpowers/`(복사해 커밋), `pi-subagents/`(`package.json`과 `package-lock.json`만 커밋), `THIRD-PARTY-NOTICES.md`. `scripts/vendor-superpowers.mjs`가 superpowers를 다시 가져온다 |
 | `web/` | 앱 화면. 자기 `package.json`과 빌드를 가진다. `web/README.md`와 기능 목록 `web/docs/parity.md` |
 | `lib/pages.mjs` | "시작하는 중"(소유자의 스플래시 그림 `pages/splash.webp`를 가운데에, 뒤에 CSS로만 흐르는 별, 스크립트 없음), "끄는 중", 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기", 화면만 못 열었을 때 "다시 열기"). 셋 다 앱 화면과 같은 짙은 바탕 |
 | `pages/splash.webp`, `pages/icon.png`, `build/icon.png` | 소유자의 원본(`brand/`)에서 만든 파생 그림(스플래시, 창의 아이콘, 설치 파일의 아이콘). `build/`는 포장 파일에 들지 않으므로 창은 `pages/icon.png`를 쓴다(`main.mjs`는 설치판과 개발 실행에서 같은 경로). 실행 파일과 설치 파일의 아이콘은 electron-builder가 `build/icon.png`로 넣는다(`electron-builder.yml`의 `signExecutable: false`: 서명만 하지 않는다). `scripts/brand.mjs`가 만든다 |
@@ -58,6 +61,8 @@ npm run build:web             # 웹 화면(web/dist). 앱 화면이 없을 때 �
 npm run build:app-web         # 앱 화면(desktop/web/dist). 없으면 창에 웹 화면이 뜹니다
 npm run setup:pi              # 채팅을 하려면(Pi 런타임)
 npm --prefix desktop ci
+npm --prefix desktop/bundled/pi-subagents ci --ignore-scripts --omit=peer   # pi-subagents를 쓰려면(없으면 그 패키지는 붙지 않습니다)
+node desktop/scripts/prune-subagents.mjs                                     # 설치 파일과 같게 다른 회사 CLI용 에이전트를 지웁니다
 npm --prefix desktop start
 ```
 
@@ -84,14 +89,63 @@ npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 
 2. `tools/pi-runtime/node_modules`가 없으면 `npm run setup:pi`를 안내하고 멈춥니다.
 3. 설치 파일에 들어갈 폴더(`src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`, `web/`, `desktop/web/`, 루트의 `package.json`·`package-lock.json`·`single-node.env.example`)에 git이 모르는 파일(추적하지 않는 파일과 무시하는 파일)이 있으면 그 목록을 보이고 멈춥니다(`git status --porcelain --ignored`). 예외는 npm이 만드는 `tools/pi-runtime/node_modules/`, `web/node_modules/`, `web/dist/`, `desktop/web/node_modules/`, `desktop/web/dist/`뿐입니다. 고쳤지만 커밋하지 않은 파일은 멈추지 않고 고친 그대로 들어갑니다. 그래서 git이 있어야 하고, 저장소가 아닌 폴더에서는 만들 수 없습니다.
 4. `npm run build:web`과 `npm run build:app-web`. 각각 `npm --prefix web ci`, `npm --prefix desktop/web ci`로 `node_modules`를 지우고 다시 받고, `web/dist`와 `desktop/web/dist`를 새로 만듭니다.
-5. `desktop/stage/`를 지우고 `desktop/stage/platform/`에 `src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`(`node_modules` 포함), `web/dist/`, `package.json`, `package-lock.json`, `single-node.env.example`을 복사하고, `desktop/web/dist/`를 `desktop/stage/app-web/`으로 복사한 뒤(플랫폼 폴더 밖입니다. 플랫폼 폴더는 서버 코드 그대로입니다), `stage/platform`에서 `npm ci --omit=dev`를 합니다(저장소의 `node_modules`는 건드리지 않습니다).
+5. `desktop/stage/`를 지우고 `desktop/stage/platform/`에 `src/`, `extensions/`, `skills/`, `tools/single-node.mjs`, `tools/pi-runtime/`(`node_modules` 포함), `web/dist/`, `package.json`, `package-lock.json`, `single-node.env.example`을 복사하고, `desktop/web/dist/`를 `desktop/stage/app-web/`으로 복사한 뒤(플랫폼 폴더 밖입니다. 플랫폼 폴더는 서버 코드 그대로입니다), `stage/platform`에서 `npm ci --omit=dev`를 합니다(저장소의 `node_modules`는 건드리지 않습니다). `desktop/bundled`(`node_modules` 제외)를 `stage/bundled/`로 복사하고 `stage/bundled/pi-subagents`에서 `npm ci --ignore-scripts --omit=peer`를 한 뒤(남의 설치 스크립트는 돌리지 않습니다) `lib/prune-subagents.mjs`로 내장 에이전트 여섯 파일을 지웁니다(하나라도 없으면 패키지 구성이 바뀐 것이므로 멈춥니다). 3단계의 점검에 `desktop/bundled`도 들어가며, 예외는 `desktop/bundled/pi-subagents/node_modules/`입니다.
 6. 이 PC의 `node.exe`를 `desktop/stage/node/node.exe`로, 그 Node에 딸린 npm(`node.exe` 옆의 `node_modules\npm`)을 `desktop/stage/node/node_modules/npm`으로 복사합니다. 앱이 Pi 버전을 설치할 때 쓰는 npm입니다. npm 폴더에 `bin/npm-cli.js`나 `LICENSE`가 없거나, 그 폴더의 `npmrc`가 Node 설치 때의 한 줄(`prefix=${APPDATA}\npm`)이 아니면 1단계 무렵(빌드 전에) 멈춥니다. npm은 그 파일을 명령줄과 상관없이 읽으므로, 만드는 PC에서 그곳에 적은 토큰이나 프록시가 모든 앱에 실려 가지 않게 하려는 것입니다. 이 PC(Node 24.15.0)의 npm은 11.12.1, 파일 1,740개, 10,520,303바이트입니다. npm의 라이선스는 Artistic-2.0이고, 그 `LICENSE`와 의존 패키지(MIT, ISC, Apache-2.0, BlueOak-1.0.0, BSD-2/3-Clause, CC0-1.0, CC-BY-3.0)의 라이선스 파일이 폴더째 함께 들어갑니다(앱이 따로 모아 보이는 고지 목록은 없습니다).
 7. `desktop/dist/`를 지운 뒤(전에 만든 파일이 아래 비교를 통과시키지 않게) electron-builder가 `desktop/dist/MAGENTA-Cowork-Setup-<버전>.exe`(사용자별 NSIS, 서명 없음)를 만듭니다. 실행 파일에는 아이콘과 버전 정보를 넣습니다(서명만 하지 않습니다. `signExecutable: false`). 그 도구(rcedit)는 처음 만들 때 electron-builder가 내려받습니다(`winCodeSign-2.6.0`). 플랫폼은 asar 밖 `resources/platform/`에, 앱 화면은 `resources/app-web/`에, `node.exe`와 npm은 `resources/node/`(`node.exe`, `node_modules/npm/`)에 들어갑니다. 창 코드(`main.mjs`, `preload.cjs`, `lib/`, `pages/`)는 `resources/app.asar` 안에 있습니다.
-8. `stage/platform`과 `dist/win-unpacked/resources/platform`, `stage/app-web`과 `dist/win-unpacked/resources/app-web`, `stage/node`와 `dist/win-unpacked/resources/node`의 파일을 하나씩 견줍니다. electron-builder는 `node_modules`를 말없이 빼는 일이 있어서, 빠진 파일이 있으면 목록을 보이고 실패로 끝냅니다. 빠져도 되는 것은 `scripts/dist.mjs`의 `MAY_BE_MISSING`에 이름으로 적은 것뿐입니다(지금은 의존 패키지의 시험 폴더에 있는 빈 표시 파일 `.gitkeep`).
+8. `stage/platform`과 `dist/win-unpacked/resources/platform`, `stage/app-web`과 `dist/win-unpacked/resources/app-web`, `stage/bundled`와 `dist/win-unpacked/resources/bundled`(점으로 시작하는 폴더 `superpowers/.pi`와 `.md` 파일 포함), `stage/node`와 `dist/win-unpacked/resources/node`의 파일을 하나씩 견줍니다. electron-builder는 `node_modules`를 말없이 빼는 일이 있어서, 빠진 파일이 있으면 목록을 보이고 실패로 끝냅니다. 빠져도 되는 것은 `scripts/dist.mjs`의 `MAY_BE_MISSING`에 이름으로 적은 것뿐입니다(지금은 의존 패키지의 시험 폴더에 있는 빈 표시 파일 `.gitkeep`).
 
 만들기가 저장소에 쓰는 곳은 `web/node_modules`, `web/dist`, `desktop/web/node_modules`, `desktop/web/dist`, `desktop/stage`, `desktop/dist` 여섯입니다. `desktop/dist`, `desktop/stage`, `desktop/node_modules`는 git에 올리지 않습니다.
 
 조용히 설치하려면 `MAGENTA-Cowork-Setup-<버전>.exe /S /D=<설치 폴더>`입니다(`/D=`는 맨 끝에 두고 따옴표를 쓰지 않습니다).
+
+## 기본 제공 패키지 (자유 프로파일)
+
+설치 파일에는 남의 Pi 패키지 둘이 들어 있고, 자유 프로파일(`free`)에는 이 가운데 **superpowers만 기본으로 붙습니다. pi-subagents는 설치 파일에 들어 있지만 기본으로 꺼져 있습니다**(이유와 켜는 방법은 아래). 서버로 운영하는 플랫폼과 `default` 등 다른 프로파일에는 영향이 없습니다. 프로파일로 파일을 복사하지 않고(세션마다 프로파일의 `agent/`가 통째로 복사되므로), `<프로파일>\agent\settings.json`의 `packages`에 설치 폴더의 절대 경로를 문자열로 적습니다(앞으로 가는 빗금). 시작할 때 `profile.json`이 있고 `free: true`일 때만 하며, 첫 실행처럼 프로파일이 아직 없으면 서버가 준비된 직후 창을 열기 전에 한 번 더 합니다(`main.mjs`의 `attachPackages`). 실패(깨진 JSON, 쓰기 오류, 모양이 다른 파일)는 시작을 막지 않고 `logs\bundled.log`에 한 줄 남기고 파일을 그대로 둡니다.
+
+| 패키지 | 버전 | 들어 있는 것 | 붙는 경로 |
+|---|---|---|---|
+| superpowers (obra), 기본 켬 | v7.0.2, 커밋 `22f0b463e7a5e579904dd6211a520321035526f7` | 스킬 15개, Pi 확장 `.pi/extensions/superpowers.ts` | `<bundled>/superpowers` |
+| pi-subagents (nicobailon), 기본 끔 | 0.90.0 (의존 6개: 이름, 버전, 라이선스는 `bundled/THIRD-PARTY-NOTICES.md`) | 확장(`subagent` 도구 등), 스킬 2개, 프롬프트, 내장 에이전트 | `<bundled>/pi-subagents/node_modules/pi-subagents` |
+
+스킬 15개: `brainstorming`, `diagnosing-superpowers`, `dispatching-parallel-agents`, `executing-plans`, `finishing-a-development-branch`, `receiving-code-review`, `requesting-code-review`, `subagent-driven-development`, `systematic-debugging`, `test-driven-development`, `using-git-worktrees`, `using-superpowers`, `verification-before-completion`, `writing-plans`, `writing-skills`.
+
+**기본 동작은 패키지 그대로입니다.** 스킬은 Pi가 `<available_skills>`로 모델에 보여 주고 모델이 스스로 고릅니다. superpowers의 확장은 모델 요청마다 `using-superpowers` 안내 글(4,152자)을 끼웁니다(두 패키지를 모두 켜고 실제 Pi 1.8.0과 가짜 모델로 잰 값. 이전의 4,184자, 4,367자는 정리 전이거나 파일에서 센 값이었습니다). 사용자가 이름으로 부를 때는 채팅 입력에 `/skill:<이름>`을 손으로 칩니다. 앱의 `/` 명령 목록(`src/gateway/commands.ts`)은 프로파일 자신의 `agent/skills`만 나열하므로 기본 제공 스킬은 거기에 나오지 않습니다.
+
+**붙이는 규칙** (패키지마다. 표식 `<데이터>\app\bundled-packages.json`에 앱이 쓴 경로와, 켜고 끈 기록이 있으면 그 상태를 적습니다):
+
+| 상황 | 하는 일 |
+|---|---|
+| 처음, 기록 없음 | 기본값(`DEFAULT_ON`: superpowers 켬, pi-subagents 끔)대로 켜는 것만 `packages` 끝에 더한다 |
+| 켬이고 파일이 온전함 | 항목이 있게 한다. 표식에 적힌 옛 경로(앱을 올리거나 설치 폴더를 옮김)의 항목은 지금 경로로 바꾼다 |
+| 표식에 경로가 있는데 `settings.json`에 없음 | 사용자가 지운 것: 끔으로 기록하고 다시 넣지 않는다. 단 `settings.json`이 없거나 `packages` 목록이 없으면(프로파일을 다시 만들었거나 `nfs` 폴더를 지움) 지운 것으로 보지 않고 처음처럼 붙인다 |
+| 앱의 항목이란 | 표식에 적힌 경로와 같은 항목, 또는 지금 기본 제공 경로와 같은 **경로 문자열**(표식에 경로가 없어도, 표식 파일이 없어도). 필터가 든 객체 모양의 항목은 표식에 그 경로가 적혀 있을 때만 앱 것이고, 아니면 사용자가 직접 적은 것이라 끄거나 온전하지 않아도 지우지 않고 바꾸지도 않는다 |
+| 끔이거나 파일이 온전하지 않음 | 앱의 항목만 뺀다(표식에 경로가 있든 없든, 표식 기록이 `{ "on": false }`든 `{ "path": null, "on": false }`든, 표식 파일이 없어 기본값이 끔이든). 사용자가 직접 적은 객체 항목과 다른 키는 그대로. 온전하지 않은 쪽은 켬 상태를 유지하므로 파일이 돌아오면 다시 붙는다 |
+| 표식의 기록 모양 | `{ "path": 문자열 또는 null, "on": true 또는 false }`이고 둘 다 생략할 수 있다(`path`가 없으면 null). 모양이 틀린 기록(객체가 아님, `on`이 불리언이 아님, `path`가 문자열도 null도 아님)은 `bundled.log`에 한 줄 남기고 기록이 없는 것으로 본다(나머지는 계속 처리한다) |
+| 어느 패키지든 처음 붙음(기본값으로는 superpowers: 그 확장의 안내 글 끼우기에 필요함) | `profile.json`의 `piExtensions`를 한 번 `true`로 하고 표식에 적는다. 이후 관리자가 끄거나 껐다 켜도 다시 켜지 않고 되돌리지도 않는다. 단 `settings.json`에 `packages` 목록이 없을 때(다시 만든 프로파일) 붙이면 처음으로 보고 한 번 더 켠다 |
+| 온전함의 기준 | superpowers: `skills/using-superpowers/SKILL.md`와 `.pi/extensions/superpowers.ts`. pi-subagents: `node_modules/pi-subagents/package.json`과 그 `pi.extensions`가 가리키는 파일, 그리고 옆의 `package-lock.json`의 `packages`에 적힌 모든 패키지의 `node_modules/<이름>/package.json`(잠금 파일이 없거나 읽을 수 없으면 온전하지 않음) |
+
+앱이 설치 폴더가 바뀐 뒤 옛 경로의 항목을 지금 경로로 바꿀 때 사용자가 그 항목에 붙여 둔 필터(객체 모양의 `skills`, `extensions` 등)는 사라집니다(의도한 동작). 코드는 이름이 `free`인 프로파일 폴더만 보고(`profile.json`이 `free: true`여야 함), 그 프로파일이 나중에 자유 프로파일이 아니게 되어도 이미 적힌 항목과 `piExtensions: true`는 그대로 남습니다.
+
+`settings.json`은 임시 파일에 쓴 뒤 이름을 바꾸고(다른 키와 항목은 그대로, 바꿀 것이 없으면 쓰지 않음) 없으면 만듭니다. 켜고 끄는 함수(`setBundledOn`)와 상태 읽기(`bundledState`)는 있지만 아직 화면이 없습니다.
+
+**비용** (실제 Pi 1.8.0과 가짜 모델로 한 PC에서 잰 값입니다. 두 패키지를 모두 켠 상태이고 PC와 모델에 따라 다릅니다): 첫 요청 본문 약 6,311자 → 26,550자. 스킬 목록은 17개(superpowers 15개, `council-mode`, `pi-subagents`)이고 `using-superpowers` 안내 글 4,152자가 모델 요청마다 붙습니다. 세션 시작(만들기에서 첫 사건까지)은 패키지가 없으면 약 0.4초, 둘 다 켜고 컴파일 캐시가 데워져 있으면 약 2~3초, 캐시가 차가우면 4~6초입니다. **superpowers만 켠 상태(기본값)는 마지막 실행에서 재지 않았습니다.** 그래서 그 요청 크기는 적지 않습니다. 앞선 조사에서 superpowers만 켜고(안내 글을 줄이기 전) 잰 세션 시작은 약 0.49초였습니다. 맡긴 일의 자식 세션에도 붙습니다. `piExtensions`를 켜면 Pi 내장 도구(`codemode`, `tool_search`)와 `<프로파일>\agent\extensions`에 손으로 넣어 둔 확장도 함께 읽힙니다.
+
+**pi-subagents를 기본으로 끈 이유** (켜 두고 관찰한 것): `subagent`는 기본이 분리된 백그라운드 실행이고, 자식이 끝나면 확장이 부모 Pi에 새 턴을 스스로 시작시킵니다. 이 턴이 도는 동안 플랫폼은 세션이 돌고 있지 않다고 알리고, 열려 있는 화면은 다시 열거나 새로고침하기 전까지 갱신되지 않으며, 그 사이 보낸 사용자 메시지는 `Agent is already processing`으로 "internal error"가 되어 기록되지 않고, 중단은 자식에도 그 턴에도 듣지 않으며, 자식의 모델 호출과 그 턴은 사용량에 잡히지 않았습니다. 세션을 지우거나 앱의 서버를 멈추면 자식 프로세스는 끝났습니다. pi-subagents 자신의 `asyncByDefault: false` 설정은 문서에 있지만 써 보지 않았습니다. 플랫폼이 Pi가 시작한 턴을 다루기 전까지 켜는 것은 사용자의 책임입니다.
+
+**pi-subagents를 켜고 끄는 방법** (화면은 아직 없습니다): 앱을 끄고 `<데이터>\app\bundled-packages.json`을 열어 `packages`에서 그 패키지의 `"on"`을 `true`(켬) 또는 `false`(끔)로 고치고(기록이 없으면 `"pi-subagents": { "on": true }`를 더합니다) 앱을 다시 시작합니다. 켜면 시작할 때 `settings.json`에 항목이 들어가고, 끄면 파일이 온전해도 항목이 빠집니다(`test/desktop/bundled.test.ts`의 "pi-subagents를 켜는 방법"과 "path가 없는 기록"). 이미 켜져 있는데 켬을 다시 적거나 `path`를 `null`로 적어도 끄면 항목이 빠집니다.
+
+**깨진 파일의 위험** (재현함): 온전함 검사는 파일이 있는지만 봅니다. 검사를 통과한 파일(예: `bundle/index.js`)이 깨져 있으면 그 프로파일의 모든 세션이 502 "agent failed to start"로 실패하고 화면에는 원인이 나오지 않습니다. 고치려면 앱을 다시 설치(복구)하거나, 표식 파일에서 그 패키지를 `"on": false`로 하고 다시 시작합니다(검사가 온전하다고 해도 항목이 빠집니다. 테스트로 확인).
+
+**다른 에이전트용 내용은 뺐습니다.**
+- superpowers: Pi가 읽는 것(`skills/`, `.pi/`, `package.json`, `LICENSE`)만 복사하고, `skills/using-superpowers/references/`의 antigravity, claude-code, codex, gemini, hermes, muse 도구 설명 여섯 파일을 지웠으며, `using-superpowers`의 "Platform Adaptation" 목록은 Pi 줄만, `writing-skills`의 12번 줄은 첫 문장만 남겼습니다. 나머지는 태그와 바이트까지 같고, 지운 파일과 고친 곳 전부는 `bundled/superpowers/SOURCE.md`에 있습니다. 다시 가져오기: `node desktop/scripts/vendor-superpowers.mjs`(임시 폴더에 받아 복사하고 고치며, 기대한 글이 없으면 멈춥니다. 받은 코드는 실행하지 않습니다).
+- pi-subagents: 내장 에이전트 `claude-code`, `codex-exec`, `cursor-agent`와 각각의 `-writer`(`agents/*.md` 여섯 파일)를 지웁니다. 패키지는 내장 에이전트를 `agents/` 폴더를 훑어 찾으므로(`src/agents/agents.js`) 지우면 그 에이전트가 없을 뿐이고, 다른 곳에 기본값으로 이름이 적혀 있지 않습니다(`BUILTIN_AGENT_NAMES`는 런타임 에이전트의 이름 충돌 검사에만 쓰입니다). 그래서 설치된 패키지는 이 파일들만 레지스트리 압축 파일과 다릅니다. 외부 CLI 실행 코드(`src/runs/shared/*-adapter.js`)는 그대로이므로 사용자가 직접 쓴 에이전트 정의가 `runner: external-cli`를 지정하면 여전히 그 CLI를 띄울 수 있습니다. 또 pi-subagents는 에이전트 정의를 앱 데이터 폴더 밖(`%USERPROFILE%.agents`, 프로파일의 `agent/agents/`, 믿은 프로젝트의 `.agents/`, 전역 npm 패키지)에서도 읽으므로 거기서도 그런 정의가 들어올 수 있습니다(`docs/desktop-app-cautions.md`). 설치 파일을 만들 때의 번들용 `npm ci`는 만드는 PC의 npm 설정을 따르고(플랫폼 단계와 같음), 무결성은 잠금 파일이 고정합니다.
+- pi-subagents 버전을 올릴 때: `bundled/pi-subagents/package.json`의 버전을 고치고 빈 설정 파일(`--userconfig`)과 임시 `--cache`로 `npm install --package-lock-only --ignore-scripts --omit=peer`를 돌려 잠금 파일을 다시 만들고, 모든 항목에 레지스트리 주소와 무결성 값이 있는지, `THIRD-PARTY-NOTICES.md`의 버전과 라이선스, 지울 파일 목록(`lib/prune-subagents.mjs`)이 그대로 맞는지 봅니다.
+
+**지우려면**: 가장 쉬운 길은 위처럼 표식에서 `"on": false`로 끄는 것입니다. 손으로 `settings.json`의 `packages`에서 그 항목을 지울 때는 목록을 비운 `"packages": []`로 두세요. 앱이 다음 시작부터 다시 넣지 않고 표식에 끔으로 남깁니다(표식에 경로가 적혀 있을 때). `packages` 키째 지우면 새 프로파일로 보아 다시 붙이고 `piExtensions`도 한 번 더 켭니다. 관리 화면의 프로파일 확장 탭은 `packages`를 읽기만 합니다. 다시 붙이려면 표식에서 그 패키지를 `"on": true`로 합니다.
+
+**표식 파일을 지우면**(시험으로 확인): 켜고 끈 기록과 경로 기록이 모두 없어지므로 기본값(superpowers 켬, pi-subagents 끔)이 다시 적용됩니다. pi-subagents의 경로 문자열 항목은 빠지고(끈 것을 켜 두었던 사람도 다시 켜야 합니다), superpowers는 이미 있으면 그대로 두고 없으면 다시 넣으며, 필터가 든 객체 항목은 건드리지 않습니다. `piExtensions`는 표식의 "한 번 켰음" 기록도 없어져 다시 켜질 수 있습니다(관리자가 꺼 두었어도 붙은 것이 있으면 한 번 더 `true`가 됩니다).
+
+**확인한 것과 확인하지 않은 것**: 두 패키지를 넣은 설치 파일은 0.1.2에서 만들어 보았습니다(2026-12-07). `stage/bundled`와 포장된 `resources/bundled`의 파일 수가 1,416개로 같았고, 점 폴더 `superpowers/.pi`, 스킬 15개, 중첩된 `node_modules`가 들어 있으며 pi-subagents의 내장 에이전트는 정리한 뒤의 7개만 남았습니다. 설치 파일을 실행해 깔아 보는 것과 설치한 앱(Electron 창)에서의 동작은 확인하지 않았습니다. 이 규칙으로 실제 Pi에서 두 패키지가 읽히는 것은 설치 파일이 아니라 앞선 실행에서 한 PC로만 보았습니다. 위험은 `docs/desktop-app-cautions.md`에 있습니다.
 
 ## 데이터 폴더
 
@@ -103,6 +157,8 @@ npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 
 | `nfs\` | `NFS_ROOT`. 프로파일, 세션, 계정, 서버 등록 등 모든 상태(`nfs\agent\`) |
 | `logs\runner.log` | 실행기의 출력(앱이 이어 씁니다) |
 | `logs\<서비스>.log` | 서비스별 실행 로그(`RUN_LOG_DIR`) |
+| `logs\bundled.log` | 기본 제공 패키지를 붙이다 생긴 문제 한 줄(시각 포함). 문제가 없으면 없습니다 |
+| `app\bundled-packages.json` | 앱이 자유 프로파일 `settings.json`에 써 넣은 경로와 켜고 끈 기록, `piExtensions`를 켠 적이 있는지(위 "기본 제공 패키지") |
 | `logs\pi-versions.log` | Pi 버전 설치·삭제의 기록과 npm의 출력(실패하면 npm 디버그 로그의 끝). 1MiB를 넘으면 다음 작업 때 끝 256KiB만 남깁니다 |
 | `nfs\agent\runtime\pi\<버전>\` | 설치된 Pi 버전. 앱에 포함된 버전은 실행기가 처음 켤 때 복사하고, 다른 버전은 관리 → Pi 버전에서 설치합니다. 버전 하나에 약 125MB(파일 약 16,000개) |
 | `app\npm\` | Pi 버전을 설치하는 동안만 있는 npm의 집 폴더, 캐시, 빈 설정 파일. 끝나면 지웁니다 |

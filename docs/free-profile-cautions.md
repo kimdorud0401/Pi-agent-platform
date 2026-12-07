@@ -45,6 +45,12 @@
   - *알아차리는 법:* 자식은 관문을 거치지 않고 에이전트 서버가 직접 만듭니다. 그래서 감사 로그에 `session_paths`(`"free": "1"`) 줄이 없습니다. 대신 에이전트 서버 로그에 자식마다 `delegate profile=<프로파일> parent=<부모 id> child=<자식 id> owner=<URL 인코딩한 소유자>` 한 줄이 남고, 자식이 시작할 때 `session <프로파일>/<id> started as a free profile: no path guard, every tool`도 남습니다. 세션 정보의 `parent`로 자식을 가려냅니다.
   - *할 일:* 자유 프로파일 세션의 감사를 볼 때 에이전트 서버 로그의 `delegate` 줄도 모읍니다. 이 기능이 필요 없으면 `ALLOW_ORCHESTRATION`을 지웁니다. 부모 세션을 지우면 자식 세션도 함께 지워집니다. 남은 위험은 `docs/orchestration-cautions.md`에 있습니다.
 
+## 받아들인 위험: 데스크탑 앱이 붙이는 패키지
+
+- **데스크탑 앱의 자유 프로파일에는 남의 패키지 superpowers가 기본으로 붙습니다. pi-subagents는 설치 파일에 들어 있지만 기본으로 꺼져 있습니다.**
+  - *무슨 일:* 앱이 시작할 때 `profile.json`이 `free: true`인 프로파일의 `agent/settings.json` `packages`에 설치 폴더의 경로(기본은 superpowers 하나)를 적고 `piExtensions`를 한 번 켭니다(superpowers의 확장이 읽히려면 필요). 남의 확장과 지시문이 이 문서의 모든 권한(경로 차단 없음, 모든 도구)으로 돕고, Pi 내장 도구(`codemode`, `tool_search`)와 `agent/extensions`에 손으로 넣은 확장도 읽힙니다. 첫 요청 본문과 세션 시작 시간이 늘어납니다. pi-subagents를 켜는 것(표식 파일의 `"on": true`, `desktop/README.md`)은 사용자의 책임입니다. 플랫폼이 모르는 부모 턴이 생깁니다(`docs/subagent-cautions.md`). 서버로 운영하는 플랫폼과 다른 프로파일에는 적용되지 않습니다.
+  - *범위:* 코드는 이름이 `free`인 프로파일 폴더만 보고(`profile.json`이 `free: true`여야 함), 그 프로파일이 나중에 자유 프로파일이 아니게 되어도 적힌 항목과 `piExtensions: true`는 남습니다.
+  - *알아차리는 법·할 일·비용 수치:* `docs/desktop-app-cautions.md`와 `desktop/README.md`의 "기본 제공 패키지".
 ## 운영자가 할 일
 
 - 단일 노드 실행기(`tools/single-node.mjs`)는 설정 파일에 `ALLOW_FREE_PROFILES=1`이 있으면 처음 켤 때 자유 프로파일 `free`를 `default`와 함께 만듭니다(`<NFS>/agent/profiles/`가 비어 있고 `<NFS>/agent/.default-profiles`가 없을 때만, runbook 16장). 그 설정을 켠 사람이 자유 프로파일을 받는 것이 아니면 켜기 전에 확인합니다. 모델은 아직 없는 `internal/unset`이라 모델을 고르기 전에는 Pi가 뜨지 못합니다. 세션을 열거나 메시지를 보내면 502 `agent failed to start`이고, 까닭은 에이전트 서버 로그의 `Model "internal/unset" not found`에만 있습니다(데스크탑 앱에서 확인, runbook 25장).

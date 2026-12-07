@@ -1,4 +1,4 @@
-// Builds the installer: check the sources -> web and app screen builds -> stage the platform and the app screen -> npm ci --omit=dev in the stage -> node.exe and its npm -> electron-builder -> compare stage and package.
+// Builds the installer: check the sources -> web and app screen builds -> stage the platform, the app screen and the bundled packages -> npm ci --omit=dev in the stage (and --ignore-scripts --omit=peer for pi-subagents) -> node.exe and its npm -> electron-builder -> compare stage and package.
 // usage: npm --prefix desktop run dist [-- patch|minor|major]   (default patch)
 // The version number goes up first (desktop/package.json and desktop/package-lock.json); a build that fails afterwards puts both files back. Commit them after a build that worked.
 // Writes in the repo: web/ and desktop/web/ node_modules and dist (the build scripts run npm ci), desktop/stage and desktop/dist (both emptied first).
@@ -8,12 +8,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { lockText, nextVersion, packageText } from "../lib/app-version.mjs";
 import { piPinProblem } from "../lib/pi-pin.mjs";
+import { PRUNED_FILES, pruneSubagents } from "../lib/prune-subagents.mjs";
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repo = path.resolve(desktop, "..");
 const stage = path.join(desktop, "stage");
 const platform = path.join(stage, "platform");
 const appWeb = path.join(stage, "app-web");
+const bundled = path.join(stage, "bundled");
 // The app installs other Pi versions with this npm and node.exe (desktop/lib/pi-manager.mjs): the layout of a Node install, node.exe beside node_modules/npm.
 const nodeDir = path.join(stage, "node");
 const npmSrc = path.join(path.dirname(process.execPath), "node_modules", "npm");
@@ -47,8 +49,8 @@ const piDir = path.join(repo, "tools", "pi-runtime");
 const piProblem = piPinProblem(readVersion(path.join(piDir, "package.json"), "dependencies")?.["@earendil-works/pi-coding-agent"], readVersion(path.join(piDir, "node_modules", "@earendil-works", "pi-coding-agent", "package.json"), "version"));
 if (piProblem) die(piProblem);
 // A stray file in a staged folder (or in web/ or desktop/web/, which build the two screens) would ship in the installer. Changed tracked files are built as they are.
-const SOURCES = ["src", "extensions", "skills", "tools/single-node.mjs", "tools/pi-runtime", "web", "desktop/web", "package.json", "package-lock.json", "single-node.env.example"];
-const EXPECTED = new Set(["!! tools/pi-runtime/node_modules/", "!! web/node_modules/", "!! web/dist/", "!! desktop/web/node_modules/", "!! desktop/web/dist/"]); // installed and built by npm, then staged
+const SOURCES = ["desktop/bundled", "src", "extensions", "skills", "tools/single-node.mjs", "tools/pi-runtime", "web", "desktop/web", "package.json", "package-lock.json", "single-node.env.example"];
+const EXPECTED = new Set(["!! tools/pi-runtime/node_modules/", "!! web/node_modules/", "!! web/dist/", "!! desktop/web/node_modules/", "!! desktop/web/dist/", "!! desktop/bundled/pi-subagents/node_modules/"]); // installed and built by npm, then staged
 const git = spawnSync("git", ["status", "--porcelain", "--ignored", "--", ...SOURCES], { cwd: repo, encoding: "utf8" });
 if (git.status !== 0) die(`git status failed (${git.error?.message ?? git.stderr.trim()}); the build checks the staged folders with git`);
 const stray = git.stdout.split("\n").filter((l) => /^(\?\?|!!) /.test(l) && !EXPECTED.has(l));
@@ -73,6 +75,12 @@ for (const p of ["src", "extensions", "skills", "package.json", "package-lock.js
 }
 cpSync(path.join(desktop, "web", "dist"), appWeb, { recursive: true }); // outside platform/, which stays the server as it is
 run("npm", ["ci", "--omit=dev"], platform); // in the stage, never in the repo
+// Third-party packages by path (desktop/lib/bundled.mjs): the vendored superpowers as it is; pi-subagents is installed from its lock file in the stage (a dev run's node_modules is left out).
+cpSync(path.join(desktop, "bundled"), bundled, { recursive: true, filter: (src) => !path.relative(path.join(desktop, "bundled"), src).split(path.sep).includes("node_modules") });
+run("npm", ["ci", "--ignore-scripts", "--omit=peer"], path.join(bundled, "pi-subagents")); // no install scripts of third-party code run
+// The built-in agents that start other vendors' CLIs (claude, codex, cursor) are not shipped. Fewer than expected means the package layout changed.
+const pruned = pruneSubagents(path.join(bundled, "pi-subagents", "node_modules", "pi-subagents"));
+if (pruned.length !== PRUNED_FILES.length) die(`pruned ${pruned.length} of ${PRUNED_FILES.length} pi-subagents agent files; the package layout changed, review desktop/lib/prune-subagents.mjs`);
 mkdirSync(path.join(nodeDir, "node_modules"), { recursive: true });
 copyFileSync(process.execPath, path.join(nodeDir, "node.exe"));
 cpSync(npmSrc, path.join(nodeDir, "node_modules", "npm"), { recursive: true }); // with its LICENSE (Artistic-2.0) and its dependencies' licence files
@@ -81,7 +89,7 @@ rmSync(path.join(desktop, "dist"), { recursive: true, force: true }); // an earl
 run("npx", ["--no-install", "electron-builder", "--win", "nsis"], desktop);
 
 const list = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(path.join(dir, e.name), base) : [path.relative(base, path.join(dir, e.name))]));
-for (const dir of ["platform", "app-web", "node"]) {
+for (const dir of ["platform", "app-web", "bundled", "node"]) {
   const staged = list(path.join(stage, dir)), have = new Set(list(path.join(desktop, "dist", "win-unpacked", "resources", dir)));
   const missing = staged.filter((f) => !have.has(f) && !MAY_BE_MISSING.has(path.basename(f)));
   console.log(`[dist] ${dir} files: stage ${staged.length}, package ${have.size}`);

@@ -1,8 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "electron";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isAdmin } from "./lib/admin-check.mjs";
+import { attachBundled, droppedLines } from "./lib/bundled.mjs";
 import { readCards, writeCards } from "./lib/cards-file.mjs";
 import { runtimeLayout, useAppWeb } from "./lib/layout.mjs";
 import { failedPage, startingPage, stoppingPage, tailOf } from "./lib/pages.mjs";
@@ -24,6 +25,12 @@ const pageFile = path.join(dataDir, "app", "page.html"); // the starting, stoppi
 const here = path.dirname(fileURLToPath(import.meta.url));
 const windowIcon = path.join(here, "pages", "icon.png"); // under pages/, which the packaged app ships (build/ is not in files); win.icon in electron-builder.yml keeps build/icon.png for the installer
 const layout = runtimeLayout({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, repoDir: path.resolve(here, "..") });
+const freeProfileDir = path.join(nfsDir(dataDir), "agent", "profiles", "free");
+// Gives the free profile the bundled packages (a path in its settings.json). Never throws; a problem is one line in logs/bundled.log.
+const attachPackages = () => {
+  const log = (line) => { try { appendFileSync(path.join(logDir, "bundled.log"), `${new Date().toISOString()} ${line}\n`); } catch {} };
+  for (const line of droppedLines(attachBundled({ bundledDir: layout.bundledDir, profileDir: freeProfileDir, markerFile: path.join(dataDir, "app", "bundled-packages.json"), log }))) log(line);
+};
 const pi = piManager({ dataDir, nfsRoot: nfsDir(dataDir), workDir: path.join(dataDir, "app"), logFile: path.join(logDir, "pi-versions.log"), nodeExe: layout.nodeExe, npmCli: layout.npmCli, bundled: bundledVersion(layout.platformDir) });
 app.setPath("userData", path.join(dataDir, "electron")); // before ready: later, Electron makes an empty folder under %APPDATA%
 
@@ -73,6 +80,9 @@ async function boot(gatewayPort, agentPort) {
   const own = useAppWeb({ appWebDir, exists: existsSync });
   const text = readFileSync(envFile, "utf8");
   writeFileSync(envFile, own ? setKeys(text, ownedSettings(dataDir, gatewayPort, agentPort, appWebDir)) : setKeys(removeKeys(text, ["WEB_DIR"]), ownedSettings(dataDir, gatewayPort, agentPort)));
+  // Before the runner: a profile from an earlier run gets its packages before any session starts. A first run has no profile yet; it is done again once the server (which creates it) is ready.
+  const hadProfile = existsSync(path.join(freeProfileDir, "profile.json"));
+  attachPackages();
   runner = startRunner({ nodeExe, platformDir, envFile, logFile: runnerLog, cwd: dataDir });
   runner.exited.then(({ code, signal }) => {
     const before = state;
@@ -80,7 +90,7 @@ async function boot(gatewayPort, agentPort) {
     if (state === "failed" && before !== "failed") fail(`서버 프로그램이 끝났습니다(${code ?? signal}).`);
   });
   const result = await waitReady({ gatewayPort, agentPort, timeoutMs: READY_TIMEOUT_MS, runnerGone: () => runner?.exit() != null });
-  if (result === "ready") { send("ready"); if (state === "ready") openApp(); }
+  if (result === "ready") { send("ready"); if (state === "ready") { if (!hadProfile) attachPackages(); openApp(); } }
   else if (result === "timeout" && state === "starting") { send("timeout"); fail(`${READY_TIMEOUT_MS / 1000}초 안에 서버가 준비되지 않았습니다.`); runner.stop(); }
 }
 

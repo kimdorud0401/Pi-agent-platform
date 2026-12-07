@@ -122,6 +122,7 @@
 ## 자유 프로파일의 위험
 
 - 자식 세션도 자유 프로파일의 세션입니다. `docs/free-profile-cautions.md`의 위험(경로 차단 없음, 모든 도구, 서버 계정 권한)이 그대로 적용됩니다. 자식은 다시 나눠 맡기지 못합니다.
+- 데스크탑 앱의 자유 프로파일에는 pi-subagents의 `subagent`가 기본으로 붙어 같은 일을 하는 도구가 둘이고(`delegate`와 `subagent`), 맡긴 일의 자식 세션도 같은 프로파일이라 `subagent`를 받습니다. `subagent`의 하위 에이전트는 이 문서의 한도(`ORCH_MAX_PARALLEL` 등)와 사용량 집계에 들지 않을 것으로 봅니다(추정, 확인하지 않음). `docs/subagent-cautions.md`.
 
 ## 확인하지 않은 것
 

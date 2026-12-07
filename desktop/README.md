@@ -31,7 +31,8 @@ Pi 버전: 앱 화면의 관리 → Pi 버전에서 관리자가 npm 레지스�
 | `lib/pages.mjs` | "시작하는 중"(소유자의 스플래시 그림 `pages/splash.webp`를 가운데에, 뒤에 CSS로만 흐르는 별, 스크립트 없음), "끄는 중", 실패 쪽(이유, 로그 끝줄, "로그 폴더 열기", 화면만 못 열었을 때 "다시 열기"). 셋 다 앱 화면과 같은 짙은 바탕 |
 | `pages/splash.webp`, `pages/icon.png`, `build/icon.png` | 소유자의 원본(`brand/`)에서 만든 파생 그림(스플래시, 창의 아이콘, 설치 파일의 아이콘). `build/`는 포장 파일에 들지 않으므로 창은 `pages/icon.png`를 쓴다(`main.mjs`는 설치판과 개발 실행에서 같은 경로). 실행 파일과 설치 파일의 아이콘은 electron-builder가 `build/icon.png`로 넣는다(`electron-builder.yml`의 `signExecutable: false`: 서명만 하지 않는다). `scripts/brand.mjs`가 만든다 |
 | `scripts/brand.mjs` | `npm --prefix desktop run brand`: `brand/`의 원본에서 파생 그림을 다시 만든다(`sharp` 필요, 개발 의존). 결과는 커밋하므로 빌드에는 `sharp`가 필요 없다 |
-| `scripts/dist.mjs` | 설치 파일을 만드는 명령 |
+| `lib/app-version.mjs` | 만들 때 올리는 버전 번호: 다음 번호(`nextVersion`)와 `package.json`·`package-lock.json`의 새 글(`packageText`, `lockText`). 파일은 읽고 쓰지 않는 순수 함수 |
+| `scripts/dist.mjs` | 설치 파일을 만드는 명령(버전 번호도 올린다) |
 | `electron-builder.yml` | 포장 설정 |
 
 `lib/`는 `electron`을 가져오지 않으므로 루트 `npm test`가 `test/desktop/`에서 그대로 시험합니다.
@@ -70,10 +71,14 @@ MAGENTA_COWORK_DATA='C:\Users\me\Temp\mc-data' npm --prefix desktop start   # Po
 
 ```sh
 npm --prefix desktop ci
-npm --prefix desktop run dist
+npm --prefix desktop run dist             # 끝자리를 올립니다: 0.1.0 -> 0.1.1
+npm --prefix desktop run dist -- minor    # 가운데를 올리고 끝자리는 0으로: 0.1.1 -> 0.2.0
+npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 0으로: 0.2.0 -> 1.0.0
 ```
 
-순서는 다음과 같습니다. 어느 단계든 실패하면 거기서 멈춥니다.
+**버전 번호.** 만들 때마다 번호가 저절로 올라갑니다(시험으로 만든 것도 올라갑니다). 기준은 `desktop-v0.1.0` 표지가 붙은 커밋의 0.1.0이고, 그 뒤 첫 판이 0.1.1입니다. `patch`, `minor`, `major` 밖의 인자는 아무것도 쓰기 전에 오류로 멈춥니다. 새 번호는 `desktop/package.json`의 `version`과 `desktop/package-lock.json` 맨 위의 두 `version`(최상위와 `packages[""]`)에 쓰고(들여쓰기와 줄 끝은 그대로), `[dist] version 0.1.0 -> 0.1.1`로 보입니다. 설치 파일 이름(`MAGENTA-Cowork-Setup-<버전>.exe`)과 창 제목(`MAGENTA Cowork 0.1.1`)이 이 번호를 따릅니다. 번호가 올라간 `package.json`과 `package-lock.json`은 만들기가 잘 끝난 뒤 **커밋해야 합니다**(안 하면 다음에 만들 때 같은 번호를 다시 씁니다). 아래 점검이 끝난 뒤 `npm run build:web` 앞에서 올리고, 그 뒤 어느 단계든 실패하면(멈춤, 예외, 자식 명령의 실패, Ctrl-C) 두 파일을 만들기 전 글 그대로 되돌리고 `[dist] build failed: version stays 0.1.0`을 보인 뒤 실패로 끝납니다. 실패한 만들기는 번호를 쓰지 않습니다.
+
+순서는 다음과 같습니다. 어느 단계든 실패하면 거기서 멈춥니다. 1~3은 번호를 올리기 전이고, 올리는 일은 3과 4 사이입니다.
 
 1. 이 PC의 Node가 22.19 이상인지 봅니다. 설치 파일에 들어가는 `node.exe`가 이 Node이기 때문입니다.
 2. `tools/pi-runtime/node_modules`가 없으면 `npm run setup:pi`를 안내하고 멈춥니다.

@@ -145,7 +145,7 @@ npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 
 
 **표식 파일을 지우면**(시험으로 확인): 켜고 끈 기록과 경로 기록이 모두 없어지므로 기본값(superpowers 켬, pi-subagents 끔)이 다시 적용됩니다. pi-subagents의 경로 문자열 항목은 빠지고(끈 것을 켜 두었던 사람도 다시 켜야 합니다), superpowers는 이미 있으면 그대로 두고 없으면 다시 넣으며, 필터가 든 객체 항목은 건드리지 않습니다. `piExtensions`는 표식의 "한 번 켰음" 기록도 없어져 다시 켜질 수 있습니다(관리자가 꺼 두었어도 붙은 것이 있으면 한 번 더 `true`가 됩니다).
 
-**확인하지 않은 것**: 두 패키지를 넣은 설치 파일 만들기는 아직 돌리지 않았습니다(`npm --prefix desktop run dist`, 아래 단계 5와 8의 `stage/bundled` 복사와 비교는 코드와 문서로만 있습니다. 이 빌드에서 `extraResources`는 `stage/bundled` 폴더 전체 한 줄로 줄였고 중첩된 `node_modules`와 점 폴더가 포장에 남는지는 빌드 때 `dist.mjs`의 비교가 알려 줍니다). 설치 파일 만들기(`stage/bundled`, `extraResources`, 점 폴더와 `.md` 파일이 포장에 남는지)와 설치한 앱에서의 동작, 이 규칙으로 실제 Pi에서 두 패키지가 읽히는 것은 앞선 실행에서 한 PC에서만 보았습니다. 위험은 `docs/desktop-app-cautions.md`에 있습니다.
+**확인한 것과 확인하지 않은 것**: 두 패키지를 넣은 설치 파일은 0.1.2에서 만들어 보았습니다(2026-12-07). `stage/bundled`와 포장된 `resources/bundled`의 파일 수가 1,416개로 같았고, 점 폴더 `superpowers/.pi`, 스킬 15개, 중첩된 `node_modules`가 들어 있으며 pi-subagents의 내장 에이전트는 정리한 뒤의 7개만 남았습니다. 설치 파일을 실행해 깔아 보는 것과 설치한 앱(Electron 창)에서의 동작은 확인하지 않았습니다. 이 규칙으로 실제 Pi에서 두 패키지가 읽히는 것은 설치 파일이 아니라 앞선 실행에서 한 PC로만 보았습니다. 위험은 `docs/desktop-app-cautions.md`에 있습니다.
 
 ## 데이터 폴더
 

@@ -28,3 +28,34 @@ test("명령 목록: 템플릿+스킬(본문 없음), 잘못된 스킬·심볼�
   addProfile(e, "old", { runtimeVersion: "1.4.0" });
   assert.deepEqual((await e.call("GET", "/v1/profiles/old/commands", e.k.admin)).json, []);
 });
+
+test("명령 목록: 로컬 경로 패키지의 스킬(문자열·객체·manifest·관례 폴더), 링크·잘못된 항목·비로컬 제외, 프로파일 스킬 우선, 관리자 응답", async (t) => {
+  const e = await mkEnv();
+  addProfile(e, "m", { runtimeVersion: "1.5.2" });
+  const ag = path.join(e.p.profileDir("m"), "agent");
+  const put = (f: string, text: string) => { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, text); };
+  const tmp = path.join(e.p.profileDir("m"), "..", "pkgs");
+  const conv = path.join(tmp, "conv"), man = path.join(tmp, "man"), off = path.join(tmp, "off"), junk = path.join(tmp, "junk");
+  put(path.join(ag, "skills", "mine", "SKILL.md"), skill("mine"));
+  put(path.join(conv, "skills", "alpha", "SKILL.md"), skill("alpha"));
+  put(path.join(conv, "skills", "mine", "SKILL.md"), skill("mine")); // profile's own wins
+  put(path.join(conv, "skills", "broken", "SKILL.md"), "nope");
+  put(path.join(conv, "skills", ".hidden", "SKILL.md"), skill("hidden"));
+  put(path.join(man, "package.json"), JSON.stringify({ name: "manpkg", pi: { skills: ["./res/s", "../out", "./g/*"] } }));
+  put(path.join(man, "res", "s", "beta", "SKILL.md"), skill("beta"));
+  put(path.join(man, "skills", "ignored", "SKILL.md"), skill("ignored")); // not in the manifest
+  put(path.join(man, "res", "s", "alpha", "SKILL.md"), skill("alpha")); // listed once
+  put(path.join(off, "skills", "gone", "SKILL.md"), skill("gone"));
+  put(path.join(junk, "package.json"), "{ not json");
+  put(path.join(junk, "skills", "gamma", "SKILL.md"), skill("gamma"));
+  try { symlinkSync(path.join(conv, "skills", "alpha"), path.join(conv, "skills", "linked"), "junction"); } catch { t.diagnostic("symlink not permitted: link case skipped"); }
+  put(path.join(ag, "settings.json"), JSON.stringify({ packages: [conv, { source: man }, { source: off, skills: [] }, junk, path.join(tmp, "missing"), "npm:foo", "git:github.com/a/b", "https://x.y/z", "./rel", 5, null] }));
+  const r = await e.call("GET", U, e.k.admin);
+  assert.deepEqual(r.json.map((c: any) => c.name), ["skill:mine", "skill:alpha", "skill:beta", "skill:gamma"]);
+  assert.deepEqual(r.json[1], { name: "skill:alpha", description: "Does alpha", kind: "skill" });
+  const adm = (await e.call("GET", "/v1/admin/profiles/m", e.k.admin)).json;
+  assert.deepEqual(adm.packageSkills, [{ name: "alpha", description: "Does alpha", package: "conv" }, { name: "beta", description: "Does beta", package: "manpkg" }, { name: "gamma", description: "Does gamma", package: "junk" }]);
+  assert.equal((await e.call("GET", "/v1/profiles/p2/commands", e.k.alice)).status, 403);
+  put(path.join(ag, "settings.json"), "{ bad json");
+  assert.deepEqual((await e.call("GET", U, e.k.admin)).json.map((c: any) => c.name), ["skill:mine"]);
+});

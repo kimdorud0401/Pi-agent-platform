@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName, DEVICE_RE } from "../shared/names.ts";
@@ -11,6 +11,7 @@ import { fanOut, profileLock, profilesUsing } from "./profile-refs.ts";
 type Paths = ReturnType<typeof paths>;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_FILES = 50, MAX_TOTAL = 2_097_152, MAX_FILE = 1_048_576, MAX_SKILLS = 200;
+const MAX_PKGS = 20, MAX_PKG_SKILLS = 100, MAX_MD = 65_536, MAX_DEPTH = 4;
 const SEG_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const bad = (m: string, statusCode = 400) => Object.assign(new Error(m), { statusCode });
@@ -142,6 +143,60 @@ export const undoSkills = async (dir: string, created: string[]) => { for (const
 // Folders in agent/skills that the library did not put there.
 export async function localSkills(dir: string, skills: string[]): Promise<string[]> {
   try { return (await readdir(join(dir, "agent", "skills"), { withFileTypes: true })).filter((e) => e.isDirectory() && !skills.includes(e.name)).map((e) => e.name).sort(); } catch { return []; }
+}
+
+export type PackageSkill = { name: string; description: string; package: string };
+
+// Skills of Pi packages that agent/settings.json lists by absolute local path, for the "/" menu and the admin skills tab. Reads files only, never follows links, never throws.
+// `taken` = names the profile owns (its own skills win). Entries: a string, or {source, skills?}.
+// shortcut: only absolute local sources (npm:/git:/URL/relative are not listed: they need an install Pi did, not this read);
+//   `skills` filters other than [] are ignored (all listed); ignore files (.gitignore) inside a package are not applied; manifest `pi.skills` globs and file entries are skipped (plain folders only);
+//   a bad package is skipped silently. Upgrade by asking Pi (RPC get_commands) if exactness matters.
+export async function packageSkills(dir: string, taken: Iterable<string> = []): Promise<PackageSkill[]> {
+  const seen = new Set(taken), out: PackageSkill[] = [];
+  const settings = await readJson<any>(join(dir, "agent", "settings.json")).catch(() => null);
+  const entries: unknown[] = Array.isArray(settings?.packages) ? settings.packages : [];
+  const isDir = async (f: string) => (await lstat(f).catch(() => null))?.isDirectory() === true;
+  const readSmall = async (f: string) => {
+    const s = await lstat(f).catch(() => null);
+    return s?.isFile() && s.size <= MAX_MD ? readFile(f, "utf8").catch(() => "") : "";
+  };
+  // true when every folder from root down to rel is a real folder (no link on the way)
+  const plain = async (root: string, rel: string) => { let cur = root; for (const seg of rel.split(/[\\/]/).filter((x) => x && x !== ".")) { cur = join(cur, seg); if (!(await isDir(cur))) return false; } return true; };
+  let pkgs = 0;
+  for (const x of entries as any[]) {
+    const src = typeof x === "string" ? x : typeof x?.source === "string" ? x.source : "";
+    if (!src || !(isAbsolute(src) || /^[A-Za-z]:[\\/]/.test(src)) || !(await isDir(src))) continue;
+    if (++pkgs > MAX_PKGS) break;
+    if (typeof x === "object" && Array.isArray(x.skills) && x.skills.length === 0) continue;
+    let manifest: any = null;
+    try { manifest = JSON.parse(await readSmall(join(src, "package.json"))); } catch { /* no manifest: conventional folder */ }
+    const pkgName = typeof manifest?.name === "string" && manifest.name ? manifest.name.slice(0, 100) : basename(src);
+    const declared: unknown = manifest?.pi?.skills;
+    const roots: string[] = [];
+    for (const r of Array.isArray(declared) ? declared : ["skills"]) {
+      if (typeof r !== "string" || /[*?[\]{}!+]/.test(r)) continue;
+      const rel = relative(src, resolve(src, r));
+      if (rel.startsWith("..") || isAbsolute(rel) || !(await plain(src, rel))) continue;
+      roots.push(join(src, rel));
+    }
+    let count = 0;
+    // Like Pi: a folder holding SKILL.md is one skill; otherwise its subfolders are searched (dot folders and node_modules skipped).
+    const scan = async (d: string, depth: number): Promise<void> => {
+      if (count >= MAX_PKG_SKILLS) return;
+      const md = await readSmall(join(d, "SKILL.md"));
+      if (md) {
+        const sm = parseSkillMd(md);
+        if (sm.ok && !seen.has(sm.name)) { seen.add(sm.name); count++; out.push({ name: sm.name, description: sm.description.slice(0, 200), package: pkgName }); }
+        return;
+      }
+      if (depth >= MAX_DEPTH) return;
+      const subs = await readdir(d, { withFileTypes: true }).catch(() => []);
+      for (const e of subs.sort((a, b) => (a.name < b.name ? -1 : 1))) if (e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules") await scan(join(d, e.name), depth + 1);
+    };
+    for (const r of roots) await scan(r, 0);
+  }
+  return out;
 }
 
 // Writes the files to a dot folder and renames it into place (replacing `final` when had), so a reader never sees a half-written skill.

@@ -10,12 +10,13 @@ export function ProfileSkills({ base, pi15, replaceMode, onDirty, onSaved }: { b
   const [sel, setSel] = useState<string[]>([]);
   const [orig, setOrig] = useState<string[]>([]);
   const [local, setLocal] = useState<string[]>([]);
+  const [pkg, setPkg] = useState<{ name: string; description: string; package: string }[]>([]);
   const [loaded, setLoaded] = useState(false); // both reads succeeded: until then the selection is the empty start, not the profile's
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const load = useCallback(() => (setLoaded(false), Promise.all([api<Skill[]>("/v1/admin/skills"), api<{ skills?: string[]; localSkills?: string[] }>(base)]).then(([l, d]) => {
-    setLib(l); setSel(d.skills ?? []); setOrig(d.skills ?? []); setLocal(d.localSkills ?? []); setLoaded(true);
+  const load = useCallback(() => (setLoaded(false), Promise.all([api<Skill[]>("/v1/admin/skills"), api<{ skills?: string[]; localSkills?: string[]; packageSkills?: { name: string; description: string; package: string }[] }>(base)]).then(([l, d]) => {
+    setLib(l); setSel(d.skills ?? []); setOrig(d.skills ?? []); setLocal(d.localSkills ?? []); setPkg(d.packageSkills ?? []); setLoaded(true);
   }, (e) => setErr(errText(e)))), [base]);
   useEffect(() => { load(); }, [load]);
   const dirty = [...sel].sort().join() !== [...orig].sort().join();
@@ -42,6 +43,7 @@ export function ProfileSkills({ base, pi15, replaceMode, onDirty, onSaved }: { b
         {!lib.some((s) => s.valid) && <p className="muted">보관함에 스킬이 없습니다. 스킬 탭에서 먼저 올리세요.</p>}
       </fieldset>
       {local.length > 0 && <p className="muted">프로파일 전용(손으로 둔 폴더): {local.join(", ")}</p>}
+      {pkg.length > 0 && <div><h5>패키지에서 온 스킬</h5><p className="muted">확장 탭의 패키지(또는 앱)가 가져오는 스킬이라 여기서 지우거나 바꿀 수 없습니다. 채팅에서 /skill:이름 으로 부를 수 있습니다.</p><ul>{pkg.map((k) => <li key={k.name}><span className="mono">{k.name}</span> <span className="badge">{k.package}</span> <span className="muted">{k.description}</span></li>)}</ul></div>}
       <div className="actions">{dirty && <span className="badge warn" role="status">저장 안 됨</span>}<button type="button" className="primary" disabled={saveLocked({ loaded, dirty, saving, pi15, count: sel.length }, false)} onClick={save}>{saving ? "저장하는 중…" : "스킬 저장"}</button></div>
     </section>
   );

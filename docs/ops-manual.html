@@ -2752,6 +2752,7 @@ npm --prefix desktop run dist     # 설치 파일 만들기</code></pre></div>
 <li>레지스트리는 <code>registry.npmjs.org</code>입니다. 사내 미러는 <code>cowork.env</code>에 <code>EXTENSION_NPM_REGISTRY</code>를 적고 앱을 다시 켭니다(앱이 다시 쓰지 않는 줄입니다). 이 PC의 <code>.npmrc</code>와 프록시 환경 변수는 쓰지 않습니다.</li>
 <li>보관함은 데이터 폴더의 <code>nfs\agent\extension-library\</code>이고 실행기가 켤 때 만듭니다. 설치 스크립트는 돌리지 않습니다.</li>
 </ul>
+<p><strong>설치 파일에 든 패키지.</strong> 앱은 superpowers와 pi-subagents를 설치 폴더의 <code>resources\bundled</code>에 싣습니다. 시작할 때 자유 프로파일의 <code>agent\settings.json</code> <code>packages</code>에 superpowers를 경로 문자열로 붙이고(복사하지 않음) 프로파일의 <code>piExtensions</code>를 한 번 <code>true</code>로 합니다. pi-subagents는 기본으로 꺼져 있습니다. 켜고 끄는 것은 앱을 끄고 <code>&lt;데이터&gt;\app\bundled-packages.json</code>에서 그 패키지의 <code>"on"</code>을 <code>true</code> 또는 <code>false</code>로 고친 뒤 다시 시작하는 것입니다. 규칙과 위험은 <code>desktop/README.md</code>와 <code>docs/desktop-app-cautions.md</code>에 있습니다. 두 패키지를 넣은 설치 파일 만들기는 아직 돌리지 않았습니다.</p>
 <h3 id="s15-9">15.9 일 나눠 맡기기</h3>
 <p>앱의 에이전트 서버는 <code>ALLOW_ORCHESTRATION=1</code>로 뜹니다(7.18절). 자유 프로파일에서 켜면 에이전트가 큰 일을 태스크로 나눠 같은 프로파일의 새 세션들에 맡기고 결과를 모아 답합니다. 이 화면은 앱 창에서 보지 않았습니다(<code>desktop/web/docs/parity.md</code>). 남은 위험은 <code>docs/orchestration-cautions.md</code>에 있습니다.</p>
 <ol><li><strong>관리</strong> → <strong>프로파일 관리</strong>에서 자유 프로파일(예: <code>free</code>)을 열고, <strong>도구·실행 설정</strong>의 "일 나눠 맡기기 허용"을 켜고 저장합니다. 자유 프로파일이 아니면 잠겨 있습니다.</li><li>그 프로파일로 채팅을 열고 따로 할 수 있는 일 여럿을 시킵니다. 나눌지는 에이전트가 정합니다. 앱 화면은 이 세션의 메시지마다 턴 제한 3600초를 보내므로 맡긴 일 전체가 한 시간 안에 끝나야 합니다.</li></ol>

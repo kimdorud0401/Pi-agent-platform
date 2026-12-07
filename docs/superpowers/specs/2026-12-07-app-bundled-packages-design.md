@@ -23,7 +23,7 @@
 - superpowers의 Pi 확장을 싣지 않고 스킬만 싣기로 했던 것을 되돌렸다. 확장과 스킬 모두 패키지 그대로 싣는다(스킬에 `disable-model-invocation`을 넣는 안도 쓰지 않는다. SKILL.md는 태그와 바이트까지 같다).
 - superpowers의 객체 꼴 항목(`{"source", "extensions": []}`)은 쓰지 않는다.
 - pi-subagents도 기본 켬으로 했다가, 실제 Pi 1.8.0과 가짜 모델로 한 PC에서 돌려 본 뒤 **기본 끔으로 바꿨다**(설치 파일에는 그대로 싣는다). 이유는 아래 "pi-subagents를 기본으로 끈 이유". `piExtensions`는 어느 패키지든 처음 붙을 때 켠다(두 패키지 모두 확장을 가지고, 기본으로 붙는 superpowers의 안내 글 끼우기에 필요하다).
-- 켜고 끄는 화면은 만들지 않았다. 켜려면 표식 파일 `<데이터>\app\bundled-packages.json`의 `pi-subagents`를 `{ "path": null, "on": true }`로 고치고 앱을 다시 시작한다(끄려면 `"on": false`). `test/desktop/bundled.test.ts`의 "pi-subagents를 켜는 방법"이 이 편집이 다음 시작에 항목을 붙이고 끄면 빼는 것을 보인다.
+- 켜고 끄는 화면은 만들지 않았다. 켜고 끄려면 표식 파일 `<데이터>\app\bundled-packages.json`에서 그 패키지의 `"on"`을 `true` 또는 `false`로 고치고(기록이 없으면 `"pi-subagents": { "on": true }`를 더한다) 앱을 다시 시작한다. 앱의 항목 판정은 표식에 적힌 경로 또는 지금 기본 제공 경로와 같은 경로 문자열이라 어떻게 고쳐 적어도(`path` 생략, `null`, 같은 기록 다시 쓰기, 표식 파일 삭제) 끄면 항목이 빠진다. 손으로 `settings.json`의 항목을 지울 때는 `"packages": []`로 둔다(키째 지우면 처음처럼 다시 붙는다). `test/desktop/bundled.test.ts`의 "pi-subagents를 켜는 방법"과 그 아래 시험들이 이를 보인다.
 - 앞선 빌드를 쓰던 설치(표식에 `on`이 없고 `settings.json`에 앱이 쓴 pi-subagents 항목이 있음)는 기본이 끔이므로 다음 시작에 그 항목이 빠진다. `"on": true`를 직접 적은 사람은 그대로다.
 - 이미 설치해 쓰는 앱의 자유 프로파일에도 처음 한 번 적용한다.
 - 다른 에이전트용 내용(하네스별 도구 설명, 다른 회사 CLI를 띄우는 에이전트)을 뺀다.
@@ -88,15 +88,15 @@
 
 | 상황 | 하는 일 |
 |---|---|
-| 온전함 확인 | superpowers: `skills/using-superpowers/SKILL.md`와 `.pi/extensions/superpowers.ts`. pi-subagents: `node_modules/pi-subagents/package.json`과 그 `pi.extensions`가 가리키는 파일 모두. 아니면 "없음" |
+| 온전함 확인 | superpowers: `skills/using-superpowers/SKILL.md`와 `.pi/extensions/superpowers.ts`. pi-subagents: `node_modules/pi-subagents/package.json`과 그 `pi.extensions`가 가리키는 파일 모두, 그리고 옆의 `package-lock.json`의 `packages`에 적힌 모든 패키지의 `node_modules/<이름>/package.json`(잠금 파일이 없거나 읽을 수 없으면 온전하지 않음). 아니면 "없음" |
 | 켬(기본은 superpowers만)이고 온전함, 항목 없음 | `packages` 끝에 경로 문자열을 더한다(없으면 `settings.json`을 만든다) |
 | 켬이고 온전함, 항목 있음(표식의 옛 경로 포함) | 다른 경로면 지금 경로로 바꾼다. 같은 경로면 그대로 |
-| 표식에 경로가 있는데 설정에 없음 | 사용자가 지운 것: 끔으로 기록하고 다시 넣지 않는다. 단 `settings.json`이나 `packages` 목록이 아예 없으면(프로파일을 다시 만듦) 처음처럼 붙이고 `piExtensions`도 한 번 더 켠다. 표식에 경로가 없던 같은 경로의 기존 항목은 사용자 것이라 앱 것으로 기록하지 않는다 |
-| 끔이거나 온전하지 않음 | 표식이 앱이 썼다고 한 항목만 뺀다(깨진 패키지가 세션을 막지 않게). 켬 상태는 그대로라 파일이 돌아오면 다시 붙는다 |
+| 표식에 경로가 있는데 설정에 없음 | 사용자가 지운 것: 끔으로 기록하고 다시 넣지 않는다. 단 `settings.json`이나 `packages` 목록이 아예 없으면(프로파일을 다시 만듦) 처음처럼 붙이고 `piExtensions`도 한 번 더 켠다. 표식에 경로가 없던 같은 경로의 객체 항목(필터 등)은 사용자 것이라 앱 것으로 기록하지 않는다. 같은 경로의 문자열 항목은 앱 것으로 본다 |
+| 끔이거나 온전하지 않음 | 앱의 항목(표식에 적힌 경로, 또는 지금 기본 제공 경로와 같은 문자열)만 뺀다(깨진 패키지가 세션을 막지 않게). 표식 기록이 `{ "on": false }`든 `{ "path": null, "on": false }`든 표식 파일이 없어 기본값이 끔이든 같다. 표식에 경로가 없는 객체 항목은 그대로 둔다. 켬 상태는 그대로라 파일이 돌아오면 다시 붙는다 |
 | 처음 어느 패키지가 붙음 | `profile.json`의 `piExtensions`를 `true`로 하고(이미 `true`면 쓰지 않음) 표식에 `piExtensionsSet`을 적는다. 이후 다시 켜지도 되돌리지도 않는다 |
 | 읽기·쓰기·파싱 문제, 모양이 다른 파일 | 던지지 않고 로그 한 줄, 파일은 그대로. 반환 `null` |
 
-- 표식 파일 `<데이터>\app\bundled-packages.json`: `{ "packages": { "<이름>": { "path": 앱이 쓴 경로 또는 null, "on": 켜고 끈 기록(사용자가 켜고 끄거나 지웠을 때만) } }, "piExtensionsSet": 불리언 }`. `on`이 없으면 `DEFAULT_ON`이 적용되므로, 기본값을 나중에 바꾸면 기록이 없는 설치에 반영된다.
+- 표식 파일 `<데이터>\app\bundled-packages.json`: `{ "packages": { "<이름>": { "path": 앱이 쓴 경로 또는 null, "on": 켜고 끈 기록(사용자가 켜고 끄거나 지웠을 때만) } }, "piExtensionsSet": 불리언 }`. `path`, `on` 모두 생략할 수 있다(`path` 없음은 null). `on`이 없으면 `DEFAULT_ON`이 적용되므로, 기본값을 나중에 바꾸면 기록이 없는 설치에 반영된다. 모양이 틀린 기록(객체가 아님, `on`이 불리언이 아님, `path`가 문자열도 null도 아님)은 로그 한 줄을 남기고 기록이 없는 것으로 본다. 표식 파일을 지우면 기록이 모두 없는 것이라 기본값이 적용되고 `piExtensions`도 한 번 더 켤 수 있다.
 - `settings.json`과 표식은 임시 파일에 쓴 뒤 이름을 바꾼다. 다른 키와 다른 `packages` 항목은 그대로 두고, 바꿀 것이 없으면 쓰지 않는다.
 - 나중의 설정 화면을 위해 `bundledState`(읽기)와 `setBundledOn`(켜고 끄기: 표식에 기록하고 바로 적용)을 내보낸다. 지금은 화면이 없다.
 

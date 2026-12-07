@@ -109,7 +109,7 @@ npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 
 
 스킬 15개: `brainstorming`, `diagnosing-superpowers`, `dispatching-parallel-agents`, `executing-plans`, `finishing-a-development-branch`, `receiving-code-review`, `requesting-code-review`, `subagent-driven-development`, `systematic-debugging`, `test-driven-development`, `using-git-worktrees`, `using-superpowers`, `verification-before-completion`, `writing-plans`, `writing-skills`.
 
-**기본 동작은 패키지 그대로입니다.** 스킬은 Pi가 `<available_skills>`로 모델에 보여 주고 모델이 스스로 고릅니다. superpowers의 확장은 모델 요청마다 `using-superpowers` 안내 글(4,367자)을 끼웁니다. 사용자가 이름으로 부를 때는 채팅 입력에 `/skill:<이름>`을 손으로 칩니다. 앱의 `/` 명령 목록(`src/gateway/commands.ts`)은 프로파일 자신의 `agent/skills`만 나열하므로 기본 제공 스킬은 거기에 나오지 않습니다.
+**기본 동작은 패키지 그대로입니다.** 스킬은 Pi가 `<available_skills>`로 모델에 보여 주고 모델이 스스로 고릅니다. superpowers의 확장은 모델 요청마다 `using-superpowers` 안내 글(약 4,184자)을 끼웁니다. 이 글자 수는 `.pi/extensions/superpowers.ts`가 글을 만드는 방식대로 파일 내용에서 센 값이고, 실행해 다시 재지는 않았습니다. 사용자가 이름으로 부를 때는 채팅 입력에 `/skill:<이름>`을 손으로 칩니다. 앱의 `/` 명령 목록(`src/gateway/commands.ts`)은 프로파일 자신의 `agent/skills`만 나열하므로 기본 제공 스킬은 거기에 나오지 않습니다.
 
 **붙이는 규칙** (패키지마다. 표식 `<데이터>\app\bundled-packages.json`에 앱이 쓴 경로와, 켜고 끈 기록이 있으면 그 상태를 적습니다):
 
@@ -117,10 +117,13 @@ npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 
 |---|---|
 | 처음, 기록 없음 | 기본값(둘 다 켬)대로 항목을 `packages` 끝에 더한다 |
 | 켬이고 파일이 온전함 | 항목이 있게 한다. 표식에 적힌 옛 경로(앱을 올리거나 설치 폴더를 옮김)의 항목은 지금 경로로 바꾼다 |
-| 표식에 경로가 있는데 `settings.json`에 없음 | 사용자가 지운 것: 끔으로 기록하고 다시 넣지 않는다 |
+| 표식에 경로가 있는데 `settings.json`에 없음 | 사용자가 지운 것: 끔으로 기록하고 다시 넣지 않는다. 단 `settings.json`이 없거나 `packages` 목록이 없으면(프로파일을 다시 만들었거나 `nfs` 폴더를 지움) 지운 것으로 보지 않고 처음처럼 붙인다 |
+| 표식에 경로가 없는데 같은 경로의 항목이 이미 있음 | 사용자가 직접 적은 항목(필터가 든 객체 모양일 수도 있음): 앱 것으로 기록하지 않으므로 끄거나 온전하지 않아도 지우지 않고 바꾸지도 않는다 |
 | 끔이거나 파일이 온전하지 않음 | 앱이 쓴 항목(표식으로 안다)만 뺀다. 사용자가 직접 적은 항목과 다른 키는 그대로. 온전하지 않은 쪽은 켬 상태를 유지하므로 파일이 돌아오면 다시 붙는다 |
-| 어느 패키지든 처음 붙음 | `profile.json`의 `piExtensions`를 한 번 `true`로 하고 표식에 적는다. 이후 관리자가 끄거나 껐다 켜도 다시 켜지 않고 되돌리지도 않는다 |
-| 온전함의 기준 | superpowers: `skills/using-superpowers/SKILL.md`와 `.pi/extensions/superpowers.ts`. pi-subagents: `node_modules/pi-subagents/package.json`과 그 `pi.extensions`가 가리키는 파일 |
+| 어느 패키지든 처음 붙음 | `profile.json`의 `piExtensions`를 한 번 `true`로 하고 표식에 적는다. 이후 관리자가 끄거나 껐다 켜도 다시 켜지 않고 되돌리지도 않는다. 단 `settings.json`에 `packages` 목록이 없을 때(다시 만든 프로파일) 붙이면 처음으로 보고 한 번 더 켠다 |
+| 온전함의 기준 | superpowers: `skills/using-superpowers/SKILL.md`와 `.pi/extensions/superpowers.ts`. pi-subagents: `node_modules/pi-subagents/package.json`과 그 `pi.extensions`가 가리키는 파일, 그리고 옆의 `package-lock.json`의 `packages`에 적힌 모든 패키지의 `node_modules/<이름>/package.json`(잠금 파일이 없거나 읽을 수 없으면 온전하지 않음) |
+
+앱이 설치 폴더가 바뀐 뒤 옛 경로의 항목을 지금 경로로 바꿀 때 사용자가 그 항목에 붙여 둔 필터(객체 모양의 `skills`, `extensions` 등)는 사라집니다(의도한 동작). 코드는 이름이 `free`인 프로파일 폴더만 보고(`profile.json`이 `free: true`여야 함), 그 프로파일이 나중에 자유 프로파일이 아니게 되어도 이미 적힌 항목과 `piExtensions: true`는 그대로 남습니다.
 
 `settings.json`은 임시 파일에 쓴 뒤 이름을 바꾸고(다른 키와 항목은 그대로, 바꿀 것이 없으면 쓰지 않음) 없으면 만듭니다. 켜고 끄는 함수(`setBundledOn`)와 상태 읽기(`bundledState`)는 있지만 아직 화면이 없습니다.
 
@@ -128,10 +131,10 @@ npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 
 
 **다른 에이전트용 내용은 뺐습니다.**
 - superpowers: Pi가 읽는 것(`skills/`, `.pi/`, `package.json`, `LICENSE`)만 복사하고, `skills/using-superpowers/references/`의 antigravity, claude-code, codex, gemini, hermes, muse 도구 설명 여섯 파일을 지웠으며, `using-superpowers`의 "Platform Adaptation" 목록은 Pi 줄만, `writing-skills`의 12번 줄은 첫 문장만 남겼습니다. 나머지는 태그와 바이트까지 같고, 지운 파일과 고친 곳 전부는 `bundled/superpowers/SOURCE.md`에 있습니다. 다시 가져오기: `node desktop/scripts/vendor-superpowers.mjs`(임시 폴더에 받아 복사하고 고치며, 기대한 글이 없으면 멈춥니다. 받은 코드는 실행하지 않습니다).
-- pi-subagents: 내장 에이전트 `claude-code`, `codex-exec`, `cursor-agent`와 각각의 `-writer`(`agents/*.md` 여섯 파일)를 지웁니다. 패키지는 내장 에이전트를 `agents/` 폴더를 훑어 찾으므로(`src/agents/agents.js`) 지우면 그 에이전트가 없을 뿐이고, 다른 곳에 기본값으로 이름이 적혀 있지 않습니다(`BUILTIN_AGENT_NAMES`는 런타임 에이전트의 이름 충돌 검사에만 쓰입니다). 그래서 설치된 패키지는 이 파일들만 레지스트리 압축 파일과 다릅니다. 외부 CLI 실행 코드(`src/runs/shared/*-adapter.js`)는 그대로이므로 사용자가 직접 쓴 에이전트 정의가 `runner: external-cli`를 지정하면 여전히 그 CLI를 띄울 수 있습니다.
+- pi-subagents: 내장 에이전트 `claude-code`, `codex-exec`, `cursor-agent`와 각각의 `-writer`(`agents/*.md` 여섯 파일)를 지웁니다. 패키지는 내장 에이전트를 `agents/` 폴더를 훑어 찾으므로(`src/agents/agents.js`) 지우면 그 에이전트가 없을 뿐이고, 다른 곳에 기본값으로 이름이 적혀 있지 않습니다(`BUILTIN_AGENT_NAMES`는 런타임 에이전트의 이름 충돌 검사에만 쓰입니다). 그래서 설치된 패키지는 이 파일들만 레지스트리 압축 파일과 다릅니다. 외부 CLI 실행 코드(`src/runs/shared/*-adapter.js`)는 그대로이므로 사용자가 직접 쓴 에이전트 정의가 `runner: external-cli`를 지정하면 여전히 그 CLI를 띄울 수 있습니다. 또 pi-subagents는 에이전트 정의를 앱 데이터 폴더 밖(`%USERPROFILE%.agents`, 프로파일의 `agent/agents/`, 믿은 프로젝트의 `.agents/`, 전역 npm 패키지)에서도 읽으므로 거기서도 그런 정의가 들어올 수 있습니다(`docs/desktop-app-cautions.md`). 설치 파일을 만들 때의 번들용 `npm ci`는 만드는 PC의 npm 설정을 따르고(플랫폼 단계와 같음), 무결성은 잠금 파일이 고정합니다.
 - pi-subagents 버전을 올릴 때: `bundled/pi-subagents/package.json`의 버전을 고치고 빈 설정 파일(`--userconfig`)과 임시 `--cache`로 `npm install --package-lock-only --ignore-scripts --omit=peer`를 돌려 잠금 파일을 다시 만들고, 모든 항목에 레지스트리 주소와 무결성 값이 있는지, `THIRD-PARTY-NOTICES.md`의 버전과 라이선스, 지울 파일 목록(`lib/prune-subagents.mjs`)이 그대로 맞는지 봅니다.
 
-**지우려면**: `settings.json`의 `packages`에서 그 항목을 지우면 앱이 다음 시작부터 다시 넣지 않습니다(표식에 끔으로 남음). 관리 화면의 프로파일 확장 탭은 `packages`를 읽기만 합니다. 다시 붙이려면 표식 파일에서 그 패키지 기록을 지우고(파일째 지우면 둘 다 기본값으로 돌아갑니다) 앱을 다시 시작합니다.
+**지우려면**: `settings.json`의 `packages`에서 그 항목을 지우면 앱이 다음 시작부터 다시 넣지 않습니다(표식에 끔으로 남음). 관리 화면의 프로파일 확장 탭은 `packages`를 읽기만 합니다. 다시 붙이려면 표식 파일에서 그 패키지 기록을 지우고(파일째 지우면 둘 다 기본값으로 돌아가고, `piExtensions`도 한 번 다시 켭니다) 앱을 다시 시작합니다.
 
 **확인하지 않은 것**: 설치 파일 만들기(`stage/bundled`, `extraResources`, 점 폴더와 `.md` 파일이 포장에 남는지)와 설치한 앱에서의 동작, 이 규칙으로 실제 Pi에서 두 패키지가 읽히는 것은 이 작업에서 돌려 보지 못했습니다. 위험은 `docs/desktop-app-cautions.md`에 있습니다.
 

@@ -43,7 +43,7 @@
 | 확장 자동 로드만 켬 | 9,219자 |
 | 두 패키지 전체(안내 글 포함) | 27,044자 |
 
-- 두 패키지 전체에서 superpowers의 안내 글이 모델 요청마다 4,367자를 더한다. `piExtensions`를 켜면 Pi 내장 도구(`codemode`, `tool_search`)와 `<프로파일>/agent/extensions`에 손으로 넣은 확장도 함께 읽힌다.
+- 두 패키지 전체에서 superpowers의 안내 글이 모델 요청마다 약 4,184자를 더한다(Pi 전용으로 줄인 뒤 `.pi/extensions/superpowers.ts`가 글을 만드는 방식대로 파일 내용에서 센 값이며, 실행해 다시 재지 않았다. 줄이기 전 실측은 4,367자였다). `piExtensions`를 켜면 Pi 내장 도구(`codemode`, `tool_search`)와 `<프로파일>/agent/extensions`에 손으로 넣은 확장도 함께 읽힌다.
 - 세션 시작 시간: 지금 약 0.3초 → 약 1.4초(임시 폴더의 컴파일 캐시가 없을 때 2.5~3.8초). 맡긴 일의 자식 세션에도 붙는다.
 - 설치 파일: 압축 전 약 24 MB 증가(추정).
 
@@ -70,7 +70,7 @@
 | 온전함 확인 | superpowers: `skills/using-superpowers/SKILL.md`와 `.pi/extensions/superpowers.ts`. pi-subagents: `node_modules/pi-subagents/package.json`과 그 `pi.extensions`가 가리키는 파일 모두. 아니면 "없음" |
 | 켬이고 온전함, 항목 없음 | `packages` 끝에 경로 문자열을 더한다(없으면 `settings.json`을 만든다) |
 | 켬이고 온전함, 항목 있음(표식의 옛 경로 포함) | 다른 경로면 지금 경로로 바꾼다. 같은 경로면 그대로 |
-| 표식에 경로가 있는데 설정에 없음 | 사용자가 지운 것: 끔으로 기록하고 다시 넣지 않는다 |
+| 표식에 경로가 있는데 설정에 없음 | 사용자가 지운 것: 끔으로 기록하고 다시 넣지 않는다. 단 `settings.json`이나 `packages` 목록이 아예 없으면(프로파일을 다시 만듦) 처음처럼 붙이고 `piExtensions`도 한 번 더 켠다. 표식에 경로가 없던 같은 경로의 기존 항목은 사용자 것이라 앱 것으로 기록하지 않는다 |
 | 끔이거나 온전하지 않음 | 표식이 앱이 썼다고 한 항목만 뺀다(깨진 패키지가 세션을 막지 않게). 켬 상태는 그대로라 파일이 돌아오면 다시 붙는다 |
 | 처음 어느 패키지가 붙음 | `profile.json`의 `piExtensions`를 `true`로 하고(이미 `true`면 쓰지 않음) 표식에 `piExtensionsSet`을 적는다. 이후 다시 켜지도 되돌리지도 않는다 |
 | 읽기·쓰기·파싱 문제, 모양이 다른 파일 | 던지지 않고 로그 한 줄, 파일은 그대로. 반환 `null` |

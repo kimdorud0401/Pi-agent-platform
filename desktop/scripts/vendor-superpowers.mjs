@@ -65,7 +65,7 @@ try {
 - Copied on: ${new Date().toISOString().slice(0, 10)}
 - Script: desktop/scripts/vendor-superpowers.mjs (re-run it to refresh)
 - Copied: ${COPY.join(", ")} (a subset of the repository; no docs, tests, hooks or other tools' files)
-- Modifications: other agents' material is removed (Pi is the only harness served). Everything else is byte-identical to the tag.
+- Modifications: six files deleted and two passages edited (listed below), nothing else; everything else is byte-identical to the tag. Other mentions of other agents remain (e.g. skills/writing-skills/references/CLAUDE_MD_TESTING.md, skills/brainstorming/visual-companion.md, the Claude Code mention in .pi/extensions/superpowers.ts).
 - Deleted files:
 ${DELETE.map((f) => `  - ${f}`).join("\n")}
 - Edited passages (the exact text is EDITS in the script):

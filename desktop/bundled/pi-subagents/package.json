@@ -1,0 +1,9 @@
+{
+  "name": "magenta-cowork-pi-subagents",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pins the pi-subagents version the desktop installer ships. The installer runs npm ci here; node_modules is not committed.",
+  "dependencies": {
+    "pi-subagents": "0.90.0"
+  }
+}

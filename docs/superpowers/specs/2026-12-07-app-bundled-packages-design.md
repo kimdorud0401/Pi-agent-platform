@@ -104,7 +104,7 @@
 
 ### 3. 바꾸지 않는 것
 
-- 플랫폼(`src/`, `tools/single-node.mjs`), 공개 엔드포인트, 예제, 웹 화면, 앱 화면(`desktop/web/`). 앱의 `/` 명령 목록은 프로파일의 `agent/skills`만 나열하므로(`src/gateway/commands.ts`) 기본 제공 스킬은 거기에 나오지 않는다. 사용자는 `/skill:<이름>`을 손으로 친다.
+- 플랫폼(`src/`, `tools/single-node.mjs`), 공개 엔드포인트, 예제, 웹 화면, 앱 화면(`desktop/web/`). 앱의 `/` 명령 목록과 프로파일 스킬 탭은 이후 `settings.json` `packages`의 절대 경로 패키지 스킬도 파일에서 읽어 보여 준다(`packageSkills`, `src/gateway/skills.ts`; 패키지 프롬프트·확장 명령은 여전히 없다).
 - 스킬 보관함과 확장 보관함. 관리 화면의 프로파일 확장 탭은 지금도 `packages`를 읽기 전용으로 보여 준다.
 - `default` 프로파일과 사용자가 만든 다른 프로파일.
 

@@ -6,7 +6,7 @@ The installer carries these next to the app (`resources/bundled`). Each package 
 
 - Source: https://github.com/obra/superpowers, tag v7.0.2, commit 22f0b463e7a5e579904dd6211a520321035526f7
 - Shipped: `superpowers/skills/` (15 skills), `superpowers/.pi/extensions/superpowers.ts`, `superpowers/package.json` and `superpowers/LICENSE` (Copyright (c) 2025 Jesse Vincent).
-- Modified: no. The files are byte-identical to the tag; only a subset of the repository is copied (details in `superpowers/SOURCE.md`).
+- Modified: yes, a subset. Only what Pi reads is copied, and the material for other agents' harnesses is removed: the tool maps of six other harnesses and the lines pointing at them. The exact list of deleted files and edited passages is in `superpowers/SOURCE.md`.
 
 ## pi-subagents 0.90.0 and its dependencies
 

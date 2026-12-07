@@ -4137,7 +4137,7 @@ Windows PC 한 대에 설치 파일 하나로 플랫폼을 깔아 혼자 씁니�
 4. 관리 화면 **모델 서버**에서 모델 서버를 등록합니다(11장).
 5. 프로파일 `default`와 `free`의 **사용할 모델**에서 모델을 고릅니다. 처음 켤 때 실행기가 두 프로파일을 `internal/unset`이라는 없는 모델 이름으로 만들어 두므로(16장 순서 1), 이 단계 전에는 대화가 되지 않습니다. 채팅에서 세션을 만들어 열면 입력 칸 위에 빨간 글씨로 `agent failed to start`와 **대화 다시 불러오기** 단추가 보이고, 메시지를 써서 보내도 보내지지 않고 입력 칸에 그대로 남습니다. API로 보내면 HTTP 502 `{"error":"agent failed to start"}`이고 스트림 사건은 오지 않습니다. 까닭은 화면에 나오지 않고 `logs\agent-server.log`에만 `Error: Model "internal/unset" not found. Use --list-models to see available models.`로 남습니다.
    - `default`: 읽기 도구(`read`, `grep`, `find`, `ls`)만 있는 갇힌 프로파일입니다.
-   - `free`: 자유 프로파일입니다(19장, `docs/free-profile-cautions.md`). 경로 차단과 도구 제한 없이 이 PC에서 앱을 켠 계정의 권한으로 돕니다. 앱은 이 프로파일에 남의 패키지 둘(superpowers, pi-subagents)을 붙이고 `piExtensions`를 한 번 켭니다(`desktop/README.md`).
+   - `free`: 자유 프로파일입니다(19장, `docs/free-profile-cautions.md`). 경로 차단과 도구 제한 없이 이 PC에서 앱을 켠 계정의 권한으로 돕니다. 앱은 이 프로파일에 남의 패키지 superpowers를 붙이고 `piExtensions`를 한 번 켭니다. pi-subagents도 설치 파일에 들어 있지만 기본으로 꺼져 있습니다(`desktop/README.md`).
 6. 닫을 때는 창을 닫습니다(X). 창에 "끄는 중"이 보이고, 앱이 서버에 끄라고 알린 뒤 끝나기를 기다렸다가 끝납니다(이 PC에서 1초 안). 저장하지 않은 관리 화면 입력이 있어도 묻지 않고 닫힙니다. 서버가 20초 안에 끝나지 않으면 앱이 서버 프로세스 트리를 강제로 끝냅니다. 서버 프로세스는 남지 않습니다.
 7. 올릴 때는 새 설치 파일을 같은 곳에 덮어 설치합니다(먼저 앱을 끕니다). 데이터 폴더는 그대로 쓰입니다. 데이터 형식이 바뀌는 판은 그 판의 안내(서버 설치의 올리기 절차와 같습니다)를 따릅니다.
 8. 지울 때는 Windows 설정의 앱 목록에서 지웁니다. 데이터 폴더는 남습니다. 데이터까지 지우려면 아래 폴더를 직접 지웁니다.
@@ -4343,5 +4343,5 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 ### 참고
 
 - **데이터 폴더 바꾸기:** 환경 변수 `MAGENTA_COWORK_DATA`를 폴더 경로로 정하고 앱을 켭니다(시험과 개발용). 그 폴더가 기본 `%LOCALAPPDATA%\MagentaCowork\` 대신 쓰입니다. 앱을 같은 폴더로 두 번 켜면 두 번째는 바로 끝나고, 첫 창이 최소화돼 있었으면 다시 펼칩니다.
-- **보안:** 앱은 `ALLOW_FREE_PROFILES=1`, `ALLOW_ORCHESTRATION=1`, `LIBRARY_ANY_SOURCE=true`로 뜹니다. 일 나눠 맡기기의 자식 세션도 자유 프로파일의 세션입니다(`docs/orchestration-cautions.md`). 관리자는 금지 구역 밖이면 이 Windows 계정이 읽을 수 있는 어느 폴더든 모든 프로파일의 세션에 읽게 할 수 있습니다(자유 프로파일은 이미 그렇습니다). 앱은 자유 프로파일에 남의 패키지 둘(superpowers, pi-subagents)을 붙이고 `piExtensions`를 한 번 켭니다(`desktop/README.md`). 같은 PC의 다른 Windows 계정과 다른 프로그램도 `127.0.0.1`의 두 포트에 접속할 수 있고, 비밀번호를 바꾸기 전에는 첫 로그인 값이 누구에게나 알려진 값입니다. 자세한 것은 `docs/desktop-app-cautions.md`.
+- **보안:** 앱은 `ALLOW_FREE_PROFILES=1`, `ALLOW_ORCHESTRATION=1`, `LIBRARY_ANY_SOURCE=true`로 뜹니다. 일 나눠 맡기기의 자식 세션도 자유 프로파일의 세션입니다(`docs/orchestration-cautions.md`). 관리자는 금지 구역 밖이면 이 Windows 계정이 읽을 수 있는 어느 폴더든 모든 프로파일의 세션에 읽게 할 수 있습니다(자유 프로파일은 이미 그렇습니다). 앱은 자유 프로파일에 남의 패키지 superpowers를 붙이고 `piExtensions`를 한 번 켭니다. pi-subagents도 설치 파일에 들어 있지만 기본으로 꺼져 있습니다(`desktop/README.md`). 같은 PC의 다른 Windows 계정과 다른 프로그램도 `127.0.0.1`의 두 포트에 접속할 수 있고, 비밀번호를 바꾸기 전에는 첫 로그인 값이 누구에게나 알려진 값입니다. 자세한 것은 `docs/desktop-app-cautions.md`.
 - **창:** 메뉴와 주소창이 없습니다. 창은 관문이 내보내는 화면(주소 `/`와 그 뒤의 `#화면`)에만 머뭅니다. 답에 든 링크가 관문의 다른 경로(`/v1/sessions`, `/healthz` 등)를 가리키면 눌러도 아무 일이 없습니다. 다른 주소의 `http`·`https` 링크와 새 창은 PC의 기본 브라우저로, `mailto:` 링크는 기본 메일 프로그램으로 열고, `file:`이나 그 밖의 형식의 링크는 열지 않습니다. 앱은 화면에 브라우저 권한을 주지 않습니다(복사 단추에 필요한 클립보드 쓰기만 줍니다). 화면이 창에 부를 수 있는 것은 폴더 고르기, 시작 카드 읽기와 쓰기, Pi 버전 목록·설치·지우기 여섯뿐이고, 관문 주소의 화면에서 부를 때만 답합니다. Pi 버전의 셋은 창에 로그인한 사용자가 관리자일 때만 답합니다. 대화 **내보내기**는 저장 위치를 묻는 Windows 창을 띄웁니다.

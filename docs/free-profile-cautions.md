@@ -47,8 +47,8 @@
 
 ## 받아들인 위험: 데스크탑 앱이 붙이는 패키지
 
-- **데스크탑 앱의 자유 프로파일에는 남의 패키지 둘(superpowers, pi-subagents)이 기본으로 붙습니다.**
-  - *무슨 일:* 앱이 시작할 때 `profile.json`이 `free: true`인 프로파일의 `agent/settings.json` `packages`에 설치 폴더의 경로 둘을 적고 `piExtensions`를 한 번 켭니다. 남의 확장과 지시문이 이 문서의 모든 권한(경로 차단 없음, 모든 도구)으로 돕고, Pi 내장 도구(`codemode`, `tool_search`)와 `agent/extensions`에 손으로 넣은 확장도 읽힙니다. 첫 요청 본문과 세션 시작 시간이 늘어납니다. 서버로 운영하는 플랫폼과 다른 프로파일에는 적용되지 않습니다.
+- **데스크탑 앱의 자유 프로파일에는 남의 패키지 superpowers가 기본으로 붙습니다. pi-subagents는 설치 파일에 들어 있지만 기본으로 꺼져 있습니다.**
+  - *무슨 일:* 앱이 시작할 때 `profile.json`이 `free: true`인 프로파일의 `agent/settings.json` `packages`에 설치 폴더의 경로(기본은 superpowers 하나)를 적고 `piExtensions`를 한 번 켭니다(superpowers의 확장이 읽히려면 필요). 남의 확장과 지시문이 이 문서의 모든 권한(경로 차단 없음, 모든 도구)으로 돕고, Pi 내장 도구(`codemode`, `tool_search`)와 `agent/extensions`에 손으로 넣은 확장도 읽힙니다. 첫 요청 본문과 세션 시작 시간이 늘어납니다. pi-subagents를 켜는 것(표식 파일의 `"on": true`, `desktop/README.md`)은 사용자의 책임입니다. 플랫폼이 모르는 부모 턴이 생깁니다(`docs/subagent-cautions.md`). 서버로 운영하는 플랫폼과 다른 프로파일에는 적용되지 않습니다.
   - *범위:* 코드는 이름이 `free`인 프로파일 폴더만 보고(`profile.json`이 `free: true`여야 함), 그 프로파일이 나중에 자유 프로파일이 아니게 되어도 적힌 항목과 `piExtensions: true`는 남습니다.
   - *알아차리는 법·할 일·비용 수치:* `docs/desktop-app-cautions.md`와 `desktop/README.md`의 "기본 제공 패키지".
 ## 운영자가 할 일

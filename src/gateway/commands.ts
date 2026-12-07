@@ -36,7 +36,8 @@ export function registerCommands(v1: FastifyInstance, p: ReturnType<typeof paths
         if (sm.ok) own.add(sm.name), out.push({ name: `skill:${sm.name}`, description: sm.description.slice(0, 200), kind: "skill" });
       }
     }
-    for (const k of await packageSkills(dir, own)) out.push({ name: `skill:${k.name}`, description: k.description, kind: "skill" });
+    // A container profile does not mount the host package path, so Pi cannot load these.
+    for (const k of pj.isolation === "container" ? [] : await packageSkills(dir, own)) out.push({ name: `skill:${k.name}`, description: k.description, kind: "skill" });
     return out;
   });
 }

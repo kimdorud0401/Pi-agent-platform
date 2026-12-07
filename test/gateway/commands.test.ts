@@ -48,14 +48,26 @@ test("명령 목록: 로컬 경로 패키지의 스킬(문자열·객체·manife
   put(path.join(off, "skills", "gone", "SKILL.md"), skill("gone"));
   put(path.join(junk, "package.json"), "{ not json");
   put(path.join(junk, "skills", "gamma", "SKILL.md"), skill("gamma"));
-  try { symlinkSync(path.join(conv, "skills", "alpha"), path.join(conv, "skills", "linked"), "junction"); } catch { t.diagnostic("symlink not permitted: link case skipped"); }
-  put(path.join(ag, "settings.json"), JSON.stringify({ packages: [conv, { source: man }, { source: off, skills: [] }, junk, path.join(tmp, "missing"), "npm:foo", "git:github.com/a/b", "https://x.y/z", "./rel", 5, null] }));
+  put(path.join(tmp, "elsewhere", "viaLink", "SKILL.md"), skill("viaLink"));
+  try { symlinkSync(path.join(tmp, "elsewhere"), path.join(conv, "skills", "linked"), "junction"); } catch { t.diagnostic("symlink not permitted: link case skipped"); }
+  const mf = path.join(tmp, "mf"), aoff = path.join(tmp, "aoff"), unc = "\\\\localhost\\nope\\pkg";
+  put(path.join(mf, "package.json"), JSON.stringify({ name: "mf", pi: { extensions: ["./x.js"] } }));
+  put(path.join(mf, "skills", "noload", "SKILL.md"), skill("noload")); // string entry: manifest without pi.skills loads none
+  put(path.join(aoff, "skills", "autooff", "SKILL.md"), skill("autooff"));
+  const mfo = path.join(tmp, "mfo");
+  put(path.join(mfo, "package.json"), JSON.stringify({ name: "mfo", pi: { prompts: ["./p"] } }));
+  put(path.join(mfo, "skills", "objfallback", "SKILL.md"), skill("objfallback")); // object entry keeps the skills/ fallback
+  put(path.join(ag, "settings.json"), JSON.stringify({ packages: [conv, mf, { source: mfo }, { source: aoff, autoload: false }, unc, "//localhost/nope/pkg", { source: man }, { source: off, skills: [] }, junk, path.join(tmp, "missing"), "npm:foo", "git:github.com/a/b", "https://x.y/z", "./rel", 5, null] }));
   const r = await e.call("GET", U, e.k.admin);
-  assert.deepEqual(r.json.map((c: any) => c.name), ["skill:mine", "skill:alpha", "skill:beta", "skill:gamma"]);
+  assert.deepEqual(r.json.map((c: any) => c.name), ["skill:mine", "skill:alpha", "skill:objfallback", "skill:beta", "skill:gamma"]); // no viaLink (junction not followed), noload, autooff
   assert.deepEqual(r.json[1], { name: "skill:alpha", description: "Does alpha", kind: "skill" });
   const adm = (await e.call("GET", "/v1/admin/profiles/m", e.k.admin)).json;
-  assert.deepEqual(adm.packageSkills, [{ name: "alpha", description: "Does alpha", package: "conv" }, { name: "beta", description: "Does beta", package: "manpkg" }, { name: "gamma", description: "Does gamma", package: "junk" }]);
+  assert.deepEqual(adm.packageSkills, [{ name: "alpha", description: "Does alpha", package: "conv" }, { name: "objfallback", description: "Does objfallback", package: "mfo" }, { name: "beta", description: "Does beta", package: "manpkg" }, { name: "gamma", description: "Does gamma", package: "junk" }]);
   assert.equal((await e.call("GET", "/v1/profiles/p2/commands", e.k.alice)).status, 403);
+  addProfile(e, "ct", { runtimeVersion: "1.5.2", isolation: "container" });
+  put(path.join(e.p.profileDir("ct"), "agent", "settings.json"), JSON.stringify({ packages: [conv] }));
+  assert.deepEqual((await e.call("GET", "/v1/profiles/ct/commands", e.k.admin)).json, []);
+  assert.deepEqual((await e.call("GET", "/v1/admin/profiles/ct", e.k.admin)).json.packageSkills, []);
   put(path.join(ag, "settings.json"), "{ bad json");
   assert.deepEqual((await e.call("GET", U, e.k.admin)).json.map((c: any) => c.name), ["skill:mine"]);
 });

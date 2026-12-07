@@ -151,6 +151,7 @@ export type PackageSkill = { name: string; description: string; package: string 
 // `taken` = names the profile owns (its own skills win). Entries: a string, or {source, skills?}.
 // shortcut: only absolute local sources (npm:/git:/URL/relative are not listed: they need an install Pi did, not this read);
 //   `skills` filters other than [] are ignored (all listed); ignore files (.gitignore) inside a package are not applied; manifest `pi.skills` globs and file entries are skipped (plain folders only);
+//   the list can differ from Pi for skills whose front matter parseSkillMd rejects but Pi accepts (folded `description`, missing `name`, .md files directly under skills/); container profiles show none (callers);
 //   a bad package is skipped silently. Upgrade by asking Pi (RPC get_commands) if exactness matters.
 export async function packageSkills(dir: string, taken: Iterable<string> = []): Promise<PackageSkill[]> {
   const seen = new Set(taken), out: PackageSkill[] = [];
@@ -166,11 +167,14 @@ export async function packageSkills(dir: string, taken: Iterable<string> = []): 
   let pkgs = 0;
   for (const x of entries as any[]) {
     const src = typeof x === "string" ? x : typeof x?.source === "string" ? x.source : "";
-    if (!src || !(isAbsolute(src) || /^[A-Za-z]:[\\/]/.test(src)) || !(await isDir(src))) continue;
+    if (!src || /^(\\\\|\/\/)/.test(src) || !(isAbsolute(src) || /^[A-Za-z]:[\\/]/.test(src)) || !(await isDir(src))) continue; // UNC paths: never touch network shares
     if (++pkgs > MAX_PKGS) break;
-    if (typeof x === "object" && Array.isArray(x.skills) && x.skills.length === 0) continue;
+    const obj = typeof x === "object";
+    if (obj && ((Array.isArray(x.skills) && x.skills.length === 0) || (x.autoload === false && !(Array.isArray(x.skills) && x.skills.length)))) continue;
     let manifest: any = null;
     try { manifest = JSON.parse(await readSmall(join(src, "package.json"))); } catch { /* no manifest: conventional folder */ }
+    // Like Pi: a string entry whose manifest lists any resource type but not skills loads no skills (no `skills/` fallback).
+    if (!obj && manifest?.pi?.skills === undefined && ["extensions", "skills", "prompts", "themes"].some((k) => manifest?.pi?.[k] !== undefined)) continue;
     const pkgName = typeof manifest?.name === "string" && manifest.name ? manifest.name.slice(0, 100) : basename(src);
     const declared: unknown = manifest?.pi?.skills;
     const roots: string[] = [];

@@ -525,7 +525,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const own = await localSkills(dir, skills);
     const extensions: string[] = Array.isArray(profileJson?.extensions) ? profileJson.extensions.filter((r: unknown) => typeof r === "string") : [];
     const mcpServers: string[] = Array.isArray(profileJson?.mcpServers) ? profileJson.mcpServers.filter((r: unknown) => typeof r === "string") : [];
-    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), model, modelRefs, subscriptionRefs, models, skills, localSkills: own, packageSkills: await packageSkills(dir, [...skills, ...own]), extensions, mcpServers, localMcp: await localMcp(dir, mcpServers), runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
+    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), model, modelRefs, subscriptionRefs, models, skills, localSkills: own, packageSkills: profileJson?.isolation === "container" ? [] : await packageSkills(dir, [...skills, ...own]), extensions, mcpServers, localMcp: await localMcp(dir, mcpServers), runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
   });
 
   v1.put<{ Params: { name: string }; Body: { profileJson?: object; systemPrompt?: string; promptMode?: "replace" | "append" } }>("/admin/profiles/:name", opts({

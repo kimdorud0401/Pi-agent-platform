@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { ownedSettings } from "../../desktop/lib/settings.mjs";
 import { SETTINGS, checkValue, intRange, settingOf } from "../../src/shared/settings-table.ts";
 
 const check = (key: string, raw: string) => checkValue(settingOf(key)!, raw);
@@ -37,4 +38,8 @@ test("intRange", () => {
   assert.deepEqual(intRange("DRAIN_SEC"), { def: 60, min: 0, max: 3600 });
   assert.equal(intRange("MAX_ACTIVE").max, Number.MAX_SAFE_INTEGER);
   assert.throws(() => intRange("KEY_LOGIN"));
+});
+
+test("the keys the desktop app rewrites at each start are not editable on the screen", () => {
+  for (const k of Object.keys(ownedSettings("/d", 1, 2, "/w"))) assert.notEqual(settingOf(k)?.kind, "edit", k);
 });

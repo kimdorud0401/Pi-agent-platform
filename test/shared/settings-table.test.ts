@@ -1,0 +1,40 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { SETTINGS, checkValue, intRange, settingOf } from "../../src/shared/settings-table.ts";
+
+const check = (key: string, raw: string) => checkValue(settingOf(key)!, raw);
+
+test("예시 파일의 키와 표의 키가 같음", () => {
+  const text = readFileSync("single-node.env.example", "utf8");
+  const fileKeys = new Set([...text.matchAll(/^#? ?([A-Z][A-Z0-9_]+)=/gm)].map((m) => m[1]));
+  const tableKeys = SETTINGS.map((s) => s.key);
+  assert.equal(new Set(tableKeys).size, tableKeys.length, "중복 없음");
+  assert.deepEqual([...new Set(tableKeys)].sort(), [...fileKeys].sort());
+});
+
+test("종류별 개수", () => {
+  const n = (k: string) => SETTINGS.filter((s) => s.kind === k).length;
+  assert.deepEqual([n("edit"), n("file"), n("secret")], [23, 40, 5]);
+});
+
+test("checkValue", () => {
+  for (const v of ["0", "1.5", "abc"]) assert.ok(check("MAX_ACTIVE", v));
+  assert.equal(check("MAX_ACTIVE", "1"), null);
+  assert.equal(check("DRAIN_SEC", "0"), null);
+  assert.ok(check("DRAIN_SEC", "3601"));
+  assert.equal(check("SESSION_HOURS", "0.5"), null);
+  for (const v of ["0", "-1", "x"]) assert.ok(check("SESSION_HOURS", v));
+  for (const v of ["true", "false"]) assert.equal(check("KEY_LOGIN", v), null);
+  assert.ok(check("KEY_LOGIN", "yes"));
+  assert.equal(check("WIKI_PROFILE", "lot-wiki"), null);
+  assert.ok(check("WIKI_PROFILE", "../x"));
+  assert.ok(check("RANGE_BYTES", "1048575"));
+  assert.ok(check("SESSION_RETENTION_DAYS", "0"));
+});
+
+test("intRange", () => {
+  assert.deepEqual(intRange("DRAIN_SEC"), { def: 60, min: 0, max: 3600 });
+  assert.equal(intRange("MAX_ACTIVE").max, Number.MAX_SAFE_INTEGER);
+  assert.throws(() => intRange("KEY_LOGIN"));
+});

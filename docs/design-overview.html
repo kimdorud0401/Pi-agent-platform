@@ -748,7 +748,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><code>PUT /v1/admin/users/:subject/password</code><br><small>{password}</small></td><td>그 사용자의 비밀번호 정하기(6~200자)</td><td>204</td></tr>
 <tr><td><code>DELETE /v1/admin/users/:subject</code></td><td>사용자 기록 삭제(차단 아님: 다음 로그인 때 권한 없이 다시 등록). 자기 자신은 400</td><td>204</td></tr>
 <tr><td><code>GET /v1/admin/warnings</code></td><td>기본 관리자 비밀번호를 아직 쓰는지</td><td>200 <code>{defaultAdminPassword}</code></td></tr>
-<tr><td><code>GET</code> / <code>PUT /v1/admin/settings</code><br><small>{values: {키: 값 또는 null}}</small></td><td>실행기로 띄운 설치의 설정 파일. GET은 묶음별 항목과 <code>managed</code>·<code>restartNeeded</code>·<code>drains</code>·<code>rolledBack</code>, PUT은 고침 항목만 그 줄을 바꾸거나 지운다(아니면 400, 실행기 없이 띄운 관문은 409)</td><td>200</td></tr>
+<tr><td><code>GET</code> / <code>PUT /v1/admin/settings</code><br><small>{values: {키: 값 또는 null}}</small></td><td>실행기로 띄운 설치의 설정 파일. GET은 묶음별 항목과 <code>managed</code>·<code>restartNeeded</code>·<code>drains</code>·<code>rolledBack</code>, PUT은 고침 항목만 그 줄을 바꾸거나 지운다(아니면 400, 실행기 없이 띄운 관문은 409, 고친 내용을 다시 읽었을 때 다른 키가 바뀌면 409 <code>settings file cannot be edited safely here: edit it on the server</code>)</td><td>200</td></tr>
 <tr><td><code>POST /v1/admin/settings/restart</code></td><td>답한 뒤 실행기에 모든 서비스의 다시 시작을 청한다(실행기 없이 띄운 관문은 409)</td><td>202</td></tr>
 <tr><td><code>GET /v1/admin/servers</code></td><td>살아 있는 에이전트 서버(주소, 활성 수, 상한, 응답 여부, 2초 제한)</td><td>200</td></tr>
 <tr><td><code>GET /v1/admin/lots</code> / <code>GET /v1/admin/bridge</code></td><td>lot 처리 현황 / 메신저 연결 현황</td><td>200</td></tr>

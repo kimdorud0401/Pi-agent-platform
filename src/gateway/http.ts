@@ -40,6 +40,7 @@ export type GatewayConfig = {
   _extensions?: Pick<ExtensionLibraryOpts, "timeoutMs" | "retryMs" | "maxBytes" | "leaseTtlMs">; // test seam
   // BRIDGE_URL and BRIDGE_SEND_TOKEN: the messenger bridge a schedule sends its answer through; either absent: schedules with a conversation are refused
   bridgeUrl?: string; bridgeSendToken?: string;
+  settings?: { file: string; hash: string; restart: () => void }; // set only when the single-node runner started this gateway: its settings file, that file's sha256 at start, and the restart request
   libraryRoots?: string[]; // LIBRARY_ROOTS, given only with LIBRARY_SOURCE_VIEW=true and already checked (parseExtraRoots); empty or absent: the source view is off
   runDirs?: string[]; // the agent server's and the structurer's run folders (LOCAL_RUN_DIR, WIKI_RUN_DIR, <tmp>/lot-wiki-run): no source may touch them
   // test seam: returns an addr to override the real pickServer, or undefined to fall through

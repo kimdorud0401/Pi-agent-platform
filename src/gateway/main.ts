@@ -91,7 +91,9 @@ if (login && (await users.ensureDefaultAdmin())) console.error(`created default 
 const defaultWeb =path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 if (env.WEB_DIR && !existsSync(path.join(env.WEB_DIR, "index.html"))) die(`WEB_DIR has no index.html: ${env.WEB_DIR}`);
 const webDir = env.WEB_DIR ?? (existsSync(defaultWeb) ? defaultWeb : undefined);
-const app = buildGateway({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, libraryRoots, runDirs, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(extensionRegistry ? { extensionRegistry } : {}), ...(npmCliPath ? { npmCliPath } : {}), ...(bridgeUrl ? { bridgeUrl, bridgeSendToken } : {}), ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
+// Set by the single-node runner (tools/single-node.mjs), which also takes the "restart-settings" message over the IPC channel it opened.
+const settings = env.SETTINGS_FILE && env.SETTINGS_HASH && process.send ? { file: env.SETTINGS_FILE, hash: env.SETTINGS_HASH, restart: () => void process.send!("restart-settings") } : undefined;
+const app = buildGateway({ ...(settings ? { settings } : {}), nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, internalToken: env.INTERNAL_TOKEN!, keys: keyStore(), users, scriptRoot, libraryRoots, runDirs, mcpCommandServers: env.MCP_COMMAND_SERVERS === "true", ...(extensionRegistry ? { extensionRegistry } : {}), ...(npmCliPath ? { npmCliPath } : {}), ...(bridgeUrl ? { bridgeUrl, bridgeSendToken } : {}), ...(login ? { login } : {}), ...(webDir ? { webDir } : {}), instance: `${hostname()}-${port}`, logger: true });
 await app.listen({ port, host });
 // Not fatal (unlike the default admin, which login needs): a slow or read-only NFS only leaves the library without its defaults. Runs after listen so start is not delayed.
 const defaultSkills = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");

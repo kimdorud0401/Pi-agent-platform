@@ -7,6 +7,7 @@ import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { loadProfile } from "../../src/shared/profile.ts";
+import { DEFAULT_ADMIN } from "../../src/gateway/users.ts";
 import { paths } from "../../src/shared/paths.ts";
 
 const LAUNCHER = path.resolve(import.meta.dirname, "../../tools/single-node.mjs");
@@ -481,6 +482,32 @@ test("단일 노드: 관문은 SETTINGS_FILE과 SETTINGS_HASH를 받고 해시�
     const printed = /\[start\] settings hash (\w{12})/.exec(l.out())?.[1];
     assert.ok(printed, l.out());
     assert.equal(createHash("sha256").update(readFileSync(l.file)).digest("hex").slice(0, 12), printed);
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+});
+
+test("단일 노드: 화면의 저장과 다시 시작이 관문에서 실행기까지 이어짐", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(GOOD(gw, agent, "MAX_ACTIVE=5\n"));
+  try {
+    await until(async () => (await agentMax(agent)) === 5);
+    await until(() => healthy(gw));
+    await new Promise((r) => setTimeout(r, 5500)); // a restart request is only taken once the first start has been proven
+    const origin = `http://localhost:${gw}`, base = `http://127.0.0.1:${gw}`;
+    const login = await fetch(`${base}/auth/password-login`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ id: DEFAULT_ADMIN.id, password: DEFAULT_ADMIN.password }) });
+    assert.equal(login.status, 204);
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const call = (method: string, url: string, body?: unknown) => fetch(base + url, { method, headers: { origin, cookie, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const view = async () => (await call("GET", "/v1/admin/settings")).json() as Promise<{ managed: boolean; restartNeeded: boolean }>;
+    assert.deepEqual(await view().then((v) => [v.managed, v.restartNeeded]), [true, false]);
+    assert.equal((await call("PUT", "/v1/admin/settings", { values: { MAX_ACTIVE: "7" } })).status, 200);
+    assert.equal((await view()).restartNeeded, true);
+    assert.equal((await call("POST", "/v1/admin/settings/restart")).status, 202);
+    await until(async () => (await agentMax(agent)) === 7);
+    await until(() => healthy(gw));
+    assert.equal((await view()).restartNeeded, false, l.out()); // the runner and the gateway hash the same bytes
   } finally {
     l.child.send("stop");
   }

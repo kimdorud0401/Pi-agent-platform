@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+// @ts-expect-error plain JS modules without type declarations
 import { ownedSettings } from "../../desktop/lib/settings.mjs";
 import { SETTINGS, checkValue, intRange, settingOf } from "../../src/shared/settings-table.ts";
 

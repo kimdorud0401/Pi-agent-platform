@@ -1,6 +1,7 @@
 import { installCrashHandlers } from "../shared/crash-handlers.ts";
 import { listenHost } from "../shared/listen-host.ts";
 import { assertName } from "../shared/names.ts";
+import { intRange } from "../shared/settings-table.ts";
 import { createAdapter, type MessengerAdapter } from "./adapters/index.ts";
 import { buildBridge } from "./server.ts";
 
@@ -28,9 +29,11 @@ need(["GATEWAY_URL", "BRIDGE_KEY", "NFS_ROOT"]);
 try { if (!/^https?:$/.test(new URL(env.GATEWAY_URL!).protocol)) throw 0; } catch { die("invalid GATEWAY_URL (need http:// or https://)"); }
 let host = "";
 try { host = listenHost(env); } catch (e) { die((e as Error).message); }
+// Range and default of an editable setting come from the settings table.
+const editInt = (name: string): number => { const r = intRange(name); return intEnv(name, r.def, r.min, r.max); };
 const port = intEnv("PORT", 8083, 1, 65535);
-const maxReplyChars = intEnv("MAX_REPLY_CHARS", 4000, 2, Number.MAX_SAFE_INTEGER);
-const replyTimeoutSec = intEnv("REPLY_TIMEOUT_SEC", 600, 1, 3600);
+const maxReplyChars = editInt("MAX_REPLY_CHARS");
+const replyTimeoutSec = editInt("REPLY_TIMEOUT_SEC");
 const defaultProfile = env.DEFAULT_PROFILE || undefined;
 if (defaultProfile) {
   try { assertName("profile", defaultProfile); } catch { die(`invalid DEFAULT_PROFILE`); }

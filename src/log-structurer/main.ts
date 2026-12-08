@@ -8,6 +8,7 @@ import { extraForbidden, inside, overlapsReal, parseExtraRoots, resolveReal, scr
 import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { createLibrary, type Category } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
+import { intRange } from "../shared/settings-table.ts";
 import { encodingName, isUtf16 } from "./decode.ts";
 import { createLibraryRunner } from "./library-runner.ts";
 import { Structurer } from "./service.ts";
@@ -35,18 +36,20 @@ for (const raw of [env.LOG_ENCODING ?? "", ...(env.LOG_ENCODINGS || "utf-8,euc-k
   if (isUtf16(e)) fail(`LOG_ENCODINGS/LOG_ENCODING: "${raw}" is detected by BOM or NUL bytes; do not list it`);
   if (!encodings.includes(e)) encodings.push(e);
 }
-const scanMs = intEnv("SCAN_INTERVAL_SEC", 60, 86_400) * 1000;
+// Range and default of an editable setting come from the settings table (min stays 1 here; RANGE_BYTES has its own check below).
+const editInt = (name: string): number => { const r = intRange(name); return intEnv(name, r.def, r.max); };
+const scanMs = editInt("SCAN_INTERVAL_SEC") * 1000;
 const profile = env.WIKI_PROFILE || "lot-wiki";
 const runDir = env.WIKI_RUN_DIR || path.join(os.tmpdir(), "lot-wiki-run");
 const instanceId = env.INSTANCE_ID || `${os.hostname()}-${process.pid}`;
-const timeoutSec = intEnv("WIKI_TIMEOUT_SEC", 1800, 86_400);
-const maxConcurrent = intEnv("WIKI_MAX_CONCURRENT", 2, 100);
-const rangeBytes = intEnv("RANGE_BYTES", 2 * 1024 * 1024, 16 * 1024 * 1024);
+const timeoutSec = editInt("WIKI_TIMEOUT_SEC");
+const maxConcurrent = editInt("WIKI_MAX_CONCURRENT");
+const rangeBytes = editInt("RANGE_BYTES");
 if (rangeBytes < 1024 * 1024) fail(`RANGE_BYTES must be an integer between 1048576 (1 MiB) and 16777216 (16 MiB), got "${env.RANGE_BYTES}"`);
 if (env.CHUNK_CHARS) log({ msg: "CHUNK_CHARS is no longer used; the range per turn is RANGE_BYTES" });
-const idleStopMs = intEnv("IDLE_STOP_DAYS", 7, 36_500) * 86_400_000;
-const idleScanMs = intEnv("IDLE_SCAN_SEC", 3600, 86_400 * 30) * 1000;
-const maxLots = intEnv("MAX_LOTS", 100);
+const idleStopMs = editInt("IDLE_STOP_DAYS") * 86_400_000;
+const idleScanMs = editInt("IDLE_SCAN_SEC") * 1000;
+const maxLots = editInt("MAX_LOTS");
 
 const libraryRoots: string[] = [];
 let scriptRoot = "";

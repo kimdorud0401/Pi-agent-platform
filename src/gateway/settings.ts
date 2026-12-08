@@ -15,8 +15,13 @@ export type SettingsView = {
 
 const bodySchema = {
   type: "object", additionalProperties: false, required: ["values"],
-  properties: { values: { type: "object", minProperties: 1, maxProperties: 68, additionalProperties: { type: ["string", "null"], maxLength: 200 } } },
+  properties: { values: { type: "object", propertyNames: { maxLength: 64 }, minProperties: 1, maxProperties: 68, additionalProperties: { type: ["string", "null"], maxLength: 200 } } },
 } as const;
+
+/** Asks the runner (over the IPC channel it opened) to restart. Needs the callback: without one a closed channel emits an unhandled 'error' on process and the gateway dies. */
+export function requestRestart(): void {
+  process.send!("restart-settings", undefined, {}, (e: Error | null) => { if (e) console.error("restart request failed:", e.message); });
+}
 
 // The single-node settings file, edited from the admin screen. Only "edit" keys are ever written, and a secret's value is never read out.
 export function registerSettings(v1: FastifyInstance, h: AdminHelpers, s: GatewayConfig["settings"]): void {

@@ -10,9 +10,10 @@ export function readKeys(text: string): Record<string, string> {
 
 /**
  * Sets each key's active line, or appends one when the key is absent or only commented out. Other lines stay as they are.
- * Values are limited to safe characters, so no quoting is needed. A BOM is dropped (it would hide the first key).
+ * Values are limited to safe characters, so no quoting is needed. A leading BOM is kept.
  */
 export function setKeys(text: string, values: Record<string, string>): string {
+  const bom = BOM.exec(text)?.[0] ?? ""; // off while editing, or it would hide the first key from "^KEY="
   text = text.replace(BOM, "");
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   for (const [key, value] of Object.entries(values)) {
@@ -21,12 +22,13 @@ export function setKeys(text: string, values: Record<string, string>): string {
     if (active.test(text)) text = text.replace(active, () => `${key}=${value}`);
     else text = `${text === "" || text.endsWith("\n") ? text : text + eol}${key}=${value}${eol}`;
   }
-  return text;
+  return bom + text;
 }
 
 /** Removes the active line of each key; commented-out lines and other lines stay. */
 export function removeKeys(text: string, keys: string[]): string {
+  const bom = BOM.exec(text)?.[0] ?? "";
   text = text.replace(BOM, "");
   for (const key of keys) text = text.replace(new RegExp(`^[ \\t]*(?:export[ \\t]+)?${key}[ \\t]*=.*(\\r?\\n|$)`, "gm"), "");
-  return text;
+  return bom + text;
 }

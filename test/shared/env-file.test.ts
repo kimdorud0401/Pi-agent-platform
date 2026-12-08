@@ -16,8 +16,9 @@ test("CRLF 유지", () => {
   assert.equal(setKeys("A=1\r\nB=2\r\n", { A: "9", C: "3" }), "A=9\r\nB=2\r\nC=3\r\n");
 });
 
-test("BOM을 뗌", () => {
-  assert.equal(setKeys("\uFEFFA=1\n", { A: "2" }), "A=2\n");
+test("BOM은 읽을 때만 떼고 쓸 때는 유지", () => {
+  assert.equal(setKeys("\uFEFFA=1\n", { A: "2" }), "\uFEFFA=2\n");
+  assert.equal(removeKeys("\uFEFFA=1\nB=2\n", ["A"]), "\uFEFFB=2\n");
   assert.equal(readKeys("\uFEFFA=1\n").A, "1");
 });
 

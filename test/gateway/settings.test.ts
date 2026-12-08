@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { test } from "node:test";
 import { SETTINGS } from "../../src/shared/settings-table.ts";
@@ -146,4 +149,26 @@ test("설정: 감사 줄의 target에 전후 값, 비관리자는 403", async ()
     assert.equal((await e.call(m, u, e.k.alice, b)).status, 403, `${m} ${u}`);
   assert.equal(readFileSync(file, "utf8"), before);
   assert.ok(!existsSync(`${file}.rolledback`));
+});
+
+test("설정: 키 이름이 64자를 넘으면 400이고 파일이 그대로", async () => {
+  const { file, put } = await mk();
+  const before = readFileSync(file, "utf8");
+  assert.equal((await put({ ["K".repeat(65)]: "1" })).status, 400);
+  assert.equal(readFileSync(file, "utf8"), before);
+});
+
+test("설정: 실행기와의 통로가 닫힌 뒤의 다시 시작 요청은 프로세스를 죽이지 않음", async () => {
+  // The real requestRestart in a child whose IPC channel is already closed (the runner is gone but the gateway lives).
+  const mod = pathToFileURL(path.resolve("src/gateway/settings.ts")).href;
+  const code = `import { requestRestart } from ${JSON.stringify(mod)};
+    process.disconnect(); requestRestart(); setTimeout(() => console.log("alive"), 300);`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  let out = "", err = "";
+  child.stdout!.on("data", (d) => { out += d; });
+  child.stderr!.on("data", (d) => { err += d; });
+  const [codeExit] = await once(child, "exit");
+  assert.equal(codeExit, 0, err);
+  assert.equal(out.trim(), "alive");
+  assert.match(err, /restart request failed/);
 });

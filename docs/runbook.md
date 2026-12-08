@@ -60,7 +60,7 @@
 | 쿠키 로그인 | 웹 화면에서 로그인하면 브라우저에 저장되는 로그인 표시 |
 | 사번(subject) | 사용자를 가리키는 이름. 감사 로그와 사용량에 이 이름이 남습니다 |
 | 관리자 | 관리 화면을 쓸 수 있는 사용자 |
-| 관리 화면 | 관리자가 왼쪽 메뉴에서 여는 화면들. 메뉴는 세 묶음입니다: "사용자·접근"(사용자, 인증키, 감사 로그), "에이전트 설정"(프로파일 관리, 모델 서버, 스킬, 확장, MCP, 라이브러리, 예약), "운영 현황"(세션, 서버, 현황, 사용량, 답 평가) |
+| 관리 화면 | 관리자가 왼쪽 메뉴에서 여는 화면들. 메뉴는 세 묶음입니다: "사용자·접근"(사용자, 인증키, 감사 로그), "에이전트 설정"(프로파일 관리, 모델 서버, 스킬, 확장, MCP, 라이브러리, 예약), "운영 현황"(세션, 서버, 서버 설정, 현황, 사용량, 답 평가) |
 | 임대(lease) | "이 세션은 지금 이 서버가 맡았다"는 표시 파일(`lease.json.<n>`). 30초 동안 유효하고 10초마다 다시 씁니다. 같은 세션을 두 서버가 동시에 돌리지 않게 합니다. 새로 잡을 때마다 번호 `<n>`이 하나 늘고, 번호 n을 잡은 서버가 n-2 이하의 옛 파일을 지우므로 보통은 가장 큰 두 개만 남습니다 |
 | 등록 파일 | 에이전트 서버가 자기 주소를 알리는 파일(`servers/<주소>.json`). 관문은 이 파일을 보고 서버를 고릅니다 |
 | 비우기 종료 | 에이전트 서버가 새 일을 받지 않고, 돌던 답이 끝나기를 기다린 뒤 내려가는 것 |
@@ -920,7 +920,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 ### 참고: 관문 환경 변수 (`gw` 계정)
 
-이 표는 관문이 읽는 환경 변수입니다.
+이 표는 관문이 읽는 환경 변수입니다. 단일 노드 실행기(16장)로 띄운 설치에서는 이 표의 `SESSION_HOURS`, `KEY_LOGIN`을 관리 화면 **서버 설정**에서 고칠 수 있습니다(화면에서 고칠 수 있음). 그 밖의 설치에서는 화면이 "이 설치에서는 서버 설정을 화면에서 관리하지 않습니다."만 보이므로 여기 적힌 대로 환경 변수를 고칩니다.
 
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
@@ -944,11 +944,12 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `BRIDGE_URL` | 아니오 | 끔 | 메신저 연결의 주소(예: `http://127.0.0.1:8083`). 예약의 답을 그 서비스의 `POST /internal/send`로 넘깁니다(24장). 비우면 대화방을 적은 예약의 저장이 422 `conversation needs BRIDGE_URL and BRIDGE_SEND_TOKEN on the gateway`입니다. `http://`나 `https://`가 아니거나 경로·질의·조각이 있으면 시작 실패 `invalid BRIDGE_URL (need http:// or https:// with no path, query or fragment)`. 있으면 `BRIDGE_SEND_TOKEN`도 있어야 합니다(없으면 시작 실패 `BRIDGE_SEND_TOKEN is required when BRIDGE_URL is set`) |
 | `BRIDGE_SEND_TOKEN` | `BRIDGE_URL`이 있으면 예 | 없음 | 메신저 연결의 `/internal/send`에 보내는 비밀값. 32바이트 이상(아니면 시작 실패 `BRIDGE_SEND_TOKEN must be at least 32 bytes`). 메신저 연결에 같은 값을 줍니다. 관문과 메신저 연결 말고는 어디에도 주지 않습니다(`INTERNAL_TOKEN`과 다른 값) |
 | `LIBRARY_ROOTS` | 아니오 | 끔 | **[바뀜 2026-12-02]** `LIBRARY_SOURCE_VIEW=true`와 함께 주면 위키 없는 카테고리의 원본 보기(21장 "원본 보기")를 켭니다. 그때만 읽고 검사합니다. 에이전트 서버와 같은 형식·검사·문구(`LIBRARY_ROOTS: "<경로>" is not an absolute path` 등)이고, 관문은 스크립트 뿌리(`SCRIPT_ROOT`)와 실행 폴더(관문에 준 `LOCAL_RUN_DIR`·`WIKI_RUN_DIR`, 그리고 `<임시 폴더>/lot-wiki-run`)와 겹치는 루트도 거절합니다. 켜면 관문 계정에 그 폴더의 읽기 권한이 필요합니다. 스위치가 없으면 이 값을 읽지 않고(틀린 값이어도 시작합니다) 원본 보기 두 경로가 404 `source view is off`이며 나머지는 전과 같습니다 |
+| `SETTINGS_FILE`, `SETTINGS_HASH` | 아니오 | 없음 | 단일 노드 실행기(16장)가 넣는 값입니다: 설정 파일의 절대 경로와, 시작 때 읽은 파일 내용의 sha256. 둘 다 있고 실행기와의 IPC 통로가 있을 때만 관리 화면 **서버 설정**이 그 파일을 고칩니다(11장 "참고: 관리 화면별 안내"). 손으로 주지 않습니다 |
 | `LIBRARY_SOURCE_VIEW` | 아니오 | 끔 | **[바뀜 2026-12-02]** 원본 보기의 스위치입니다. 정확히 `true`일 때만 켜지고(`MCP_COMMAND_SERVERS`와 같은 규칙, `1`·`TRUE`는 꺼짐) `LIBRARY_ROOTS`도 있어야 합니다. 단일 노드는 한 설정 파일을 모든 서비스에 넘기므로, 세션용으로 `LIBRARY_ROOTS`만 적은 설치에서는 켜지지 않습니다 |
 
 ### 참고: 에이전트 서버 환경 변수 (`agent` 계정, 서버마다)
 
-이 표는 에이전트 서버가 읽는 환경 변수입니다. 컨테이너 설정(`CONTAINER_*`)은 13장에 있습니다.
+이 표는 에이전트 서버가 읽는 환경 변수입니다. 컨테이너 설정(`CONTAINER_*`)은 13장에 있습니다. 단일 노드 실행기(16장)로 띄운 설치에서는 `MAX_ACTIVE`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CODE_FETCH_SEC`, `CODE_KEEP_DAYS`, `CODE_TIMEOUT_SEC`, `SCRIPT_TIMEOUT_SEC`, `ORCH_MAX_PARALLEL`, `ORCH_MAX_CHILDREN`, `ORCH_TASK_TIMEOUT_SEC`을 관리 화면 **서버 설정**에서 고칠 수 있습니다(화면에서 고칠 수 있음). 실행기는 `DRAIN_SEC`이 없으면 10을 넘기므로 화면의 기본값은 10입니다.
 
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
@@ -1583,8 +1584,9 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 ### 참고: 감사 로그
 
 - 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장), 구독 로그인(event `subscription_login_start`, `subscription_login`, `subscription_login_failed`, `subscription_logout`, 3장), 확장 보관함 npm 설치의 결과(event `extension_install`, `extension_install_failed`와 `code`, 3장 "참고: 확장 보관함").
+- 서버 설정(위 "참고: 관리 화면별 안내")의 저장과 다시 시작도 관리 변경(event `admin`)입니다. 저장(`PUT /v1/admin/settings`)이 성공하면 `target`에 바꾼 키와 전후 값을 `<키>: <전> → <후>`로 쉼표로 이어 적습니다(줄이 없던 쪽은 `(기본값)`, 예: `MAX_ACTIVE: (기본값) → 30, DRAIN_SEC: 10 → (기본값)`). 고침 항목만 저장되므로 비밀 값은 남지 않습니다. 거절된 저장(400)에는 `target`이 없습니다. 같은 `target`은 관문의 요청 로그 줄에도 들어갑니다. 다시 시작(`POST /v1/admin/settings/restart`)은 `target` 없이 202로 남습니다.
 - `delegate` 도구가 만든 자식 세션(19장 "일 나눠 맡기기")은 관문을 거치지 않으므로 감사 로그에 `session_paths` 줄이 없습니다. 에이전트 서버 로그에 `delegate profile=<프로파일> parent=<부모 id> child=<자식 id> owner=<URL 인코딩한 소유자>` 한 줄이 남습니다.
-- 본문, 키, 비밀번호는 기록하지 않습니다.
+- 본문, 키, 비밀번호는 기록하지 않습니다. 서버 설정 저장의 전후 값(위)은 본문에서 오지만 검사를 통과한 고침 항목의 값만 적습니다.
 - 파일은 `<NFS>/agent/audit/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`입니다(날짜는 UTC, 관문마다 파일이 따로라 여러 대가 한 파일에 덧붙이지 않습니다). 한 줄이 JSON 하나입니다.
 - 90일이 지난 파일은 시작할 때와 하루마다 지웁니다.
 - 로그인 실패와 잠금(인증 없이 만들 수 있는 줄)은 관문 프로세스당 하루 64 MiB를 넘으면 그날은 더 쓰지 않고 로그에 한 번 알립니다. 관리 변경 등 인증된 줄에는 한도가 없습니다.
@@ -1634,6 +1636,13 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 - **MCP**와 프로파일의 MCP 서버 구역: 17장과 같습니다. 등록 목록은 `agent/auth/mcp-servers.json`이라 `auth/` 백업에 들어갑니다(18장).
 - **라이브러리**: 왼쪽 메뉴 "채팅" 아래의 "라이브러리"는 채팅 권한이 있는 모든 사용자에게 보입니다(그래서 일반 사용자에게도 왼쪽 메뉴가 있습니다). 관리자는 "에이전트 설정" 묶음의 "라이브러리"에서 카테고리를 등록합니다. **현황** 화면에는 카테고리별 표가 있습니다. 모두 21장입니다.
 - **세션**(관리 화면): 모든 세션을 보고 지웁니다. 검색 칸 "검색 (소유자·이름·lot·ID)"은 화면에서만 거릅니다.
+- **서버 설정**("운영 현황" 묶음, 서버 아래): 단일 노드 실행기(16장)로 띄운 설치의 설정 파일(`single-node.env`, 데스크탑 앱은 `cowork.env`)을 고치고 서비스를 다시 시작합니다. 남은 위험은 `docs/server-settings-cautions.md`에 있습니다.
+  - 탭 아홉 개: 세션, 로그인, 위키·로그, 코드·스크립트, 일 나눠 맡기기, 메신저, 위치·주소, 보안·허용 범위, 비밀 값. 항목마다 이름표, 키, 설명이 보이고, 저장하지 않은 탭에는 ●가 붙습니다. 저장하지 않은 채 화면을 떠나면 묻습니다.
+  - 고칠 수 있는 23개: `MAX_ACTIVE`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`(세션), `SESSION_HOURS`, `KEY_LOGIN`(로그인), `WIKI_PROFILE`, `WIKI_MAX_CONCURRENT`, `WIKI_TIMEOUT_SEC`, `RANGE_BYTES`, `SCAN_INTERVAL_SEC`, `IDLE_STOP_DAYS`, `IDLE_SCAN_SEC`, `MAX_LOTS`(위키·로그), `CODE_FETCH_SEC`, `CODE_KEEP_DAYS`, `CODE_TIMEOUT_SEC`, `SCRIPT_TIMEOUT_SEC`(코드·스크립트), `ORCH_MAX_PARALLEL`, `ORCH_MAX_CHILDREN`, `ORCH_TASK_TIMEOUT_SEC`(일 나눠 맡기기), `DEFAULT_PROFILE`, `MAX_REPLY_CHARS`, `REPLY_TIMEOUT_SEC`(메신저). 칸 아래에 "기본값 <값><단위>, <최소>~<최대>"(최대가 없으면 "<최소> 이상")가 보이고, 칸을 비우면 그 줄을 지워 기본값으로 돌아갑니다. `KEY_LOGIN`은 기본값/true/false에서 고릅니다. 범위와 기본값은 `src/shared/settings-table.ts`에 있고 서비스도 같은 값을 읽습니다. 화면의 기본값은 실행기에서 쓰는 값입니다(`DRAIN_SEC`은 "기본값 10", `SESSION_RETENTION_DAYS`는 "기본값 지우지 않음").
+  - 나머지 40개(보안·허용 범위, 위치·주소)는 파일 전용입니다. 값이 그대로 보이고 "서버의 설정 파일에서만 바꿉니다"가 붙습니다. 비밀 값 다섯 개(`INTERNAL_TOKEN`, `COOKIE_SECRET`, `BRIDGE_SEND_TOKEN`, `BRIDGE_KEY`, `BRIDGE_WEBHOOK_SECRET`)는 "설정됨" 또는 "비어 있음"만 보입니다. 파일에 손으로 적은 고침 항목의 값이 범위 밖이면 그 항목에 "범위 밖의 값입니다: <까닭>"이 붙습니다.
+  - 저장과 다시 시작은 따로입니다. **저장**은 바뀐 칸만 보내 그 줄만 바꾸거나 지우고(주석과 다른 줄은 그대로), "저장했습니다. 다시 시작해야 적용됩니다."를 보입니다. 파일이 시작 때와 다르면(손으로 고친 경우 포함) 위에 "저장한 설정은 다시 시작해야 적용됩니다."와 **다시 시작**이 보입니다. 저장하지 않은 변경이 있으면 이 단추는 꺼집니다. 누르면 확인 "서비스를 다시 시작합니다. 실행 중인 세션 <수>개는 최대 <DRAIN_SEC>초 기다린 뒤 중단됩니다."(Windows에서 도는 서버면 "…<수>개는 바로 중단됩니다.")와 **예**/**아니오**가 뜹니다. **예**를 누르면 "다시 시작하는 중…"을 보이며 1초마다 다시 읽고, 60초 안에 관문이 답하지 않으면 "서버가 60초 안에 돌아오지 않았습니다. 서버의 로그를 확인하세요."입니다.
+  - 되돌리기: 화면이 청한 다시 시작 뒤 어느 서비스든 5초 안에 끝나면, 실행기는 실패한 파일을 `<설정 파일>.rejected`로 남기고, 파일 전체를 마지막으로 모든 서비스가 뜬 내용으로 되돌리고(그사이 손으로 고친 줄도), 표시 파일 `<설정 파일>.rolledback`을 만든 뒤 한 번 더 띄웁니다. 화면에는 "마지막 저장이 시작 실패로 되돌려졌습니다. 손으로 고친 내용도 함께 되돌렸습니다. 실패한 설정은 <설정 파일>.rejected에 있습니다."가 보입니다. 표시 파일은 다음에 화면이 청한 다시 시작이 성공하면 실행기가 지웁니다. 시작한 지 5초가 안 된 때의 요청은 무시됩니다(16장 "안 될 때").
+  - API(관리자): `GET /v1/admin/settings`는 `{"managed","restartNeeded","drains","rolledBack"?:{"at","rejected"},"groups":[{"id","label","items":[...]}]}`이고, 항목은 표의 칸(`key`, `kind`, `label`, `help`, `type`, 범위, 기본값)에 `value`(비밀 항목은 대신 `set`)와 `invalid`를 더한 것입니다. 실행기 없이 띄운 관문은 `managed: false`이고 화면은 "이 설치에서는 서버 설정을 화면에서 관리하지 않습니다. 각 서비스의 환경 변수를 서버에서 고칩니다."만 보입니다. `PUT /v1/admin/settings` 본문 `{"values":{"<키>":"<값>" 또는 null}}`(null은 줄 지우기)은 읽기와 같은 모양을 돌려줍니다. 고침 항목이 아니면 400 `<키>: 화면에서 바꿀 수 없는 항목입니다`, 값이 틀리면 400 `<키>: <까닭>`(`정수만 쓸 수 있습니다.`, `<최소>~<최대> 사이여야 합니다.`, `<최소> 이상이어야 합니다.`, `0보다 큰 수여야 합니다.`, `true 또는 false여야 합니다.`, `영문자·숫자·점·밑줄·붙임표만 쓸 수 있고 64자까지입니다.`)이고, 하나라도 틀리면 아무것도 쓰지 않습니다. `POST /v1/admin/settings/restart`는 202 `{"ok":true}`를 보낸 뒤 실행기에 다시 시작을 청합니다. 관리됨이 아니면 `PUT`과 `POST`는 409 `settings are not managed here`입니다.
 
 ### 참고: 프로파일 편집
 
@@ -2275,7 +2284,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 
 ### 참고: 환경 변수
 
-이 표는 로그 구조화 서비스가 읽는 환경 변수입니다.
+이 표는 로그 구조화 서비스가 읽는 환경 변수입니다. 단일 노드 실행기(16장)로 띄운 설치에서는 `WIKI_PROFILE`, `WIKI_MAX_CONCURRENT`, `WIKI_TIMEOUT_SEC`, `RANGE_BYTES`, `SCAN_INTERVAL_SEC`, `IDLE_STOP_DAYS`, `IDLE_SCAN_SEC`, `MAX_LOTS`를 관리 화면 **서버 설정**의 "위키·로그"에서 고칠 수 있습니다(화면에서 고칠 수 있음). `LOG_ENCODINGS`, `LOG_ENCODING`은 화면에 값만 보이고 설정 파일에서만 바꿉니다.
 
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
@@ -2558,7 +2567,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 ### 참고: 환경 변수
 
-이 표는 메신저 연결이 읽는 환경 변수입니다.
+이 표는 메신저 연결이 읽는 환경 변수입니다. 단일 노드 실행기(16장)로 띄운 설치에서는 `DEFAULT_PROFILE`, `MAX_REPLY_CHARS`, `REPLY_TIMEOUT_SEC`을 관리 화면 **서버 설정**의 "메신저"에서 고칠 수 있습니다(화면에서 고칠 수 있음). `ALLOWED_USERS`와 주소·어댑터는 값만 보이고, `BRIDGE_KEY`와 `BRIDGE_WEBHOOK_SECRET`은 정해졌는지만 보입니다.
 
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
@@ -2690,7 +2699,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 3. 화면에 나온 주소(`[start] open http://localhost:8080 ...`)를 브라우저로 엽니다. 첫 로그인은 `admin` / `pass00`이고, 바로 비밀번호를 바꿉니다(11장).
 
-4. 모델, 메신저 등 필요한 값을 `single-node.env`에 넣고 실행기를 다시 시작합니다(아래 "참고: 설정 파일").
+4. 모델, 메신저 등 필요한 값을 `single-node.env`에 넣고 실행기를 다시 시작합니다(아래 "참고: 설정 파일"). 운영 값 23개는 관리 화면 **서버 설정**에서 고치고 그 화면의 **다시 시작**으로 적용해도 됩니다(11장 "참고: 관리 화면별 안내").
 
 5. 멈출 때는 Ctrl+C(또는 Linux에서 `kill <실행기 pid>`)를 씁니다. 모든 서비스를 끄고 끝납니다. 실행기를 IPC 통로(Node의 `fork`)와 함께 띄운 부모 프로세스가 끝나서 그 통로가 끊겨도 같은 순서로 서비스를 내리고 0으로 끝납니다(`start.bat`·`start.sh`은 통로 없이 띄우므로 해당 없음). Linux는 정상 종료를 15초 기다리고, Windows는 바로 끕니다(진행 중인 답은 잃습니다). Windows에서는 에이전트 서버가 자기 서버 등록 파일(`<NFS_ROOT>/agent/servers/127.0.0.1_<AGENT_PORT>.json`)을 지우지 못하고 끝나므로, 실행기가 그 프로세스가 끝난 뒤 지웁니다(파일에 적힌 pid가 그 프로세스일 때만). 그래서 끄고 바로 다시 켜도 에이전트 서버가 7장의 20초 확인을 기다리지 않습니다. 실행기 자신이 강제로 끝나면 파일이 남고, 그 파일이 마지막으로 갱신된 지(10초마다 갱신) 30초가 지나기 전에 다시 켜면 20초를 기다립니다.
 
@@ -2709,7 +2718,10 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `node not found: install Node.js 22.19 or later` | Node가 없습니다 | Node.js 22.19 이상을 설치합니다 |
 | `node_modules missing: run npm ci first` (Windows는 `npm.cmd ci`) | 의존 패키지가 없습니다 | 그 명령을 실행합니다 |
 | `[start] <KEY> must be a port number, got "<값>"` | `GATEWAY_PORT`, `AGENT_PORT`, `BRIDGE_PORT`가 1~65535 정수가 아닙니다 | 값을 고칩니다 |
-| `[start] <서비스> exited at startup (code …); fix the setting above and run again` | 서비스가 시작 5초 안에 죽었습니다(설정 오류). 실행기는 전체를 멈추고 1로 끝납니다 | 바로 위에 나온 그 서비스의 오류 줄을 보고 설정을 고칩니다(4장 "안 될 때") |
+| `[start] <서비스> exited at startup (code …); fix the setting above and run again` | 서비스가 시작 5초 안에 죽었습니다(설정 오류). 실행기는 전체를 멈추고 1로 끝납니다. 화면이 청한 다시 시작에서는 이 줄 끝의 `; fix the setting above and run again` 없이 나오고, 끝나지 않고 되돌립니다(아래 줄) | 바로 위에 나온 그 서비스의 오류 줄을 보고 설정을 고칩니다(4장 "안 될 때") |
+| `[start] settings rolled back: the saved settings did not start (kept as <설정 파일>.rejected)` | 관리 화면 **서버 설정**이 청한 다시 시작에서 서비스가 5초 안에 죽어, 설정 파일을 마지막으로 모든 서비스가 뜬 내용으로 되돌리고 한 번 더 띄웁니다. 그사이 손으로 고친 줄도 되돌아갑니다 | `<설정 파일>.rejected`(비밀 값이 든 사본)를 지금 파일과 견주어 살릴 줄을 다시 적고 `.rejected`를 지웁니다. 되돌린 설정으로도 5초 안에 죽으면 실행기는 끝납니다(`docs/server-settings-cautions.md`) |
+| `[start] restart request ignored: a start is still being checked` | 시작한 지 5초가 안 되어(시작을 확인하는 중) 화면의 다시 시작 요청을 무시했습니다. 화면은 60초쯤 "다시 시작하는 중…" 뒤 **다시 시작** 단추로 돌아옵니다 | 몇 초 뒤 다시 누릅니다 |
+| `[start] no earlier settings to go back to`, `[start] could not go back to the earlier settings: <오류>` | 되돌릴 설정이 없거나 설정 파일을 다시 쓰지 못했습니다. 실행기는 끝납니다 | 설정 파일을 손으로 고치고 다시 시작합니다 |
 | `[start] <서비스> exited (code …); restarting in 5s` | 돌던 서비스가 죽었습니다 | 5초 뒤 다시 띄웁니다. 이어지면 `data/run-logs/<서비스>.log`를 봅니다 |
 | `[start] tools/pi-runtime is not installed: Pi is not seeded into NFS_ROOT (install it with: npm run setup:pi)` | 저장소에 Pi를 설치하지 않았습니다. 다른 서비스는 그대로 뜹니다 | `npm run setup:pi`를 하고 다시 시작합니다. 2장처럼 직접 설치했다면 무시합니다 |
 | `[start] <경로> has no node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js: Pi <버전> is not seeded (remove the folder or finish that install)` | 그 버전 폴더가 있지만 Pi 실행 파일이 없습니다(설치가 덜 됐거나 다른 내용). 실행기는 그 폴더를 지우지 않습니다 | 그 폴더를 직접 지우고 다시 시작하거나, 2장대로 설치를 마칩니다 |
@@ -2735,14 +2747,15 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - **`LISTEN_HOST`**: 서비스가 듣는 IP 주소입니다. 비우면 `0.0.0.0`(모든 인터페이스)이고, `127.0.0.1`이면 이 PC 안에서만 접속합니다. 실행기가 서비스끼리 잇는 주소(`ADVERTISE_ADDR`, `GATEWAY_URL`, `BRIDGE_URL`)는 `127.0.0.1`이므로 `127.0.0.1`이나 `0.0.0.0`을 씁니다. 다른 주소(예: LAN 주소)를 주면 서비스끼리 닿지 못합니다.
 - **띄우는 것**:
   - 에이전트 서버: `PORT=<AGENT_PORT>`, `ADVERTISE_ADDR=127.0.0.1:<AGENT_PORT>`, `DRAIN_SEC`은 파일에 없으면 10초(실행기의 15초 종료 대기 안에 끝나도록).
-  - 관문: `PORT=<GATEWAY_PORT>`, 파일의 `BRIDGE_SEND_TOKEN`. 메신저 연결도 띄우면(`BRIDGE_KEY`가 있으면) `BRIDGE_URL`을 `http://127.0.0.1:<BRIDGE_PORT>`로 자동(파일에 `BRIDGE_URL`이 있으면 그 값). 메신저 연결도 파일의 `BRIDGE_SEND_TOKEN`을 받으므로 예약의 답을 대화방에 보낼 수 있습니다(24장). `BRIDGE_SEND_TOKEN`은 관문과 메신저 연결에만 넘기고, 그 밖의 설정은 비밀값을 포함해 모든 서비스가 같이 받습니다.
+  - 관문: `PORT=<GATEWAY_PORT>`, 파일의 `BRIDGE_SEND_TOKEN`, 설정 파일의 절대 경로 `SETTINGS_FILE`과 시작 때 읽은 내용의 해시 `SETTINGS_HASH`(비어 있던 비밀값을 채운 뒤의 내용). 관문은 IPC 통로와 함께 띄워 관리 화면 **서버 설정**의 다시 시작 요청을 실행기에 보냅니다. 메신저 연결도 띄우면(`BRIDGE_KEY`가 있으면) `BRIDGE_URL`을 `http://127.0.0.1:<BRIDGE_PORT>`로 자동(파일에 `BRIDGE_URL`이 있으면 그 값). 메신저 연결도 파일의 `BRIDGE_SEND_TOKEN`을 받으므로 예약의 답을 대화방에 보낼 수 있습니다(24장). `BRIDGE_SEND_TOKEN`은 관문과 메신저 연결에만 넘기고, 그 밖의 설정은 비밀값을 포함해 모든 서비스가 같이 받습니다.
   - 로그 구조화 서비스: `NFS_ROOT/agent/profiles/<WIKI_PROFILE>/profile.json`(기본 `lot-wiki`)이 있을 때만. 실행 중에 프로파일을 만들면 실행기를 다시 시작합니다.
   - 메신저 연결: `BRIDGE_KEY`가 있을 때만. `PORT=<BRIDGE_PORT>`, `GATEWAY_URL`은 `http://127.0.0.1:<GATEWAY_PORT>`로 자동.
   - 빠진 것은 이유를 한 줄 출력합니다.
 - **접속**: `PUBLIC_URL`의 기본은 `http://localhost:<GATEWAY_PORT>`입니다. 다른 PC에서 접속하면 그 주소로 바꿉니다(여럿이면 쉼표로).
 - **`COOKIE_SECURE`**: 파일에서 비우면 `PUBLIC_URL`이 모두 https일 때만 켭니다. 예시 파일의 `COOKIE_SECURE=`도 비어 있어, 처음 만든 파일은 `PUBLIC_URL`이 https이면 켜지고 http이면 꺼집니다. 예전 예시 파일로 만든 설정 파일에 `COOKIE_SECURE=false`가 있으면 https로 바꿀 때 그 줄을 비우거나 `true`로 바꿉니다.
 - **로그**: 화면에 `[서비스 이름]`을 앞에 붙여 나오고, `data/run-logs/<서비스>.log`에도 이어 씁니다. 지우거나 나눠 보관하는 것은 운영자가 합니다.
-- **다시 시작**: 서비스가 죽으면 5초 뒤 다시 띄웁니다. 시작 5초 안에 죽으면 설정 오류로 보고 원인 한 줄을 남긴 채 전체를 멈추고 1로 끝납니다.
+- **다시 시작**: 서비스가 죽으면 5초 뒤 다시 띄웁니다. 시작 5초 안에 죽으면 설정 오류로 보고 원인 한 줄을 남긴 채 전체를 멈추고 1로 끝납니다. 관리 화면 **서버 설정**이 청한 다시 시작에서는 끝나지 않고 설정 파일을 되돌려 한 번 더 띄웁니다(위 "안 될 때", 11장 "참고: 관리 화면별 안내").
+- **화면에서 고치기**: 관리 화면 **서버 설정**은 이 파일의 운영 값 23개(11장 "참고: 관리 화면별 안내"의 목록)를 고칩니다(화면에서 고칠 수 있음). 예시 파일은 화면의 탭 순서(세션, 로그인, 위키·로그, 코드·스크립트, 일 나눠 맡기기, 메신저, 위치·주소, 보안·허용 범위, 비밀 값)로 묶여 있고 묶음마다 `# ===== <묶음 이름> =====` 줄이 있습니다. 이미 쓰는 `single-node.env`는 다시 묶지 않습니다. 화면에서 저장하면 그 키의 줄만 바꾸고, 줄이 없거나 주석(`# KEY=...`)으로만 있으면 파일 **끝에** `KEY=값` 줄을 더합니다(주석 옆이 아닙니다). 칸을 비워 저장하면 그 줄을 지우고 주석은 남깁니다. 파일 밖(셸, systemd의 `Environment=`)에서 정한 같은 키는 줄을 지워도 서비스에 넘어갑니다(`docs/server-settings-cautions.md`).
 - **부팅 시 시작**은 하지 않습니다. 필요하면 Linux는 `start.sh`를 systemd의 `ExecStart`로, Windows는 작업 스케줄러에서 `start.bat`을 실행하게 등록합니다.
 - 기본 데이터 폴더가 설치 폴더 안에 있으므로, `EXTRA_PATH_ROOTS`와 `LIBRARY_ROOTS`의 루트는 설치 폴더 밖에 둡니다(안에 두면 시작 실패. 19장).
 - `LIBRARY_ANY_SOURCE`는 데스크탑 앱(25장)이 켜는 값입니다. 기본은 꺼져 있습니다. 서버 설치는 켜지 말고 `LIBRARY_ROOTS`를 씁니다(21장).
@@ -3369,7 +3382,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 ### 참고: 환경 변수
 
-이 표는 코드 저장소 기능의 에이전트 서버 환경 변수입니다.
+이 표는 코드 저장소 기능의 에이전트 서버 환경 변수입니다. 단일 노드 실행기(16장)로 띄운 설치에서는 `CODE_FETCH_SEC`, `CODE_KEEP_DAYS`, `CODE_TIMEOUT_SEC`을 관리 화면 **서버 설정**의 "코드·스크립트"에서 고칠 수 있습니다(화면에서 고칠 수 있음). `CODE_REPOS_FILE`은 설정 파일에서만 바꿉니다.
 
 | 변수 | 기본 | 범위 | 뜻 |
 |---|---|---|---|
@@ -4193,7 +4206,7 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 
 ### 고급 설정
 
-모델, 메신저, `MAX_ACTIVE` 같은 값은 `%LOCALAPPDATA%\MagentaCowork\cowork.env`를 메모장으로 고치고 앱을 다시 켭니다. 값의 뜻은 16장의 "참고: 설정 파일"과 `single-node.env.example`의 주석을 봅니다.
+`MAX_ACTIVE` 같은 운영 값 23개는 관리 화면 **서버 설정**(운영 현황 묶음)에서 고치고 그 화면의 **다시 시작**으로 적용합니다(11장 "참고: 관리 화면별 안내"). 다시 시작은 앱을 끄지 않고 서비스만 다시 띄웁니다. 그 밖의 값(메신저 키 등)은 `%LOCALAPPDATA%\MagentaCowork\cowork.env`를 메모장으로 고치고 앱을 다시 켭니다. 값의 뜻은 16장의 "참고: 설정 파일"과 `single-node.env.example`의 주석을 봅니다.
 
 주의: 앱은 켤 때마다 다음 열세 개의 줄을 다시 씁니다. 이 줄을 고쳐도 되돌아옵니다. `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`, `WIKI_RUN_DIR`(모두 데이터 폴더 아래), `GATEWAY_PORT`, `AGENT_PORT`(기본 47080, 47081), `PUBLIC_URL`(`http://127.0.0.1:<GATEWAY_PORT>`), `LISTEN_HOST`(`127.0.0.1`), `ALLOW_FREE_PROFILES`(`1`), `ALLOW_ORCHESTRATION`(`1`, 아래 "일 나눠 맡기기"), `LIBRARY_ANY_SOURCE`(`true`, 아래 "라이브러리"), `WEB_DIR`(앱 화면 폴더 `<설치 폴더>\resources\app-web`, 아래 "앱 화면"). 값은 따옴표로 감싸 씁니다(`NFS_ROOT='C:/Users/.../nfs'`). 사용자 이름이나 폴더 이름에 `#`이 있어도 경로가 잘리지 않게 하려는 것입니다. 다른 줄은 한 글자도 바꾸지 않습니다. 데이터를 다른 폴더에 두려면 앱을 켜기 전에 사용자 환경 변수 `MAGENTA_COWORK_DATA`를 그 폴더로 정해 둡니다(아래 "참고").
 

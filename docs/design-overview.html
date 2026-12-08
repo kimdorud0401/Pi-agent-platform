@@ -313,7 +313,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <div class="kpi"><b>4가지 + 1</b><span>묻는 길: 웹 채팅, <a class="term" href="#g-36" data-term="REST API">REST API</a><a class="tg" href="#g-36" aria-label="REST API 용어 해설">용어</a>, <a class="term" href="#g-37" data-term="MCP">MCP</a><a class="tg" href="#g-37" aria-label="MCP 용어 해설">용어</a>, 사내 메신저. 여기에 PR이 열리면 저절로 도는 코드 리뷰</span></div>
 <div class="kpi"><b>50~100</b><span>동시에 진행되는 lot 수 <span class="bd dec">결정</span></span></div>
 <div class="kpi"><b>1,220개</b><span>자동 시험 (커밋 d19df15. 실제 Pi를 붙이면 통과 1,196·건너뜀 23, 자세히는 6장)</span></div>
-<div class="kpi"><b>17개</b><span>왼쪽 메뉴: 채팅 · 라이브러리 + 관리 15개 (사용자·접근 / 에이전트 설정 / 운영 현황)</span></div>
+<div class="kpi"><b>18개</b><span>왼쪽 메뉴: 채팅 · 라이브러리 + 관리 16개 (사용자·접근 / 에이전트 설정 / 운영 현황)</span></div>
 <div class="kpi"><b>3곳</b><span>사내 자료·환경을 기다리는 연결 자리: <a class="term" href="#g-39" data-term="SAML">SAML</a><a class="tg" href="#g-39" aria-label="SAML 용어 해설">용어</a>, 실제 메신저, 실제 GitHub Enterprise Server</span></div>
 </div>
 <figure class="fig" id="fig1"><div class="sc"><svg viewBox="0 0 960 430" style="min-width:820px" role="img" aria-labelledby="f1t f1d"><title id="f1t">핵심 요약 인포그래픽</title>
@@ -471,8 +471,8 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <div class="co warn"><b>주의</b>메신저 서비스는 인증키 하나로 관문을 쓰므로, 관문 기록에는 그 키의 이름(예: <code>messenger-bridge</code>)만 남습니다. 메신저 사용자와 세션의 대응은 메신저 서비스 로그에만 있습니다. 메신저 사용자별 권한은 두지 않았고, 허용 사용자 목록(<code>ALLOWED_USERS</code>)만 있습니다 <span class="bd mine">작성자 판단</span>. 리뷰 연결 서비스도 같아서, 관문 기록에는 그 키의 이름(예: <code>review-bridge</code>)만 남고 어느 PR의 리뷰였는지는 리뷰 연결 서비스 로그와 세션 이름(<code>&lt;저장소&gt;#&lt;번호&gt;</code>)으로 찾습니다.</div>
 
 <h3 id="s1-fr">기능 요구사항</h3>
-<p>출처는 설계 문서의 표시를 그대로 옮겼고, 상태는 커밋 d19df15의 코드로 확인했습니다(그 뒤에 더한 F66은 커밋 808bb2f, F68은 커밋 f9745ca의 코드로 확인). F38~F54는 1.1판에서 더한 관리 화면 개선 목록(<code>docs/improve1.md</code>)과 그 앞의 로그인·단일 노드 실행 작업이고, F55~F65는 1.2판에서 더한 것으로 그 뒤의 개선 목록(<code>docs/improve2.md</code>·<code>improve3.md</code>·<code>improve5.md</code>)과 기능별 설계 문서(<code>docs/superpowers/specs/</code>)가 출처입니다.</p>
-<div class="tbl"><table><caption>표 3. 기능 요구사항 목록 (68개)</caption><thead><tr><th>ID</th><th>내용</th><th>출처</th><th>상태</th></tr></thead><tbody>
+<p>출처는 설계 문서의 표시를 그대로 옮겼고, 상태는 커밋 d19df15의 코드로 확인했습니다(그 뒤에 더한 F66은 커밋 808bb2f, F68은 커밋 f9745ca, F69는 커밋 f942721의 코드로 확인). F38~F54는 1.1판에서 더한 관리 화면 개선 목록(<code>docs/improve1.md</code>)과 그 앞의 로그인·단일 노드 실행 작업이고, F55~F65는 1.2판에서 더한 것으로 그 뒤의 개선 목록(<code>docs/improve2.md</code>·<code>improve3.md</code>·<code>improve5.md</code>)과 기능별 설계 문서(<code>docs/superpowers/specs/</code>)가 출처입니다.</p>
+<div class="tbl"><table><caption>표 3. 기능 요구사항 목록 (69개)</caption><thead><tr><th>ID</th><th>내용</th><th>출처</th><th>상태</th></tr></thead><tbody>
 <tr><td>F01</td><td>외부에서 프로파일과 세션을 골라 사용한다</td><td><span class="bd dec">결정</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F02</td><td>기준 세션·세션 복사는 두지 않는다. 모든 세션은 일반 세션(예전 결정을 뒤집음)</td><td><span class="bd dec">결정</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F03</td><td>서버 한 대에서 수십 개 세션 동시 운영, 서버를 늘려 확장(기본 상한 50/대)</td><td><span class="bd dec">결정</span></td><td><span class="bd done">✅</span></td></tr>
@@ -541,15 +541,16 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>F66</td><td>준비된 스크립트 실행: 프로파일에 배정한 스크립트 묶음의 스크립트를 세션이 <code>run_script</code>로 실행하고 출력을 읽어 답한다. 스크립트는 세션 격리 밖, 호스트에서 서버 계정으로 돈다</td><td><span class="bd gray">설계 11-28</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F67</td><td>확장 보관함: 관리자가 확장 파일을 올리거나 npm 패키지(정확한 버전)를 관문이 격리된 npm으로 설치하고(설치 스크립트 안 돌림, 레지스트리 고정, 잠금 검사, 한 번에 하나), 프로파일에서 골라 붙이면 에이전트 서버가 <code>-e</code>로 넘긴다. "확장 자동 로드"와 무관하게 실린다(ADR 0008)</td><td><span class="bd gray">설계 12-06</span></td><td><span class="bd done">✅</span> 서버·화면. 실제 레지스트리 설치는 함. 받은 외부 패키지를 Pi로 읽히는 것은 <span class="bd unk">미확인</span></td></tr>
 <tr><td>F68</td><td>일 나눠 맡기기: 자유 프로파일의 세션이 <code>delegate</code> 도구로 태스크 여러 개를 같은 프로파일의 새 세션(자식 세션)들에 맡기고, 에이전트 서버가 자식들을 동시에 돌려 결과를 모아 돌려준다. 서버 설정 <code>ALLOW_ORCHESTRATION=1</code>·<code>ALLOW_FREE_PROFILES=1</code>과 프로파일의 <code>orchestrate</code>가 있어야 하고, 부모 세션을 지우면 자식 세션도 함께 지운다. "맡긴 일" 화면은 데스크탑 앱의 앱 화면에만 있다</td><td><span class="bd gray">설계 12-06</span></td><td><span class="bd done">✅</span> 서버·앱 화면. 앱 창과 여러 대 배치는 <span class="bd unk">미확인</span></td></tr>
+<tr><td>F69</td><td>서버 설정 화면: 관리자가 실행기로 띄운 설치의 설정 파일에서 운영 값 23개를 관리 화면(운영 현황 → 서버 설정)으로 고치고 서비스를 다시 시작한다. 보안 스위치·경로·포트·주소는 값만 보이고 비밀 값은 정해졌는지만 보인다. 다시 시작한 서비스가 5초 안에 끝나면 실행기가 설정 파일을 마지막으로 뜬 내용으로 되돌린다(<code>docs/server-settings-cautions.md</code>)</td><td><span class="bd gray">설계 12-08</span></td><td><span class="bd done">✅</span> 서버·웹 화면·앱 화면. 두 화면을 브라우저와 앱 창에서 보는 것은 <span class="bd unk">미확인</span></td></tr>
 </tbody></table></div>
 <figure class="fig" id="fig3"><div class="sc"><svg viewBox="0 0 640 200" style="min-width:520px" role="img" aria-labelledby="f3t f3d"><title id="f3t">기능 요구사항 구현 현황 도넛</title>
-<desc id="f3d">68개 기능 요구사항 중 구현 62개, 일부 구현 2개, 대기 또는 미구현 4개.</desc>
-<g transform="translate(110,100)"><circle r="60" fill="none" style="stroke:var(--grn)" stroke-width="34" stroke-dasharray="343.73 33.26" stroke-dashoffset="0.00" transform="rotate(-90)"/><circle r="60" fill="none" style="stroke:var(--org)" stroke-width="34" stroke-dasharray="11.09 365.90" stroke-dashoffset="-343.73" transform="rotate(-90)"/><circle r="60" fill="none" style="stroke:var(--line2)" stroke-width="34" stroke-dasharray="22.18 354.81" stroke-dashoffset="-354.82" transform="rotate(-90)"/><text y="-2" text-anchor="middle" class="th">68</text><text y="16" text-anchor="middle" class="ts">요구사항</text></g>
-<rect class="fg" x="240" y="46" width="16" height="16" rx="3"/><text x="264" y="60">구현 ✅: 62개 (91%)</text>
+<desc id="f3d">69개 기능 요구사항 중 구현 63개, 일부 구현 2개, 대기 또는 미구현 4개.</desc>
+<g transform="translate(110,100)"><circle r="60" fill="none" style="stroke:var(--grn)" stroke-width="34" stroke-dasharray="344.21 32.78" stroke-dashoffset="0.00" transform="rotate(-90)"/><circle r="60" fill="none" style="stroke:var(--org)" stroke-width="34" stroke-dasharray="10.93 366.06" stroke-dashoffset="-344.21" transform="rotate(-90)"/><circle r="60" fill="none" style="stroke:var(--line2)" stroke-width="34" stroke-dasharray="21.85 355.14" stroke-dashoffset="-355.14" transform="rotate(-90)"/><text y="-2" text-anchor="middle" class="th">69</text><text y="16" text-anchor="middle" class="ts">요구사항</text></g>
+<rect class="fg" x="240" y="46" width="16" height="16" rx="3"/><text x="264" y="60">구현 ✅: 63개 (91%)</text>
 <rect class="fo" x="240" y="80" width="16" height="16" rx="3"/><text x="264" y="94">일부 구현 ✅+⏳: 2개 — F08 메신저, F10 다른 에이전트</text>
 <rect x="240" y="114" width="16" height="16" rx="3" style="fill:var(--line2)"/><text x="264" y="128">대기·미구현 ⏳: 4개 — F06 SAML, F14, F35, F37</text>
 <text x="240" y="162" class="ts">F06은 사내 SAML 코드, F37은 메신저 신원 확인을 기다린다.</text><text x="240" y="180" class="ts">F36(세션 보존 기간)은 구현되어 대기에서 빠졌다.</text>
-</svg></div><figcaption><b>그림 3.</b> 기능 요구사항 구현 현황. 대기 중인 것은 "사용자 자료 대기"(SAML, 메신저 신원) 또는 작은 보조 기능(사용자별 세션 수·용량 표시, 자동 요약 기록)이다. F64·F65·F67·F68은 코드와 시험이 있어 구현으로 세었고, 실제 환경 확인은 6장에 남겼다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
+</svg></div><figcaption><b>그림 3.</b> 기능 요구사항 구현 현황. 대기 중인 것은 "사용자 자료 대기"(SAML, 메신저 신원) 또는 작은 보조 기능(사용자별 세션 수·용량 표시, 자동 요약 기록)이다. F64·F65·F67·F68·F69는 코드와 시험이 있어 구현으로 세었고, 실제 환경 확인은 6장에 남겼다.</figcaption><span class="scroll-hint">← 좌우로 밀어 보기 →</span></figure>
 
 <h3 id="s1-nfr">비기능 요구사항 (얼마나 잘, 얼마나 안전하게)</h3>
 <div class="cards">
@@ -704,6 +705,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>에이전트 설정 › 예약</td><td>예약 목록(이름, 깨움, 프로파일, 켜짐, 마지막 실행 결과), 만들기·고치기(이름, 켜기, 프로파일, 깨움: 매일 HH:MM·N분마다·위키 갱신, 보낼 글, 메신저 대화방), 지금 한 번 실행, 실행 기록 최근 20건, 삭제</td><td>—</td></tr>
 <tr><td>운영 현황 › 세션</td><td>프로파일별 전체 세션을 소유자·마지막 사용 시각 순으로 보고 골라 지우기</td><td>C-6</td></tr>
 <tr><td>운영 현황 › 서버</td><td>살아 있는 에이전트 서버의 주소, 활성 세션 수, 상한, 응답 여부</td><td>C-1</td></tr>
+<tr><td>운영 현황 › 서버 설정</td><td>실행기로 띄운 설치의 설정 파일을 탭 아홉 개(세션, 로그인, 위키·로그, 코드·스크립트, 일 나눠 맡기기, 메신저, 위치·주소, 보안·허용 범위, 비밀 값)로 본다. 운영 값 23개를 고쳐 저장하고 <b>다시 시작</b>으로 적용한다. 나머지는 값만, 비밀 값은 "설정됨"/"비어 있음"만 보인다. 실행기 없이 띄운 설치에서는 안내 한 줄만 보인다</td><td>—</td></tr>
 <tr><td>운영 현황 › 현황</td><td>자료 라이브러리 카테고리별 표(항목 수·위키 페이지·미처리·밀린 양·마지막 갱신), lot별 위키 쪽수·마지막 갱신 시각·미처리 구간 수·밀린 크기와 메신저 연결 현황. lot의 <b>위키</b> 버튼으로 그 lot 위키를 읽는다</td><td>C-10</td></tr>
 <tr><td>운영 현황 › 사용량</td><td>기간(UTC 날짜)과 기준(프로파일/사용자)을 골라 턴 수·입력·출력 토큰·비용(USD) 합계를 본다. 같은 화면의 "하루 한도"에서 하루 사용 한도(사용자 기본값·사용자별·프로파일별)를 보고 고친다</td><td>D-8</td></tr>
 <tr><td>운영 현황 › 답 평가</td><td>사용자가 채팅 답에 남긴 좋아요·싫어요를 기간(UTC 날짜)과 평가별로 본다. 답은 앞 200자 발췌로 식별하고 400일 보관한다</td><td>—</td></tr>
@@ -746,6 +748,8 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><code>PUT /v1/admin/users/:subject/password</code><br><small>{password}</small></td><td>그 사용자의 비밀번호 정하기(6~200자)</td><td>204</td></tr>
 <tr><td><code>DELETE /v1/admin/users/:subject</code></td><td>사용자 기록 삭제(차단 아님: 다음 로그인 때 권한 없이 다시 등록). 자기 자신은 400</td><td>204</td></tr>
 <tr><td><code>GET /v1/admin/warnings</code></td><td>기본 관리자 비밀번호를 아직 쓰는지</td><td>200 <code>{defaultAdminPassword}</code></td></tr>
+<tr><td><code>GET</code> / <code>PUT /v1/admin/settings</code><br><small>{values: {키: 값 또는 null}}</small></td><td>실행기로 띄운 설치의 설정 파일. GET은 묶음별 항목과 <code>managed</code>·<code>restartNeeded</code>·<code>drains</code>·<code>rolledBack</code>, PUT은 고침 항목만 그 줄을 바꾸거나 지운다(아니면 400, 실행기 없이 띄운 관문은 409, 고친 내용을 다시 읽었을 때 다른 키가 바뀌면 409 <code>settings file cannot be edited safely here: edit it on the server</code>)</td><td>200</td></tr>
+<tr><td><code>POST /v1/admin/settings/restart</code></td><td>답한 뒤 실행기에 모든 서비스의 다시 시작을 청한다(실행기 없이 띄운 관문은 409)</td><td>202</td></tr>
 <tr><td><code>GET /v1/admin/servers</code></td><td>살아 있는 에이전트 서버(주소, 활성 수, 상한, 응답 여부, 2초 제한)</td><td>200</td></tr>
 <tr><td><code>GET /v1/admin/lots</code> / <code>GET /v1/admin/bridge</code></td><td>lot 처리 현황 / 메신저 연결 현황</td><td>200</td></tr>
 <tr><td><code>GET /v1/admin/library</code></td><td>자료 라이브러리 등록부(파일에 적힌 그대로)와 카테고리별 처리 현황 <code>status</code>(미처리와 마지막 훑기 때의 밀린 바이트 <code>backlogBytes</code> 포함). 파일이 틀리면 <code>categories</code>는 빈 목록이고 <code>error</code>에 이유</td><td>200 <code>{categories, error, status}</code></td></tr>
@@ -2075,6 +2079,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <li>근거: 설계 문서 17개(<code>docs/superpowers/specs/</code>: 상위 설계, 로그 구조화, 2단계 웹·SAML, 3단계 MCP, 4단계 컨테이너, 6단계 메신저, 관리 화면·Pi 1.5 기능 설계와 그 실험 기록, lot 위키, 웹 SaaS 개선, 세션 추가 경로, 세션 작업 폴더, 코드 읽기, 자료 라이브러리, 화면 테마, PR 자동 리뷰, 준비된 스크립트 실행)와 결정 기록 <code>docs/adr/0001-scripts-run-on-host-outside-session-isolation.md</code>, 개선 목록 2~5(<code>docs/improve2.md</code>~<code>improve5.md</code>), 주의사항 문서(<code>docs/*-cautions.md</code>), 관리 화면 개선 목록(<code>docs/improve1.md</code>)과 단계별 실험·검토 기록, <code>docs/runbook.md</code>, <code>docs/ops-manual.html</code>, 코드(<code>src/agent-server</code>, <code>src/gateway</code>, <code>src/log-structurer</code>, <code>src/messenger-bridge</code>, <code>src/review-bridge</code>, <code>src/shared</code>, <code>extensions/subagent</code>, <code>skills/code-review</code>, <code>web/src</code>, <code>tools/single-node.mjs</code>, <code>start.sh</code>, <code>start.bat</code>). 기록과 코드가 다르면 코드를 따랐다.</li>
 <li>숫자·포트·경로·제한값·환경 변수·주소·상태 코드는 코드에서 다시 확인했습니다. 성능 수치(메모리, 기동 시간, 토큰)는 설계 문서의 개발 환경 실측·가정이며 운영 환경에서 다시 잽니다.</li>
 <li>이 문서에는 비밀값이 없습니다. 예시의 사번(E12345)·주소·서버 이름(srv-a, kb, triage)은 꾸민 값입니다. 기본 관리자 <code>admin</code>/<code>pass00</code>은 코드에 정해진 첫 설치용 값이며 설치 직후 바꿔야 합니다.</li>
+<li>2026-12-09: 서버 설정 화면(<code>feat/server-settings</code>)을 반영했습니다. 1장 F69와 표 3·그림 3의 셈(69개, 구현 63개), 왼쪽 메뉴 수, 관리 화면 표의 "운영 현황 › 서버 설정", 관리 API 표의 <code>/v1/admin/settings</code> 세 경로를 고쳤습니다. 그림 4의 메뉴 그림은 고치지 않았습니다(확장·예약도 빠진 예전 그림입니다).</li>
 <li>2026-12-07: 일 나눠 맡기기의 최종 검수 수정(자식 판정, 지우는 중 표시, 정리의 재확인, 남는 자식, 기록 읽기·쓰기, 오류 글, 결과 상한, 종료 대기)을 4장 "일 나눠 맡기기"와 표 7의 <code>GET …/tasks</code>에 반영했습니다. 그 밖의 장은 다시 읽지 않았습니다.</li>
 <li>2026-12-06(뒤): 일 나눠 맡기기의 리뷰 수정(부모와 자식을 함께 지우기, 도구 결과 전체 상한, 메시지를 받지 못한 자식 지우기, <code>orchestrate</code>의 판정)을 F68, 표 7의 <code>DELETE</code>·<code>GET …/tasks</code>·<code>/v1/extra-paths</code>, 프로파일 항목 <code>orchestrate</code>, 세션 자동 삭제 줄, 4장 "일 나눠 맡기기"에 반영했습니다.</li>
 <li>2026-12-06: 일 나눠 맡기기(<code>feat/app-orchestration</code>)를 반영했습니다. 1장 F68과 표 3·그림 3의 셈(68개, 구현 62개), 2장 표 7의 세션 목록·<code>GET …/tasks</code>·<code>/v1/extra-paths</code>, MCP 표의 <code>list_sessions</code>, 프로파일 항목 <code>orchestrate</code>, 표 17의 제한값, 4장 새 절 "일 나눠 맡기기", 5장 "데스크탑 앱"의 앱이 쓰는 줄(열세 개)을 고쳤습니다. 표 7의 <code>/v1/extra-paths</code> 답에 빠져 있던 <code>free</code>도 더했습니다. 그 밖의 장은 다시 읽지 않았습니다.</li>

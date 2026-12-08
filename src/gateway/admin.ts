@@ -20,6 +20,7 @@ import { registerExtensions } from "./extensions.ts";
 import { type ExtensionLibrary, registerExtensionLibrary } from "./extension-library.ts";
 import { commandServersIn, localMcp, registerMcpRegistry } from "./mcp-registry.ts";
 import { registerLimits } from "./limits.ts";
+import { registerSettings } from "./settings.ts";
 import type { GatewayConfig } from "./http.ts";
 import { profileLock } from "./profile-refs.ts";
 import { checkRefs, checkSubRefs, loadModelServers, registerModelServers, splitRefs, syncProfileModels } from "./model-servers.ts";
@@ -154,6 +155,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   registerSkills(v1, p, helpers);
   registerMcpRegistry(v1, p, helpers);
   registerLimits(v1, p, helpers);
+  registerSettings(v1, helpers, cfg.settings);
   registerExtensions(v1, helpers);
   registerExtensionLibrary(v1, p, helpers, extensionLibrary);
   registerSubscriptions(v1, helpers, subs);

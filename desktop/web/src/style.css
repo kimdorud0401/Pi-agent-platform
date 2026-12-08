@@ -389,6 +389,13 @@ button.pick { /* a list entry; the .pick row around a path field and its 찾아�
 .actions > .badge:first-child { margin-right: auto; }
 /* Sections inside one card (profile editor): a divider between them, headings as section titles */
 .card.editor > :is(form, section, details):not(h3 + *) { padding-top: var(--s-4); border-top: 1px solid var(--line); }
+/* Profile editor tabs: one group of sections at a time */
+.ptabs { display: flex; flex-wrap: wrap; gap: var(--s-1); padding-bottom: var(--s-2); border-bottom: 1px solid var(--line); }
+.ptabs button { border-color: transparent; background: transparent; color: var(--dim); }
+.ptabs button[aria-current="page"] { background: var(--acc-soft); color: var(--text); font-weight: 600; }
+.ptabs .dot { color: var(--warn); }
+.tabpane[hidden] { display: none; }
+.tabpane > :is(form, section, details):not(:first-child) { padding-top: var(--s-4); border-top: 1px solid var(--line); }
 .editor h4 { font-size: var(--fs-md); }
 .editor h5 { font-size: var(--fs-base); font-family: var(--mono); }
 /* Tables: header stays visible while the table scrolls */

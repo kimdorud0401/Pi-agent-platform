@@ -15,6 +15,7 @@ import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { createLibrary } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
 import { listenHost } from "../shared/listen-host.ts";
+import { intRange } from "../shared/settings-table.ts";
 
 const env = process.env;
 installCrashHandlers("agent-server");
@@ -29,12 +30,14 @@ const intEnv = (name: string, def: number, max = Number.MAX_SAFE_INTEGER, min = 
   if (!Number.isInteger(n) || n < min || n > max) fail(`${name} must be an integer between ${min} and ${max}, got "${raw}"`);
   return n;
 };
+// Range and default of an editable setting come from the settings table.
+const editInt = (name: string): number => { const r = intRange(name); return intEnv(name, r.def, r.max, r.min); };
 let host = "";
 try { host = listenHost(env); } catch (e) { fail((e as Error).message); }
-const maxActive = intEnv("MAX_ACTIVE", 50);
+const maxActive = editInt("MAX_ACTIVE");
 const port = intEnv("PORT", 8081, 65535);
 // How long a stop waits for running answers; 0: stop at once. Keep the service manager's stop timeout above it.
-const drainSec = intEnv("DRAIN_SEC", 60, 3600, 0);
+const drainSec = editInt("DRAIN_SEC");
 let container;
 try { container = parseContainerEnv(env, env.ADVERTISE_ADDR!); } catch (e) { fail((e as Error).message); }
 // LOCAL_RUN_DIR defaults per port: two servers on one host must not empty each other's folder.
@@ -55,7 +58,7 @@ let scriptRoot = "";
   const p = paths(env.NFS_ROOT!, env.LOG_ROOT!);
   try { scriptRoot = scriptRootFrom(env.SCRIPT_ROOT, env.NFS_ROOT!, [...extraPathRoots, ...libraryRoots, localRunDir, p.sessionsBase, p.profilesRoot, p.logRoot, p.lotsRoot, p.libraryRoot, p.codeRoot]); } catch (e) { fail((e as Error).message); }
 }
-const scriptTimeoutSec = intEnv("SCRIPT_TIMEOUT_SEC", 300, 86400);
+const scriptTimeoutSec = editInt("SCRIPT_TIMEOUT_SEC");
 const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: [...forbidden, scriptRoot], scriptRoot, anySource: libraryAnySource, log: (m) => app.log.warn(m) });
 // Code repositories: unset CODE_REPOS_FILE keeps everything as before; a set but broken one stops the server.
 let codeRepos;
@@ -64,13 +67,13 @@ if (env.CODE_REPOS_FILE) {
   if (!(await gitAvailable())) fail("CODE_REPOS_FILE is set but git is not available");
   codeRepos = createCodeRepos({
     file: env.CODE_REPOS_FILE, root: paths(env.NFS_ROOT!, env.LOG_ROOT!).codeRoot,
-    fetchSec: intEnv("CODE_FETCH_SEC", 300, 86400), keepDays: intEnv("CODE_KEEP_DAYS", 30, 3650), timeoutSec: intEnv("CODE_TIMEOUT_SEC", 300, 3600),
+    fetchSec: editInt("CODE_FETCH_SEC"), keepDays: editInt("CODE_KEEP_DAYS"), timeoutSec: editInt("CODE_TIMEOUT_SEC"),
     now: Date.now, log: (m) => app.log.warn(m),
   });
 }
 // Orchestration (delegate tool): off unless ALLOW_ORCHESTRATION=1; the numbers are read (and checked) only then.
 const orchestration = env.ALLOW_ORCHESTRATION === "1"
-  ? { maxParallel: intEnv("ORCH_MAX_PARALLEL", 4, 64), maxChildren: intEnv("ORCH_MAX_CHILDREN", 20, 1000), taskTimeoutSec: intEnv("ORCH_TASK_TIMEOUT_SEC", 1800, 86400) }
+  ? { maxParallel: editInt("ORCH_MAX_PARALLEL"), maxChildren: editInt("ORCH_MAX_CHILDREN"), taskTimeoutSec: editInt("ORCH_TASK_TIMEOUT_SEC") }
   : undefined;
 const relay = createRelay({ log: (m) => app.log.warn(m) });
 const manager = new SessionManager({ relay,
@@ -89,7 +92,7 @@ const prune = () => pruneUsage(paths(env.NFS_ROOT!, env.LOG_ROOT!).usageDir, Dat
 void prune();
 setInterval(prune, 24 * 3_600_000).unref();
 // Sessions idle longer than SESSION_RETENTION_DAYS are deleted (start + daily); unset: never.
-const keepDays = intEnv("SESSION_RETENTION_DAYS", 0, 3650);
+const keepDays = editInt("SESSION_RETENTION_DAYS");
 if (keepDays) {
   const pruneSess = () => manager.pruneSessions(keepDays).then((n) => { if (n) app.log.info(`removed ${n} sessions idle for over ${keepDays} days`); }, (e) => app.log.warn(`session prune failed: ${e?.message ?? e}`));
   void pruneSess();

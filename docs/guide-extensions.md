@@ -101,7 +101,7 @@
 확장이 만든 **명령**(`/명령이름`)은 붙이기만 하면 됩니다. 확장이 만든 **도구**는 프로파일의 도구 목록에 그 이름을 적어야 켜집니다. 적지 않으면 확장은 실려도 에이전트가 그 도구를 쓰지 못합니다.
 
 1. 확장의 설명서에서 도구 이름을 찾습니다. 예: `web_fetch`.
-2. 프로파일 편집 화면의 **고급: profile.json 직접 편집**을 엽니다. 1-2에서 **확장 저장**을 누른 직후여도 됩니다(저장하면 이 편집기도 새로 읽습니다). **확장** 칸의 안내도 "확장이 도구를 만들면 아래 “고급: profile.json 직접 편집”의 tools에 그 이름을 더해야 켜집니다."라고 알려 줍니다.
+2. 프로파일 편집 화면의 **고급** 탭에서 **고급: profile.json 직접 편집**을 봅니다. 1-2에서 **확장 저장**을 누른 직후여도 됩니다(저장하면 이 편집기도 새로 읽습니다). **확장** 칸의 안내도 "확장이 도구를 만들면 아래 “고급: profile.json 직접 편집”의 tools에 그 이름을 더해야 켜집니다."라고 알려 줍니다.
 3. `tools` 배열에 그 이름을 더합니다.
 4. 격리 방식(`isolation`)이 `account`이면 `"allowShellWithoutContainer": true`도 있어야 합니다. 읽기 도구(`read`, `grep`, `find`, `ls`) 밖의 도구라서입니다. 없으면 그 프로파일은 `tools other than read, grep, find and ls need allowShellWithoutContainer: true` 오류로 거부되어 세션이 만들어지지 않습니다. 이 값은 셸을 허락할 뿐 켜지는 않습니다. `tools`에 `bash`를 넣지 않으면 셸은 꺼진 채입니다.
    ```json
@@ -155,11 +155,11 @@ npm config get registry
 1. 관리자로 로그인합니다.
 2. 왼쪽 메뉴의 **에이전트 설정** 묶음에서 **프로파일 관리**를 누릅니다.
 3. 목록에서 `<프로파일>`을 눌러 편집 화면을 엽니다.
-4. **도구·실행 설정** 칸으로 내려갑니다.
+4. **도구·실행** 탭을 누릅니다(**도구·실행 설정** 칸).
 5. **Pi 1.5 자동 로드** 묶음에서 **확장 자동 로드 (손으로 넣은 확장에만 적용: agent/extensions, settings.json의 extensions·packages)**에 체크합니다. 그 아래 "보관함에서 붙인 확장은 이 설정과 무관하게 실립니다."가 있습니다. "확장은 에이전트 서버에서 코드로 실행됩니다."라는 경고가 뜨는 것이 정상입니다.
 6. **도구·실행 설정 저장**을 누릅니다.
 
-**잘 됐는지 확인:** 같은 화면 아래쪽 **손으로 넣은 확장** 칸에 "확장 자동 로드가 꺼져 있어 손으로 넣은 확장(아래 항목)은 읽히지 않습니다. 보관함에서 붙인 확장은 영향이 없습니다"라는 붉은 글이 **없으면** 켜진 것입니다.
+**잘 됐는지 확인:** **확장** 탭의 **손으로 넣은 확장** 칸에 "확장 자동 로드가 꺼져 있어 손으로 넣은 확장(아래 항목)은 읽히지 않습니다. 보관함에서 붙인 확장은 영향이 없습니다"라는 붉은 글이 **없으면** 켜진 것입니다.
 
 > 이 묶음이 회색으로 잠겨 있고 "이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다"라고 나오면, 런타임 버전이 1.5보다 낮은 것입니다. 런타임 버전을 1.5 이상으로 바꾸고 저장한 다음 다시 합니다.
 
@@ -383,7 +383,7 @@ npm install <패키지 이름>@<정확한 버전>
 3. 저장소의 `extensions/subagent` 폴더를 **통째로** `<NFS>/agent/profiles/<프로파일>/agent/extensions/subagent`로 복사합니다. `index.ts`가 `agent/extensions/subagent/index.ts`에 있어야 합니다.
 4. `extensions/subagent/agents/*.md`(scout, planner, reviewer, worker)를 `<프로파일>/agent/agents/`에 복사합니다. 필요한 것만 복사하거나 고쳐도 됩니다. `model:` 줄이 없으면 부모 세션의 모델을 씁니다. 줄을 넣으려면 그 프로파일의 `models.json`에 있는 `<공급자>/<모델>`로 적습니다.
 5. (선택) `extensions/subagent/prompts/*.md`를 `<프로파일>/agent/prompts/`에 복사하면 `/implement`, `/scout-and-plan`, `/implement-and-review` 명령이 생깁니다.
-6. 1-3과 같은 방법으로 `tools` 배열에 `"subagent"`를 더합니다(프로파일 편집 화면의 **고급: profile.json 직접 편집**, 또는 메모장으로 `<NFS>/agent/profiles/<프로파일>/profile.json`). 관리 화면의 도구 목록에는 새 이름을 더하는 칸이 없지만, 한 번 넣으면 체크 상자로 보이고 저장해도 남습니다. `isolation`이 `account`이면 `"allowShellWithoutContainer": true`도 있어야 합니다(읽기 도구 밖의 도구라서). 없으면 그 프로파일은 `tools other than read, grep, find and ls need allowShellWithoutContainer: true` 오류로 거부되어 세션이 만들어지지 않습니다. 이 값은 셸을 허락할 뿐 켜지는 않습니다. `tools`에 `bash`를 넣지 않으면 부모도 자식도 셸을 쓰지 못합니다. 이 값을 켠 프로파일은 세션을 시작할 때마다 에이전트 서버 로그에 `started with shell tools and no container`가 남습니다.
+6. 1-3과 같은 방법으로 `tools` 배열에 `"subagent"`를 더합니다(프로파일 편집 화면 **고급** 탭의 **고급: profile.json 직접 편집**, 또는 메모장으로 `<NFS>/agent/profiles/<프로파일>/profile.json`). 관리 화면의 도구 목록에는 새 이름을 더하는 칸이 없지만, 한 번 넣으면 체크 상자로 보이고 저장해도 남습니다. `isolation`이 `account`이면 `"allowShellWithoutContainer": true`도 있어야 합니다(읽기 도구 밖의 도구라서). 없으면 그 프로파일은 `tools other than read, grep, find and ls need allowShellWithoutContainer: true` 오류로 거부되어 세션이 만들어지지 않습니다. 이 값은 셸을 허락할 뿐 켜지는 않습니다. `tools`에 `bash`를 넣지 않으면 부모도 자식도 셸을 쓰지 못합니다. 이 값을 켠 프로파일은 세션을 시작할 때마다 에이전트 서버 로그에 `started with shell tools and no container`가 남습니다.
    ```json
    "tools": ["read", "grep", "find", "ls", "subagent"],
    "allowShellWithoutContainer": true

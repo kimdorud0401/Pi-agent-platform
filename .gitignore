@@ -5,6 +5,8 @@ web/node_modules
 desktop/web/dist
 desktop/web/node_modules
 /single-node.env
+/single-node.env.*
+!/single-node.env.example
 /data
 .claude/worktrees
 desktop/node_modules

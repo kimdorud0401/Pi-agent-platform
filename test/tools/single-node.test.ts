@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { fork, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
@@ -6,6 +7,7 @@ import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { loadProfile } from "../../src/shared/profile.ts";
+import { DEFAULT_ADMIN } from "../../src/gateway/users.ts";
 import { paths } from "../../src/shared/paths.ts";
 
 const LAUNCHER = path.resolve(import.meta.dirname, "../../tools/single-node.mjs");
@@ -373,4 +375,163 @@ test("단일 노드: 끊긴 Pi 복사 폴더(<판>.tmp-<pid>)는 그 pid가 끝�
   assert.equal(await l.exited, 1);
   assert.deepEqual(readdirSync(pi), [`9.9.9.tmp-${process.pid}`]);
   assert.ok(l.out().includes(`removed 9.9.9.tmp-${deadPid} left by an interrupted Pi copy`), l.out());
+});
+
+// Restart on request. The gateway asks through its IPC channel (src/gateway); these tests send the runner the same "restart-settings"
+// message themselves, as the runner accepts it from its own parent too.
+const GOOD = (gw: number, agent: number, extra = "") => `GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=t\nCOOKIE_SECRET=${"c".repeat(40)}\n${extra}`;
+const agentMax = (agent: number) => fetch(`http://127.0.0.1:${agent}/internal/health`, { headers: { "x-internal-token": "t" } }).then((r) => r.json() as Promise<{ max: number }>).then((b) => b.max, () => 0);
+const healthy = async (gw: number) => (await status(`http://127.0.0.1:${gw}/healthz`)) === 200;
+const edit = (file: string, from: string, to: string) => writeFileSync(file, readFileSync(file, "utf8").replace(from, to));
+
+test("단일 노드: 다시 시작을 청하면 파일을 다시 읽어 새 값으로 띄움", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(GOOD(gw, agent, "MAX_ACTIVE=5\n"));
+  try {
+    await until(async () => (await agentMax(agent)) === 5);
+    await until(() => healthy(gw));
+    await new Promise((r) => setTimeout(r, 5500)); // a request is only taken once the first start has been proven
+    edit(l.file, "MAX_ACTIVE=5", "MAX_ACTIVE=7");
+    l.child.send("restart-settings");
+    await until(async () => /restarting all services/.test(l.out()));
+    await until(async () => (await agentMax(agent)) === 7);
+    await until(() => healthy(gw));
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+});
+
+// The new file is saved, a restart is asked for, and the services refuse it: the runner puts the old file back and starts again.
+async function rolledBack(bad: (file: string) => void, rejected: RegExp) {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(GOOD(gw, agent));
+  let exited = false;
+  void l.exited.then(() => { exited = true; });
+  try {
+    await until(() => healthy(gw));
+    await new Promise((r) => setTimeout(r, 5500)); // the settings count as good once every service has stayed up 5 s
+    const first = readFileSync(l.file, "utf8");
+    bad(l.file);
+    l.child.send("restart-settings");
+    await until(async () => existsSync(`${l.file}.rolledback`), 40_000);
+    await until(() => healthy(gw));
+    assert.equal(exited, false, l.out());
+    assert.equal(readFileSync(l.file, "utf8"), first);
+    assert.match(readFileSync(`${l.file}.rejected`, "utf8"), rejected);
+    assert.match(JSON.parse(readFileSync(`${l.file}.rolledback`, "utf8")).at, /^\d{4}-\d\d-\d\dT/);
+    assert.match(l.out(), /settings rolled back: the saved settings did not start/);
+    return { l, gw, agent };
+  } catch (e) {
+    l.child.send("stop");
+    throw e;
+  }
+}
+
+test("단일 노드: 다시 시작 뒤 서비스가 바로 죽으면 이전 설정으로 되돌리고 .rejected를 남김", async () => {
+  const { l } = await rolledBack((f) => edit(f, "COOKIE_SECRET=", "LISTEN_HOST=nonsense\nCOOKIE_SECRET="), /^LISTEN_HOST=nonsense$/m);
+  l.child.send("stop");
+  assert.equal(await l.exited, 0);
+});
+
+test("단일 노드: 잘못된 포트로 다시 시작해도 되돌림", async () => {
+  const { l } = await rolledBack((f) => edit(f, /GATEWAY_PORT=\d+/.exec(readFileSync(f, "utf8"))![0], "GATEWAY_PORT=0"), /^GATEWAY_PORT=0$/m);
+  l.child.send("stop");
+  assert.equal(await l.exited, 0);
+});
+
+test("단일 노드: 되돌린 뒤 제대로 된 설정으로 다시 시작하면 .rolledback을 지움", async () => {
+  const { l } = await rolledBack((f) => edit(f, "COOKIE_SECRET=", "LISTEN_HOST=nonsense\nCOOKIE_SECRET="), /nonsense/);
+  try {
+    await new Promise((r) => setTimeout(r, 5500)); // a request is only taken once the start on the old settings has been proven
+    edit(l.file, "AGENT_PORT=", "MAX_ACTIVE=9\nAGENT_PORT=");
+    l.child.send("restart-settings");
+    await until(async () => !existsSync(`${l.file}.rolledback`), 40_000);
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+});
+
+test("단일 노드: 설정 파일이 지워진 채 다시 시작하면 마지막으로 뜬 파일로 되돌려 띄움", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(GOOD(gw, agent));
+  let exited = false;
+  void l.exited.then(() => { exited = true; });
+  try {
+    await until(() => healthy(gw));
+    await new Promise((r) => setTimeout(r, 5500)); // the settings count as good once every service has stayed up 5 s
+    const first = readFileSync(l.file, "utf8");
+    rmSync(l.file);
+    l.child.send("restart-settings");
+    await until(async () => existsSync(`${l.file}.rolledback`), 40_000);
+    await until(() => healthy(gw));
+    assert.equal(exited, false, l.out());
+    assert.equal(readFileSync(l.file, "utf8"), first);
+    assert.equal(existsSync(`${l.file}.rejected`), false);
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+});
+
+test("단일 노드: 다시 시작하는 동안과 시작을 확인하는 동안 온 요청은 무시하고 한 번만 다시 시작함", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(GOOD(gw, agent, "MAX_ACTIVE=5\n"));
+  try {
+    await until(async () => (await agentMax(agent)) === 5);
+    await until(() => healthy(gw));
+    await new Promise((r) => setTimeout(r, 5500));
+    edit(l.file, "MAX_ACTIVE=5", "MAX_ACTIVE=7");
+    l.child.send("restart-settings");
+    l.child.send("restart-settings"); // while the services are being taken down
+    await until(async () => (await agentMax(agent)) === 7);
+    l.child.send("restart-settings"); // while the new start is being checked
+    await until(async () => /restart request ignored: a start is still being checked/.test(l.out()));
+    await until(() => healthy(gw));
+    assert.equal(l.out().match(/restarting all services/g)?.length, 1, l.out());
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+});
+
+test("단일 노드: 관문은 SETTINGS_FILE과 SETTINGS_HASH를 받고 해시는 비밀 값을 채운 뒤의 것", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(`GATEWAY_PORT=${gw}\nAGENT_PORT=${agent}\nINTERNAL_TOKEN=\nCOOKIE_SECRET=\n`);
+  try {
+    await until(() => healthy(gw));
+    const printed = /\[start\] settings hash (\w{12})/.exec(l.out())?.[1];
+    assert.ok(printed, l.out());
+    assert.equal(createHash("sha256").update(readFileSync(l.file)).digest("hex").slice(0, 12), printed);
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+});
+
+test("단일 노드: 화면의 저장과 다시 시작이 관문에서 실행기까지 이어짐", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(GOOD(gw, agent, "MAX_ACTIVE=5\n"));
+  try {
+    await until(async () => (await agentMax(agent)) === 5);
+    await until(() => healthy(gw));
+    await new Promise((r) => setTimeout(r, 5500)); // a restart request is only taken once the first start has been proven
+    const origin = `http://localhost:${gw}`, base = `http://127.0.0.1:${gw}`;
+    const login = await fetch(`${base}/auth/password-login`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ id: DEFAULT_ADMIN.id, password: DEFAULT_ADMIN.password }) });
+    assert.equal(login.status, 204);
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const call = (method: string, url: string, body?: unknown) => fetch(base + url, { method, headers: { origin, cookie, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const view = async () => (await call("GET", "/v1/admin/settings")).json() as Promise<{ managed: boolean; restartNeeded: boolean }>;
+    assert.deepEqual(await view().then((v) => [v.managed, v.restartNeeded]), [true, false]);
+    assert.equal((await call("PUT", "/v1/admin/settings", { values: { MAX_ACTIVE: "7" } })).status, 200);
+    assert.equal((await view()).restartNeeded, true);
+    assert.equal((await call("POST", "/v1/admin/settings/restart")).status, 202);
+    await until(async () => (await agentMax(agent)) === 7);
+    await until(() => healthy(gw));
+    assert.equal((await view()).restartNeeded, false, l.out()); // the runner and the gateway hash the same bytes
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
 });

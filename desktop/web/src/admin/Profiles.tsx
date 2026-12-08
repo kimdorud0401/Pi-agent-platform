@@ -185,6 +185,8 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const allServers = [...servers, ...asServers(subs)];
   const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys || mode !== orig.mode, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
   const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm || dSkl || dLx || dMcp;
+  // Sections stay mounted while their tab is hidden, so unsaved input survives a tab switch.
+  const [tab, setTab] = useState<"model" | "tools" | "prompt" | "skills" | "mcp" | "ext" | "adv">("model");
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async (url: string, body: object, after?: () => void) => {
@@ -268,6 +270,12 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       {!runtime.ok && <RuntimeWarning version={runtime.version} />}
       {err && <p role="alert" className="alert">{err}</p>}
       {msg && <p role="status" className="status">{msg}</p>}
+      <nav className="ptabs" aria-label="프로파일 설정 분류">
+        {([["model", "모델", dPick || dModel], ["tools", "도구·실행", dTools || dSet], ["prompt", "프롬프트", dSys || dPrm], ["skills", "스킬", dSkl], ["mcp", "MCP", dMcp], ["ext", "확장", dLx], ["adv", "고급", dJson]] as const).map(([k, label, d]) => (
+          <button key={k} type="button" aria-current={tab === k ? "page" : undefined} onClick={() => setTab(k)}>{label}{d && <span className="dot" title="저장 안 됨" aria-label="저장 안 됨"> ●</span>}</button>
+        ))}
+      </nav>
+      <div className="editor tabpane" hidden={tab !== "model"}>
       <form className="editor" aria-label="사용할 모델" onSubmit={savePick}>
         <h4>사용할 모델</h4>
         <fieldset disabled={!pi15} title={pi15 ? undefined : PI15} className="editor">
@@ -286,6 +294,8 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         {test.text && (test.ok ? <p role="status" className="status">{test.text}</p> : <p role="alert" className="alert">{test.text}</p>)}
       </form>
       </details>
+      </div>
+      <div className="editor tabpane" hidden={tab !== "tools"}>
       <form className="editor" aria-label="도구·실행 설정" onSubmit={saveTools}>
         <h4>도구·실행 설정</h4>
         <label><input type="checkbox" checked={tf.free} disabled={tf.iso === "container"} title={tf.iso === "container" ? "컨테이너 프로파일은 자유 프로파일이 될 수 없음" : undefined} onChange={(e) => setTf({ ...tf, free: e.target.checked, orch: e.target.checked && tf.orch })} /> 자유 프로파일</label>
@@ -342,6 +352,8 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
           : <button className="primary">도구·실행 설정 저장</button>}</div>
       </form>
       <ProfileSettings base={base} pi15={pi15} reasoning={minfo.some((m) => m.reasoning)} contextWindow={minfo.find((m) => m.ref === pick.def)?.contextWindow} onDirty={setDSet} />
+      </div>
+      <div className="editor tabpane" hidden={tab !== "prompt"}>
       <section className="editor" aria-label="시스템 프롬프트">
         <h4>시스템 프롬프트</h4>
         {mode === "both"
@@ -360,12 +372,20 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
               <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys, ...(mode !== orig.mode ? { promptMode: mode } : {}) }, () => { setOrig((o) => ({ ...o, sys, mode })); load("none"); })}>시스템 프롬프트 저장</button></div>
             </>}
       </section>
-      <ProfileSkills base={base} pi15={pi15} replaceMode={mode === "replace" && sys.trim() !== ""} onDirty={setDSkl} onSaved={() => load("none")} />
-      <ProfileMcp base={base} pi15={pi15} onDirty={setDMcp} onSaved={() => load("none")} />
       <ProfilePrompts base={base} pi15={pi15} onDirty={setDPrm} />
+      </div>
+      <div className="editor tabpane" hidden={tab !== "skills"}>
+      <ProfileSkills base={base} pi15={pi15} replaceMode={mode === "replace" && sys.trim() !== ""} onDirty={setDSkl} onSaved={() => load("none")} />
+      </div>
+      <div className="editor tabpane" hidden={tab !== "mcp"}>
+      <ProfileMcp base={base} pi15={pi15} onDirty={setDMcp} onSaved={() => load("none")} />
+      </div>
+      <div className="editor tabpane" hidden={tab !== "ext"}>
       <ProfileLibraryExtensions base={base} pi15={pi15} free={(JSON.parse(orig.tools) as ToolsForm).free} onDirty={setDLx} onSaved={() => load("none")} />
       <ProfileExtensions base={base} />
-      <details>
+      </div>
+      <div className="editor tabpane" hidden={tab !== "adv"}>
+      <details open>
         <summary>고급: profile.json 직접 편집</summary>
         <label className="field">profile.json<textarea rows={14} spellCheck={false} value={json} onChange={(e) => setJson(e.target.value)} /></label>
         <div className="actions">{dJson && <Unsaved />}<button className="primary" onClick={saveJson}>profile.json 저장</button></div>
@@ -373,6 +393,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       <div className="actions">{delAsk
         ? <span className="confirm">삭제할까요? 되돌릴 수 없습니다 <button className="danger sm" onClick={del}>예</button><button className="sm" onClick={() => setDelAsk(false)}>아니오</button></span>
         : <button className="danger" onClick={() => setDelAsk(true)}>프로파일 삭제</button>}</div>
+      </div>
     </div>
   );
 }

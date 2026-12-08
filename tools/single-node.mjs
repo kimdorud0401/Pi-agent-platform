@@ -24,8 +24,11 @@ if (!existsSync(file)) {
 
 // Everything that depends on the settings file, so a restart can read the file again. A bad setting throws Fail.
 function load() {
+  // One read per attempt: these bytes are parsed, hashed, kept as lastGood once proven and written to .rejected on a rollback.
+  tried = undefined;
+  tried = readFileSync(file);
   // A BOM (Notepad) would hide the first key, so strip it before parsing.
-  let text = readFileSync(file, "utf8").replace(/^﻿/, "");
+  let text = tried.toString("utf8").replace(/^﻿/, "");
   const fill = (key) => {
     const value = randomBytes(32).toString("base64url");
     const re = new RegExp(`^${key}=\\s*$`, "m");
@@ -36,11 +39,12 @@ function load() {
   if (empty.length) {
     empty.forEach(fill);
     writeFileSync(file, text, { mode: 0o600 });
+    tried = Buffer.from(text);
     cfg = parseEnv(text);
     console.log(`[start] wrote new ${empty.join(" / ")} to ${file}`);
   }
   // The gateway is told which file it runs from and what that file held once the secrets were filled in.
-  const snapshot = readFileSync(file), hash = createHash("sha256").update(snapshot).digest("hex");
+  const hash = createHash("sha256").update(tried).digest("hex");
 
   const abs = (p) => path.resolve(repo, p);
   const port = (key, def) => {
@@ -133,7 +137,7 @@ function load() {
   if (!hasWiki) console.log(`[start] log-structurer not started (profile "${wikiProfile}" not found under NFS_ROOT/agent/profiles; create it, then restart)`);
   if (!cfg.BRIDGE_KEY) console.log("[start] messenger-bridge not started (BRIDGE_KEY is empty)");
   console.log(`[start] settings hash ${hash.slice(0, 12)}`);
-  return { base, services, runLogs, nfs, snapshot };
+  return { base, services, runLogs, nfs };
 }
 
 const QUICK_EXIT_MS = 5000, RESTART_MS = 5000, STOP_WAIT_MS = 15000;
@@ -143,6 +147,7 @@ let downing = false; // services are being taken down on purpose (a stop, or a r
 // after a rollback; "running": every service has stayed up QUICK_EXIT_MS.
 let phase = "first", generation = 0; // generation: a pending auto-restart or proof timer of an earlier start does nothing
 let cur, lastGood; // cur: what load() returned; lastGood: the exact bytes of the last settings file that started (Buffer)
+let tried; // the bytes the latest start attempt read (Buffer); undefined when it could not read the file
 const running = new Map(); // name -> child
 
 function run(s) {
@@ -205,13 +210,13 @@ function begin(next) {
   phase = next;
   cur = load();
   downing = false;
-  const gen = ++generation;
+  const gen = ++generation, bytes = tried;
   // Agent server first, so the gateway finds it on its first request.
   for (const s of cur.services) run(s);
   // A settings file is good once every service has stayed up past the quick-exit window (a quick exit is a bad setting).
   setTimeout(() => {
     if (stopping || downing || gen !== generation) return;
-    lastGood = cur.snapshot;
+    lastGood = bytes;
     if (phase === "restart") rmSync(`${file}.rolledback`, { force: true });
     phase = "running";
   }, QUICK_EXIT_MS);
@@ -230,18 +235,20 @@ async function restartAll() {
   try { begin("restart"); } catch (e) { console.error(`[start] ${e.message}`); rollBack(); }
 }
 
-// The saved settings did not start: keep them as .rejected, put the last good file back and start once more.
+// The saved settings did not start: keep the bytes that were tried as .rejected (none when the file could not be read),
+// put the last good file back and start once more.
 async function rollBack() {
   phase = "retry"; // a quick exit from here on ends the run
+  const rejected = tried;
   await down();
   if (stopping) return;
   if (!lastGood) { console.error("[start] no earlier settings to go back to"); return stop(1); }
   try {
-    writeFileSync(`${file}.rejected`, readFileSync(file), { mode: 0o600 });
+    if (rejected) writeFileSync(`${file}.rejected`, rejected, { mode: 0o600 });
     writeFileSync(file, lastGood);
     writeFileSync(`${file}.rolledback`, JSON.stringify({ at: new Date().toISOString() }));
   } catch (e) { console.error(`[start] could not go back to the earlier settings: ${e.message}`); return stop(1); }
-  console.log(`[start] settings rolled back: the saved settings did not start (kept as ${file}.rejected)`);
+  console.log(`[start] settings rolled back: the saved settings did not start (${rejected ? `kept as ${file}.rejected` : "the file could not be read"})`);
   try { begin("retry"); } catch (e) { console.error(`[start] ${e.message}`); stop(1); }
 }
 

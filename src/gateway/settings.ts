@@ -57,6 +57,11 @@ export function registerSettings(v1: FastifyInstance, h: AdminHelpers, s: Gatewa
     const changes = await withLock(f, async () => {
       const text = await readFile(f, "utf8"), had = readKeys(text);
       const out = setKeys(removeKeys(text, values.filter(([, v]) => v === null).map(([k]) => k)), Object.fromEntries(values.filter(([, v]) => v !== null) as [string, string][]));
+      // The line edits see physical lines, the parser sees quoted multi-line values: write only if the parser reads back exactly this change.
+      const now = readKeys(out), asked = new Map(values);
+      for (const k of new Set([...Object.keys(had), ...Object.keys(now), ...asked.keys()])) {
+        if (now[k] !== (asked.has(k) ? asked.get(k) ?? undefined : had[k])) throw h.fail(409, "settings file cannot be edited safely here: edit it on the server");
+      }
       await writeText(f, out, 0o600);
       return values.map(([k, v]) => `${k}: ${had[k] || "(기본값)"} → ${v ?? "(기본값)"}`);
     }, { noMkdir: true });

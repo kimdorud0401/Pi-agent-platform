@@ -151,6 +151,25 @@ test("설정: 감사 줄의 target에 전후 값, 비관리자는 403", async ()
   assert.ok(!existsSync(`${file}.rolledback`));
 });
 
+test("설정: 저장이 다른 키의 값을 바꾸게 되면 409이고 파일이 그대로", async () => {
+  // A quoted multi-line value holds a line that looks like MAX_ACTIVE=…: editing it would change CONTAINER_EXTRA_ARGS.
+  const quoted = ["MAX_ACTIVE=50", 'CONTAINER_EXTRA_ARGS="a', "MAX_ACTIVE=1", 'b"', ...SECRETS, ""].join("\n");
+  for (const text of [quoted, quoted.replace("MAX_ACTIVE=50\n", "")]) {
+    const { file, put } = await mk(text);
+    const before = readFileSync(file);
+    for (const values of [{ MAX_ACTIVE: "60" }, { MAX_ACTIVE: null }]) {
+      const r = await put(values);
+      assert.equal(r.status, 409, JSON.stringify(values));
+      assert.equal(r.json.error, "settings file cannot be edited safely here: edit it on the server");
+      assert.ok(readFileSync(file).equals(before));
+    }
+  }
+  // A CRLF file with a BOM (Notepad on Windows) still saves.
+  const { file, put } = await mk("﻿" + FILE.replaceAll("\n", "\r\n"));
+  assert.equal((await put({ MAX_ACTIVE: "60", DRAIN_SEC: null })).status, 200);
+  assert.equal(readFileSync(file, "utf8"), "﻿" + FILE.replace("MAX_ACTIVE=50", "MAX_ACTIVE=60").replace("DRAIN_SEC=10\n", "").replaceAll("\n", "\r\n"));
+});
+
 test("설정: 키 이름이 64자를 넘으면 400이고 파일이 그대로", async () => {
   const { file, put } = await mk();
   const before = readFileSync(file, "utf8");

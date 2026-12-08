@@ -453,6 +453,28 @@ test("단일 노드: 되돌린 뒤 제대로 된 설정으로 다시 시작하�
   assert.equal(await l.exited, 0);
 });
 
+test("단일 노드: 설정 파일이 지워진 채 다시 시작하면 마지막으로 뜬 파일로 되돌려 띄움", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(GOOD(gw, agent));
+  let exited = false;
+  void l.exited.then(() => { exited = true; });
+  try {
+    await until(() => healthy(gw));
+    await new Promise((r) => setTimeout(r, 5500)); // the settings count as good once every service has stayed up 5 s
+    const first = readFileSync(l.file, "utf8");
+    rmSync(l.file);
+    l.child.send("restart-settings");
+    await until(async () => existsSync(`${l.file}.rolledback`), 40_000);
+    await until(() => healthy(gw));
+    assert.equal(exited, false, l.out());
+    assert.equal(readFileSync(l.file, "utf8"), first);
+    assert.equal(existsSync(`${l.file}.rejected`), false);
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+});
+
 test("단일 노드: 다시 시작하는 동안과 시작을 확인하는 동안 온 요청은 무시하고 한 번만 다시 시작함", async () => {
   const gw = await freePort(), agent = await freePort();
   const l = launch(GOOD(gw, agent, "MAX_ACTIVE=5\n"));

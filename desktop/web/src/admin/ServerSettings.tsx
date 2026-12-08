@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { PageHeader } from "../ui.tsx";
 import { Confirm } from "./Confirm.tsx";
-import { changedValues, dirtyGroups, hintText, restartText } from "./server-settings-form.ts";
+import { changedValues, dirtyGroups, hintText, quietPolls, restartText, SETTLED_POLLS } from "./server-settings-form.ts";
 import { setUnsaved } from "./unsaved.ts";
 
 // Same shape as SettingsView in src/gateway/settings.ts (the screen holds no key list of its own).
@@ -40,23 +40,24 @@ export function ServerSettings() {
     try { setAsk((await api<{ active: number }[]>("/v1/admin/servers")).reduce((n, s) => n + s.active, 0)); } catch (e) { setErr(errText(e)); }
   };
   const restart = async () => {
-    setAsk(null); setErr(""); setMsg("");
-    try { await api("/v1/admin/settings/restart", { method: "POST" }); } catch (e) { setErr(errText(e)); return; }
-    setRestarting(true);
-    let last: View | null = null;
-    let failed = true;
-    for (let i = 0; i < 60 && alive.current; i++) {
+    setAsk(null);
+    if (dirty.size > 0) return; // a field was changed while the confirm was open: a restart reads only the saved file
+    setErr(""); setMsg("");
+    setRestarting(true); // before the POST, so the confirm is gone and cannot send a second one
+    try { await api("/v1/admin/settings/restart", { method: "POST" }); } catch (e) { setRestarting(false); setErr(errText(e)); return; }
+    let poll: View | null = null, quiet = 0;
+    for (let i = 0; i < 60 && alive.current && quiet < SETTLED_POLLS; i++) {
       await sleep(1000);
-      try { last = await api<View>("/v1/admin/settings", { noAuthRedirect: true }); failed = false; if (!last.restartNeeded) break; } catch { failed = true; /* the gateway is down for a few seconds */ }
+      poll = await api<View>("/v1/admin/settings", { noAuthRedirect: true }).catch(() => null); // null: the gateway is down for a few seconds
+      quiet = quietPolls(quiet, poll);
     }
     if (!alive.current) return;
     setRestarting(false);
-    if (failed || !last) setErr("서버가 60초 안에 돌아오지 않았습니다. 서버의 로그를 확인하세요."); else show(last);
+    if (!poll) setErr("서버가 60초 안에 돌아오지 않았습니다. 서버의 로그를 확인하세요."); else show(poll);
   };
 
   if (!view) return <><PageHeader title="서버 설정" />{err && <p role="alert" className="alert">{err}</p>}</>;
   if (!view.managed) return <><PageHeader title="서버 설정" /><p className="muted">이 설치에서는 서버 설정을 화면에서 관리하지 않습니다. 각 서비스의 환경 변수를 서버에서 고칩니다.</p></>;
-  const drain = view.groups.flatMap((g) => g.items).find((i) => i.key === "DRAIN_SEC");
   const field = (i: Item) => {
     const hint = hintText(i);
     return (
@@ -88,7 +89,7 @@ export function ServerSettings() {
       {restarting ? <p role="status" className="status">다시 시작하는 중…</p> : view.restartNeeded && (
         <p className="alert">저장한 설정은 다시 시작해야 적용됩니다. {ask === null
           ? <button type="button" disabled={dirty.size > 0} title={dirty.size > 0 ? "저장하지 않은 변경이 있습니다" : undefined} onClick={openAsk}>다시 시작</button>
-          : <Confirm text={restartText(ask, view.drains, drain?.value ?? drain?.shownDef ?? "")} yes={restart} no={() => setAsk(null)} />}</p>
+          : <Confirm text={restartText(ask, view.drains)} yes={restart} no={() => setAsk(null)} />}</p>
       )}
       <nav className="ptabs" aria-label="서버 설정 분류">
         {view.groups.map((g) => (

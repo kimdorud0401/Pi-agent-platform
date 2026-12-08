@@ -165,7 +165,7 @@ function run(s) {
     log.end();
     if (stopping || downing) return s.serverFile && dropServerFile(s.serverFile, child.pid);
     if (Date.now() - started < QUICK_EXIT_MS) {
-      console.error(`[start] ${s.name} exited at startup (code ${code ?? signal}); fix the setting above and run again`);
+      console.error(`[start] ${s.name} exited at startup (code ${code ?? signal})${phase === "restart" ? "" : "; fix the setting above and run again"}`);
       return phase === "restart" ? rollBack() : stop(1);
     }
     console.error(`[start] ${s.name} exited (code ${code ?? signal}); restarting in ${RESTART_MS / 1000}s`);
@@ -219,9 +219,11 @@ function begin(next) {
   console.log(`[start] NFS_ROOT: ${cur.nfs}   logs: ${cur.runLogs}   stop: Ctrl+C`);
 }
 
-// A second request while services are being taken down or started again is ignored.
+// A request while services are being taken down or started again, or before the last start has been proven, is ignored:
+// a failed start then would have no good file to go back to.
 async function restartAll() {
   if (stopping || downing) return;
+  if (phase !== "running") return console.log("[start] restart request ignored: a start is still being checked");
   console.log("[start] restarting all services (settings changed)");
   await down();
   if (stopping) return;
@@ -234,9 +236,11 @@ async function rollBack() {
   await down();
   if (stopping) return;
   if (!lastGood) { console.error("[start] no earlier settings to go back to"); return stop(1); }
-  writeFileSync(`${file}.rejected`, readFileSync(file), { mode: 0o600 });
-  writeFileSync(file, lastGood);
-  writeFileSync(`${file}.rolledback`, JSON.stringify({ at: new Date().toISOString() }));
+  try {
+    writeFileSync(`${file}.rejected`, readFileSync(file), { mode: 0o600 });
+    writeFileSync(file, lastGood);
+    writeFileSync(`${file}.rolledback`, JSON.stringify({ at: new Date().toISOString() }));
+  } catch (e) { console.error(`[start] could not go back to the earlier settings: ${e.message}`); return stop(1); }
   console.log(`[start] settings rolled back: the saved settings did not start (kept as ${file}.rejected)`);
   try { begin("retry"); } catch (e) { console.error(`[start] ${e.message}`); stop(1); }
 }

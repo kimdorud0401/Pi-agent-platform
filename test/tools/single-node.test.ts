@@ -389,6 +389,7 @@ test("단일 노드: 다시 시작을 청하면 파일을 다시 읽어 새 값�
   try {
     await until(async () => (await agentMax(agent)) === 5);
     await until(() => healthy(gw));
+    await new Promise((r) => setTimeout(r, 5500)); // a request is only taken once the first start has been proven
     edit(l.file, "MAX_ACTIVE=5", "MAX_ACTIVE=7");
     l.child.send("restart-settings");
     await until(async () => /restarting all services/.test(l.out()));
@@ -441,9 +442,31 @@ test("단일 노드: 잘못된 포트로 다시 시작해도 되돌림", async (
 test("단일 노드: 되돌린 뒤 제대로 된 설정으로 다시 시작하면 .rolledback을 지움", async () => {
   const { l } = await rolledBack((f) => edit(f, "COOKIE_SECRET=", "LISTEN_HOST=nonsense\nCOOKIE_SECRET="), /nonsense/);
   try {
+    await new Promise((r) => setTimeout(r, 5500)); // a request is only taken once the start on the old settings has been proven
     edit(l.file, "AGENT_PORT=", "MAX_ACTIVE=9\nAGENT_PORT=");
     l.child.send("restart-settings");
     await until(async () => !existsSync(`${l.file}.rolledback`), 40_000);
+  } finally {
+    l.child.send("stop");
+  }
+  assert.equal(await l.exited, 0);
+});
+
+test("단일 노드: 다시 시작하는 동안과 시작을 확인하는 동안 온 요청은 무시하고 한 번만 다시 시작함", async () => {
+  const gw = await freePort(), agent = await freePort();
+  const l = launch(GOOD(gw, agent, "MAX_ACTIVE=5\n"));
+  try {
+    await until(async () => (await agentMax(agent)) === 5);
+    await until(() => healthy(gw));
+    await new Promise((r) => setTimeout(r, 5500));
+    edit(l.file, "MAX_ACTIVE=5", "MAX_ACTIVE=7");
+    l.child.send("restart-settings");
+    l.child.send("restart-settings"); // while the services are being taken down
+    await until(async () => (await agentMax(agent)) === 7);
+    l.child.send("restart-settings"); // while the new start is being checked
+    await until(async () => /restart request ignored: a start is still being checked/.test(l.out()));
+    await until(() => healthy(gw));
+    assert.equal(l.out().match(/restarting all services/g)?.length, 1, l.out());
   } finally {
     l.child.send("stop");
   }

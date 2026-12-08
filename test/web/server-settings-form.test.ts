@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changedValues, dirtyGroups, restartText } from "../../web/src/admin/server-settings-form.ts";
+import { changedValues, dirtyGroups, hintText, restartText } from "../../web/src/admin/server-settings-form.ts";
+
+test("항목 아래 안내 문구", () => {
+  assert.equal(hintText({ def: 10, unit: "초", min: 1, max: 60 }), "기본값 10초, 1~60");
+  assert.equal(hintText({ def: 10, shownDef: "10초 (자동)", unit: "초", min: 5 }), "기본값 10초 (자동), 5 이상");
+  assert.equal(hintText({ def: 3, max: 9 }), "기본값 3, 9 이하");
+  assert.equal(hintText({ min: 1, max: 9 }), "1~9");
+  assert.equal(hintText({}), "");
+});
 
 test("바뀐 키만, 빈 글은 null", () => {
   assert.deepEqual(changedValues({ A: "1", B: "2" }, { A: "1", B: "" }), { B: null });

@@ -20,18 +20,31 @@ export function imageKind(src: string): ImageKind {
 
 export const fileName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
-// The <img> src from react-markdown is URI-normalised (non-ASCII percent-encoded); the server wants the path as written.
-export const pathOf = (src: string) => { try { return decodeURIComponent(src); } catch { return src; } };
+// The session file path an image source names, decoded as the server wants it (react-markdown percent-encodes the src; markdown may
+// too: a%20b.png); null if it names none, also once decoded (%5C%5Chost is \\host) or with a NUL. The screen and the export both use it.
+export const filePath = (src: string): string | null => {
+  if (imageKind(src) !== "file") return null;
+  let p = src;
+  try { p = decodeURIComponent(src); } catch {}
+  return imageKind(p) === "file" && !p.includes("\0") ? p : null;
+};
 
-export const HTML_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:";
+// A ```svg block or data: SVG is drawn only when it is a whole <svg> (closed) within the size limit; the server's image check
+// (session-image.ts) uses the same SVG_START. A comment body cannot contain "-->", so there is one way to match (no backtracking blow-up).
+export const SVG_MAX = 256 * 1024;
+const SVG_START = /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--(?:[^-]|-(?!->))*-->\s*)*<svg(?=[\s>])/i;
+export const isSvg = (s: string) => s.length <= SVG_MAX && SVG_START.test(s) && /<\/svg>\s*$/i.test(s);
+
+export const HTML_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'";
 export const FRAME_SANDBOX = "allow-popups allow-popups-to-escape-sandbox";
 
 // Text-level, so no parser difference can undo it: an element needs a literal "<base" (etc.) and an attribute its literal name.
 // <base> (target/href), <meta> (refresh, CSP) and <link> (prefetch) become <wbr>: void and invisible, so a usual <head> leaves no text behind.
-// target and srcdoc (frame navigation, nested documents) get their last letter as a character reference: not decoded in attribute names,
+// target, srcdoc (frame navigation, nested documents) and shadowroot(mode) (a declarative shadow root, whose links the DOMParser
+// check in selfLinks cannot see) get their last letter as a character reference: not decoded in attribute names,
 // decoded in text and attribute values, so words like "target" still read the same.
 export const neutralize = (html: string) =>
-  html.replace(/<(?:base|meta|link)(?=[\t\n\f\r />])/gi, "<wbr").replace(/target|srcdoc/gi, (m) => m.slice(0, -1) + `&#${m.charCodeAt(5)};`);
+  html.replace(/<(?:base|meta|link)(?=[\t\n\f\r />])/gi, "<wbr").replace(/target|srcdoc|shadowroot(?:mode)?/gi, (m) => m.slice(0, -1) + `&#${m.charCodeAt(m.length - 1)};`);
 
 // The page's CSP and <base target> come before any model content.
 export const htmlDoc = (code: string, c: { fg: string; bg: string; light: boolean }) =>

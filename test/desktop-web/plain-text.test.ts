@@ -28,9 +28,21 @@ test("코드 블록은 울타리 없이 코드 그대로", () => {
 
 test("시각 요소는 표시로 바뀐다", () => {
   assert.equal(plainText(fence("mermaid", "graph TD\n A-->B")), "[Mermaid 다이어그램]");
-  assert.equal(plainText(fence("SVG", "<svg/>")), "[SVG 그림]");
+  assert.equal(plainText(fence("SVG", '<svg viewBox="0 0 1 1"></svg>')), "[SVG 그림]");
   assert.equal(plainText(fence("html", "<p>x</p>")), "[HTML 문서]");
   assert.equal(plainText("![차트](out/chart.png) ![](dir/b.png) ![](https://x.example/c.png)"), "[이미지: 차트] [이미지: b.png] [이미지: c.png]");
+});
+
+test("화면이 그리지 않는 svg·html 블록은 표시가 아니라 코드 그대로", () => {
+  for (const code of ["<svg/>", "<p>not svg</p>", "<svg>not closed", "<svg>" + "x".repeat(256 * 1024) + "</svg>"]) assert.equal(plainText(fence("svg", code)), code);
+  const big = "<p>" + "x".repeat(256 * 1024) + "</p>";
+  assert.equal(plainText(fence("html", big)), big);
+});
+
+test("자동 링크는 쓴 그대로: 메일 주소에 mailto:를 붙이지 않고 www 주소를 두 번 쓰지 않는다", () => {
+  assert.equal(plainText("메일 a@b.co 또는 <c@d.co>"), "메일 a@b.co 또는 c@d.co");
+  assert.equal(plainText("www.example.com 참고"), "www.example.com 참고");
+  assert.equal(plainText("[메일](mailto:a@b.co)"), "메일 (mailto:a@b.co)");
 });
 
 test("겹친 경우: 인용 안의 목록, 링크 안의 이미지, 목록 안의 코드", () => {

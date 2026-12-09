@@ -7,7 +7,7 @@ import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { copyText } from "./clipboard.ts";
 import { currentTheme } from "./theme.ts";
-import { fileName, frameProps, htmlDoc, htmlFits, imageKind, pathOf, selfLinks, svgOfData } from "./visual.ts";
+import { fileName, filePath, frameProps, htmlDoc, htmlFits, imageKind, isSvg, selfLinks, svgOfData } from "./visual.ts";
 
 // Tables scroll via `.md table` in style.css.
 // ```svg and ```mermaid blocks become pictures, always as a data: <img> so no script or markup reaches the page; ```html goes into a sandboxed frame.
@@ -20,9 +20,7 @@ export const Md = ({ text, components, files }: { text: string; components?: Com
 // The image source reaches Img as written (Img decides); every other URL gets the default sanitising.
 const urlTransform: UrlTransform = (url, key, node) => (node.tagName === "img" && key === "src" ? url : defaultUrlTransform(url));
 
-const SVG_MAX = 256 * 1024, MERMAID_MAX = 50_000;
-const SVG_START = /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?=[\s>])/i;
-const isSvg = (s: string) => s.length <= SVG_MAX && SVG_START.test(s) && /<\/svg>\s*$/i.test(s);
+const MERMAID_MAX = 50_000;
 const svgUri = (svg: string) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 // An <img> shows an SVG only with the SVG namespace on the root element.
 const withNs = (svg: string) => svg.replace(/<svg(?=[\s>])([^>]*)>/i, (all, attrs: string) => (/\sxmlns\s*=/.test(attrs) ? all : `<svg xmlns="http://www.w3.org/2000/svg"${attrs}>`));
@@ -61,7 +59,8 @@ function Picture({ svg, alt, cls = "diagram", fallback }: { svg: string; alt: st
   const [bad, setBad] = useState(false);
   useEffect(() => setBad(false), [svg]);
   if (bad) return fallback;
-  const max = /<svg[^>]*\bstyle="[^"]*max-width:\s*([\d.]+)px/i.exec(svg)?.[1]; // mermaid sizes its svg this way
+  // Mermaid sizes its svg this way. The root tag is cut out first: one pattern tried at every "<svg" takes quadratic time.
+  const max = /\bstyle="[^"]*max-width:\s*([\d.]+)px/i.exec(/<svg[^>]*>/i.exec(svg)?.[0] ?? "")?.[1];
   return createElement("img", { className: cls, alt, src: svgUri(svg), style: max ? { width: "100%", maxWidth: `${max}px` } : undefined, onError: () => setBad(true) });
 }
 
@@ -95,13 +94,14 @@ function Visual({ label, code, save: file, inline = false, children }: { label: 
 
 function Img({ src = "", alt = "" }: { src?: string; alt?: string }) {
   const files = useContext(Files);
-  const kind = imageKind(src);
-  const shown = kind === "file" ? pathOf(src) : src;
+  const kind = imageKind(src), file = filePath(src);
+  const shown = file ?? src;
   const label = alt ? `이미지: ${alt}` : "이미지";
   const code = createElement("code", null, kind === "data" ? `${src.slice(0, src.indexOf(","))},… (${Math.round(src.length * 3 / 4 / 1024)} KB)` : shown);
   if (kind === "data") return createElement(Visual, { label, inline: true, code, save: { name: `image.${/^data:image\/(\w+)/i.exec(src)![1]!.toLowerCase()}`, href: src } }, createElement("img", { className: "picture", alt, src }));
   if (kind === "svg") { const svg = svgOfData(src); if (svg && isSvg(svg)) return svgVisual(withNs(svg), code, true); }
-  if (kind === "file" && files) return createElement(FileImg, { path: shown, url: files(shown), alt, label, code });
+  // A path that is remote or holds a NUL once decoded is never requested.
+  if (kind === "file" && files) return file ? createElement(FileImg, { path: file, url: files(file), alt, label, code }) : createElement("span", { className: "img-error" }, `이미지를 불러올 수 없습니다: ${src}`);
   const text = `${label} (${shown})`;
   return kind === "link" ? createElement("a", { href: src }, text) : createElement("span", null, text);
 }

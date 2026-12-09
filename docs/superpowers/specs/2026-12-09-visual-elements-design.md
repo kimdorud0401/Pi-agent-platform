@@ -76,9 +76,11 @@
   - 절대 경로도 받는다(에이전트가 절대 경로로 적을 수 있다).
   - 실제 경로(`realpath`)가 워크스페이스 또는 그 세션의 추가 경로(프로파일의 `extraPaths`와 세션이 고른 추가 경로, `confinement.ts`가 세션 시작 때 정하는 것과 같은 목록) 안이어야 한다. 그 밖의 읽기 허용 폴더(다른 lot의 결과, 원본 로그, 스킬, 실행 경로)는 대상이 아니다.
   - 비밀 파일(`auth/`), 프로파일 폴더는 위 범위에 들지 않으므로 닿지 않는다.
-- 형식: 확장자가 `.png .jpg .jpeg .gif .webp .svg` 가운데 하나이고 파일 앞부분이 그 형식이어야 한다(SVG는 `md.ts`의 `SVG_START`와 같은 규칙). 8MB 이하. 보통 파일만(폴더, 장치 아님).
-- 응답: 200과 본문. 머리글 `Content-Type`(형식에 맞게), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`(SVG를 주소로 직접 열어도 스크립트가 돌지 않게), `Cache-Control: private, no-cache`.
-- 오류: 400 `path is required`(비었거나 4096자 초과), 404 `image not found`(없음, 범위 밖, 형식 아님을 구분하지 않음: 어느 파일이 있는지 알려 주지 않으려는 것), 413 `image is larger than 8 MB`, 그 밖은 기존 세션 경로와 같음(401, 403, 404 세션 없음).
+- 형식: 확장자가 `.png .jpg .jpeg .gif .webp .svg` 가운데 하나이고 파일 앞부분이 그 형식이어야 한다(SVG는 `visual.ts`의 `SVG_START`와 같은 규칙). 8MB 이하. 보통 파일만(폴더, 장치 아님).
+  - 앞의 두 글자가 각각 `/` 또는 `\`인 경로(UNC, `\\?\`, `\\.\`)는 어느 운영체제에서나 파일 시스템을 부르기 전에 거절한다(SMB로 나가지 않게).
+  - 파일은 한 번 열어 그 핸들로 확인하고 읽는다: 연 뒤에 경로를 다시 풀어 여전히 범위 안이고 연 파일과 같은 파일(dev/ino)인지 보고, 8MB + 1바이트까지만 읽는다.
+- 응답: 200과 본문. 머리글 `Content-Type`(형식에 맞게), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`(SVG를 주소로 직접 열어도 스크립트가 돌지 않게), `Cache-Control: private, no-cache`. 관문은 이 세 머리글을 자기 값으로 붙이고 `Cross-Origin-Resource-Policy: same-origin`을 더한다. 에이전트 서버에서는 `Content-Type`만 받고, 다섯 이미지 형식이 아니면 404 `image not found`.
+- 오류: 400 `path is required`(없거나 비었음), 404 `image not found`(없음, 범위 밖, 형식 아님, 4096자 초과를 구분하지 않음: 어느 파일이 있는지 알려 주지 않으려는 것), 413 `image is larger than 8 MB`, 그 밖은 기존 세션 경로와 같음(401, 403, 404 세션 없음).
 - 감사 기록에는 남기지 않는다(대화 기록 읽기와 같음).
 
 ### 2. 이미지 그리기 (`Md`)
@@ -88,14 +90,14 @@
   - `data:image/png|jpeg|gif|webp;base64,…`(2MB 이하): 그대로 그린다. `data:image/svg+xml`은 기존 SVG 그림과 같은 길로.
   - `http:`, `https:`, 그 밖의 스킴: 그리지 않고 `이미지: 설명 (주소)` 링크로 보인다.
   - 그 밖(상대 경로, 절대 경로): `files`가 있으면 1의 주소로 그린다. 없으면(위키 보기) 글로 둔다.
-- 읽지 못하면 `이미지를 불러올 수 없습니다: <경로>`를 보인다.
+- 읽지 못하면 `이미지를 불러올 수 없습니다: <경로>`를 보인다. 퍼센트 인코딩을 푼 경로로 분류하며, 풀어서 `/`·`\` 두 개로 시작하거나 NUL이 든 경로는 요청하지 않고 이 글을 보인다.
 - 그림 너비는 대화 폭을 넘지 않는다.
 
 ### 3. HTML 그리기
 
 - ` ```html ` 블록(256KB 이하)을 그린다. Mermaid처럼 글이 멎고 300ms 뒤에 그린다(답이 흘러나오는 중에 깜빡이지 않게). 한도를 넘으면 코드로 둔다.
 - 틀: `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox" srcdoc=…>`. `allow-scripts`, `allow-forms`, `allow-top-navigation`은 주지 않는다. 높이를 재려고 `allow-same-origin`을 더할지는 구현 때 정한다: 스크립트가 없으면 틀 안에서 코드가 돌 수 없지만, 더하기 전에 아래 "보안 확인"을 통과해야 하고 통과하지 못하면 고정 480px(Q9).
-- `srcdoc` 앞에 화면이 넣는 것: `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:">`, `<base target="_blank">`, 화면 테마에 맞춘 기본 글자색과 바탕색.
+- `srcdoc` 앞에 화면이 넣는 것: `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'">`, `<base target="_blank">`, 화면 테마에 맞춘 기본 글자색과 바탕색.
 - 관문의 `WEB_CSP`가 `srcdoc` 틀을 막으면 `frame-src 'self'`를 더한다(브라우저로 확인).
 - 앱 창(Electron)에서 새 탭 링크가 기본 브라우저로 열리는지 확인한다.
 
@@ -114,11 +116,12 @@
   - 제목과 문단 사이는 빈 줄, 목록은 `- `와 번호 유지.
   - 표는 줄마다 칸을 탭으로 잇는다.
   - 코드 블록은 코드 그대로(울타리 없이).
-  - 시각 요소는 `[Mermaid 다이어그램]`, `[SVG 그림]`, `[HTML 문서]`, `[이미지: <설명 또는 파일 이름>]`.
+  - 시각 요소는 `[Mermaid 다이어그램]`, `[SVG 그림]`, `[HTML 문서]`, `[이미지: <설명 또는 파일 이름>]`. 화면이 그리지 않는 ` ```svg `·` ```html ` 블록(닫힌 `<svg>`가 아님, 한도 초과)은 화면과 같은 판단(`visual.ts`의 `isSvg`, `htmlFits`)으로 코드 그대로 둔다.
+  - 자동 링크(`a@b.co`, `www.example.com`)는 쓴 글 그대로(`mailto:`, `http://`를 붙이지 않고 두 번 쓰지 않는다).
 
 ### 6. 내보내기
 
-- 내보낼 때 답에 있는 세션 파일 이미지를 읽어 `data:` 주소로 바꿔 넣는다. 합계 20MB까지 넣고, 넘거나 읽지 못한 것은 `이미지: <파일 이름>` 글로 남긴다.
+- 내보낼 때 답에 있는 세션 파일 이미지를 읽어 `data:` 주소로 바꿔 넣는다. 합계 20MB까지 넣고, 넘거나 읽지 못한 것은 `이미지: <파일 이름>` 글로 남긴다. 화면과 같은 경로(`visual.ts`의 `filePath`: 퍼센트 인코딩을 푼 것, 풀어서 UNC·NUL이 되면 요청하지 않음)를 요청하고, 같은 경로는 한 번만 받으며, 한도를 다 쓰면 더 받지 않는다.
 - HTML 블록은 같은 `sandbox` 틀로 들어간다.
 
 ### 7. 에이전트 안내 (문서)

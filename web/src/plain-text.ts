@@ -2,7 +2,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { ListItem, Nodes, Root } from "mdast";
-import { fileName } from "./visual.ts";
+import { fileName, htmlFits, isSvg } from "./visual.ts";
 
 // The same parser react-markdown runs (remark-parse + GFM), used without rendering.
 const parser = unified().use(remarkParse).use(remarkGfm);
@@ -17,7 +17,8 @@ function inline(n: Nodes): string {
     case "break": return "\n";
     case "image": return `[이미지: ${n.alt || fileName(n.url)}]`;
     case "imageReference": return `[이미지: ${n.alt ?? ""}]`;
-    case "link": { const t = kids(n); return t && t !== n.url && `mailto:${t}` !== n.url ? `${t} (${n.url})` : n.url; }
+    // An autolink (a@b.co, www.x.example) keeps the text as written, without the mailto: or http:// the parser added.
+    case "link": { const t = kids(n); return !t ? n.url : t === n.url || t === n.url.replace(/^(?:mailto:|http:\/\/)/, "") ? t : `${t} (${n.url})`; }
     case "footnoteReference": return `[${n.label ?? n.identifier}]`;
     default: return kids(n);
   }
@@ -30,7 +31,10 @@ function item(it: ListItem, mark: string): string {
 
 function block(n: Nodes): string {
   switch (n.type) {
-    case "code": return VISUAL[(n.lang ?? "").toLowerCase()] ?? n.value;
+    case "code": { // a block the screen would not draw (not an <svg>, over the limit) stays code
+      const lang = (n.lang ?? "").toLowerCase();
+      return (lang === "svg" && !isSvg(n.value)) || (lang === "html" && !htmlFits(n.value)) ? n.value : VISUAL[lang] ?? n.value;
+    }
     case "blockquote": return blocks(n.children);
     case "list": return n.children.map((it, i) => item(it, n.ordered ? `${(n.start ?? 1) + i}. ` : "- ")).join(n.spread ? "\n\n" : "\n");
     case "table": return n.children.map((r) => r.children.map(kids).join("\t")).join("\n");

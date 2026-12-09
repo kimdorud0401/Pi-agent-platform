@@ -11,6 +11,7 @@ import { listProfiles, loadProfile, PI15, runtimeAtLeast15 } from "../shared/pro
 import type { Profile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
 import { encodeHandoff, HANDOFF_HEADER, subProvidersOf, type Handoff, type SubProviderId } from "../shared/subscription.ts";
+import { encodeSecrets, SECRETS_HEADER } from "../shared/profile-env.ts";
 import type { GatewayConfig } from "./http.ts";
 import { createLimiter } from "./limits.ts";
 import { createAudit } from "./audit.ts";
@@ -166,7 +167,8 @@ const checkNames = (ctx: OpCtx, profile: string, id?: string, lot?: string) => {
   ctx.audit({ profile, ...(id !== undefined ? { id } : {}), ...(lot !== undefined ? { lot } : {}) }); // only validated values are audited
 };
 
-export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, groups: GroupStore, log?: (m: string) => void, handoff?: (ids: SubProviderId[]) => Promise<Handoff>): Ops {
+// profileSecrets: a profile's secret environment variables (profile-env.ts), undefined when it has none.
+export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, groups: GroupStore, log?: (m: string) => void, handoff?: (ids: SubProviderId[]) => Promise<Handoff>, profileSecrets?: (profile: string) => Promise<Record<string, string> | undefined>): Ops {
   const limiter = createLimiter(p, log ? { log } : {});
   const pick = async (profile: string, id: string | null, exclude: string[]) =>
     (await cfg._pick?.(profile, id, exclude)) ?? pickServer(p, profile, id, exclude);
@@ -249,6 +251,20 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     if (v === null) { log?.("subscription hand-off skipped code=too_large"); return undefined; }
     return { [HANDOFF_HEADER]: v };
   };
+  // The profile's secret environment variables, on the two requests that can start its Pi process (message, history). A profile
+  // without any sends what it always sent; the agent server reads that absence as "none" and forgets an earlier set. Saves cap the
+  // size, so a set that does not fit is a hand-edited file: the request fails rather than start a session without it.
+  const secretsHeader = async (profile: string): Promise<Record<string, string> | undefined> => {
+    const s = await profileSecrets?.(profile);
+    if (!s) return undefined;
+    const v = encodeSecrets(s);
+    if (v === null) { log?.("profile secrets hand-off refused code=too_large"); throw fail(503, "profile secrets unavailable"); }
+    return { [SECRETS_HEADER]: v };
+  };
+  const handoffHeaders = async (profile: string) => {
+    const [sub, sec] = [await subscriptionHeader(profile), await secretsHeader(profile)];
+    return sub || sec ? { ...sub, ...sec } : undefined;
+  };
   const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec, files }) => {
     const c = await loadSession(ctx, profile, id, canUse);
     // The one place HTTP, SSE, MCP and the messenger all pass: a JSON answer, so scope reaches every caller through toResult.
@@ -257,7 +273,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     // Files go into the message text, never as a body field: an older agent server rejects unknown fields.
     if (files?.length) message += await attachText(profile, id, files);
     // noWait in the query, not the body: an agent server from before this flag ignores the query but rejects an unknown body field.
-    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS, await subscriptionHeader(profile));
+    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS, await handoffHeaders(profile));
   };
 
   return {
@@ -321,7 +337,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     // live: while a turn runs, the agent server asks the agent at once instead of waiting for the turn (an agent's call never sends it).
     async history(ctx, { profile, id, live }) {
       const c = await loadSession(ctx, profile, id, canUse);
-      return toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : live ? "/messages?live=1" : "/messages")));
+      return toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : live ? "/messages?live=1" : "/messages"), undefined, undefined, await secretsHeader(profile)));
     },
 
     // The running turn's events from the lease owner (its /stream; 204 without a turn, also from a server that does not own it).

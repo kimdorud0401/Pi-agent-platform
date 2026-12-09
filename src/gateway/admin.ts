@@ -31,6 +31,7 @@ import { listModelRefs, splitRef } from "../shared/models.ts";
 import { listServers, liveServers, STALE_MAX_MS } from "./route.ts";
 import { DEFAULT_ADMIN } from "./users.ts";
 import { registerSubscriptions, type Subscriptions } from "./subscriptions.ts";
+import { profileSecretsStore, registerProfileEnv } from "./profile-env.ts";
 import type { UserPatch } from "./users.ts";
 
 export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -45,8 +46,8 @@ export const gateProfileJson = (pj: any) => {
 export const ORCHESTRATION_OFF = "orchestration is not allowed on this server (ALLOW_ORCHESTRATION and ALLOW_FREE_PROFILES)";
 // Registry-derived fields are changed on their own screens; the raw editor must not drift from the managed files.
 export const keepDerived = (oldPj: any, newPj: any) => {
-  for (const k of ["modelRefs", "subscriptionRefs", "skills", "extensions", "mcpServers", "mcpTools", "piMcp", "piMcpLocal"])
-    if (JSON.stringify(oldPj?.[k] ?? null) !== JSON.stringify(newPj?.[k] ?? null)) throw fail(400, "modelRefs, subscriptionRefs, skills, extensions, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens");
+  for (const k of ["modelRefs", "subscriptionRefs", "skills", "extensions", "mcpServers", "mcpTools", "piMcp", "piMcpLocal", "env", "pathDirs"])
+    if (JSON.stringify(oldPj?.[k] ?? null) !== JSON.stringify(newPj?.[k] ?? null)) throw fail(400, "modelRefs, subscriptionRefs, skills, extensions, mcpServers, mcpTools, piMcp, piMcpLocal, env and pathDirs are changed on their own screens");
 };
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const MAX_PROMPT = 200_000;
@@ -159,6 +160,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   registerExtensions(v1, helpers);
   registerExtensionLibrary(v1, p, helpers, extensionLibrary);
   registerSubscriptions(v1, helpers, subs);
+  const secrets = profileSecretsStore(p);
+  registerProfileEnv(v1, helpers, secrets);
   const runtimeInstalled = (version: unknown) =>
     typeof version === "string" && /^[0-9A-Za-z._-]+$/.test(version) && version !== "." && version !== ".."
       ? stat(join(p.runtime("pi", version), PI_CLI)).then((s) => s.isFile(), () => false)
@@ -320,6 +323,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     await mkdir(p.profilesRoot, { recursive: true });
     try { await mkdir(dst); } catch (e: any) { throw e.code === "EEXIST" ? fail(409, `profile "${name}" already exists`) : e; }
     try {
+      await secrets.drop(name); // after the mkdir (the name is ours): left by a folder removed by hand; a copy never takes the source's secrets
       if (!fresh) await cp(src, dst, { recursive: true, force: false, filter: (f) => basename(f) !== "profile.json.lock" }); // the source's lock folder is not ours
       else {
         if (refs) await syncProfileModels(dst, servers, reg, [], sub, []); else await writeModel(dst, model!);
@@ -354,6 +358,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const sessions = await readdir(p.sessionsRoot(req.params.name)).catch((e) => { if (!missing(e)) throw e; return [] as string[]; });
     if (sessions.length > 0) throw fail(409, "profile has sessions; delete them first");
     // shortcut: a session created between the check and the rm is not prevented (admin only, low rate).
+    await secrets.drop(req.params.name); // first: a profile made later under this name must not inherit them
     await rm(p.profileDir(req.params.name), { recursive: true, force: true });
     return reply.code(204).send();
   });

@@ -1,0 +1,205 @@
+// The admin endpoints for profile env, run paths and secrets, the secrets file, and the hand-off header on message and history requests.
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import path from "node:path";
+import { test } from "node:test";
+import { createOps, type OpCtx } from "../../src/gateway/ops.ts";
+import { groupStore } from "../../src/gateway/session-groups.ts";
+import { decodeSecrets, SECRETS_HEADER } from "../../src/shared/profile-env.ts";
+import { mkEnv, sseEvents, TOKEN } from "./env.ts";
+
+const SECRET = "ghp-made-up-gateway-secret-91c2";
+const abs = (...p: string[]) => path.resolve(path.sep, ...p);
+const env = async (opts: Parameters<typeof mkEnv>[0] = {}) => {
+  const e = await mkEnv(opts);
+  await e.users.put("root", { admin: true });
+  const secretsFile = path.join(e.p.authDir, "profile-secrets.json");
+  const pj = (name = "p1") => JSON.parse(readFileSync(path.join(e.p.profileDir(name), "profile.json"), "utf8"));
+  return { ...e, secretsFile, pj };
+};
+const files = (d: string): string[] => (existsSync(d) ? readdirSync(d, { recursive: true }).map((f) => path.join(d, String(f))).filter((f) => statSync(f).isFile()) : []);
+
+test("admin only: a non-admin key gets 403, no key 401, on all four endpoints", async () => {
+  const e = await env();
+  const routes = [["PUT", "/v1/admin/profiles/p1/env", { env: {}, pathDirs: [] }], ["GET", "/v1/admin/profiles/p1/secrets"],
+    ["PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", { value: SECRET }], ["DELETE", "/v1/admin/profiles/p1/secrets/GH_TOKEN"]] as const;
+  for (const [m, url, body] of routes) {
+    assert.equal((await e.call(m, url, e.k.alice, body)).status, 403, `${m} ${url}`);
+    assert.equal((await e.call(m, url, undefined, body)).status, 401, `${m} ${url}`);
+  }
+  assert.equal(existsSync(e.secretsFile), false);
+  assert.equal(e.pj().env, undefined);
+});
+
+test("PUT env: whole replace into profile.json; the rules answer 422 with the reason; empty removes the fields; 404 for an unknown profile", async () => {
+  const e = await env();
+  const body = { env: { HTTP_PROXY: "http://proxy:3128", LANG_X: "ko" }, pathDirs: [abs("opt", "tools", "bin")] };
+  const r = await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, body);
+  assert.deepEqual([r.status, r.json], [200, body]);
+  assert.deepEqual([e.pj().env, e.pj().pathDirs, e.pj().model], [body.env, body.pathDirs, "internal/fake"]); // other fields kept
+  const bad = async (b: object, status: number, re?: RegExp) => {
+    const x = await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, b);
+    assert.equal(x.status, status, JSON.stringify(b));
+    if (re) assert.match(x.json.error, re);
+  };
+  await bad({ env: { LD_PRELOAD: "/x.so" }, pathDirs: [] }, 422, /^profile "p1": env name "LD_PRELOAD" is reserved: the server sets it or it can run code in every session$/);
+  await bad({ env: { BASH_ENV: "/x" }, pathDirs: [] }, 422, /reserved/);
+  await bad({ env: { lower: "x" }, pathDirs: [] }, 422, /must be 1-64 characters of A-Z, 0-9 and _/);
+  await bad({ env: { A: "a\nb" }, pathDirs: [] }, 422, /value of A must be a string of at most 4096 characters without line breaks or NUL/);
+  await bad({ env: {}, pathDirs: ["rel/bin"] }, 422, /pathDirs items must be absolute paths/);
+  await bad({ env: {}, pathDirs: [abs(`a${path.delimiter}b`)] }, 422, /path list separator/);
+  await bad({ env: Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`V${i}`, "x"])), pathDirs: [] }, 400);
+  await bad({ env: {}, pathDirs: Array.from({ length: 11 }, (_, i) => abs(`d${i}`)) }, 400);
+  await bad({ env: {} }, 400);
+  assert.deepEqual(e.pj().env, body.env); // nothing written by a refusal
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/nope/env", e.k.admin, { env: {}, pathDirs: [] })).status, 404);
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, { env: {}, pathDirs: [] })).status, 200);
+  assert.equal("env" in e.pj() || "pathDirs" in e.pj(), false);
+  // The whole-file editor cannot change them (their own screen keeps the "not also a secret" rule).
+  const raw = await e.call("PUT", "/v1/admin/profiles/p1", e.k.admin, { profileJson: { ...e.pj(), env: { A: "1" } } });
+  assert.deepEqual([raw.status, raw.json.error], [400, "modelRefs, subscriptionRefs, skills, extensions, mcpServers, mcpTools, piMcp, piMcpLocal, env and pathDirs are changed on their own screens"]);
+});
+
+test("secrets: names only ever leave; a name is plain or secret, never both; limits; delete; values absent from answers, audit, log, profile.json", async () => {
+  const lines: string[] = [];
+  const write = process.stdout.write.bind(process.stdout);
+  (process.stdout as any).write = (c: any, ...rest: any[]) => { lines.push(String(c)); return write(c, ...rest); };
+  try {
+    const e = await env({ gw: { logger: true } });
+    const answers: string[] = [];
+    const call = async (m: string, url: string, body?: unknown) => { const r = await e.call(m, url, e.k.admin, body); answers.push(r.text); return r; };
+    assert.deepEqual((await call("GET", "/v1/admin/profiles/p1/secrets")).json, { names: [] });
+    assert.deepEqual((await call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", { value: SECRET })).json, { names: ["GH_TOKEN"] });
+    assert.deepEqual((await call("PUT", "/v1/admin/profiles/p1/secrets/API_KEY", { value: "k-made-up" })).json, { names: ["API_KEY", "GH_TOKEN"] });
+    assert.deepEqual((await call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", { value: `${SECRET}-2` })).json, { names: ["API_KEY", "GH_TOKEN"] }); // replace
+    assert.deepEqual((await call("GET", "/v1/admin/profiles/p1/secrets")).json, { names: ["API_KEY", "GH_TOKEN"] });
+    assert.deepEqual(JSON.parse(readFileSync(e.secretsFile, "utf8")), { p1: { GH_TOKEN: `${SECRET}-2`, API_KEY: "k-made-up" } });
+    if (process.platform !== "win32") assert.equal(statSync(e.secretsFile).mode & 0o777, 0o600);
+    // Not in both.
+    const both = await call("PUT", "/v1/admin/profiles/p1/env", { env: { GH_TOKEN: "x" }, pathDirs: [] });
+    assert.deepEqual([both.status, both.json.error], [409, "GH_TOKEN is already a secret environment variable of this profile"]);
+    assert.equal((await call("PUT", "/v1/admin/profiles/p1/env", { env: { PLAIN_X: "1" }, pathDirs: [] })).status, 200);
+    const both2 = await call("PUT", "/v1/admin/profiles/p1/secrets/PLAIN_X", { value: "v" });
+    assert.deepEqual([both2.status, both2.json.error], [409, "PLAIN_X is already a plain environment variable of this profile"]);
+    // Name and value rules, limits.
+    const reserved = await call("PUT", "/v1/admin/profiles/p1/secrets/NODE_OPTIONS", { value: "--require x" });
+    assert.deepEqual([reserved.status, reserved.json.error], [400, "variable name is reserved: the server sets it or it can run code in every session"]);
+    assert.equal((await call("PUT", "/v1/admin/profiles/p1/secrets/lower", { value: "v" })).status, 400);
+    assert.equal((await call("PUT", "/v1/admin/profiles/p1/secrets/A", { value: "a\nb" })).json.error, "value must be a string of at most 4096 characters without line breaks or NUL");
+    assert.equal((await call("PUT", "/v1/admin/profiles/p1/secrets/A", { value: "x".repeat(4097) })).status, 400);
+    assert.equal((await call("PUT", "/v1/admin/profiles/p1/secrets/A", {})).status, 400);
+    assert.equal((await call("PUT", "/v1/admin/profiles/nope/secrets/A", { value: "v" })).status, 404);
+    const big = await call("PUT", "/v1/admin/profiles/p1/secrets/BIG_A", { value: "x".repeat(4000) });
+    assert.equal(big.status, 200);
+    const over = await call("PUT", "/v1/admin/profiles/p1/secrets/BIG_B", { value: "y".repeat(4000) });
+    assert.deepEqual([over.status, over.json.error], [422, "the secret environment variables of this profile would not fit in the 8192-character hand-off"]);
+    assert.equal((await call("DELETE", "/v1/admin/profiles/p1/secrets/BIG_A")).status, 200);
+    for (let i = 0; i < 18; i++) assert.equal((await call("PUT", `/v1/admin/profiles/p1/secrets/S${i}`, { value: "v" })).status, 200);
+    const many = await call("PUT", "/v1/admin/profiles/p1/secrets/S99", { value: "v" });
+    assert.deepEqual([many.status, many.json.error], [422, "a profile has at most 20 secret environment variables"]);
+    // Delete: names back; a name that is not there is no error; the last one takes the profile's entry out of the file.
+    assert.deepEqual((await call("DELETE", "/v1/admin/profiles/p1/secrets/NOT_THERE")).json.names.length, 20);
+    for (const n of ["API_KEY", "GH_TOKEN", ...Array.from({ length: 18 }, (_, i) => `S${i}`)]) assert.equal((await call("DELETE", `/v1/admin/profiles/p1/secrets/${n}`)).status, 200);
+    assert.deepEqual(JSON.parse(readFileSync(e.secretsFile, "utf8")), {});
+    // Values went nowhere but the secrets file.
+    const audit = await e.auditLines();
+    assert.ok(audit.some((a: any) => a.route === "/v1/admin/profiles/:name/secrets/:var" && a.target === "p1" && a.id === "GH_TOKEN" && a.method === "PUT"));
+    assert.ok(audit.some((a: any) => a.route === "/v1/admin/profiles/:name/env" && a.target === "p1" && a.id === "PLAIN_X"));
+    const elsewhere = [answers.join("\n"), JSON.stringify(audit), lines.join(""), ...files(e.nfsRoot).filter((f) => f !== e.secretsFile).map((f) => readFileSync(f, "utf8"))].join("\n");
+    for (const v of [SECRET, "k-made-up", "x".repeat(4000)]) assert.ok(!elsewhere.includes(v), v.slice(0, 20));
+  } finally { (process.stdout as any).write = write; }
+});
+
+test("profile delete takes its secrets; a copy takes env and pathDirs but no secrets; a hand-removed folder leaves nothing to a new profile", async () => {
+  const e = await env();
+  await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, { env: { HTTP_PROXY: "http://p:1" }, pathDirs: [abs("opt", "bin")] });
+  await e.call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", e.k.admin, { value: SECRET });
+  assert.equal((await e.call("POST", "/v1/admin/profiles", e.k.admin, { name: "c1", from: "p1" })).status, 201);
+  assert.deepEqual([e.pj("c1").env, e.pj("c1").pathDirs], [{ HTTP_PROXY: "http://p:1" }, [abs("opt", "bin")]]);
+  assert.deepEqual((await e.call("GET", "/v1/admin/profiles/c1/secrets", e.k.admin)).json, { names: [] });
+  assert.equal((await e.call("POST", "/v1/admin/profiles", e.k.admin, { name: "c1", from: "p1" })).status, 409); // an existing name keeps its own
+  await e.call("PUT", "/v1/admin/profiles/c1/secrets/C_TOKEN", e.k.admin, { value: "c-made-up" });
+  assert.equal((await e.call("POST", "/v1/admin/profiles", e.k.admin, { name: "c1", from: "p1" })).status, 409);
+  assert.deepEqual((await e.call("GET", "/v1/admin/profiles/c1/secrets", e.k.admin)).json, { names: ["C_TOKEN"] });
+  assert.equal((await e.call("DELETE", "/v1/admin/profiles/c1", e.k.admin)).status, 204);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(e.secretsFile, "utf8"))), ["p1"]);
+  // A secrets entry left by a folder removed by hand does not reach a new profile of that name.
+  const all = JSON.parse(readFileSync(e.secretsFile, "utf8"));
+  writeFileSync(e.secretsFile, JSON.stringify({ ...all, c2: { OLD: "old-made-up" } }));
+  assert.equal((await e.call("POST", "/v1/admin/profiles", e.k.admin, { name: "c2", from: "p2" })).status, 201);
+  assert.deepEqual((await e.call("GET", "/v1/admin/profiles/c2/secrets", e.k.admin)).json, { names: [] });
+});
+
+test("a corrupt secrets file is never read as empty: the secrets routes and message sends answer 503", async () => {
+  const e = await env({ maxActive: [2] });
+  mkdirSync(e.p.authDir, { recursive: true });
+  writeFileSync(e.secretsFile, "{not json");
+  assert.deepEqual((await e.call("GET", "/v1/admin/profiles/p1/secrets", e.k.admin)).json, { error: "profile secrets file cannot be read" });
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/p1/secrets/A", e.k.admin, { value: "v" })).status, 503);
+  assert.equal(readFileSync(e.secretsFile, "utf8"), "{not json");
+  const id = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p1" })).json.id;
+  const r = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "hi" });
+  assert.deepEqual([r.status, r.json.error], [503, "profile secrets file cannot be read"]);
+});
+
+test("end to end: a session gets the plain env and the secret; a history read carries the hand-off too", async () => {
+  const e = await env({ maxActive: [2] });
+  await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, { env: { HTTP_PROXY: "http://proxy:3128" }, pathDirs: [] });
+  await e.call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", e.k.admin, { value: SECRET });
+  const id = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p1" })).json.id;
+  assert.equal((await e.call("GET", `/v1/sessions/p1/${id}/messages`, e.k.admin)).status, 200); // starts Pi with the hand-off
+  const r = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "__env__GH_TOKEN,HTTP_PROXY", stream: true });
+  const done = sseEvents(r.text).find((x) => x.type === "done");
+  assert.deepEqual(JSON.parse(done.text.slice(5)), { GH_TOKEN: SECRET, HTTP_PROXY: "http://proxy:3128" });
+  // A profile without secrets: the same request as before.
+  const id2 = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p2" })).json.id;
+  const r2 = await e.call("POST", `/v1/sessions/p2/${id2}/messages`, e.k.admin, { message: "__env__GH_TOKEN" });
+  assert.deepEqual(JSON.parse(r2.json.text.slice(5)), { GH_TOKEN: null });
+});
+
+// A stand-in agent server that records the headers of every request.
+async function recorder() {
+  const seen: { method: string; url: string; headers: http.IncomingHttpHeaders }[] = [];
+  const srv = http.createServer((req, res) => {
+    seen.push({ method: req.method!, url: req.url!, headers: req.headers });
+    req.resume().on("end", () => {
+      if (req.method === "POST" && req.url!.endsWith("/messages")) return void res.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${JSON.stringify({ type: "done", text: "ok" })}\n\n`);
+      res.writeHead(200, { "content-type": "application/json" }).end(req.method === "GET" ? '{"messages":[]}' : "{}");
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  return { addr: `127.0.0.1:${(srv.address() as net.AddressInfo).port}`, seen, close: () => { srv.closeAllConnections(); srv.close(); } };
+}
+
+test("ops: the header on message and history only; a profile without secrets sends exactly the headers it sent before", async () => {
+  const e = await env();
+  const a = await recorder();
+  try {
+    const sessionOf = (profile: string, id: string) => { mkdirSync(e.p.sessionDir(profile, id), { recursive: true }); writeFileSync(path.join(e.p.sessionDir(profile, id), "meta.json"), JSON.stringify({ id, profile, owner: "root" })); };
+    sessionOf("p1", "s1"); sessionOf("p2", "s2");
+    const ctx: OpCtx = { caller: { subject: "root", profiles: ["p1", "p2"], admin: true }, audit: () => {} };
+    const base = { nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => a.addr } as any;
+    const secrets = async (p: string) => (p === "p1" ? { GH_TOKEN: SECRET } : undefined);
+    const ops = createOps(base, e.p, groupStore(e.p.sessionGroupsDir), () => {}, undefined, secrets);
+    await ops.sendMessage(ctx, { profile: "p1", id: "s1", message: "hi" });
+    await ops.history(ctx, { profile: "p1", id: "s1" });
+    await ops.history({ ...ctx, agentCall: true }, { profile: "p1", id: "s1" });
+    await ops.abort(ctx, { profile: "p1", id: "s1" });
+    await ops.rename(ctx, { profile: "p1", id: "s1", name: "x" });
+    await ops.status(ctx, { profile: "p1", id: "s1" });
+    const carrying = a.seen.filter((s) => s.headers[SECRETS_HEADER] !== undefined);
+    assert.deepEqual(carrying.map((s) => `${s.method} ${s.url}`), ["POST /internal/sessions/p1/s1/messages", "GET /internal/sessions/p1/s1/messages", "GET /internal/sessions/p1/s1/messages?noWait=1"]);
+    for (const s of carrying) assert.deepEqual(decodeSecrets(String(s.headers[SECRETS_HEADER])), { GH_TOKEN: SECRET });
+    // p2 has none: its requests carry the same header names as from a gateway without the feature.
+    const old = createOps(base, e.p, groupStore(e.p.sessionGroupsDir), () => {});
+    a.seen.length = 0;
+    await ops.sendMessage(ctx, { profile: "p2", id: "s2", message: "hi" });
+    await ops.history(ctx, { profile: "p2", id: "s2" });
+    await old.sendMessage(ctx, { profile: "p2", id: "s2", message: "hi" });
+    await old.history(ctx, { profile: "p2", id: "s2" });
+    const names = a.seen.map((s) => Object.keys(s.headers).join(","));
+    assert.deepEqual([names[0], names[1]], [names[2], names[3]]);
+  } finally { a.close(); }
+});

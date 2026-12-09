@@ -505,11 +505,22 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 .md img.diagram { display: block; max-width: min(100%, 720px); height: auto; margin: 0 0 .8em; }
 /* A hand-written SVG usually assumes black on white; Mermaid follows the theme itself. */
 .md img.diagram.svg { background: #fff; border-radius: var(--r-sm); padding: var(--s-2); box-sizing: border-box; }
-.copy-btn { position: absolute; top: 0; right: 0; opacity: 0; } .msg.assistant:hover .copy-btn, .copy-btn:focus-visible { opacity: 1; }
+/* visual elements (md.ts Visual): a tool row over images, SVG, Mermaid and HTML; the large view reuses the wiki dialog */
+.visual { display: block; max-width: 100%; margin: 0 0 .8em; } .visual > .code, .visual > pre, .visual > img.diagram { margin-bottom: 0; }
+.visual-bar { display: flex; flex-wrap: wrap; gap: var(--s-1); margin-bottom: var(--s-1); }
+.visual-bar button { height: 24px; padding: 0 var(--s-2); font-size: var(--fs-xs); font-weight: 400; color: var(--text-muted); }
+.md img.picture { display: block; max-width: 100%; height: auto; border-radius: var(--r-sm); }
+.img-error { color: var(--text-muted); font-size: var(--fs-sm); }
+.html-frame { display: block; width: 100%; height: 480px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); } /* fixed: the sandbox (no scripts, no same origin) leaves no safe way to measure the content */
+.visual-big-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: var(--s-3) var(--s-4); overflow: auto; }
+.visual-big-body img { max-width: 100%; max-height: 100%; height: auto; }
+.visual-big-body img.diagram.svg { background: #fff; border-radius: var(--r-sm); padding: var(--s-2); box-sizing: border-box; }
+.visual-big-body .html-frame { height: 100%; }
+.copy-btns { position: absolute; top: 0; right: 0; display: flex; gap: 2px; opacity: 0; } .msg.assistant:hover .copy-btns, .copy-btns:focus-within { opacity: 1; }
 .copy-note { font-size: var(--fs-xs); color: var(--text-muted); }
-.msg.assistant:focus-within .copy-btn { opacity: 1; }
-@media (hover: none) { .copy-btn { opacity: 1; } }
-.fb { position: absolute; top: 0; right: 28px; display: flex; gap: 2px; opacity: 0; } .msg.assistant:hover .fb, .fb:focus-within, .fb.sent { opacity: 1; } .fb button[aria-pressed="true"] { color: var(--accent-text); }
+.msg.assistant:focus-within .copy-btns { opacity: 1; }
+@media (hover: none) { .copy-btns { opacity: 1; } }
+.fb { position: absolute; top: 0; right: 58px; display: flex; gap: 2px; opacity: 0; } .msg.assistant:hover .fb, .fb:focus-within, .fb.sent { opacity: 1; } .fb button[aria-pressed="true"] { color: var(--accent-text); }
 @media (hover: none) { .fb { opacity: 1; } }
 .fb-form { display: flex; gap: 6px; margin-top: 6px; } .fb-form input { flex: 1; }
 

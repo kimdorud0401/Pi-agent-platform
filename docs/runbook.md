@@ -852,7 +852,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 |---|---|---|
 | 422 `profile "<이름>": env name "<변수>" is reserved: the server sets it or it can run code in every session` / 400 `variable name is reserved: …` | 막는 이름입니다 | 다른 이름을 씁니다 |
 | 422 `profile "<이름>": env name "<변수>" must be 1-64 characters of A-Z, 0-9 and _, not starting with a digit` | 이름 모양이 틀렸습니다(소문자 포함) | 대문자로 씁니다 |
-| 422 `profile "<이름>": pathDirs items must be absolute paths of at most 1024 characters without control characters or the path list separator` | 실행 경로 모양이 틀렸습니다 | 절대 경로로 씁니다 |
+| 422 `profile "<이름>": pathDirs items must be absolute paths of at most 1024 characters without control characters or the path list separator` | 실행 경로 모양이 틀렸습니다(상대 경로, 제어 문자, 경로 구분자). 빈 줄은 화면이 빼고 보내며, API로 빈 경로나 1024자 넘는 경로, 11개 이상을 보내면 400입니다 | 절대 경로로 씁니다 |
 | 409 `<변수> is already a secret environment variable of this profile` / `… plain environment variable …` | 같은 이름이 다른 쪽에 있습니다 | 한쪽에서 먼저 지웁니다 |
 | 422 `a profile has at most 20 secret environment variables` / `the secret environment variables of this profile would not fit in the 8192-character hand-off` | 비밀 환경 변수의 개수나 크기 상한입니다 | 쓰지 않는 것을 지웁니다 |
 | 메시지가 422 `run paths are not enabled on this server (EXTRA_PATH_ROOTS)` | 에이전트 서버에 `EXTRA_PATH_ROOTS`가 없습니다 | 19장 1~3단계를 하거나 실행 경로를 지웁니다 |

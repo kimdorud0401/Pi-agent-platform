@@ -243,10 +243,12 @@ test("내보내기: 참조식 이미지도 정의를 따라가 인라인 이미�
   assert.equal(a!.text, "앞 ![가](data:image/png;base64,AAAA) 뒤 ![나](data:image/png;base64,AAAA)\n\n[m]: out/a.png\n[나]: <b c.png>");
 });
 
-test("내보내기: 남은 한도보다 큰 이미지는 내보내기가 끝날 때까지 붙잡지 않는다", async () => {
+test("내보내기: 남은 한도보다 큰 이미지는 내보내기가 끝날 때까지 붙잡지 않는다", async (t) => {
+  // This test depends on the engine's garbage collection and may need revisiting on a Node/V8 upgrade.
   // A fresh context's gc (the flag is read when a context is made); refs are cleared in a later task so the loop's own temporaries are gone.
   v8.setFlagsFromString("--expose-gc");
-  const gc = runInNewContext("gc") as () => void;
+  const gc = runInNewContext("typeof gc === 'function' ? gc : undefined") as (() => void) | undefined;
+  if (!gc) return t.skip("gc를 얻을 수 없어 건너뜀: v8.setFlagsFromString(\"--expose-gc\")가 이 Node에서 듣지 않는다");
   let ref: WeakRef<Blob> | undefined, alive: boolean | undefined;
   const load = async (p: string) => {
     if (p === "big.png") { const b = blob(100); ref = new WeakRef(b); return b; }

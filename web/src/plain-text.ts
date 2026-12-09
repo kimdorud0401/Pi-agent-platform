@@ -22,7 +22,8 @@ function inline(n: Nodes): string {
   switch (n.type) {
     case "text": case "inlineCode": case "html": return n.value;
     case "break": return "\n";
-    case "image": { const name = n.alt || (/^\s*data:/i.test(n.url) ? "" : fileName(n.url)); return name ? `[이미지: ${name}]` : "[이미지]"; } // a data: address has no name    // An autolink (a@b.co, www.x.example) keeps the text as written, without the mailto: or http:// the parser added.
+    case "image": { const name = n.alt || (/^\s*data:/i.test(n.url) ? "" : fileName(n.url)); return name ? `[이미지: ${name}]` : "[이미지]"; } // a data: address has no name
+    // An autolink (a@b.co, www.x.example) keeps the text as written, without the mailto: or http:// the parser added.
     case "link": { const t = kids(n); return !t ? n.url : t === n.url || t === n.url.replace(/^(?:mailto:|http:\/\/)/, "") ? t : `${t} (${n.url})`; }
     case "footnoteReference": return `[${n.label ?? n.identifier}]`;
     default: return kids(n);

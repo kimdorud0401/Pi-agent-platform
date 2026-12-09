@@ -18,8 +18,19 @@ export function toMarkdown(s: { name?: string; profile: string; lot?: string; id
   return out.join("\n") + "\n";
 }
 
+// The 내보내기 button: one export at a time (a press while one runs does nothing); `busy` drives the button.
+export function oneAtATime(busy: (on: boolean) => void) {
+  let on = false;
+  return async (run: () => Promise<void>) => {
+    if (on) return;
+    on = true; busy(true);
+    try { await run(); } finally { on = false; busy(false); }
+  };
+}
+
 export const EXPORT_IMAGES_MAX = 20 * 1024 * 1024;
 const IMAGE_TYPE = /^image\/(?:png|jpeg|gif|webp|svg\+xml)$/;
+const NONE = Promise.resolve(null);
 
 // Session file images in the answers become data: images, in order, up to `max` bytes in all; the rest (too much, unreadable) "이미지: <파일 이름>".
 // Each path is loaded once (the same path the screen asks for, filePath) and every use counts; nothing is loaded once the budget is spent.
@@ -37,6 +48,7 @@ export async function withImages(lines: Line[], load: (path: string) => Promise<
       const blob = left > 0 ? await loaded.get(p)! : null;
       const ok = blob && IMAGE_TYPE.test(blob.type) && blob.size <= left;
       if (ok) left -= blob.size;
+      else loaded.set(p, NONE); // the budget only shrinks: a refused image never fits later, so its Blob is not kept
       parts.push([n.position!.start.offset!, n.position!.end.offset!, ok ? `![${(n.alt ?? "").replace(/[\\[\]]/g, "\\$&")}](${await toDataUrl(blob)})` : `이미지: ${fileName(p)}`]);
     }
     let text = l.text;

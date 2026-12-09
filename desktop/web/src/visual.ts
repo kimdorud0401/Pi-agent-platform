@@ -9,8 +9,8 @@ export function imageKind(src: string): ImageKind {
   const s = src.trim();
   if (/^data:/i.test(s)) {
     if (/^data:image\/svg\+xml[;,]/i.test(s)) return "svg";
-    const m = /^data:image\/(?:png|jpeg|gif|webp);base64,([a-z0-9+/=]*)$/i.exec(s);
-    return m && (m[1]!.length * 3) / 4 <= DATA_MAX ? "data" : "none";
+    const m = /^data:image\/(?:png|jpe?g|gif|webp);base64,([a-z0-9+/]*)={0,2}$/i.exec(s);
+    return m && Math.floor((m[1]!.length * 3) / 4) <= DATA_MAX ? "data" : "none"; // the "=" padding carries no bytes
   }
   if (/^https?:/i.test(s)) return "link";
   // "//host/x" and "\\host\x" would reach another machine (a UNC read on Windows); "C:/x" is a drive path, not a scheme.
@@ -40,15 +40,16 @@ export const FRAME_SANDBOX = "allow-popups allow-popups-to-escape-sandbox";
 
 // Text-level, so no parser difference can undo it: an element needs a literal "<base" (etc.) and an attribute its literal name.
 // <base> (target/href), <meta> (refresh, CSP) and <link> (prefetch) become <wbr>: void and invisible, so a usual <head> leaves no text behind.
-// target, srcdoc (frame navigation, nested documents) and shadowroot(mode) (a declarative shadow root, whose links the DOMParser
-// check in selfLinks cannot see) get their last letter as a character reference: not decoded in attribute names,
-// decoded in text and attribute values, so words like "target" still read the same.
+// target, srcdoc (frame navigation, nested documents), rel (rel=opener would undo the no-opener of target=_blank) and
+// shadowroot(mode) (a declarative shadow root, whose links the DOMParser check in selfLinks cannot see) get their last letter as a
+// character reference when followed by "=": not decoded in attribute names, decoded in text and attribute values. Without "=" the
+// name is a valueless attribute (harmless) or not an attribute at all, so CSS such as .target-value or :target stays intact.
 export const neutralize = (html: string) =>
-  html.replace(/<(?:base|meta|link)(?=[\t\n\f\r />])/gi, "<wbr").replace(/target|srcdoc|shadowroot(?:mode)?/gi, (m) => m.slice(0, -1) + `&#${m.charCodeAt(m.length - 1)};`);
+  html.replace(/<(?:base|meta|link)(?=[\t\n\f\r />])/gi, "<wbr").replace(/(?:target|srcdoc|rel|shadowroot(?:mode)?)(?=[\t\n\f\r ]*=)/gi, (m) => m.slice(0, -1) + `&#${m.charCodeAt(m.length - 1)};`);
 
-// The page's CSP and <base target> come before any model content.
+// The page's charset, CSP, referrer rule and <base target> come before any model content (the model's own <meta> is neutralised).
 export const htmlDoc = (code: string, c: { fg: string; bg: string; light: boolean }) =>
-  `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${HTML_CSP}"><meta http-equiv="x-dns-prefetch-control" content="off"><base target="_blank">` +
+  `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${HTML_CSP}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer"><base target="_blank">` +
   `<style>:root{color-scheme:${c.light ? "light" : "dark"};color:${c.fg};background:${c.bg};font-family:system-ui,sans-serif}</style></head><body>${neutralize(code)}</body></html>`;
 
 export const htmlFits = (code: string) => code.trim() !== "" && code.length <= HTML_MAX;
@@ -61,8 +62,10 @@ type El = { namespaceURI: string | null; localName: string; hasAttribute(n: stri
 export const selfLinks = (d: { querySelectorAll(s: string): Iterable<El> }) =>
   [...d.querySelectorAll("*")].some((e) => e.namespaceURI !== "http://www.w3.org/1999/xhtml" && (e.localName === "a" || (e.namespaceURI === "http://www.w3.org/1998/Math/MathML" && e.hasAttribute("href"))));
 
+// The encoded text is bounded before decoding: percent-encoding takes at most three characters per byte, base64 fewer.
 export const svgOfData = (src: string): string | null => {
   const i = src.indexOf(",");
+  if (i < 0 || src.length - i - 1 > 3 * SVG_MAX) return null;
   try {
     if (/;base64$/i.test(src.slice(0, i))) return new TextDecoder().decode(Uint8Array.from(atob(src.slice(i + 1)), (ch) => ch.charCodeAt(0)));
     return decodeURIComponent(src.slice(i + 1));

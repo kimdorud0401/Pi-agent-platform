@@ -17,7 +17,7 @@ import { Icon } from "./icons.tsx";
 import { chatErr } from "./chat-error.ts";
 import type { ChatErr } from "./chat-error.ts";
 import { afterFailure } from "./retry.ts";
-import { toMarkdown, exportName, withImages } from "./export.ts";
+import { toMarkdown, exportName, oneAtATime, withImages } from "./export.ts";
 import { CopyBtn } from "./CopyBtn.tsx";
 import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
@@ -262,13 +262,15 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
     }
   };
   const imageUrl = (p: string) => sessionImageUrl(session.profile, session.id, p); // session file images in answers
-  const exportMd = async () => {
+  const [exporting, setExporting] = useState(false);
+  const [once] = useState(() => oneAtATime(setExporting));
+  const exportMd = () => once(async () => {
     const load = (p: string) => fetch(imageUrl(p)).then((r) => (r.ok ? r.blob() : null), () => null);
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([toMarkdown(session, await withImages(lines, load))], { type: "text/markdown;charset=utf-8" }));
     a.download = exportName(session); a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
+  }).catch((e) => { setErr(`내보내기 실패: ${errText(e)}`); setFix(null); });
   const abort = () => { if (!gate.current.cancel()) void api(`${base}/abort`, { method: "POST" }).catch((e) => setErr(errText(e))); };
   // B2: only the last question and the last answer carry buttons, hidden while an error shows (a failed send is checked first, A2). Attachments come back only when this screen sent that very message.
   const lastUser = lines.map((x) => x.role).lastIndexOf("user");
@@ -302,7 +304,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
         {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
         {free && <span className="badge warn" title="자유 프로파일: 경로 차단과 도구 제한 없이 서버 계정 권한으로 동작합니다">자유</span>}
         {typeof ctx === "number" && <span className={ctx >= 80 ? "badge err" : "badge"} title={ctx >= 80 ? "곧 이전 대화가 요약됩니다" : "모델 컨텍스트 창 사용량(Pi 추정)"}>컨텍스트 {ctx}%</span>}
-        <button type="button" className="sm" disabled={busy} onClick={exportMd}>내보내기</button>
+        <button type="button" className="sm" disabled={busy || exporting} aria-busy={exporting} onClick={() => void exportMd()}>{exporting ? "내보내는 중…" : "내보내기"}</button>
         {session.lot && <button type="button" className="sm wiki-btn" ref={wikiBtn} onClick={() => setWiki(true)}>위키</button>}
         {models.length > 1 && modelSlot && createPortal(
           <select className="model" aria-label="모델" title={shown} value={shown} disabled={locked || switching} onChange={(e) => void switchModel(e.target.value)}>

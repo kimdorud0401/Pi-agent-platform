@@ -6,7 +6,14 @@ import { fileName, htmlFits, isSvg } from "./visual.ts";
 
 // The same parser react-markdown runs (remark-parse + GFM), used without rendering.
 const parser = unified().use(remarkParse).use(remarkGfm);
-export const mdTree = (text: string): Root => parser.parse(text);
+// Reference links and images ([a][r], ![a][r] with "[r]: url") become plain ones, as the screen draws them; the first definition wins.
+export const mdTree = (text: string): Root => {
+  const tree = parser.parse(text), urls = new Map<string, string>();
+  const each = (n: Nodes, f: (n: Nodes) => void) => { f(n); if ("children" in n) (n.children as Nodes[]).forEach((c) => each(c, f)); };
+  each(tree, (n) => { if (n.type === "definition" && !urls.has(n.identifier)) urls.set(n.identifier, n.url); });
+  each(tree, (n) => { if ((n.type === "linkReference" || n.type === "imageReference") && urls.has(n.identifier)) Object.assign(n, { type: n.type === "linkReference" ? "link" : "image", url: urls.get(n.identifier) }); });
+  return tree;
+};
 
 const VISUAL: Record<string, string> = { mermaid: "[Mermaid 다이어그램]", svg: "[SVG 그림]", html: "[HTML 문서]" };
 
@@ -15,9 +22,7 @@ function inline(n: Nodes): string {
   switch (n.type) {
     case "text": case "inlineCode": case "html": return n.value;
     case "break": return "\n";
-    case "image": return `[이미지: ${n.alt || fileName(n.url)}]`;
-    case "imageReference": return `[이미지: ${n.alt ?? ""}]`;
-    // An autolink (a@b.co, www.x.example) keeps the text as written, without the mailto: or http:// the parser added.
+    case "image": { const name = n.alt || (/^\s*data:/i.test(n.url) ? "" : fileName(n.url)); return name ? `[이미지: ${name}]` : "[이미지]"; } // a data: address has no name    // An autolink (a@b.co, www.x.example) keeps the text as written, without the mailto: or http:// the parser added.
     case "link": { const t = kids(n); return !t ? n.url : t === n.url || t === n.url.replace(/^(?:mailto:|http:\/\/)/, "") ? t : `${t} (${n.url})`; }
     case "footnoteReference": return `[${n.label ?? n.identifier}]`;
     default: return kids(n);

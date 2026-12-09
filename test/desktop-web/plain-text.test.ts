@@ -51,6 +51,12 @@ test("겹친 경우: 인용 안의 목록, 링크 안의 이미지, 목록 안�
   assert.equal(plainText("- 항목\n\n  ```\n  x\n  ```"), "- 항목\n\n  x");
 });
 
+test("참조식 링크와 이미지는 인라인과 같게, 설명 없는 data: 이미지는 [이미지]", () => {
+  assert.equal(plainText("[Guide][g] 와 [g] 그리고 ![차트][c] ![][c]\n\n[g]: /guide\n[c]: out/chart.png"), "Guide (/guide) 와 g (/guide) 그리고 [이미지: 차트] [이미지: chart.png]");
+  assert.equal(plainText("![](data:image/png;base64,iVBORw0KGgo/AAAA) ![](data:image/svg+xml,%3Csvg%2F%3E)"), "[이미지] [이미지]");
+  assert.equal(plainText("![점](data:image/png;base64,AAAA)"), "[이미지: 점]");
+});
+
 test("구분선과 링크 정의는 빠지고 문장 사이의 HTML 태그는 글자 그대로", () => {
   assert.equal(plainText("a\n\n---\n\n[r]: https://x.example\n\nb <b>c</b>"), "a\n\nb <b>c</b>");
 });

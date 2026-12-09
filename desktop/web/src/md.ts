@@ -95,15 +95,18 @@ function Visual({ label, code, save: file, inline = false, children }: { label: 
 function Img({ src = "", alt = "" }: { src?: string; alt?: string }) {
   const files = useContext(Files);
   const kind = imageKind(src), file = filePath(src);
-  const shown = file ?? src;
+  // A data: address is shown by its type and size only: the rest can be megabytes of base64.
+  const s = src.trim(), c = s.indexOf(",");
+  const shown = file ?? (/^data:/i.test(s) ? `${s.slice(0, c < 0 ? 64 : Math.min(c, 64))},… (${Math.round(s.length * 3 / 4 / 1024)} KB)` : src);
   const label = alt ? `이미지: ${alt}` : "이미지";
-  const code = createElement("code", null, kind === "data" ? `${src.slice(0, src.indexOf(","))},… (${Math.round(src.length * 3 / 4 / 1024)} KB)` : shown);
+  const code = createElement("code", null, shown);
   if (kind === "data") return createElement(Visual, { label, inline: true, code, save: { name: `image.${/^data:image\/(\w+)/i.exec(src)![1]!.toLowerCase()}`, href: src } }, createElement("img", { className: "picture", alt, src }));
   if (kind === "svg") { const svg = svgOfData(src); if (svg && isSvg(svg)) return svgVisual(withNs(svg), code, true); }
   // A path that is remote or holds a NUL once decoded is never requested.
   if (kind === "file" && files) return file ? createElement(FileImg, { path: file, url: files(file), alt, label, code }) : createElement("span", { className: "img-error" }, `이미지를 불러올 수 없습니다: ${src}`);
   const text = `${label} (${shown})`;
-  return kind === "link" ? createElement("a", { href: src }, text) : createElement("span", null, text);
+  // Its own target: the wiki viewer's link rule (components.a) does not reach a link made here.
+  return kind === "link" ? createElement("a", { href: src, target: "_blank", rel: "noopener noreferrer" }, text) : createElement("span", null, text);
 }
 
 function FileImg({ path, url, alt, label, code }: { path: string; url: string; alt: string; label: string; code: ReactNode }) {

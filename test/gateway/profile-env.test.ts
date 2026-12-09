@@ -226,6 +226,15 @@ test("raw editor over an unparsable profile.json: env keeps the shape rule and i
   assert.deepEqual(e.pj().env, { OK_NAME: "1" });
 });
 
+test("raw editor over a readable profile.json with env does not read the secrets file: a broken one does not block the save", async () => {
+  const e = await env();
+  await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, { env: { HTTP_PROXY: "http://p:1" }, pathDirs: [] });
+  writeFileSync(e.secretsFile, "{not json");
+  const r = await e.call("PUT", "/v1/admin/profiles/p1", e.k.admin, { profileJson: { ...e.pj(), tools: ["read"] } });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual([e.pj().tools, e.pj().env], [["read"], { HTTP_PROXY: "http://p:1" }]);
+});
+
 test("end to end: a session gets the plain env and the secret; neither service's log, the audit or a failed start's error carries the value", async () => {
   const lines: string[] = [];
   let agentLog = "";

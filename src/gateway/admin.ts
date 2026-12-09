@@ -556,9 +556,10 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
         if (cmds.length) throw fail(422, `take the command MCP servers (${cmds.join(", ")}) out of this profile before switching it to container isolation`);
         const old = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return undefined; });
         if (old !== undefined) keepDerived(old && typeof old === "object" && !Array.isArray(old) ? old : {}, profileJson); // unparsable stored file: nothing to compare
-        // Then env reaches the file from here (validateProfile checked its shape): the env screen's "not also a secret" rule still holds.
-        const plain = pj.env && typeof pj.env === "object" ? Object.keys(pj.env) : [];
-        const own = plain.length ? (await secrets.get((await storedName(p.profilesRoot, req.params.name)) ?? req.params.name)) ?? {} : {};
+        // Only then can env reach the file from here (validateProfile checked its shape): the env screen's "not also a secret" rule still
+        // holds. A readable stored file pins env (keepDerived), so the secrets file is not read and a broken one blocks no such save.
+        const plain = old === undefined && pj.env && typeof pj.env === "object" ? Object.keys(pj.env) : [];
+        const own = plain.length ?(await secrets.get((await storedName(p.profilesRoot, req.params.name)) ?? req.params.name)) ?? {} : {};
         const both = plain.find((k) => Object.hasOwn(own, k));
         if (both) throw fail(409, `${both} is already a secret environment variable of this profile`);
         const orchOn = (j: any) => j?.orchestrate === true && j?.free === true; // what validateProfile keeps on

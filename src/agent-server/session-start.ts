@@ -69,8 +69,9 @@ export function createSessionStart(cfg: StartConfig) {
     const { unconfined, extra } = await confinement.forStart(profile, meta);
     const runDirs = await confinement.runPaths(profile); // a missing or out-of-range run path fails the start with its reason
     // RUN_PATH_ROOTS stays clear of every writable folder by its startup check; should one still meet a run path, nothing starts.
+    // Not for a free session: it writes anywhere the server account can, so its workspace may hold the range.
     const writable = [sessionDir, runDir, ...extra.filter((x) => x.write).map((x) => x.path)]; // its own folders (uploads inside), the run copy, write paths
-    const clash = runDirs.find((d) => writable.some((w) => overlap(d, w)));
+    const clash = unconfined ? undefined : runDirs.find((d) => writable.some((w) => overlap(d, w)));
     if (clash) throw Object.assign(new Error(`run path "${clash}" overlaps a folder this session can write`), { statusCode: 422 });
     if (unconfined) cfg.log?.(`session ${profile.name}/${meta.id} started as a free profile: no path guard, every tool`);
     await rm(agentDir, { recursive: true, force: true });

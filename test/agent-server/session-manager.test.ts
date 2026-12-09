@@ -1037,8 +1037,8 @@ test("extraPathInfo: 상한과 세션 경로 허용 여부", async () => {
   const { mk, roots, writeProfile } = extraSetup();
   writeProfile({ allowSessionPaths: true });
   const on = mk("s1", { extraPathRoots: roots }), off = mk("s2");
-  assert.deepEqual(await on.extraPathInfo("p1"), { roots, sessionPaths: true, container: false, workspace: false, free: false });
-  assert.deepEqual(await off.extraPathInfo("p1"), { roots: [], sessionPaths: false, container: false, workspace: false, free: false });
+  assert.deepEqual(await on.extraPathInfo("p1"), { roots, runPathRoots: [], sessionPaths: true, container: false, workspace: false, free: false });
+  assert.deepEqual(await off.extraPathInfo("p1"), { roots: [], runPathRoots: [], sessionPaths: false, container: false, workspace: false, free: false });
 });
 
 test("extra paths: a folder whose real path holds the list separator is rejected at create and at start", async () => {
@@ -1127,7 +1127,7 @@ test("자유 프로파일: ALLOW_FREE_PROFILES 없으면 만들기와 시작 모
   writeProfile({ free: true });
   const off422 = (e: any) => e.statusCode === 422 && e.message === "free profiles are not allowed on this server (ALLOW_FREE_PROFILES)";
   await assert.rejects(off.create(plain()), off422);
-  assert.deepEqual(await off.extraPathInfo("p1"), { roots: [], sessionPaths: false, container: false, workspace: false, free: false });
+  assert.deepEqual(await off.extraPathInfo("p1"), { roots: [], runPathRoots: [], sessionPaths: false, container: false, workspace: false, free: false });
   // A session made where it is allowed does not start on a server without the setting.
   writeProfile({});
   const s = await off.create(plain());
@@ -1142,7 +1142,7 @@ test("자유 프로파일: 어느 폴더든 워크스페이스, 추가 경로는
   const m = mk("s1", { allowFreeProfiles: true, extraPathRoots: [nfsRoot] });
   await m.start();
   writeProfile({ free: true, allowSessionPaths: true, sessionWorkspace: false, extraPaths: [{ path: "/gone-folder" }] });
-  assert.deepEqual(await m.extraPathInfo("p1"), { roots: [nfsRoot], sessionPaths: false, container: false, workspace: true, free: true });
+  assert.deepEqual(await m.extraPathInfo("p1"), { roots: [nfsRoot], runPathRoots: [], sessionPaths: false, container: false, workspace: true, free: true });
   await assert.rejects(m.create({ ...plain(), extraPaths: [{ path: A }] }), (e: any) => e.statusCode === 400 && /does not take session paths/.test(e.message));
   await assert.rejects(m.create({ ...plain(), workspace: "rel" }), (e: any) => e.statusCode === 422);
   const s = await m.create({ ...plain(), workspace: forbidden });

@@ -120,6 +120,13 @@ test("defence: should a run path still meet a writable folder of the session (ra
   assert.equal(s.m.activeCount, 0);
 });
 
+test("a free session whose workspace holds the run-path range starts with its run path (the clash check is for guarded sessions)", async () => {
+  const s = setup(({ tools }: Dirs) => ({ free: true, pathDirs: [tools] }), { allowFreeProfiles: true });
+  await s.m.start();
+  const a = await s.m.create({ profile: "p1", owner: "u1", workspace: path.dirname(s.ext) });
+  assert.equal((await envOf(s.m, a.id, "PATH")).PATH.split(path.delimiter)[0], s.tools);
+});
+
 test("a run path gone at start fails the start with its reason; nothing is started", async () => {
   const s = setup(({ more }: Dirs) => ({ pathDirs: [path.join(more, "gone")] }));
   await s.m.start();

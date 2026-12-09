@@ -237,11 +237,11 @@ test("end to end: a session gets the plain env and the secret; neither service's
     const r = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "__env__GH_TOKEN,HTTP_PROXY", stream: true });
     const done = sseEvents(r.text).find((x) => x.type === "done");
     assert.deepEqual(JSON.parse(done.text.slice(5)), { GH_TOKEN: SECRET, HTTP_PROXY: "http://proxy:3128" });
-    // A failed start (run paths on a server without EXTRA_PATH_ROOTS): its error names the reason, not the secret.
+    // A failed start (run paths on a server without RUN_PATH_ROOTS): its error names the reason, not the secret.
     await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, { env: {}, pathDirs: [abs("opt", "bin")] });
     const id3 = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p1" })).json.id;
     const failed = await e.call("POST", `/v1/sessions/p1/${id3}/messages`, e.k.admin, { message: "hi" });
-    assert.deepEqual([failed.status, failed.json.error], [422, "run paths are not enabled on this server (EXTRA_PATH_ROOTS)"]);
+    assert.deepEqual([failed.status, failed.json.error], [422, "run paths are not enabled on this server (RUN_PATH_ROOTS)"]);
     // A profile without secrets: the session has none.
     const id2 = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p2" })).json.id;
     const r2 = await e.call("POST", `/v1/sessions/p2/${id2}/messages`, e.k.admin, { message: "__env__GH_TOKEN" });

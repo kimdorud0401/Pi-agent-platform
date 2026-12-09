@@ -110,7 +110,7 @@
   - *무슨 일:* Pi 1.5 미만 차단은 관문(붙이기와 원본 편집기)에만 있습니다. 화면은 1.5 미만 프로파일에서 새로 붙이는 것만 막고, 이미 붙은 확장은 떼어 빈 목록으로 저장할 수 있습니다("이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다. 이미 붙인 확장은 모두 떼어 저장할 수 있습니다."). 런타임을 1.5 미만으로 낮추기 전에 확장을 먼저 떼는 것이 좋습니다. 공유 저장소에서 `profile.json`을 손으로 고치면 에이전트 서버는 런타임 버전을 보지 않고 넘깁니다. Pi 1.5 미만이 `-e`를 어떻게 다루는지는 확인하지 않았습니다.
   - *어떻게:* `extensions`는 관리 화면에서만 고칩니다.
 - **`profile.json`이 깨진 JSON이면 원본 편집기가 `extensions`를 그대로 받습니다.**
-  - *무슨 일:* 원본 편집기("고급: profile.json 직접 편집")는 보통 `extensions`를 바꾸지 못합니다(400 `modelRefs, subscriptionRefs, skills, extensions, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens`). 저장된 `profile.json`이 JSON으로 읽히지 않으면 비교할 것이 없어 이 검사를 건너뜁니다(고치기 위한 저장을 막지 않으려는 것, `src/gateway/admin.ts`). 그때는 이름 형식만 맞으면 보관함에 없는 확장도 저장되고, 보관함 잠금도 잡지 않습니다. 없는 확장은 세션 시작 때 경고와 함께 건너뜁니다.
+  - *무슨 일:* 원본 편집기("고급: profile.json 직접 편집")는 보통 `extensions`를 바꾸지 못합니다(400 `modelRefs, subscriptionRefs, skills, extensions, mcpServers, mcpTools, piMcp, piMcpLocal, env and pathDirs are changed on their own screens`). 저장된 `profile.json`이 JSON으로 읽히지 않으면 비교할 것이 없어 이 검사를 건너뜁니다(고치기 위한 저장을 막지 않으려는 것, `src/gateway/admin.ts`). 그때는 이름 형식만 맞으면 보관함에 없는 확장도 저장되고, 보관함 잠금도 잡지 않습니다. 없는 확장은 세션 시작 때 경고와 함께 건너뜁니다.
   - *어떻게:* 깨진 `profile.json`을 고친 뒤 프로파일의 **확장** 칸에서 확장을 확인하고 다시 저장합니다.
 - **확장이 만든 도구는 도구 목록에 이름을 적어야 켜집니다.**
   - *무슨 일:* 경로 차단이 있는 프로파일은 `--tools`에 적은 도구만 켭니다. 화면의 도구 목록에는 이름을 더하는 칸이 없으므로 원본 편집기("고급: profile.json 직접 편집")의 `tools`에 적습니다. 프로파일의 **확장** 칸이 "확장이 도구를 만들면 아래 “고급: profile.json 직접 편집”의 tools에 그 이름을 더해야 켜집니다."라고 알립니다. 도구 이름은 `^[a-z][a-z0-9_-]*$`여야 합니다(`src/shared/profile.ts`의 `TOOL_NAME_RE`). 대문자나 점이 든 이름의 도구는 목록에 적을 수 없어 켤 수 없습니다. 격리 방식이 `account`인 프로파일은 읽기 도구 밖의 도구를 적으려면 `allowShellWithoutContainer: true`가 있어야 합니다.

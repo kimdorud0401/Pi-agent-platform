@@ -917,6 +917,8 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `PUT …/skills`, `PUT …/mcp` | 프로파일에 스킬과 MCP 서버를 연결한다 |
 | `GET …/extensions` | 프로파일에 손으로 넣은 확장의 목록(읽기 전용) |
 | `PUT …/extensions` | 프로파일에 확장 보관함의 확장을 붙인다 |
+| `PUT …/env` | 프로파일의 환경 변수(`env`)와 실행 경로(`pathDirs`)를 통째로 바꾼다 |
+| `GET …/secrets`, `PUT`·`DELETE …/secrets/<변수 이름>` | 프로파일의 비밀 환경 변수. 목록은 이름만 주고 값은 다시 주지 않는다 |
 | `GET`, `PUT`, `DELETE /v1/admin/skills[/<이름>]` | 스킬 보관소 |
 | `GET /v1/admin/extensions`, `PUT`·`DELETE …/<이름>`, `POST …/<이름>/install` | 확장 보관함(파일 올리기, npm 설치, 삭제) |
 | `GET`, `POST`, `PUT`, `DELETE /v1/admin/mcp-servers[/<이름>]`, `POST …/tools` | 등록된 MCP 서버와 그 도구 목록 |

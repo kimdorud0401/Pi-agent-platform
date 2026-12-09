@@ -6,7 +6,8 @@ import path from "node:path";
 export const ENV_MAX = 20, ENV_VALUE_MAX = 4096, PATH_DIRS_MAX = 10;
 // The secrets of one profile travel gateway -> agent server in this header (base64 JSON, as x-subscription), never on disk there.
 // With x-subscription (HANDOFF_MAX 8192) both must fit Node's default 16 KiB header limit on the agent server: measured with the
-// longest subject, profile and session names, about 6640 is left for this one; 6144 still carries one 4096-character value.
+// longest subject, profile and session names, about 6640 is left for this one; 6144 still carries one 4096-character ASCII value (about 1530 Hangul or 2290 `"` characters,
+// since the JSON and UTF-8 bytes are what is base64-encoded).
 export const SECRETS_HEADER = "x-profile-env", SECRETS_MAX = 6144;
 // The revision of that set (gateway profile-env.ts): sent beside it, alone when the profile's secrets were all removed, never for a
 // profile that never had any. The agent server ignores a hand-off older than the one it holds. At most 15 digits.

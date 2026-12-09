@@ -156,3 +156,20 @@
 - 단위·통합 시험(위 8), `npm run typecheck`, `npm test`, 두 화면 빌드.
 - 브라우저(Aside)에서 두 화면: 네 가지 시각 요소, 보는 도구, 글 복사, 내보내기, 보안 확인 항목.
 - Opus 리뷰, 최종 검수(Fable 5.2와 Codex 한 번).
+
+## 구현에서 달라진 점
+
+위 설계 본문은 고치지 않고 남긴다. 구현(`6ea5b3d..HEAD`)이 본문과 다르게 된 곳은 아래와 같다. 근거는 코드다.
+
+| 본문 | 구현 | 까닭 |
+|---|---|---|
+| Q9: 내용 높이에 맞추되 최대 600px | **고정 480px**(`style.css`의 `.html-frame`). 틀 안 스크롤. 크게 보기의 틀은 창 높이 | 스크립트 없이, `allow-same-origin` 없이는 안쪽 높이를 잴 수 없다. 본문이 허용한 "안전하게 잴 수 없으면 고정 480px" 쪽이다 |
+| 설계 3: `<base target="_blank">`로 링크를 새 탭 | 모델이 적은 `<base>`·`<meta>`·`<link>`는 `<wbr>`로 바꾸고, `target`·`srcdoc`·`shadowroot(mode)`는 마지막 글자를 문자 참조로 바꾼다(`visual.ts`의 `neutralize`). SVG·MathML 링크가 든 문서는 틀 대신 코드로 둔다(`selfLinks`). 문서 앞에 `x-dns-prefetch-control: off`도 넣고 틀에 `referrerpolicy="no-referrer"`를 준다 | 모델의 HTML이 앞에 둔 정책과 새 탭 규칙을 덮지 못하게 하려는 것 |
+| 설계 6: HTML 블록은 같은 `sandbox` 틀로 내보낸 파일에 들어간다 | **내보낸 마크다운에서 HTML 블록은 코드 블록 그대로**다. Mermaid도 그대로다 | 내보내기는 마크다운 파일이라 틀을 담을 수 없다. 이미지만 `data:`로 바꿔 넣는다 |
+| 설계 4: 내려받기, HTML은 `.html` | 내려받는 파일은 모델의 HTML 그대로가 아니라 **화면이 틀에 넣은 문서**(`htmlDoc`: 정책 meta, 위 무력화를 거친 글)다. 이름 `document.html`. 정책은 meta CSP뿐이고 `sandbox` 틀 밖에서 열린다 | `docs/visual-elements-cautions.md` |
+| 설계 4: SVG·Mermaid는 `.svg` | SVG 그림은 `image.svg`(화면이 그리는 `data:` SVG와 같은 글), Mermaid는 `diagram.svg`. 내려받은 `.svg`는 모델이 적은 SVG 그대로라 디스크에서 열면 스크립트가 돌 수 있다 | 같은 문서 |
+| 이미지 엔드포인트의 400 | `path`가 없거나 비면 **세션 권한을 보기 전에** 관문이 400 `path is required`로 답한다(`src/gateway/http.ts`: 경로 검사가 `ops.image`보다 앞). 본문이 적은 "4096자 초과"는 400이 아니라 404 `image not found`다 | 관문의 인증(키·쿠키)은 그보다 앞서 지난다 |
+| 이미지 엔드포인트의 머리글 | 관문이 `X-Content-Type-Options`, `Content-Security-Policy`, `Cache-Control`, `Cross-Origin-Resource-Policy: same-origin`을 **자기 값으로** 붙이고 에이전트 서버의 머리글은 옮기지 않는다. 에이전트 서버에서는 `Content-Type`만 받고 다섯 이미지 형식이 아니면 404 `image not found`(본문의 "관문은 세 머리글을 붙이고 CORP를 더한다"를 같은 뜻으로 확정) | 위쪽의 설계 1에 이미 적혔고 코드가 그대로다 |
+| 설계 1: 에이전트 서버의 경로 풀이 | 상대 경로의 기준 폴더는 Pi의 작업 폴더와 같은 함수(`session-start.ts`의 `sessionCwd`)로 정한다. Windows에서는 드라이브 글자 뒤의 `:`가 더 있는 경로(`file.png:stream`, `\.\…`)도 거절한다 | 본문의 UNC·장치 경로 거절을 같은 줄에서 처리한다 |
+| 설계 5: 글 복사의 시각 요소 | 화면이 그리지 않는 ` ```svg `·` ```html ` 블록은 코드 그대로(본문대로). 그러나 SVG·MathML 링크가 든 HTML 블록과 50,000자를 넘는 Mermaid 블록은 화면에서는 코드인데 글 복사는 `[HTML 문서]`·`[Mermaid 다이어그램]` 표시로 바꾼다 | 화면의 판단 일부(`selfLinks`, Mermaid 한도)는 브라우저가 있어야 해서 순수 모듈이 쓰지 않는다 |
+| 설계 6: 화면과 같은 경로(`filePath`)를 요청 | 화면은 react-markdown이 정리한 주소(홀로 있는 `%`는 `%25`)를, 내보내기는 마크다운 원문의 주소를 `filePath`에 넣는다. 올바른 퍼센트 인코딩과 홀로 있는 `%`가 한 경로에 섞이면 두 길이 서로 다른 경로를 요청할 수 있다(코드를 읽은 판단, 시험하지 않음) | `docs/visual-elements-cautions.md` |

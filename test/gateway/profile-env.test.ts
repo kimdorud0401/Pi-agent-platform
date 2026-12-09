@@ -25,10 +25,10 @@ const env = async (opts: Parameters<typeof mkEnv>[0] = {}) => {
 const entries = (file: string) => { const { [REVISIONS_KEY]: _r, ...rest } = JSON.parse(readFileSync(file, "utf8")); return rest; };
 const files = (d: string): string[] => (existsSync(d) ? readdirSync(d, { recursive: true }).map((f) => path.join(d, String(f))).filter((f) => statSync(f).isFile()) : []);
 
-test("admin only: a non-admin key gets 403, no key 401, on all four endpoints", async () => {
+test("admin only: a non-admin key gets 403, no key 401, on all five endpoints", async () => {
   const e = await env();
   const routes = [["PUT", "/v1/admin/profiles/p1/env", { env: {}, pathDirs: [] }], ["GET", "/v1/admin/profiles/p1/secrets"],
-    ["PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", { value: SECRET }], ["DELETE", "/v1/admin/profiles/p1/secrets/GH_TOKEN"]] as const;
+    ["PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", { value: SECRET }], ["DELETE", "/v1/admin/profiles/p1/secrets/GH_TOKEN"], ["DELETE", "/v1/admin/profiles/p1/secrets"]] as const;
   for (const [m, url, body] of routes) {
     assert.equal((await e.call(m, url, e.k.alice, body)).status, 403, `${m} ${url}`);
     assert.equal((await e.call(m, url, undefined, body)).status, 401, `${m} ${url}`);

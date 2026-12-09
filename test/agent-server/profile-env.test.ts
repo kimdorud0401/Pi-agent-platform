@@ -102,7 +102,7 @@ test("account session: plain env, the memory copy of the secrets and run paths r
   assert.equal(got.HTTP_PROXY, "http://proxy:3128");
   assert.deepEqual(got.PATH.split(path.delimiter).slice(0, 2), [s.tools, process.env.PATH!.split(path.delimiter)[0]]);
   assert.ok(got.AGENT_ALLOWED_ROOTS.split(path.delimiter).includes(s.tools), "readable"); // the guard lets the session read it ...
-  assert.ok(!got.AGENT_FILE_WRITE_ROOTS.split(path.delimiter).includes(s.tools), "not writable"); // ... never write into it
+  assert.ok(!got.AGENT_FILE_WRITE_ROOTS.split(path.delimiter).includes(s.tools), "not writable"); // ... and the file tools never write into it (a shell command still can in an account-isolated session: docs/profile-env-cautions.md)
   // A delegated child is started by an internal send (no request, no hand-off): it takes the same memory copy.
   const child = await s.m.create({ profile: "p1", owner: "u1", parent: a.id, task: "t" });
   assert.equal((await envOf(s.m, child.id, "GH_TOKEN")).GH_TOKEN, SECRET);

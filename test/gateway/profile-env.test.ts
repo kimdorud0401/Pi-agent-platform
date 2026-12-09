@@ -302,6 +302,17 @@ test("revisions: every change of a profile's secrets raises its revision, which 
   assert.deepEqual(Object.keys(entries(e.secretsFile)), ["p1"]);
 });
 
+test("revisions: a hand-edited revision above 15 digits counts as never set, so the next save returns to the clock", async () => {
+  const e = await env();
+  await e.call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", e.k.admin, { value: SECRET });
+  const all = JSON.parse(readFileSync(e.secretsFile, "utf8"));
+  all[REVISIONS_KEY].p1 = 1_000_000_000_000_000;
+  writeFileSync(e.secretsFile, JSON.stringify(all));
+  await e.call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", e.k.admin, { value: `${SECRET}-2` });
+  const r = JSON.parse(readFileSync(e.secretsFile, "utf8"))[REVISIONS_KEY].p1;
+  assert.ok(r <= 999_999_999_999_999 && r >= Date.now() - 60_000, String(r));
+});
+
 test("ops: a profile whose secrets were all removed sends its revision alone, so the agent server forgets them in order", async () => {
   const e = await env();
   const a = await recorder();

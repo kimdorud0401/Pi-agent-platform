@@ -46,7 +46,8 @@ export function entryOf(all: All, profile: string): Record<string, string> {
 export const REVISIONS_KEY = "#revisions";
 const revisionOf = (all: All, profile: string): number => {
   const r = isObj(all[REVISIONS_KEY]) && Object.hasOwn(all[REVISIONS_KEY], profile) ? (all[REVISIONS_KEY] as Record<string, unknown>)[profile] : 0;
-  return Number.isSafeInteger(r) && (r as number) > 0 ? (r as number) : 0;
+  // Above 15 digits the agent server's decodeRevision ignores the header for good, so such a value counts as never set.
+  return Number.isSafeInteger(r) && (r as number) > 0 && (r as number) <= 999_999_999_999_999 ? (r as number) : 0;
 };
 function withRevisions(before: All, after: All): All {
   const revs: Record<string, unknown> = { ...(isObj(before[REVISIONS_KEY]) ? before[REVISIONS_KEY] : {}) };

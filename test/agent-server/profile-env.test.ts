@@ -207,6 +207,12 @@ test("secretMask: every occurrence, raw or JSON-escaped, and a value's tail cut 
   assert.equal(secretMask(undefined)("abc"), "abc");
 });
 
+test("secretMask: overlapping values become one marker, and a marker is never masked again", () => {
+  assert.equal(secretMask({ A: "abcd", B: "cdef" })("abcdef"), SECRET_MASK);
+  assert.equal(secretMask({ A: "abcd", B: "cdef" })("x abcdef y"), `x ${SECRET_MASK} y`);
+  assert.equal(secretMask({ A: "abcdefgh", B: "e" })("abcdefgh e"), `${SECRET_MASK} ${SECRET_MASK}`); // "e" does not hit the marker's letters
+});
+
 // The gateway read the value, then a newer request (here: one saying the secret was removed) overtook it at this server. The late,
 // older hand-off must not bring the value back for the next process start; a newer one applies; no revision (an older gateway) applies as before.
 test("HTTP: a hand-off older than the revision held is ignored, also after a clear; a newer one applies; a bad revision changes nothing", async () => {

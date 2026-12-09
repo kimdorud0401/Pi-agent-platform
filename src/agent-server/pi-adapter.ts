@@ -24,14 +24,26 @@ export class AgentStartError extends Error {
 }
 
 // Text the child wrote (stderr, Pi's error words) goes to the log and into error answers; a process given secret values may echo
-// them there. Every occurrence (raw or JSON-escaped, longest first) becomes SECRET_MASK, and so does a value's tail at the very start
+// them there. Every occurrence (raw or JSON-escaped; overlapping ones merge into one) becomes SECRET_MASK, and so does a value's tail at the very start
 // of the text, where the 4096-character stderr tail can cut one (from 4 characters on: a shorter tail would mask ordinary words).
 export const SECRET_MASK = "[secret]";
 export function secretMask(secrets: Record<string, string> | undefined): (text: string) => string {
   const vals = [...new Set(Object.values(secrets ?? {}).filter(Boolean).flatMap((v) => [v, JSON.stringify(v).slice(1, -1)]))].sort((a, b) => b.length - a.length);
   if (!vals.length) return (t) => t;
   return (t) => {
-    let s = vals.reduce((x, v) => x.split(v).join(SECRET_MASK), t);
+    // Ranges of all values on the original text, merged, then masked once each: no value is matched inside a marker or leaves a tail.
+    const ranges: [number, number][] = [];
+    for (const v of vals) for (let i = t.indexOf(v); i >= 0; i = t.indexOf(v, i + 1)) ranges.push([i, i + v.length]);
+    ranges.sort((a, b) => a[0] - b[0]);
+    let s = "", at = 0;
+    for (let k = 0; k < ranges.length;) {
+      let end = ranges[k]![1];
+      const start = ranges[k]![0];
+      for (k++; k < ranges.length && ranges[k]![0] < end; k++) end = Math.max(end, ranges[k]![1]);
+      s += t.slice(at, start) + SECRET_MASK;
+      at = end;
+    }
+    s += t.slice(at);
     const c = s[0];
     if (c !== undefined) for (const v of vals) {
       for (let i = v.indexOf(c, 1); i > 0 && v.length - i >= 4; i = v.indexOf(c, i + 1)) if (s.startsWith(v.slice(i))) { s = SECRET_MASK + s.slice(v.length - i); break; }

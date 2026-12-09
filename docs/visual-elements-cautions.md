@@ -97,4 +97,25 @@
 
 ## 브라우저 확인 기록
 
-조정 세션이 채웁니다. (아직 확인한 것이 없습니다.)
+2026-12-09, 커밋 `7aad97c` 기준. Windows 11, Chromium 계열 브라우저(Aside)에서 스크래치 서버(127.0.0.1, 데이터는 임시 폴더)를 띄워 확인했습니다. 모델은 마지막 질문을 그대로 돌려주는 로컬 대역이고, 실제 Pi 1.8.0이 돌았습니다. 한 답에 아래를 모두 넣었습니다.
+
+확인한 것(웹 화면):
+
+- 세션 폴더의 `out/chart.png`, `out/a%20b.png`(공백 든 이름), `out/pic.svg`가 그림으로 보입니다. 내용이 PNG가 아닌 `out/fake.png`, 세션 밖을 가리키는 `../../../../../secret.png`, `%5C%5C127.0.0.1%5Cshare%5Ca.png`는 "이미지를 불러올 수 없습니다: <경로>"로 보입니다. `http:` 주소의 이미지는 요청하지 않고 "이미지: 외부 (주소)" 링크로 보입니다.
+- 엔드포인트를 직접 부르면 200에 `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, `Cache-Control: private, no-cache`, `Cross-Origin-Resource-Policy: same-origin`이 붙습니다. `path` 없음은 400 `path is required`, 세션 밖 경로·`C:\Windows\win.ini`·UNC 경로는 404 `image not found`, 없는 세션은 404 `session not found`입니다.
+- ` ```html ` 블록이 `frame-src` 없는 지금의 관문 CSP에서 틀로 그려집니다(`sandbox="allow-popups allow-popups-to-escape-sandbox"`, 높이 약 480px). 블록에 넣은 `<script>`는 돌지 않았습니다(틀의 제목이 바뀌지 않음). 블록의 `<meta http-equiv="refresh">`, `<img src>`, `<link rel="stylesheet">`, CSS `url()`은 관문에 요청을 내지 않았습니다(관문 요청 기록으로 확인). `<meta>`와 `<link>`는 요소가 되지 못했고 `<base>`는 화면이 넣은 하나뿐입니다.
+- 틀 안의 폼 단추를 눌러도 틀과 화면이 이동하지 않습니다. `target="_top"`을 단 링크를 누르면 새 탭으로 열리고 틀과 화면은 그대로입니다.
+- 도구 줄: HTML에서 "코드 보기"를 누르면 틀이 사라지고 단추가 "그림 보기"로 바뀌며, 다시 누르면 돌아옵니다. "크게 보기"는 같은 sandbox의 틀을 대화 상자로 띄우고, Esc로 닫히며 초점이 "크게 보기" 단추로 돌아옵니다.
+- "글 복사"는 제목과 문단을 기호 없이, 표를 탭으로 구분해, 시각 요소를 `[이미지: 차트]`, `[HTML 문서]`, `[SVG 그림]`, `[Mermaid 다이어그램]`으로 복사합니다. "원문 복사"는 마크다운 원문입니다.
+- "내보내기" 파일에 `out/chart.png`가 `data:image/png;base64,…`로 들어갑니다.
+- SVG 블록과 Mermaid 블록은 전처럼 그림으로 보이고 도구 줄이 붙습니다.
+
+확인한 것(앱 화면, 같은 세션을 `desktop/web/dist`로 띄운 브라우저 탭): 이미지 세 장, 오류 문구 세 개, 외부 이미지 링크, HTML 틀, 도구 줄, "원문 복사"·"글 복사" 단추가 같은 모습으로 보입니다.
+
+확인하지 않은 것:
+
+- Electron 앱 창 자체(새 탭 링크가 기본 브라우저로 열리는지, 내려받기 대화 상자). 앱 화면은 브라우저 탭에서만 봤습니다.
+- "내려받기" 단추로 받은 파일의 내용, 밝은 테마의 모양, 실제 클립보드(복사 함수를 가로채 내용만 봤습니다).
+- 틀 안 `data:` 글꼴과 `:target`, SVG·MathML 링크가 든 HTML 블록이 코드로 남는지, 선언형 Shadow DOM 무력화.
+- 앱 화면에서의 틀 안 클릭, 크게 보기, 복사 내용, 내보내기(웹 화면과 같은 바이트의 코드라 다시 하지 않았습니다).
+- Firefox, Safari.

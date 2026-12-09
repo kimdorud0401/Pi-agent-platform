@@ -31,7 +31,7 @@ import { listModelRefs, splitRef } from "../shared/models.ts";
 import { listServers, liveServers, STALE_MAX_MS } from "./route.ts";
 import { DEFAULT_ADMIN } from "./users.ts";
 import { registerSubscriptions, type Subscriptions } from "./subscriptions.ts";
-import { profileSecretsStore, registerProfileEnv } from "./profile-env.ts";
+import { profileSecretsStore, registerProfileEnv, storedName } from "./profile-env.ts";
 import type { UserPatch } from "./users.ts";
 
 export const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -354,6 +354,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   v1.delete<{ Params: { name: string } }>("/admin/profiles/:name", opts(), async (req, reply) => {
     target(req, req.params.name);
     await dirOf(req.params.name);
+    // Another spelling of the folder (a case-insensitive volume) would remove the folder but not its secrets, which are keyed by spelling.
+    if ((await storedName(p.profilesRoot, req.params.name)) !== req.params.name) throw fail(404, `profile "${req.params.name}" not found`);
     // Live or past sessions reference the profile's runtime and model, so a profile with sessions is not removed.
     const sessions = await readdir(p.sessionsRoot(req.params.name)).catch((e) => { if (!missing(e)) throw e; return [] as string[]; });
     if (sessions.length > 0) throw fail(409, "profile has sessions; delete them first");
@@ -556,7 +558,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
         if (old !== undefined) keepDerived(old && typeof old === "object" && !Array.isArray(old) ? old : {}, profileJson); // unparsable stored file: nothing to compare
         // Then env reaches the file from here (validateProfile checked its shape): the env screen's "not also a secret" rule still holds.
         const plain = pj.env && typeof pj.env === "object" ? Object.keys(pj.env) : [];
-        const own = plain.length ? (await secrets.get(req.params.name)) ?? {} : {};
+        const own = plain.length ? (await secrets.get((await storedName(p.profilesRoot, req.params.name)) ?? req.params.name)) ?? {} : {};
         const both = plain.find((k) => Object.hasOwn(own, k));
         if (both) throw fail(409, `${both} is already a secret environment variable of this profile`);
         const orchOn = (j: any) => j?.orchestrate === true && j?.free === true; // what validateProfile keeps on

@@ -1,8 +1,8 @@
 // A profile's environment variables and run paths (profile.json: env, pathDirs) and its secret environment variables, kept in
 // <authDir>/profile-secrets.json (profile -> name -> value). Only the gateway reads that file; values leave it only in the hand-off
 // header of a message or history request (ops.ts), never in an answer, a log line or the audit.
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import { assertName } from "../shared/names.ts";
@@ -56,6 +56,13 @@ function withRevisions(before: All, after: All): All {
   return { ...after, [REVISIONS_KEY]: revs };
 }
 
+// The profile folder's own spelling of name (exact first). On a case-insensitive volume "team" opens the folder "Team", while secrets
+// are keyed by spelling: they belong to the folder's own spelling only. Callers have already found the profile under name.
+export async function storedName(profilesRoot: string, name: string): Promise<string | undefined> {
+  const names = await readdir(profilesRoot).catch(() => [] as string[]);
+  return names.includes(name) ? name : names.find((n) => n.toLowerCase() === name.toLowerCase());
+}
+
 export type SecretsStore = {
   file: string;
   get(profile: string): Promise<Record<string, string> | undefined>; // undefined: the profile has none
@@ -101,7 +108,13 @@ const envBody = {
 const secretBody = { type: "object", additionalProperties: false, required: ["value"], properties: { value: { type: "string", maxLength: ENV_VALUE_MAX } } } as const;
 
 export function registerProfileEnv(v1: FastifyInstance, h: AdminHelpers, store: SecretsStore): void {
-  const { opts, fail, dirOf } = h;
+  const { opts, fail } = h;
+  // Only the folder's exact spelling reaches the secrets (storedName): another spelling of an existing profile is not found here.
+  const dirOf = async (name: string) => {
+    const dir = await h.dirOf(name);
+    if ((await storedName(dirname(dir), name)) !== name) throw fail(404, `profile "${name}" not found`);
+    return dir;
+  };
   const profileJson = async (dir: string) => {
     const pj = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
     if (!isObj(pj)) throw fail(422, "profile.json is not valid; fix it first");

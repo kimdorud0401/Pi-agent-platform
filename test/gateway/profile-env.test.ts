@@ -297,6 +297,29 @@ test("ops: a profile whose secrets were all removed sends its revision alone, so
   } finally { a.close(); }
 });
 
+// Secrets are keyed by spelling, profile folders are found by the volume. A stale entry under another spelling (a folder removed as
+// "P1", made again as "p1", or a write under another spelling before this check) must not reach the profile "p1".
+test("profile name spelling on a case-insensitive volume: only the folder's own spelling reaches the secrets", async (t) => {
+  const e = await env({ maxActive: [2] });
+  if (!existsSync(e.p.profileDir("P1"))) return t.skip("this volume tells names apart by case");
+  mkdirSync(e.p.authDir, { recursive: true });
+  writeFileSync(e.secretsFile, JSON.stringify({ P1: { GH_TOKEN: "stale-made-up" } }));
+  for (const [m, url, body] of [["GET", "/v1/admin/profiles/P1/secrets"], ["PUT", "/v1/admin/profiles/P1/secrets/A", { value: "v" }], ["DELETE", "/v1/admin/profiles/P1/secrets/GH_TOKEN"],
+    ["DELETE", "/v1/admin/profiles/P1/secrets"], ["PUT", "/v1/admin/profiles/P1/env", { env: {}, pathDirs: [] }], ["DELETE", "/v1/admin/profiles/P1"]] as const) {
+    const r = await e.call(m, url, e.k.admin, body);
+    assert.deepEqual([r.status, r.json?.error], [404, 'profile "P1" not found'], `${m} ${url}`);
+  }
+  assert.ok(existsSync(path.join(e.p.profileDir("p1"), "profile.json")), "not removed under another spelling");
+  // A session addressed with the other spelling: the hand-off is the folder's own (none, then p1's), never the stale entry.
+  const envOf = async () => { // a new session each time: a new process, which takes the hand-off of its first message
+    const id = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "P1" })).json.id;
+    return JSON.parse((await e.call("POST", `/v1/sessions/P1/${id}/messages`, e.k.admin, { message: "__env__GH_TOKEN" })).json.text.slice(5)).GH_TOKEN;
+  };
+  assert.equal(await envOf(), null);
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", e.k.admin, { value: SECRET })).status, 200);
+  assert.equal(await envOf(), SECRET);
+});
+
 // A stand-in agent server that records the headers of every request.
 async function recorder() {
   const seen: { method: string; url: string; headers: http.IncomingHttpHeaders }[] = [];

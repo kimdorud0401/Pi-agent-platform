@@ -12,6 +12,7 @@ import type { Profile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
 import { encodeHandoff, HANDOFF_HEADER, subProvidersOf, type Handoff, type SubProviderId } from "../shared/subscription.ts";
 import { encodeSecrets, SECRETS_HEADER, SECRETS_REV_HEADER } from "../shared/profile-env.ts";
+import { storedName } from "./profile-env.ts";
 import type { GatewayConfig } from "./http.ts";
 import { createLimiter } from "./limits.ts";
 import { createAudit } from "./audit.ts";
@@ -256,7 +257,8 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
   // absent set as "none" and forgets an earlier one, unless the revision is older than the one it holds. Saves cap the size, so a set
   // that does not fit is a hand-edited file: the request fails rather than start a session without it.
   const secretsHeader = async (profile: string): Promise<Record<string, string> | undefined> => {
-    const h = await profileSecrets?.(profile);
+    // The folder's own spelling: another one (a case-insensitive volume) must not reach secrets left under that spelling.
+    const h = profileSecrets ? await profileSecrets((await storedName(p.profilesRoot, profile)) ?? profile) : undefined;
     if (!h || (!h.env && !h.rev)) return undefined;
     const v = h.env ? encodeSecrets(h.env) : undefined;
     if (v === null) { log?.("profile secrets hand-off refused code=too_large"); throw fail(503, "profile secrets unavailable"); }

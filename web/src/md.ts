@@ -79,7 +79,9 @@ function Visual({ label, code, save: file, inline = false, children }: { label: 
   const [src, setSrc] = useState(false), [big, setBig] = useState(false);
   const opener = useRef<HTMLButtonElement>(null), dlg = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = dlg.current; if (big && d && !d.open) d.showModal(); }, [big]);
-  const btn = (text: string, name: string, onClick: () => void, ref?: typeof opener) => createElement("button", { type: "button", className: "sm", "aria-label": `${label} ${name}`, onClick, ref }, text);
+  // preventDefault: an image inside a link must not follow the link when a tool button is pressed.
+  const btn = (text: string, name: string, act: () => void, ref?: typeof opener) =>
+    createElement("button", { type: "button", className: "sm", "aria-label": `${label} ${name}`, onClick: (e: { preventDefault(): void }) => { e.preventDefault(); act(); }, ref }, text);
   return createElement(inline ? "span" : "div", { className: "visual" },
     createElement("span", { className: "visual-bar", role: "toolbar", "aria-label": label },
       btn(src ? "그림 보기" : "코드 보기", src ? "그림 보기" : "코드 보기", () => setSrc(!src)),

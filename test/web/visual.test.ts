@@ -77,6 +77,9 @@ test("HTML 문서: 모델의 base, meta(새로 고침, CSP), link, target, srcdo
   assert.doesNotMatch(out, /target|srcdoc/i);
   // Visible text and attribute values keep their characters: only references replace them.
   assert.equal(neutralize("목표(target)와 <b>meta</b>"), "목표(targe&#116;)와 <b>meta</b>");
+  // A usual full document: its head tags become invisible <wbr>, not text.
+  assert.equal(neutralize('<html><head><meta charset="utf-8"><Meta name="viewport" content="width=device-width"><link rel="stylesheet" href="https://x.example/a.css"><style>p{color:red}</style></head><body><p>본문</p></body></html>'),
+    '<html><head><wbr charset="utf-8"><wbr name="viewport" content="width=device-width"><wbr rel="stylesheet" href="https://x.example/a.css"><style>p{color:red}</style></head><body><p>본문</p></body></html>');
   assert.equal(neutralize('<a title="target">x</a>'), '<a title="targe&#116;">x</a>');
   const doc = htmlDoc(evil, { fg: "#000", bg: "#fff", light: true });
   assert.equal(doc.match(/<base\b/gi)?.length, 1);

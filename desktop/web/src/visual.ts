@@ -27,10 +27,11 @@ export const HTML_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-in
 export const FRAME_SANDBOX = "allow-popups allow-popups-to-escape-sandbox";
 
 // Text-level, so no parser difference can undo it: an element needs a literal "<base" (etc.) and an attribute its literal name.
-// Character references are not decoded in tag or attribute names but are in text and attribute values, so what shows stays the same.
-// Removed: <base> (target/href), <meta> (refresh, CSP), <link> (prefetch), target and srcdoc attributes (frame navigation, nested documents).
+// <base> (target/href), <meta> (refresh, CSP) and <link> (prefetch) become <wbr>: void and invisible, so a usual <head> leaves no text behind.
+// target and srcdoc (frame navigation, nested documents) get their last letter as a character reference: not decoded in attribute names,
+// decoded in text and attribute values, so words like "target" still read the same.
 export const neutralize = (html: string) =>
-  html.replace(/<(?=(?:base|meta|link)[\t\n\f\r />])/gi, "&lt;").replace(/target|srcdoc/gi, (m) => m.slice(0, -1) + `&#${m.charCodeAt(5)};`);
+  html.replace(/<(?:base|meta|link)(?=[\t\n\f\r />])/gi, "<wbr").replace(/target|srcdoc/gi, (m) => m.slice(0, -1) + `&#${m.charCodeAt(5)};`);
 
 // The page's CSP and <base target> come before any model content.
 export const htmlDoc = (code: string, c: { fg: string; bg: string; light: boolean }) =>

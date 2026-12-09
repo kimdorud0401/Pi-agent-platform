@@ -44,7 +44,7 @@ export function envShape(v: unknown): string | null {
   return null;
 }
 
-// Shape only (whether a folder exists inside EXTRA_PATH_ROOTS is the agent server's check at every start).
+// Shape only (whether a folder exists inside RUN_PATH_ROOTS is the agent server's check at every start).
 export function pathDirsShape(v: unknown): string | null {
   if (!Array.isArray(v)) return "must be an array";
   if (v.length > PATH_DIRS_MAX) return `must have at most ${PATH_DIRS_MAX} items`;

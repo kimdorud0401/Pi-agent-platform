@@ -401,7 +401,7 @@ export class SessionManager {
   }
 
   // What the screen may offer, as confinement.ts answers; free: the profile's sessions run unconfined here; orchestration/orchestrate: only with ALLOW_ORCHESTRATION.
-  async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean; orchestration?: true; orchestrate?: boolean }> {
+  async extraPathInfo(profile: string): Promise<{ roots: string[]; runPathRoots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean; orchestration?: true; orchestrate?: boolean }> {
     this.notStopped();
     assertName("profile", profile);
     const pr = await loadProfile(this.p, profile);

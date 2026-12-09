@@ -121,7 +121,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [keyReview, setKeyReview] = useState(false);
   const [runtime, setRuntime] = useState<{ ok: boolean; version: string }>({ ok: true, version: "" });
   const [tf, setTf] = useState<ToolsForm>(toolsOf(null));
-  const [xp, setXp] = useState<{ roots: string[]; orchestration?: boolean } | null>(null); // orchestration: the server allows handing tasks out (absent: off)
+  const [xp, setXp] = useState<{ roots: string[]; runPathRoots?: string[]; orchestration?: boolean } | null>(null); // orchestration: the server allows handing tasks out (absent: off)
   const [np, setNp] = useState(""), [npw, setNpw] = useState(false);
   // Script bundle folders the agent servers report; undefined while loading, null when they could not be fetched.
   const [bundles, setBundles] = useState<string[] | null | undefined>(undefined);
@@ -129,7 +129,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   useEffect(() => {
     let live = true;
     setXp(null);
-    api<{ roots: string[]; orchestration?: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(name)}`).then((x) => { if (live) setXp(x); }, () => { if (live) setXp(null); });
+    api<{ roots: string[]; runPathRoots?: string[]; orchestration?: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(name)}`).then((x) => { if (live) setXp(x); }, () => { if (live) setXp(null); });
     return () => { live = false; };
   }, [name]);
   const [pick, setPick] = useState<Pick>({ sel: {}, def: "" });
@@ -353,7 +353,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
           : <button className="primary">도구·실행 설정 저장</button>}</div>
       </form>
       <ProfileSettings base={base} pi15={pi15} reasoning={minfo.some((m) => m.reasoning)} contextWindow={minfo.find((m) => m.ref === pick.def)?.contextWindow} onDirty={setDSet} />
-      <ProfileEnv name={name} roots={xp?.roots ?? null} onDirty={setDEnv} onSaved={() => load("none")} />
+      <ProfileEnv name={name} roots={xp ? xp.runPathRoots ?? [] : null} onDirty={setDEnv} onSaved={() => load("none")} />
       </div>
       <div className="editor tabpane" hidden={tab !== "prompt"}>
       <section className="editor" aria-label="시스템 프롬프트">

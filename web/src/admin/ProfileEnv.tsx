@@ -5,7 +5,7 @@ import { ENV_MAX, PATH_DIRS_MAX, emptyForm, envErrOf, formError, formOf, secretE
 import type { EnvForm } from "./profile-env-form.ts";
 
 // Environment variables and run paths (one save: the endpoint replaces both) and secret environment variables (each action saves at once).
-// roots: the server's EXTRA_PATH_ROOTS for this profile (null: not known); empty means run paths cannot be used.
+// roots: the server's RUN_PATH_ROOTS for this profile (null: not known); empty means run paths cannot be used.
 // A secret value lives only in the input state of this form: it is cleared after a save and never shown back.
 export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; roots: string[] | null; onDirty: (d: boolean) => void; onSaved: () => void }) {
   const [f, setF] = useState<EnvForm>(emptyForm);
@@ -70,7 +70,7 @@ export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; ro
         </fieldset>
         <fieldset disabled={!loaded}><legend>실행 경로</legend>
           <p className="muted">이 폴더들에 있는 프로그램을 이름만으로 실행할 수 있습니다. 적은 순서대로 PATH 맨 앞에 옵니다(최대 {PATH_DIRS_MAX}개). 있는 폴더의 절대 경로만 쓸 수 있고, 세션을 시작할 때 다시 확인합니다.</p>
-          {noRoots && <p className="alert">서버의 EXTRA_PATH_ROOTS 설정이 비어 있어 실행 경로를 쓸 수 없습니다.</p>}
+          {noRoots && <p className="alert">서버의 RUN_PATH_ROOTS 설정이 비어 있어 실행 경로를 쓸 수 없습니다.</p>}
           {f.dirs.map((d, i) => (
             <div key={i} className="actions">
               <input aria-label={`실행 경로 ${i + 1}`} placeholder="/opt/tools/bin" disabled={noRoots} value={d} onChange={(e) => dir(i, e.target.value)} />

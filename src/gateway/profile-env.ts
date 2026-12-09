@@ -84,7 +84,7 @@ export function registerProfileEnv(v1: FastifyInstance, h: AdminHelpers, store: 
   };
   const varName = (v: string) => { const bad = envNameError(v); if (bad) throw fail(400, `variable name ${bad}`); };
 
-  // Whole replace. Run paths are checked for shape here only: EXTRA_PATH_ROOTS lives on the agent servers, which check every start.
+  // Whole replace. Run paths are checked for shape here only: RUN_PATH_ROOTS lives on the agent servers, which check every start.
   v1.put<{ Params: { name: string }; Body: { env: Record<string, string>; pathDirs: string[] } }>("/admin/profiles/:name/env", opts({ body: envBody }), async (req) => {
     const name = req.params.name;
     assertName("profile", name);

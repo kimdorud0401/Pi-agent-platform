@@ -53,7 +53,7 @@ export type Profile = {
   orchestrate: boolean; // free profiles only (false otherwise, whatever the file says): a parentless session gets the delegate tool where the agent server has ALLOW_ORCHESTRATION=1
   subscriptionRefs: string[]; // "<provider>/<model>" of subscription providers; the only mark of a subscription model
   env: Record<string, string>; // plain profile environment variables (profile-env.ts); secret ones never come from this file
-  pathDirs: string[]; // run paths, first on PATH in this order; the agent server checks them against EXTRA_PATH_ROOTS at every start
+  pathDirs: string[]; // run paths, first on PATH in this order; the agent server checks them against RUN_PATH_ROOTS at every start
   agentDir: string;
 };
 

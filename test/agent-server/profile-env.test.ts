@@ -26,7 +26,7 @@ after(async () => {
 const tmp = (prefix: string) => { const d = mkdtempSync(path.join(tmpdir(), prefix)); dirs.push(d); return d; };
 
 type Dirs = { tools: string; more: string };
-function setup(profile: object | ((d: Dirs) => object), over: Partial<ManagerConfig> = {}) {
+function setup(profile: object | ((d: Dirs) => object), over: Partial<ManagerConfig> | ((ext: string) => Partial<ManagerConfig>) = {}) {
   const root = tmp("pe-test-");
   const ext = realpathSync.native(tmp("pe-roots-"));
   const tools = path.join(ext, "tools"), more = path.join(ext, "more");
@@ -38,8 +38,8 @@ function setup(profile: object | ((d: Dirs) => object), over: Partial<ManagerCon
   write(typeof profile === "function" ? profile({ tools, more }) : profile);
   const container = { runtime: [process.execPath, FAKE_RUNTIME, state], image: "test-image", network: "n", user: "1000:1000", memory: "1g", pids: 256, extraArgs: [], serverTag: hash8("s1") };
   const logs: string[] = [];
-  const m = new SessionManager({ nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [ext], localRunDir, adapters: { pi: piAdapter },
-    cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300, container, log: (w) => logs.push(w), ...over });
+  const m = new SessionManager({ nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [], runPathRoots: [ext], localRunDir, adapters: { pi: piAdapter },
+    cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300, container, log: (w) => logs.push(w), ...(typeof over === "function" ? over(ext) : over) });
   managers.push(m);
   const runs = (): string[][] => existsSync(path.join(state, "calls.jsonl")) ? readFileSync(path.join(state, "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((c) => c[0] === "run") : [];
   return { m, p, ext, tools, more, write, logs, runs, root };
@@ -50,7 +50,7 @@ test("runPaths: real paths inside the roots; outside, missing, a link out of the
   const root = tmp("rp-cf-"), ext = realpathSync.native(tmp("rp-ext-")), outside = realpathSync.native(tmp("rp-out-"));
   const ok = path.join(ext, "ok"); mkdirSync(ok);
   const base = { nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), localRunDir: path.join(root, "local") };
-  const c = createConfinement({ ...base, extraPathRoots: [ext] });
+  const c = createConfinement({ ...base, extraPathRoots: [], runPathRoots: [ext] });
   const prof = (pathDirs: string[], raw: object = {}) => validateProfile("p1", { agent: "pi", runtimeVersion: "1.5.2", model: "m/x", pathDirs, ...raw }, path.join(root, "p1"));
   assert.deepEqual(await c.runPaths(prof([])), []);
   assert.deepEqual(await c.runPaths(prof([ok])), [ok]);
@@ -65,7 +65,30 @@ test("runPaths: real paths inside the roots; outside, missing, a link out of the
   const sepLink = path.join(ext, "seplink"); symlinkSync(sep, sepLink, "junction");
   await assert.rejects(c.runPaths(prof([sepLink])), reason(sepLink));
   await assert.rejects(c.runPaths(prof([path.join(ext, "x")], { free: true })), reason(path.join(ext, "x"))); // a free profile too
-  await assert.rejects(createConfinement({ ...base, extraPathRoots: [] }).runPaths(prof([ok])), (e: any) => e.statusCode === 422 && e.message === "run paths are not enabled on this server (EXTRA_PATH_ROOTS)");
+  // Off without RUN_PATH_ROOTS, even where EXTRA_PATH_ROOTS holds the folder; and a folder inside EXTRA_PATH_ROOTS only is outside the range.
+  await assert.rejects(createConfinement({ ...base, extraPathRoots: [ext] }).runPaths(prof([ok])), (e: any) => e.statusCode === 422 && e.message === "run paths are not enabled on this server (RUN_PATH_ROOTS)");
+  const xd = path.join(outside, "x"); mkdirSync(xd);
+  await assert.rejects(createConfinement({ ...base, extraPathRoots: [outside], runPathRoots: [ext] }).runPaths(prof([xd])), reason(xd));
+});
+
+// The reviewer's scenario: another profile's session must not be handed a run path to write into (it could plant a program there).
+test("no session is handed a run path to write: a workspace or session path inside RUN_PATH_ROOTS is refused, a free profile's workspace too", async () => {
+  const root = tmp("rp-plant-"), run = realpathSync.native(tmp("rp-run-")), ext = realpathSync.native(tmp("rp-ext-"));
+  const tools = path.join(run, "tools"); mkdirSync(tools);
+  const base = { nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), localRunDir: path.join(root, "local") };
+  const c = createConfinement({ ...base, extraPathRoots: [ext], runPathRoots: [run], allowFreeProfiles: true });
+  const other = (raw: object) => validateProfile("p2", { agent: "pi", runtimeVersion: "1.5.2", model: "m/x", ...raw }, path.join(root, "p2"));
+  const guarded = other({ sessionWorkspace: true, allowSessionPaths: true });
+  const refused = (e: any) => e.statusCode === 422;
+  for (const d of [run, tools]) {
+    await assert.rejects(c.checkCreate(guarded, { extraPaths: [], workspace: d }), refused, d);
+    await assert.rejects(c.checkCreate(guarded, { extraPaths: [{ path: d, write: true }] }), refused, d);
+    await assert.rejects(c.forStart(guarded, { id: "s", profile: "p2", owner: "u", workspace: d } as any), refused, d);
+    await assert.rejects(c.forStart(other({ extraPaths: [{ path: d, write: true }] }), { id: "s", profile: "p2", owner: "u" } as any), refused, d);
+    await assert.rejects(c.checkCreate(other({ free: true }), { extraPaths: [], workspace: d }), (e: any) => e.statusCode === 422 && e.message === `workspace "${d}" is inside RUN_PATH_ROOTS`, d);
+  }
+  assert.equal((await c.checkCreate(other({ free: true }), { extraPaths: [], workspace: ext })).free, true); // elsewhere as before
+  assert.deepEqual((await c.offer(guarded)).runPathRoots, [run]); // what the screens read through GET /v1/extra-paths
 });
 
 test("account session: plain env, the memory copy of the secrets and run paths reach the process; a child of the same profile uses the memory copy", async () => {
@@ -86,6 +109,14 @@ test("account session: plain env, the memory copy of the secrets and run paths r
   s.m.restartProfile("p1");
   await new Promise((r) => setTimeout(r, 300));
   assert.equal((await envOf(s.m, a.id, "GH_TOKEN")).GH_TOKEN, null);
+});
+
+test("defence: should a run path still meet a writable folder of the session (ranges overlapping despite the startup check), nothing starts", async () => {
+  const s = setup(({ tools }: Dirs) => ({ sessionWorkspace: true, pathDirs: [tools] }), (ext) => ({ extraPathRoots: [ext], runPathRoots: [ext] }));
+  await s.m.start();
+  const a = await s.m.create({ profile: "p1", owner: "u1", workspace: s.tools });
+  await assert.rejects(s.m.send("p1", a.id, "hi"), (e: any) => e.statusCode === 422 && e.message === `run path "${s.tools}" overlaps a folder this session can write`);
+  assert.equal(s.m.activeCount, 0);
 });
 
 test("a run path gone at start fails the start with its reason; nothing is started", async () => {

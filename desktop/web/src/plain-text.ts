@@ -1,0 +1,45 @@
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkGfm from "remark-gfm";
+import type { ListItem, Nodes, Root } from "mdast";
+import { fileName } from "./visual.ts";
+
+// The same parser react-markdown runs (remark-parse + GFM), used without rendering.
+const parser = unified().use(remarkParse).use(remarkGfm);
+export const mdTree = (text: string): Root => parser.parse(text);
+
+const VISUAL: Record<string, string> = { mermaid: "[Mermaid 다이어그램]", svg: "[SVG 그림]", html: "[HTML 문서]" };
+
+const kids = (n: Nodes): string => ("children" in n ? (n.children as Nodes[]).map(inline).join("") : "");
+function inline(n: Nodes): string {
+  switch (n.type) {
+    case "text": case "inlineCode": case "html": return n.value;
+    case "break": return "\n";
+    case "image": return `[이미지: ${n.alt || fileName(n.url)}]`;
+    case "imageReference": return `[이미지: ${n.alt ?? ""}]`;
+    case "link": { const t = kids(n); return t && t !== n.url && `mailto:${t}` !== n.url ? `${t} (${n.url})` : n.url; }
+    case "footnoteReference": return `[${n.label ?? n.identifier}]`;
+    default: return kids(n);
+  }
+}
+
+function item(it: ListItem, mark: string): string {
+  const body = (it.checked == null ? "" : it.checked ? "[x] " : "[ ] ") + it.children.map(block).filter(Boolean).join(it.spread ? "\n\n" : "\n");
+  return mark + body.split("\n").map((l, i) => (i && l ? " ".repeat(mark.length) + l : l)).join("\n");
+}
+
+function block(n: Nodes): string {
+  switch (n.type) {
+    case "code": return VISUAL[(n.lang ?? "").toLowerCase()] ?? n.value;
+    case "blockquote": return blocks(n.children);
+    case "list": return n.children.map((it, i) => item(it, n.ordered ? `${(n.start ?? 1) + i}. ` : "- ")).join(n.spread ? "\n\n" : "\n");
+    case "table": return n.children.map((r) => r.children.map(kids).join("\t")).join("\n");
+    case "footnoteDefinition": return `[${n.label ?? n.identifier}] ${blocks(n.children)}`;
+    case "thematicBreak": case "definition": return "";
+    default: return inline(n);
+  }
+}
+const blocks = (l: Nodes[]) => l.map(block).filter(Boolean).join("\n\n");
+
+// "글 복사": the answer as text without markdown marks (headings, emphasis, fences), links as "글 (주소)", table rows tab-separated.
+export const plainText = (md: string) => blocks(mdTree(md).children);

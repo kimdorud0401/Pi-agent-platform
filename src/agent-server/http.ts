@@ -1,13 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
-import type { FastifyInstance, FastifyReply, FastifyServerOptions } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from "fastify";
+import { decodeRevision, decodeSecrets, SECRETS_HEADER, SECRETS_REV_HEADER } from "../shared/profile-env.ts";
 import { HANDOFF_HEADER, withoutRawPacket } from "../shared/subscription.ts";
 import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import type { SessionManager } from "./session-manager.ts";
 import type { Relay } from "./subscription-relay.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "attach" | "scriptBundles" | "tasks">;
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "attach" | "scriptBundles" | "tasks" | "setProfileSecrets">;
 // orchestration: ALLOW_ORCHESTRATION=1 with ALLOW_FREE_PROFILES=1 (health says so, for the gateway's profile save check); absent: health answers as before.
 export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; orchestration?: boolean; logger?: FastifyServerOptions["logger"] };
 
@@ -78,6 +79,17 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     assertName("profile", p.profile);
     if (p.id !== undefined) assertName("session", p.id);
   };
+  // The profile's secret environment variables from the gateway (x-profile-env), taken once this server owns the session: no header
+  // means the profile has none now (clears what an earlier request left). With x-profile-env-rev, one older than the revision held is
+  // dropped (the manager); without it (an older gateway) it applies as before. A header that does not decode, or a revision that is not
+  // one, changes nothing; the value is never logged.
+  const secretsOwned = (req: Pick<FastifyRequest, "headers" | "log"> & { params: { profile: string } }): (() => void) => {
+    const v = req.headers[SECRETS_HEADER], r = req.headers[SECRETS_REV_HEADER];
+    const rev = r === undefined ? undefined : typeof r === "string" ? decodeRevision(r) : null;
+    const s = rev === null ? null : v === undefined ? {} : typeof v === "string" ? decodeSecrets(v) : null;
+    if (!s) req.log.warn("profile secrets hand-off ignored");
+    return () => { if (s) manager.setProfileSecrets(req.params.profile, s, rev ?? undefined); };
+  };
 
   app.get("/internal/health", async () => ({ active: manager.activeCount, max: opts.maxActive, ...(opts.orchestration ? { orchestration: true } : {}) }));
   // Bundle folder names under this server's SCRIPT_ROOT for the admin screen: names only, never files or README text.
@@ -97,7 +109,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   // ?live=1: while a turn runs, Pi is asked at once (once the turn's process is up) instead of after the turn (session-runner.ts history).
   app.get<{ Params: P; Querystring: { noWait?: string; live?: string } }>("/internal/sessions/:profile/:id/messages", async (req) => {
     names(req.params);
-    return { messages: await manager.history(req.params.profile, req.params.id, req.query.noWait === "1", req.query.live === "1") };
+    return { messages: await manager.history(req.params.profile, req.params.id, req.query.noWait === "1", req.query.live === "1", secretsOwned(req)) };
   });
   // The running turn's events so far, then the rest as they come, then end (manager.attach). 204: no turn here. Read-only: takes no
   // lease and starts nothing; a disconnect only unsubscribes. The head is written at once, so a queued turn's stream opens too.
@@ -167,6 +179,8 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
       names(req.params);
       const sub = req.headers[HANDOFF_HEADER]; // the access token for subscription models; never logged, handed over only once this server owns the session
       const subject = req.headers["x-caller-subject"] === undefined ? "-" : caller(req.headers); // optional here: only the usage line needs it
+      const takeSecrets = secretsOwned(req);
+      const onOwned = () => { takeSecrets(); if (typeof sub === "string" && opts.relay) opts.relay.accept(sub); };
       const raw = reply.raw;
       let started = false, closed = false;
       // A client disconnect never aborts the run; we only stop writing.
@@ -183,7 +197,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
       const ping = setInterval(() => { begin(); if (!closed) raw.write(": ping\n\n"); }, opts.pingMs ?? 15_000);
       try {
         const r = await manager.send(req.params.profile, req.params.id, req.body.message, {
-          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), ...(req.query.noWait === "1" ? { noWait: true } : {}), subject, ...(typeof sub === "string" && opts.relay ? { onOwned: () => opts.relay!.accept(sub) } : {}), // The adapter's own done/error (prompt reached the agent; the runner's error for a turn aborted before that) only open the stream; the one terminal event is written below.
+          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), ...(req.query.noWait === "1" ? { noWait: true } : {}), subject, onOwned, // The adapter's own done/error (prompt reached the agent; the runner's error for a turn aborted before that) only open the stream; the one terminal event is written below.
           onEvent: (e: AgentEvent) => (e.type === "done" || e.type === "error" ? begin() : emit(e)),
         });
         emit({ type: "done", text: r.text, ...(r.structured !== undefined ? { structured: r.structured } : {}), ...(r.usage ? { contextPct: r.usage.contextPct, usage: { input: r.usage.inputTokens, output: r.usage.outputTokens } } : {}) });

@@ -106,6 +106,17 @@ export function parseExtraRoots(raw: string | undefined, forbidden: string[], na
   return roots;
 }
 
+// RUN_PATH_ROOTS: the range run paths (profile pathDirs) come from. It must stay clear of the private folders and of every range a
+// session or the library can be given (EXTRA_PATH_ROOTS, LIBRARY_ROOTS, SCRIPT_ROOT), so no session is ever given write access to a run path.
+export function parseRunPathRoots(raw: string | undefined, forbidden: string[], ranges: string[]): string[] {
+  const roots = parseExtraRoots(raw, forbidden, "RUN_PATH_ROOTS");
+  const others = ranges.map(resolveReal);
+  for (const r of roots) {
+    if (others.some((o) => overlap(resolveReal(r), o))) throw new Error(`RUN_PATH_ROOTS: "${r}" overlaps EXTRA_PATH_ROOTS, LIBRARY_ROOTS or SCRIPT_ROOT`);
+  }
+  return roots;
+}
+
 // anyRoot (LIBRARY_ANY_SOURCE): drops only the "inside a root" rule; every other check stays.
 export async function resolveExtraPaths(items: ExtraPath[], roots: string[], forbidden: string[], anyRoot = false): Promise<ExtraPath[]> {
   const fail = (why: string): never => { throw Object.assign(new Error(why), { statusCode: 422 }); };

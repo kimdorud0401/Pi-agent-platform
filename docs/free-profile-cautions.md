@@ -15,7 +15,7 @@
 ## 받아들인 위험: 세션이 닿는 곳
 
 - **서버 계정이 읽고 쓰는 모든 곳에 세션이 닿습니다.**
-  - *무슨 일:* 자유 프로파일의 세션(그리고 그 세션이 띄우는 `extensions/subagent`의 자식 Pi)은 다음을 읽고 고칠 수 있습니다. 관문의 키 저장소와 사용자 정보(`<NFS>/agent/auth/`: `keys.json`, `users.json`, `model-servers.json`과 `mcp-servers.json`의 접속 키와 토큰, 구독 로그인의 `subscriptions.json`에 든 접근 토큰과 갱신용 토큰), 모든 프로파일의 설정과 모델 접속 키(`<NFS>/agent/profiles/`), 다른 사용자의 세션 대화와 첨부 파일(`<NFS>/agent/sessions/`), 실행 폴더(`LOCAL_RUN_DIR`, 접속 키가 든 프로파일 복사본), 스크립트 뿌리(`SCRIPT_ROOT`), 서버 설치 폴더(경로 차단 확장 자체 포함), lot 결과와 위키, 원본 로그(`LOG_ROOT`), 자료 라이브러리, 서버 계정이 읽을 수 있는 환경 파일(`INTERNAL_TOKEN`, `COOKIE_SECRET` 등). 셸로 네트워크와 호스트의 다른 프로그램에도 닿습니다. 키 저장소를 고치면 관리자 키를 스스로 만들 수 있고, 스크립트를 고치면 다른 프로파일의 세션이 그 스크립트를 부를 때 바뀐 내용이 돕니다.
+  - *무슨 일:* 자유 프로파일의 세션(그리고 그 세션이 띄우는 `extensions/subagent`의 자식 Pi)은 다음을 읽고 고칠 수 있습니다. 관문의 키 저장소와 사용자 정보(`<NFS>/agent/auth/`: `keys.json`, `users.json`, `model-servers.json`과 `mcp-servers.json`의 접속 키와 토큰, 구독 로그인의 `subscriptions.json`에 든 접근 토큰과 갱신용 토큰, 모든 프로파일의 비밀 환경 변수가 든 `profile-secrets.json`), 모든 프로파일의 설정과 모델 접속 키(`<NFS>/agent/profiles/`), 다른 사용자의 세션 대화와 첨부 파일(`<NFS>/agent/sessions/`), 실행 폴더(`LOCAL_RUN_DIR`, 접속 키가 든 프로파일 복사본), 스크립트 뿌리(`SCRIPT_ROOT`), 서버 설치 폴더(경로 차단 확장 자체 포함), lot 결과와 위키, 원본 로그(`LOG_ROOT`), 자료 라이브러리, 서버 계정이 읽을 수 있는 환경 파일(`INTERNAL_TOKEN`, `COOKIE_SECRET` 등). 셸로 네트워크와 호스트의 다른 프로그램에도 닿습니다. 키 저장소를 고치면 관리자 키를 스스로 만들 수 있고, 스크립트를 고치면 다른 프로파일의 세션이 그 스크립트를 부를 때 바뀐 내용이 돕니다.
   - *알아차리는 법:* 세션이 시작할 때마다 에이전트 서버 로그에 `session <프로파일>/<id> started as a free profile: no path guard, every tool`이 남습니다. 세션을 만들면 감사 로그에 `session_paths` 이벤트(`"free": "1"`)가 남습니다. 세션이 무엇을 읽고 고쳤는지는 대화 기록의 도구 호출로만 볼 수 있습니다.
   - *할 일:* 아래 "운영자가 할 일"을 따릅니다.
 - **시스템 지시의 "읽기 전용"은 지켜지지 않습니다.**

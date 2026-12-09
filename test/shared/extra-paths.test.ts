@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isAllowed } from "../../src/agent-server/path-guard.ts";
-import { extraPathsShape, inside, mergeExtraPaths, overlap, overlapsReal, parseExtraRoots, resolveExtraPaths, scriptRootPath } from "../../src/shared/extra-paths.ts";
+import { extraPathsShape, inside, mergeExtraPaths, overlap, overlapsReal, parseExtraRoots, parseRunPathRoots, resolveExtraPaths, scriptRootPath } from "../../src/shared/extra-paths.ts";
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "extra-paths-")));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -44,6 +44,16 @@ test("parseExtraRoots", () => {
   assert.throws(() => parseExtraRoots("rel", [forbidden]));
   assert.throws(() => parseExtraRoots(path.join(forbidden, "x"), [forbidden])); // inside
   assert.throws(() => parseExtraRoots(tmp, [forbidden])); // contains
+});
+test("parseRunPathRoots: the private folders as EXTRA_PATH_ROOTS, and never overlapping a writable range in either direction", () => {
+  const run = path.join(roots, "a"), msg = /^Error: RUN_PATH_ROOTS: ".*" overlaps EXTRA_PATH_ROOTS, LIBRARY_ROOTS or SCRIPT_ROOT$/;
+  assert.deepEqual(parseRunPathRoots(undefined, [forbidden], [roots]), []); // empty: off, nothing to compare
+  assert.deepEqual(parseRunPathRoots(run, [forbidden], [abs("other")]), [run]);
+  assert.throws(() => parseRunPathRoots(run, [forbidden], [roots]), msg); // inside a writable range
+  assert.throws(() => parseRunPathRoots(roots, [forbidden], [path.join(roots, "a", "sub")]), msg); // contains one
+  assert.throws(() => parseRunPathRoots(run, [forbidden], [run]), msg); // the same folder
+  assert.throws(() => parseRunPathRoots(path.join(roots, "link"), [forbidden], [])); // a link into a private folder, by its real path
+  assert.throws(() => parseRunPathRoots(path.join(forbidden, "x"), [forbidden], []), /^Error: RUN_PATH_ROOTS:/);
 });
 test("resolveExtraPaths", async () => {
   assert.deepEqual(await resolveExtraPaths([{ path: path.join(roots, "a", "sub"), write: true }], [roots], [forbidden]), [{ path: real(path.join(roots, "a", "sub")), write: true }]);

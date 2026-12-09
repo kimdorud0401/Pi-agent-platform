@@ -613,7 +613,16 @@ test("GET /v1/extra-paths: 에이전트 서버에 추가 경로가 꺼져 있으
   const e = await mkEnv({ maxActive: [5] }); // real agent server with extraPathRoots: []
   const g = await e.call("GET", "/v1/extra-paths?profile=p1", e.k.alice);
   assert.equal(g.status, 200);
-  assert.deepEqual(g.json, { roots: [], sessionPaths: false, container: false, workspace: false, free: false });
+  assert.deepEqual(g.json, { roots: [], runPathRoots: [], sessionPaths: false, container: false, workspace: false, free: false });
+});
+
+test("GET /v1/extra-paths: runPathRoots는 에이전트 서버의 RUN_PATH_ROOTS(화면이 실행 경로를 쓸 수 있는지 보는 칸), roots와 따로", async () => {
+  const run = mkdtempSync(path.join(tmpdir(), "gw-run-"));
+  dirs.push(run);
+  const e = await mkEnv({ maxActive: [5], runPathRoots: [run] });
+  const g = await e.call("GET", "/v1/extra-paths?profile=p1", e.k.alice);
+  assert.equal(g.status, 200);
+  assert.deepEqual([g.json.roots, g.json.runPathRoots], [[], [run]]);
 });
 
 test("POST /v1/sessions의 workspace는 1~1024자 문자열만 받아 그대로 전달, 성공하면 session_paths 감사", async () => {

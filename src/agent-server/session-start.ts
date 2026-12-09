@@ -1,5 +1,6 @@
 import { cp, lstat, mkdir, opendir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { overlap } from "../shared/extra-paths.ts";
 import { visibleTo } from "../shared/library.ts";
 import type { Category, Library } from "../shared/library.ts";
 import { readExtension } from "../shared/extension-library.ts";
@@ -22,6 +23,8 @@ import { assertRunCopy } from "./subscription-inject.ts";
 export type StartConfig = {
   nfsRoot: string; logRoot: string; localRunDir: string;
   extraPathRoots: string[];
+  runPathRoots?: string[]; // RUN_PATH_ROOTS; absent or empty: profiles with run paths are refused (422)
+  wikiRunDirs?: string[]; // the log structurer's run folders (WIKI_RUN_DIR, <tmp>/lot-wiki-run; copies of model keys): no run path may overlap them
   cliPathFor?: (profile: Profile) => string;
   container?: ContainerSetup; // from the environment; absent or incomplete: container profiles answer 422
   log?: (warning: string) => void; // operator-facing warnings
@@ -65,6 +68,12 @@ export function createSessionStart(cfg: StartConfig) {
     }
     // Free, session paths and the workspace are decided in confinement.ts, before any copying; here the answer is only copied into the spec.
     const { unconfined, extra } = await confinement.forStart(profile, meta);
+    const runDirs = await confinement.runPaths(profile); // a missing or out-of-range run path fails the start with its reason
+    // RUN_PATH_ROOTS stays clear of every writable folder by its startup check and the real-path checks above; should one still meet a run path, nothing starts.
+    // Not for a free session: it writes anywhere the server account can, so its workspace may hold the range.
+    const writable = [sessionDir, runDir, ...extra.filter((x) => x.write).map((x) => x.path)]; // its own folders (uploads inside), the run copy, write paths
+    const clash = unconfined ? undefined : runDirs.find((d) => writable.some((w) => overlap(d, w)));
+    if (clash) throw Object.assign(new Error(`run path "${clash}" overlaps a folder this session can write`), { statusCode: 422 });
     if (unconfined) cfg.log?.(`session ${profile.name}/${meta.id} started as a free profile: no path guard, every tool`);
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
@@ -132,6 +141,7 @@ export function createSessionStart(cfg: StartConfig) {
       libCats.push(c);
     }
     allowedRoots.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]));
+    allowedRoots.push(...runDirs); // read-only: run paths are never write roots
     // A stopped wiki that left folders behind stays readable and is marked as not updated.
     // opendir stops at the first directory: a category may hold tens of thousands of entries.
     const hasItems = async (d: string) => {
@@ -172,7 +182,7 @@ export function createSessionStart(cfg: StartConfig) {
         libBlock = `\n[자료 라이브러리]\nlot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.\n${lines.join("\n")}\n`;
       }
     }
-    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}) };
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}), ...(runDirs.length ? { pathDirs: runDirs } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
       const mounts: Mount[] = [
@@ -192,6 +202,8 @@ export function createSessionStart(cfg: StartConfig) {
         if (!had) mounts.push({ path: x.path, readOnly: !x.write });
         else if (x.write) had.readOnly = false;
       }
+      // Read-only; never one of the writable mounts above (refused at the top).
+      for (const d of runDirs) if (!mounts.some((m) => m.path === d)) mounts.push({ path: d, readOnly: true });
       spec.container = { config: setup, mounts, log: cfg.log };
     }
     if (codeNames.length) {

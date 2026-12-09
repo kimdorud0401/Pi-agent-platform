@@ -23,7 +23,37 @@ export class AgentStartError extends Error {
   }
 }
 
-export const CODE_TOOL_PATH = path.resolve(import.meta.dirname, "code-tool.ts");
+// Text the child wrote (stderr, Pi's error words) goes to the log and into error answers; a process given secret values may echo
+// them there. Every occurrence (raw or JSON-escaped; overlapping ones merge into one) becomes SECRET_MASK, and so does a value's tail at the very start
+// of the text, where the 4096-character stderr tail can cut one (from 4 characters on: a shorter tail would mask ordinary words).
+export const SECRET_MASK = "[secret]";
+export function secretMask(secrets: Record<string, string> | undefined): (text: string) => string {
+  const vals = [...new Set(Object.values(secrets ?? {}).filter(Boolean).flatMap((v) => [v, JSON.stringify(v).slice(1, -1)]))].sort((a, b) => b.length - a.length);
+  if (!vals.length) return (t) => t;
+  return (t) => {
+    // Ranges of all values on the original text, merged, then masked once each: no value is matched inside a marker or leaves a tail.
+    const ranges: [number, number][] = [];
+    for (const v of vals) for (let i = t.indexOf(v); i >= 0; i = t.indexOf(v, i + 1)) ranges.push([i, i + v.length]);
+    ranges.sort((a, b) => a[0] - b[0]);
+    let s = "", at = 0;
+    for (let k = 0; k < ranges.length;) {
+      let end = ranges[k]![1];
+      const start = ranges[k]![0];
+      for (k++; k < ranges.length && ranges[k]![0] < end; k++) end = Math.max(end, ranges[k]![1]);
+      s += t.slice(at, start) + SECRET_MASK;
+      at = end;
+    }
+    s += t.slice(at);
+    const c = s[0];
+    if (c !== undefined) for (const v of vals) {
+      for (let i = v.indexOf(c, 1); i > 0 && v.length - i >= 4; i = v.indexOf(c, i + 1)) if (s.startsWith(v.slice(i))) { s = SECRET_MASK + s.slice(v.length - i); break; }
+      if (s[0] !== c) break;
+    }
+    return s;
+  };
+}
+
+export const CODE_TOOL_PATH =path.resolve(import.meta.dirname, "code-tool.ts");
 // Title of the extension_ui_request the code_at extension raises; code-tool.ts repeats it (it imports nothing).
 export const CODE_AT_TITLE = "agent-server:code_at";
 export const CODE_PR_TITLE = "agent-server:code_pr";
@@ -60,13 +90,16 @@ export function piEnv(spec: StartSpec): Record<string, string> {
     ...(spec.writeRoots ? { AGENT_WRITE_ROOTS: spec.writeRoots.join(path.delimiter) || path.delimiter } : {}),
     ...(spec.fileWriteRoots ? { AGENT_FILE_WRITE_ROOTS: spec.fileWriteRoots.join(path.delimiter) || path.delimiter } : {}),
   };
+  // The profile's variables first: the name rule keeps them off every name set below, and a secret wins over a hand-edited plain one.
   const env: Record<string, string> = {
+    ...spec.profile.env, ...spec.secretEnv,
     PI_CODING_AGENT_DIR: spec.agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
     ...guard,
     ...(spec.codeAt?.handlePr ? { AGENT_CODE_PR: "1" } : {}), // code-tool.ts registers code_pr only then
   };
   const keys = ["PATH", ...(process.platform === "win32" ? ["SystemRoot", "USERPROFILE", "TEMP", "TMP"] : [])];
   for (const k of keys) if (process.env[k] !== undefined) env[k] = process.env[k]!;
+  if (spec.pathDirs?.length) env.PATH = [...spec.pathDirs, ...(env.PATH ? [env.PATH] : [])].join(path.delimiter);
   // The relay is http://127.0.0.1:<port>; a Pi settings httpProxy would otherwise carry the call (and the dummy token) to that proxy.
   if (spec.profile.subscriptionRefs?.length) env.NO_PROXY = env.no_proxy = "127.0.0.1";
   return env;
@@ -92,18 +125,19 @@ async function spawnPi(spec: StartSpec) {
   const name = containerName(config, spec.profile.name, spec.sessionId);
   const warn = (w: string | undefined) => { if (w) c.log?.(w); };
   warn(await removeContainer(config, [name])); // a leftover of the same name would make `run` fail
-  const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === "string"));
+  // Secrets go as a bare `-e NAME` (containerArgs): the runtime client takes the value from its own environment, so no command line holds it.
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === "string")), ...spec.secretEnv };
   return new JsonlProcess(config.runtime[0], [...config.runtime.slice(1), ...containerArgs(spec, config, piEnv(spec), ["node", spec.cliPath, ...piArgs(spec)])],
     { cwd: process.cwd(), env, afterKill: async () => warn(await removeContainer(config, [name], FORCED_RM_MS)) });
 }
 
-async function getState(proc: JsonlProcess) {
+async function getState(proc: JsonlProcess, mask: (t: string) => string) {
   try {
     const r = await proc.request({ type: "get_state" });
-    if (!r.success) throw new Error(`get_state failed: ${r.error ?? "unknown error"}`);
+    if (!r.success) throw new Error(`get_state failed: ${mask(String(r.error ?? "unknown error"))}`);
   } catch (e) {
     // Operators need Pi's own words (bad model, broken install); they go to the server log, never to a response.
-    if (e instanceof Error && proc.stderr) Object.defineProperty(e, "internalDetail", { value: proc.stderr.slice(-2048), enumerable: false });
+    if (e instanceof Error && proc.stderr) Object.defineProperty(e, "internalDetail", { value: mask(proc.stderr).slice(-2048), enumerable: false });
     await proc.stop();
     throw e;
   }
@@ -112,7 +146,7 @@ async function getState(proc: JsonlProcess) {
 async function launch(spec: StartSpec) {
   try {
     const proc = await spawnPi(spec);
-    await getState(proc); // a bad model or broken install fails here, not on the first message
+    await getState(proc, secretMask(spec.secretEnv)); // a bad model or broken install fails here, not on the first message
     return proc;
   } catch (e) {
     throw new AgentStartError(e);
@@ -135,10 +169,12 @@ class PiHandle implements AgentHandle {
 
   // Tool calls in flight (code_at, code_pr, run_script, delegate; controller -> request id); an entry leaves the map exactly when its one response is written or dropped.
   private codeCalls = new Map<AbortController, unknown>();
+  private mask: (t: string) => string; // child text that leaves this handle (errors, the exit tail)
 
-  constructor(proc: JsonlProcess, spec: Pick<StartSpec, "codeAt" | "runScript" | "delegate"> = {}) {
+  constructor(proc: JsonlProcess, spec: Pick<StartSpec, "codeAt" | "runScript" | "delegate" | "secretEnv"> = {}) {
     this.proc = proc;
     this.pid = proc.pid;
+    this.mask = secretMask(spec.secretEnv);
     // RPC title -> [handle, fixed phrase]; code_pr is listed with codeAt even without handlePr (answered "unknown repository").
     const tools = new Map<unknown, [Handle | undefined, string]>();
     if (spec.codeAt) tools.set(CODE_AT_TITLE, [spec.codeAt.handle, "repository not available"]).set(CODE_PR_TITLE, [spec.codeAt.handlePr, "pull request not available"]);
@@ -151,7 +187,7 @@ class PiHandle implements AgentHandle {
     // The only onExit registration on the process (JsonlProcess cannot unsubscribe).
     proc.onExit((code, tail) => {
       this.exited = true;
-      this.exitDetail = `exit code ${code}${tail.trim() ? `, stderr: ${tail.trim().slice(-2048)}` : ""}`;
+      this.exitDetail = `exit code ${code}${tail.trim() ? `, stderr: ${this.mask(tail.trim()).slice(-2048)}` : ""}`;
       this.abortCodeCalls(false);
       for (const w of [...this.exitWaiters]) safe(w);
       for (const cb of this.userExitCbs.splice(0)) safe(cb);
@@ -214,7 +250,7 @@ class PiHandle implements AgentHandle {
       }
       else if (ev.type === "message_end" && ev.message?.role === "assistant") {
         lastStop = ev.message.stopReason ?? "";
-        lastError = typeof ev.message.errorMessage === "string" ? ev.message.errorMessage.slice(0, 500) : undefined;
+        lastError = typeof ev.message.errorMessage === "string" ? this.mask(ev.message.errorMessage).slice(0, 500) : undefined;
         const c = ev.message.content;
         lastEmpty = Array.isArray(c) && !c.some((x: any) => x?.type === "text" && typeof x.text === "string" && x.text.trim());
       }
@@ -223,7 +259,7 @@ class PiHandle implements AgentHandle {
     this.running++;
     try {
       const r = await this.proc.request({ type: "prompt", message });
-      if (!r.success) throw new Error(r.error ?? "prompt rejected");
+      if (!r.success) throw new Error(r.error ? this.mask(String(r.error)) : "prompt rejected");
       if (r.data?.disposition === "handled") {
         emit({ type: "done", text: "" });
         return "";
@@ -280,7 +316,7 @@ class PiHandle implements AgentHandle {
   // Pi also returns non-chat entries (e.g. tool results), so callers must not assume two entries per turn.
   async history(): Promise<unknown[]> {
     const r = await this.proc.request({ type: "get_messages" });
-    if (!r.success) throw new Error(r.error ?? "get_messages failed");
+    if (!r.success) throw new Error(r.error ? this.mask(String(r.error)) : "get_messages failed");
     // Real Pi (1.5.2, 1.8.0) prepends a role:"system" entry to get_messages, and 1.8.0 adds another when it resumes a 1.5.2 session; neither is conversation history.
     return ((r.data?.messages ?? []) as any[]).filter((m) => m?.role !== "system");
   }
@@ -288,19 +324,19 @@ class PiHandle implements AgentHandle {
   // Fresh conversation in the same process (lot wiki: one per chunk). Pi resets its session totals, so usage takes a new baseline.
   async newSession(): Promise<void> {
     const r = await this.proc.request({ type: "new_session" });
-    if (!r.success || r.data?.cancelled) throw new Error(r.error ?? "new_session failed");
+    if (!r.success || r.data?.cancelled) throw new Error(r.error ? this.mask(String(r.error)) : "new_session failed");
     this.base = (await this.stats())?.t ?? null;
   }
 
   async models(): Promise<{ provider: string; id: string; baseUrl?: string }[]> {
     const r = await this.proc.request({ type: "get_available_models" });
-    if (!r.success) throw new Error(r.error ?? "get_available_models failed");
+    if (!r.success) throw new Error(r.error ? this.mask(String(r.error)) : "get_available_models failed");
     return (r.data?.models ?? []) as { provider: string; id: string; baseUrl?: string }[];
   }
 
   async setModel(provider: string, modelId: string): Promise<void> {
     const r = await this.proc.request({ type: "set_model", provider, modelId });
-    if (!r.success) throw Object.assign(new Error("model switch failed"), { statusCode: 502, internalDetail: String(r.error ?? "unknown error") });
+    if (!r.success) throw Object.assign(new Error("model switch failed"), { statusCode: 502, internalDetail: this.mask(String(r.error ?? "unknown error")) });
   }
 
   // Pi reports session-cumulative totals (a respawn starts with the inherited ones): usage() returns deltas against `base`.

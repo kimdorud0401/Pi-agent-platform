@@ -54,6 +54,7 @@ export const SETTINGS: Setting[] = [
   file("MCP_COMMAND_SERVERS", "guard", "명령 MCP 서버 허용", "true이면 관리 화면에서 명령(stdio) MCP 서버를 등록할 수 있습니다."),
   file("SCRIPT_ROOT", "guard", "스크립트 뿌리", "준비된 스크립트 묶음 폴더들이 있는 절대 경로입니다."),
   file("EXTRA_PATH_ROOTS", "guard", "추가 경로 상한", "세션에 붙일 수 있는 폴더의 상한입니다. 비우면 기능이 꺼집니다."),
+  file("RUN_PATH_ROOTS", "guard", "실행 경로 상한", "프로파일의 실행 경로가 있을 수 있는 폴더의 상한입니다. 추가 경로 상한과 겹칠 수 없고, 비우면 실행 경로가 꺼집니다."),
   file("LIBRARY_ROOTS", "guard", "라이브러리 원본 상한", "자료 라이브러리 카테고리의 원본 폴더가 있을 수 있는 상한입니다."),
   file("LIBRARY_ANY_SOURCE", "guard", "라이브러리 원본 제한 해제", "데스크탑 앱 전용입니다. true이면 원본 폴더가 LIBRARY_ROOTS 밖이어도 됩니다."),
   file("LIBRARY_SOURCE_VIEW", "guard", "라이브러리 원본 보기", "true이면 관문이 LIBRARY_ROOTS를 읽어 위키 없는 카테고리의 원본 파일을 보여 줍니다."),

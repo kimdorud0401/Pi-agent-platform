@@ -64,7 +64,7 @@ test("도구가 실리는 조건: 설정, 자유 프로파일, orchestrate, 부�
   const sys = promptFile(localRunDir, s.id);
   assert.ok(sys.trimEnd().endsWith("맡은 세션은 다시 나눠 맡기지 못한다."), sys);
   assert.ok(sys.includes("[일 나눠 맡기기]") && sys.includes("한 번에 4개까지") && sys.includes("30분까지") && sys.includes("모두 20개까지"), sys);
-  assert.deepEqual(await m.extraPathInfo("p1"), { roots: [], sessionPaths: false, workspace: true, free: true, container: false, orchestration: true, orchestrate: true });
+  assert.deepEqual(await m.extraPathInfo("p1"), { roots: [], runPathRoots: [], sessionPaths: false, workspace: true, free: true, container: false, orchestration: true, orchestrate: true });
 
   // A child session (meta.parent) never gets the tool or the block.
   const r = result(await spec.delegate!.handle({ tasks: [{ title: "자식", prompt: "c" }] }, new AbortController().signal));
@@ -84,7 +84,7 @@ test("ALLOW_ORCHESTRATION이 없으면 spec, 시스템 지시, 세션 정보가 
     const s = await m.create({ profile: "p1", owner: "u1", id: "fixed" });
     await m.send("p1", s.id, "hi");
     assert.equal(specs[0]!.delegate, undefined);
-    if (!("orchestration" in over)) assert.deepEqual(Object.keys(await m.extraPathInfo("p1")).sort(), ["container", "free", "roots", "sessionPaths", "workspace"]);
+    if (!("orchestration" in over)) assert.deepEqual(Object.keys(await m.extraPathInfo("p1")).sort(), ["container", "free", "roots", "runPathRoots", "sessionPaths", "workspace"]);
     runs.push({ spec: strip(specs[0]!, root), sys: promptFile(localRunDir, s.id).replaceAll(root, "<root>"), meta: Object.keys(await m.get("p1", s.id)).sort(), tasks: await m.tasks("p1", s.id) });
     await m.stop();
   }

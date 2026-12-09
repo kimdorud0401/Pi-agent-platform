@@ -8,6 +8,7 @@ import { validSubject } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import type { Caller } from "../shared/types.ts";
 import { registerAdmin } from "./admin.ts";
+import { profileSecretsStore } from "./profile-env.ts";
 import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
 import { groupStore, registerSessionGroups } from "./session-groups.ts";
@@ -129,7 +130,8 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
   const groups = groupStore(p.sessionGroupsDir, (m) => app.log.error(m));
   const subs = createSubscriptions(p, { audit: (e) => audit.record(e), log: (m) => app.log.warn(m), seam: cfg._subscription });
   const extensions = createExtensionLibrary(p, { registry: cfg.extensionRegistry ?? REGISTRY, npmCli: findNpm(process.execPath, cfg.npmCliPath), instance: cfg.instance ?? "gw", audit: (e) => audit.record(e), log: (m) => app.log.warn(m), ...cfg._extensions });
-  const ops = createOps(cfg, p, groups, (m) => app.log.warn(m), (ids) => subs.tokens.handoff(ids));
+  const secrets = profileSecretsStore(p);
+  const ops = createOps(cfg, p, groups, (m) => app.log.warn(m), (ids) => subs.tokens.handoff(ids), (profile) => secrets.handoff(profile));
   // Everything but the source view lists the registry as written (registry()). The source view reads a source folder only
   // through categories(), the agent server's location check against this gateway's LIBRARY_ROOTS and private folders.
   const scriptRoot = scriptRootPath(cfg.scriptRoot, cfg.nfsRoot), roots = cfg.libraryRoots ?? [];

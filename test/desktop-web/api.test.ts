@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, test } from "node:test";
-import { attachStream, history, sendStream } from "../../desktop/web/src/api.ts";
+import { clearSecrets, deleteSecret, putProfileEnv, putSecret, secretNames, attachStream, history, sendStream } from "../../desktop/web/src/api.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -116,4 +116,20 @@ test("history: live 옵션은 ?live=1을 붙이고, 배열과 {messages} 모두 
   assert.deepEqual(await history("/b"), [2]);
   globalThis.fetch = async () => Response.json({ error: "x" }, { status: 403 });
   await assert.rejects(history("/b"), (e: { status?: number }) => e.status === 403);
+});
+
+test("프로파일 환경 변수 API: 경로, 메서드, 본문, 이름 인코딩", async () => {
+  const seen: { url: string; method?: string; body?: string }[] = [];
+  globalThis.fetch = async (u, init) => { seen.push({ url: String(u), method: init?.method, body: init?.body as string | undefined }); return Response.json(String(u).endsWith("/secrets") || String(u).includes("/secrets/") ? { names: ["B_TOKEN"] } : { env: {}, pathDirs: [] }); };
+  await putProfileEnv("a b", { env: { X: "1" }, pathDirs: ["/d"] });
+  assert.deepEqual(await secretNames("a b"), ["B_TOKEN"]);
+  assert.deepEqual(await putSecret("a b", "B_TOKEN", "made-up"), ["B_TOKEN"]);
+  assert.deepEqual(await deleteSecret("a b", "B_TOKEN"), ["B_TOKEN"]);
+  assert.deepEqual(await clearSecrets("a b"), ["B_TOKEN"]);
+  assert.deepEqual(seen.map((s) => [s.method, s.url]), [["PUT", "/v1/admin/profiles/a%20b/env"], ["GET", "/v1/admin/profiles/a%20b/secrets"], ["PUT", "/v1/admin/profiles/a%20b/secrets/B_TOKEN"], ["DELETE", "/v1/admin/profiles/a%20b/secrets/B_TOKEN"], ["DELETE", "/v1/admin/profiles/a%20b/secrets"]]);
+  assert.deepEqual(JSON.parse(seen[0]!.body!), { env: { X: "1" }, pathDirs: ["/d"] });
+  assert.deepEqual(JSON.parse(seen[2]!.body!), { value: "made-up" });
+  assert.equal(seen[3]!.body, undefined);
+  globalThis.fetch = async () => Response.json({ error: "X is already a plain environment variable of this profile" }, { status: 409 });
+  await assert.rejects(putSecret("p", "X", "v"), (e: { status?: number; message: string }) => e.status === 409 && /already a plain/.test(e.message));
 });

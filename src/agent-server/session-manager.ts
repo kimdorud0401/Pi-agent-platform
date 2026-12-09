@@ -15,7 +15,7 @@ import type { AgentEvent, SessionMeta } from "../shared/types.ts";
 import type { AgentAdapter, StartSpec, TurnUsage } from "./adapter.ts";
 import { appendUsage } from "./usage.ts";
 import type { UsageLine } from "./usage.ts";
-import { cleanupContainers } from "./container.ts";
+import { cleanupContainers, WRAPPED_SECRETS } from "./container.ts";
 import { createConfinement } from "./confinement.ts";
 import { createSessionStart, piFilesDir, uploadsState } from "./session-start.ts";
 import type { StartConfig } from "./session-start.ts";
@@ -349,7 +349,28 @@ export class SessionManager {
     const [profile, meta] = await Promise.all([loadProfile(this.p, profileName), readJson<SessionMeta>(this.metaFile(profileName, id))]);
     if (!meta) throw new NotFoundError(`session "${id}" not found`);
     if (profile.isolation === "account" && profile.allowShellWithoutContainer) this.cfg.log?.(`session ${profileName}/${id} started with shell tools and no container`);
-    return this.sessionStart.specFor(profile, meta, (args, signal) => this.orch.handle(profileName, id, args, signal));
+    const spec = await this.sessionStart.specFor(profile, meta, (args, signal) => this.orch.handle(profileName, id, args, signal));
+    const secrets = this.secrets.get(profileName);
+    // Loud, never a start without them: no value goes on a command line or into a file instead.
+    if (secrets && spec.container?.config.wrapped) throw Object.assign(new Error(WRAPPED_SECRETS), { statusCode: 422 });
+    if (secrets) spec.secretEnv = secrets;
+    return spec;
+  }
+
+  // Secret environment variables per profile, as the gateway last handed them over with a message or history read (http.ts).
+  // Memory only: never a file, a log line or an answer. A process start always runs inside such a request (or a delegated child's,
+  // inside its parent's turn), so the map is current for it; after a restart the first request fills it again.
+  private secrets = new Map<string, Record<string, string>>();
+  // The gateway's revision of the set held (kept after a clear): a late request carrying an older one must not bring back a
+  // removed or replaced value. Memory only, like the values; empty after a restart.
+  private secretRevs = new Map<string, number>();
+  // An empty set clears: the gateway sends no header for a profile without secrets. rev absent: an older gateway, applied as before.
+  setProfileSecrets(profile: string, secrets: Record<string, string>, rev?: number): void {
+    if (rev !== undefined) {
+      if (rev < (this.secretRevs.get(profile) ?? 0)) return;
+      this.secretRevs.set(profile, rev);
+    }
+    if (Object.keys(secrets).length) this.secrets.set(profile, secrets); else this.secrets.delete(profile);
   }
 
   // A delegated child that answered: its process goes now instead of holding a MAX_ACTIVE slot until the idle timeout. Not while anything else uses the session.
@@ -387,7 +408,7 @@ export class SessionManager {
   }
 
   // What the screen may offer, as confinement.ts answers; free: the profile's sessions run unconfined here; orchestration/orchestrate: only with ALLOW_ORCHESTRATION.
-  async extraPathInfo(profile: string): Promise<{ roots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean; orchestration?: true; orchestrate?: boolean }> {
+  async extraPathInfo(profile: string): Promise<{ roots: string[]; runPathRoots: string[]; sessionPaths: boolean; container: boolean; workspace: boolean; free: boolean; orchestration?: true; orchestrate?: boolean }> {
     this.notStopped();
     assertName("profile", profile);
     const pr = await loadProfile(this.p, profile);
@@ -670,8 +691,9 @@ export class SessionManager {
     return { name, bytes: data.length };
   }
 
-  history(profile: string, id: string, noWait = false, live = false): Promise<unknown[]> {
-    return this.use(profile, id, true, (h) => this.runnerOf(h).history(noWait, live));
+  // Starts the process when none runs, so it takes the gateway's hand-off like a message does (onOwned: this server holds the lease).
+  history(profile: string, id: string, noWait = false, live = false, onOwned?: () => void): Promise<unknown[]> {
+    return this.use(profile, id, true, (h) => { onOwned?.(); return this.runnerOf(h).history(noWait, live); });
   }
 
   abort(profile: string, id: string): Promise<void> {

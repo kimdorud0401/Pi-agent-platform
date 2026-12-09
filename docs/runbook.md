@@ -85,6 +85,7 @@
 | 예약 | 정해진 때에 정해진 프로파일로 세션을 하나 만들어 정해진 글을 보내고, 답을 정해진 곳에 전하는 약속 하나. 관리자만 만들고 고칩니다(24장) |
 | 깨움 | 예약을 실행하게 하는 일. 정해진 시각이 되는 것(매일 몇 시, N분마다)과 한 카테고리의 항목 위키가 갱신되는 것 두 가지가 있습니다 |
 | 추가 경로 | 세션이 자기 세션 폴더 밖에서 읽거나 쓸 수 있게 허락한 폴더(19장) |
+| 프로파일 환경 변수, 비밀 환경 변수, 실행 경로 | 관리자가 프로파일에 정해 두어 그 프로파일의 세션 프로세스가 뜰 때 받는 환경 변수, 그 가운데 값을 다시 보여 주지 않는 것(관문 전용 파일에 둠), 그 안의 프로그램을 이름만으로 실행하게 하는 폴더(3장 "참고: 프로파일 환경 변수와 실행 경로") |
 | 일 나눠 맡기기, `delegate` | 자유 프로파일의 세션(오케스트레이터)이 `delegate` 도구로 태스크를 같은 프로파일의 새 세션(자식 세션)들에 맡기고 결과를 모으는 기능(19장 "일 나눠 맡기기") |
 | 워크스페이스 | 세션의 작업 폴더를 세션 폴더 대신 정한 폴더(19장) |
 | 세션 묶음 | 한 사용자가 한 프로파일 안에서 세션을 모아 두는 이름 붙은 단위. 워크스페이스를 가지면 그 묶음에서 만드는 세션의 워크스페이스가 됩니다(11장 "참고: 세션 묶음") |
@@ -364,7 +365,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `lots/` | 로그 구조화 서비스(`wiki/`, `state.json`, `lease.json.<n>`. 예전 방식의 `summary.md`·`index.jsonl`) | 에이전트 서버 |
 | `library/` (`<카테고리>/<항목>/`: `lots/`와 같은 구조. 21장) | 로그 구조화 서비스(에이전트 서버는 세션을 시작할 때 `<카테고리>/` 폴더만 만듭니다) | 에이전트 서버, 관문(라이브러리 화면) |
 | `registry/` (`library.json`: 자료 라이브러리 등록부. 21장) | 관문(관리 화면의 저장. `registry/` 폴더 쓰기가 필요합니다), ops(손으로) | 로그 구조화 서비스, 에이전트 서버, 관문. 세션은 읽지도 쓰지도 못합니다(허용 목록에도 컨테이너 연결에도 없음) |
-| `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`, `limits.json`, `subscriptions.json`: 구독 로그인의 토큰. 3장 "참고: 구독 로그인") | 관문 | 관문만 |
+| `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`, `limits.json`, `subscriptions.json`: 구독 로그인의 토큰. 3장 "참고: 구독 로그인", `profile-secrets.json`: 프로파일의 비밀 환경 변수. 3장 "참고: 프로파일 환경 변수와 실행 경로") | 관문 | 관문만 |
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `skill-library/` (`<스킬>/SKILL.md` 외) | 관문 | 관문만(스킬은 프로파일로 복사되므로 `agent` 계정은 접근할 필요가 없습니다) |
@@ -392,7 +393,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 - 프로파일 쓰기는 `gw`와 ops만 가집니다. 관리 화면에서 `profile.json`의 `allowShellWithoutContainer`(컨테이너 없이 셸 허용, 3장)를 켤 수 있으므로, 관리자 권한은 이것까지 맡길 수 있는 사람에게만 줍니다.
 - `lots/`에 `wiki/`, `state.json`, `lease.json.<n>`을 쓰는 `structurer` 계정에는 쓰기 권한이 필요하고, `agent`는 읽기만 합니다. 권한 설정은 14장 "계정과 권한"에 있습니다.
 
-주의: 에이전트 서버 호스트에는 `auth/`를 마운트하지 않습니다. 세션이 인증키와 비밀번호 해시를 읽을 수 있게 됩니다. 구독 로그인의 토큰(`subscriptions.json`)도 이 폴더에 있습니다. 에이전트 서버는 이 파일을 읽지 않고, 관문이 메시지를 보낼 때 넘긴 접근 토큰을 메모리에만 둡니다. NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 떼어 내거나, `agent` 계정이 들어갈 수 없게 700으로 막습니다. 에이전트 서버 코드는 이 경로를 읽지 않습니다.
+주의: 에이전트 서버 호스트에는 `auth/`를 마운트하지 않습니다. 세션이 인증키와 비밀번호 해시를 읽을 수 있게 됩니다. 구독 로그인의 토큰(`subscriptions.json`)과 프로파일의 비밀 환경 변수(`profile-secrets.json`)도 이 폴더에 있습니다. 에이전트 서버는 이 파일들을 읽지 않고, 관문이 메시지를 보낼 때(비밀 환경 변수는 대화 기록을 읽을 때도) 넘긴 값을 메모리에만 둡니다. NFS를 통째로 마운트해야 하면 `auth/`를 별도 export로 떼어 내거나, `agent` 계정이 들어갈 수 없게 700으로 막습니다. 에이전트 서버 코드는 이 경로를 읽지 않습니다.
 
 - 원본 로그 폴더(`LOG_ROOT`, 예: `/data/lot-logs`)는 에이전트 서버에 읽기 전용으로 마운트합니다. 다른 시스템이 `<LOG_ROOT>/<lot>/`로 복사해 넣습니다.
 - `LOG_ROOT`는 절대 경로여야 합니다. `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`(에이전트 서버의 로컬 실행 폴더, 4장)과 겹치면 안 됩니다.
@@ -462,7 +463,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 | 보이는 증상 또는 문구 | 뜻 | 해결 |
 |---|---|---|
-| REST·MCP 응답이 502 `agent failed to start` | Pi가 시작되지 않았습니다. 런타임 폴더나 `cli.js`가 없거나, `agent` 계정이 읽지 못하거나, 모델 이름이 틀렸습니다 | 응답에는 경로와 오류 출력이 없습니다. 원인(`internalDetail`)은 에이전트 서버 로그에만 남으니 그 로그를 봅니다 |
+| REST·MCP 응답이 502 `agent failed to start` | Pi가 시작되지 않았습니다. 런타임 폴더나 `cli.js`가 없거나, `agent` 계정이 읽지 못하거나, 모델 이름이 틀렸습니다 | 응답에는 경로와 오류 출력이 없습니다. 원인(`internalDetail`)은 에이전트 서버 로그에만 남으니 그 로그를 봅니다. 비밀 환경 변수가 있는 프로파일이면 그 값은 로그에서 `[secret]`으로 가려져 있습니다 |
 | 에이전트의 `grep`·`find` 도구가 실패함 | `rg` 또는 `fd`가 에이전트 서버 계정의 PATH에 없습니다 | 3단계를 다시 하고, 그 계정으로 `rg --version`을 실행해 봅니다 |
 | `npm install`이 패키지를 못 찾음 | 사내 미러에 패키지가 없습니다 | 미러에 올린 뒤 다시 합니다 |
 
@@ -618,7 +619,9 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - `scripts`: 스크립트 묶음 이름의 문자열 배열, 기본 `[]`(꺼짐). 최대 20개, 중복 없음, 이름 규칙은 프로파일 이름과 같습니다. 어기면 422 `profile "<이름>": scripts must be an array (max 20, no duplicates) of script bundle names`. 에이전트 서버의 `SCRIPT_ROOT` 아래에 그 이름의 폴더가 있을 때만 적용됩니다(23장). 관리 화면에서는 프로파일 설정의 "스크립트 묶음" 체크 상자로 고릅니다.
 - `piContextFiles`, `piMcp`, `piExtensions`: 아래 "Pi 1.5 자동 로드 플래그".
 - `extensions`: 확장 보관함 이름의 문자열 배열, 기본 `[]`. 최대 50개, 중복 없음. 어기면 422 `profile "<이름>": extensions must be an array (max 50, no duplicates) of extension library names`. 관리 화면의 **확장** 칸이 씁니다(아래 "참고: 확장 보관함").
-- `modelRefs`, `subscriptionRefs`, `skills`, `extensions`, `mcpServers`, `mcpTools`, `piMcp`, `piMcpLocal`: 관리 화면이 쓰는 값입니다. "profile.json 직접 편집"으로는 바꿀 수 없습니다(400 `modelRefs, subscriptionRefs, skills, extensions, mcpServers, mcpTools, piMcp and piMcpLocal are changed on their own screens`). `subscriptionRefs`는 구독 모델(`anthropic/<모델 ID>`, `openai-codex/<모델 ID>`)의 목록입니다(아래 "참고: 구독 로그인").
+- `env`: 프로파일 환경 변수(이름 → 값), 기본 없음. 비밀이 아닌 값만, 20개까지, 값은 4096자까지이고 줄바꿈과 NUL은 안 됩니다. 이름은 `^[A-Z_][A-Z0-9_]*$`, 64자까지이며 막는 이름이 있습니다. 어기면 422 `profile "<이름>": env …`. 아래 "참고: 프로파일 환경 변수와 실행 경로".
+- `pathDirs`: 실행 경로, 절대 경로 폴더의 배열, 기본 없음. 10개까지, 1024자까지, 중복과 제어 문자와 경로 구분자(Linux `:`, Windows `;`) 없음. 어기면 422 `profile "<이름>": pathDirs …`. 적은 순서대로 `PATH` 맨 앞에 옵니다. 폴더가 `RUN_PATH_ROOTS` 안에 있는지는 세션을 시작할 때마다 검사합니다.
+- `modelRefs`, `subscriptionRefs`, `skills`, `extensions`, `mcpServers`, `mcpTools`, `piMcp`, `piMcpLocal`, `env`, `pathDirs`: 관리 화면이 쓰는 값입니다. "profile.json 직접 편집"으로는 바꿀 수 없습니다(400 `modelRefs, subscriptionRefs, skills, extensions, mcpServers, mcpTools, piMcp, piMcpLocal, env and pathDirs are changed on their own screens`). `subscriptionRefs`는 구독 모델(`anthropic/<모델 ID>`, `openai-codex/<모델 ID>`)의 목록입니다(아래 "참고: 구독 로그인").
 
 ### 참고: 모델 서버 등록부(Pi 1.5 이상 프로파일)
 
@@ -824,6 +827,54 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 주의: 보관함은 확장 코드를 검사하지 않습니다. 확장은 경로 차단 밖에서 에이전트 서버 계정의 권한으로 돌므로, 소스를 확인한 확장만 설치합니다(관리자 전용).
 
+### 참고: 프로파일 환경 변수와 실행 경로
+
+관리자는 프로파일마다 세션 프로세스에 넣을 환경 변수, 값을 다시 보여 주지 않는 비밀 환경 변수, 이름만으로 실행할 프로그램이 든 폴더(실행 경로)를 정합니다. 계정 격리·컨테이너 격리·자유 프로파일 모두에 적용되고, 세션 프로세스가 다음에 뜰 때부터 반영됩니다(바로 적용하려면 편집 화면 머리의 **실행 중 세션에 바로 적용**). 운영 전에 `docs/profile-env-cautions.md`를 읽습니다. 설계는 `docs/superpowers/specs/2026-12-09-profile-env-design.md`, 비밀 값을 두는 곳의 결정은 `docs/adr/0009-profile-secrets-stay-with-the-gateway.md`입니다.
+
+- **어디에 있나:** 환경 변수는 `profile.json`의 `env`, 실행 경로는 `pathDirs`(위 "참고: profile.json 칸"). 비밀 환경 변수는 `profile.json`에 없고 관문 전용 파일 `<NFS>/agent/auth/profile-secrets.json`(권한 0600)에 있습니다. 관문은 메시지를 보낼 때와 대화 기록을 읽을 때 그 값을 헤더로 에이전트 서버에 넘기고, 에이전트 서버는 메모리에만 둡니다. 값이 바뀔 때마다 오르는 리비전(파일의 `#revisions`)이 함께 넘어가, 늦게 도착한 오래된 넘겨주기는 에이전트 서버가 버립니다. 그래서 백업에서 이 파일을 되돌린 뒤에는 그 프로파일의 비밀 값을 한 번 다시 저장하거나 에이전트 서버를 다시 시작합니다(`docs/profile-env-cautions.md`).
+- **화면:** 프로파일 편집의 **도구·실행** 탭, Pi 설정 아래의 "환경 변수와 실행 경로" 묶음입니다(11장 "참고: 프로파일 편집").
+  - "환경 변수": **환경 변수 추가**로 이름과 값 줄을 더하고 줄마다 **지우기**. 비밀이 아닌 값만 넣습니다(최대 20개).
+  - "실행 경로": **실행 경로 추가**로 폴더 줄을 더합니다(최대 10개). 에이전트 서버에 `RUN_PATH_ROOTS`가 없으면(`GET /v1/extra-paths`의 `runPathRoots`가 빔) "서버의 RUN_PATH_ROOTS 설정이 비어 있어 실행 경로를 쓸 수 없습니다."가 보이고 칸이 막힙니다.
+  - 두 칸은 **환경 변수·실행 경로 저장** 하나로 함께 저장합니다. 저장하면 "저장했습니다. 다음에 시작하는 세션부터 반영됩니다".
+  - "비밀 환경 변수": 맨 위에 "세션의 에이전트는 이 값을 읽을 수 있습니다. 권한을 좁힌 값만 넣으세요."가 보입니다. 새 이름과 값을 적고 **비밀 환경 변수 추가**, 있는 줄은 이름과 "설정됨"만 보이며 새 값을 적고 **바꾸기**, 또는 **지우기**("<이름>을(를) 지울까요?"). 누르는 즉시 저장되고 값 칸은 비워집니다. 값은 다시 보이지 않습니다. 그 프로파일의 항목이 저장 파일에서 규칙에 어긋나면 까닭과 **비밀 환경 변수 모두 지우기**("이 프로파일의 비밀 환경 변수를 모두 지울까요? 지운 값은 다시 넣어야 합니다")가 보입니다(아래 표). 목록을 읽지 못한 동안에는 **비밀 환경 변수 추가**가 꺼지고(이미 있는 이름의 값을 모르고 덮어쓰지 않게), 알림 끝의 **다시 읽기**로 목록만 다시 읽습니다. 저장하는 동안에는 환경 변수·실행 경로 칸이 잠깁니다.
+- **이름 규칙:** 영문 대문자·숫자·`_`, 64자까지, 숫자로 시작하지 않음. 서버가 쓰거나 세션에서 코드를 실행시킬 수 있는 이름(`PATH`, `HOME`, `NO_PROXY`, `NODE_OPTIONS`, `BASH_ENV`, `PI_*`, `AGENT_*`, `LD_*`, `DOCKER_*`, `PODMAN_*`, `TMPDIR` 등. 전체 목록은 주의사항 문서)은 쓸 수 없습니다. 소문자 이름(`http_proxy`)도 쓸 수 없으므로, 소문자만 읽는 프로그램(`curl`의 `http://` 주소)에는 `HTTP_PROXY`가 듣지 않습니다. 같은 이름을 환경 변수와 비밀 환경 변수 양쪽에 둘 수 없습니다.
+- **실행 경로 규칙:** 에이전트 서버의 `RUN_PATH_ROOTS` 안의 있는 폴더여야 합니다(추가 경로와 같은 검사를 다른 범위로. `EXTRA_PATH_ROOTS` 안이어도 `RUN_PATH_ROOTS` 밖이면 안 됨). 저장할 때는 모양만 보고, 폴더는 세션을 시작할 때마다 봅니다. 그래서 잘못된 폴더도 저장되고, 그 프로파일의 메시지가 422로 실패합니다(아래 표). 컨테이너 세션에는 같은 경로로 읽기 전용 연결되고 이미지에 `sh`가 있어야 합니다(13장). 자유 프로파일도 `RUN_PATH_ROOTS`가 필요합니다.
+- **`RUN_PATH_ROOTS` 정하기:** 에이전트 서버의 설정 파일(또는 환경 변수)에 `RUN_PATH_ROOTS=/opt/agent-tools`처럼 적고(여러 개는 Linux `:`, Windows `;`) 에이전트 서버를 다시 시작합니다. 모든 에이전트 서버에 같은 값을 줍니다. 이 폴더는 세션이 쓰기로 받는 범위와 떨어져 있어야 해서, `EXTRA_PATH_ROOTS`·`LIBRARY_ROOTS`·`SCRIPT_ROOT`의 폴더를 포함하거나 그 안에 있으면, 또는 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 설치 폴더, 옮긴 위키 결과 폴더)이나 에이전트 서버에 준 `WIKI_RUN_DIR`와 이 호스트의 `<임시 폴더>/lot-wiki-run`과 겹치면 서버가 시작하지 않습니다. 로그 구조화 서비스에만 `WIKI_RUN_DIR`을 준 설치는 같은 값을 에이전트 서버에도 줍니다. 시작한 뒤에도 세션을 만들고 시작할 때마다 실제 위치로 두 범위를 다시 비교하므로, 루트를 링크로 바꿔 두 범위를 잇는 설정은 그 실행 경로와 쓰기 폴더를 422로 거절합니다. 자유 프로파일 세션과 셸 도구가 있는 계정 격리 세션은 서버 계정 권한으로 그 폴더에 쓸 수 있으므로, 폴더는 다른 계정(예: root) 소유로 두고 에이전트 서버 계정은 읽기·실행만 하게 합니다(`docs/profile-env-cautions.md`).
+- **복사와 삭제:** 복사로 만든 프로파일은 `env`·`pathDirs`를 가져가고 비밀 환경 변수는 가져가지 않습니다. 프로파일을 지우면 그 비밀 환경 변수도 지웁니다.
+- **API(관리자 전용, 감사 기록에는 프로파일과 변수 이름만):**
+  - `PUT /v1/admin/profiles/<이름>/env {"env":{…},"pathDirs":[…]}` → 200 같은 본문. 두 칸 모두 필수이고 통째로 바꿉니다(빈 값이면 칸을 지움).
+  - `GET /v1/admin/profiles/<이름>/secrets` → 200 `{"names":[…]}`(값은 주지 않음).
+  - `PUT /v1/admin/profiles/<이름>/secrets/<변수 이름> {"value":"…"}` → 200 `{"names":[…]}`. 넣기와 바꾸기가 같습니다.
+  - `DELETE /v1/admin/profiles/<이름>/secrets/<변수 이름>` → 200 `{"names":[…]}`(없는 이름도 200).
+  - `DELETE /v1/admin/profiles/<이름>/secrets` → 200 `{"names":[]}`. 그 프로파일의 비밀 환경 변수를 규칙에 맞든 아니든 모두 지웁니다(없어도 200).
+
+이 표는 저장과 세션 시작에서 보이는 오류입니다(화면에는 한국어로 바꿔 보입니다).
+
+| 문구 | 뜻 | 해결 |
+|---|---|---|
+| 422 `profile "<이름>": env name "<변수>" is reserved: the server sets it or it can run code in every session` / 400 `variable name is reserved: …` | 막는 이름입니다 | 다른 이름을 씁니다 |
+| 422 `profile "<이름>": env name "<변수>" must be 1-64 characters of A-Z, 0-9 and _, not starting with a digit` | 이름 모양이 틀렸습니다(소문자 포함) | 대문자로 씁니다 |
+| 422 `profile "<이름>": pathDirs items must be absolute paths of at most 1024 characters without control characters or the path list separator` | 실행 경로 모양이 틀렸습니다(상대 경로, 제어 문자, 경로 구분자). 빈 줄은 화면이 빼고 보내며, API로 빈 경로나 1024자 넘는 경로, 11개 이상을 보내면 400입니다 | 절대 경로로 씁니다 |
+| 409 `<변수> is already a secret environment variable of this profile` / `… plain environment variable …` | 같은 이름이 다른 쪽에 있습니다 | 한쪽에서 먼저 지웁니다 |
+| 422 `a profile has at most 20 secret environment variables` / `the secret environment variables of this profile would not fit in the 6144-character hand-off` | 비밀 환경 변수의 개수나 크기 상한입니다 | 쓰지 않는 것을 지웁니다 |
+| 메시지가 422 `run paths are not enabled on this server (RUN_PATH_ROOTS)` | 에이전트 서버에 `RUN_PATH_ROOTS`가 없습니다(`EXTRA_PATH_ROOTS`만으로는 안 됨) | 위 "`RUN_PATH_ROOTS` 정하기"를 하거나 실행 경로를 지웁니다 |
+| 메시지가 422 `run path "<경로>" is not an existing directory inside an allowed root` | 폴더가 없음, `RUN_PATH_ROOTS` 밖, 금지 구역·자료 라이브러리 `source`·에이전트 서버에 준 `WIKI_RUN_DIR`와 겹침, 실제 위치가 `EXTRA_PATH_ROOTS`의 실제 위치와 겹침(루트가 링크) 가운데 하나입니다(까닭은 말하지 않음) | 모든 에이전트 서버에서 그 폴더를 확인합니다 |
+| 메시지가 422 `run path "<경로>" overlaps a folder this session can write` | 경로 차단이 있는 세션의 실행 경로가 그 세션이 쓸 수 있는 폴더(세션 폴더, 쓰기 추가 경로, 워크스페이스)와 겹칩니다(자유 프로파일은 검사하지 않음). 시작 검사와 세션마다의 실제 위치 검사가 먼저 막으므로 이 문구가 나는 설정은 알려진 것이 없습니다 | 서버마다 `RUN_PATH_ROOTS`와 `EXTRA_PATH_ROOTS`가 같은지, 다른 버전의 서버가 섞였는지 봅니다 |
+| 에이전트 서버 시작 실패 `RUN_PATH_ROOTS: "<경로>" overlaps EXTRA_PATH_ROOTS, LIBRARY_ROOTS or SCRIPT_ROOT` | 실행 경로 상한이 세션이 쓰기로 받을 수 있는 범위와 겹칩니다(어느 쪽이 다른 쪽을 품어도) | 서로 떨어진 폴더를 씁니다 |
+| 에이전트 서버 시작 실패 `RUN_PATH_ROOTS: "<경로>" overlaps a folder that must stay private` | 금지 구역이나 에이전트 서버에 준 `WIKI_RUN_DIR`(와 이 호스트의 기본 `<임시 폴더>/lot-wiki-run`)와 겹칩니다. 로그 구조화 서비스에만 `WIKI_RUN_DIR`을 준 설치는 같은 값을 에이전트 서버에도 줍니다 | 19장 "금지 구역"을 봅니다 |
+| 비밀 환경 변수 엔드포인트·`PUT …/env`·프로파일 삭제가 404 `profile "<이름>" not found`인데 프로파일은 있음 | 대소문자를 가리지 않는 저장소에서 폴더와 다른 철자(`Team`을 `team`)로 불렀습니다. 비밀 값은 폴더의 철자에만 붙습니다 | 프로파일 목록에 보이는 철자로 부릅니다 |
+| 메시지·기록 읽기·비밀 환경 변수 화면이 503 `profile secrets file cannot be read` | `auth/profile-secrets.json`이 JSON이 아니거나 맨 위가 객체가 아닙니다. 모든 프로파일의 메시지가 멈춥니다 | 백업에서 되돌리거나 고칩니다(`docs/profile-env-cautions.md`) |
+| 그 프로파일의 메시지·기록 읽기·비밀 환경 변수 화면이 422 `the secret environment variables of this profile are not valid in the secrets file; clear them and enter them again` | 파일의 그 프로파일 항목만 규칙에 어긋납니다(손으로 고친 이름, 업그레이드로 막힌 이름). 다른 프로파일은 그대로 돕니다 | 화면의 **비밀 환경 변수 모두 지우기**(`DELETE /v1/admin/profiles/<이름>/secrets`) 뒤 다시 넣습니다 |
+| 컨테이너 세션의 메시지가 422 `this profile has secret environment variables, which cannot reach a container when CONTAINER_RUNTIME is a command with arguments (such as sudo); remove them or run the container runtime directly` | `CONTAINER_RUNTIME`이 여러 요소(`["sudo","-n","podman"]` 등)라 비밀 값이 컨테이너에 닿지 않습니다 | 런타임을 직접 실행하거나(13장) 그 프로파일의 비밀 환경 변수를 지웁니다 |
+
+#### 따라 하기: 세션에서 GitHub 토큰 쓰기
+
+1. 먼저 토큰이 꼭 필요한지 봅니다. 저장소의 코드나 PR을 읽기만 하면 20장의 `code_at`·`code_pr`을 씁니다. 그쪽은 에이전트 서버 계정의 git 인증을 쓰고 세션에 토큰을 주지 않습니다.
+2. 이슈 쓰기처럼 세션이 GitHub API를 직접 불러야 하면 봇 계정에서 필요한 저장소와 권한만 가진 토큰(fine-grained token)을 만들고 만료일을 짧게 둡니다. 사람의 개인 토큰은 쓰지 않습니다. 세션의 에이전트가 이 값을 읽을 수 있고, 그 프로파일을 쓰는 모든 사용자가 같은 토큰으로 움직입니다.
+3. 프로파일 편집 → **도구·실행** → "비밀 환경 변수"에 이름 `GH_TOKEN`과 값을 적고 **비밀 환경 변수 추가**를 누릅니다.
+4. 세션이 `gh` 같은 프로그램을 써야 하면 그 프로그램이 든 폴더를 "실행 경로"에 더하고 **환경 변수·실행 경로 저장**을 누릅니다(`RUN_PATH_ROOTS` 안이어야 함). 셸 도구가 있는 프로파일이어야 세션이 프로그램을 부릅니다(컨테이너 격리를 권함).
+5. 새 세션을 만들거나 **실행 중 세션에 바로 적용**을 누른 뒤, 세션에서 토큰이 보이는지 확인합니다(값 전체를 답에 쓰게 하지 않습니다). `CONTAINER_RUNTIME`이 감싸는 명령(`sudo` 등)이면 컨테이너 세션은 시작을 거절합니다(위 표, 13장).
+
 ### 참고: 프로파일 API
 
 이 목록은 프로파일을 만들고 바꾸는 관리 API입니다(관리자 전용).
@@ -837,6 +888,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 모델 연결 시험: `POST /v1/admin/profiles/<이름>/model-test`(위 "잘 됐는지 확인하는 방법").
 - 설치된 Pi 버전 목록: `GET /v1/admin/runtimes`.
 - 확장 붙이기: `PUT /v1/admin/profiles/<이름>/extensions {"extensions":[…]}`(위 "참고: 확장 보관함").
+- 환경 변수와 실행 경로: `PUT /v1/admin/profiles/<이름>/env {"env":{…},"pathDirs":[…]}`. 비밀 환경 변수: `GET /v1/admin/profiles/<이름>/secrets`(이름만), `PUT|DELETE /v1/admin/profiles/<이름>/secrets/<변수 이름>`, 모두 지우기 `DELETE /v1/admin/profiles/<이름>/secrets`(`{"names":[]}`, 위 "참고: 프로파일 환경 변수와 실행 경로").
+- 삭제(`DELETE /v1/admin/profiles/<이름>`)는 그 프로파일의 비밀 환경 변수도 지우고, 복사(`{"name","from"}`)는 비밀 환경 변수를 가져가지 않습니다.
 - 스크립트 묶음 이름 목록: `GET /v1/admin/scripts` → 200 `{"bundles":["<묶음>",…]}`. 살아 있는 에이전트 서버마다 `GET /internal/scripts`로 그 서버 `SCRIPT_ROOT` 바로 아래 폴더 이름만 물어 합칩니다(파일 이름과 README는 주지 않음). 답한 서버가 하나도 없으면 503 `no agent server answered with its script bundles`. 비관리자는 403(23장).
 
 ## 4. 환경 변수와 실행
@@ -905,6 +958,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | 에이전트 서버가 비어 있지 않은 `LOCAL_RUN_DIR`을 거부함 | 서버는 시작할 때 이 폴더를 비웁니다. 서비스 전용 폴더라는 표식 파일 `.agent-run-dir`이 없는 폴더는 다른 용도의 폴더일 수 있어 지우지 않고 거부합니다 | 이 서비스 전용의 빈 폴더를 지정합니다 |
 | 에이전트 서버 `another agent server is running as <값>` | 같은 `ADVERTISE_ADDR`의 서버가 이미 돌고 있습니다 | 서버마다 다른 값을 줍니다(7장) |
 | 에이전트 서버 `EXTRA_PATH_ROOTS: …`, `LIBRARY_ROOTS: …`, 관문 `LIBRARY_ROOTS: …` | 루트 목록이 틀렸습니다 | 19장, 21장을 봅니다 |
+| 에이전트 서버 `RUN_PATH_ROOTS: …` | 실행 경로 상한이 틀렸거나 세션이 쓰는 범위·금지 구역과 겹칩니다 | 3장 "`RUN_PATH_ROOTS` 정하기"를 봅니다 |
 | 에이전트 서버 `CODE_REPOS_FILE: …` | 코드 저장소 설정이 틀렸습니다 | 20장을 봅니다 |
 | 에이전트 서버 `SCRIPT_ROOT: …` | 직접 준 스크립트 뿌리가 절대 경로가 아니거나, 있는 폴더가 아니거나, 세션이 닿는 폴더와 겹칩니다 | 23장을 봅니다 |
 | 관문·로그 구조화 서비스 `SCRIPT_ROOT: …` | 직접 준 스크립트 뿌리가 절대 경로가 아닙니다. 구조화 서비스는 `LOG_ROOT`와 겹쳐도 멈춥니다 | 23장을 봅니다 |
@@ -961,7 +1015,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `DRAIN_SEC` | 아니오 | 60 | 종료 신호를 받은 뒤 진행 중인 답을 기다리는 최대 시간(초, 0~3600). 0이면 기다리지 않고 바로 내립니다. 서비스 관리 도구의 종료 제한(systemd `TimeoutStopSec`)을 이 값보다 20초 이상 크게 둡니다 |
 | `SESSION_RETENTION_DAYS` | 아니오 | 끔 | 정수 1~3650. 마지막 사용(`lastUsedAt`)이 이 일수보다 오래된 세션을 시작할 때와 24시간마다 지웁니다(권장 90). 이 서버가 쓰는 중이거나 다른 서버가 쥔 세션은 건너뜁니다. 쓰는 중인지는 지우기 직전에 다시 보고, 그때 `lastUsedAt`도 다시 읽으므로 정리가 도는 사이에 쓰인 세션도 남습니다. 일 나눠 맡기기의 부모와 자식(같은 프로파일, 폴더 이름이 `meta.json`의 `id`와 같고 `parent`가 그 부모이고 소유자가 부모와 같은 세션)은 한 묶음으로 보아, 모두 오래되었고 읽지 못하는 `lastUsedAt`이 없고 이 서버가 쓰는 중인 것이 없을 때만 함께 지웁니다. 지우기 직전에 구성원이 늘었거나 다른 서버가 쥔 구성원(임대 파일로 확인)이 있으면 그 묶음을 건너뜁니다. 자식의 자식(손으로 고친 `meta.json`)은 이번 판정에 들지 않고, 부모가 지워진 뒤 다음 정리 때 따로 봅니다(19장 "일 나눠 맡기기"). 로그 `removed <수> sessions idle for over <일수> days`의 수에 자식도 듭니다. 손으로 정리하려면 관리 화면 **세션**을 씁니다 |
 | `LOCAL_RUN_DIR` | 아니오 | `<OS 임시 폴더>/agent-run-<PORT>` | 서버 로컬 디스크의 실행 폴더. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생깁니다. 기본값에 포트가 붙으므로 한 호스트에 에이전트 서버를 둘 띄워도 서로의 폴더를 지우지 않습니다(직접 지정할 때는 서버마다 다르게). 이전 버전의 기본 폴더 `agent-run`은 더 쓰지 않으니 업그레이드 뒤 지웁니다(접속 키 복사본이 남아 있을 수 있습니다). **이 서비스 전용 폴더**여야 하고 절대 경로여야 합니다. 시작할 때마다 `.agent-run-dir` 표식이 있는 폴더의 내용만 지우고 권한 700으로 씁니다(없거나 빈 폴더는 첫 시작에 표식을 만듭니다). 표식 없는 비어 있지 않은 폴더는 지우지 않고 시작을 거부합니다 |
-| `EXTRA_PATH_ROOTS` | 아니오 | 끔 | 세션에 붙일 수 있는 추가 경로의 루트 목록. 절대 경로를 OS 경로 구분자(Linux `:`, Windows `;`)로 잇습니다. 비우면 기능이 꺼집니다(추가 경로가 있는 프로파일·세션은 시작할 때 422). 상대 경로이거나, 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 서버 설치 폴더, 옮긴 위키 결과 폴더 `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`)과 겹치거나, 실제 위치에 구분자 문자가 있으면 시작 실패. 모든 에이전트 서버가 같은 값이어야 합니다(19장) |
+| `EXTRA_PATH_ROOTS` | 아니오 | 끔 | 세션에 붙일 수 있는 추가 경로와 워크스페이스의 루트 목록. 절대 경로를 OS 경로 구분자(Linux `:`, Windows `;`)로 잇습니다. 비우면 기능이 꺼집니다(추가 경로가 있는 프로파일·세션은 시작할 때 422). 상대 경로이거나, 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 서버 설치 폴더, 옮긴 위키 결과 폴더 `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`)과 겹치거나, 실제 위치에 구분자 문자가 있으면 시작 실패. 모든 에이전트 서버가 같은 값이어야 합니다(19장) |
+| `RUN_PATH_ROOTS` | 아니오 | 끔 | 프로파일의 실행 경로(3장)가 있을 수 있는 루트 목록. `EXTRA_PATH_ROOTS`와 같은 형식과 금지 구역 검사이고, 그에 더해 `EXTRA_PATH_ROOTS`·`LIBRARY_ROOTS`·`SCRIPT_ROOT`의 폴더를 포함하거나 그 안에 있으면, 또는 에이전트 서버에 준 `WIKI_RUN_DIR`(와 이 호스트의 `<임시 폴더>/lot-wiki-run`)과 겹치면 시작 실패(로그 구조화 서비스에만 `WIKI_RUN_DIR`을 준 설치는 같은 값을 에이전트 서버에도 줍니다). 비우면 실행 경로가 있는 프로파일은 자유 프로파일도 메시지가 422. 다른 계정 소유로 두어 서버 계정이 쓰지 못하게 합니다. 모든 에이전트 서버가 같은 값이어야 합니다 |
 | `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 원본 폴더(`source`)가 있을 수 있는 루트 목록(21장). `EXTRA_PATH_ROOTS`와 같은 형식과 검사. 비우면 등록부의 카테고리를 쓰지 않고 처음부터 있는 `lot`만 씁니다. 로그 구조화 서비스와 모든 에이전트 서버에 같은 값을 줍니다 |
 | `LIBRARY_ANY_SOURCE` | 아니오 | 끔 | 데스크탑 앱(25장)이 켜는 값입니다. 정확히 `true`일 때만 켜지고, 켜면 카테고리의 `source`가 `LIBRARY_ROOTS` 안이 아니어도 됩니다(21장 "참고: `LIBRARY_ROOTS`와 위치 검사"). 다른 검사는 그대로입니다. 서버 설치는 켜지 말고 `LIBRARY_ROOTS`를 씁니다 |
 | `LOT_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots` | lot의 결과 폴더(`<lot>/state.json`, `<lot>/wiki/`)를 두는 곳. 절대 경로. 14장 "위키 저장 위치 바꾸기". 관문, 모든 에이전트 서버, 로그 구조화 서비스에 같은 값을 줍니다 |
@@ -1180,7 +1235,7 @@ curl -s $GW/v1/sessions/<프로파일>/<ID>/tasks -H "Authorization: Bearer $KEY
 
 - 새 호스트에 같은 버전의 서비스 코드(2장)와 같은 NFS 마운트(`auth/`는 빼고, 1장).
 - 다른 서버와 겹치지 않는 `ADVERTISE_ADDR` 값.
-- 다른 서버와 같은 환경 변수 값(`INTERNAL_TOKEN`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT`, `CONTAINER_*` 등).
+- 다른 서버와 같은 환경 변수 값(`INTERNAL_TOKEN`, `EXTRA_PATH_ROOTS`, `RUN_PATH_ROOTS`, `LIBRARY_ROOTS`, `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT`, `CONTAINER_*` 등).
 
 ### 순서
 
@@ -1639,18 +1694,19 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 - **서버 설정**("운영 현황" 묶음, 서버 아래): 단일 노드 실행기(16장)로 띄운 설치의 설정 파일(`single-node.env`, 데스크탑 앱은 `cowork.env`)을 고치고 서비스를 다시 시작합니다. 남은 위험은 `docs/server-settings-cautions.md`에 있습니다.
   - 탭 아홉 개: 세션, 로그인, 위키·로그, 코드·스크립트, 일 나눠 맡기기, 메신저, 위치·주소, 보안·허용 범위, 비밀 값. 항목마다 이름표, 키, 설명이 보이고, 저장하지 않은 탭에는 ●가 붙습니다. 저장하지 않은 채 화면을 떠나면 묻습니다.
   - 고칠 수 있는 23개: `MAX_ACTIVE`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`(세션), `SESSION_HOURS`, `KEY_LOGIN`(로그인), `WIKI_PROFILE`, `WIKI_MAX_CONCURRENT`, `WIKI_TIMEOUT_SEC`, `RANGE_BYTES`, `SCAN_INTERVAL_SEC`, `IDLE_STOP_DAYS`, `IDLE_SCAN_SEC`, `MAX_LOTS`(위키·로그), `CODE_FETCH_SEC`, `CODE_KEEP_DAYS`, `CODE_TIMEOUT_SEC`, `SCRIPT_TIMEOUT_SEC`(코드·스크립트), `ORCH_MAX_PARALLEL`, `ORCH_MAX_CHILDREN`, `ORCH_TASK_TIMEOUT_SEC`(일 나눠 맡기기), `DEFAULT_PROFILE`, `MAX_REPLY_CHARS`, `REPLY_TIMEOUT_SEC`(메신저). 칸 아래에는 안내 한 줄이 보입니다: 기본값 "기본값 <값><단위>"(표에 보이는 기본값 글 `shownDef`가 있으면 단위 없이 그 글)과 범위 "<최소>~<최대>"(최소만 있으면 "<최소> 이상", 최대만 있으면 "<최대> 이하")를 쉼표로 잇습니다. 범위가 없으면 기본값만, 기본값이 없으면 범위만 보이고, 둘 다 없으면 그 줄이 없습니다(`server-settings-form.ts`의 `hintText`). 칸을 비우면 그 줄을 지워 기본값으로 돌아갑니다. `KEY_LOGIN`은 기본값/true/false에서 고릅니다. 범위와 기본값은 `src/shared/settings-table.ts`에 있고 서비스도 같은 값을 읽습니다. 화면의 기본값은 실행기에서 쓰는 값입니다(`DRAIN_SEC`은 "기본값 10", `SESSION_RETENTION_DAYS`는 "기본값 지우지 않음").
-  - 나머지 40개(보안·허용 범위, 위치·주소)는 파일 전용입니다. 값이 그대로 보이고 "서버의 설정 파일에서만 바꿉니다"가 붙습니다. 비밀 값 다섯 개(`INTERNAL_TOKEN`, `COOKIE_SECRET`, `BRIDGE_SEND_TOKEN`, `BRIDGE_KEY`, `BRIDGE_WEBHOOK_SECRET`)는 "설정됨" 또는 "비어 있음"만 보입니다. 파일에 손으로 적은 고침 항목의 값이 범위 밖이면 그 항목에 "범위 밖의 값입니다: <까닭>"이 붙습니다.
+  - 나머지 41개(보안·허용 범위, 위치·주소)는 파일 전용입니다. 값이 그대로 보이고 "서버의 설정 파일에서만 바꿉니다"가 붙습니다. 비밀 값 다섯 개(`INTERNAL_TOKEN`, `COOKIE_SECRET`, `BRIDGE_SEND_TOKEN`, `BRIDGE_KEY`, `BRIDGE_WEBHOOK_SECRET`)는 "설정됨" 또는 "비어 있음"만 보입니다. 파일에 손으로 적은 고침 항목의 값이 범위 밖이면 그 항목에 "범위 밖의 값입니다: <까닭>"이 붙습니다.
   - 저장과 다시 시작은 따로입니다. **저장**은 바뀐 칸만 보내 그 줄만 바꾸거나 지우고(주석과 다른 줄은 그대로), "저장했습니다. 다시 시작해야 적용됩니다."를 보입니다. 파일이 시작 때와 다르면(손으로 고친 경우 포함) 위에 "저장한 설정은 다시 시작해야 적용됩니다."와 **다시 시작**이 보입니다. 저장하지 않은 변경이 있으면 이 단추는 꺼집니다. 누르면 확인 "서비스를 다시 시작합니다. 실행 중인 세션 <수>개는 최대 15초 기다린 뒤 중단됩니다."(Windows에서 도는 서버면 "…<수>개는 바로 중단됩니다.")와 **예**/**아니오**가 뜹니다. 15초는 실행기가 서비스를 강제로 끝내기 전에 기다리는 시간이라 `DRAIN_SEC` 값과 상관없이 같습니다. 확인이 열린 채 칸을 고치고 **예**를 누르면 확인만 닫히고 다시 시작하지 않습니다. **예**를 누르면 요청을 보내기 전에 "다시 시작하는 중…"으로 바뀌고(요청이 실패하면 오류 문구와 함께 단추로 돌아옵니다) 1초마다 다시 읽습니다. `restartNeeded`가 false인 답이 여섯 번 이어지면 결과를 보입니다. 실행기가 새 시작을 5초 뒤에 확인하고 그때 되돌림 표시를 지우거나 남기므로, 화면은 관문이 답한 뒤 6초쯤 더 기다립니다. 읽기가 실패하거나 `restartNeeded`가 true이면 처음부터 셉니다. 60초 안에 끝나지 않으면 마지막 읽기가 실패했을 때 "서버가 60초 안에 돌아오지 않았습니다. 서버의 로그를 확인하세요."이고, 아니면 마지막 답을 보입니다.
   - 되돌리기: 화면이 청한 다시 시작 뒤 어느 서비스든 5초 안에 끝나면, 실행기는 실패한 파일을 `<설정 파일>.rejected`로 남기고, 파일 전체를 마지막으로 모든 서비스가 뜬 내용으로 되돌리고(그사이 손으로 고친 줄도), 표시 파일 `<설정 파일>.rolledback`을 만든 뒤 한 번 더 띄웁니다. 화면에는 "마지막 저장이 시작 실패로 되돌려졌습니다. 손으로 고친 내용도 함께 되돌렸습니다. 실패한 설정은 <설정 파일>.rejected에 있습니다."가 보입니다. 표시 파일은 다음에 화면이 청한 다시 시작이 성공하면 실행기가 지웁니다. 설정 파일이 지워진 채 청한 다시 시작도 같이 되돌리고, 이때는 읽은 것이 없어 `.rejected`를 만들지 않습니다. 시작한 지 5초가 안 된 때의 요청은 무시됩니다(16장 "안 될 때").
   - API(관리자): `GET /v1/admin/settings`는 `{"managed","restartNeeded","drains","rolledBack"?:{"at","rejected"},"groups":[{"id","label","items":[...]}]}`이고, 항목은 표의 칸(`key`, `kind`, `label`, `help`, `type`, 범위, 기본값)에 `value`(비밀 항목은 대신 `set`)와 `invalid`를 더한 것입니다. 실행기 없이 띄운 관문은 `managed: false`이고 화면은 "이 설치에서는 서버 설정을 화면에서 관리하지 않습니다. 각 서비스의 환경 변수를 서버에서 고칩니다."만 보입니다. `PUT /v1/admin/settings` 본문 `{"values":{"<키>":"<값>" 또는 null}}`(null은 줄 지우기)은 읽기와 같은 모양을 돌려줍니다. 고침 항목이 아니면 400 `<키>: 화면에서 바꿀 수 없는 항목입니다`, 값이 틀리면 400 `<키>: <까닭>`(`정수만 쓸 수 있습니다.`, `<최소>~<최대> 사이여야 합니다.`, `<최소> 이상이어야 합니다.`, `0보다 큰 수여야 합니다.`, `true 또는 false여야 합니다.`, `영문자·숫자·점·밑줄·붙임표만 쓸 수 있고 64자까지입니다.`)이고, 하나라도 틀리면 아무것도 쓰지 않습니다. 고친 내용을 서비스와 같은 방법으로 다시 읽었을 때 요청한 키만 요청한 값이 되고(null이면 없어지고) 다른 키가 모두 그대로가 아니면(따옴표로 묶은 여러 줄 값 안에 키처럼 생긴 줄이 있을 때) 409 `settings file cannot be edited safely here: edit it on the server`이고 아무것도 쓰지 않습니다. 서버에서 파일을 손으로 고칩니다. `POST /v1/admin/settings/restart`는 202 `{"ok":true}`를 보낸 뒤 실행기에 다시 시작을 청합니다. 관리됨이 아니면 `PUT`과 `POST`는 409 `settings are not managed here`입니다.
 
 ### 참고: 프로파일 편집
 
-- 편집 화면은 탭 일곱 개로 나뉘고 한 번에 한 탭만 보입니다: **모델**(사용할 모델, 프로파일 전용 설정), **도구·실행**(도구·실행 설정, Pi 설정), **프롬프트**(시스템 프롬프트, 프롬프트 템플릿), **스킬**, **MCP**(MCP 서버), **확장**(확장, 손으로 넣은 확장), **고급**(profile.json 직접 편집, 프로파일 삭제). 저장하지 않은 변경이 있는 탭에는 이름 옆에 ●가 붙고, 탭을 옮겨도 입력하던 내용은 남습니다. 탭 선택은 주소에 남지 않아 새로 고치면 **모델** 탭으로 돌아갑니다.
+- 편집 화면은 탭 일곱 개로 나뉘고 한 번에 한 탭만 보입니다: **모델**(사용할 모델, 프로파일 전용 설정), **도구·실행**(도구·실행 설정, Pi 설정, 환경 변수와 실행 경로), **프롬프트**(시스템 프롬프트, 프롬프트 템플릿), **스킬**, **MCP**(MCP 서버), **확장**(확장, 손으로 넣은 확장), **고급**(profile.json 직접 편집, 프로파일 삭제). 저장하지 않은 변경이 있는 탭에는 이름 옆에 ●가 붙고, 탭을 옮겨도 입력하던 내용은 남습니다. 탭 선택은 주소에 남지 않아 새로 고치면 **모델** 탭으로 돌아갑니다.
 - 편집 화면에는 "Pi 설정"(`settings.json`의 여섯 값, 칸을 비우면 Pi 기본값), "시스템 프롬프트"(대체/덧붙이기 선택), "프롬프트 템플릿"(목록, 새 템플릿, 삭제)이 있습니다(3장).
 - 각 구역은 저장 단추와 "저장 안 됨" 표시가 따로 있고, 저장하지 않은 채 화면을 떠나면 묻습니다.
 - Pi 1.5 미만 프로파일에서는 Pi 설정과 템플릿이 막혀 있습니다.
 - 컨텍스트 크기보다 요약 토큰의 합이 크면 경고가 뜹니다.
+- **도구·실행** 탭의 "환경 변수와 실행 경로" 묶음은 "환경 변수"와 "실행 경로"를 **환경 변수·실행 경로 저장**으로 함께 저장하고, "비밀 환경 변수"는 **비밀 환경 변수 추가**·**바꾸기**·**지우기**를 누르는 즉시 저장합니다. 비밀 값은 이름과 "설정됨"만 보이고 다시 보이지 않습니다(3장 "참고: 프로파일 환경 변수와 실행 경로"). 이 묶음의 저장하지 않은 변경도 탭의 ●에 더해집니다.
 - 편집 화면 머리의 **실행 중 세션에 바로 적용**은 이 프로파일의 쉬는 세션을 내려 다음 메시지부터 새 설정으로 뜨게 합니다(대화는 이어집니다). 답을 만드는 세션은 건너뛰므로 끝난 뒤 다시 누릅니다.
 - **확장** 탭의 **확장** 칸에서 보관함의 확장에 체크하고 **확장 저장**을 누릅니다(3장 "참고: 확장 보관함"). 안내는 자유 프로파일이면 "자유 프로파일은 모든 도구를 쓰므로 확장이 만든 도구가 바로 켜집니다.", 그 밖에는 "확장이 도구를 만들면 아래 “고급: profile.json 직접 편집”의 tools에 그 이름을 더해야 켜집니다."입니다. Pi 1.5 미만 프로파일에서는 "이 기능은 Pi 1.5 이상 프로파일에서만 쓸 수 있습니다. 이미 붙인 확장은 모두 떼어 저장할 수 있습니다."가 보이고 새로 붙이지는 못합니다. **확장 저장**이나 **스킬 저장** 뒤에는 원본 편집기("고급: profile.json 직접 편집")도 새로 읽습니다(그 편집기를 고치던 중이 아니면). 두 단추는 칸을 읽는 데(보관함 목록과 프로파일 둘 다) 성공하기 전, 바뀐 것이 없을 때, 저장 중("저장하는 중…")에는 꺼집니다. 읽기에 실패한 채 저장하면 빈 목록이 저장되어 붙인 것이 모두 떨어지기 때문입니다.
 - 그 아래 **손으로 넣은 확장**은 `settings.json`의 패키지·확장 경로와 `agent/extensions/`를 읽기 전용으로 보여 주며(`GET /v1/admin/profiles/<이름>/extensions`), 설치되지 않은 것과 상대 경로를 경고합니다(`docs/guide-extensions.md` 4장). 확장 보관함에서 붙인 확장은 여기에 나오지 않습니다. "확장 자동 로드"가 꺼져 있으면 "확장 자동 로드가 꺼져 있어 손으로 넣은 확장(아래 항목)은 읽히지 않습니다. 보관함에서 붙인 확장은 영향이 없습니다"가 보입니다. 도구 설정의 체크 상자 이름은 "확장 자동 로드 (손으로 넣은 확장에만 적용: agent/extensions, settings.json의 extensions·packages)"입니다.
@@ -1872,7 +1928,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
-| `CONTAINER_RUNTIME` | 예 | | `docker`, `podman` 또는 실행 파일 경로. 인자가 필요하면 JSON 문자열 배열: `["sudo","-n","podman"]` (`[`로 시작하면 JSON 배열로 읽습니다) |
+| `CONTAINER_RUNTIME` | 예 | | `docker`, `podman` 또는 실행 파일 경로. 인자가 필요하면 JSON 문자열 배열: `["sudo","-n","podman"]` (`[`로 시작하면 JSON 배열로 읽습니다). 요소가 둘 이상이면 비밀 환경 변수가 있는 프로파일의 세션은 시작을 거절합니다(3장 "참고: 프로파일 환경 변수와 실행 경로") |
 | `CONTAINER_IMAGE` | 예 | | Node 22.19 이상이 든 이미지 |
 | `CONTAINER_NETWORK` | 예 | | `--network` 값 |
 | `CONTAINER_USER` | 아니오 | 서버 계정의 `uid:gid`(Windows에서는 필수) | 컨테이너 안 실행 계정. `<uid>:<gid>` 숫자 모양 |
@@ -1884,6 +1940,8 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 - 필수 셋 중 하나라도 없으면 서버는 뜨지만 컨테이너 프로파일 세션은 422 `container runtime not configured`이고, 서버 로그에 빠진 변수 이름이 남습니다.
 - **모든 에이전트 서버에 같은 컨테이너 설정을 합니다.** 422는 관문이 다른 서버로 다시 보내지 않으므로, 서버마다 설정이 다르면 같은 요청이 서버에 따라 성공하거나 실패합니다.
 - `CONTAINER_MEMORY`·`CONTAINER_PIDS`가 세션 하나의 상한입니다.
+- **프로파일 환경 변수와 `CONTAINER_EXTRA_ARGS`:** `CONTAINER_EXTRA_ARGS`는 서버 전체의 모든 컨테이너 세션에 붙습니다. 프로파일마다 다른 환경 변수와 토큰은 3장 "참고: 프로파일 환경 변수와 실행 경로"로 넣습니다. 비밀이 아닌 `env`는 `-e NAME=VALUE`로, 비밀 환경 변수는 값 없는 `-e NAME`으로 명령줄에 실리고 값은 런타임 클라이언트 프로세스의 환경으로만 넘어갑니다. 감싸는 명령(`["sudo","-n","podman"]`의 `sudo` 기본 설정, `ssh`)은 그 환경을 지울 수 있으므로, `CONTAINER_RUNTIME`의 요소가 둘 이상이면 비밀 환경 변수가 있는 프로파일의 세션 시작을 422로 거절합니다(3장의 오류 표). 비밀 환경 변수를 컨테이너 세션에 쓰려면 rootless 런타임을 직접 실행합니다(`CONTAINER_RUNTIME=podman`). 값 없는 `-e`의 실제 동작은 docker·podman으로 확인하지 않았습니다(`docs/profile-env-cautions.md`).
+- **실행 경로:** 프로파일의 실행 경로(`pathDirs`)가 있으면 컨테이너는 `sh -c '…' sh <폴더들> node …`로 떠서 실행 경로를 이미지의 `PATH` 앞에 붙입니다. 이미지에 `sh`가 있어야 합니다. 실행 경로는 `RUN_PATH_ROOTS` 안이어야 합니다(3장). 컨테이너에는 읽기 전용으로만 연결됩니다.
 
 ### 참고: 연결되는 폴더
 
@@ -1905,6 +1963,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | 스크립트 묶음이 배정된 세션: 도구 확장 파일(`script-tool.ts`)만. 스크립트 뿌리는 연결하지 않습니다(스크립트는 호스트에서 돕니다. 23장) | 읽기 전용 |
 | 확장 보관함에서 붙인 확장: `<NFS>/agent/extension-library/<이름>/`(붙인 것마다. 3장 "참고: 확장 보관함") | 읽기 전용 |
 | 추가 경로와 워크스페이스(19장) | 경로마다 `write` 값대로(읽기 전용 또는 읽기·쓰기) |
+| 프로파일의 실행 경로(`pathDirs`, 3장). 추가 경로나 워크스페이스와 겹치는 실행 경로는 연결하지 않고 세션 시작을 422로 거절합니다(3장 "실행 경로 규칙") | 읽기 전용 |
 
 연결되지 않는 것: 세션 폴더 자체(`meta.json`, `lease.json.N`), 다른 세션, `auth/`, `servers/`. 컨테이너 안에서 이 파일을 고치려는 시도는 실패하고 호스트 파일은 그대로입니다.
 
@@ -2963,7 +3022,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 | 폴더·파일 | 내용 |
 |---|---|
-| `auth/` | `keys.json`, `users.json`(비밀번호 해시), `model-servers.json`(모델 서버 키), `mcp-servers.json`(MCP 토큰), `limits.json`, `subscriptions.json`(구독 로그인 토큰) |
+| `auth/` | `keys.json`, `users.json`(비밀번호 해시), `model-servers.json`(모델 서버 키), `mcp-servers.json`(MCP 토큰), `limits.json`, `subscriptions.json`(구독 로그인 토큰), `profile-secrets.json`(프로파일의 비밀 환경 변수) |
 | `profiles/` | 프로파일. `<프로파일>/agent/models.json`에 모델 서버 접속 키가 들어 있습니다 |
 | `sessions/` | 세션 대화와 `<프로파일>/<id>/uploads/`(첨부 파일), `lease.json.<n>` |
 | `skill-library/` | 스킬 보관함 |
@@ -3040,7 +3099,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
    단일 노드 실행(`start.sh`, 16장)에서는 기본 데이터 폴더가 서버 설치 폴더 안에 있으므로, 루트는 설치 폴더 밖에 둡니다(안에 두면 시작 실패).
 2. 모든 에이전트 서버에 같은 값을 줍니다. 값이 다르면 다른 서버로 넘어간 세션은 그 서버에서 422로 거절됩니다.
 3. 에이전트 서버를 다시 시작합니다. `EXTRA_PATH_ROOTS`는 시작할 때만 읽습니다. 값이 잘못되면(상대 경로, 금지 구역과 겹침, 실제 위치에 경로 구분자 문자가 있음) 서버는 이유를 로그에 남기고 시작 중에 끝납니다.
-4. 프로파일의 `profile.json`에 `extraPaths`를 적거나, 관리 화면의 프로파일 설정에서 경로를 더합니다. 세션에서도 붙이려면 `"allowSessionPaths": true`를 켭니다(화면 "세션에서 경로 추가 허용").
+4. 프로파일의 `profile.json`에 `extraPaths`를 적거나, 관리 화면의 프로파일 설정에서 경로를 더합니다(프로파일의 실행 경로는 이 루트가 아니라 따로 둔 `RUN_PATH_ROOTS` 안에서만 고르고, 두 범위는 겹칠 수 없습니다. 3장 "참고: 프로파일 환경 변수와 실행 경로"). 세션에서도 붙이려면 `"allowSessionPaths": true`를 켭니다(화면 "세션에서 경로 추가 허용").
    ```json
    {
      "extraPaths": [
@@ -3055,7 +3114,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 ### 잘 됐는지 확인하는 방법
 
-- `GET /v1/extra-paths?profile=<프로파일>`이 `{ roots, sessionPaths, container, workspace, free }`를 줍니다. `roots`에 루트가 보이면 서버에 적용된 것입니다.
+- `GET /v1/extra-paths?profile=<프로파일>`이 `{ roots, runPathRoots, sessionPaths, container, workspace, free }`를 줍니다. `roots`에 루트가 보이면 서버에 적용된 것입니다.
 - 그 프로파일로 새 세션을 만들면 시스템 지시에 `[추가 경로]` 목록이 붙고, 에이전트가 그 폴더를 읽을 수 있습니다.
 
 ### 안 될 때
@@ -3084,11 +3143,12 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - `LOCAL_RUN_DIR`(실행 폴더).
 - 에이전트 서버의 설치 폴더(서버 코드와 모든 세션이 읽어 들이는 경로 차단 파일이 있는 폴더).
 - 스크립트 뿌리(`SCRIPT_ROOT`, 기본 `<NFS>/agent/run_script`. 23장). 직접 준 `SCRIPT_ROOT`가 `EXTRA_PATH_ROOTS`와 겹치면 서버가 `SCRIPT_ROOT: …`로 시작하지 않습니다.
+- 실행 경로의 상한(`RUN_PATH_ROOTS`, 3장 "참고: 프로파일 환경 변수와 실행 경로"). 추가 경로와 워크스페이스는 실제 위치가 그 실제 위치와 겹치면(같음, 안, 품음) 세션을 만들 때와 시작할 때마다 422 `extra path "<경로>" is not an existing directory inside an allowed root`입니다. 서버가 뜬 뒤 루트가 링크로 바뀌어도 막힙니다.
 
 운영자는 다음도 루트로 고르지 않습니다.
 - 설치 폴더를 품은 폴더. 서버가 시작할 때 거절합니다.
 - 서비스의 설정 폴더(예: `/etc/agent-platform`, 환경 파일이 있는 곳). 서버가 모르므로 운영자가 지킵니다.
-- 로그 구조화 서비스의 실행 폴더(`WIKI_RUN_DIR`). 이것도 서버가 모르므로 운영자가 지킵니다.
+- 로그 구조화 서비스의 실행 폴더(`WIKI_RUN_DIR`). 에이전트 서버는 자기에게 준 `WIKI_RUN_DIR`(와 이 호스트의 `<임시 폴더>/lot-wiki-run`)만 실행 경로(`RUN_PATH_ROOTS`)에서 막고 추가 경로에서는 모르므로 운영자가 지킵니다. 로그 구조화 서비스에만 `WIKI_RUN_DIR`을 준 설치는 같은 값을 에이전트 서버에도 줍니다.
 
 주의: 설정 폴더나 `WIKI_RUN_DIR`을 루트 안에 두면 세션이 환경 파일의 비밀값이나 모델 키 사본을 읽을 수 있습니다.
 
@@ -3122,7 +3182,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 - `allowSessionPaths`가 `true`이면 사용자가 세션을 만들 때 루트를 고르고 그 아래 경로를 입력합니다(최대 8개, 같은 모양). 프로파일의 8개와 세션의 8개는 따로 셉니다. 같은 폴더를 양쪽에 적으면 하나로 합쳐집니다.
 - 웹과 API에서 세션을 만들 때만 할 수 있습니다. MCP `create_session` 도구로는 붙일 수 없습니다(12장).
-- `GET /v1/extra-paths?profile=<프로파일>`은 호출자가 그 프로파일을 쓸 수 있을 때 `{ roots, sessionPaths, container, workspace, free }`를 돌려줍니다. `sessionPaths`는 서버에 루트가 있고 프로파일의 `allowSessionPaths`가 `true`이며 자유 프로파일이 아닐 때만 `true`입니다. `container`는 그 프로파일이 컨테이너에서 도는지 알려 줍니다. `workspace`는 아래 워크스페이스 절에, `free`는 아래 "자유 프로파일" 절에 있습니다. 에이전트 서버에 `ALLOW_ORCHESTRATION=1`과 `ALLOW_FREE_PROFILES=1`이 둘 다 있으면 `orchestration: true`와 `orchestrate`가 더해집니다(아래 "일 나눠 맡기기"). 아니면 두 칸이 없습니다.
+- `GET /v1/extra-paths?profile=<프로파일>`은 호출자가 그 프로파일을 쓸 수 있을 때 `{ roots, runPathRoots, sessionPaths, container, workspace, free }`를 돌려줍니다. `runPathRoots`는 그 에이전트 서버의 `RUN_PATH_ROOTS`(실행 경로의 상한, 3장)이고 비어 있으면 실행 경로를 쓸 수 없습니다. `sessionPaths`는 서버에 루트가 있고 프로파일의 `allowSessionPaths`가 `true`이며 자유 프로파일이 아닐 때만 `true`입니다. `container`는 그 프로파일이 컨테이너에서 도는지 알려 줍니다. `workspace`는 아래 워크스페이스 절에, `free`는 아래 "자유 프로파일" 절에 있습니다. 에이전트 서버에 `ALLOW_ORCHESTRATION=1`과 `ALLOW_FREE_PROFILES=1`이 둘 다 있으면 `orchestration: true`와 `orchestrate`가 더해집니다(아래 "일 나눠 맡기기"). 아니면 두 칸이 없습니다.
 - `POST /v1/sessions`는 `extraPaths` 필드를 받습니다. 세션의 추가 경로는 요청에만 있고, 세션 응답(`POST`·`GET /v1/sessions`, 이름·모델 바꾸기의 답, MCP `list_sessions`·`create_session`)에는 담기지 않습니다. 응답에는 `workspace`가 그대로 남습니다. 에이전트 서버와 `meta.json`은 경로를 그대로 저장하고 씁니다.
 - `allowSessionPaths`를 나중에 끄면, 그 설정으로 만들어진 세션은 다음 시작 때 422 `this profile no longer takes session paths; create a new session`으로 거절됩니다. 그 세션은 새로 만들어야 합니다.
 
@@ -3218,7 +3278,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 경로 차단 확장(`path-guard.ts`)을 싣지 않습니다. 읽기·쓰기 경로와 셸 명령 글을 검사하지 않습니다. 확장(`extensions/subagent`)이 띄우는 자식 Pi에도 경로 차단이 없습니다.
 - Pi에 `--tools *`를 넘겨 등록된 도구가 모두 켜집니다. `tools`는 쓰이지 않고 `allowShellWithoutContainer`가 없어도 됩니다. MCP 서버와 스크립트 묶음은 배정한 것만 있습니다.
 - 프로파일의 `extraPaths`, `allowSessionPaths`, `sessionWorkspace`는 쓰이지 않습니다. 세션을 만들 때 `extraPaths`를 보내면 400 `this profile does not take session paths`입니다.
-- 워크스페이스는 `sessionWorkspace`와 `EXTRA_PATH_ROOTS`에 상관없이 받습니다. 있는 절대 경로 폴더면 어디든 됩니다(금지 구역 검사 없음). 시스템 지시에 `[추가 경로]` 묶음은 붙지 않습니다. MCP `create_session`은 여전히 워크스페이스를 받지 않습니다.
+- 워크스페이스는 `sessionWorkspace`와 `EXTRA_PATH_ROOTS`에 상관없이 받습니다(실행 경로 상한만 예외). 있는 절대 경로 폴더면 어디든 됩니다(금지 구역 검사 없음). 다만 `RUN_PATH_ROOTS` 안(같은 폴더 포함)이면 422 `workspace "<경로>" is inside RUN_PATH_ROOTS`입니다(그 범위를 품는 상위 폴더는 됩니다). 세션의 셸은 경로 차단이 없어 서버 계정이 쓸 수 있는 곳 어디에나 쓰므로, 실행 경로 폴더는 서버 계정이 쓰지 못하게 둡니다(3장). 시스템 지시에 `[추가 경로]` 묶음은 붙지 않습니다. MCP `create_session`은 여전히 워크스페이스를 받지 않습니다.
 - 기본 작업 폴더는 그대로입니다(세션 폴더, lot 세션은 lot 결과 폴더).
 - `--no-approve`는 그대로라 작업 폴더의 프로젝트 파일(`.pi`)은 자동으로 싣지 않습니다.
 - `GET /v1/extra-paths?profile=<프로파일>` 응답의 `free`가 `true`입니다(프로파일이 `"free": true`이고 그 서버에 `ALLOW_FREE_PROFILES=1`이 있을 때). 이때 `workspace`는 `true`, `sessionPaths`는 `false`입니다. 웹 채팅 화면은 세션 머리에 "자유" 표시를 보여 주고, 새 세션 칸에서 작업 폴더를 절대 경로로 받습니다.
@@ -4221,7 +4281,8 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 - **시작 카드:** **설정** → **시작 카드**에서 카드(제목, 설명, 보낼 글, 프로파일)를 더하고 저장합니다. 빈 채팅 아래에 지금 프로파일에 맞는 카드가 6장까지 보이고, 누르면 보낼 글이 입력 칸에 들어갑니다(보내지는 않습니다). 카드는 데이터 폴더의 `app\start-cards.json`에 있고 이 PC에만 있습니다. 내보내기와 가져오기로 다른 PC에 옮깁니다. 파일이 깨졌으면 카드가 없는 것으로 보이고 **시작 카드**에 까닭이 보이며, 다음에 저장할 때까지 그 파일은 덮어쓰지 않습니다.
 - **찾아보기:** 폴더 경로를 적는 여덟 칸(세션 묶음과 새 세션의 워크스페이스, 세션 추가 경로, 관리 화면 라이브러리의 자료 위치, 프로파일의 추가할 경로) 옆의 **찾아보기**가 Windows 폴더 선택 창을 띄웁니다. 직접 적어도 됩니다. 상위 폴더 아래의 하위 경로 칸에서 그 밖의 폴더를 고르면 넣지 않고 "고른 폴더가 <상위 폴더> 안에 있지 않습니다."를 보입니다.
 - 앱은 켤 때마다 `cowork.env`의 `WEB_DIR`을 설치 폴더의 `resources\app-web`으로 씁니다. 그 폴더에 `index.html`이 없으면(지워졌거나 설치 파일에서 빠짐) `WEB_DIR` 줄을 지우고, 창에는 웹 화면이 뜹니다. 앱 화면과 웹 화면 중 하나를 고르는 설정은 없습니다.
-- **구독 로그인:** **관리** → **모델 서버** 맨 위의 구역 "구독 로그인"에서 웹 화면과 같이 로그인합니다(3장 "참고: 구독 로그인"). "로그인 페이지 열기"는 PC의 기본 브라우저로 열립니다. 앱은 관문과 에이전트 서버를 같은 Windows 계정으로 돌리므로, 셸 도구가 있는 세션과 자유 프로파일 `free`의 세션은 토큰 파일(`nfs\agent\auth\subscriptions.json`)을 읽을 수 있습니다(`docs/subscription-login-cautions.md`).
+- **구독 로그인:** **관리** → **모델 서버** 맨 위의 구역 "구독 로그인"에서 웹 화면과 같이 로그인합니다(3장 "참고: 구독 로그인"). "로그인 페이지 열기"는 PC의 기본 브라우저로 열립니다. 앱은 관문과 에이전트 서버를 같은 Windows 계정으로 돌리므로, 셸 도구가 있는 세션과 자유 프로파일 `free`의 세션은 토큰 파일(`nfs\agent\auth\subscriptions.json`)을 읽을 수 있습니다(`docs/subscription-login-cautions.md`). 프로파일의 비밀 환경 변수 파일(`profile-secrets.json`, 같은 폴더)도 같습니다(`docs/profile-env-cautions.md`).
+- **환경 변수와 실행 경로:** 프로파일 편집 **도구·실행** 탭의 "환경 변수와 실행 경로" 묶음은 웹 화면과 같습니다(3장 "참고: 프로파일 환경 변수와 실행 경로"). 앱은 `RUN_PATH_ROOTS`를 정하지 않으므로 처음에는 "서버의 RUN_PATH_ROOTS 설정이 비어 있어 실행 경로를 쓸 수 없습니다."가 보입니다. 실행 경로를 쓰려면 `cowork.env`에 `RUN_PATH_ROOTS=<폴더>`(Windows는 `;`로 이음) 줄을 손으로 더하고 앱을 다시 켭니다. 앱은 자기가 정하는 키만 고쳐 쓰므로 이 줄은 남습니다. 서버 설정 화면에서는 이 값이 파일 전용이라 고칠 수 없습니다. 자유 프로파일 `free`도 실행 경로에는 이 값이 필요합니다. 앱의 `free` 세션은 경로 차단 없이 Windows 사용자 계정 권한으로 돌아 그 폴더에도 쓸 수 있습니다(`docs/desktop-app-cautions.md`).
 - 웹 화면에 새로 생긴 기능은 앱 화면에 저절로 오지 않습니다(`docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md`). 앱 화면에서 확인한 기능과 확인하지 못한 기능은 `desktop/web/docs/parity.md`에 있습니다.
 - 서버 설치(1장부터 16장, `start.bat`·`start.sh`)는 `WEB_DIR`을 쓰지 않으므로 늘 웹 화면입니다.
 

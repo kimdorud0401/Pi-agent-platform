@@ -23,6 +23,11 @@ let sessionId = arg("--session-id") ?? "fake-id";
 const forkFile = arg("--fork");
 const failState = sessionId.includes("failstate"), ignoreAbort = sessionId.includes("ignoreabort");
 if (sessionId.includes("failstart")) { process.stderr.write("fatal: bad agent dir\n"); process.exit(1); }
+// Profile env FAKE_PI_STDERR=<NAME>: "<NAME>=<its value>" goes to stderr at start (a Pi that echoes its environment); with
+// FAKE_PI_FAIL=exit it then exits 1, with FAKE_PI_FAIL=state get_state fails with that line as its error.
+const echoed = process.env.FAKE_PI_STDERR ? `${process.env.FAKE_PI_STDERR}=${process.env[process.env.FAKE_PI_STDERR] ?? ""}` : "";
+if (echoed) process.stderr.write(`${echoed}\n`);
+if (echoed && process.env.FAKE_PI_FAIL === "exit") process.exit(1);
 const messages = [];
 let file;
 let hanging = false;
@@ -76,6 +81,7 @@ function handle(c) {
   const ok = (command, data) => out({ id: c.id, type: "response", command, success: true, ...(data === undefined ? {} : { data }) });
   switch (c.type) {
     case "get_state":
+      if (echoed && process.env.FAKE_PI_FAIL === "state") return out({ id: c.id, type: "response", command: "get_state", success: false, error: `bad environment ${echoed}` });
       if (failState) return out({ id: c.id, type: "response", command: "get_state", success: false, error: "bad model" });
       return ok("get_state", { sessionId, sessionFile: file, messageCount: messages.length, model: { ...model } });
     case "set_model":
@@ -194,7 +200,9 @@ function handle(c) {
         out({ type: "message_end", message: { role: "assistant", stopReason: "error" } });
         return settle();
       }
-      const text = m.startsWith("응답이 정해진 형식에") ? '{"ok":true}' : m === "__model__" ? `model: ${model.provider}/${model.id}` : `echo: ${m}`; // format-retry prompt gets a valid JSON answer
+      // "__env__A,B" answers "env: {"A":<value or null>,"B":...}" from this process's environment.
+      const envText = m.startsWith("__env__") ? `env: ${JSON.stringify(Object.fromEntries(m.slice(7).split(",").map((k) => [k, process.env[k] ?? null])))}` : undefined;
+      const text = m.startsWith("응답이 정해진 형식에") ? '{"ok":true}' : m === "__model__" ? `model: ${model.provider}/${model.id}` : envText ?? `echo: ${m}`; // format-retry prompt gets a valid JSON answer
       for (const delta of ["echo: ", m]) out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta } });
       if (m === "__tool__" || m === "__toolfail__") {
         out({ type: "tool_execution_start", toolCallId: "t1", toolName: "read", args: {} });

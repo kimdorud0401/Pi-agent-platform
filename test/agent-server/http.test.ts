@@ -10,6 +10,7 @@ import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import { ResponseFormatError } from "../../src/agent-server/session-runner.ts";
 import { paths } from "../../src/shared/paths.ts";
+import { encodeSecrets, SECRETS_HEADER, SECRETS_REV_HEADER } from "../../src/shared/profile-env.ts";
 
 const TOKEN = "secret-token";
 const H = { "x-internal-token": TOKEN, "x-caller-subject": "alice" };
@@ -33,6 +34,7 @@ function fake(send?: (...a: any[]) => Promise<any>) {
     abort: rec("abort", async () => {}),
     remove: rec("remove", async () => {}),
     scriptBundles: rec("scriptBundles", async () => ["b1", "b2"]),
+    setProfileSecrets: rec("setProfileSecrets", () => {}),
   };
   return { manager, calls };
 }
@@ -454,6 +456,37 @@ test("x-subscription: handed to the relay once the session is owned, never on ot
   const app2 = build(g, { relay });
   assert.equal((await post(app2, "/internal/sessions/p1/s1/messages", { message: "hi" }, h)).statusCode, 409);
   assert.equal(got.length, 1);
+});
+
+test("x-profile-env: taken on message and history once owned (absent: an empty set), ignored when bad, never elsewhere, never in the log", async () => {
+  const value = encodeSecrets({ GH_TOKEN: "ghp-LEAKCHECK-made-up" })!;
+  let logged = "";
+  const f = fake(async (_p, _i, _m, opts) => { opts.onOwned?.(); return { text: "hi" }; });
+  f.manager.history = async (_p: string, _i: string, _n: boolean, _l: boolean, onOwned?: () => void) => { onOwned?.(); return []; };
+  const app = build(f, { logger: { level: "trace", stream: { write: (s: string) => void (logged += s) } } });
+  const taken = () => f.calls.filter((c) => c.m === "setProfileSecrets").map((c) => c.args);
+  const h = { ...H, [SECRETS_HEADER]: value };
+  assert.equal((await post(app, "/internal/sessions/p1/s1/messages", { message: "hi" }, h)).statusCode, 200);
+  assert.equal((await app.inject({ method: "GET", url: "/internal/sessions/p1/s1/messages", headers: h })).statusCode, 200);
+  assert.deepEqual(taken(), [["p1", { GH_TOKEN: "ghp-LEAKCHECK-made-up" }, undefined], ["p1", { GH_TOKEN: "ghp-LEAKCHECK-made-up" }, undefined]]); // no revision: an older gateway
+  await app.inject({ method: "PUT", url: "/internal/sessions/p1/s1/model", headers: h, payload: { model: "a/b" } });
+  await app.inject({ method: "GET", url: "/internal/sessions/p1/s1", headers: h });
+  assert.equal(taken().length, 2); // other routes never take it
+  assert.equal((await post(app, "/internal/sessions/p1/s1/messages", { message: "hi" })).statusCode, 200);
+  assert.deepEqual(taken()[2], ["p1", {}, undefined]); // no header: the profile has none now
+  assert.equal((await post(app, "/internal/sessions/p1/s1/messages", { message: "hi" }, { ...h, [SECRETS_REV_HEADER]: "1765000000000" })).statusCode, 200);
+  assert.deepEqual(taken()[3], ["p1", { GH_TOKEN: "ghp-LEAKCHECK-made-up" }, 1765000000000]); // the revision goes to the manager, which drops an older one
+  for (const bad of ["%%%", encodeSecrets({ PATH: "x" } as any) ?? "x", Buffer.from('{"A":"a\\nb"}').toString("base64")]) {
+    assert.equal((await post(app, "/internal/sessions/p1/s1/messages", { message: "hi" }, { ...H, [SECRETS_HEADER]: bad })).statusCode, 200); // the message still runs
+  }
+  for (const rev of ["0", "-1", "1e3", "1".repeat(16)]) await post(app, "/internal/sessions/p1/s1/messages", { message: "hi" }, { ...h, [SECRETS_REV_HEADER]: rev }); // not a revision: nothing taken
+  assert.equal(taken().length, 4);
+  assert.ok(logged.includes("profile secrets hand-off ignored"));
+  assert.ok(!logged.includes("LEAKCHECK") && !logged.includes(value));
+  // Another server owns the session: nothing is taken.
+  const g = fake(async () => { throw new NotOwnerError("other:1"); });
+  assert.equal((await post(build(g), "/internal/sessions/p1/s1/messages", { message: "hi" }, h)).statusCode, 409);
+  assert.deepEqual(g.calls.filter((c) => c.m === "setProfileSecrets"), []);
 });
 
 test("GET .../tasks는 맡긴 일 목록을 돌려주고, /internal/health는 ALLOW_ORCHESTRATION일 때만 orchestration을 알린다", async () => {

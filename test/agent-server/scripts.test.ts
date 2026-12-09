@@ -198,7 +198,7 @@ test("scriptRootFrom: 비우면 기본 위치, 직접 준 값은 절대 경로�
   assert.throws(() => scriptRootFrom(root, "/nfs", [path.join(root, "b1")]), /overlaps/);
 });
 
-test("에이전트 서버는 잘못 준 SCRIPT_ROOT와 SCRIPT_TIMEOUT_SEC로 시작하지 않는다", () => {
+test("에이전트 서버는 잘못 준 SCRIPT_ROOT, RUN_PATH_ROOTS, SCRIPT_TIMEOUT_SEC로 시작하지 않는다", () => {
   const { base, root } = setup();
   const main = path.resolve(import.meta.dirname, "../../src/agent-server/main.ts");
   const run = (extra: Record<string, string>) => spawnSync(process.execPath, [main], {
@@ -210,6 +210,15 @@ test("에이전트 서버는 잘못 준 SCRIPT_ROOT와 SCRIPT_TIMEOUT_SEC로 시
     [{ SCRIPT_ROOT: path.join(base, "missing") }, /is not an existing folder/],
     [{ SCRIPT_ROOT: path.join(root, "b1"), EXTRA_PATH_ROOTS: root }, /SCRIPT_ROOT: .* overlaps EXTRA_PATH_ROOTS/],
     [{ SCRIPT_ROOT: root, LIBRARY_ROOTS: path.join(root, "b1") }, /SCRIPT_ROOT: .* overlaps/],
+    // RUN_PATH_ROOTS stays apart from every writable range, either direction (the run-path range is never handed to a session).
+    [{ EXTRA_PATH_ROOTS: path.join(base, "e"), RUN_PATH_ROOTS: path.join(base, "e", "r") }, /RUN_PATH_ROOTS: .* overlaps EXTRA_PATH_ROOTS, LIBRARY_ROOTS or SCRIPT_ROOT/],
+    [{ EXTRA_PATH_ROOTS: path.join(base, "e", "r"), RUN_PATH_ROOTS: path.join(base, "e") }, /RUN_PATH_ROOTS: .* overlaps EXTRA_PATH_ROOTS/],
+    [{ LIBRARY_ROOTS: path.join(base, "l"), RUN_PATH_ROOTS: path.join(base, "l") }, /RUN_PATH_ROOTS: .* overlaps/],
+    [{ SCRIPT_ROOT: root, RUN_PATH_ROOTS: path.join(root, "b1") }, /RUN_PATH_ROOTS: .* overlaps/],
+    [{ RUN_PATH_ROOTS: path.join(base, "nfs", "agent", "t") }, /RUN_PATH_ROOTS: .* overlaps a folder that must stay private/],
+    // The log structurer's run folder (copies of model keys), set or its default under the temp folder.
+    [{ WIKI_RUN_DIR: path.join(base, "w"), RUN_PATH_ROOTS: path.join(base, "w", "r") }, /RUN_PATH_ROOTS: .* overlaps a folder that must stay private/],
+    [{ TMPDIR: base, TEMP: base, TMP: base, RUN_PATH_ROOTS: path.join(base, "lot-wiki-run") }, /RUN_PATH_ROOTS: .* overlaps a folder that must stay private/],
     [{ SCRIPT_TIMEOUT_SEC: "0" }, /SCRIPT_TIMEOUT_SEC must be an integer between 1 and 86400/],
     [{ DRAIN_SEC: "3601" }, /DRAIN_SEC must be an integer between 0 and 3600, got "3601"/],
   ] as const) {

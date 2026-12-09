@@ -12,6 +12,7 @@ import { ProfileLibraryExtensions } from "./ProfileLibraryExtensions.tsx";
 import { ProfileSkills } from "./ProfileSkills.tsx";
 import { ProfileMcp } from "./ProfileMcp.tsx";
 import { ProfileSettings } from "./ProfileSettings.tsx";
+import { ProfileEnv } from "./ProfileEnv.tsx";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
 import { Browse } from "../Browse.tsx";
 import { PageHeader } from "../ui.tsx";
@@ -120,7 +121,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [keyReview, setKeyReview] = useState(false);
   const [runtime, setRuntime] = useState<{ ok: boolean; version: string }>({ ok: true, version: "" });
   const [tf, setTf] = useState<ToolsForm>(toolsOf(null));
-  const [xp, setXp] = useState<{ roots: string[]; orchestration?: boolean } | null>(null); // orchestration: the server allows handing tasks out (absent: off)
+  const [xp, setXp] = useState<{ roots: string[]; runPathRoots?: string[]; orchestration?: boolean } | null>(null); // orchestration: the server allows handing tasks out (absent: off)
   const [np, setNp] = useState(""), [npw, setNpw] = useState(false);
   // Script bundle folders the agent servers report; undefined while loading, null when they could not be fetched.
   const [bundles, setBundles] = useState<string[] | null | undefined>(undefined);
@@ -128,7 +129,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   useEffect(() => {
     let live = true;
     setXp(null);
-    api<{ roots: string[]; orchestration?: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(name)}`).then((x) => { if (live) setXp(x); }, () => { if (live) setXp(null); });
+    api<{ roots: string[]; runPathRoots?: string[]; orchestration?: boolean }>(`/v1/extra-paths?profile=${encodeURIComponent(name)}`).then((x) => { if (live) setXp(x); }, () => { if (live) setXp(null); });
     return () => { live = false; };
   }, [name]);
   const [pick, setPick] = useState<Pick>({ sel: {}, def: "" });
@@ -140,7 +141,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [mode, setMode] = useState<Mode>("replace");
   const [appendText, setAppendText] = useState("");
   const [minfo, setMinfo] = useState<Detail["models"]>([]);
-  const [dSet, setDSet] = useState(false), [dPrm, setDPrm] = useState(false), [dSkl, setDSkl] = useState(false), [dLx, setDLx] = useState(false), [dMcp, setDMcp] = useState(false);
+  const [dSet, setDSet] = useState(false), [dPrm, setDPrm] = useState(false), [dSkl, setDSkl] = useState(false), [dLx, setDLx] = useState(false), [dMcp, setDMcp] = useState(false), [dEnv, setDEnv] = useState(false);
   const [orig, setOrig] = useState({ json: "", sys: "", mode: "replace", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)), pick: JSON.stringify({ sel: {}, def: "" }) });
   const [test, setTest] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false });
   const [delAsk, setDelAsk] = useState(false);
@@ -184,7 +185,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   }, [runtime.version]);
   const allServers = [...servers, ...asServers(subs)];
   const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys || mode !== orig.mode, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
-  const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm || dSkl || dLx || dMcp;
+  const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm || dSkl || dLx || dMcp || dEnv;
   // Sections stay mounted while their tab is hidden, so unsaved input survives a tab switch.
   const [tab, setTab] = useState<"model" | "tools" | "prompt" | "skills" | "mcp" | "ext" | "adv">("model");
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
@@ -271,7 +272,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       {err && <p role="alert" className="alert">{err}</p>}
       {msg && <p role="status" className="status">{msg}</p>}
       <nav className="ptabs" aria-label="프로파일 설정 분류">
-        {([["model", "모델", dPick || dModel], ["tools", "도구·실행", dTools || dSet], ["prompt", "프롬프트", dSys || dPrm], ["skills", "스킬", dSkl], ["mcp", "MCP", dMcp], ["ext", "확장", dLx], ["adv", "고급", dJson]] as const).map(([k, label, d]) => (
+        {([["model", "모델", dPick || dModel], ["tools", "도구·실행", dTools || dSet || dEnv], ["prompt", "프롬프트", dSys || dPrm], ["skills", "스킬", dSkl], ["mcp", "MCP", dMcp], ["ext", "확장", dLx], ["adv", "고급", dJson]] as const).map(([k, label, d]) => (
           <button key={k} type="button" aria-current={tab === k ? "page" : undefined} onClick={() => setTab(k)}>{label}{d && <span className="dot" title="저장 안 됨" aria-label="저장 안 됨"> ●</span>}</button>
         ))}
       </nav>
@@ -352,6 +353,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
           : <button className="primary">도구·실행 설정 저장</button>}</div>
       </form>
       <ProfileSettings base={base} pi15={pi15} reasoning={minfo.some((m) => m.reasoning)} contextWindow={minfo.find((m) => m.ref === pick.def)?.contextWindow} onDirty={setDSet} />
+      <ProfileEnv name={name} roots={xp ? xp.runPathRoots ?? [] : null} onDirty={setDEnv} onSaved={() => load("none")} />
       </div>
       <div className="editor tabpane" hidden={tab !== "prompt"}>
       <section className="editor" aria-label="시스템 프롬프트">

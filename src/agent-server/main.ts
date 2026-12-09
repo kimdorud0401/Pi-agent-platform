@@ -10,7 +10,7 @@ import { createRelay } from "./subscription-relay.ts";
 import { SessionManager } from "./session-manager.ts";
 import { pruneUsage } from "./usage.ts";
 import { scriptRootFrom } from "./scripts.ts";
-import { extraForbidden, parseExtraRoots } from "../shared/extra-paths.ts";
+import { extraForbidden, parseExtraRoots, parseRunPathRoots } from "../shared/extra-paths.ts";
 import { checkWikiRoots } from "../shared/wiki-roots.ts";
 import { createLibrary } from "../shared/library.ts";
 import { paths } from "../shared/paths.ts";
@@ -58,6 +58,11 @@ let scriptRoot = "";
   const p = paths(env.NFS_ROOT!, env.LOG_ROOT!);
   try { scriptRoot = scriptRootFrom(env.SCRIPT_ROOT, env.NFS_ROOT!, [...extraPathRoots, ...libraryRoots, localRunDir, p.sessionsBase, p.profilesRoot, p.logRoot, p.lotsRoot, p.libraryRoot, p.codeRoot]); } catch (e) { fail((e as Error).message); }
 }
+// Run paths (profile pathDirs): their own range, apart from every folder a session can be given for writing (EXTRA_PATH_ROOTS, its own folders)
+// and from the log structurer's run folder (copies of model keys), set or default, as the gateway lists them.
+const wikiRunDirs = [env.WIKI_RUN_DIR, path.join(os.tmpdir(), "lot-wiki-run")].filter((d): d is string => !!d).map((d) => path.resolve(d));
+let runPathRoots: string[] = [];
+try { runPathRoots = parseRunPathRoots(env.RUN_PATH_ROOTS, [...forbidden, ...wikiRunDirs], [...extraPathRoots, ...libraryRoots, ...(scriptRoot ? [scriptRoot] : [])]); } catch (e) { fail((e as Error).message); }
 const scriptTimeoutSec = editInt("SCRIPT_TIMEOUT_SEC");
 const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: [...forbidden, scriptRoot], scriptRoot, anySource: libraryAnySource, log: (m) => app.log.warn(m) });
 // Code repositories: unset CODE_REPOS_FILE keeps everything as before; a set but broken one stops the server.
@@ -78,7 +83,7 @@ const orchestration = env.ALLOW_ORCHESTRATION === "1"
 const relay = createRelay({ log: (m) => app.log.warn(m) });
 const manager = new SessionManager({ relay,
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
-  localRunDir, extraPathRoots, scriptRoot, scriptTimeoutSec, adapters: { pi: piAdapter },
+  localRunDir, extraPathRoots, runPathRoots, wikiRunDirs, scriptRoot, scriptTimeoutSec, adapters: { pi: piAdapter },
   container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), library, allowFreeProfiles: env.ALLOW_FREE_PROFILES === "1",
   ...(orchestration ? { orchestration } : {}),
 });

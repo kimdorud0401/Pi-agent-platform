@@ -92,3 +92,15 @@ export function errText(e: unknown): string {
   if (x.status === 403) return x.message === CROSS_SITE ? crossSiteText(globalThis.location?.origin ?? "") : "권한이 없습니다 (403)";
   return x.message ?? String(e);
 }
+
+// Profile environment variables, run paths and secret environment variables (admin). Secret values go out only in putSecret and are never read back.
+const profileUrl = (name: string) => `/v1/admin/profiles/${encodeURIComponent(name)}`;
+export const putProfileEnv = (name: string, body: { env: Record<string, string>; pathDirs: string[] }) =>
+  api<{ env: Record<string, string>; pathDirs: string[] }>(`${profileUrl(name)}/env`, { method: "PUT", body });
+export const secretNames = (name: string) => api<{ names: string[] }>(`${profileUrl(name)}/secrets`).then((r) => r.names);
+export const putSecret = (name: string, variable: string, value: string) =>
+  api<{ names: string[] }>(`${profileUrl(name)}/secrets/${encodeURIComponent(variable)}`, { method: "PUT", body: { value } }).then((r) => r.names);
+export const deleteSecret = (name: string, variable: string) =>
+  api<{ names: string[] }>(`${profileUrl(name)}/secrets/${encodeURIComponent(variable)}`, { method: "DELETE" }).then((r) => r.names);
+// All of them, also an entry the gateway can no longer read (the way out of its "not valid in the secrets file" answer).
+export const clearSecrets = (name: string) => api<{ names: string[] }>(`${profileUrl(name)}/secrets`, { method: "DELETE" }).then((r) => r.names);

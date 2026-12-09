@@ -102,3 +102,5 @@ export const putSecret = (name: string, variable: string, value: string) =>
   api<{ names: string[] }>(`${profileUrl(name)}/secrets/${encodeURIComponent(variable)}`, { method: "PUT", body: { value } }).then((r) => r.names);
 export const deleteSecret = (name: string, variable: string) =>
   api<{ names: string[] }>(`${profileUrl(name)}/secrets/${encodeURIComponent(variable)}`, { method: "DELETE" }).then((r) => r.names);
+// All of them, also an entry the gateway can no longer read (the way out of its "not valid in the secrets file" answer).
+export const clearSecrets = (name: string) => api<{ names: string[] }>(`${profileUrl(name)}/secrets`, { method: "DELETE" }).then((r) => r.names);

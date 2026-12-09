@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, deleteSecret, errText, putProfileEnv, putSecret, secretNames } from "../api.ts";
+import { api, clearSecrets, deleteSecret, errText, putProfileEnv, putSecret, secretNames } from "../api.ts";
 import { Confirm } from "./Confirm.tsx";
-import { ENV_MAX, PATH_DIRS_MAX, emptyForm, envErrText, formError, formOf, secretError, toEnvBody } from "./profile-env-form.ts";
+import { ENV_MAX, PATH_DIRS_MAX, emptyForm, envErrOf, formError, formOf, secretError, toEnvBody } from "./profile-env-form.ts";
 import type { EnvForm } from "./profile-env-form.ts";
 
 // Environment variables and run paths (one save: the endpoint replaces both) and secret environment variables (each action saves at once).
@@ -18,15 +18,19 @@ export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; ro
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const load = useCallback(() => Promise.all([api<{ profileJson?: { env?: unknown; pathDirs?: unknown } | null }>(`/v1/admin/profiles/${encodeURIComponent(name)}`), secretNames(name)]).then(([d, s]) => {
-    const n = formOf(d.profileJson); setF(n); setOrig(JSON.stringify(n)); setSecrets(s); setLoaded(true);
-  }, (e) => setErr(envErrText(errText(e)))), [name]);
+  // The secrets could not be listed (the form above still works); clear: the gateway's 422 for this profile's bad entry, which "모두 지우기" repairs.
+  const [broken, setBroken] = useState<{ text: string; clear: boolean } | null>(null);
+  const load = useCallback(() => Promise.all([api<{ profileJson?: { env?: unknown; pathDirs?: unknown } | null }>(`/v1/admin/profiles/${encodeURIComponent(name)}`),
+    secretNames(name).then((s) => ({ s }), (e: unknown) => ({ e }))]).then(([d, r]) => {
+    const n = formOf(d.profileJson); setF(n); setOrig(JSON.stringify(n)); setSecrets("s" in r ? r.s : []);
+    setBroken("e" in r ? { text: envErrOf(r.e, errText), clear: (r.e as { status?: number }).status === 422 } : null); setLoaded(true);
+  }, (e) => setErr(envErrOf(e, errText))), [name]);
   useEffect(() => { load(); }, [load]);
   const dEnv = JSON.stringify(f) !== orig, dSecret = Object.values(chg).some(Boolean) || nn !== "" || nv !== "";
   useEffect(() => { onDirty(dEnv || dSecret); }, [dEnv, dSecret, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   const noRoots = roots !== null && roots.length === 0;
-  const run = async (fn: () => Promise<void>) => { setErr(""); setMsg(""); setBusy(true); try { await fn(); } catch (e) { setErr(envErrText(errText(e))); } finally { setBusy(false); } };
+  const run = async (fn: () => Promise<void>) => { setErr(""); setMsg(""); setBusy(true); try { await fn(); } catch (e) { setErr(envErrOf(e, errText)); } finally { setBusy(false); } };
   const bad = formError(f, secrets);
   const saveEnv = (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,6 +47,7 @@ export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; ro
     });
   };
   const rm = (variable: string) => run(async () => { setSecrets(await deleteSecret(name, variable)); setAsk(""); setChg(({ [variable]: _, ...rest }) => rest); setMsg("지웠습니다. 다음에 시작하는 세션부터 반영됩니다"); });
+  const clearAll = () => run(async () => { setSecrets(await clearSecrets(name)); setAsk(""); setBroken(null); setChg({}); setMsg("지웠습니다. 다음에 시작하는 세션부터 반영됩니다"); });
   const row = (i: number, p: Partial<EnvForm["rows"][number]>) => setF({ ...f, rows: f.rows.map((r, j) => (j === i ? { ...r, ...p } : r)) });
   const dir = (i: number, v: string) => setF({ ...f, dirs: f.dirs.map((d, j) => (j === i ? v : d)) });
   return (
@@ -88,7 +93,11 @@ export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; ro
               ? <Confirm text={`${s}을(를) 지울까요?`} yes={() => void rm(s)} no={() => setAsk("")} />
               : <button type="button" className="sm danger" aria-label={`${s} 지우기`} onClick={() => setAsk(s)}>지우기</button>}
           </div>))}
-        {!secrets.length && <p className="muted">비밀 환경 변수가 없습니다</p>}
+        {broken && <p role="alert" className="alert">{broken.text}</p>}
+        {broken?.clear && (ask === "*"
+          ? <Confirm text="이 프로파일의 비밀 환경 변수를 모두 지울까요? 지운 값은 다시 넣어야 합니다" yes={() => void clearAll()} no={() => setAsk("")} />
+          : <button type="button" className="sm danger" onClick={() => setAsk("*")}>비밀 환경 변수 모두 지우기</button>)}
+        {!secrets.length && !broken && <p className="muted">비밀 환경 변수가 없습니다</p>}
         <div className="actions">
           <input aria-label="새 비밀 환경 변수 이름" placeholder="GH_TOKEN" value={nn} onChange={(e) => setNn(e.target.value)} />
           <input type="password" autoComplete="off" aria-label="새 비밀 환경 변수 값" placeholder="값" value={nv} onChange={(e) => setNv(e.target.value)} />

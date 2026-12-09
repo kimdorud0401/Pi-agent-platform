@@ -12,19 +12,31 @@ import { encodeSecrets, ENV_MAX, ENV_VALUE_MAX, ENV_VALUE_RULE, envNameError, en
 import type { AdminHelpers } from "./admin.ts";
 import { profileLock } from "./profile-refs.ts";
 
-type All = Record<string, Record<string, string>>;
+// Profile -> entry as read; an entry is checked only when its own profile uses it (entryOf), so one bad entry stops no other profile.
+type All = Record<string, unknown>;
 export const SECRETS_FILE_ERROR = "profile secrets file cannot be read";
+// Fixed text: the shape rule's own reason would quote a hand-edited name, which may be a pasted value.
+export const SECRETS_ENTRY_ERROR = "the secret environment variables of this profile are not valid in the secrets file; clear them and enter them again";
 const corrupt = () => Object.assign(new Error(SECRETS_FILE_ERROR), { statusCode: 503 });
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-// A corrupt file is never read as empty and never overwritten: every read and write fails until an operator fixes it (as subscriptions.json).
+// A file that is not JSON or not an object is never read as empty and never overwritten: every read and write fails until an
+// operator fixes it (as subscriptions.json).
 async function readAll(file: string): Promise<All> {
   let text: string;
   try { text = await readFile(file, "utf8"); } catch (e: any) { if (e?.code === "ENOENT") return {}; throw corrupt(); }
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { throw corrupt(); }
-  if (!isObj(raw) || !Object.values(raw).every((v) => envShape(v) === null)) throw corrupt();
-  return raw as All;
+  if (!isObj(raw)) throw corrupt();
+  return raw;
+}
+
+// The profile's own entry ({} when it has none; own keys only: a profile may be named "constructor"); 422 when it breaks the rules.
+export function entryOf(all: All, profile: string): Record<string, string> {
+  if (!Object.hasOwn(all, profile)) return {};
+  const s = all[profile];
+  if (envShape(s) !== null) throw Object.assign(new Error(SECRETS_ENTRY_ERROR), { statusCode: 422 });
+  return s as Record<string, string>;
 }
 
 export type SecretsStore = {
@@ -32,7 +44,7 @@ export type SecretsStore = {
   get(profile: string): Promise<Record<string, string> | undefined>; // undefined: the profile has none
   // fn runs inside the file's lock; a returned map replaces the file. Lock order: this lock first, then profileLock inside.
   update<T>(fn: (all: All) => Promise<{ write?: All; result: T }>): Promise<T>;
-  drop(profile: string): Promise<void>;
+  drop(profile: string): Promise<void>; // the profile's whole entry, valid or not
 };
 
 export function profileSecretsStore(p: ReturnType<typeof paths>): SecretsStore {
@@ -44,7 +56,7 @@ export function profileSecretsStore(p: ReturnType<typeof paths>): SecretsStore {
   }, { waitMs: 20_000 });
   return {
     file,
-    get: async (profile) => { const s = (await readAll(file))[profile]; return s && Object.keys(s).length ? s : undefined; },
+    get: async (profile) => { const s = entryOf(await readAll(file), profile); return Object.keys(s).length ? s : undefined; },
     update,
     drop: (profile) => update(async (all) => {
       if (!Object.hasOwn(all, profile)) return { result: undefined };
@@ -86,7 +98,7 @@ export function registerProfileEnv(v1: FastifyInstance, h: AdminHelpers, store: 
       const { env: _e, pathDirs: _d, ...rest } = pj;
       const next = { ...rest, ...(Object.keys(env).length ? { env } : {}), ...(pathDirs.length ? { pathDirs } : {}) };
       validateProfile(name, next, dir); // 422 with the rule that failed, before anything is written
-      const both = Object.keys(env).find((k) => Object.hasOwn(all[name] ?? {}, k));
+      const both = Object.keys(env).find((k) => Object.hasOwn(entryOf(all, name), k));
       if (both) throw fail(409, `${both} is already a secret environment variable of this profile`);
       await writeJson(join(dir, "profile.json"), next);
       return { result: undefined };
@@ -111,7 +123,7 @@ export function registerProfileEnv(v1: FastifyInstance, h: AdminHelpers, store: 
     return store.update(async (all) => profileLock(dir, async () => {
       const pj = await profileJson(dir);
       if (isObj(pj.env) && Object.hasOwn(pj.env, v)) throw fail(409, `${v} is already a plain environment variable of this profile`);
-      const next = { ...all[name], [v]: req.body.value };
+      const next = { ...entryOf(all, name), [v]: req.body.value };
       if (Object.keys(next).length > ENV_MAX) throw fail(422, `a profile has at most ${ENV_MAX} secret environment variables`);
       if (encodeSecrets(next) === null) throw fail(422, `the secret environment variables of this profile would not fit in the ${SECRETS_MAX}-character hand-off`);
       return { write: { ...all, [name]: next }, result: { names: Object.keys(next).sort() } };
@@ -125,10 +137,21 @@ export function registerProfileEnv(v1: FastifyInstance, h: AdminHelpers, store: 
     req.audit = { target: name, id: v };
     await dirOf(name);
     return store.update(async (all) => {
-      const { [v]: _gone, ...left } = all[name] ?? {};
+      const cur = entryOf(all, name);
+      const { [v]: _gone, ...left } = cur;
       const { [name]: _old, ...others } = all;
-      const write = !Object.hasOwn(all[name] ?? {}, v) ? undefined : Object.keys(left).length ? { ...all, [name]: left } : others;
+      const write = !Object.hasOwn(cur, v) ? undefined : Object.keys(left).length ? { ...all, [name]: left } : others;
       return { ...(write ? { write } : {}), result: { names: Object.keys(left).sort() } };
     });
+  });
+
+  // All of the profile's secrets at once, also an entry that breaks the rules (hand-edited, or a name a later release reserves):
+  // the screen's way out of SECRETS_ENTRY_ERROR without editing the file.
+  v1.delete<{ Params: { name: string } }>("/admin/profiles/:name/secrets", opts(), async (req) => {
+    assertName("profile", req.params.name);
+    req.audit = { target: req.params.name };
+    await dirOf(req.params.name);
+    await store.drop(req.params.name);
+    return { names: [] };
   });
 }

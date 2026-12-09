@@ -83,5 +83,13 @@ export function envErrText(m: string): string {
   if (m.includes("at most 20 secret environment variables")) return `비밀 환경 변수는 프로파일당 ${ENV_MAX}개까지입니다`;
   if (m.includes("-character hand-off")) return "비밀 환경 변수의 값이 너무 길어 세션에 넘길 수 없습니다. 값을 줄이거나 다른 비밀 환경 변수를 지우세요";
   if (m.includes("profile secrets file cannot be read")) return "비밀 환경 변수 저장 파일을 읽을 수 없습니다. 서버 운영자에게 알리세요";
+  if (m.startsWith("the secret environment variables of this profile are not valid")) return "이 프로파일의 비밀 환경 변수가 저장 파일에서 규칙에 맞지 않습니다(손으로 고친 이름이나 새로 예약된 이름일 수 있습니다). 모두 지운 뒤 다시 넣으세요";
   return m;
+}
+
+/** The text for a failed call: an answer envErrText knows (also a 503, which errText alone turns into "try later"), else errText's. */
+export function envErrOf(e: unknown, errText: (e: unknown) => string): string {
+  const m = (e as { message?: unknown } | null)?.message;
+  const t = typeof m === "string" ? envErrText(m) : undefined;
+  return t !== undefined && t !== m ? t : envErrText(errText(e));
 }

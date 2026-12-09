@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, test } from "node:test";
-import { deleteSecret, putProfileEnv, putSecret, secretNames, attachStream, history, sendStream } from "../../web/src/api.ts";
+import { clearSecrets, deleteSecret, putProfileEnv, putSecret, secretNames, attachStream, history, sendStream } from "../../web/src/api.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -125,7 +125,8 @@ test("프로파일 환경 변수 API: 경로, 메서드, 본문, 이름 인코�
   assert.deepEqual(await secretNames("a b"), ["B_TOKEN"]);
   assert.deepEqual(await putSecret("a b", "B_TOKEN", "made-up"), ["B_TOKEN"]);
   assert.deepEqual(await deleteSecret("a b", "B_TOKEN"), ["B_TOKEN"]);
-  assert.deepEqual(seen.map((s) => [s.method, s.url]), [["PUT", "/v1/admin/profiles/a%20b/env"], ["GET", "/v1/admin/profiles/a%20b/secrets"], ["PUT", "/v1/admin/profiles/a%20b/secrets/B_TOKEN"], ["DELETE", "/v1/admin/profiles/a%20b/secrets/B_TOKEN"]]);
+  assert.deepEqual(await clearSecrets("a b"), ["B_TOKEN"]);
+  assert.deepEqual(seen.map((s) => [s.method, s.url]), [["PUT", "/v1/admin/profiles/a%20b/env"], ["GET", "/v1/admin/profiles/a%20b/secrets"], ["PUT", "/v1/admin/profiles/a%20b/secrets/B_TOKEN"], ["DELETE", "/v1/admin/profiles/a%20b/secrets/B_TOKEN"], ["DELETE", "/v1/admin/profiles/a%20b/secrets"]]);
   assert.deepEqual(JSON.parse(seen[0]!.body!), { env: { X: "1" }, pathDirs: ["/d"] });
   assert.deepEqual(JSON.parse(seen[2]!.body!), { value: "made-up" });
   assert.equal(seen[3]!.body, undefined);

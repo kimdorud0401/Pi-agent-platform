@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { envErrText, formError, formOf, nameError, secretError, toEnvBody } from "../../web/src/admin/profile-env-form.ts";
+import { api, errText } from "../../web/src/api.ts";
+import { envErrOf, envErrText, formError, formOf, nameError, secretError, toEnvBody } from "../../web/src/admin/profile-env-form.ts";
 
 test("이름 규칙: 대문자·숫자·_ 만, 예약 이름 거절", () => {
   assert.equal(nameError("MY_VAR1"), null);
@@ -46,4 +47,19 @@ test("envErrText: 관문의 영어 답을 한국어로, 모르는 답은 그대�
   assert.match(envErrText("a profile has at most 20 secret environment variables"), /20개/);
   assert.match(envErrText("profile secrets file cannot be read"), /읽을 수 없습니다/);
   assert.equal(envErrText("something else"), "something else");
+});
+
+test("envErrOf: what the screen shows for a failed call, through api() and errText as the component calls it", async () => {
+  const real = globalThis.fetch;
+  const fail = async (status: number, error: string) => {
+    globalThis.fetch = async () => Response.json({ error }, { status });
+    try { await api("/v1/admin/profiles/p/secrets"); } catch (e) { return envErrOf(e, errText); } finally { globalThis.fetch = real; }
+    throw new Error("no failure");
+  };
+  assert.match(await fail(503, "profile secrets file cannot be read"), /저장 파일을 읽을 수 없습니다/); // a 503 errText alone would make "try later"
+  assert.equal(await fail(503, "agent server unavailable"), "잠시 후 다시 시도하세요 (503)");
+  assert.match(await fail(422, "the secret environment variables of this profile are not valid in the secrets file; clear them and enter them again"), /모두 지운 뒤/);
+  assert.match(await fail(422, "the secret environment variables of this profile would not fit in the 6144-character hand-off"), /너무 길어/);
+  assert.equal(await fail(403, "admin only"), "권한이 없습니다 (403)");
+  assert.equal(await fail(400, "something else"), "something else");
 });

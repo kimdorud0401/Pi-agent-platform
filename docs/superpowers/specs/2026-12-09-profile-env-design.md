@@ -81,13 +81,13 @@
 
 ### 3. 실행 경로 규칙
 
-- 범위는 에이전트 서버의 파일 설정 `RUN_PATH_ROOTS`다(Q11). `EXTRA_PATH_ROOTS`와 같은 모양(절대 경로를 OS 경로 구분자로 이음)과 같은 금지 구역 검사(`parseExtraRoots`)이고, 비우면 실행 경로가 꺼진다. 그에 더해 각 폴더가 `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `SCRIPT_ROOT`의 폴더를 포함하거나 그 안에 있으면 에이전트 서버가 시작하지 않는다(`extra-paths.ts`의 `parseRunPathRoots`, `RUN_PATH_ROOTS: "<경로>" overlaps EXTRA_PATH_ROOTS, LIBRARY_ROOTS or SCRIPT_ROOT`). 금지 구역이나 로그 구조화 서비스의 실행 폴더(`WIKI_RUN_DIR`와 기본값 `<임시 폴더>/lot-wiki-run`, 관문의 `runDirs`와 같음)와 겹치면 `RUN_PATH_ROOTS: "<경로>" overlaps a folder that must stay private`.
+- 범위는 에이전트 서버의 파일 설정 `RUN_PATH_ROOTS`다(Q11). `EXTRA_PATH_ROOTS`와 같은 모양(절대 경로를 OS 경로 구분자로 이음)과 같은 금지 구역 검사(`parseExtraRoots`)이고, 비우면 실행 경로가 꺼진다. 그에 더해 각 폴더가 `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `SCRIPT_ROOT`의 폴더를 포함하거나 그 안에 있으면 에이전트 서버가 시작하지 않는다(`extra-paths.ts`의 `parseRunPathRoots`, `RUN_PATH_ROOTS: "<경로>" overlaps EXTRA_PATH_ROOTS, LIBRARY_ROOTS or SCRIPT_ROOT`). 금지 구역이나 에이전트 서버에 준 `WIKI_RUN_DIR`(와 이 호스트의 `<임시 폴더>/lot-wiki-run`. 관문은 관문에 준 값으로 같은 검사를 함)와 겹치면 `RUN_PATH_ROOTS: "<경로>" overlaps a folder that must stay private`. 로그 구조화 서비스에만 `WIKI_RUN_DIR`을 준 설치는 같은 값을 에이전트 서버에도 줘야 한다.
   - 왜: 실행 경로는 `PATH` 맨 앞이라, 세션이 그 안에 쓸 수 있으면 `git` 같은 이름의 프로그램을 심어 같은 실행 경로를 쓰는 모든 프로파일의 세션을 가로챌 수 있다. 처음 설계(Q8)는 실행 경로를 추가 경로와 같은 `EXTRA_PATH_ROOTS` 안에서 골라, 다른 프로파일의 세션이 같은 폴더를 쓰기 추가 경로나 워크스페이스로 받을 수 있었다(보안 검토 1번).
   - `LIBRARY_ROOTS`와 `SCRIPT_ROOT`는 세션에 읽기 전용이지만, 라이브러리 원본은 사람과 다른 프로그램이 채우고 스크립트는 서버 계정 권한으로 세션 격리 밖에서 돌므로 조건 없이 겹침을 막는다.
   - 세션이 쓰기로 받는 폴더는 모두 `EXTRA_PATH_ROOTS` 안(워크스페이스, 그룹 워크스페이스, 자식 세션이 물려받는 부모의 워크스페이스, 세션 추가 경로, 프로파일 `extraPaths`)이거나 금지 구역 안(세션 폴더와 `uploads`, 실행 복사본, 코드 저장소 작업 폴더, lot 폴더)이므로 실행 경로 안에 있을 수 없다. 자유 프로파일의 워크스페이스는 아무 폴더나 되므로 `RUN_PATH_ROOTS` 안(같은 폴더 포함)이면 422 `workspace "<경로>" is inside RUN_PATH_ROOTS`로 거절한다(범위를 품는 상위 폴더는 된다).
   - 자유 프로파일 세션은 경로 차단이 없어 서버 계정이 쓸 수 있는 곳 어디에나 쓴다. 셸 도구가 있는 계정 격리 세션도 경로 차단이 명령 글만 보므로 스크립트를 거쳐 서버 계정 권한으로 쓸 수 있다. 그래서 `RUN_PATH_ROOTS`의 폴더는 서버 계정이 쓸 수 없게 다른 계정 소유로 두라고 안내한다(주의사항 문서).
 - 저장할 때(관문)는 모양만 본다: 절대 경로, 1024자까지, 제어 문자와 `PATH` 구분자(리눅스 `:`, 윈도우 `;`) 없음, 중복 없음, 10개까지. `RUN_PATH_ROOTS`는 에이전트 서버마다 있는 설정이기 때문이다.
-- 세션 프로세스를 띄울 때마다 에이전트 서버가 확인한다(`confinement.ts`의 `runPaths`). 있는 폴더이고, 실제 경로가 `RUN_PATH_ROOTS` 안이며 금지 구역, 등록된 자료 라이브러리 `source`, 로그 구조화 서비스의 실행 폴더, 실제 `EXTRA_PATH_ROOTS` 밖이어야 한다(추가 경로와 같은 검사를 다른 범위로). 반대로 워크스페이스와 추가 경로(쓰기·읽기 모두, 실행 경로가 없는 프로파일도)는 만들 때와 시작할 때 실제 경로가 실제 `RUN_PATH_ROOTS`와 겹치면 `extra path "<경로>" is not an existing directory inside an allowed root`로 거절한다. 시작 검사는 설정의 경로를 한 번 비교하므로, 서버가 뜬 뒤 루트가 링크가 되어 두 범위가 같은 실제 폴더가 되는 경우를 이 검사가 막는다. 아니면 그 세션은 시작하지 않고 422로 까닭을 알린다:
+- 세션 프로세스를 띄울 때마다 에이전트 서버가 확인한다(`confinement.ts`의 `runPaths`). 있는 폴더이고, 실제 경로가 `RUN_PATH_ROOTS` 안이며 금지 구역, 등록된 자료 라이브러리 `source`, 에이전트 서버에 준 `WIKI_RUN_DIR`, 실제 `EXTRA_PATH_ROOTS` 밖이어야 한다(추가 경로와 같은 검사를 다른 범위로). 반대로 워크스페이스와 추가 경로(쓰기·읽기 모두, 실행 경로가 없는 프로파일도)는 만들 때와 시작할 때 실제 경로가 실제 `RUN_PATH_ROOTS`와 겹치면 `extra path "<경로>" is not an existing directory inside an allowed root`로 거절한다. 시작 검사는 설정의 경로를 한 번 비교하므로, 서버가 뜬 뒤 루트가 링크가 되어 두 범위가 같은 실제 폴더가 되는 경우를 이 검사가 막는다. 아니면 그 세션은 시작하지 않고 422로 까닭을 알린다:
   - `RUN_PATH_ROOTS`가 없으면 `run paths are not enabled on this server (RUN_PATH_ROOTS)`. `EXTRA_PATH_ROOTS` 안이어도 마찬가지다.
   - 그 밖은 폴더마다 `run path "<경로>" is not an existing directory inside an allowed root`(어느 까닭인지는 말하지 않는다).
   - 방어로, 경로 차단이 있는 세션의 실행 경로가 그 세션이 쓸 수 있는 폴더(세션 폴더, 실행 복사본, 쓰기 추가 경로, 워크스페이스)와 겹치면 `run path "<경로>" overlaps a folder this session can write`(`session-start.ts`). 위 두 검사가 먼저 막으므로 이 문구가 나는 설정은 알려진 것이 없다. 자유 프로파일 세션은 이 검사를 하지 않는다(어디에나 쓰므로 뜻이 없고, 범위를 품는 워크스페이스를 막지 않으려고).
@@ -161,7 +161,7 @@
 - 최종 리뷰 뒤: 화면은 비밀 이름 목록을 읽지 못한 동안 "비밀 환경 변수 추가"를 끄고 "다시 읽기"를 보이며, 저장 중에는 환경 변수·실행 경로 칸을 잠근다.
 - 최종 리뷰 뒤: 비밀 값은 프로파일 폴더의 철자에만 붙는다. 대소문자를 가리지 않는 저장소에서 다른 철자로 부른 비밀 엔드포인트·`PUT …/env`·프로파일 삭제는 404 `profile "<이름>" not found`, 넘겨주기와 원본 편집기의 겹침 검사는 폴더의 철자로 찾는다(`profile-env.ts`의 `storedName`). 다른 철자로 지운 프로파일의 비밀이 남아 같은 철자의 세션에 넘어가던 길을 막는다.
 - 최종 리뷰 뒤: 넘겨주기에 리비전(`x-profile-env-rev`)을 더해, 늦게 도착한 오래된 넘겨주기가 지운 값을 되살리지 못하게 했다(5절).
-- 최종 리뷰 뒤: 두 범위의 떨어짐을 세션을 만들고 시작할 때마다 실제 경로로도 본다(실행 경로는 실제 `EXTRA_PATH_ROOTS`와, 워크스페이스·추가 경로는 실제 `RUN_PATH_ROOTS`와). 리뷰어가 정션으로 같은 폴더를 만들어 확인한 길이다. 로그 구조화 서비스의 실행 폴더(`WIKI_RUN_DIR`, 기본값)를 실행 경로와 `RUN_PATH_ROOTS`의 금지 구역에 더했다.
+- 최종 리뷰 뒤: 두 범위의 떨어짐을 세션을 만들고 시작할 때마다 실제 경로로도 본다(실행 경로는 실제 `EXTRA_PATH_ROOTS`와, 워크스페이스·추가 경로는 실제 `RUN_PATH_ROOTS`와). 리뷰어가 정션으로 같은 폴더를 만들어 확인한 길이다. 에이전트 서버에 준 `WIKI_RUN_DIR`(와 이 호스트의 기본값)를 실행 경로와 `RUN_PATH_ROOTS`의 금지 구역에 더했다.
 
 ## 알려진 한계 (주의사항 문서 `docs/profile-env-cautions.md`에 적었다)
 

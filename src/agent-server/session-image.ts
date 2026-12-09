@@ -17,8 +17,11 @@ const MAGIC: Record<string, (b: Buffer) => boolean> = {
   "image/jpeg": (b) => startsWith(b, "\xff\xd8\xff"),
   "image/gif": (b) => startsWith(b, "GIF87a") || startsWith(b, "GIF89a"),
   "image/webp": (b) => startsWith(b, "RIFF") && startsWith(b, "WEBP", 8),
-  "image/svg+xml": (b) => SVG_START.test(b.toString("utf8")),
+  // Only the first 256 KB (the screen's SVG limit): the pattern overflows the regexp stack on a comment of megabytes (an SVG starting later is refused).
+  "image/svg+xml": (b) => SVG_START.test(b.subarray(0, 256 * 1024).toString("utf8")),
 };
+// Windows device names (CON, NUL, COM1, …) name a device in any folder and with any extension; refused on every platform.
+const DEVICE = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i;
 const notFound = () => Object.assign(new Error("image not found"), { statusCode: 404 }); // one answer for every failure: no probing
 const tooBig = () => Object.assign(new Error("image is larger than 8 MB"), { statusCode: 413 });
 
@@ -28,6 +31,7 @@ const tooBig = () => Object.assign(new Error("image is larger than 8 MB"), { sta
 export async function readSessionImage(cwd: string, extra: string[], raw: string): Promise<{ type: string; bytes: Buffer }> {
   const win = process.platform === "win32";
   if (raw.length > 4096 || raw.includes("\0") || /^[\\/]{2}/.test(raw) || (win && raw.replace(/^[a-z]:/i, "").includes(":"))) throw notFound();
+  if (raw.split(/[\\/]/).some((c) => DEVICE.test(c))) throw notFound();
   const abs = path.resolve(cwd, raw);
   const type = TYPES[path.extname(abs).toLowerCase()];
   if (!type) throw notFound();
@@ -46,12 +50,16 @@ export async function readSessionImage(cwd: string, extra: string[], raw: string
     const now = allowed(again) ? await fs.promises.stat(again, { bigint: true }).catch(() => null) : null;
     if (!now || now.dev !== st.dev || now.ino !== st.ino) throw notFound();
     if (st.size > IMAGE_MAX) throw tooBig();
-    const buf = Buffer.allocUnsafe(IMAGE_MAX + 1); // one byte past the limit tells a file that grew after the fstat
+    const size = Number(st.size);
+    const buf = Buffer.allocUnsafe(size + 1); // one byte past the fstat size tells a file that grew after it
     let n = 0;
     for (let r; n < buf.length && (r = (await fh.read(buf, n, buf.length - n, null)).bytesRead) > 0;) n += r;
     if (n > IMAGE_MAX) throw tooBig();
-    const bytes = Buffer.from(buf.subarray(0, n));
-    if (!MAGIC[type]!(bytes)) throw notFound();
+    if (n > size) throw notFound(); // grew while read: not the file that was checked
+    const bytes = buf.subarray(0, n);
+    let ok = false;
+    try { ok = MAGIC[type]!(bytes); } catch {} // every failure of the check is the same 404
+    if (!ok) throw notFound();
     return { type, bytes };
   } finally {
     await fh.close().catch(() => {});

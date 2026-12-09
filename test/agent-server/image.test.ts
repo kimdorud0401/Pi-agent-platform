@@ -222,3 +222,47 @@ test("image: 작업 폴더 세션은 그 폴더가 상대 경로의 기준", asy
   assert.equal((await get("chart.png")).statusCode, 200);
   notFound(await get("own.png"), "session folder");
 });
+
+test("image: 버퍼는 파일 크기만큼만 잡고, 확인한 뒤 커진 파일은 404", async (t) => {
+  const ws = scratch();
+  w(path.join(ws, "ok.png"), PNG);
+  const sizes: number[] = [], alloc = Buffer.allocUnsafe;
+  t.mock.method(Buffer, "allocUnsafe", (n: number) => { sizes.push(n); return alloc(n); });
+  assert.equal(await status(readSessionImage(ws, [], "ok.png")), 200);
+  assert.ok(sizes.includes(PNG.length + 1), String(sizes));
+  assert.ok(sizes.every((n) => n < IMAGE_MAX), String(sizes));
+  t.mock.restoreAll();
+  // The fstat says 4 bytes but the file holds more: it grew after the check.
+  const orig = fs.promises.open;
+  t.mock.method(fs.promises, "open", async (...a: Parameters<typeof orig>) => {
+    const h = await orig(...a), stat = h.stat.bind(h);
+    h.stat = (async (o: fs.StatOptions) => Object.assign(await stat(o as never), { size: 4n })) as unknown as typeof h.stat;
+    return h;
+  });
+  assert.equal(await status(readSessionImage(ws, [], "ok.png")), 404);
+});
+
+test("image: 앞 주석이 8 MB 가까운 SVG도 500이 아니라 404 (앞 256 KB만 본다)", async () => {
+  const e = await setup();
+  w(path.join(e.ws, "huge.svg"), "<!--" + "x".repeat(IMAGE_MAX - 100) + "--><svg></svg>");
+  notFound(await e.img("huge.svg"), "huge comment");
+  w(path.join(e.ws, "late.svg"), "<!--" + "x".repeat(256 * 1024) + "--><svg></svg>");
+  notFound(await e.img("late.svg"), "svg starts after 256 KB");
+});
+
+test("image: Windows 장치 이름이 든 경로는 어느 플랫폼에서나 파일 시스템을 부르기 전에 404", async (t) => {
+  const real = t.mock.method(fs.realpathSync, "native", () => { throw new Error("no filesystem call expected"); });
+  const open = t.mock.method(fs.promises, "open", async () => { throw new Error("no filesystem call expected"); });
+  const stat = t.mock.method(fs.promises, "stat", async () => { throw new Error("no filesystem call expected"); });
+  const cwd = path.join(tmpdir(), "never-read");
+  for (const p of ["con.png", "CON.png", "nul.svg", "out/AUX.png", "out\\prn\\a.png", "Com1.tar.png", "lpt9..png", "con .png", "con. .png", "LPT³.png", "dir/nul/x.gif"]) {
+    assert.equal(await status(readSessionImage(cwd, [], p)), 404, p);
+  }
+  assert.equal(real.mock.callCount() + open.mock.callCount() + stat.mock.callCount(), 0);
+  t.mock.restoreAll();
+  const ws = scratch();
+  for (const name of ["console.png", "con1.png", "com0.png", "nulls.png", "acon.png"]) {
+    w(path.join(ws, name), PNG);
+    assert.equal(await status(readSessionImage(ws, [], name)), 200, name);
+  }
+});

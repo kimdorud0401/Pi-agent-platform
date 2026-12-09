@@ -17,7 +17,7 @@ const tmp = () => mkdtempSync(path.join(tmpdir(), "pi-adapter-"));
 
 const profile = (agentDir: string, model = "internal/m"): Profile => ({
   name: "p", agent: "pi", runtimeVersion: "1.5.2", model, tools: ["read", "grep", "find", "ls"], isolation: "account",
-  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], extensions: [], free: false, orchestrate: false, subscriptionRefs: [], idleTimeoutSec: 600, agentDir,
+  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], extensions: [], free: false, orchestrate: false, subscriptionRefs: [], env: {}, pathDirs: [], idleTimeoutSec: 600, agentDir,
 });
 const mkSpec = (cliPath: string, over: Partial<StartSpec> = {}): StartSpec => {
   const root = tmp();
@@ -133,6 +133,30 @@ test("piEnv는 서버 환경변수를 물려주지 않음", () => {
   assert.equal(piEnv({ ...spec, writeRoots: [] }).AGENT_WRITE_ROOTS, path.delimiter); // 빈 목록도 넘긴다(가드가 모두 거부)
   assert.equal(piEnv({ ...spec, fileWriteRoots: ["/s"] }).AGENT_FILE_WRITE_ROOTS, "/s");
   assert.equal(piEnv(spec).AGENT_FILE_WRITE_ROOTS, undefined);
+});
+
+test("piEnv: profile env and secrets added, run paths first on PATH in order, server variables untouched", () => {
+  const spec = fakeSpec({ secretEnv: { GH_TOKEN: "ghp-made-up" }, pathDirs: ["/r1", "/r2"] });
+  spec.profile = { ...spec.profile, env: { HTTP_PROXY: "http://p:3128", GH_TOKEN: "plain-loses" } };
+  const env = piEnv(spec), plain = piEnv({ ...spec, secretEnv: undefined, pathDirs: undefined, profile: { ...spec.profile, env: {} } });
+  assert.equal(env.HTTP_PROXY, "http://p:3128");
+  assert.equal(env.GH_TOKEN, "ghp-made-up"); // a secret wins over a hand-edited plain variable of the same name
+  assert.equal(env.PATH, ["/r1", "/r2", process.env.PATH].join(path.delimiter));
+  for (const k of Object.keys(plain)) if (k !== "PATH") assert.equal(env[k], plain[k], k);
+  assert.equal(plain.PATH, process.env.PATH); // no run paths: PATH as before
+});
+
+test("fake Pi receives the env a session spec gives it", async () => {
+  const spec = fakeSpec({ secretEnv: { GH_TOKEN: "ghp-made-up" }, pathDirs: [path.resolve("/run-path-x")] });
+  spec.profile = { ...spec.profile, env: { HTTP_PROXY: "http://p:3128" } };
+  const h = await piAdapter.start(spec);
+  try {
+    const got = JSON.parse((await h.send("__env__GH_TOKEN,HTTP_PROXY,PATH,SECRET_NOT_SET", () => {})).slice(5));
+    assert.equal(got.GH_TOKEN, "ghp-made-up");
+    assert.equal(got.HTTP_PROXY, "http://p:3128");
+    assert.equal(got.PATH.split(path.delimiter)[0], path.resolve("/run-path-x"));
+    assert.equal(got.SECRET_NOT_SET, null);
+  } finally { await h.stop(); }
 });
 
 test("send는 글 조각을 흘리고 최종 답을 돌려줌", async () => {

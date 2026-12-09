@@ -65,6 +65,7 @@ export function createSessionStart(cfg: StartConfig) {
     }
     // Free, session paths and the workspace are decided in confinement.ts, before any copying; here the answer is only copied into the spec.
     const { unconfined, extra } = await confinement.forStart(profile, meta);
+    const runDirs = await confinement.runPaths(profile); // a missing or out-of-range run path fails the start with its reason
     if (unconfined) cfg.log?.(`session ${profile.name}/${meta.id} started as a free profile: no path guard, every tool`);
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
@@ -132,6 +133,7 @@ export function createSessionStart(cfg: StartConfig) {
       libCats.push(c);
     }
     allowedRoots.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]));
+    allowedRoots.push(...runDirs); // read-only: run paths are never write roots
     // A stopped wiki that left folders behind stays readable and is marked as not updated.
     // opendir stops at the first directory: a category may hold tens of thousands of entries.
     const hasItems = async (d: string) => {
@@ -172,7 +174,7 @@ export function createSessionStart(cfg: StartConfig) {
         libBlock = `\n[자료 라이브러리]\nlot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.\n${lines.join("\n")}\n`;
       }
     }
-    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}) };
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}), ...(runDirs.length ? { pathDirs: runDirs } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
       const mounts: Mount[] = [
@@ -192,6 +194,8 @@ export function createSessionStart(cfg: StartConfig) {
         if (!had) mounts.push({ path: x.path, readOnly: !x.write });
         else if (x.write) had.readOnly = false;
       }
+      // A run path that is already mounted (an extra path, the workspace) keeps that mount and its write setting.
+      for (const d of runDirs) if (!mounts.some((m) => m.path === d)) mounts.push({ path: d, readOnly: true });
       spec.container = { config: setup, mounts, log: cfg.log };
     }
     if (codeNames.length) {

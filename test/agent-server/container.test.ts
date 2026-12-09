@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
 import {
-  cleanupContainers, containerArgs, containerName, hash8, parseContainerEnv, removeContainer, type ContainerConfig, type Mount,
+  cleanupContainers, containerArgs, containerName, hash8, parseContainerEnv, removeContainer, RUN_PATH_SH, type ContainerConfig, type Mount,
 } from "../../src/agent-server/container.ts";
 import { piEnv } from "../../src/agent-server/pi-adapter.ts";
 import type { Profile } from "../../src/shared/profile.ts";
@@ -17,7 +17,7 @@ const cfg: ContainerConfig = {
 };
 const profile: Profile = {
   name: "p", agent: "pi", runtimeVersion: "1", model: "internal/m", tools: ["read"], isolation: "container",
-  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], extensions: [], free: false, orchestrate: false, subscriptionRefs: [], idleTimeoutSec: 600, agentDir: "/a",
+  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], extensions: [], free: false, orchestrate: false, subscriptionRefs: [], env: {}, pathDirs: [], idleTimeoutSec: 600, agentDir: "/a",
 };
 const mkSpec = (mounts: Mount[], config = cfg): StartSpec => ({
   profile, cliPath: "/rt/cli.js", agentDir: "/a", sessionDir: "/s", sessionId: "s1", cwd: "/s/pi",
@@ -44,6 +44,47 @@ test("containerArgs: 전체 형태", () => {
     "img", "node", "/rt/cli.js", "--mode", "rpc",
   ].map((x) => (x === "N" ? containerName(c, "p", "s1") : x)));
   assert.ok(!args.some((a) => a.startsWith("PATH=")));
+});
+
+test("containerArgs: profile env as NAME=VALUE, secrets as a bare -e NAME, run paths through sh with the folders as an argument", () => {
+  const spec = { ...mkSpec([]), profile: { ...profile, env: { HTTP_PROXY: "http://p:3128" } }, secretEnv: { GH_TOKEN: "ghp-made-up-secret" }, pathDirs: ["/opt/a b", '/opt/q"$x'] };
+  const env = piEnv(spec);
+  const args = containerArgs(spec, cfg, env, ["node", "/rt/cli.js", "--mode", "rpc"]);
+  assert.ok(!args.join("\n").includes("ghp-made-up-secret"), "no secret value on the command line");
+  assert.equal(args[args.indexOf("GH_TOKEN") - 1], "-e");
+  assert.ok(args.includes("HTTP_PROXY=http://p:3128"));
+  assert.ok(!args.some((a) => a.startsWith("PATH=")));
+  assert.deepEqual(args.slice(args.indexOf("img")), ["img", "sh", "-c", RUN_PATH_SH, "sh", '/opt/a b:/opt/q"$x', "node", "/rt/cli.js", "--mode", "rpc"]);
+  // A secret wins over a plain variable of the same name (only a hand-edited profile.json can have both): one bare -e.
+  const both = { ...spec, profile: { ...spec.profile, env: { GH_TOKEN: "plain" } } };
+  const b = containerArgs(both, cfg, piEnv(both), ["node"]);
+  assert.deepEqual(b.filter((a) => a.startsWith("GH_TOKEN")), ["GH_TOKEN"]);
+});
+
+test("containerArgs: no env, secrets or run paths: the very list from before the feature", () => {
+  const spec = mkSpec([{ path: "/rt", readOnly: true }]);
+  const before = (env: Record<string, string>, command: string[]) => [ // the list as containerArgs built it before profile env
+    "run", "-i", "--rm", "--name", containerName(cfg, "p", "s1"), "--label", `agent-server=${cfg.serverTag}`, "--init", "--stop-timeout", "0", "--user", cfg.user, "--network", cfg.network,
+    "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", cfg.memory, "--pids-limit", String(cfg.pids),
+    "-v", "/rt:/rt:ro", "-w", spec.cwd, "-e", "HOME=/tmp", ...Object.entries(env).filter(([k]) => k !== "PATH").flatMap(([k, v]) => ["-e", `${k}=${v}`]), cfg.image, ...command,
+  ];
+  for (const s of [spec, { ...spec, secretEnv: undefined, pathDirs: [] }]) assert.deepEqual(containerArgs(s, cfg, piEnv(s), ["node", "x"]), before(piEnv(spec), ["node", "x"]));
+});
+
+// The wrapper as the image's sh runs it (skipped where no sh is on PATH, e.g. Windows without Git Bash on PATH).
+const hasSh = spawnSync("sh", ["-c", "exit 0"]).status === 0;
+test("RUN_PATH_SH: run paths first on PATH, a folder name with a quote, $ and a space stays a name, the command keeps its own program", { skip: !hasSh }, () => {
+  const d = mkdtempSync(path.join(tmpdir(), "rp-")), dir = path.join(d, "q'$x y");
+  mkdirSync(dir);
+  writeFileSync(path.join(dir, "mytool"), "#!/bin/sh\necho mytool-ran\n", { mode: 0o755 });
+  writeFileSync(path.join(dir, "sh"), "#!/bin/sh\necho FAKE\n", { mode: 0o755 });
+  try {
+    const shDir = process.platform === "win32" ? String(spawnSync("sh", ["-c", 'cygpath -u "$1"', "sh", dir]).stdout).trim() : dir; // Git Bash's PATH form
+    const r = spawnSync("sh", ["-c", RUN_PATH_SH, "sh", shDir, "sh", "-c", 'echo "${PATH%%:*}"; mytool'], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.stdout.trim().split(/\r?\n/), [shDir, "mytool-ran"]); // "sh" ran the image's sh, not the run path's "FAKE"
+    assert.equal(spawnSync("sh", ["-c", RUN_PATH_SH, "sh", shDir, "no-such-program-x"]).status, 127);
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
 test("containerArgs: 서버 환경변수는 들어가지 않음", () => {

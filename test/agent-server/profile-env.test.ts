@@ -1,0 +1,143 @@
+// Profile environment variables, secrets and run paths on the agent server: run-path checks, the memory copy of the secrets, what a
+// session process (fake Pi, directly or through the fake container runtime) really receives.
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { createConfinement } from "../../src/agent-server/confinement.ts";
+import { hash8 } from "../../src/agent-server/container.ts";
+import { buildAgentServer } from "../../src/agent-server/http.ts";
+import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { SessionManager, type ManagerConfig } from "../../src/agent-server/session-manager.ts";
+import { encodeSecrets, SECRETS_HEADER } from "../../src/shared/profile-env.ts";
+import { paths } from "../../src/shared/paths.ts";
+import { validateProfile } from "../../src/shared/profile.ts";
+
+const FAKE_PI = path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs");
+const FAKE_RUNTIME = path.resolve(import.meta.dirname, "../fixtures/fake-runtime.mjs");
+const SECRET = "ghp-made-up-secret-value-7f3a";
+const dirs: string[] = [];
+const managers: SessionManager[] = [];
+after(async () => {
+  await Promise.all(managers.map((m) => m.stop().catch(() => {})));
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+const tmp = (prefix: string) => { const d = mkdtempSync(path.join(tmpdir(), prefix)); dirs.push(d); return d; };
+
+type Dirs = { tools: string; more: string };
+function setup(profile: object | ((d: Dirs) => object), over: Partial<ManagerConfig> = {}) {
+  const root = tmp("pe-test-");
+  const ext = realpathSync.native(tmp("pe-roots-"));
+  const tools = path.join(ext, "tools"), more = path.join(ext, "more");
+  mkdirSync(tools); mkdirSync(more);
+  const nfsRoot = path.join(root, "nfs"), logRoot = path.join(root, "logs"), localRunDir = path.join(root, "local"), state = path.join(root, "rt");
+  const p = paths(nfsRoot, logRoot);
+  mkdirSync(path.join(p.profileDir("p1"), "agent", "skills"), { recursive: true });
+  const write = (raw: object) => writeFileSync(path.join(p.profileDir("p1"), "profile.json"), JSON.stringify({ agent: "pi", runtimeVersion: "1.5.2", model: "internal/fake", ...raw }));
+  write(typeof profile === "function" ? profile({ tools, more }) : profile);
+  const container = { runtime: [process.execPath, FAKE_RUNTIME, state], image: "test-image", network: "n", user: "1000:1000", memory: "1g", pids: 256, extraArgs: [], serverTag: hash8("s1") };
+  const logs: string[] = [];
+  const m = new SessionManager({ nfsRoot, logRoot, serverId: "s1", addr: "s1:1", maxActive: 50, extraPathRoots: [ext], localRunDir, adapters: { pi: piAdapter },
+    cliPathFor: () => FAKE_PI, leaseTtlMs: 3000, renewMs: 300, container, log: (w) => logs.push(w), ...over });
+  managers.push(m);
+  const runs = (): string[][] => existsSync(path.join(state, "calls.jsonl")) ? readFileSync(path.join(state, "calls.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((c) => c[0] === "run") : [];
+  return { m, p, ext, tools, more, write, logs, runs, root };
+}
+const envOf = async (m: SessionManager, id: string, names: string) => JSON.parse((await m.send("p1", id, `__env__${names}`)).text.slice(5));
+
+test("runPaths: real paths inside the roots; outside, missing, a link out of the roots, a separator in the real path and no roots are refused by name", async () => {
+  const root = tmp("rp-cf-"), ext = realpathSync.native(tmp("rp-ext-")), outside = realpathSync.native(tmp("rp-out-"));
+  const ok = path.join(ext, "ok"); mkdirSync(ok);
+  const base = { nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), localRunDir: path.join(root, "local") };
+  const c = createConfinement({ ...base, extraPathRoots: [ext] });
+  const prof = (pathDirs: string[], raw: object = {}) => validateProfile("p1", { agent: "pi", runtimeVersion: "1.5.2", model: "m/x", pathDirs, ...raw }, path.join(root, "p1"));
+  assert.deepEqual(await c.runPaths(prof([])), []);
+  assert.deepEqual(await c.runPaths(prof([ok])), [ok]);
+  const link = path.join(ext, "inlink"); symlinkSync(ok, link, "junction");
+  assert.deepEqual(await c.runPaths(prof([link])), [ok]); // the real path goes on PATH
+  const reason = (d: string) => (e: any) => e.statusCode === 422 && e.message === `run path "${d}" is not an existing directory inside an allowed root`;
+  await assert.rejects(c.runPaths(prof([outside])), reason(outside));
+  await assert.rejects(c.runPaths(prof([ok, path.join(ext, "gone")])), reason(path.join(ext, "gone")));
+  const out = path.join(ext, "outlink"); symlinkSync(outside, out, "junction");
+  await assert.rejects(c.runPaths(prof([out])), reason(out));
+  const sep = path.join(outside, `a${path.delimiter}b`); mkdirSync(sep);
+  const sepLink = path.join(ext, "seplink"); symlinkSync(sep, sepLink, "junction");
+  await assert.rejects(c.runPaths(prof([sepLink])), reason(sepLink));
+  await assert.rejects(c.runPaths(prof([path.join(ext, "x")], { free: true })), reason(path.join(ext, "x"))); // a free profile too
+  await assert.rejects(createConfinement({ ...base, extraPathRoots: [] }).runPaths(prof([ok])), (e: any) => e.statusCode === 422 && e.message === "run paths are not enabled on this server (EXTRA_PATH_ROOTS)");
+});
+
+test("account session: plain env, the memory copy of the secrets and run paths reach the process; a child of the same profile uses the memory copy", async () => {
+  const s = setup(({ tools }: Dirs) => ({ env: { HTTP_PROXY: "http://proxy:3128" }, pathDirs: [tools] }));
+  await s.m.start();
+  s.m.setProfileSecrets("p1", { GH_TOKEN: SECRET });
+  const a = await s.m.create({ profile: "p1", owner: "u1" });
+  const got = await envOf(s.m, a.id, "GH_TOKEN,HTTP_PROXY,PATH,AGENT_ALLOWED_ROOTS,AGENT_FILE_WRITE_ROOTS");
+  assert.equal(got.GH_TOKEN, SECRET);
+  assert.equal(got.HTTP_PROXY, "http://proxy:3128");
+  assert.deepEqual(got.PATH.split(path.delimiter).slice(0, 2), [s.tools, process.env.PATH!.split(path.delimiter)[0]]);
+  assert.ok(got.AGENT_ALLOWED_ROOTS.split(path.delimiter).includes(s.tools), "readable"); // the guard lets the session read it ...
+  assert.ok(!got.AGENT_FILE_WRITE_ROOTS.split(path.delimiter).includes(s.tools), "not writable"); // ... never write into it
+  // A delegated child is started by an internal send (no request, no hand-off): it takes the same memory copy.
+  const child = await s.m.create({ profile: "p1", owner: "u1", parent: a.id, task: "t" });
+  assert.equal((await envOf(s.m, child.id, "GH_TOKEN")).GH_TOKEN, SECRET);
+  s.m.setProfileSecrets("p1", {}); // the gateway sent none: forgotten, the next process start has none
+  s.m.restartProfile("p1");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await envOf(s.m, a.id, "GH_TOKEN")).GH_TOKEN, null);
+});
+
+test("a run path gone at start fails the start with its reason; nothing is started", async () => {
+  const s = setup(({ more }: Dirs) => ({ pathDirs: [path.join(more, "gone")] }));
+  await s.m.start();
+  const a = await s.m.create({ profile: "p1", owner: "u1" });
+  await assert.rejects(s.m.send("p1", a.id, "hi"), (e: any) => e.statusCode === 422 && e.message === `run path "${path.join(s.more, "gone")}" is not an existing directory inside an allowed root`);
+  assert.equal(s.m.activeCount, 0);
+});
+
+test("container session: plain env as NAME=VALUE, the secret as a bare -e (value only in the runtime client's environment), run path mounted read-only and first on PATH", async () => {
+  const s = setup(({ tools }: Dirs) => ({ isolation: "container", tools: ["read", "bash"], env: { HTTP_PROXY: "http://proxy:3128" }, pathDirs: [tools] }));
+  await s.m.start();
+  s.m.setProfileSecrets("p1", { GH_TOKEN: SECRET });
+  const a = await s.m.create({ profile: "p1", owner: "u1" });
+  const got = await envOf(s.m, a.id, "GH_TOKEN,HTTP_PROXY,PATH");
+  assert.equal(got.GH_TOKEN, SECRET);
+  assert.equal(got.HTTP_PROXY, "http://proxy:3128");
+  assert.ok(got.PATH.startsWith(`${s.tools}:`), got.PATH); // the image PATH form (":"), whatever this host uses
+  const run = s.runs()[0]!;
+  assert.ok(!run.join("\n").includes(SECRET), "the secret value is on no command line");
+  assert.equal(run[run.indexOf("GH_TOKEN") - 1], "-e");
+  assert.ok(run.includes("HTTP_PROXY=http://proxy:3128"));
+  assert.ok(run.includes(`${s.tools}:${s.tools}:ro`));
+  assert.deepEqual(run.slice(run.indexOf("test-image") + 1, run.indexOf("test-image") + 6).slice(0, 2), ["sh", "-c"]);
+});
+
+// The hand-off over HTTP: the header on a history read (which starts Pi) and on a message; absence clears; a bad header changes nothing.
+test("HTTP: a history read starts Pi with the handed-over secrets; no header clears them; a bad header is ignored; nothing is written to disk", async () => {
+  const s = setup({});
+  await s.m.start();
+  const app = buildAgentServer(s.m, "tok", {});
+  const a = await s.m.create({ profile: "p1", owner: "u1" });
+  const h = (extra: Record<string, string> = {}) => ({ "x-internal-token": "tok", "x-caller-subject": "u1", ...extra });
+  const withSecret = { [SECRETS_HEADER]: encodeSecrets({ GH_TOKEN: SECRET })! };
+  const send = async (headers: Record<string, string>) => {
+    const r = await app.inject({ method: "POST", url: `/internal/sessions/p1/${a.id}/messages`, headers: h(headers), payload: { message: "__env__GH_TOKEN" } });
+    const done = r.body.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6))).find((e) => e.type === "done");
+    return JSON.parse(done.text.slice(5)).GH_TOKEN;
+  };
+  try {
+    const hist = await app.inject({ method: "GET", url: `/internal/sessions/p1/${a.id}/messages`, headers: h(withSecret) });
+    assert.equal(hist.statusCode, 200);
+    assert.equal(s.m.activeCount, 1, "the history read started the process");
+    assert.equal(await send(withSecret), SECRET); // the process the history read started has it
+    assert.equal(await send({ [SECRETS_HEADER]: "%%not-base64-json%%" }), SECRET); // ignored: the memory copy stays
+    assert.equal(await send({}), SECRET); // the running process keeps what it started with ...
+    s.m.restartProfile("p1");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(await send({}), null); // ... but the absent header cleared the memory copy, so the next start has none
+    // Neither the session folder nor the run folder holds the value outside Pi's own conversation file (fake Pi echoes it there).
+    const files = (d: string): string[] => (existsSync(d) ? readdirSync(d, { recursive: true }).map((f) => path.join(d, String(f))).filter((f) => statSync(f).isFile()) : []);
+    for (const f of [...files(s.root)].filter((f) => !f.endsWith(".jsonl"))) assert.ok(!readFileSync(f, "utf8").includes(SECRET), f);
+  } finally { await app.close(); }
+});

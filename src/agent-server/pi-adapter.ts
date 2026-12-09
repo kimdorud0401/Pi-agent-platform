@@ -60,13 +60,16 @@ export function piEnv(spec: StartSpec): Record<string, string> {
     ...(spec.writeRoots ? { AGENT_WRITE_ROOTS: spec.writeRoots.join(path.delimiter) || path.delimiter } : {}),
     ...(spec.fileWriteRoots ? { AGENT_FILE_WRITE_ROOTS: spec.fileWriteRoots.join(path.delimiter) || path.delimiter } : {}),
   };
+  // The profile's variables first: the name rule keeps them off every name set below, and a secret wins over a hand-edited plain one.
   const env: Record<string, string> = {
+    ...spec.profile.env, ...spec.secretEnv,
     PI_CODING_AGENT_DIR: spec.agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_TELEMETRY: "0",
     ...guard,
     ...(spec.codeAt?.handlePr ? { AGENT_CODE_PR: "1" } : {}), // code-tool.ts registers code_pr only then
   };
   const keys = ["PATH", ...(process.platform === "win32" ? ["SystemRoot", "USERPROFILE", "TEMP", "TMP"] : [])];
   for (const k of keys) if (process.env[k] !== undefined) env[k] = process.env[k]!;
+  if (spec.pathDirs?.length) env.PATH = [...spec.pathDirs, ...(env.PATH ? [env.PATH] : [])].join(path.delimiter);
   // The relay is http://127.0.0.1:<port>; a Pi settings httpProxy would otherwise carry the call (and the dummy token) to that proxy.
   if (spec.profile.subscriptionRefs?.length) env.NO_PROXY = env.no_proxy = "127.0.0.1";
   return env;
@@ -92,7 +95,8 @@ async function spawnPi(spec: StartSpec) {
   const name = containerName(config, spec.profile.name, spec.sessionId);
   const warn = (w: string | undefined) => { if (w) c.log?.(w); };
   warn(await removeContainer(config, [name])); // a leftover of the same name would make `run` fail
-  const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === "string"));
+  // Secrets go as a bare `-e NAME` (containerArgs): the runtime client takes the value from its own environment, so no command line holds it.
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === "string")), ...spec.secretEnv };
   return new JsonlProcess(config.runtime[0], [...config.runtime.slice(1), ...containerArgs(spec, config, piEnv(spec), ["node", spec.cliPath, ...piArgs(spec)])],
     { cwd: process.cwd(), env, afterKill: async () => warn(await removeContainer(config, [name], FORCED_RM_MS)) });
 }

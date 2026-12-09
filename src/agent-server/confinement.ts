@@ -88,5 +88,18 @@ export function createConfinement(cfg: ConfinementConfig) {
     return { unconfined: free, extra };
   }
 
-  return { offer, checkCreate, forStart, orchestrates, delegates };
+  // Run paths, at every start: each an existing folder inside EXTRA_PATH_ROOTS clear of the private folders, as an extra path is (a free
+  // profile too: only its PATH changes, but the folder rule is the same). Checked one by one, so the reason names the folder; real paths.
+  async function runPaths(profile: Profile): Promise<string[]> {
+    if (!profile.pathDirs.length) return [];
+    if (!cfg.extraPathRoots.length) throw fail(422, "run paths are not enabled on this server (EXTRA_PATH_ROOTS)");
+    const out: string[] = [];
+    for (const d of profile.pathDirs) {
+      const [x] = await resolveExtra([{ path: d }], profile.name).catch(() => { throw fail(422, `run path "${d}" is not an existing directory inside an allowed root`); });
+      out.push(x!.path);
+    }
+    return out;
+  }
+
+  return { offer, checkCreate, forStart, orchestrates, delegates, runPaths };
 }

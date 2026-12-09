@@ -19,10 +19,14 @@ if (args[0] === "run") {
     else if (args[k] === "-e") {
       const kv = args[++k];
       const eq = kv.indexOf("=");
-      env[kv.slice(0, eq)] = kv.slice(eq + 1);
+      // Like docker: a bare `-e NAME` takes the value from this (the runtime client's) environment, and is left out when unset there.
+      if (eq < 0) { if (process.env[kv] !== undefined) env[kv] = process.env[kv]; }
+      else env[kv.slice(0, eq)] = kv.slice(eq + 1);
     }
   }
-  const inner = args.slice(i + 1);
+  let inner = args.slice(i + 1);
+  // The run-path wrapper (container.ts RUN_PATH_SH: sh -c <script> sh <folders> <command...>), done here without a shell.
+  if (inner[0] === "sh" && inner[1] === "-c") { env.PATH = `${inner[4]}:${env.PATH ?? ""}`; inner = inner.slice(5); }
   const child = spawn(inner[0] === "node" ? process.execPath : inner[0], inner.slice(1), { cwd, env, stdio: "inherit" });
   writeFileSync(stateFile(name), JSON.stringify({ pid: child.pid, label, id: `id-${name}` }));
   child.on("exit", (code) => {

@@ -1,6 +1,7 @@
 import { cp, lstat, mkdir, opendir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { overlap } from "../shared/extra-paths.ts";
+import type { ExtraPath } from "../shared/extra-paths.ts";
 import { visibleTo } from "../shared/library.ts";
 import type { Category, Library } from "../shared/library.ts";
 import { readExtension } from "../shared/extension-library.ts";
@@ -44,6 +45,10 @@ const GUARD_PATH = path.resolve(import.meta.dirname, "path-guard.ts");
 // Where Pi keeps its session files: "pi" sessions use <session>/pi, older ones the session folder itself.
 export const piFilesDir = (sessionDir: string, meta: Pick<SessionMeta, "filesDir">) => (meta.filesDir === "pi" ? path.join(sessionDir, "pi") : sessionDir);
 
+// The folder Pi gets as cwd (extra[0] is the workspace, as confinement.forStart orders it); the image endpoint reads the same folder.
+export const sessionCwd = (p: ReturnType<typeof paths>, sessionDir: string, meta: SessionMeta, container: boolean, extra: ExtraPath[]): string =>
+  meta.workspace ? extra[0]!.path : meta.lot ? p.lotOut(meta.lot) : container ? piFilesDir(sessionDir, meta) : sessionDir;
+
 // Everything a session needs before its process starts: the run copy, the roots, the mounts, the prompt block.
 export function createSessionStart(cfg: StartConfig) {
   const p = paths(cfg.nfsRoot, cfg.logRoot);
@@ -85,7 +90,6 @@ export function createSessionStart(cfg: StartConfig) {
     const promptFile = await stat(sysFile).then(() => sysFile, () => (runtimeAtLeast15(profile.runtimeVersion) ? path.join(agentDir, "APPEND_SYSTEM.md") : null));
     const piDir = piFilesDir(sessionDir, meta);
     const base = container ? piDir : sessionDir;
-    let cwd = base;
     const allowedRoots = [base, path.join(agentDir, "skills")];
     // A container sees only its mounts, fixed at start: the folder is made now so a later first upload shows up. Not a real folder: no mount.
     const uploads = path.join(sessionDir, "uploads");
@@ -96,11 +100,8 @@ export function createSessionStart(cfg: StartConfig) {
       mountUploads = st !== false;
       if (mountUploads) allowedRoots.push(uploads);
     }
-    if (meta.lot) {
-      cwd = p.lotOut(meta.lot);
-      await mkdir(cwd, { recursive: true });
-    }
-    if (meta.workspace) cwd = extra[0]!.path;
+    if (meta.lot) await mkdir(p.lotOut(meta.lot), { recursive: true });
+    const cwd = sessionCwd(p, sessionDir, meta, container, extra);
     // Every session reads all lots' output and raw logs (user decision 2026-11-18); a lot session's cwd lies inside lotsRoot.
     allowedRoots.push(p.lotsRoot, p.logRoot);
     if (!container || cwd !== base) allowedRoots.unshift(cwd); // a container session without a lot already has cwd in the list

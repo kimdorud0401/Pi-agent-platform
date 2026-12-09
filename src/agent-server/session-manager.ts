@@ -17,7 +17,8 @@ import { appendUsage } from "./usage.ts";
 import type { UsageLine } from "./usage.ts";
 import { cleanupContainers, WRAPPED_SECRETS } from "./container.ts";
 import { createConfinement } from "./confinement.ts";
-import { createSessionStart, piFilesDir, uploadsState } from "./session-start.ts";
+import { createSessionStart, piFilesDir, sessionCwd, uploadsState } from "./session-start.ts";
+import { readSessionImage } from "./session-image.ts";
 import type { StartConfig } from "./session-start.ts";
 import { SessionRunner } from "./session-runner.ts";
 import { bundleNames } from "./scripts.ts";
@@ -491,6 +492,15 @@ export class SessionManager {
     const meta = await readJson<SessionMeta>(this.metaFile(profile, id));
     if (!meta) throw new NotFoundError(`session "${id}" not found`);
     return meta;
+  }
+
+  // One image file of the session (session-image.ts), read from the folder Pi would use as cwd. Takes no lease and starts no process.
+  async image(profile: string, id: string, raw: string) {
+    const meta = await this.get(profile, id);
+    const prof = await loadProfile(this.p, profile);
+    // A profile that no longer allows what the session was made with is the same "not found" as any other path problem here.
+    const { extra } = await this.confinement.forStart(prof, meta).catch(() => { throw Object.assign(new Error("image not found"), { statusCode: 404 }); });
+    return readSessionImage(sessionCwd(this.p, this.p.sessionDir(profile, id), meta, prof.isolation === "container", extra), extra.map((x) => x.path), raw);
   }
 
   // A send in progress, queued ones included. In memory only: a restart ends every run anyway.

@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import fastifyStatic from "@fastify/static";
 import Fastify, { LogController } from "fastify";
@@ -426,6 +427,18 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         await passSse(req, reply, up, { keepReading: true, cut: { type: "error", message: "agent stream interrupted", status: 502 } });
       },
     );
+
+    // One image file of the session (the agent server's /image): the bytes and the headers that make them safe to show, as they came.
+    v1.get<Params & { Querystring: { path?: unknown } }>("/sessions/:profile/:id/image", async (req, reply) => {
+      if (typeof req.query.path !== "string" || !req.query.path) throw fail(400, "path is required");
+      const up = await ops.image(ctxOf(req), { ...req.params, path: req.query.path });
+      if (up.status !== 200) {
+        const r = await toResult(up);
+        return reply.code(r.status).send(r.body);
+      }
+      for (const h of ["content-type", "x-content-type-options", "content-security-policy", "cache-control"]) if (up.headers?.[h]) reply.header(h, up.headers[h]);
+      return reply.code(200).send(Readable.from(up.body));
+    });
 
     // Attach to the running turn (the agent server's /stream): 204 without one. Read-only: no usage limit, no audit line; the
     // caller leaving drops the upstream request (the turn goes on).

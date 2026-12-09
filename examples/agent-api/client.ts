@@ -163,6 +163,14 @@ export function agentClient(o: { url: string; key: string }) {
     messages: async (s: { profile: string; id: string }, opt: { live?: boolean } = {}) =>
       (await json<{ messages: unknown[] }>("GET", `${at(s)}/messages${opt.live ? "?live=1" : ""}`)).messages,
     /**
+     * 세션이 쓴 그림 파일 하나(png·jpg·jpeg·gif·webp·svg, 8 MB까지)의 바이트와 `Content-Type`. 상대 경로는 세션의 작업 폴더 기준이다.
+     * 없거나 못 읽는 모든 경우가 404 `image not found`(이유를 가르지 않는다), 8 MB를 넘으면 413, path가 비면 400이다.
+     */
+    image: async (s: { profile: string; id: string }, path: string) => {
+      const res = await call("GET", `${at(s)}/image?path=${encodeURIComponent(path)}`);
+      return { type: res.headers.get("content-type") ?? "", bytes: new Uint8Array(await res.arrayBuffer()) };
+    },
+    /**
      * 도는 답에 붙는다: 지금까지의 사건(앞을 버렸으면 먼저 gap)과 이후 사건을 onEvent로 받다가 end나 연결이 끊기면 돌아온다.
      * 도는 답이 없거나 그 답에 이미 32개가 붙어 있으면 바로 false. 읽지 않아 4 MiB가 쌓이면 서버가 끊는다(오류). 받기만 하므로 signal로 끊어도 답은 서버에서 계속 돈다(멈추려면 POST …/abort).
      */

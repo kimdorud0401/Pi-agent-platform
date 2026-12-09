@@ -21,6 +21,7 @@ const srv = http.createServer((req, res) => {
     if (req.url!.endsWith("/idle/stream")) return void res.writeHead(204).end();
     if (req.url!.endsWith("/hold/stream")) { held.closed = false; res.on("close", () => { held.closed = true; }); return void res.writeHead(200, { "content-type": "text/event-stream" }).write(`data: ${JSON.stringify({ type: "text", delta: "a" })}\n\n`); } // stays open
     if (req.url!.endsWith("/stream")) return void res.writeHead(200, { "content-type": "text/event-stream" }).end(": ping\n\n" + sse({ type: "gap" }, { type: "text", delta: "a" }, { type: "end" }));
+    if (req.url!.includes("/image?")) return req.url!.includes("nope") ? json(404, { error: "image not found" }) : void res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([0x89, 0x50, 0xff, 0x00]));
     if (req.method === "GET" && req.url!.includes("/messages")) return json(200, { messages: [{ role: "user", content: "q" }] });
     res.writeHead(200, { "content-type": "text/event-stream" });
     if (req.url!.includes("/bad/")) return void res.end(sse({ type: "error", message: "model down", status: 503 }));
@@ -70,6 +71,16 @@ test("예제 모듈: 세션 묶음 목록·만들기·고치기·지우기와 �
   assert.equal((await api.moveSession({ profile: "p1", id: "s1" }, "g1")).group, "g1");
   assert.deepEqual(await api.moveSession({ profile: "p1", id: "s1" }, null), { id: "s1", profile: "p1" }); // no group key
   assert.deepEqual(last(), ["PUT", "/v1/sessions/p1/s1/group", { group: null }]);
+});
+
+test("예제 모듈: 세션 그림은 경로를 인코딩해 바이트와 형식을 주고, 오류는 ApiError", async () => {
+  const api = agentClient({ url, key: "ak_ok" });
+  const s = { profile: "p1", id: "s1" };
+  const r = await api.image(s, "out/차트 1.png");
+  assert.deepEqual([seen.at(-1)!.method, seen.at(-1)!.url], ["GET", `/v1/sessions/p1/s1/image?path=${encodeURIComponent("out/차트 1.png")}`]);
+  assert.equal(r.type, "image/png");
+  assert.deepEqual([...r.bytes], [0x89, 0x50, 0xff, 0x00]);
+  await assert.rejects(api.image(s, "nope.png"), (e: any) => e.status === 404 && e.message === "image not found");
 });
 
 test("예제 모듈: 기록 읽기(live는 ?live=1)와 도는 답에 붙기(없으면 false)", async () => {

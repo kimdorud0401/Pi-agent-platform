@@ -1,4 +1,7 @@
+import type { Image, Nodes } from "mdast";
 import type { Line } from "./history.ts";
+import { mdTree } from "./plain-text.ts";
+import { fileName, filePath, toDataUrl } from "./visual.ts";
 
 const NOTES = new Set(["(응답 실패)", "(중단됨)", "(이전 대화 요약됨)"]);
 
@@ -13,4 +16,44 @@ export function toMarkdown(s: { name?: string; profile: string; lot?: string; id
     else out.push("", l.role === "user" ? "## 사용자" : "## 에이전트", "", l.text);
   }
   return out.join("\n") + "\n";
+}
+
+// The 내보내기 button: one export at a time (a press while one runs does nothing); `busy` drives the button.
+export function oneAtATime(busy: (on: boolean) => void) {
+  let on = false;
+  return async (run: () => Promise<void>) => {
+    if (on) return;
+    on = true; busy(true);
+    try { await run(); } finally { on = false; busy(false); }
+  };
+}
+
+export const EXPORT_IMAGES_MAX = 20 * 1024 * 1024;
+const IMAGE_TYPE = /^image\/(?:png|jpeg|gif|webp|svg\+xml)$/;
+const NONE = Promise.resolve(null);
+
+// Session file images in the answers become data: images, in order, up to `max` bytes in all; the rest (too much, unreadable) "이미지: <파일 이름>".
+// Each path is loaded once (the same path the screen asks for, filePath) and every use counts; nothing is loaded once the budget is spent.
+// shortcut: an image larger than what is left is still downloaded once (the gateway streams without a length); pass the budget to load if that matters.
+export async function withImages(lines: Line[], load: (path: string) => Promise<Blob | null>, max = EXPORT_IMAGES_MAX): Promise<Line[]> {
+  let left = max;
+  const out: Line[] = [], loaded = new Map<string, Promise<Blob | null>>();
+  for (const l of lines) {
+    const found: [Image, string][] = [];
+    const walk = (n: Nodes) => { const p = n.type === "image" && filePath(n.url); if (p) found.push([n as Image, p]); else if ("children" in n) (n.children as Nodes[]).forEach(walk); };
+    if (l.role === "assistant") walk(mdTree(l.text));
+    const parts: [number, number, string][] = [];
+    for (const [n, p] of found) {
+      if (left > 0 && !loaded.has(p)) loaded.set(p, load(p).catch(() => null));
+      const blob = left > 0 ? await loaded.get(p)! : null;
+      const ok = blob && IMAGE_TYPE.test(blob.type) && blob.size <= left;
+      if (ok) left -= blob.size;
+      else loaded.set(p, NONE); // the budget only shrinks: a refused image never fits later, so its Blob is not kept
+      parts.push([n.position!.start.offset!, n.position!.end.offset!, ok ? `![${(n.alt ?? "").replace(/[\\[\]]/g, "\\$&")}](${await toDataUrl(blob)})` : `이미지: ${fileName(p)}`]);
+    }
+    let text = l.text;
+    for (const [a, b, s] of parts.reverse()) text = text.slice(0, a) + s + text.slice(b);
+    out.push(found.length ? { ...l, text } : l);
+  }
+  return out;
 }

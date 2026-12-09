@@ -24,6 +24,7 @@ const gw = http.createServer((req, res) => {
     if (req.url!.endsWith("/idle/stream")) return void res.writeHead(204).end();
     if (req.url!.endsWith("/hold/stream")) { held.closed = false; res.on("close", () => { held.closed = true; }); return void res.writeHead(200, { "content-type": "text/event-stream" }).write(`data: ${JSON.stringify({ type: "text", delta: "a" })}\n\n`); } // stays open
     if (req.url!.endsWith("/stream")) return void res.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${JSON.stringify({ type: "text", delta: "a" })}\n\n: ping\n\ndata: ${JSON.stringify({ type: "end" })}\n\n`);
+    if (req.url!.includes("/image?")) return req.url!.includes("nope") ? json(404, { error: "image not found" }) : void res.writeHead(200, { "content-type": "image/png" }).end(Buffer.from([0x89, 0x50, 0xff, 0x00]));
     if (req.method === "GET" && req.url!.includes("/messages")) return json(200, { messages: [{ role: "user", content: "q" }] });
     if (req.url!.endsWith("/messages")) {
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -99,6 +100,16 @@ test("웹 예제: 세션 묶음과 세션 옮기기를 서버가 관문으로 �
   assert.deepEqual(last(), ["PUT", "/v1/sessions/p1/s1/group", { group: "g1" }]);
   assert.deepEqual(await api.moveSession({ profile: "p1", id: "s1" }, null), { id: "s1", profile: "p1" }); // no group key
   assert.deepEqual(last(), ["PUT", "/v1/sessions/p1/s1/group", { group: null }]);
+});
+
+test("웹 예제: 세션 그림의 바이트가 서버를 거쳐 그대로 오고, 오류는 ApiError", async () => {
+  const api = agentWeb({ base: keyUrl });
+  const s = { profile: "p1", id: "s1" };
+  const b = await api.image(s, "out/차트 1.png");
+  assert.equal(seen.at(-1)!.url, `/v1/sessions/p1/s1/image?path=${encodeURIComponent("out/차트 1.png")}`);
+  assert.equal(b.type, "image/png");
+  assert.deepEqual([...new Uint8Array(await b.arrayBuffer())], [0x89, 0x50, 0xff, 0x00]);
+  await assert.rejects(api.image(s, "nope.png"), (e: any) => e.status === 404);
 });
 
 test("웹 예제: 기록 읽기(live는 ?live=1)와 도는 답에 붙기를 서버가 관문으로 넘김", async () => {

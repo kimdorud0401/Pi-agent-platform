@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import fastifyStatic from "@fastify/static";
 import Fastify, { LogController } from "fastify";
@@ -426,6 +427,24 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
         await passSse(req, reply, up, { keepReading: true, cut: { type: "error", message: "agent stream interrupted", status: 502 } });
       },
     );
+
+    // One image file of the session (the agent server's /image). The safety headers are the gateway's own, never the upstream's;
+    // only an image type is taken from upstream, anything else is the same 404 as a missing file.
+    v1.get<Params & { Querystring: { path?: unknown } }>("/sessions/:profile/:id/image", async (req, reply) => {
+      if (typeof req.query.path !== "string" || !req.query.path) throw fail(400, "path is required");
+      const up = await ops.image(ctxOf(req), { ...req.params, path: req.query.path });
+      if (up.status !== 200) {
+        const r = await toResult(up);
+        return reply.code(r.status).send(r.body);
+      }
+      if (!/^image\/(?:png|jpeg|gif|webp|svg\+xml)$/.test(up.type)) {
+        (up.body as { destroy?: () => void }).destroy?.();
+        throw fail(404, "image not found");
+      }
+      reply.headers({ "content-type": up.type, "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        "cache-control": "private, no-cache", "cross-origin-resource-policy": "same-origin" });
+      return reply.code(200).send(Readable.from(up.body));
+    });
 
     // Attach to the running turn (the agent server's /stream): 204 without one. Read-only: no usage limit, no audit line; the
     // caller leaving drops the upstream request (the turn goes on).

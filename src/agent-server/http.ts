@@ -5,10 +5,11 @@ import { decodeRevision, decodeSecrets, SECRETS_HEADER, SECRETS_REV_HEADER } fro
 import { HANDOFF_HEADER, withoutRawPacket } from "../shared/subscription.ts";
 import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
+import { IMAGE_HEADERS } from "./session-image.ts";
 import type { SessionManager } from "./session-manager.ts";
 import type { Relay } from "./subscription-relay.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "attach" | "scriptBundles" | "tasks" | "setProfileSecrets">;
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "attach" | "scriptBundles" | "tasks" | "setProfileSecrets" | "image">;
 // orchestration: ALLOW_ORCHESTRATION=1 with ALLOW_FREE_PROFILES=1 (health says so, for the gateway's profile save check); absent: health answers as before.
 export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; orchestration?: boolean; logger?: FastifyServerOptions["logger"] };
 
@@ -110,6 +111,13 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.get<{ Params: P; Querystring: { noWait?: string; live?: string } }>("/internal/sessions/:profile/:id/messages", async (req) => {
     names(req.params);
     return { messages: await manager.history(req.params.profile, req.params.id, req.query.noWait === "1", req.query.live === "1", secretsOwned(req)) };
+  });
+  // One image file of the session, bytes as they are; path is relative to its cwd or absolute. Read-only: no Pi, no lease.
+  app.get<{ Params: P; Querystring: { path?: unknown } }>("/internal/sessions/:profile/:id/image", async (req, reply) => {
+    names(req.params);
+    if (typeof req.query.path !== "string" || !req.query.path) throw Object.assign(new Error("path is required"), { statusCode: 400 });
+    const { type, bytes } = await manager.image(req.params.profile, req.params.id, req.query.path);
+    return reply.headers({ ...IMAGE_HEADERS, "content-type": type }).send(bytes);
   });
   // The running turn's events so far, then the rest as they come, then end (manager.attach). 204: no turn here. Read-only: takes no
   // lease and starts nothing; a disconnect only unsubscribes. The head is written at once, so a queued turn's stream opens too.

@@ -55,7 +55,7 @@ export const schemas = {
   listQuery: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str } },
 } as const;
 
-export type Up = { status: number; type: string; body: AsyncIterable<Buffer | string> };
+export type Up = { status: number; type: string; body: AsyncIterable<Buffer | string>; headers?: http.IncomingHttpHeaders };
 export type OpResult = { status: number; body?: unknown };
 // agentCall: the request carries AGENT_CALL_HEADER (a Pi session calling through MCP); its messages and history reads never queue.
 export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string; extraWrite?: string[]; free?: "1" }) => void; agentCall?: boolean };
@@ -71,6 +71,7 @@ export type Ops = {
   extraPaths(ctx: OpCtx, a: { profile: string }): Promise<OpResult>;
   history(ctx: OpCtx, a: SessionRef & { live?: boolean }): Promise<OpResult>;
   attach(ctx: OpCtx, a: SessionRef): Promise<Up>;
+  image(ctx: OpCtx, a: SessionRef & { path: string }): Promise<Up>;
   status(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   tasks(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   abort(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
@@ -212,7 +213,7 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
         }
         return { status: 409, type, body: Readable.from([text]) };
       }
-      return { status: res.statusCode ?? 502, type, body: res };
+      return { status: res.statusCode ?? 502, type, body: res, headers: res.headers };
     }
   }
 
@@ -348,6 +349,12 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     async attach(ctx, { profile, id }) {
       const c = await loadSession(ctx, profile, id, canUse);
       return dispatch(profile, id, c.subject, "GET", sUrl(profile, id, "/stream"), undefined, cfg._streamIdleMs ?? STREAM_IDLE_MS);
+    },
+
+    // One image file of the session, as the agent server answers it: same check as history, no usage limit, no audit line, no Pi.
+    async image(ctx, { profile, id, path }) {
+      const c = await loadSession(ctx, profile, id, canUse);
+      return dispatch(profile, id, c.subject, "GET", sUrl(profile, id, `/image?path=${encodeURIComponent(path)}`));
     },
 
     // Asks the lease owner whether a turn runs; takes no lease and starts no process. An agent server without the field: false.

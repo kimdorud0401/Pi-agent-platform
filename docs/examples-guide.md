@@ -618,7 +618,7 @@ me: async () => {
 - `me`는 지금 누구인지 묻는다. 로그인하지 않았으면 `null`이다. 돌아오는 값은 `{ subject, admin, profiles, chat, hasPassword }`다.
 - 키 방식에서는 `login`을 부르지 않는다. `me`만으로 이미 누구인지 나온다.
 
-그 밖의 함수(`profiles`, `sessions`, `createSession`, `deleteSession`, `tasks`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `messages`, `attach`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`)는 `agent-api`의 `client.ts`와 같은 일을 한다. `send`는 `fetch`의 `res.body.getReader()`로 스트림을 읽는 것만 다르다. 네 번째 인자 `signal`(`AbortController`가 주는 신호)로 받기를 멈출 수 있다. 받기를 멈춰도 서버의 실행은 계속된다. 실행 자체를 멈추려면 `abort`를 부른다.
+그 밖의 함수(`profiles`, `sessions`, `createSession`, `deleteSession`, `tasks`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `messages`, `attach`, `image`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`)는 `agent-api`의 `client.ts`와 같은 일을 한다. `send`는 `fetch`의 `res.body.getReader()`로 스트림을 읽는 것만 다르다. 네 번째 인자 `signal`(`AbortController`가 주는 신호)로 받기를 멈출 수 있다. 받기를 멈춰도 서버의 실행은 계속된다. 실행 자체를 멈추려면 `abort`를 부른다.
 
 #### (3) 화면 `index.html`
 
@@ -742,6 +742,10 @@ data: {"type":"error","message":"…","status":503}
 
 - `GET …/messages?live=1`(A·W `messages(s, { live: true })`): 도는 답이 끝나기를 기다리지 않고 지금까지의 기록을 준다. 흘러나오는 중인 글은 없다. 에이전트 프로세스가 뜨는 중이면 뜰 때까지, 에이전트가 3초 안에 답하지 않거나 묻기가 실패하면, 또는 질문이 다른 작업(모델 바꾸기 등) 뒤에 줄 서 있으면 답이 끝날 때까지 기다린다. 답이 막 시작한 때에는 이번 질문이 아직 없을 수 있다(붙기 스트림의 첫 사건 뒤에 읽으면 있다).
 - `GET …/stream`(A·W `attach(s, onEvent, signal)`): 답이 없으면 204(함수는 `false`). 있으면 지금까지의 사건과 이후 사건(`text`, `tool_start`, `tool_end`)을 보내고, 턴이 끝나면 `{"type":"end"}`로 닫는다. 앞부분을 버렸으면 맨 앞에 `{"type":"gap"}`이 온다. `done`과 `error`는 오지 않으니 `end` 뒤에 기록을 다시 읽는다. 타입은 `client.ts`의 `AttachEvent`다. 한 답에 붙은 연결은 32개까지이고 그다음은 204다. 읽지 않아 보내지 못한 것이 4 MiB를 넘은 연결은 서버가 끊는다.
+
+**세션의 이미지 파일 읽기.**
+
+- `GET …/image?path=<경로>`(A `image(s, path)`는 `{ type, bytes }`, W `image(s, path)`는 `Blob`): 세션의 워크스페이스나 추가 경로에 있는 이미지 파일 하나(png·jpg·jpeg·gif·webp·svg, 8 MB까지)를 준다. 상대 경로는 세션의 워크스페이스 기준이고 절대 경로도 된다. 실제 경로가 워크스페이스나 그 세션의 추가 경로 안에 있어야 한다. `path`가 없거나 비면 400 `path is required`, 8 MB를 넘으면 413 `image is larger than 8 MB`, 그 밖의 모든 실패(없는 파일, 허용 밖 경로, 그림이 아님, 폴더, 위험한 경로)는 한 가지 404 `image not found`다. 권한은 기록 읽기와 같고(주인이나 관리자, 아니면 403) 에이전트를 띄우지 않으며 사용 한도·감사 기록에 남지 않는다. 규칙 전체는 `examples/agent-api/README.md`의 `image` 항목에 있고 `server.mjs`는 `/v1/` 아래를 모두 넘기므로 따로 고칠 것이 없다. 예제 화면(`index.html`)에는 이 기능이 없다.
 
 ### 7.3 최종 답
 
@@ -869,6 +873,7 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `GET /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 지금 답을 만드는 중인지(`{ "running": false }`) | 없음 |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 대화 기록(`{ "messages": [{ "role", "content" }] }`). 답이 도는 동안에는 끝난 뒤에 온다. `?live=1`이면 답이 끝나기를 기다리지 않고 지금까지(7.2) | A `messages`, M `history`, W `messages` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/stream` | 키, 쿠키 | 도는 답에 붙기(없으면 204). 7.2 | A `attach`, W `attach` |
+| `GET /v1/sessions/<프로파일>/<세션 번호>/image?path=<경로>` | 키, 쿠키 | 세션의 워크스페이스나 추가 경로에 있는 이미지 파일 하나(8 MB까지). `path`가 없으면 400, 8 MB 초과는 413, 그 밖의 실패는 404 `image not found`. 7.2 | A `image`, W `image` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/tasks` | 키, 쿠키 | 그 세션이 `delegate` 도구로 맡긴 태스크 목록(`{ "tasks": [{ "id", "title", "session", "state", "createdAt", "startedAt", "endedAt", "now", "reason" }] }`, `id`·`title`·`state`·`createdAt` 말고는 있을 때만. `session`은 메시지를 받기 전에 실패해 지운 세션이면 없고, `now`는 도는 동안에만. 기록 파일을 읽지 못하면 200과 읽은 만큼(빈 목록)). 맡긴 적이 없으면 `{ "tasks": [] }`. 일 나눠 맡기기(`docs/runbook.md` 19장, 6장 "참고: 맡긴 일 목록") | A `tasks`, W `tasks` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 메시지 보내기. 7장 | A `send`, M `send`, W `send` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/abort` | 키, 쿠키 | 실행 중인 답 멈추기 | M `abort`, W `abort` |

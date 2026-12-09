@@ -11,4 +11,5 @@ test("renders markdown", () => {
 test("sanitizes the file name", () => {
   assert.equal(exportName({ name: 'a/b:c*"d', id: "x" }), "a_b_c__d.md");
   assert.equal(exportName({ id: "x" }), "x.md");
+  assert.equal(exportName({ name: "a\\b", id: "x" }), "a_b.md");
 });

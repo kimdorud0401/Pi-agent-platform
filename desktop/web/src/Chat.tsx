@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Md } from "./md.ts";
-import { api, attachStream, errText, history as readHistory, sendStream, unauthorized } from "./api.ts";
+import { api, attachStream, errText, history as readHistory, sendStream, sessionImageUrl, unauthorized } from "./api.ts";
 import { follow, sleep } from "./reattach.ts";
 import type { Phase } from "./reattach.ts";
 import { sendsOnKey, slashMatches } from "./composer.ts";
@@ -17,7 +17,7 @@ import { Icon } from "./icons.tsx";
 import { chatErr } from "./chat-error.ts";
 import type { ChatErr } from "./chat-error.ts";
 import { afterFailure } from "./retry.ts";
-import { toMarkdown, exportName } from "./export.ts";
+import { toMarkdown, exportName, oneAtATime, withImages } from "./export.ts";
 import { CopyBtn } from "./CopyBtn.tsx";
 import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
@@ -261,12 +261,16 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
         .then((l) => { const m = l.find((x) => x.id === session.id); if (m?.name) onMeta(m); }, () => {});
     }
   };
-  const exportMd = () => {
+  const imageUrl = (p: string) => sessionImageUrl(session.profile, session.id, p); // session file images in answers
+  const [exporting, setExporting] = useState(false);
+  const [once] = useState(() => oneAtATime(setExporting));
+  const exportMd = () => once(async () => {
+    const load = (p: string) => fetch(imageUrl(p)).then((r) => (r.ok ? r.blob() : null), () => null);
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([toMarkdown(session, lines)], { type: "text/markdown;charset=utf-8" }));
+    a.href = URL.createObjectURL(new Blob([toMarkdown(session, await withImages(lines, load))], { type: "text/markdown;charset=utf-8" }));
     a.download = exportName(session); a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
+  }).catch((e) => { setErr(`내보내기 실패: ${errText(e)}`); setFix(null); });
   const abort = () => { if (!gate.current.cancel()) void api(`${base}/abort`, { method: "POST" }).catch((e) => setErr(errText(e))); };
   // B2: only the last question and the last answer carry buttons, hidden while an error shows (a failed send is checked first, A2). Attachments come back only when this screen sent that very message.
   const lastUser = lines.map((x) => x.role).lastIndexOf("user");
@@ -287,7 +291,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
     }
     if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}<MsgMeta line={l} />{i === lastUser && !locked && !err &&<button type="button" className="sm msg-act" title="글을 입력창에 가져와 고친 뒤 새 메시지로 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => edit(l.text)}>고쳐 보내기</button>}</div>;
     if (Object.hasOwn(NOTES, l.text)) return <p key={i} className={NOTES[l.text] ? "msg note bad" : "msg note"}>{l.text.slice(1, -1)}</p>;
-    return <div key={i} className="msg assistant md"><span className="msg-gutter" aria-hidden="true" /><span className="sr-only">에이전트:</span><Md text={l.text} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && !err &&<button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(lines[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={lines.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
+    return <div key={i} className="msg assistant md"><span className="msg-gutter" aria-hidden="true" /><span className="sr-only">에이전트:</span><Md text={l.text} files={imageUrl} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && !err &&<button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(lines[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={lines.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
   };
   const waiting = busy && lines[lines.length - 1]?.role !== "assistant";
   return (
@@ -300,7 +304,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
         {session.lot && session.lot !== (session.name || session.lot) && <span className="badge">{session.lot}</span>}
         {free && <span className="badge warn" title="자유 프로파일: 경로 차단과 도구 제한 없이 서버 계정 권한으로 동작합니다">자유</span>}
         {typeof ctx === "number" && <span className={ctx >= 80 ? "badge err" : "badge"} title={ctx >= 80 ? "곧 이전 대화가 요약됩니다" : "모델 컨텍스트 창 사용량(Pi 추정)"}>컨텍스트 {ctx}%</span>}
-        <button type="button" className="sm" disabled={busy} onClick={exportMd}>내보내기</button>
+        <button type="button" className="sm" disabled={busy || exporting} aria-busy={exporting} onClick={() => void exportMd()}>{exporting ? "내보내는 중…" : "내보내기"}</button>
         {session.lot && <button type="button" className="sm wiki-btn" ref={wikiBtn} onClick={() => setWiki(true)}>위키</button>}
         {models.length > 1 && modelSlot && createPortal(
           <select className="model" aria-label="모델" title={shown} value={shown} disabled={locked || switching} onChange={(e) => void switchModel(e.target.value)}>

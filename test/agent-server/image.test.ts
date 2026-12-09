@@ -255,13 +255,13 @@ test("image: Windows 장치 이름이 든 경로는 어느 플랫폼에서나 �
   const open = t.mock.method(fs.promises, "open", async () => { throw new Error("no filesystem call expected"); });
   const stat = t.mock.method(fs.promises, "stat", async () => { throw new Error("no filesystem call expected"); });
   const cwd = path.join(tmpdir(), "never-read");
-  for (const p of ["con.png", "CON.png", "nul.svg", "out/AUX.png", "out\\prn\\a.png", "Com1.tar.png", "lpt9..png", "con .png", "con. .png", "LPT³.png", "dir/nul/x.gif"]) {
+  for (const p of ["con.png", "CON.png", "nul.svg", "out/AUX.png", "out\\prn\\a.png", "Com1.tar.png", "lpt9..png", "con .png", "con. .png", "LPT³.png", "dir/nul/x.gif", "C:con.png", "c:nul.svg", "com0.png", "LPT0.gif"]) {
     assert.equal(await status(readSessionImage(cwd, [], p)), 404, p);
   }
   assert.equal(real.mock.callCount() + open.mock.callCount() + stat.mock.callCount(), 0);
   t.mock.restoreAll();
   const ws = scratch();
-  for (const name of ["console.png", "con1.png", "com0.png", "nulls.png", "acon.png"]) {
+  for (const name of ["console.png", "con1.png", "nulls.png", "acon.png", "com10.png"]) {
     w(path.join(ws, name), PNG);
     assert.equal(await status(readSessionImage(ws, [], name)), 200, name);
   }

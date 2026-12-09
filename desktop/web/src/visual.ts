@@ -43,7 +43,7 @@ export const FRAME_SANDBOX = "allow-popups allow-popups-to-escape-sandbox";
 // target, srcdoc (frame navigation, nested documents), rel (rel=opener would undo the no-opener of target=_blank) and
 // shadowroot(mode) (a declarative shadow root, whose links the DOMParser check in selfLinks cannot see) get their last letter as a
 // character reference when followed by "=": not decoded in attribute names, decoded in text and attribute values. Without "=" the
-// name is a valueless attribute (harmless) or not an attribute at all, so CSS such as .target-value or :target stays intact.
+// name is not an attribute at all (CSS such as .target-value or :target stays intact) or a valueless one, which selfLinks refuses.
 export const neutralize = (html: string) =>
   html.replace(/<(?:base|meta|link)(?=[\t\n\f\r />])/gi, "<wbr").replace(/(?:target|srcdoc|rel|shadowroot(?:mode)?)(?=[\t\n\f\r ]*=)/gi, (m) => m.slice(0, -1) + `&#${m.charCodeAt(m.length - 1)};`);
 
@@ -57,15 +57,17 @@ export const htmlFits = (code: string) => code.trim() !== "" && code.length <= H
 // No allow-scripts, allow-forms, allow-top-navigation or allow-same-origin: the height is fixed (CSS) because it cannot be measured from outside.
 export const frameProps = (doc: string) => ({ sandbox: FRAME_SANDBOX, srcDoc: doc, title: "HTML 문서", referrerPolicy: "no-referrer" as const, className: "html-frame" });
 
-// SVG and MathML links ignore <base target> and navigate the frame itself, so a document with one stays code.
+// SVG and MathML links ignore <base target> and navigate the frame itself, so a document with one stays code. So does one with a
+// target attribute left (valueless or empty after neutralize): an element's own target, even empty, wins over <base target>.
 type El = { namespaceURI: string | null; localName: string; hasAttribute(n: string): boolean };
 export const selfLinks = (d: { querySelectorAll(s: string): Iterable<El> }) =>
-  [...d.querySelectorAll("*")].some((e) => e.namespaceURI !== "http://www.w3.org/1999/xhtml" && (e.localName === "a" || (e.namespaceURI === "http://www.w3.org/1998/Math/MathML" && e.hasAttribute("href"))));
+  [...d.querySelectorAll("*")].some((e) => (e.localName !== "base" && e.hasAttribute("target")) ||
+    (e.namespaceURI !== "http://www.w3.org/1999/xhtml" && (e.localName === "a" || (e.namespaceURI === "http://www.w3.org/1998/Math/MathML" && e.hasAttribute("href")))));
 
-// The encoded text is bounded before decoding: percent-encoding takes at most three characters per byte, base64 fewer.
+// The encoded text is bounded before decoding: SVG_MAX characters take at most 9 characters each percent-encoded (3 UTF-8 bytes), base64 fewer.
 export const svgOfData = (src: string): string | null => {
   const i = src.indexOf(",");
-  if (i < 0 || src.length - i - 1 > 3 * SVG_MAX) return null;
+  if (i < 0 || src.length - i - 1 > 9 * SVG_MAX) return null;
   try {
     if (/;base64$/i.test(src.slice(0, i))) return new TextDecoder().decode(Uint8Array.from(atob(src.slice(i + 1)), (ch) => ch.charCodeAt(0)));
     return decodeURIComponent(src.slice(i + 1));

@@ -108,13 +108,17 @@ test("HTML 문서: 문자 집합이 맨 앞, 리퍼러를 보내지 않는다", 
 
 test("HTML 틀: 프레임 자체를 옮기는 SVG·MathML 링크가 있으면 코드로 남긴다(selfLinks)", () => {
   const XHTML = "http://www.w3.org/1999/xhtml", SVG = "http://www.w3.org/2000/svg", MATH = "http://www.w3.org/1998/Math/MathML";
-  const el = (namespaceURI: string | null, localName: string, href = false) => ({ namespaceURI, localName, hasAttribute: (n: string) => href && n === "href" });
+  const el = (namespaceURI: string | null, localName: string, ...attrs: string[]) => ({ namespaceURI, localName, hasAttribute: (n: string) => attrs.includes(n) });
   const doc = (...els: ReturnType<typeof el>[]) => ({ querySelectorAll: (s: string) => { assert.equal(s, "*"); return els; } });
-  assert.equal(selfLinks(doc()), false);
-  assert.equal(selfLinks(doc(el(XHTML, "a", true), el(XHTML, "p"), el(SVG, "rect"), el(MATH, "mi"))), false); // html links follow <base target>
-  assert.equal(selfLinks(doc(el(XHTML, "p"), el(SVG, "a"))), true);
-  assert.equal(selfLinks(doc(el(MATH, "mi", true))), true);
+  const base = el(XHTML, "base", "target"); // the page's own
+  assert.equal(selfLinks(doc(base)), false);
+  assert.equal(selfLinks(doc(base, el(XHTML, "a", "href"), el(XHTML, "p"), el(SVG, "rect"), el(MATH, "mi"))), false); // html links follow <base target>
+  assert.equal(selfLinks(doc(base, el(XHTML, "p"), el(SVG, "a"))), true);
+  assert.equal(selfLinks(doc(el(MATH, "mi", "href"))), true);
   assert.equal(selfLinks(doc(el(null, "a"))), true);
+  // An element's own target, even valueless (left by neutralize), wins over <base target>.
+  assert.equal(selfLinks(doc(base, el(XHTML, "a", "href", "target"))), true);
+  assert.equal(selfLinks(doc(base, el(XHTML, "area", "target"))), true);
 });
 
 test("Md: 허용되지 않은 data: 이미지는 주소 전체가 아니라 형식과 크기만 글로 보인다, image/jpg는 JPEG", () => {
@@ -140,12 +144,14 @@ test("이미지 크기: 실제로 인코딩한 2MB는 통과, 2MB + 1은 거절(
 test("data: SVG: 풀기 전에 인코딩된 길이를 먼저 본다", (t) => {
   const atob = t.mock.method(globalThis, "atob");
   const dec = t.mock.method(globalThis, "decodeURIComponent");
-  assert.equal(svgOfData("data:image/svg+xml;base64," + "A".repeat(3 * SVG_MAX + 4)), null);
-  assert.equal(svgOfData("data:image/svg+xml," + "%20".repeat(SVG_MAX + 1)), null);
+  assert.equal(svgOfData("data:image/svg+xml;base64," + "A".repeat(9 * SVG_MAX + 4)), null);
+  assert.equal(svgOfData("data:image/svg+xml," + "%20".repeat(3 * SVG_MAX + 1)), null);
   assert.equal(atob.mock.callCount() + dec.mock.callCount(), 0);
   const svg = "<svg></svg>";
   assert.equal(svgOfData("data:image/svg+xml;base64," + Buffer.from(svg).toString("base64")), svg); // the decoded check still applies after
   assert.equal(svgOfData("data:image/svg+xml," + encodeURIComponent(svg)), svg);
+  const cjk = "<svg><text>" + "가".repeat(SVG_MAX - 30) + "</text></svg>"; // within SVG_MAX characters, 9 encoded characters each
+  assert.equal(svgOfData("data:image/svg+xml," + encodeURIComponent(cjk)), cjk);
 });
 
 test("SVG 판별: 주석이 많아도 바로 끝나고, 그림 크기 읽기도 오래 걸리지 않는다", () => {

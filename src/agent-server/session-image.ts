@@ -20,8 +20,9 @@ const MAGIC: Record<string, (b: Buffer) => boolean> = {
   // Only the first 256 KB (the screen's SVG limit): the pattern overflows the regexp stack on a comment of megabytes (an SVG starting later is refused).
   "image/svg+xml": (b) => SVG_START.test(b.subarray(0, 256 * 1024).toString("utf8")),
 };
-// Windows device names (CON, NUL, COM1, …) name a device in any folder and with any extension; refused on every platform.
-const DEVICE = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i;
+// Windows device names (CON, NUL, COM1, …; COM0/LPT0 too, as Microsoft lists them) name a device in any folder and with any
+// extension; refused on every platform.
+const DEVICE = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i;
 const notFound = () => Object.assign(new Error("image not found"), { statusCode: 404 }); // one answer for every failure: no probing
 const tooBig = () => Object.assign(new Error("image is larger than 8 MB"), { statusCode: 413 });
 
@@ -31,7 +32,7 @@ const tooBig = () => Object.assign(new Error("image is larger than 8 MB"), { sta
 export async function readSessionImage(cwd: string, extra: string[], raw: string): Promise<{ type: string; bytes: Buffer }> {
   const win = process.platform === "win32";
   if (raw.length > 4096 || raw.includes("\0") || /^[\\/]{2}/.test(raw) || (win && raw.replace(/^[a-z]:/i, "").includes(":"))) throw notFound();
-  if (raw.split(/[\\/]/).some((c) => DEVICE.test(c))) throw notFound();
+  if (raw.replace(/^[a-z]:/i, "").split(/[\\/]/).some((c) => DEVICE.test(c))) throw notFound(); // C:con.png is con.png in C:'s folder
   const abs = path.resolve(cwd, raw);
   const type = TYPES[path.extname(abs).toLowerCase()];
   if (!type) throw notFound();

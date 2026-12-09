@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import { createConfinement } from "../../src/agent-server/confinement.ts";
 import { hash8, WRAPPED_SECRETS } from "../../src/agent-server/container.ts";
 import { buildAgentServer } from "../../src/agent-server/http.ts";
-import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { piAdapter, SECRET_MASK, secretMask } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager, type ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { encodeSecrets, SECRETS_HEADER } from "../../src/shared/profile-env.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -163,6 +163,39 @@ test("container session through a wrapped runtime (sudo -n podman): a profile wi
   assert.equal(existsSync(path.join(state, "calls.jsonl")) && readFileSync(path.join(state, "calls.jsonl"), "utf8").includes('"run"'), false, "no container run");
   wrapped.m.setProfileSecrets("p1", {});
   assert.equal((await envOf(wrapped.m, a.id, "GH_TOKEN")).GH_TOKEN, null); // the same profile without secrets starts as before
+});
+
+test("secretMask: every occurrence, raw or JSON-escaped, and a value's tail cut at the start of the text; empty values are skipped", () => {
+  const m = secretMask({ A: "abcdefgh", B: 'q"uote', C: "" });
+  assert.equal(m("x abcdefgh y abcdefgh"), `x ${SECRET_MASK} y ${SECRET_MASK}`);
+  assert.equal(m(JSON.stringify({ v: 'q"uote' })), `{"v":"${SECRET_MASK}"}`);
+  assert.equal(m("defgh then text"), `${SECRET_MASK} then text`); // the stderr tail cut the value's head off
+  assert.equal(m("fgh then text"), "fgh then text"); // under 4 characters: left
+  assert.equal(secretMask(undefined)("abc"), "abc");
+});
+
+// A Pi that prints its environment to stderr while failing to start, or before it dies mid-turn: the stderr tail and Pi's error words
+// reach the log (internalDetail, the error and its cause) masked, and no answer carries the value.
+test("a failed start or a mid-turn exit of a process with secrets: the log has the stderr tail with the value masked; neither the log nor the answer has the value", async () => {
+  const s = setup({ env: { FAKE_PI_STDERR: "GH_TOKEN", FAKE_PI_FAIL: "exit" } });
+  await s.m.start();
+  let log = "";
+  const app = buildAgentServer(s.m, "tok", { logger: { level: "info", stream: { write: (l: string) => void (log += l) } } });
+  const headers = { "x-internal-token": "tok", "x-caller-subject": "u1", [SECRETS_HEADER]: encodeSecrets({ GH_TOKEN: SECRET })! };
+  try {
+    const bodies: string[] = [];
+    for (const fail of ["exit", "state", ""]) {
+      s.write({ env: { FAKE_PI_STDERR: "GH_TOKEN", ...(fail ? { FAKE_PI_FAIL: fail } : {}) } });
+      const a = await s.m.create({ profile: "p1", owner: "u1" });
+      const before = log.length;
+      const r = await app.inject({ method: "POST", url: `/internal/sessions/p1/${a.id}/messages`, headers, payload: { message: fail ? "hi" : "__crash__" } });
+      bodies.push(r.body);
+      assert.ok(r.body.includes(fail ? "agent failed to start" : "agent process exited"), r.body);
+      assert.ok(log.slice(before).includes(`GH_TOKEN=${SECRET_MASK}`), `the masked stderr reached the log (${fail || "mid-turn"})`);
+    }
+    assert.ok(log.includes(`bad environment GH_TOKEN=${SECRET_MASK}`), "Pi's own error words, masked");
+    for (const t of [log, ...bodies]) assert.ok(!t.includes(SECRET), t.slice(0, 200));
+  } finally { await app.close(); }
 });
 
 // The hand-off over HTTP: the header on a history read (which starts Pi) and on a message; absence clears; a bad header changes nothing.

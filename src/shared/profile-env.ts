@@ -8,6 +8,10 @@ export const ENV_MAX = 20, ENV_VALUE_MAX = 4096, PATH_DIRS_MAX = 10;
 // With x-subscription (HANDOFF_MAX 8192) both must fit Node's default 16 KiB header limit on the agent server: measured with the
 // longest subject, profile and session names, about 6640 is left for this one; 6144 still carries one 4096-character value.
 export const SECRETS_HEADER = "x-profile-env", SECRETS_MAX = 6144;
+// The revision of that set (gateway profile-env.ts): sent beside it, alone when the profile's secrets were all removed, never for a
+// profile that never had any. The agent server ignores a hand-off older than the one it holds. At most 15 digits.
+export const SECRETS_REV_HEADER = "x-profile-env-rev";
+export const decodeRevision = (v: string): number | null => (/^[1-9][0-9]{0,14}$/.test(v) ? Number(v) : null);
 
 const NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
 // Names the server sets itself, names that run code in the Pi process or in every shell it starts (BASH_ENV, ENV, SHELLOPTS/BASHOPTS

@@ -10,7 +10,7 @@ import { hash8, WRAPPED_SECRETS } from "../../src/agent-server/container.ts";
 import { buildAgentServer } from "../../src/agent-server/http.ts";
 import { piAdapter, SECRET_MASK, secretMask } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager, type ManagerConfig } from "../../src/agent-server/session-manager.ts";
-import { encodeSecrets, SECRETS_HEADER } from "../../src/shared/profile-env.ts";
+import { encodeSecrets, SECRETS_HEADER, SECRETS_REV_HEADER } from "../../src/shared/profile-env.ts";
 import { paths } from "../../src/shared/paths.ts";
 import { validateProfile } from "../../src/shared/profile.ts";
 
@@ -205,6 +205,32 @@ test("secretMask: every occurrence, raw or JSON-escaped, and a value's tail cut 
   assert.equal(m("defgh then text"), `${SECRET_MASK} then text`); // the stderr tail cut the value's head off
   assert.equal(m("fgh then text"), "fgh then text"); // under 4 characters: left
   assert.equal(secretMask(undefined)("abc"), "abc");
+});
+
+// The gateway read the value, then a newer request (here: one saying the secret was removed) overtook it at this server. The late,
+// older hand-off must not bring the value back for the next process start; a newer one applies; no revision (an older gateway) applies as before.
+test("HTTP: a hand-off older than the revision held is ignored, also after a clear; a newer one applies; a bad revision changes nothing", async () => {
+  const s = setup({});
+  await s.m.start();
+  const app = buildAgentServer(s.m, "tok", {});
+  const a = await s.m.create({ profile: "p1", owner: "u1" });
+  const withSecret = (rev?: string) => ({ "x-internal-token": "tok", "x-caller-subject": "u1", [SECRETS_HEADER]: encodeSecrets({ GH_TOKEN: SECRET })!, ...(rev ? { [SECRETS_REV_HEADER]: rev } : {}) });
+  const cleared = (rev?: string) => ({ "x-internal-token": "tok", "x-caller-subject": "u1", ...(rev ? { [SECRETS_REV_HEADER]: rev } : {}) });
+  const history = (headers: Record<string, string>) => app.inject({ method: "GET", url: `/internal/sessions/p1/${a.id}/messages`, headers });
+  const fresh = async () => { s.m.restartProfile("p1"); await new Promise((r) => setTimeout(r, 300)); return (await envOf(s.m, a.id, "GH_TOKEN")).GH_TOKEN; }; // a start without a hand-off: the memory copy
+  try {
+    assert.equal((await history(withSecret("100"))).statusCode, 200);
+    assert.equal(await fresh(), SECRET);
+    assert.equal((await history(cleared("200"))).statusCode, 200); // removed at the gateway (revision 200)
+    assert.equal((await history(withSecret("150"))).statusCode, 200); // the late request read before the removal
+    assert.equal(await fresh(), null);
+    await history(withSecret("abc")); // not a revision: ignored as a whole
+    assert.equal(await fresh(), null);
+    await history(withSecret("300"));
+    assert.equal(await fresh(), SECRET);
+    await history(cleared()); // an older gateway: no header at all still clears
+    assert.equal(await fresh(), null);
+  } finally { await app.close(); }
 });
 
 // A Pi that prints its environment to stderr while failing to start, or before it dies mid-turn: the stderr tail and Pi's error words

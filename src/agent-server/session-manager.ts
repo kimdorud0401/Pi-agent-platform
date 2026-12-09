@@ -361,8 +361,15 @@ export class SessionManager {
   // Memory only: never a file, a log line or an answer. A process start always runs inside such a request (or a delegated child's,
   // inside its parent's turn), so the map is current for it; after a restart the first request fills it again.
   private secrets = new Map<string, Record<string, string>>();
-  // An empty set clears: the gateway sends no header for a profile without secrets.
-  setProfileSecrets(profile: string, secrets: Record<string, string>): void {
+  // The gateway's revision of the set held (kept after a clear): a late request carrying an older one must not bring back a
+  // removed or replaced value. Memory only, like the values; empty after a restart.
+  private secretRevs = new Map<string, number>();
+  // An empty set clears: the gateway sends no header for a profile without secrets. rev absent: an older gateway, applied as before.
+  setProfileSecrets(profile: string, secrets: Record<string, string>, rev?: number): void {
+    if (rev !== undefined) {
+      if (rev < (this.secretRevs.get(profile) ?? 0)) return;
+      this.secretRevs.set(profile, rev);
+    }
     if (Object.keys(secrets).length) this.secrets.set(profile, secrets); else this.secrets.delete(profile);
   }
 

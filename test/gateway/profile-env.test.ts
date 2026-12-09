@@ -6,8 +6,9 @@ import net from "node:net";
 import path from "node:path";
 import { test } from "node:test";
 import { createOps, type OpCtx } from "../../src/gateway/ops.ts";
+import { REVISIONS_KEY } from "../../src/gateway/profile-env.ts";
 import { groupStore } from "../../src/gateway/session-groups.ts";
-import { decodeSecrets, encodeSecrets, SECRETS_HEADER, SECRETS_MAX } from "../../src/shared/profile-env.ts";
+import { decodeSecrets, encodeSecrets, SECRETS_HEADER, SECRETS_MAX, SECRETS_REV_HEADER } from "../../src/shared/profile-env.ts";
 import { encodeHandoff, HANDOFF_HEADER, HANDOFF_MAX, type Handoff } from "../../src/shared/subscription.ts";
 import { addProfile, mkEnv, sseEvents, TOKEN } from "./env.ts";
 
@@ -20,6 +21,8 @@ const env = async (opts: Parameters<typeof mkEnv>[0] = {}) => {
   const pj = (name = "p1") => JSON.parse(readFileSync(path.join(e.p.profileDir(name), "profile.json"), "utf8"));
   return { ...e, secretsFile, pj };
 };
+// The secrets file without its revisions.
+const entries = (file: string) => { const { [REVISIONS_KEY]: _r, ...rest } = JSON.parse(readFileSync(file, "utf8")); return rest; };
 const files = (d: string): string[] => (existsSync(d) ? readdirSync(d, { recursive: true }).map((f) => path.join(d, String(f))).filter((f) => statSync(f).isFile()) : []);
 
 test("admin only: a non-admin key gets 403, no key 401, on all four endpoints", async () => {
@@ -80,7 +83,7 @@ test("secrets: names only ever leave; a name is plain or secret, never both; lim
     assert.deepEqual((await call("PUT", "/v1/admin/profiles/p1/secrets/API_KEY", { value: "k-made-up" })).json, { names: ["API_KEY", "GH_TOKEN"] });
     assert.deepEqual((await call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", { value: `${SECRET}-2` })).json, { names: ["API_KEY", "GH_TOKEN"] }); // replace
     assert.deepEqual((await call("GET", "/v1/admin/profiles/p1/secrets")).json, { names: ["API_KEY", "GH_TOKEN"] });
-    assert.deepEqual(JSON.parse(readFileSync(e.secretsFile, "utf8")), { p1: { GH_TOKEN: `${SECRET}-2`, API_KEY: "k-made-up" } });
+    assert.deepEqual(entries(e.secretsFile), { p1: { GH_TOKEN: `${SECRET}-2`, API_KEY: "k-made-up" } });
     if (process.platform !== "win32") assert.equal(statSync(e.secretsFile).mode & 0o777, 0o600);
     // Not in both.
     const both = await call("PUT", "/v1/admin/profiles/p1/env", { env: { GH_TOKEN: "x" }, pathDirs: [] });
@@ -107,7 +110,7 @@ test("secrets: names only ever leave; a name is plain or secret, never both; lim
     // Delete: names back; a name that is not there is no error; the last one takes the profile's entry out of the file.
     assert.deepEqual((await call("DELETE", "/v1/admin/profiles/p1/secrets/NOT_THERE")).json.names.length, 20);
     for (const n of ["API_KEY", "GH_TOKEN", ...Array.from({ length: 18 }, (_, i) => `S${i}`)]) assert.equal((await call("DELETE", `/v1/admin/profiles/p1/secrets/${n}`)).status, 200);
-    assert.deepEqual(JSON.parse(readFileSync(e.secretsFile, "utf8")), {});
+    assert.deepEqual(entries(e.secretsFile), {});
     // Values went nowhere but the secrets file.
     const audit = await e.auditLines();
     assert.ok(audit.some((a: any) => a.route === "/v1/admin/profiles/:name/secrets/:var" && a.target === "p1" && a.id === "GH_TOKEN" && a.method === "PUT"));
@@ -129,7 +132,7 @@ test("profile delete takes its secrets; a copy takes env and pathDirs but no sec
   assert.equal((await e.call("POST", "/v1/admin/profiles", e.k.admin, { name: "c1", from: "p1" })).status, 409);
   assert.deepEqual((await e.call("GET", "/v1/admin/profiles/c1/secrets", e.k.admin)).json, { names: ["C_TOKEN"] });
   assert.equal((await e.call("DELETE", "/v1/admin/profiles/c1", e.k.admin)).status, 204);
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(e.secretsFile, "utf8"))), ["p1"]);
+  assert.deepEqual(Object.keys(entries(e.secretsFile)), ["p1"]);
   // A secrets entry left by a folder removed by hand does not reach a new profile of that name.
   const all = JSON.parse(readFileSync(e.secretsFile, "utf8"));
   writeFileSync(e.secretsFile, JSON.stringify({ ...all, c2: { OLD: "old-made-up" } }));
@@ -181,12 +184,12 @@ test("a bad entry stops only its own profile (422 on its sends, history and secr
   assert.deepEqual((await e.call("PUT", "/v1/admin/profiles/p2/secrets/B", e.k.admin, { value: "b" })).json, { names: ["B", "GH_TOKEN"] });
   assert.equal((await e.call("POST", "/v1/admin/profiles", e.k.admin, { name: "c1", from: "p2" })).status, 201);
   assert.equal((await e.call("DELETE", "/v1/admin/profiles/c1", e.k.admin)).status, 204);
-  assert.deepEqual(JSON.parse(readFileSync(e.secretsFile, "utf8")).p1, [SECRET]); // kept as it was by every write for another profile
+  assert.deepEqual(entries(e.secretsFile).p1, [SECRET]); // kept as it was by every write for another profile
   // Admin only; then the whole entry goes, and p1 works again.
   assert.equal((await e.call("DELETE", "/v1/admin/profiles/p1/secrets", e.k.alice)).status, 403);
   assert.equal((await e.call("DELETE", "/v1/admin/profiles/nope/secrets", e.k.admin)).status, 404);
   assert.deepEqual((await e.call("DELETE", "/v1/admin/profiles/p1/secrets", e.k.admin)).json, { names: [] });
-  assert.deepEqual(JSON.parse(readFileSync(e.secretsFile, "utf8")), { p2: { GH_TOKEN: SECRET, B: "b" } });
+  assert.deepEqual(entries(e.secretsFile), { p2: { GH_TOKEN: SECRET, B: "b" } });
   assert.equal((await e.call("POST", `/v1/sessions/p1/${id1}/messages`, e.k.admin, { message: "hi" })).status, 200);
   assert.deepEqual((await e.call("DELETE", "/v1/admin/profiles/p1/secrets", e.k.admin)).json, { names: [] }); // none: no error
   assert.ok((await e.auditLines()).some((a: any) => a.route === "/v1/admin/profiles/:name/secrets" && a.method === "DELETE" && a.target === "p1" && a.status === 200));
@@ -206,7 +209,7 @@ test("a profile named constructor, toString or hasOwnProperty has no secrets unt
   const idT = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "toString" })).json.id;
   assert.equal((await e.call("POST", `/v1/sessions/toString/${idT}/messages`, e.k.admin, { message: "hi" })).status, 200);
   assert.deepEqual((await e.call("DELETE", "/v1/admin/profiles/constructor/secrets/GH_TOKEN", e.k.admin)).json, { names: [] });
-  assert.deepEqual(JSON.parse(readFileSync(e.secretsFile, "utf8")), {});
+  assert.deepEqual(entries(e.secretsFile), {});
 });
 
 test("raw editor over an unparsable profile.json: env keeps the shape rule and is refused when it names a secret of the profile", async () => {
@@ -253,6 +256,47 @@ test("end to end: a session gets the plain env and the secret; neither service's
   } finally { (process.stdout as any).write = write; }
 });
 
+test("revisions: every change of a profile's secrets raises its revision, which outlives the entry; other profiles keep theirs", async () => {
+  const e = await env();
+  const rev = (p: string): number => JSON.parse(readFileSync(e.secretsFile, "utf8"))[REVISIONS_KEY]?.[p] ?? 0;
+  const seen: number[] = [];
+  const step = async (m: string, url: string, body?: object) => { assert.equal((await e.call(m, url, e.k.admin, body)).status < 300, true, `${m} ${url}`); seen.push(rev("p1")); };
+  await step("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", { value: SECRET });
+  await e.call("PUT", "/v1/admin/profiles/p2/secrets/OTHER", e.k.admin, { value: "o-made-up" });
+  const p2 = rev("p2");
+  await step("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", { value: `${SECRET}-2` });
+  await step("DELETE", "/v1/admin/profiles/p1/secrets/GH_TOKEN");
+  await step("PUT", "/v1/admin/profiles/p1/secrets/A", { value: "a" });
+  await step("DELETE", "/v1/admin/profiles/p1/secrets");
+  const unchanged = rev("p1");
+  await e.call("DELETE", "/v1/admin/profiles/p1/secrets/NOT_THERE", e.k.admin); // nothing written: no new revision
+  assert.equal(rev("p1"), unchanged);
+  for (let i = 1; i < seen.length; i++) assert.ok(seen[i]! > seen[i - 1]!, JSON.stringify(seen));
+  assert.ok(seen[0]! >= Date.now() - 60_000, "from the clock");
+  assert.equal(rev("p2"), p2);
+  assert.deepEqual(entries(e.secretsFile), { p2: { OTHER: "o-made-up" } }); // p1's entry is gone, its revision is not
+  // A file moved aside (the recovery the cautions doc gives) still gives a revision above the old ones.
+  const old = rev("p1");
+  writeFileSync(e.secretsFile, "{}");
+  await new Promise((r) => setTimeout(r, 5));
+  await e.call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", e.k.admin, { value: SECRET });
+  assert.ok(rev("p1") > old);
+});
+
+test("ops: a profile whose secrets were all removed sends its revision alone, so the agent server forgets them in order", async () => {
+  const e = await env();
+  const a = await recorder();
+  try {
+    mkdirSync(e.p.sessionDir("p1", "s1"), { recursive: true });
+    writeFileSync(path.join(e.p.sessionDir("p1", "s1"), "meta.json"), JSON.stringify({ id: "s1", profile: "p1", owner: "root" }));
+    const ctx: OpCtx = { caller: { subject: "root", profiles: ["p1"], admin: true }, audit: () => {} };
+    const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => a.addr } as any,
+      e.p, groupStore(e.p.sessionGroupsDir), () => {}, undefined, async () => ({ rev: 42 }));
+    await ops.history(ctx, { profile: "p1", id: "s1" });
+    assert.deepEqual([a.seen[0]!.headers[SECRETS_HEADER], a.seen[0]!.headers[SECRETS_REV_HEADER]], [undefined, "42"]);
+  } finally { a.close(); }
+});
+
 // A stand-in agent server that records the headers of every request.
 async function recorder() {
   const seen: { method: string; url: string; headers: http.IncomingHttpHeaders }[] = [];
@@ -275,7 +319,7 @@ test("ops: the header on message and history only; a profile without secrets sen
     sessionOf("p1", "s1"); sessionOf("p2", "s2");
     const ctx: OpCtx = { caller: { subject: "root", profiles: ["p1", "p2"], admin: true }, audit: () => {} };
     const base = { nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: TOKEN, keys: e.keys, users: e.users, _pick: async () => a.addr } as any;
-    const secrets = async (p: string) => (p === "p1" ? { GH_TOKEN: SECRET } : undefined);
+    const secrets = async (p: string) => (p === "p1" ? { env: { GH_TOKEN: SECRET }, rev: 7 } : undefined);
     const ops = createOps(base, e.p, groupStore(e.p.sessionGroupsDir), () => {}, undefined, secrets);
     await ops.sendMessage(ctx, { profile: "p1", id: "s1", message: "hi" });
     await ops.history(ctx, { profile: "p1", id: "s1" });
@@ -285,7 +329,7 @@ test("ops: the header on message and history only; a profile without secrets sen
     await ops.status(ctx, { profile: "p1", id: "s1" });
     const carrying = a.seen.filter((s) => s.headers[SECRETS_HEADER] !== undefined);
     assert.deepEqual(carrying.map((s) => `${s.method} ${s.url}`), ["POST /internal/sessions/p1/s1/messages", "GET /internal/sessions/p1/s1/messages", "GET /internal/sessions/p1/s1/messages?noWait=1"]);
-    for (const s of carrying) assert.deepEqual(decodeSecrets(String(s.headers[SECRETS_HEADER])), { GH_TOKEN: SECRET });
+    for (const s of carrying) assert.deepEqual([decodeSecrets(String(s.headers[SECRETS_HEADER])), s.headers[SECRETS_REV_HEADER]], [{ GH_TOKEN: SECRET }, "7"]);
     // p2 has none: its requests carry the same header names as from a gateway without the feature.
     const old = createOps(base, e.p, groupStore(e.p.sessionGroupsDir), () => {});
     a.seen.length = 0;
@@ -314,11 +358,11 @@ test("ops: the subscription and the secrets header, both at their caps, fit the 
     const secrets = sec(SECRETS_MAX * 3 / 4 - JSON.stringify(sec(0)).length);
     assert.deepEqual([encodeHandoff(handoff)?.length, encodeSecrets(secrets)?.length], [HANDOFF_MAX, SECRETS_MAX]);
     const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: "t".repeat(64), keys: e.keys, users: e.users, _pick: async () => a.addr } as any,
-      e.p, groupStore(e.p.sessionGroupsDir), () => {}, async () => handoff, async () => secrets);
+      e.p, groupStore(e.p.sessionGroupsDir), () => {}, async () => handoff, async () => ({ env: secrets, rev: 999_999_999_999_999 })); // the longest revision
     const ctx: OpCtx = { caller: { subject, profiles: [profile], admin: false }, audit: () => {}, agentCall: true };
     const r = await ops.sendMessage(ctx, { profile, id, message: "hi" });
     assert.equal(r.status, 200);
     const got = a.seen.find((s) => s.method === "POST")!;
-    assert.deepEqual([got.url, String(got.headers[HANDOFF_HEADER]).length, String(got.headers[SECRETS_HEADER]).length], [`/internal/sessions/${profile}/${id}/messages?noWait=1`, HANDOFF_MAX, SECRETS_MAX]);
+    assert.deepEqual([got.url, String(got.headers[HANDOFF_HEADER]).length, String(got.headers[SECRETS_HEADER]).length, got.headers[SECRETS_REV_HEADER]], [`/internal/sessions/${profile}/${id}/messages?noWait=1`, HANDOFF_MAX, SECRETS_MAX, "999999999999999"]);
   } finally { a.close(); }
 });

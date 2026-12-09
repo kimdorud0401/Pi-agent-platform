@@ -11,7 +11,7 @@ import { listProfiles, loadProfile, PI15, runtimeAtLeast15 } from "../shared/pro
 import type { Profile } from "../shared/profile.ts";
 import type { Caller, SessionMeta } from "../shared/types.ts";
 import { encodeHandoff, HANDOFF_HEADER, subProvidersOf, type Handoff, type SubProviderId } from "../shared/subscription.ts";
-import { encodeSecrets, SECRETS_HEADER } from "../shared/profile-env.ts";
+import { encodeSecrets, SECRETS_HEADER, SECRETS_REV_HEADER } from "../shared/profile-env.ts";
 import type { GatewayConfig } from "./http.ts";
 import { createLimiter } from "./limits.ts";
 import { createAudit } from "./audit.ts";
@@ -167,8 +167,8 @@ const checkNames = (ctx: OpCtx, profile: string, id?: string, lot?: string) => {
   ctx.audit({ profile, ...(id !== undefined ? { id } : {}), ...(lot !== undefined ? { lot } : {}) }); // only validated values are audited
 };
 
-// profileSecrets: a profile's secret environment variables (profile-env.ts), undefined when it has none.
-export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, groups: GroupStore, log?: (m: string) => void, handoff?: (ids: SubProviderId[]) => Promise<Handoff>, profileSecrets?: (profile: string) => Promise<Record<string, string> | undefined>): Ops {
+// profileSecrets: a profile's secret environment variables and their revision (profile-env.ts SecretsStore.handoff).
+export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, groups: GroupStore, log?: (m: string) => void, handoff?: (ids: SubProviderId[]) => Promise<Handoff>, profileSecrets?: (profile: string) => Promise<{ env?: Record<string, string>; rev: number } | undefined>): Ops {
   const limiter = createLimiter(p, log ? { log } : {});
   const pick = async (profile: string, id: string | null, exclude: string[]) =>
     (await cfg._pick?.(profile, id, exclude)) ?? pickServer(p, profile, id, exclude);
@@ -251,15 +251,16 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     if (v === null) { log?.("subscription hand-off skipped code=too_large"); return undefined; }
     return { [HANDOFF_HEADER]: v };
   };
-  // The profile's secret environment variables, on the two requests that can start its Pi process (message, history). A profile
-  // without any sends what it always sent; the agent server reads that absence as "none" and forgets an earlier set. Saves cap the
-  // size, so a set that does not fit is a hand-edited file: the request fails rather than start a session without it.
+  // The profile's secret environment variables, on the two requests that can start its Pi process (message, history), with their
+  // revision (alone once they are all removed). A profile that never had any sends what it always sent; the agent server reads an
+  // absent set as "none" and forgets an earlier one, unless the revision is older than the one it holds. Saves cap the size, so a set
+  // that does not fit is a hand-edited file: the request fails rather than start a session without it.
   const secretsHeader = async (profile: string): Promise<Record<string, string> | undefined> => {
-    const s = await profileSecrets?.(profile);
-    if (!s) return undefined;
-    const v = encodeSecrets(s);
+    const h = await profileSecrets?.(profile);
+    if (!h || (!h.env && !h.rev)) return undefined;
+    const v = h.env ? encodeSecrets(h.env) : undefined;
     if (v === null) { log?.("profile secrets hand-off refused code=too_large"); throw fail(503, "profile secrets unavailable"); }
-    return { [SECRETS_HEADER]: v };
+    return { ...(v ? { [SECRETS_HEADER]: v } : {}), ...(h.rev ? { [SECRETS_REV_HEADER]: String(h.rev) } : {}) };
   };
   const handoffHeaders = async (profile: string) => {
     const [sub, sec] = [await subscriptionHeader(profile), await secretsHeader(profile)];

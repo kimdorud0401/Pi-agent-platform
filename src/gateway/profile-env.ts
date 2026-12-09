@@ -39,9 +39,28 @@ export function entryOf(all: All, profile: string): Record<string, string> {
   return s as Record<string, string>;
 }
 
+// Per profile, the revision of its secrets: every change of its entry (put, delete, clear, profile delete) raises it, and it stays after
+// the entry goes, under a key no profile name can be. The hand-off carries it, so an agent server drops a hand-off older than one it
+// already took (ops.ts reads the value, a newer request overtakes it). From the clock, so a file moved aside or restored from a backup
+// still gives revisions above the ones the agent servers hold (unless the new clock reading is not later).
+export const REVISIONS_KEY = "#revisions";
+const revisionOf = (all: All, profile: string): number => {
+  const r = isObj(all[REVISIONS_KEY]) && Object.hasOwn(all[REVISIONS_KEY], profile) ? (all[REVISIONS_KEY] as Record<string, unknown>)[profile] : 0;
+  return Number.isSafeInteger(r) && (r as number) > 0 ? (r as number) : 0;
+};
+function withRevisions(before: All, after: All): All {
+  const revs: Record<string, unknown> = { ...(isObj(after[REVISIONS_KEY]) ? after[REVISIONS_KEY] : {}) };
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (k !== REVISIONS_KEY && JSON.stringify(before[k]) !== JSON.stringify(after[k])) revs[k] = Math.max(revisionOf(before, k) + 1, Date.now());
+  }
+  return { ...after, [REVISIONS_KEY]: revs };
+}
+
 export type SecretsStore = {
   file: string;
   get(profile: string): Promise<Record<string, string> | undefined>; // undefined: the profile has none
+  // What a hand-off carries: the secrets (absent: none) and their revision (0: never set).
+  handoff(profile: string): Promise<{ env?: Record<string, string>; rev: number }>;
   // fn runs inside the file's lock; a returned map replaces the file. Lock order: this lock first, then profileLock inside.
   update<T>(fn: (all: All) => Promise<{ write?: All; result: T }>): Promise<T>;
   drop(profile: string): Promise<void>; // the profile's whole entry, valid or not
@@ -50,13 +69,19 @@ export type SecretsStore = {
 export function profileSecretsStore(p: ReturnType<typeof paths>): SecretsStore {
   const file = join(p.authDir, "profile-secrets.json");
   const update: SecretsStore["update"] = (fn) => withLock(file, async () => {
-    const { write, result } = await fn(await readAll(file));
-    if (write) await writeJson(file, write, 0o600);
+    const all = await readAll(file);
+    const { write, result } = await fn(all);
+    if (write) await writeJson(file, withRevisions(all, write), 0o600);
     return result;
   }, { waitMs: 20_000 });
   return {
     file,
     get: async (profile) => { const s = entryOf(await readAll(file), profile); return Object.keys(s).length ? s : undefined; },
+    handoff: async (profile) => {
+      const all = await readAll(file);
+      const s = entryOf(all, profile);
+      return { ...(Object.keys(s).length ? { env: s } : {}), rev: revisionOf(all, profile) };
+    },
     update,
     drop: (profile) => update(async (all) => {
       if (!Object.hasOwn(all, profile)) return { result: undefined };

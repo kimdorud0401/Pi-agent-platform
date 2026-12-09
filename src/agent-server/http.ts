@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from "fastify";
-import { decodeSecrets, SECRETS_HEADER } from "../shared/profile-env.ts";
+import { decodeRevision, decodeSecrets, SECRETS_HEADER, SECRETS_REV_HEADER } from "../shared/profile-env.ts";
 import { HANDOFF_HEADER, withoutRawPacket } from "../shared/subscription.ts";
 import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
@@ -80,12 +80,15 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     if (p.id !== undefined) assertName("session", p.id);
   };
   // The profile's secret environment variables from the gateway (x-profile-env), taken once this server owns the session: no header
-  // means the profile has none now (clears what an earlier request left). A header that does not decode changes nothing; its value is never logged.
+  // means the profile has none now (clears what an earlier request left). With x-profile-env-rev, one older than the revision held is
+  // dropped (the manager); without it (an older gateway) it applies as before. A header that does not decode, or a revision that is not
+  // one, changes nothing; the value is never logged.
   const secretsOwned = (req: Pick<FastifyRequest, "headers" | "log"> & { params: { profile: string } }): (() => void) => {
-    const v = req.headers[SECRETS_HEADER];
-    const s = v === undefined ? {} : typeof v === "string" ? decodeSecrets(v) : null;
+    const v = req.headers[SECRETS_HEADER], r = req.headers[SECRETS_REV_HEADER];
+    const rev = r === undefined ? undefined : typeof r === "string" ? decodeRevision(r) : null;
+    const s = rev === null ? null : v === undefined ? {} : typeof v === "string" ? decodeSecrets(v) : null;
     if (!s) req.log.warn("profile secrets hand-off ignored");
-    return () => { if (s) manager.setProfileSecrets(req.params.profile, s); };
+    return () => { if (s) manager.setProfileSecrets(req.params.profile, s, rev ?? undefined); };
   };
 
   app.get("/internal/health", async () => ({ active: manager.activeCount, max: opts.maxActive, ...(opts.orchestration ? { orchestration: true } : {}) }));

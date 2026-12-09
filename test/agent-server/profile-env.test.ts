@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { createConfinement } from "../../src/agent-server/confinement.ts";
-import { hash8 } from "../../src/agent-server/container.ts";
+import { hash8, WRAPPED_SECRETS } from "../../src/agent-server/container.ts";
 import { buildAgentServer } from "../../src/agent-server/http.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager, type ManagerConfig } from "../../src/agent-server/session-manager.ts";
@@ -111,6 +111,19 @@ test("container session: plain env as NAME=VALUE, the secret as a bare -e (value
   assert.ok(run.includes("HTTP_PROXY=http://proxy:3128"));
   assert.ok(run.includes(`${s.tools}:${s.tools}:ro`));
   assert.deepEqual(run.slice(run.indexOf("test-image") + 1, run.indexOf("test-image") + 6).slice(0, 2), ["sh", "-c"]);
+});
+
+test("container session through a wrapped runtime (sudo -n podman): a profile with secrets is refused with 422 and nothing starts; without secrets it starts", async () => {
+  const state = tmp("rt-wrapped-");
+  const wrapped = setup({ isolation: "container", tools: ["read", "bash"] }, { container: { runtime: [process.execPath, FAKE_RUNTIME, state], image: "test-image", network: "n", user: "1000:1000", memory: "1g", pids: 256, extraArgs: [], serverTag: hash8("s1"), wrapped: true } });
+  await wrapped.m.start();
+  wrapped.m.setProfileSecrets("p1", { GH_TOKEN: SECRET });
+  const a = await wrapped.m.create({ profile: "p1", owner: "u1" });
+  await assert.rejects(wrapped.m.send("p1", a.id, "hi"), (e: any) => e.statusCode === 422 && e.message === WRAPPED_SECRETS && !e.message.includes("GH_TOKEN"));
+  assert.equal(wrapped.m.activeCount, 0);
+  assert.equal(existsSync(path.join(state, "calls.jsonl")) && readFileSync(path.join(state, "calls.jsonl"), "utf8").includes('"run"'), false, "no container run");
+  wrapped.m.setProfileSecrets("p1", {});
+  assert.equal((await envOf(wrapped.m, a.id, "GH_TOKEN")).GH_TOKEN, null); // the same profile without secrets starts as before
 });
 
 // The hand-off over HTTP: the header on a history read (which starts Pi) and on a message; absence clears; a bad header changes nothing.

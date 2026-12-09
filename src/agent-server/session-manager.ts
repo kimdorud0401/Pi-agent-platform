@@ -15,7 +15,7 @@ import type { AgentEvent, SessionMeta } from "../shared/types.ts";
 import type { AgentAdapter, StartSpec, TurnUsage } from "./adapter.ts";
 import { appendUsage } from "./usage.ts";
 import type { UsageLine } from "./usage.ts";
-import { cleanupContainers } from "./container.ts";
+import { cleanupContainers, WRAPPED_SECRETS } from "./container.ts";
 import { createConfinement } from "./confinement.ts";
 import { createSessionStart, piFilesDir, uploadsState } from "./session-start.ts";
 import type { StartConfig } from "./session-start.ts";
@@ -351,6 +351,8 @@ export class SessionManager {
     if (profile.isolation === "account" && profile.allowShellWithoutContainer) this.cfg.log?.(`session ${profileName}/${id} started with shell tools and no container`);
     const spec = await this.sessionStart.specFor(profile, meta, (args, signal) => this.orch.handle(profileName, id, args, signal));
     const secrets = this.secrets.get(profileName);
+    // Loud, never a start without them: no value goes on a command line or into a file instead.
+    if (secrets && spec.container?.config.wrapped) throw Object.assign(new Error(WRAPPED_SECRETS), { statusCode: 422 });
     if (secrets) spec.secretEnv = secrets;
     return spec;
   }

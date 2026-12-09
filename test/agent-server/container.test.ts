@@ -114,6 +114,9 @@ test("parseContainerEnv", () => {
     runtime: ["podman"], image: "i", network: "n", user: "5:6", memory: "1g", pids: 256, extraArgs: [], serverTag: hash8("srv"),
   });
   assert.deepEqual((parseContainerEnv({ ...base, CONTAINER_RUNTIME: '["node","/a b/f.mjs"]' }, "srv") as ContainerConfig).runtime, ["node", "/a b/f.mjs"]);
+  // More than one element is a wrapper (its client may not see this server's environment): marked; one element is not.
+  assert.equal((parseContainerEnv({ ...base, CONTAINER_RUNTIME: '["sudo","-n","podman"]' }, "srv") as ContainerConfig).wrapped, true);
+  assert.equal((parseContainerEnv({ ...base, CONTAINER_RUNTIME: '["podman"]' }, "srv") as ContainerConfig).wrapped, undefined);
   const bad: Record<string, string>[] = [
     { CONTAINER_RUNTIME: "[1]" }, { CONTAINER_RUNTIME: "[]" }, { CONTAINER_RUNTIME: "[oops" },
     { CONTAINER_EXTRA_ARGS: "--x" }, { CONTAINER_EXTRA_ARGS: "[1]" },

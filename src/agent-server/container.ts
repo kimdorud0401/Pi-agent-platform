@@ -7,7 +7,11 @@ export type ContainerConfig = {
   runtime: string[]; // command + leading args
   image: string; network: string; user: string; memory: string; pids: number; extraArgs: string[];
   serverTag: string; // hash8(server id)
+  // CONTAINER_RUNTIME with more than one element (sudo -n podman, ssh host docker): the client may not get this server's environment,
+  // and docker/podman skip a bare `-e NAME` that is not set, so a profile with secrets is refused instead (session-manager.ts).
+  wrapped?: boolean;
 };
+export const WRAPPED_SECRETS = "this profile has secret environment variables, which cannot reach a container when CONTAINER_RUNTIME is a command with arguments (such as sudo); remove them or run the container runtime directly";
 export type ContainerSetup = ContainerConfig | { missing: string[] };
 
 export const hash8 = (s: string): string => createHash("sha256").update(s).digest("hex").slice(0, 8);
@@ -39,7 +43,7 @@ export function parseContainerEnv(env: NodeJS.ProcessEnv, serverId: string): Con
   if (missing.length) return { missing };
   return {
     runtime, image: env.CONTAINER_IMAGE!, network: env.CONTAINER_NETWORK!, user, memory, pids: Number(pidsRaw), extraArgs,
-    serverTag: hash8(serverId),
+    serverTag: hash8(serverId), ...(runtime.length > 1 ? { wrapped: true } : {}),
   };
 }
 

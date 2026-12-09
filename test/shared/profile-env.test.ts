@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { decodeSecrets, encodeSecrets, ENV_NAME_RESERVED, ENV_NAME_RULE, envNameError, envShape, pathDirsShape, SECRETS_MAX } from "../../src/shared/profile-env.ts";
+import { readFileSync } from "node:fs";
+import * as desktopForm from "../../desktop/web/src/admin/profile-env-form.ts";
+import { decodeSecrets, encodeSecrets, ENV_DENY, ENV_DENY_PREFIX, ENV_NAME_RESERVED, ENV_NAME_RULE, envNameError, envShape, pathDirsShape, SECRETS_MAX } from "../../src/shared/profile-env.ts";
 import { validateProfile } from "../../src/shared/profile.ts";
+import * as webForm from "../../web/src/admin/profile-env-form.ts";
 
 const abs = (...p: string[]) => path.resolve(path.sep, ...p);
 
@@ -16,8 +19,17 @@ test("deny list: server names, prefixes, shell and runtime-client names", () => 
   const denied = ["PATH", "HOME", "NO_PROXY", "NODE_OPTIONS", "NODE_PATH", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP",
     "PI_OFFLINE", "PI_ANYTHING", "AGENT_ALLOWED_ROOTS", "AGENT_X", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES",
     "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "COMSPEC", "PROGRAMFILES",
-    "DOCKER_HOST", "CONTAINER_HOST", "CONTAINERS_CONF", "XDG_RUNTIME_DIR", "REGISTRY_AUTH_FILE"];
+    "DOCKER_HOST", "CONTAINER_HOST", "CONTAINERS_CONF", "XDG_RUNTIME_DIR", "REGISTRY_AUTH_FILE",
+    "PODMAN_CONNECTIONS_CONF", "BUILDAH_ISOLATION", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "SSH_AUTH_SOCK"];
   for (const n of denied) assert.equal(envNameError(n), ENV_NAME_RESERVED, n);
+  for (const n of ["HTTP_PROXY", "HTTPS_PROXY", "TMPDIRX", "SSL_CERT"]) assert.equal(envNameError(n), null, n); // the design's own example stays allowed
+});
+
+// The screens never import src/: their copy of the reserved names must not drift from the gateway's.
+test("deny list: both screen copies hold exactly the gateway's names, and the two screen files are the same bytes", () => {
+  for (const f of [webForm, desktopForm]) assert.deepEqual([f.ENV_DENY, f.ENV_DENY_PREFIX], [ENV_DENY, ENV_DENY_PREFIX]);
+  const file = (p: string) => readFileSync(path.resolve(import.meta.dirname, "../..", p));
+  assert.ok(file("web/src/admin/profile-env-form.ts").equals(file("desktop/web/src/admin/profile-env-form.ts")));
 });
 
 test("envShape: object, 20 at most, values of 4096 characters without line breaks or NUL", () => {

@@ -6,9 +6,11 @@ export type EnvRow = { name: string; value: string };
 export type EnvForm = { rows: EnvRow[]; dirs: string[] };
 
 const NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
-const DENY = new Set(["PATH", "HOME", "NO_PROXY", "NODE_OPTIONS", "NODE_PATH", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP",
-  "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "COMSPEC", "PROGRAMFILES", "REGISTRY_AUTH_FILE"]);
-const DENY_PREFIX = ["PI_", "AGENT_", "LD_", "DYLD_", "DOCKER_", "CONTAINER_", "CONTAINERS_", "XDG_"];
+// A copy of the gateway's reserved names (test/shared/profile-env.test.ts fails when they differ).
+export const ENV_DENY = ["PATH", "HOME", "NO_PROXY", "NODE_OPTIONS", "NODE_PATH", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP",
+  "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "COMSPEC", "PROGRAMFILES", "REGISTRY_AUTH_FILE", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "SSH_AUTH_SOCK"];
+export const ENV_DENY_PREFIX = ["PI_", "AGENT_", "LD_", "DYLD_", "DOCKER_", "CONTAINER_", "CONTAINERS_", "PODMAN_", "BUILDAH_", "XDG_"];
+const DENY = new Set(ENV_DENY), DENY_PREFIX = ENV_DENY_PREFIX;
 
 export const emptyForm: EnvForm = { rows: [], dirs: [] };
 
@@ -79,7 +81,7 @@ export function envErrText(m: string): string {
   if (m.includes("pathDirs must not repeat")) return "실행 경로에 같은 폴더가 두 번 있습니다";
   if (m.includes("pathDirs items must be absolute")) return "실행 경로는 절대 경로여야 하고 1024자까지이며, 제어 문자나 경로 구분자(: 또는 ;)를 넣을 수 없습니다";
   if (m.includes("at most 20 secret environment variables")) return `비밀 환경 변수는 프로파일당 ${ENV_MAX}개까지입니다`;
-  if (m.includes("8192-character")) return "비밀 환경 변수의 값이 너무 길어 세션에 넘길 수 없습니다. 값을 줄이거나 다른 비밀 환경 변수를 지우세요";
+  if (m.includes("-character hand-off")) return "비밀 환경 변수의 값이 너무 길어 세션에 넘길 수 없습니다. 값을 줄이거나 다른 비밀 환경 변수를 지우세요";
   if (m.includes("profile secrets file cannot be read")) return "비밀 환경 변수 저장 파일을 읽을 수 없습니다. 서버 운영자에게 알리세요";
   return m;
 }

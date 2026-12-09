@@ -5,15 +5,19 @@ import path from "node:path";
 
 export const ENV_MAX = 20, ENV_VALUE_MAX = 4096, PATH_DIRS_MAX = 10;
 // The secrets of one profile travel gateway -> agent server in this header (base64 JSON, as x-subscription), never on disk there.
-export const SECRETS_HEADER = "x-profile-env", SECRETS_MAX = 8192;
+// With x-subscription (HANDOFF_MAX 8192) both must fit Node's default 16 KiB header limit on the agent server: measured with the
+// longest subject, profile and session names, about 6640 is left for this one; 6144 still carries one 4096-character value.
+export const SECRETS_HEADER = "x-profile-env", SECRETS_MAX = 6144;
 
 const NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
 // Names the server sets itself, names that run code in the Pi process or in every shell it starts (BASH_ENV, ENV, SHELLOPTS/BASHOPTS
 // with PS4; Windows: COMSPEC and PROGRAMFILES pick the shell), and names that redirect the container runtime client, whose own
-// environment carries the secret values (DOCKER_*, CONTAINER_*, CONTAINERS_*, XDG_*, REGISTRY_AUTH_FILE).
-const DENY = new Set(["PATH", "HOME", "NO_PROXY", "NODE_OPTIONS", "NODE_PATH", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP",
-  "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "COMSPEC", "PROGRAMFILES", "REGISTRY_AUTH_FILE"]);
-const DENY_PREFIX = ["PI_", "AGENT_", "LD_", "DYLD_", "DOCKER_", "CONTAINER_", "CONTAINERS_", "XDG_"];
+// environment carries the secret values (DOCKER_*, CONTAINER_*, CONTAINERS_*, PODMAN_*, BUILDAH_*, XDG_*, REGISTRY_AUTH_FILE,
+// TMPDIR, SSL_CERT_FILE/DIR, SSH_AUTH_SOCK). The screens keep a copy (test/shared/profile-env.test.ts compares them).
+export const ENV_DENY = ["PATH", "HOME", "NO_PROXY", "NODE_OPTIONS", "NODE_PATH", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP",
+  "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "COMSPEC", "PROGRAMFILES", "REGISTRY_AUTH_FILE", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "SSH_AUTH_SOCK"];
+export const ENV_DENY_PREFIX = ["PI_", "AGENT_", "LD_", "DYLD_", "DOCKER_", "CONTAINER_", "CONTAINERS_", "PODMAN_", "BUILDAH_", "XDG_"];
+const DENY = new Set(ENV_DENY), DENY_PREFIX = ENV_DENY_PREFIX;
 
 export const ENV_NAME_RULE = "must be 1-64 characters of A-Z, 0-9 and _, not starting with a digit";
 export const ENV_NAME_RESERVED = "is reserved: the server sets it or it can run code in every session";

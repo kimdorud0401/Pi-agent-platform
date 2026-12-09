@@ -7,8 +7,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { createOps, type OpCtx } from "../../src/gateway/ops.ts";
 import { groupStore } from "../../src/gateway/session-groups.ts";
-import { decodeSecrets, SECRETS_HEADER } from "../../src/shared/profile-env.ts";
-import { mkEnv, sseEvents, TOKEN } from "./env.ts";
+import { decodeSecrets, encodeSecrets, SECRETS_HEADER, SECRETS_MAX } from "../../src/shared/profile-env.ts";
+import { encodeHandoff, HANDOFF_HEADER, HANDOFF_MAX, type Handoff } from "../../src/shared/subscription.ts";
+import { addProfile, mkEnv, sseEvents, TOKEN } from "./env.ts";
 
 const SECRET = "ghp-made-up-gateway-secret-91c2";
 const abs = (...p: string[]) => path.resolve(path.sep, ...p);
@@ -98,7 +99,7 @@ test("secrets: names only ever leave; a name is plain or secret, never both; lim
     const big = await call("PUT", "/v1/admin/profiles/p1/secrets/BIG_A", { value: "x".repeat(4000) });
     assert.equal(big.status, 200);
     const over = await call("PUT", "/v1/admin/profiles/p1/secrets/BIG_B", { value: "y".repeat(4000) });
-    assert.deepEqual([over.status, over.json.error], [422, "the secret environment variables of this profile would not fit in the 8192-character hand-off"]);
+    assert.deepEqual([over.status, over.json.error], [422, "the secret environment variables of this profile would not fit in the 6144-character hand-off"]);
     assert.equal((await call("DELETE", "/v1/admin/profiles/p1/secrets/BIG_A")).status, 200);
     for (let i = 0; i < 18; i++) assert.equal((await call("PUT", `/v1/admin/profiles/p1/secrets/S${i}`, { value: "v" })).status, 200);
     const many = await call("PUT", "/v1/admin/profiles/p1/secrets/S99", { value: "v" });
@@ -220,5 +221,30 @@ test("ops: the header on message and history only; a profile without secrets sen
     await old.history(ctx, { profile: "p2", id: "s2" });
     const names = a.seen.map((s) => Object.keys(s.headers).join(","));
     assert.deepEqual([names[0], names[1]], [names[2], names[3]]);
+  } finally { a.close(); }
+});
+
+// A real Node server with the default 16 KiB header limit (the agent server sets none): both hand-off headers at their caps, with the
+// longest subject (128 UTF-16 units of 3-byte characters), profile and session names, a 64-character token and ?noWait=1, still pass.
+test("ops: the subscription and the secrets header, both at their caps, fit the agent server's header limit", async () => {
+  const e = await env();
+  const a = await recorder();
+  try {
+    const profile = "p".repeat(64), id = "s".repeat(96), subject = "가".repeat(128);
+    addProfile(e, profile, { runtimeVersion: "1.5.2", subscriptionRefs: ["anthropic/claude-a"] });
+    mkdirSync(e.p.sessionDir(profile, id), { recursive: true });
+    writeFileSync(path.join(e.p.sessionDir(profile, id), "meta.json"), JSON.stringify({ id, profile, owner: subject }));
+    const sub = (n: number): Handoff => ({ anthropic: { rev: 1, access: "A".repeat(n), expires: 1 } });
+    const handoff = sub(HANDOFF_MAX * 3 / 4 - JSON.stringify(sub(0)).length);
+    const sec = (n: number) => ({ [`A${"_".repeat(63)}`]: "x".repeat(4096), [`B${"_".repeat(63)}`]: "y".repeat(n) });
+    const secrets = sec(SECRETS_MAX * 3 / 4 - JSON.stringify(sec(0)).length);
+    assert.deepEqual([encodeHandoff(handoff)?.length, encodeSecrets(secrets)?.length], [HANDOFF_MAX, SECRETS_MAX]);
+    const ops = createOps({ nfsRoot: e.nfsRoot, logRoot: e.logRoot, internalToken: "t".repeat(64), keys: e.keys, users: e.users, _pick: async () => a.addr } as any,
+      e.p, groupStore(e.p.sessionGroupsDir), () => {}, async () => handoff, async () => secrets);
+    const ctx: OpCtx = { caller: { subject, profiles: [profile], admin: false }, audit: () => {}, agentCall: true };
+    const r = await ops.sendMessage(ctx, { profile, id, message: "hi" });
+    assert.equal(r.status, 200);
+    const got = a.seen.find((s) => s.method === "POST")!;
+    assert.deepEqual([got.url, String(got.headers[HANDOFF_HEADER]).length, String(got.headers[SECRETS_HEADER]).length], [`/internal/sessions/${profile}/${id}/messages?noWait=1`, HANDOFF_MAX, SECRETS_MAX]);
   } finally { a.close(); }
 });

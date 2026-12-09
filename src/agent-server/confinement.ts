@@ -1,6 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import { extraForbidden, fold, mergeExtraPaths, overlapsReal, resolveExtraPaths } from "../shared/extra-paths.ts";
+import { extraForbidden, fold, inside, mergeExtraPaths, resolveExtraPaths, resolveReal } from "../shared/extra-paths.ts";
 import type { ExtraPath } from "../shared/extra-paths.ts";
 import { runtimeAtLeast15, type Profile } from "../shared/profile.ts";
 import type { SessionMeta } from "../shared/types.ts";
@@ -34,11 +34,11 @@ export function createConfinement(cfg: ConfinementConfig) {
   }
 
   // A free profile's workspace: any existing absolute folder, no root or forbidden-folder check (its session reaches everything anyway),
-  // except the run-path range: no session is handed a run path to write into (its shell still can, as everywhere the server account can).
+  // except inside the run-path range: no session is handed a run path as its working folder (its shell still reaches it, as everything the server account can).
   async function freeWorkspace(ws: string): Promise<string> {
     const real = path.isAbsolute(ws) ? await realpath(ws).catch(() => "") : "";
     if (!real || !(await stat(real)).isDirectory()) throw fail(422, `workspace "${ws}" is not an existing directory`);
-    for (const r of runPathRoots) if (await overlapsReal(real, r)) throw fail(422, `workspace "${ws}" is inside RUN_PATH_ROOTS`);
+    if (runPathRoots.some((r) => inside(real, resolveReal(r)))) throw fail(422, `workspace "${ws}" is inside RUN_PATH_ROOTS`); // a folder holding the range stays allowed
     return real;
   }
 

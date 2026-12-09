@@ -88,6 +88,7 @@ test("no session is handed a run path to write: a workspace or session path insi
     await assert.rejects(c.checkCreate(other({ free: true }), { extraPaths: [], workspace: d }), (e: any) => e.statusCode === 422 && e.message === `workspace "${d}" is inside RUN_PATH_ROOTS`, d);
   }
   assert.equal((await c.checkCreate(other({ free: true }), { extraPaths: [], workspace: ext })).free, true); // elsewhere as before
+  assert.equal((await c.checkCreate(other({ free: true }), { extraPaths: [], workspace: path.dirname(run) })).free, true); // a folder holding the range too
   assert.deepEqual((await c.offer(guarded)).runPathRoots, [run]); // what the screens read through GET /v1/extra-paths
 });
 

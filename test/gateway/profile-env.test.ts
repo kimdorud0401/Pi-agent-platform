@@ -47,6 +47,10 @@ test("PUT env: whole replace into profile.json; the rules answer 422 with the re
   await bad({ env: { LD_PRELOAD: "/x.so" }, pathDirs: [] }, 422, /^profile "p1": env name "LD_PRELOAD" is reserved: the server sets it or it can run code in every session$/);
   await bad({ env: { BASH_ENV: "/x" }, pathDirs: [] }, 422, /reserved/);
   await bad({ env: { lower: "x" }, pathDirs: [] }, 422, /must be 1-64 characters of A-Z, 0-9 and _/);
+  await bad({ env: { "ghp-pasted-into-name": "x", OK_NAME: "y" }, pathDirs: [] }, 422);
+  const refused = (await e.auditLines()).filter((a: any) => a.route === "/v1/admin/profiles/:name/env" && a.status === 422);
+  assert.ok(refused.length >= 4);
+  assert.ok(!JSON.stringify(refused).includes("ghp-pasted") && refused.some((a: any) => a.id === "OK_NAME")); // only names that pass the rule
   await bad({ env: { A: "a\nb" }, pathDirs: [] }, 422, /value of A must be a string of at most 4096 characters without line breaks or NUL/);
   await bad({ env: {}, pathDirs: ["rel/bin"] }, 422, /pathDirs items must be absolute paths/);
   await bad({ env: {}, pathDirs: [abs(`a${path.delimiter}b`)] }, 422, /path list separator/);
@@ -144,19 +148,34 @@ test("a corrupt secrets file is never read as empty: the secrets routes and mess
   assert.deepEqual([r.status, r.json.error], [503, "profile secrets file cannot be read"]);
 });
 
-test("end to end: a session gets the plain env and the secret; a history read carries the hand-off too", async () => {
-  const e = await env({ maxActive: [2] });
-  await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, { env: { HTTP_PROXY: "http://proxy:3128" }, pathDirs: [] });
-  await e.call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", e.k.admin, { value: SECRET });
-  const id = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p1" })).json.id;
-  assert.equal((await e.call("GET", `/v1/sessions/p1/${id}/messages`, e.k.admin)).status, 200); // starts Pi with the hand-off
-  const r = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "__env__GH_TOKEN,HTTP_PROXY", stream: true });
-  const done = sseEvents(r.text).find((x) => x.type === "done");
-  assert.deepEqual(JSON.parse(done.text.slice(5)), { GH_TOKEN: SECRET, HTTP_PROXY: "http://proxy:3128" });
-  // A profile without secrets: the same request as before.
-  const id2 = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p2" })).json.id;
-  const r2 = await e.call("POST", `/v1/sessions/p2/${id2}/messages`, e.k.admin, { message: "__env__GH_TOKEN" });
-  assert.deepEqual(JSON.parse(r2.json.text.slice(5)), { GH_TOKEN: null });
+test("end to end: a session gets the plain env and the secret; neither service's log, the audit or a failed start's error carries the value", async () => {
+  const lines: string[] = [];
+  let agentLog = "";
+  const write = process.stdout.write.bind(process.stdout);
+  (process.stdout as any).write = (c: any, ...rest: any[]) => { lines.push(String(c)); return write(c, ...rest); };
+  try {
+    const e = await env({ maxActive: [2], gw: { logger: true }, agentLogger: { level: "trace", stream: { write: (s: string) => void (agentLog += s) } } });
+    await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, { env: { HTTP_PROXY: "http://proxy:3128" }, pathDirs: [] });
+    await e.call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", e.k.admin, { value: SECRET });
+    const id = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p1" })).json.id;
+    assert.equal((await e.call("GET", `/v1/sessions/p1/${id}/messages`, e.k.admin)).status, 200); // starts Pi with the hand-off
+    const r = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "__env__GH_TOKEN,HTTP_PROXY", stream: true });
+    const done = sseEvents(r.text).find((x) => x.type === "done");
+    assert.deepEqual(JSON.parse(done.text.slice(5)), { GH_TOKEN: SECRET, HTTP_PROXY: "http://proxy:3128" });
+    // A failed start (run paths on a server without EXTRA_PATH_ROOTS): its error names the reason, not the secret.
+    await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, { env: {}, pathDirs: [abs("opt", "bin")] });
+    const id3 = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p1" })).json.id;
+    const failed = await e.call("POST", `/v1/sessions/p1/${id3}/messages`, e.k.admin, { message: "hi" });
+    assert.deepEqual([failed.status, failed.json.error], [422, "run paths are not enabled on this server (EXTRA_PATH_ROOTS)"]);
+    // A profile without secrets: the session has none.
+    const id2 = (await e.call("POST", "/v1/sessions", e.k.admin, { profile: "p2" })).json.id;
+    const r2 = await e.call("POST", `/v1/sessions/p2/${id2}/messages`, e.k.admin, { message: "__env__GH_TOKEN" });
+    assert.deepEqual(JSON.parse(r2.json.text.slice(5)), { GH_TOKEN: null });
+    const header = Buffer.from(JSON.stringify({ GH_TOKEN: SECRET })).toString("base64");
+    const logs = [lines.join(""), agentLog, JSON.stringify(await e.auditLines()), failed.text].join("\n");
+    assert.ok(lines.join("").includes('"msg":"request"') && agentLog.length > 0, "both loggers were captured");
+    for (const v of [SECRET, header]) assert.ok(!logs.includes(v), v.slice(0, 12));
+  } finally { (process.stdout as any).write = write; }
 });
 
 // A stand-in agent server that records the headers of every request.

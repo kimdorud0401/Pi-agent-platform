@@ -77,7 +77,9 @@ export function registerProfileEnv(v1: FastifyInstance, h: AdminHelpers, store: 
     const name = req.params.name;
     assertName("profile", name);
     const { env, pathDirs } = req.body;
-    req.audit = { target: name, ...(Object.keys(env).length ? { id: Object.keys(env).join(",") } : {}) }; // names only, never values
+    // Names only, never values, and only names that pass the rule: a value pasted into the name column never reaches the audit or the log.
+    const named = Object.keys(env).filter((k) => envNameError(k) === null);
+    req.audit = { target: name, ...(named.length ? { id: named.join(",") } : {}) };
     const dir = await dirOf(name);
     await store.update(async (all) => profileLock(dir, async () => {
       const pj = await profileJson(dir);

@@ -49,7 +49,7 @@ const revisionOf = (all: All, profile: string): number => {
   return Number.isSafeInteger(r) && (r as number) > 0 ? (r as number) : 0;
 };
 function withRevisions(before: All, after: All): All {
-  const revs: Record<string, unknown> = { ...(isObj(after[REVISIONS_KEY]) ? after[REVISIONS_KEY] : {}) };
+  const revs: Record<string, unknown> = { ...(isObj(before[REVISIONS_KEY]) ? before[REVISIONS_KEY] : {}) };
   for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (k !== REVISIONS_KEY && JSON.stringify(before[k]) !== JSON.stringify(after[k])) revs[k] = Math.max(revisionOf(before, k) + 1, Date.now());
   }

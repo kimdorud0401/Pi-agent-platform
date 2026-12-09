@@ -228,6 +228,10 @@ test("raw editor over an unparsable profile.json: env keeps the shape rule and i
 
 test("raw editor over a readable profile.json with env does not read the secrets file: a broken one does not block the save", async () => {
   const e = await env();
+  // Not reading it is safe because a readable profile.json pins env: a secret's name cannot be added as plain env here.
+  await e.call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", e.k.admin, { value: SECRET });
+  const sneak = await e.call("PUT", "/v1/admin/profiles/p1", e.k.admin, { profileJson: { ...e.pj(), env: { GH_TOKEN: "x" } } });
+  assert.deepEqual([sneak.status, e.pj().env], [400, undefined]);
   await e.call("PUT", "/v1/admin/profiles/p1/env", e.k.admin, { env: { HTTP_PROXY: "http://p:1" }, pathDirs: [] });
   writeFileSync(e.secretsFile, "{not json");
   const r = await e.call("PUT", "/v1/admin/profiles/p1", e.k.admin, { profileJson: { ...e.pj(), tools: ["read"] } });
@@ -290,6 +294,12 @@ test("revisions: every change of a profile's secrets raises its revision, which 
   await new Promise((r) => setTimeout(r, 5));
   await e.call("PUT", "/v1/admin/profiles/p1/secrets/GH_TOKEN", e.k.admin, { value: SECRET });
   assert.ok(rev("p1") > old);
+  // Deleting a profile drops its entry and raises its revision too.
+  await e.call("PUT", "/v1/admin/profiles/p2/secrets/OTHER", e.k.admin, { value: "o-made-up" });
+  const p2b = rev("p2");
+  assert.equal((await e.call("DELETE", "/v1/admin/profiles/p2", e.k.admin)).status, 204);
+  assert.ok(rev("p2") > p2b);
+  assert.deepEqual(Object.keys(entries(e.secretsFile)), ["p1"]);
 });
 
 test("ops: a profile whose secrets were all removed sends its revision alone, so the agent server forgets them in order", async () => {

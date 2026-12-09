@@ -4,6 +4,7 @@ import { readJson } from "./json-file.ts";
 import { assertName } from "./names.ts";
 import { type ExtraPath, extraPathsShape } from "./extra-paths.ts";
 import { extNameOk } from "./extension-library.ts";
+import { envShape, pathDirsShape } from "./profile-env.ts";
 import { paths } from "./paths.ts";
 import { isSubRef } from "./subscription.ts";
 
@@ -51,6 +52,8 @@ export type Profile = {
   free: boolean; // no path guard and every tool; a session starts only where the agent server has ALLOW_FREE_PROFILES=1
   orchestrate: boolean; // free profiles only (false otherwise, whatever the file says): a parentless session gets the delegate tool where the agent server has ALLOW_ORCHESTRATION=1
   subscriptionRefs: string[]; // "<provider>/<model>" of subscription providers; the only mark of a subscription model
+  env: Record<string, string>; // plain profile environment variables (profile-env.ts); secret ones never come from this file
+  pathDirs: string[]; // run paths, first on PATH in this order; the agent server checks them against EXTRA_PATH_ROOTS at every start
   agentDir: string;
 };
 
@@ -157,6 +160,12 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   if (!Array.isArray(scripts) || scripts.length > 20 || new Set(scripts).size !== scripts.length || !scripts.every((n) => typeof n === "string" && NAME_OK(n))) {
     return fail(`profile "${name}": scripts must be an array (max 20, no duplicates) of script bundle names`);
   }
+  const env: unknown = raw.env ?? {};
+  const envError = envShape(env);
+  if (envError) return fail(`profile "${name}": env ${envError}`);
+  const pathDirs: unknown = raw.pathDirs ?? [];
+  const dirsError = pathDirsShape(pathDirs);
+  if (dirsError) return fail(`profile "${name}": pathDirs ${dirsError}`);
 
   return {
     name,
@@ -183,6 +192,8 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     free: raw.free === true,
     orchestrate: raw.orchestrate === true && raw.free === true, // a profile that is not free keeps it in the file, off
     subscriptionRefs: subscriptionRefs as string[],
+    env: { ...(env as Record<string, string>) },
+    pathDirs: pathDirs as string[],
     agentDir: join(dir, "agent"),
   };
 }

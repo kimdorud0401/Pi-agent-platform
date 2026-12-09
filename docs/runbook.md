@@ -888,7 +888,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 모델 연결 시험: `POST /v1/admin/profiles/<이름>/model-test`(위 "잘 됐는지 확인하는 방법").
 - 설치된 Pi 버전 목록: `GET /v1/admin/runtimes`.
 - 확장 붙이기: `PUT /v1/admin/profiles/<이름>/extensions {"extensions":[…]}`(위 "참고: 확장 보관함").
-- 환경 변수와 실행 경로: `PUT /v1/admin/profiles/<이름>/env {"env":{…},"pathDirs":[…]}`. 비밀 환경 변수: `GET /v1/admin/profiles/<이름>/secrets`(이름만), `PUT|DELETE /v1/admin/profiles/<이름>/secrets/<변수 이름>`(위 "참고: 프로파일 환경 변수와 실행 경로").
+- 환경 변수와 실행 경로: `PUT /v1/admin/profiles/<이름>/env {"env":{…},"pathDirs":[…]}`. 비밀 환경 변수: `GET /v1/admin/profiles/<이름>/secrets`(이름만), `PUT|DELETE /v1/admin/profiles/<이름>/secrets/<변수 이름>`, 모두 지우기 `DELETE /v1/admin/profiles/<이름>/secrets`(`{"names":[]}`, 위 "참고: 프로파일 환경 변수와 실행 경로").
 - 삭제(`DELETE /v1/admin/profiles/<이름>`)는 그 프로파일의 비밀 환경 변수도 지우고, 복사(`{"name","from"}`)는 비밀 환경 변수를 가져가지 않습니다.
 - 스크립트 묶음 이름 목록: `GET /v1/admin/scripts` → 200 `{"bundles":["<묶음>",…]}`. 살아 있는 에이전트 서버마다 `GET /internal/scripts`로 그 서버 `SCRIPT_ROOT` 바로 아래 폴더 이름만 물어 합칩니다(파일 이름과 README는 주지 않음). 답한 서버가 하나도 없으면 503 `no agent server answered with its script bundles`. 비관리자는 403(23장).
 
@@ -1017,7 +1017,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | `LOCAL_RUN_DIR` | 아니오 | `<OS 임시 폴더>/agent-run-<PORT>` | 서버 로컬 디스크의 실행 폴더. 프로파일 `agent/`의 복사본(접속 키 포함)이 여기에 생깁니다. 기본값에 포트가 붙으므로 한 호스트에 에이전트 서버를 둘 띄워도 서로의 폴더를 지우지 않습니다(직접 지정할 때는 서버마다 다르게). 이전 버전의 기본 폴더 `agent-run`은 더 쓰지 않으니 업그레이드 뒤 지웁니다(접속 키 복사본이 남아 있을 수 있습니다). **이 서비스 전용 폴더**여야 하고 절대 경로여야 합니다. 시작할 때마다 `.agent-run-dir` 표식이 있는 폴더의 내용만 지우고 권한 700으로 씁니다(없거나 빈 폴더는 첫 시작에 표식을 만듭니다). 표식 없는 비어 있지 않은 폴더는 지우지 않고 시작을 거부합니다 |
 | `EXTRA_PATH_ROOTS` | 아니오 | 끔 | 세션에 붙일 수 있는 추가 경로와 워크스페이스의 루트 목록. 절대 경로를 OS 경로 구분자(Linux `:`, Windows `;`)로 잇습니다. 비우면 기능이 꺼집니다(추가 경로가 있는 프로파일·세션은 시작할 때 422). 상대 경로이거나, 금지 구역(`<NFS>/agent/`, `LOG_ROOT`, `LOCAL_RUN_DIR`, 서버 설치 폴더, 옮긴 위키 결과 폴더 `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`)과 겹치거나, 실제 위치에 구분자 문자가 있으면 시작 실패. 모든 에이전트 서버가 같은 값이어야 합니다(19장) |
 | `RUN_PATH_ROOTS` | 아니오 | 끔 | 프로파일의 실행 경로(3장)가 있을 수 있는 루트 목록. `EXTRA_PATH_ROOTS`와 같은 형식과 금지 구역 검사이고, 그에 더해 `EXTRA_PATH_ROOTS`·`LIBRARY_ROOTS`·`SCRIPT_ROOT`의 폴더를 포함하거나 그 안에 있으면, 또는 `WIKI_RUN_DIR`(와 기본값 `<임시 폴더>/lot-wiki-run`)과 겹치면 시작 실패. 비우면 실행 경로가 있는 프로파일은 자유 프로파일도 메시지가 422. 다른 계정 소유로 두어 서버 계정이 쓰지 못하게 합니다. 모든 에이전트 서버가 같은 값이어야 합니다 |
-| `LIBRARY_ROOTS` | 아니오 | 끔 |(21장). `EXTRA_PATH_ROOTS`와 같은 형식과 검사. 비우면 등록부의 카테고리를 쓰지 않고 처음부터 있는 `lot`만 씁니다. 로그 구조화 서비스와 모든 에이전트 서버에 같은 값을 줍니다 |
+| `LIBRARY_ROOTS` | 아니오 | 끔 | 자료 라이브러리 카테고리의 원본 폴더(`source`)가 있을 수 있는 루트 목록(21장). `EXTRA_PATH_ROOTS`와 같은 형식과 검사. 비우면 등록부의 카테고리를 쓰지 않고 처음부터 있는 `lot`만 씁니다. 로그 구조화 서비스와 모든 에이전트 서버에 같은 값을 줍니다 |
 | `LIBRARY_ANY_SOURCE` | 아니오 | 끔 | 데스크탑 앱(25장)이 켜는 값입니다. 정확히 `true`일 때만 켜지고, 켜면 카테고리의 `source`가 `LIBRARY_ROOTS` 안이 아니어도 됩니다(21장 "참고: `LIBRARY_ROOTS`와 위치 검사"). 다른 검사는 그대로입니다. 서버 설치는 켜지 말고 `LIBRARY_ROOTS`를 씁니다 |
 | `LOT_WIKI_ROOT` | 아니오 | `<NFS>/agent/lots` | lot의 결과 폴더(`<lot>/state.json`, `<lot>/wiki/`)를 두는 곳. 절대 경로. 14장 "위키 저장 위치 바꾸기". 관문, 모든 에이전트 서버, 로그 구조화 서비스에 같은 값을 줍니다 |
 | `LIBRARY_WIKI_ROOT` | 아니오 | `<NFS>/agent/library` | 자료 라이브러리 카테고리의 결과 폴더(`<카테고리>/<항목>/state.json`, `wiki/`)를 두는 곳. 규칙은 `LOT_WIKI_ROOT`와 같습니다 |
@@ -1963,7 +1963,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | 스크립트 묶음이 배정된 세션: 도구 확장 파일(`script-tool.ts`)만. 스크립트 뿌리는 연결하지 않습니다(스크립트는 호스트에서 돕니다. 23장) | 읽기 전용 |
 | 확장 보관함에서 붙인 확장: `<NFS>/agent/extension-library/<이름>/`(붙인 것마다. 3장 "참고: 확장 보관함") | 읽기 전용 |
 | 추가 경로와 워크스페이스(19장) | 경로마다 `write` 값대로(읽기 전용 또는 읽기·쓰기) |
-| 프로파일의 실행 경로(`pathDirs`, 3장). 이미 추가 경로나 워크스페이스로 연결된 폴더는 그 연결을 그대로 씁니다 | 읽기 전용 |
+| 프로파일의 실행 경로(`pathDirs`, 3장). 추가 경로나 워크스페이스와 겹치는 실행 경로는 연결하지 않고 세션 시작을 422로 거절합니다(3장 "실행 경로 규칙") | 읽기 전용 |
 
 연결되지 않는 것: 세션 폴더 자체(`meta.json`, `lease.json.N`), 다른 세션, `auth/`, `servers/`. 컨테이너 안에서 이 파일을 고치려는 시도는 실패하고 호스트 파일은 그대로입니다.
 

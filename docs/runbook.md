@@ -1152,7 +1152,7 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
    ```sh
    curl -s "$GW/v1/sessions/lot-status/<ID>/image?path=out/chart.png" -H "Authorization: Bearer $KEY" -o chart.png
    ```
-   기록 읽기와 같은 사람(세션 주인이나 관리자, 아니면 403)만 부르고, 에이전트를 띄우지 않으며 사용 한도와 감사 기록에 남지 않습니다. 상대 경로는 세션의 작업 폴더 기준이고 절대 경로도 됩니다. 실제 경로(링크를 푼 것)가 작업 폴더나 그 세션의 추가 경로(프로파일의 것과 세션이 고른 것) 안에 있어야 합니다. 확장자와 내용이 모두 png·jpg·jpeg·gif·webp·svg 중 하나여야 하고 크기는 8 MB까지입니다. `path`가 없거나 비면 400 `path is required`, 8 MB를 넘으면 413 `image is larger than 8 MB`, 그 밖의 모든 실패(없는 파일, 허용 밖 경로, 그림이 아님, 폴더, NUL·UNC·장치 경로, 4096자 초과)는 한 가지 404 `image not found`입니다(어떤 파일이 있는지 캐지 못하게 이유를 가르지 않습니다). 응답에 `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, `Cache-Control: private, no-cache`가 붙습니다.
+   기록 읽기와 같은 사람(세션 주인이나 관리자, 아니면 403)만 부르고, 에이전트를 띄우지 않으며 사용 한도와 감사 기록에 남지 않습니다. 상대 경로는 세션의 작업 폴더 기준이고 절대 경로도 됩니다. 실제 경로(링크를 푼 것)가 작업 폴더나 그 세션의 추가 경로(프로파일의 것과 세션이 고른 것) 안에 있어야 합니다. 확장자와 내용이 모두 png·jpg·jpeg·gif·webp·svg 중 하나여야 하고 크기는 8 MB까지입니다. `path`가 없거나 비면 400 `path is required`, 8 MB를 넘으면 413 `image is larger than 8 MB`, 그 밖의 모든 실패(없는 파일, 허용 밖 경로, 그림이 아님, 폴더, NUL·UNC·장치 경로, 4096자 초과)는 한 가지 404 `image not found`입니다(어떤 파일이 있는지 캐지 못하게 이유를 가르지 않습니다). 응답에 `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, `Cache-Control: private, no-cache`, `Cross-Origin-Resource-Policy: same-origin`이 붙습니다. 이 값은 관문이 정한 것이고 에이전트 서버가 보낸 머리글을 옮기지 않습니다. 에이전트 서버에서는 `Content-Type`만 받으며, 그것이 `image/png`·`image/jpeg`·`image/gif`·`image/webp`·`image/svg+xml` 중 하나가 아니면 404 `image not found`입니다.
 
 7. 모델을 바꿉니다(Pi 1.5 이상 프로파일).
    ```sh

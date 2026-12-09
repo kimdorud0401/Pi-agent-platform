@@ -108,7 +108,7 @@ export const sseEvents = (t: string) => t.split("\n\n").filter((b) => b.startsWi
 
 export const OWNER_SECRET = "10.9.8.7:4321";
 // A fake "agent server" that reads the whole request, then either kills the socket or answers 409 with an internal address.
-export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" | "sse-owner" | "bad-sse" | "sse-tools" | "sse-many" | "sse-slow" | "sse-stopped" | "sse-flood" | "extra", ownerAddr?: string) {
+export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" | "sse-owner" | "bad-sse" | "sse-tools" | "sse-many" | "sse-slow" | "sse-stopped" | "sse-flood" | "extra" | "image", ownerAddr?: string) {
   const hits = { n: 0, done: 0, urls: [] as string[], bodies: [] as unknown[], reply: undefined as unknown, list: undefined as unknown };
   const srv = http.createServer((req, res) => {
     hits.n++;
@@ -123,6 +123,10 @@ export async function fakeAgent(mode: "reset" | "409" | "busy" | "500" | "cut" |
         hits.bodies.push(body);
         if (body.extraPaths?.some((x: { path: string }) => x.path === "/data/nope")) return void res.writeHead(422, { "content-type": "application/json" }).end(JSON.stringify({ error: "path not allowed" }));
         return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(hits.reply ?? { id: "s1", owner: "alice", ...(body.extraPaths ? { extraPaths: body.extraPaths } : {}), ...(body.workspace ? { workspace: body.workspace } : {}) }));
+      }
+      if (mode === "image") { // an image answer with hostile headers; hits.reply sets the content-type
+        return void res.writeHead(200, { "content-type": String(hits.reply ?? "text/html"), "x-content-type-options": "sniff", "content-security-policy": "default-src *",
+          "cache-control": "public, max-age=31536000", "cross-origin-resource-policy": "cross-origin" }).end("<svg></svg>");
       }
       if (mode === "reset") return req.socket.destroy();
       if (mode === "sse-flood") { // 256 KiB text events as fast as the reader takes them, until the reader cuts it (hits.done) or 256 MiB went

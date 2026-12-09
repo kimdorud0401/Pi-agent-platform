@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { buildAgentServer } from "../../src/agent-server/http.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
-import { IMAGE_MAX } from "../../src/agent-server/session-image.ts";
+import { IMAGE_MAX, readSessionImage } from "../../src/agent-server/session-image.ts";
 import { paths } from "../../src/shared/paths.ts";
 
 const FAKE_PI = path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs");
@@ -140,6 +140,65 @@ test("image: 작업 폴더 안의 링크가 밖을 가리키면 404", async (t) 
 test("image: 로그·실행 폴더·lot 산출물 같은 그 밖의 자리는 404", async () => {
   const e = await setup();
   for (const [name, dir] of [["log", e.p.logRoot], ["lots", e.p.lotsRoot], ["profile", e.p.profileDir("p1")]] as const) notFound(await e.img(w(path.join(dir, "x.png"), PNG)), name);
+});
+
+const scratch = () => { const d = realpathSync.native(mkdtempSync(path.join(tmpdir(), "img-unit-"))); dirs.push(d); return d; };
+const status = (p: Promise<unknown>) => p.then(() => 200, (e: { statusCode?: number }) => e.statusCode);
+
+test("image: 앞의 두 글자가 / 또는 \\이면 파일 시스템을 부르기 전에 404 (SMB로 나가지 않는다)", async (t) => {
+  // Recording stand-ins that never call through: nothing here may reach a real UNC path.
+  const real = t.mock.method(fs.realpathSync, "native", () => { throw new Error("no filesystem call expected"); });
+  const open = t.mock.method(fs.promises, "open", async () => { throw new Error("no filesystem call expected"); });
+  const stat = t.mock.method(fs.promises, "stat", async () => { throw new Error("no filesystem call expected"); });
+  const cwd = path.join(tmpdir(), "never-read");
+  for (const p of ["\\\\host\\share\\a.png", "//host/share/a.png", "/\\host\\share\\a.png", "\\/host/share/a.png", "\\\\?\\UNC\\host\\share\\a.png", "\\\\.\\pipe\\x.png", "\\\\?\\C:\\a.png"]) {
+    assert.equal(await status(readSessionImage(cwd, [], p)), 404, p);
+  }
+  assert.equal(real.mock.callCount() + open.mock.callCount() + stat.mock.callCount(), 0);
+});
+
+test("image: 확인한 뒤 경로가 밖을 가리키게 바뀌면 404 (연 파일과 확인한 파일이 같아야 한다)", async (t) => {
+  const root = scratch(), ws = path.join(root, "ws"), out = path.join(root, "out");
+  w(path.join(ws, "dir", "a.png"), PNG);
+  w(path.join(out, "a.png"), Buffer.concat([PNG, Buffer.from("secret")]));
+  const abs = path.join(ws, "dir", "a.png"), orig = fs.realpathSync.native;
+  let swapped: boolean | undefined;
+  // Right after the path is checked, its folder becomes a link to a folder outside.
+  t.mock.method(fs.realpathSync, "native", (p: string) => {
+    const r = orig(p);
+    if (p === abs && swapped === undefined) {
+      fs.renameSync(path.join(ws, "dir"), path.join(ws, "dir-old"));
+      try { symlinkSync(out, path.join(ws, "dir"), "junction"); swapped = true; } catch { swapped = false; }
+    }
+    return r;
+  });
+  const r = await status(readSessionImage(ws, [], "dir/a.png"));
+  if (!swapped) return t.skip("the OS refused to create a junction or symlink");
+  assert.equal(r, 404);
+});
+
+test("image: 파일은 한 번 열고, 성공·404·413 모두 닫는다", async (t) => {
+  const ws = scratch();
+  w(path.join(ws, "ok.png"), PNG);
+  w(path.join(ws, "fake.png"), "not a png");
+  w(path.join(ws, "big.png"), Buffer.concat([PNG, Buffer.alloc(IMAGE_MAX)]));
+  const orig = fs.promises.open, handles: fs.promises.FileHandle[] = [];
+  t.mock.method(fs.promises, "open", async (...a: Parameters<typeof orig>) => { const h = await orig(...a); handles.push(h); return h; });
+  assert.equal(await status(readSessionImage(ws, [], "ok.png")), 200);
+  assert.equal(await status(readSessionImage(ws, [], "fake.png")), 404);
+  assert.equal(await status(readSessionImage(ws, [], "big.png")), 413);
+  assert.equal(handles.length, 3);
+  for (const h of handles) assert.equal(h.fd, -1, "closed");
+});
+
+test("image: SVG 앞의 주석이 많아도 바로 끝난다", async () => {
+  const ws = scratch();
+  w(path.join(ws, "many.svg"), "<!---->".repeat(10_000) + "<svg></svg>");
+  w(path.join(ws, "evil.svg"), "<!---->".repeat(10_000) + "x");
+  const t0 = performance.now();
+  assert.equal(await status(readSessionImage(ws, [], "many.svg")), 200);
+  assert.equal(await status(readSessionImage(ws, [], "evil.svg")), 404);
+  assert.ok(performance.now() - t0 < 1000, `${performance.now() - t0} ms`);
 });
 
 test("image: Windows에서 대소문자만 다른 경로도 된다", { skip: process.platform !== "win32" }, async () => {

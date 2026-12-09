@@ -3,7 +3,8 @@ import http from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { mkEnv } from "./env.ts";
+import { acquireLease } from "../../src/shared/lease.ts";
+import { announce, fakeAgent, mkEnv } from "./env.ts";
 
 const PNG = Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), Buffer.from([0, 255, 128, 13, 10])]); // bytes that break if treated as text
 // Raw bytes: the shared `call` helper decodes the body as UTF-8.
@@ -29,6 +30,7 @@ test("image: 주인은 바이트 그대로와 네 헤더를 받고, 남의 세�
   assert.equal(r.headers["x-content-type-options"], "nosniff");
   assert.equal(r.headers["content-security-policy"], "default-src 'none'; style-src 'unsafe-inline'; sandbox");
   assert.equal(r.headers["cache-control"], "private, no-cache");
+  assert.equal(r.headers["cross-origin-resource-policy"], "same-origin");
   assert.equal((await raw(e.port, url, e.k.admin)).status, 200); // admin may, as for the history
   // the same refusal as the history read for someone else's session
   const hist = await e.call("GET", `/v1/sessions/p1/${aid}/messages`, e.k.bob);
@@ -40,6 +42,31 @@ test("image: 주인은 바이트 그대로와 네 헤더를 받고, 남의 세�
   assert.equal((await e.call("GET", `/v1/sessions/p1/nope/image?path=a.png`, e.k.alice)).status, 404);
   assert.equal((await e.auditLines()).length, before);
   assert.equal(e.agents[0]!.mgr.activeCount, 0);
+});
+
+test("image: 안전 헤더는 관문이 정한 값이고, 업스트림에서는 다섯 이미지 형식의 Content-Type만 받는다", async () => {
+  const e = await mkEnv({ maxActive: [5] });
+  const aid = (await e.call("POST", "/v1/sessions", e.k.alice, { profile: "p1" })).json.id;
+  const f = await fakeAgent("image");
+  announce(e, f.addr);
+  assert.ok(await acquireLease(path.join(e.p.sessionDir("p1", aid), "lease.json"), "x", f.addr, 60_000));
+  const url = `/v1/sessions/p1/${aid}/image?path=a.svg`;
+  for (const type of ["image/svg+xml", "image/png", "image/jpeg", "image/gif", "image/webp"]) {
+    f.hits.reply = type;
+    const r = await raw(e.port, url, e.k.alice);
+    assert.equal(r.status, 200, type);
+    assert.equal(r.headers["content-type"], type);
+    assert.equal(r.headers["x-content-type-options"], "nosniff");
+    assert.equal(r.headers["content-security-policy"], "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    assert.equal(r.headers["cache-control"], "private, no-cache");
+    assert.equal(r.headers["cross-origin-resource-policy"], "same-origin");
+  }
+  for (const type of ["text/html", "image/svg+xml; charset=utf-8", "image/bmp", ""]) {
+    f.hits.reply = type;
+    const r = await e.call("GET", url, e.k.alice);
+    assert.equal(r.status, 404, type);
+    assert.deepEqual(r.json, { error: "image not found" });
+  }
 });
 
 test("image: 오류의 상태와 본문이 에이전트 서버 것 그대로", async () => {

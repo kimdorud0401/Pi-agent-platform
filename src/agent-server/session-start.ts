@@ -24,6 +24,7 @@ export type StartConfig = {
   nfsRoot: string; logRoot: string; localRunDir: string;
   extraPathRoots: string[];
   runPathRoots?: string[]; // RUN_PATH_ROOTS; absent or empty: profiles with run paths are refused (422)
+  wikiRunDirs?: string[]; // the log structurer's run folders (WIKI_RUN_DIR, <tmp>/lot-wiki-run; copies of model keys): no run path may overlap them
   cliPathFor?: (profile: Profile) => string;
   container?: ContainerSetup; // from the environment; absent or incomplete: container profiles answer 422
   log?: (warning: string) => void; // operator-facing warnings
@@ -68,7 +69,7 @@ export function createSessionStart(cfg: StartConfig) {
     // Free, session paths and the workspace are decided in confinement.ts, before any copying; here the answer is only copied into the spec.
     const { unconfined, extra } = await confinement.forStart(profile, meta);
     const runDirs = await confinement.runPaths(profile); // a missing or out-of-range run path fails the start with its reason
-    // RUN_PATH_ROOTS stays clear of every writable folder by its startup check; should one still meet a run path, nothing starts.
+    // RUN_PATH_ROOTS stays clear of every writable folder by its startup check and the real-path checks above; should one still meet a run path, nothing starts.
     // Not for a free session: it writes anywhere the server account can, so its workspace may hold the range.
     const writable = [sessionDir, runDir, ...extra.filter((x) => x.write).map((x) => x.path)]; // its own folders (uploads inside), the run copy, write paths
     const clash = unconfined ? undefined : runDirs.find((d) => writable.some((w) => overlap(d, w)));

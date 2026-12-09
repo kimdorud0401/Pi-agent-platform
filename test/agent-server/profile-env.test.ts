@@ -112,12 +112,45 @@ test("account session: plain env, the memory copy of the secrets and run paths r
   assert.equal((await envOf(s.m, a.id, "GH_TOKEN")).GH_TOKEN, null);
 });
 
-test("defence: should a run path still meet a writable folder of the session (ranges overlapping despite the startup check), nothing starts", async () => {
+test("ranges overlapping despite the startup check: a writable workspace is refused at creation, the run path at start; nothing starts", async () => {
   const s = setup(({ tools }: Dirs) => ({ sessionWorkspace: true, pathDirs: [tools] }), (ext) => ({ extraPathRoots: [ext], runPathRoots: [ext] }));
   await s.m.start();
-  const a = await s.m.create({ profile: "p1", owner: "u1", workspace: s.tools });
-  await assert.rejects(s.m.send("p1", a.id, "hi"), (e: any) => e.statusCode === 422 && e.message === `run path "${s.tools}" overlaps a folder this session can write`);
+  await assert.rejects(s.m.create({ profile: "p1", owner: "u1", workspace: s.more }), (e: any) => e.statusCode === 422 && e.message === `extra path "${s.more}" is not an existing directory inside an allowed root`);
+  const a = await s.m.create({ profile: "p1", owner: "u1" });
+  await assert.rejects(s.m.send("p1", a.id, "hi"), (e: any) => e.statusCode === 422 && e.message === `run path "${s.tools}" is not an existing directory inside an allowed root`);
   assert.equal(s.m.activeCount, 0);
+});
+
+// The reviewer's junction: RUN_PATH_ROOTS and EXTRA_PATH_ROOTS differ as written (the startup check passes) but one root leads into
+// the other. Every start compares real paths, for every profile, with or without run paths.
+test("a root that is a link into the other range: run paths through it and writable folders inside it are refused, for every profile", async (t) => {
+  const root = tmp("rp-link-"), ext = realpathSync.native(tmp("rp-ext-"));
+  const tools = path.join(ext, "tools"); mkdirSync(tools);
+  const run = path.join(root, "run");
+  try { symlinkSync(ext, run, "junction"); } catch { return t.skip("this system refuses to create the link"); }
+  const base = { nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), localRunDir: path.join(root, "local") };
+  const c = createConfinement({ ...base, extraPathRoots: [ext], runPathRoots: [run] });
+  const prof = (raw: object) => validateProfile("p1", { agent: "pi", runtimeVersion: "1.5.2", model: "m/x", ...raw }, path.join(root, "p1"));
+  const viaLink = path.join(run, "tools");
+  await assert.rejects(c.runPaths(prof({ pathDirs: [viaLink] })), (e: any) => e.statusCode === 422 && e.message === `run path "${viaLink}" is not an existing directory inside an allowed root`);
+  const guarded = prof({ sessionWorkspace: true, allowSessionPaths: true }); // no run paths of its own
+  const refused = (e: any) => e.statusCode === 422 && e.message === `extra path "${tools}" is not an existing directory inside an allowed root`;
+  await assert.rejects(c.checkCreate(guarded, { extraPaths: [], workspace: tools }), refused);
+  await assert.rejects(c.checkCreate(guarded, { extraPaths: [{ path: tools, write: true }] }), refused);
+  await assert.rejects(c.forStart(guarded, { id: "s", profile: "p1", owner: "u", workspace: tools } as any), refused);
+  await assert.rejects(c.forStart(prof({ extraPaths: [{ path: tools, write: true }] }), { id: "s", profile: "p1", owner: "u" } as any), refused);
+  // Without RUN_PATH_ROOTS the same folders are ordinary extra paths.
+  assert.deepEqual((await createConfinement({ ...base, extraPathRoots: [ext] }).forStart(guarded, { id: "s", profile: "p1", owner: "u", workspace: tools } as any)).extra, [{ path: tools, write: true }]);
+});
+
+test("a run path on the log structurer's run folder is refused at start", async () => {
+  const root = tmp("rp-wiki-"), run = realpathSync.native(tmp("rp-run-"));
+  const wiki = path.join(run, "lot-wiki-run"), ok = path.join(run, "ok");
+  mkdirSync(wiki); mkdirSync(ok);
+  const c = createConfinement({ nfsRoot: path.join(root, "nfs"), logRoot: path.join(root, "logs"), localRunDir: path.join(root, "local"), extraPathRoots: [], runPathRoots: [run], wikiRunDirs: [wiki] });
+  const prof = (pathDirs: string[]) => validateProfile("p1", { agent: "pi", runtimeVersion: "1.5.2", model: "m/x", pathDirs }, path.join(root, "p1"));
+  assert.deepEqual(await c.runPaths(prof([ok])), [ok]);
+  await assert.rejects(c.runPaths(prof([wiki])), (e: any) => e.statusCode === 422 && e.message === `run path "${wiki}" is not an existing directory inside an allowed root`);
 });
 
 test("a free session whose workspace holds the run-path range starts with its run path (the clash check is for guarded sessions)", async () => {

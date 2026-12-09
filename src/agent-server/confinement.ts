@@ -9,7 +9,7 @@ import type { StartConfig } from "./session-start.ts";
 export const FREE_OFF = "free profiles are not allowed on this server (ALLOW_FREE_PROFILES)";
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 
-export type ConfinementConfig = Pick<StartConfig, "nfsRoot" | "logRoot" | "localRunDir" | "extraPathRoots" | "runPathRoots" | "library" | "scriptRoot" | "allowFreeProfiles" | "orchestration" | "log">;
+export type ConfinementConfig = Pick<StartConfig, "nfsRoot" | "logRoot" | "localRunDir" | "extraPathRoots" | "runPathRoots" | "wikiRunDirs" | "library" | "scriptRoot" | "allowFreeProfiles" | "orchestration" | "log">;
 
 // The one module that decides what a session may reach beyond its own folders: whether a free profile runs unconfined here, and whether it takes session paths or a workspace.
 // The screen (offer), the creation pre-check (checkCreate) and every start (forStart) ask it; the start spec only copies the answer.
@@ -17,10 +17,12 @@ export function createConfinement(cfg: ConfinementConfig) {
   const allowFree = !!cfg.allowFreeProfiles;
 
   const runPathRoots = cfg.runPathRoots ?? [];
-  async function resolveExtra(items: ExtraPath[], profile: string, roots = cfg.extraPathRoots): Promise<ExtraPath[]> {
+  // apart: the other range, by real path at every call. The startup check compares the ranges as configured; a root that is or
+  // becomes a link could still make a run path and a folder a session writes the same real folder.
+  async function resolveExtra(items: ExtraPath[], profile: string, roots = cfg.extraPathRoots, apart = runPathRoots): Promise<ExtraPath[]> {
     if (!items.length) return [];
     // Registered library sources are read through the library only, and the registry can change, so they are read per call.
-    const base = extraForbidden(cfg.nfsRoot, cfg.logRoot, cfg.localRunDir, cfg.scriptRoot);
+    const base = [...extraForbidden(cfg.nfsRoot, cfg.logRoot, cfg.localRunDir, cfg.scriptRoot), ...apart];
     const sources = cfg.library ? await cfg.library.sources() : [];
     try {
       return await resolveExtraPaths(items, roots, [...base, ...sources]);
@@ -91,15 +93,15 @@ export function createConfinement(cfg: ConfinementConfig) {
     return { unconfined: free, extra };
   }
 
-  // Run paths, at every start: each an existing folder inside RUN_PATH_ROOTS (a range kept apart from EXTRA_PATH_ROOTS at startup, so no
-  // session is given it to write) clear of the private folders (a free profile too: only its PATH changes, but the folder rule is the same).
-  // Checked one by one, so the reason names the folder; real paths.
+  // Run paths, at every start: each an existing folder inside RUN_PATH_ROOTS clear of the private folders, the log structurer's run
+  // folders and the real EXTRA_PATH_ROOTS (so no session is given it to write; a free profile too: only its PATH changes, but the folder
+  // rule is the same). Checked one by one, so the reason names the folder; real paths.
   async function runPaths(profile: Profile): Promise<string[]> {
     if (!profile.pathDirs.length) return [];
     if (!runPathRoots.length) throw fail(422, "run paths are not enabled on this server (RUN_PATH_ROOTS)");
     const out: string[] = [];
     for (const d of profile.pathDirs) {
-      const [x] = await resolveExtra([{ path: d }], profile.name, runPathRoots).catch(() => { throw fail(422, `run path "${d}" is not an existing directory inside an allowed root`); });
+      const [x] = await resolveExtra([{ path: d }], profile.name, runPathRoots, [...cfg.extraPathRoots, ...(cfg.wikiRunDirs ?? [])]).catch(() => { throw fail(422, `run path "${d}" is not an existing directory inside an allowed root`); });
       out.push(x!.path);
     }
     return out;

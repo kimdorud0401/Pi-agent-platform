@@ -216,6 +216,9 @@ test("에이전트 서버는 잘못 준 SCRIPT_ROOT, RUN_PATH_ROOTS, SCRIPT_TIME
     [{ LIBRARY_ROOTS: path.join(base, "l"), RUN_PATH_ROOTS: path.join(base, "l") }, /RUN_PATH_ROOTS: .* overlaps/],
     [{ SCRIPT_ROOT: root, RUN_PATH_ROOTS: path.join(root, "b1") }, /RUN_PATH_ROOTS: .* overlaps/],
     [{ RUN_PATH_ROOTS: path.join(base, "nfs", "agent", "t") }, /RUN_PATH_ROOTS: .* overlaps a folder that must stay private/],
+    // The log structurer's run folder (copies of model keys), set or its default under the temp folder.
+    [{ WIKI_RUN_DIR: path.join(base, "w"), RUN_PATH_ROOTS: path.join(base, "w", "r") }, /RUN_PATH_ROOTS: .* overlaps a folder that must stay private/],
+    [{ TMPDIR: base, TEMP: base, TMP: base, RUN_PATH_ROOTS: path.join(base, "lot-wiki-run") }, /RUN_PATH_ROOTS: .* overlaps a folder that must stay private/],
     [{ SCRIPT_TIMEOUT_SEC: "0" }, /SCRIPT_TIMEOUT_SEC must be an integer between 1 and 86400/],
     [{ DRAIN_SEC: "3601" }, /DRAIN_SEC must be an integer between 0 and 3600, got "3601"/],
   ] as const) {

@@ -66,13 +66,13 @@
 - `pathDirs`: 절대 경로 폴더. 10개까지, 하나에 1024자까지, 같은 폴더를 두 번 쓰지 않는다. 적은 순서대로 `PATH` 맨 앞에 온다.
 - 두 칸은 전용 엔드포인트(6절)로만 바꾼다. 원본 편집기(`PUT /v1/admin/profiles/<이름>`)로 바꾸면 400이다(`keepDerived`).
 
-비밀 환경 변수는 `profile.json`에 없다. 관문 전용 폴더의 파일 하나(`auth/profile-secrets.json`, 프로파일 이름 → 이름 → 값, 권한 0600)에 둔다. 프로파일당 20개까지, 한 프로파일의 넘겨주는 묶음(base64 JSON)이 8192자를 넘지 않게 저장할 때 막는다. 파일이 깨졌으면(읽지 못함, JSON이 아님, 항목이 이름·값 규칙에 어긋남) 빈 파일로 읽지도 덮어쓰지도 않고 503 `profile secrets file cannot be read`로 거절한다(`subscriptions.json`과 같은 규칙).
+비밀 환경 변수는 `profile.json`에 없다. 관문 전용 폴더의 파일 하나(`auth/profile-secrets.json`, 프로파일 이름 → 이름 → 값, 권한 0600)에 둔다. 프로파일당 20개까지, 한 프로파일의 넘겨주는 묶음(base64 JSON)이 6144자를 넘지 않게 저장할 때 막는다(구독 토큰 헤더 8192자와 함께 Node의 기본 헤더 한도 16 KiB 안에 들게, 5절). 파일 자체가 깨졌으면(읽지 못함, JSON이 아님, 맨 위가 객체가 아님) 빈 파일로 읽지도 덮어쓰지도 않고 503 `profile secrets file cannot be read`로 거절한다(`subscriptions.json`과 같은 규칙). 한 프로파일의 항목만 이름·값 규칙에 어긋나면(손으로 고친 이름, 나중에 막게 된 이름, 객체가 아닌 항목) 그 항목은 그 프로파일이 쓸 때만 검사해 그 프로파일의 요청만 422 `the secret environment variables of this profile are not valid in the secrets file; clear them and enter them again`으로 거절하고, 다른 프로파일은 그대로 돈다. 파일의 프로파일 이름과 변수 이름은 자기 키로만 찾는다(`constructor` 같은 프로파일 이름).
 
 ### 2. 이름 규칙 (두 종류 모두)
 
 - 모양: `^[A-Z_][A-Z0-9_]*$`, 64자까지. 소문자가 든 이름은 쓸 수 없다.
-- 거절하는 이름(`src/shared/profile-env.ts`의 `DENY`, `DENY_PREFIX`. 대소문자 없이 비교): `PATH`, `HOME`, `NO_PROXY`, `PI_`·`AGENT_`·`LD_`·`DYLD_`로 시작하는 것, `NODE_OPTIONS`, `NODE_PATH`, 윈도우에서 서버가 넘기는 것(`SYSTEMROOT`, `USERPROFILE`, `TEMP`, `TMP`).
-- 구현 때 더한 것: 세션이 띄우는 모든 셸에 코드를 넣는 `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, 윈도우에서 셸을 고르는 `COMSPEC`, `PROGRAMFILES`(Pi가 `ProgramFiles`로 Git Bash를 찾는다), 비밀 값이 함께 실리는 컨테이너 런타임 클라이언트의 동작을 바꾸는 `DOCKER_`·`CONTAINER_`·`CONTAINERS_`·`XDG_`로 시작하는 것과 `REGISTRY_AUTH_FILE`.
+- 거절하는 이름(`src/shared/profile-env.ts`의 `ENV_DENY`, `ENV_DENY_PREFIX`. 대소문자 없이 비교): `PATH`, `HOME`, `NO_PROXY`, `PI_`·`AGENT_`·`LD_`·`DYLD_`로 시작하는 것, `NODE_OPTIONS`, `NODE_PATH`, 윈도우에서 서버가 넘기는 것(`SYSTEMROOT`, `USERPROFILE`, `TEMP`, `TMP`).
+- 구현 때 더한 것: 세션이 띄우는 모든 셸에 코드를 넣는 `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, 윈도우에서 셸을 고르는 `COMSPEC`, `PROGRAMFILES`(Pi가 `ProgramFiles`로 Git Bash를 찾는다), 비밀 값이 함께 실리는 컨테이너 런타임 클라이언트의 동작을 바꾸는 `DOCKER_`·`CONTAINER_`·`CONTAINERS_`·`PODMAN_`·`BUILDAH_`·`XDG_`로 시작하는 것과 `REGISTRY_AUTH_FILE`, `TMPDIR`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `SSH_AUTH_SOCK`(보안 검토 뒤 더함). `HTTP_PROXY`·`HTTPS_PROXY`는 막지 않는다. 두 화면의 사본은 시험이 서버 목록과 비교한다.
 - 한 프로파일에서 같은 이름을 `env`와 비밀 양쪽에 둘 수 없다(409).
 - 값에 줄바꿈(`\r`, `\n`)과 NUL은 안 된다.
 - 검사는 저장할 때(관문)와 세션을 띄울 때(에이전트 서버의 `validateProfile`, 넘겨받은 헤더의 `decodeSecrets`) 둘 다 한다. 손으로 고친 `profile.json`이 규칙을 어기면 그 프로파일은 읽기 오류(422)다.
@@ -92,14 +92,14 @@
 - 계정 격리: `piEnv`가 만든 환경에 `env`와 비밀 값을 먼저 넣고(같은 이름이면 비밀이 이김) 서버가 정하는 이름을 그 위에 쓴다. `PATH`는 실행 경로 + 서버의 `PATH`다.
 - 컨테이너 격리:
   - `env`는 지금처럼 `-e KEY=VALUE`.
-  - 비밀 값은 `-e KEY`(값 없이)로 넘기고, 값은 런타임 클라이언트(도커 명령) 프로세스의 환경에만 더한다. 명령줄과 프로세스 목록에 값이 나오지 않는다. 클라이언트가 환경을 물려받지 못하면(`CONTAINER_RUNTIME`을 감싼 `sudo`·`ssh`) 값이 빠진다.
+  - 비밀 값은 `-e KEY`(값 없이)로 넘기고, 값은 런타임 클라이언트(도커 명령) 프로세스의 환경에만 더한다. 명령줄과 프로세스 목록에 값이 나오지 않는다. 클라이언트가 환경을 물려받지 못하면(`CONTAINER_RUNTIME`을 감싼 `sudo`·`ssh`) 값이 조용히 빠지므로, `CONTAINER_RUNTIME`의 요소가 둘 이상이고 그 프로파일에 비밀 값이 있으면 프로세스를 띄우기 전에 422 `this profile has secret environment variables, which cannot reach a container when CONTAINER_RUNTIME is a command with arguments (such as sudo); remove them or run the container runtime directly`로 거절한다(`session-manager.ts`의 `makeSpec`, 판정은 `parseContainerEnv`의 `wrapped`). 값을 명령줄이나 파일로 대신 넘기지 않는다.
   - `pathDirs`가 있으면 이미지 안에서 `sh -c '<스크립트>' sh <dirs> <원래 명령>`으로 띄운다(`container.ts`의 `RUN_PATH_SH`, 폴더는 `:`로 이은 인자 하나). 폴더는 스크립트 글자가 아니라 인자로 넘겨 따옴표나 `$`가 든 이름도 그대로 이름이다. 원래 명령의 프로그램(`node`)은 `PATH`를 바꾸기 전에 찾아, 실행 경로의 같은 이름 프로그램이 Pi를 대신하지 못한다. 없으면 지금과 똑같은 명령이다. 이미지에 `sh`가 있어야 한다.
 - 적용 시점은 세션 프로세스를 띄울 때다. 이미 떠 있는 프로세스는 다음에 다시 뜰 때 새 값을 쓴다.
 
 ### 5. 비밀 값이 건너가는 길
 
-- 관문은 그 프로파일에 비밀 값이 있으면 메시지를 보낼 때와 대화 기록을 읽을 때 구독 토큰처럼 헤더(`x-profile-env`, base64 JSON, 8192자까지)로 함께 넘긴다(구독 토큰과는 다른 헤더). 대화 기록 읽기도 Pi 프로세스를 띄우기 때문이다(`SessionRunner.history`). 없으면 보내는 것이 지금과 같다.
-- 관문이 파일을 읽지 못하면 그 요청은 503 `profile secrets file cannot be read`다. 파일 전체를 읽으므로 비밀 값이 없는 프로파일도 같다. 묶음이 8192자를 넘으면(손으로 고친 파일) 비밀 값 없이 띄우지 않고 503 `profile secrets unavailable`, 로그 `profile secrets hand-off refused code=too_large`다.
+- 관문은 그 프로파일에 비밀 값이 있으면 메시지를 보낼 때와 대화 기록을 읽을 때 구독 토큰처럼 헤더(`x-profile-env`, base64 JSON, 6144자까지)로 함께 넘긴다(구독 토큰과는 다른 헤더). 대화 기록 읽기도 Pi 프로세스를 띄우기 때문이다(`SessionRunner.history`). 없으면 보내는 것이 지금과 같다.
+- 관문이 파일을 읽지 못하면 그 요청은 503 `profile secrets file cannot be read`다. 파일을 읽으므로 비밀 값이 없는 프로파일도 같다. 그 프로파일의 항목만 규칙에 어긋나면 그 프로파일의 요청만 422(1절의 문구)다. 묶음이 6144자를 넘으면(손으로 고친 파일) 비밀 값 없이 띄우지 않고 503 `profile secrets unavailable`, 로그 `profile secrets hand-off refused code=too_large`다.
 - 에이전트 서버는 프로파일별로 메모리에만 둔다. 디스크, 로그, 세션 폴더, 감사 기록에 쓰지 않는다. 그 세션을 가진 뒤에 받는다. 헤더가 없는 메시지·기록 요청은 "이제 없음"으로 읽어 메모리에서 지운다(지운 비밀이 남지 않게). 풀 수 없는 헤더는 무시하고 메모리를 바꾸지 않는다(로그 `profile secrets hand-off ignored`).
 - 맡긴 일의 자식 세션은 같은 프로파일이므로 메모리의 값을 쓴다.
 - 예약과 메신저가 시작한 턴도 관문을 지나므로 같다.
@@ -118,7 +118,7 @@
 | `PUT /v1/admin/profiles/<이름>/secrets/<변수 이름>` | `{ value }` | 200 `{ names }` |
 | `DELETE /v1/admin/profiles/<이름>/secrets/<변수 이름>` | | 200 `{ names }`(없는 이름도 200) |
 
-- 오류: 본문 모양(빠진 칸, 개수 상한, 값 4096자 초과, 빈 실행 경로나 1024자 넘는 실행 경로)은 400(Fastify의 검사 문구). `PUT …/env`의 규칙 위반은 422 `profile "<이름>": env …` 또는 `profile "<이름>": pathDirs …`. 주소의 변수 이름이 틀리면 400 `variable name …`, 비밀 값에 줄바꿈이 있으면 400 `value must be …`. 양쪽에 같은 이름은 409 `<이름> is already a secret environment variable of this profile` / `<이름> is already a plain environment variable of this profile`. 비밀 개수는 422 `a profile has at most 20 secret environment variables`, 크기는 422 `the secret environment variables of this profile would not fit in the 8192-character hand-off`. `profile.json`이 깨졌으면 422 `profile.json is not valid; fix it first`. 비밀 파일이 깨졌으면 503.
+- 오류: 본문 모양(빠진 칸, 개수 상한, 값 4096자 초과, 빈 실행 경로나 1024자 넘는 실행 경로)은 400(Fastify의 검사 문구). `PUT …/env`의 규칙 위반은 422 `profile "<이름>": env …` 또는 `profile "<이름>": pathDirs …`. 주소의 변수 이름이 틀리면 400 `variable name …`, 비밀 값에 줄바꿈이 있으면 400 `value must be …`. 양쪽에 같은 이름은 409 `<이름> is already a secret environment variable of this profile` / `<이름> is already a plain environment variable of this profile`. 비밀 개수는 422 `a profile has at most 20 secret environment variables`, 크기는 422 `the secret environment variables of this profile would not fit in the 6144-character hand-off`. `profile.json`이 깨졌으면 422 `profile.json is not valid; fix it first`. 비밀 파일이 깨졌으면 503, 그 프로파일의 항목만 규칙에 어긋나면 422(1절). `DELETE /v1/admin/profiles/:name/secrets`(보안 검토 뒤 더함)는 그 프로파일의 항목을 규칙에 맞든 아니든 통째로 지우고 `{ "names": [] }`를 돌려준다(관리자 전용, 감사 기록에는 프로파일 이름만). 원본 편집기(`PUT /v1/admin/profiles/:name`)는 저장된 `profile.json`이 JSON으로 읽히지 않아 `env`를 쓸 수 있을 때도 그 프로파일의 비밀 이름과 겹치면 409다.
 - `PUT …/env`는 비밀 파일 잠금 안에서 프로파일 잠금을 잡고 저장한다(잠금 순서: 비밀 파일 → 프로파일).
 - 프로파일을 지우면 그 비밀 값도 지운다(폴더를 지우기 전). 복사로 만든 프로파일은 `env`와 `pathDirs`는 따라가고 비밀 값은 따라가지 않는다. 새로 만들 때 그 이름에 남은 비밀 값(손으로 지운 폴더)도 지운다.
 - 화면(웹과 앱 화면 두 벌, `ProfileEnv.tsx`·`profile-env-form.ts`): 프로파일 편집의 "도구·실행" 탭, Pi 설정 아래에 "환경 변수와 실행 경로" 묶음을 둔다. 저장하지 않은 변경은 탭의 ●에 더한다.
@@ -126,7 +126,7 @@
   - 실행 경로: 폴더 줄 목록(**실행 경로 추가**). 안내: "이 폴더들에 있는 프로그램을 이름만으로 실행할 수 있습니다. 적은 순서대로 PATH 맨 앞에 옵니다(최대 10개). 있는 폴더의 절대 경로만 쓸 수 있고, 세션을 시작할 때 다시 확인합니다." `EXTRA_PATH_ROOTS`가 비어 있으면 "서버의 EXTRA_PATH_ROOTS 설정이 비어 있어 실행 경로를 쓸 수 없습니다."를 보이고 칸을 막는다.
   - 두 칸은 **환경 변수·실행 경로 저장** 하나로 저장한다. 성공 문구 "저장했습니다. 다음에 시작하는 세션부터 반영됩니다".
   - 비밀 환경 변수: 이름과 "설정됨"만 보인다. 값 칸은 쓰기만 되고(비밀번호 칸) 저장 뒤 비워진다. **비밀 환경 변수 추가**, 줄마다 **바꾸기**, **지우기**("<이름>을(를) 지울까요?")가 누르는 즉시 저장한다. 안내문: "세션의 에이전트는 이 값을 읽을 수 있습니다. 권한을 좁힌 값만 넣으세요.", "값은 저장한 뒤 다시 보이지 않습니다. 바꾸거나 지우면 바로 저장되며, 세션 프로세스가 다음에 시작할 때 반영됩니다(최대 20개)."
-  - 화면은 서버의 이름 규칙과 한도를 미리 검사하고(`profile-env-form.ts`의 사본), 관문의 영어 오류 문구를 한국어로 바꾼다(`envErrText`). 서버를 바꾸면 이 사본도 손으로 맞춘다.
+  - 화면은 서버의 이름 규칙과 한도를 미리 검사하고(`profile-env-form.ts`의 사본), 관문의 영어 오류 문구를 한국어로 바꾼다(`envErrText`, 공용 `errText`가 503을 "잠시 후"로 바꾸기 전에 보는 `envErrOf`). 서버를 바꾸면 이 사본도 손으로 맞춘다. 막는 이름 목록은 시험(`test/shared/profile-env.test.ts`)이 서버 목록과 비교한다. 비밀 환경 변수 목록을 읽지 못해도 환경 변수·실행 경로는 고칠 수 있고, 그 프로파일의 항목이 규칙에 어긋나면(422) "비밀 환경 변수 모두 지우기"가 보인다.
 - 예제(`examples/*`)는 관리자 엔드포인트를 다루지 않으므로 영향이 없다(확인함).
 
 ### 7. 함께 고친 곳
@@ -143,7 +143,8 @@
 - 컨테이너의 실행 경로는 `sh -c` 감싸기로 넣고, `node`는 `PATH`를 바꾸기 전에 찾는다.
 - 위키 실행은 실행 경로를 받지 않는다(처음 설계는 `env`와 함께 받는 것으로 적음).
 - 감사 기록에는 규칙에 맞는 이름만 남긴다(이름 칸에 값을 붙여 넣은 경우가 감사 기록에 남지 않게).
-- 비밀 파일이 깨지면 빈 파일로 읽지 않고 503으로 멈춘다.
+- 보안 검토 뒤(2026-12-09): 넘겨주기 상한을 8192자에서 6144자로 낮췄다(구독 토큰 헤더와 함께 16 KiB 안). 한 프로파일의 어긋난 항목이 모든 프로파일을 막지 않게 하고 `DELETE …/secrets`(모두 지우기)를 더했다. 감싸는 `CONTAINER_RUNTIME`에서 비밀 값이 있는 컨테이너 세션을 거절한다. 런타임 클라이언트가 읽는 이름(`PODMAN_`·`BUILDAH_`, `TMPDIR`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `SSH_AUTH_SOCK`)을 막는 이름에 더했다. 원본 편집기가 비밀과 같은 이름을 409로 거절한다.
+- 비밀 파일 자체가 깨지면 빈 파일로 읽지 않고 503으로 멈춘다. 한 프로파일의 항목만 어긋나면 그 프로파일만 422로 멈추고 화면의 "비밀 환경 변수 모두 지우기"로 푼다.
 
 ## 알려진 한계 (주의사항 문서 `docs/profile-env-cautions.md`에 적었다)
 
@@ -154,15 +155,15 @@
 - 이름을 막는 목록은 알려진 위험한 이름만 막는다. 프로그램마다 있는 위험한 변수(예: `GIT_SSH_COMMAND`, `PYTHONPATH`, `NPM_CONFIG_*`, `HTTP(S)_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED`)는 관리자의 책임이다. `NO_PROXY`를 막으므로 프록시 예외를 정할 수 없다.
 - 실행 경로의 프로그램은 세션 권한으로 돈다. 계정 격리에서는 서버 계정 권한이다. 실행 경로가 쓰기 허용 폴더와 겹치면 세션이 그 안에 프로그램을 써 넣을 수 있다.
 - 실행 경로는 세션을 시작할 때만 검사하므로 잘못된 폴더도 저장되고, 그 뒤 메시지가 422로 실패한다.
-- 비밀 파일이 깨지면 모든 프로파일의 메시지와 기록 읽기가 503이다.
+- 비밀 파일 자체가 깨지면 모든 프로파일의 메시지와 기록 읽기가 503이다(한 프로파일의 항목만 어긋나면 그 프로파일만 422).
 - 컨테이너에서 `CONTAINER_RUNTIME`을 감싸는 명령이 환경을 지우면 비밀 값이 조용히 빠진다. 실행 경로에는 이미지의 `sh`가 필요하다.
-- 구독 토큰 헤더와 비밀 헤더가 둘 다 상한에 가까우면 Node의 기본 헤더 한도(16 KiB)를 넘을 수 있다(시험하지 않음).
+- 구독 토큰 헤더(8192자)와 비밀 헤더(6144자)가 둘 다 상한이어도 가장 긴 사용자 이름·프로파일 이름·세션 id로 Node의 기본 헤더 한도(16 KiB) 안에 든다(시험함). 남는 여유는 약 500바이트이고, 길이 상한이 없는 내부 토큰과 에이전트 서버 주소가 그보다 길면 431이 날 수 있다.
 - 예전 관문이나 예전 에이전트 서버가 섞이면 오류 없이 값 없는 세션이 뜬다.
 - 화면의 막는 이름 목록과 오류 문구 변환은 서버의 사본이라 손으로 맞춘다.
 
 ## 검증
 
-- 단위·통합 시험(했다): 이름 규칙(`test/shared/profile-env.test.ts`), 실행 경로 검사(범위 밖, 없는 폴더, 루트 밖을 가리키는 심볼릭 링크, 실제 경로의 구분자, 루트 없음), `piEnv`의 `PATH` 순서, 컨테이너 명령줄(값 없는 `-e`, `sh` 감싸기, 없을 때 명령이 지금과 같음)(`test/agent-server/{profile-env,container,pi-adapter}.test.ts`), 헤더 넘기기와 메모리 보관, 헤더가 없으면 지움, 풀 수 없는 헤더는 무시(`test/agent-server/http.test.ts`), 엔드포인트, 비밀 값이 로그·응답·감사·`profile.json`에 없는 것, 프로파일 삭제와 복사, 깨진 비밀 파일의 503(비밀 엔드포인트와 메시지 보내기), 관문에서 에이전트 서버까지(`test/gateway/profile-env.test.ts`), 화면의 검사와 오류 변환(`test/web/profile-env-form.test.ts`, `test/desktop-web/profile-env-form.test.ts`), 두 화면의 API 함수.
+- 단위·통합 시험(했다): 이름 규칙(`test/shared/profile-env.test.ts`), 실행 경로 검사(범위 밖, 없는 폴더, 루트 밖을 가리키는 심볼릭 링크, 실제 경로의 구분자, 루트 없음), `piEnv`의 `PATH` 순서, 컨테이너 명령줄(값 없는 `-e`, `sh` 감싸기, 없을 때 명령이 지금과 같음)(`test/agent-server/{profile-env,container,pi-adapter}.test.ts`), 헤더 넘기기와 메모리 보관, 헤더가 없으면 지움, 풀 수 없는 헤더는 무시(`test/agent-server/http.test.ts`), 엔드포인트, 비밀 값이 로그·응답·감사·`profile.json`에 없는 것, 프로파일 삭제와 복사, 깨진 비밀 파일의 503(비밀 엔드포인트와 메시지 보내기), 한 프로파일의 어긋난 항목이 그 프로파일만 422로 막고 모두 지우기로 풀리는 것, `constructor`·`toString`·`hasOwnProperty` 이름의 프로파일, 원본 편집기의 409, 두 헤더가 상한일 때 실제 Node 서버가 받는 것, 관문에서 에이전트 서버까지(`test/gateway/profile-env.test.ts`), 감싸는 런타임에서 비밀 값이 있는 세션의 거절(`test/agent-server/profile-env.test.ts`), 화면 사본의 막는 이름 목록 비교(`test/shared/profile-env.test.ts`), 화면의 검사와 오류 변환(`test/web/profile-env-form.test.ts`, `test/desktop-web/profile-env-form.test.ts`), 두 화면의 API 함수.
 - 가짜 Pi로 세션이 받은 환경을 확인했다(`test/fixtures/fake-pi.mjs`).
 - 실제 도커로 띄우는 확인은 하지 않았다(이 PC는 도커 데몬이 꺼져 있었다). 명령줄 인자 목록과 가짜 런타임(`test/fixtures/fake-runtime.mjs`)으로만 확인했다. 주의사항 문서에 적었다.
 - 브라우저: 두 화면에서 넣기, 바꾸기, 지우기, 값이 다시 보이지 않는 것. 주의사항 문서의 "브라우저 확인 기록"에 남긴다(아직 하지 않음).

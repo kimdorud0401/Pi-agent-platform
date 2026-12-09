@@ -836,8 +836,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
   - "환경 변수": **환경 변수 추가**로 이름과 값 줄을 더하고 줄마다 **지우기**. 비밀이 아닌 값만 넣습니다(최대 20개).
   - "실행 경로": **실행 경로 추가**로 폴더 줄을 더합니다(최대 10개). 에이전트 서버에 `EXTRA_PATH_ROOTS`가 없으면 "서버의 EXTRA_PATH_ROOTS 설정이 비어 있어 실행 경로를 쓸 수 없습니다."가 보이고 칸이 막힙니다.
   - 두 칸은 **환경 변수·실행 경로 저장** 하나로 함께 저장합니다. 저장하면 "저장했습니다. 다음에 시작하는 세션부터 반영됩니다".
-  - "비밀 환경 변수": 맨 위에 "세션의 에이전트는 이 값을 읽을 수 있습니다. 권한을 좁힌 값만 넣으세요."가 보입니다. 새 이름과 값을 적고 **비밀 환경 변수 추가**, 있는 줄은 이름과 "설정됨"만 보이며 새 값을 적고 **바꾸기**, 또는 **지우기**("<이름>을(를) 지울까요?"). 누르는 즉시 저장되고 값 칸은 비워집니다. 값은 다시 보이지 않습니다.
-- **이름 규칙:** 영문 대문자·숫자·`_`, 64자까지, 숫자로 시작하지 않음. 서버가 쓰거나 세션에서 코드를 실행시킬 수 있는 이름(`PATH`, `HOME`, `NO_PROXY`, `NODE_OPTIONS`, `BASH_ENV`, `PI_*`, `AGENT_*`, `LD_*`, `DOCKER_*` 등. 전체 목록은 주의사항 문서)은 쓸 수 없습니다. 같은 이름을 환경 변수와 비밀 환경 변수 양쪽에 둘 수 없습니다.
+  - "비밀 환경 변수": 맨 위에 "세션의 에이전트는 이 값을 읽을 수 있습니다. 권한을 좁힌 값만 넣으세요."가 보입니다. 새 이름과 값을 적고 **비밀 환경 변수 추가**, 있는 줄은 이름과 "설정됨"만 보이며 새 값을 적고 **바꾸기**, 또는 **지우기**("<이름>을(를) 지울까요?"). 누르는 즉시 저장되고 값 칸은 비워집니다. 값은 다시 보이지 않습니다. 그 프로파일의 항목이 저장 파일에서 규칙에 어긋나면 까닭과 **비밀 환경 변수 모두 지우기**("이 프로파일의 비밀 환경 변수를 모두 지울까요? 지운 값은 다시 넣어야 합니다")가 보입니다(아래 표).
+- **이름 규칙:** 영문 대문자·숫자·`_`, 64자까지, 숫자로 시작하지 않음. 서버가 쓰거나 세션에서 코드를 실행시킬 수 있는 이름(`PATH`, `HOME`, `NO_PROXY`, `NODE_OPTIONS`, `BASH_ENV`, `PI_*`, `AGENT_*`, `LD_*`, `DOCKER_*`, `PODMAN_*`, `TMPDIR` 등. 전체 목록은 주의사항 문서)은 쓸 수 없습니다. 소문자 이름(`http_proxy`)도 쓸 수 없으므로, 소문자만 읽는 프로그램(`curl`의 `http://` 주소)에는 `HTTP_PROXY`가 듣지 않습니다. 같은 이름을 환경 변수와 비밀 환경 변수 양쪽에 둘 수 없습니다.
 - **실행 경로 규칙:** 에이전트 서버의 `EXTRA_PATH_ROOTS` 안의 있는 폴더여야 합니다(추가 경로와 같은 검사, 19장). 저장할 때는 모양만 보고, 폴더는 세션을 시작할 때마다 봅니다. 그래서 잘못된 폴더도 저장되고, 그 프로파일의 메시지가 422로 실패합니다(아래 표). 컨테이너 세션에는 같은 경로로 읽기 전용 연결되고 이미지에 `sh`가 있어야 합니다(13장). 자유 프로파일도 `EXTRA_PATH_ROOTS`가 필요합니다.
 - **복사와 삭제:** 복사로 만든 프로파일은 `env`·`pathDirs`를 가져가고 비밀 환경 변수는 가져가지 않습니다. 프로파일을 지우면 그 비밀 환경 변수도 지웁니다.
 - **API(관리자 전용, 감사 기록에는 프로파일과 변수 이름만):**
@@ -845,6 +845,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
   - `GET /v1/admin/profiles/<이름>/secrets` → 200 `{"names":[…]}`(값은 주지 않음).
   - `PUT /v1/admin/profiles/<이름>/secrets/<변수 이름> {"value":"…"}` → 200 `{"names":[…]}`. 넣기와 바꾸기가 같습니다.
   - `DELETE /v1/admin/profiles/<이름>/secrets/<변수 이름>` → 200 `{"names":[…]}`(없는 이름도 200).
+  - `DELETE /v1/admin/profiles/<이름>/secrets` → 200 `{"names":[]}`. 그 프로파일의 비밀 환경 변수를 규칙에 맞든 아니든 모두 지웁니다(없어도 200).
 
 이 표는 저장과 세션 시작에서 보이는 오류입니다(화면에는 한국어로 바꿔 보입니다).
 
@@ -854,10 +855,12 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | 422 `profile "<이름>": env name "<변수>" must be 1-64 characters of A-Z, 0-9 and _, not starting with a digit` | 이름 모양이 틀렸습니다(소문자 포함) | 대문자로 씁니다 |
 | 422 `profile "<이름>": pathDirs items must be absolute paths of at most 1024 characters without control characters or the path list separator` | 실행 경로 모양이 틀렸습니다(상대 경로, 제어 문자, 경로 구분자). 빈 줄은 화면이 빼고 보내며, API로 빈 경로나 1024자 넘는 경로, 11개 이상을 보내면 400입니다 | 절대 경로로 씁니다 |
 | 409 `<변수> is already a secret environment variable of this profile` / `… plain environment variable …` | 같은 이름이 다른 쪽에 있습니다 | 한쪽에서 먼저 지웁니다 |
-| 422 `a profile has at most 20 secret environment variables` / `the secret environment variables of this profile would not fit in the 8192-character hand-off` | 비밀 환경 변수의 개수나 크기 상한입니다 | 쓰지 않는 것을 지웁니다 |
+| 422 `a profile has at most 20 secret environment variables` / `the secret environment variables of this profile would not fit in the 6144-character hand-off` | 비밀 환경 변수의 개수나 크기 상한입니다 | 쓰지 않는 것을 지웁니다 |
 | 메시지가 422 `run paths are not enabled on this server (EXTRA_PATH_ROOTS)` | 에이전트 서버에 `EXTRA_PATH_ROOTS`가 없습니다 | 19장 1~3단계를 하거나 실행 경로를 지웁니다 |
 | 메시지가 422 `run path "<경로>" is not an existing directory inside an allowed root` | 폴더가 없음, 루트 밖, 금지 구역·자료 라이브러리 `source`와 겹침 가운데 하나입니다(까닭은 말하지 않음) | 모든 에이전트 서버에서 그 폴더를 확인합니다 |
-| 메시지·기록 읽기·비밀 환경 변수 화면이 503 `profile secrets file cannot be read` | `auth/profile-secrets.json`이 깨졌습니다. 모든 프로파일의 메시지가 멈춥니다 | 백업에서 되돌리거나 고칩니다(`docs/profile-env-cautions.md`) |
+| 메시지·기록 읽기·비밀 환경 변수 화면이 503 `profile secrets file cannot be read` | `auth/profile-secrets.json`이 JSON이 아니거나 맨 위가 객체가 아닙니다. 모든 프로파일의 메시지가 멈춥니다 | 백업에서 되돌리거나 고칩니다(`docs/profile-env-cautions.md`) |
+| 그 프로파일의 메시지·기록 읽기·비밀 환경 변수 화면이 422 `the secret environment variables of this profile are not valid in the secrets file; clear them and enter them again` | 파일의 그 프로파일 항목만 규칙에 어긋납니다(손으로 고친 이름, 업그레이드로 막힌 이름). 다른 프로파일은 그대로 돕니다 | 화면의 **비밀 환경 변수 모두 지우기**(`DELETE /v1/admin/profiles/<이름>/secrets`) 뒤 다시 넣습니다 |
+| 컨테이너 세션의 메시지가 422 `this profile has secret environment variables, which cannot reach a container when CONTAINER_RUNTIME is a command with arguments (such as sudo); remove them or run the container runtime directly` | `CONTAINER_RUNTIME`이 여러 요소(`["sudo","-n","podman"]` 등)라 비밀 값이 컨테이너에 닿지 않습니다 | 런타임을 직접 실행하거나(13장) 그 프로파일의 비밀 환경 변수를 지웁니다 |
 
 #### 따라 하기: 세션에서 GitHub 토큰 쓰기
 
@@ -865,7 +868,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 2. 이슈 쓰기처럼 세션이 GitHub API를 직접 불러야 하면 봇 계정에서 필요한 저장소와 권한만 가진 토큰(fine-grained token)을 만들고 만료일을 짧게 둡니다. 사람의 개인 토큰은 쓰지 않습니다. 세션의 에이전트가 이 값을 읽을 수 있고, 그 프로파일을 쓰는 모든 사용자가 같은 토큰으로 움직입니다.
 3. 프로파일 편집 → **도구·실행** → "비밀 환경 변수"에 이름 `GH_TOKEN`과 값을 적고 **비밀 환경 변수 추가**를 누릅니다.
 4. 세션이 `gh` 같은 프로그램을 써야 하면 그 프로그램이 든 폴더를 "실행 경로"에 더하고 **환경 변수·실행 경로 저장**을 누릅니다(`EXTRA_PATH_ROOTS` 안이어야 함). 셸 도구가 있는 프로파일이어야 세션이 프로그램을 부릅니다(컨테이너 격리를 권함).
-5. 새 세션을 만들거나 **실행 중 세션에 바로 적용**을 누른 뒤, 세션에서 토큰이 보이는지 확인합니다(값 전체를 답에 쓰게 하지 않습니다). 컨테이너 세션에서 비어 있으면 `CONTAINER_RUNTIME`의 감싸는 명령(`sudo` 등)이 환경을 지우는지 봅니다(13장).
+5. 새 세션을 만들거나 **실행 중 세션에 바로 적용**을 누른 뒤, 세션에서 토큰이 보이는지 확인합니다(값 전체를 답에 쓰게 하지 않습니다). `CONTAINER_RUNTIME`이 감싸는 명령(`sudo` 등)이면 컨테이너 세션은 시작을 거절합니다(위 표, 13장).
 
 ### 참고: 프로파일 API
 
@@ -1918,7 +1921,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
-| `CONTAINER_RUNTIME` | 예 | | `docker`, `podman` 또는 실행 파일 경로. 인자가 필요하면 JSON 문자열 배열: `["sudo","-n","podman"]` (`[`로 시작하면 JSON 배열로 읽습니다) |
+| `CONTAINER_RUNTIME` | 예 | | `docker`, `podman` 또는 실행 파일 경로. 인자가 필요하면 JSON 문자열 배열: `["sudo","-n","podman"]` (`[`로 시작하면 JSON 배열로 읽습니다). 요소가 둘 이상이면 비밀 환경 변수가 있는 프로파일의 세션은 시작을 거절합니다(3장 "참고: 프로파일 환경 변수와 실행 경로") |
 | `CONTAINER_IMAGE` | 예 | | Node 22.19 이상이 든 이미지 |
 | `CONTAINER_NETWORK` | 예 | | `--network` 값 |
 | `CONTAINER_USER` | 아니오 | 서버 계정의 `uid:gid`(Windows에서는 필수) | 컨테이너 안 실행 계정. `<uid>:<gid>` 숫자 모양 |
@@ -1930,7 +1933,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 - 필수 셋 중 하나라도 없으면 서버는 뜨지만 컨테이너 프로파일 세션은 422 `container runtime not configured`이고, 서버 로그에 빠진 변수 이름이 남습니다.
 - **모든 에이전트 서버에 같은 컨테이너 설정을 합니다.** 422는 관문이 다른 서버로 다시 보내지 않으므로, 서버마다 설정이 다르면 같은 요청이 서버에 따라 성공하거나 실패합니다.
 - `CONTAINER_MEMORY`·`CONTAINER_PIDS`가 세션 하나의 상한입니다.
-- **프로파일 환경 변수와 `CONTAINER_EXTRA_ARGS`:** `CONTAINER_EXTRA_ARGS`는 서버 전체의 모든 컨테이너 세션에 붙습니다. 프로파일마다 다른 환경 변수와 토큰은 3장 "참고: 프로파일 환경 변수와 실행 경로"로 넣습니다. 비밀이 아닌 `env`는 `-e NAME=VALUE`로, 비밀 환경 변수는 값 없는 `-e NAME`으로 명령줄에 실리고 값은 런타임 클라이언트 프로세스의 환경으로만 넘어갑니다. 그래서 `CONTAINER_RUNTIME`을 환경을 지우는 명령으로 감싸면(`["sudo","-n","podman"]`의 `sudo` 기본 설정, `ssh`) 비밀 값이 오류 없이 빠집니다. 감싸는 명령을 쓰면 그 변수가 넘어가게 설정합니다(예: sudoers의 `env_keep`). 이 동작은 실제 docker·podman으로 확인하지 않았습니다(`docs/profile-env-cautions.md`).
+- **프로파일 환경 변수와 `CONTAINER_EXTRA_ARGS`:** `CONTAINER_EXTRA_ARGS`는 서버 전체의 모든 컨테이너 세션에 붙습니다. 프로파일마다 다른 환경 변수와 토큰은 3장 "참고: 프로파일 환경 변수와 실행 경로"로 넣습니다. 비밀이 아닌 `env`는 `-e NAME=VALUE`로, 비밀 환경 변수는 값 없는 `-e NAME`으로 명령줄에 실리고 값은 런타임 클라이언트 프로세스의 환경으로만 넘어갑니다. 감싸는 명령(`["sudo","-n","podman"]`의 `sudo` 기본 설정, `ssh`)은 그 환경을 지울 수 있으므로, `CONTAINER_RUNTIME`의 요소가 둘 이상이면 비밀 환경 변수가 있는 프로파일의 세션 시작을 422로 거절합니다(3장의 오류 표). 비밀 환경 변수를 컨테이너 세션에 쓰려면 rootless 런타임을 직접 실행합니다(`CONTAINER_RUNTIME=podman`). 값 없는 `-e`의 실제 동작은 docker·podman으로 확인하지 않았습니다(`docs/profile-env-cautions.md`).
 - **실행 경로:** 프로파일의 실행 경로(`pathDirs`)가 있으면 컨테이너는 `sh -c '…' sh <폴더들> node …`로 떠서 실행 경로를 이미지의 `PATH` 앞에 붙입니다. 이미지에 `sh`가 있어야 합니다. 실행 경로도 추가 경로처럼 `EXTRA_PATH_ROOTS` 안이어야 합니다(19장).
 
 ### 참고: 연결되는 폴더

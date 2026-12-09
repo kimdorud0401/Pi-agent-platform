@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Md } from "./md.ts";
-import { api, attachStream, errText, history as readHistory, sendStream, unauthorized } from "./api.ts";
+import { api, attachStream, errText, history as readHistory, sendStream, sessionImageUrl, unauthorized } from "./api.ts";
 import { follow, sleep } from "./reattach.ts";
 import type { Phase } from "./reattach.ts";
 import { sendsOnKey, slashMatches } from "./composer.ts";
@@ -16,7 +16,7 @@ import { Icon } from "./icons.tsx";
 import { chatErr } from "./chat-error.ts";
 import type { ChatErr } from "./chat-error.ts";
 import { afterFailure } from "./retry.ts";
-import { toMarkdown, exportName } from "./export.ts";
+import { toMarkdown, exportName, withImages } from "./export.ts";
 import { CopyBtn } from "./CopyBtn.tsx";
 import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
@@ -214,9 +214,11 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         .then((l) => { const m = l.find((x) => x.id === session.id); if (m?.name) onMeta(m); }, () => {});
     }
   };
-  const exportMd = () => {
+  const imageUrl = (p: string) => sessionImageUrl(session.profile, session.id, p); // session file images in answers
+  const exportMd = async () => {
+    const load = (p: string) => fetch(imageUrl(p)).then((r) => (r.ok ? r.blob() : null), () => null);
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([toMarkdown(session, lines)], { type: "text/markdown;charset=utf-8" }));
+    a.href = URL.createObjectURL(new Blob([toMarkdown(session, await withImages(lines, load))], { type: "text/markdown;charset=utf-8" }));
     a.download = exportName(session); a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
@@ -240,7 +242,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     }
     if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}<MsgMeta line={l} />{i === lastUser && !locked && !err &&<button type="button" className="sm msg-act" title="글을 입력창에 가져와 고친 뒤 새 메시지로 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => edit(l.text)}>고쳐 보내기</button>}</div>;
     if (Object.hasOwn(NOTES, l.text)) return <p key={i} className={NOTES[l.text] ? "msg note bad" : "msg note"}>{l.text.slice(1, -1)}</p>;
-    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Md text={l.text} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && !err &&<button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(lines[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={lines.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
+    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Md text={l.text} files={imageUrl} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && !err &&<button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(lines[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={lines.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
   };
   const waiting = busy && lines[lines.length - 1]?.role !== "assistant";
   return (

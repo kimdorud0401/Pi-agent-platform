@@ -154,7 +154,7 @@ export function agentWeb(o = {}) {
      */
     messages: async (s, opt = {}) => (await json("GET", `${at(s)}/messages${opt.live ? "?live=1" : ""}`)).messages,
     /**
-     * 세션이 쓴 그림 파일 하나(png·jpg·jpeg·gif·webp·svg, 8 MB까지). 상대 경로는 세션의 작업 폴더 기준이다. 없거나 못 읽으면 404 `image not found`, 8 MB를 넘으면 413.
+     * 세션의 워크스페이스나 추가 경로에 있는 이미지 파일 하나(png·jpg·jpeg·gif·webp·svg, 8 MB까지). 상대 경로는 세션의 워크스페이스 기준이다. 없거나 못 읽으면 404 `image not found`, 8 MB를 넘으면 413.
      * @param {{ profile: string, id: string }} s @param {string} path @returns {Promise<Blob>}
      */
     image: async (s, path) => (await call("GET", `${at(s)}/image?path=${enc(path)}`)).blob(),

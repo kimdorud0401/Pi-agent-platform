@@ -163,7 +163,7 @@ export function agentClient(o: { url: string; key: string }) {
     messages: async (s: { profile: string; id: string }, opt: { live?: boolean } = {}) =>
       (await json<{ messages: unknown[] }>("GET", `${at(s)}/messages${opt.live ? "?live=1" : ""}`)).messages,
     /**
-     * 세션이 쓴 그림 파일 하나(png·jpg·jpeg·gif·webp·svg, 8 MB까지)의 바이트와 `Content-Type`. 상대 경로는 세션의 작업 폴더 기준이다.
+     * 세션의 워크스페이스나 추가 경로에 있는 이미지 파일 하나(png·jpg·jpeg·gif·webp·svg, 8 MB까지)의 바이트와 `Content-Type`. 상대 경로는 세션의 워크스페이스 기준이다.
      * 없거나 못 읽는 모든 경우가 404 `image not found`(이유를 가르지 않는다), 8 MB를 넘으면 413, path가 비면 400이다.
      */
     image: async (s: { profile: string; id: string }, path: string) => {

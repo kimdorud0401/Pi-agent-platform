@@ -1,6 +1,6 @@
 # 채팅의 시각 요소와 글 복사 설계
 
-날짜: 2026-12-09 · 브랜치: `feat/visual-elements` · 상태: 승인 대기
+날짜: 2026-12-09 · 브랜치: `feat/visual-elements` · 상태: 2026-12-09 승인, 구현됨(아래 "구현에서 달라진 점")
 
 ## 왜
 
@@ -164,7 +164,7 @@
 | 본문 | 구현 | 까닭 |
 |---|---|---|
 | Q9: 내용 높이에 맞추되 최대 600px | **고정 480px**(`style.css`의 `.html-frame`). 틀 안 스크롤. 크게 보기의 틀은 창 높이 | 스크립트 없이, `allow-same-origin` 없이는 안쪽 높이를 잴 수 없다. 본문이 허용한 "안전하게 잴 수 없으면 고정 480px" 쪽이다 |
-| 설계 3: `<base target="_blank">`로 링크를 새 탭 | 모델이 적은 `<base>`·`<meta>`·`<link>`는 `<wbr>`로 바꾸고, `target`·`srcdoc`·`shadowroot(mode)`는 마지막 글자를 문자 참조로 바꾼다(`visual.ts`의 `neutralize`). SVG·MathML 링크가 든 문서는 틀 대신 코드로 둔다(`selfLinks`). 문서 앞에 `x-dns-prefetch-control: off`도 넣고 틀에 `referrerpolicy="no-referrer"`를 준다 | 모델의 HTML이 앞에 둔 정책과 새 탭 규칙을 덮지 못하게 하려는 것 |
+| 설계 3: `<base target="_blank">`로 링크를 새 탭 | 모델이 적은 `<base>`·`<meta>`·`<link>`는 `<wbr>`로 바꾸고, 속성으로 쓰인(뒤에 공백과 `=`가 오는) `target`·`srcdoc`·`rel`·`shadowroot(mode)`는 마지막 글자를 문자 참조로 바꾼다(`visual.ts`의 `neutralize`). SVG·MathML 링크나 값 없는 `target` 속성이 든 문서는 틀 대신 코드로 둔다(`selfLinks`). 문서 앞에 `<meta charset="utf-8">`, `x-dns-prefetch-control: off`, `<meta name="referrer" content="no-referrer">`를 넣고 틀에 `referrerpolicy="no-referrer"`를 준다 | 모델의 HTML이 앞에 둔 정책과 새 탭 규칙을 덮지 못하게 하려는 것 |
 | 설계 6: HTML 블록은 같은 `sandbox` 틀로 내보낸 파일에 들어간다 | **내보낸 마크다운에서 HTML 블록은 코드 블록 그대로**다. Mermaid도 그대로다 | 내보내기는 마크다운 파일이라 틀을 담을 수 없다. 이미지만 `data:`로 바꿔 넣는다 |
 | 설계 4: 내려받기, HTML은 `.html` | 내려받는 파일은 모델의 HTML 그대로가 아니라 **화면이 틀에 넣은 문서**(`htmlDoc`: 정책 meta, 위 무력화를 거친 글)다. 이름 `document.html`. 정책은 meta CSP뿐이고 `sandbox` 틀 밖에서 열린다 | `docs/visual-elements-cautions.md` |
 | 설계 4: SVG·Mermaid는 `.svg` | SVG 그림은 `image.svg`(화면이 그리는 `data:` SVG와 같은 글), Mermaid는 `diagram.svg`. 내려받은 `.svg`는 모델이 적은 SVG 그대로라 디스크에서 열면 스크립트가 돌 수 있다 | 같은 문서 |
@@ -173,3 +173,8 @@
 | 설계 1: 에이전트 서버의 경로 풀이 | 상대 경로의 기준 폴더는 Pi의 작업 폴더와 같은 함수(`session-start.ts`의 `sessionCwd`)로 정한다. Windows에서는 드라이브 글자 뒤의 `:`가 더 있는 경로(`file.png:stream`, `\.\…`)도 거절한다 | 본문의 UNC·장치 경로 거절을 같은 줄에서 처리한다 |
 | 설계 5: 글 복사의 시각 요소 | 화면이 그리지 않는 ` ```svg `·` ```html ` 블록은 코드 그대로(본문대로). 그러나 SVG·MathML 링크가 든 HTML 블록과 50,000자를 넘는 Mermaid 블록은 화면에서는 코드인데 글 복사는 `[HTML 문서]`·`[Mermaid 다이어그램]` 표시로 바꾼다 | 화면의 판단 일부(`selfLinks`, Mermaid 한도)는 브라우저가 있어야 해서 순수 모듈이 쓰지 않는다 |
 | 설계 6: 화면과 같은 경로(`filePath`)를 요청 | 화면은 react-markdown이 정리한 주소(홀로 있는 `%`는 `%25`)를, 내보내기는 마크다운 원문의 주소를 `filePath`에 넣는다. 올바른 퍼센트 인코딩과 홀로 있는 `%`가 한 경로에 섞이면 두 길이 서로 다른 경로를 요청할 수 있다(코드를 읽은 판단, 시험하지 않음) | `docs/visual-elements-cautions.md` |
+| 설계 3: 모델 HTML의 무력화(리뷰 뒤 고침) | 처음 구현은 `target`·`srcdoc`·`shadowroot` 낱말을 어디서나 바꿔 `<style>` 안의 `.target-value`나 `:target`이 깨졌다. 이제 이름 뒤에 HTML 공백(탭, LF, FF, CR, 스페이스)과 `=`가 올 때만 바꾸고 `rel`도 같이 바꾼다(`rel=opener`로 새 탭의 no-opener를 되돌리지 못하게). 값 없는 `target`은 `<base target>`을 이기므로(빈 이름은 틀 자신) 그런 문서는 코드로 둔다. CSS 속성 선택자 `[target=…]`·`[rel=…]`은 여전히 깨진다 | `.target-value` 같은 보통 CSS를 지키면서 속성 쓰임은 막기 |
+| 설계 3: 틀 문서의 머리 | 문서 맨 앞에 `<meta charset="utf-8">`, 그리고 `<meta name="referrer" content="no-referrer">`를 넣는다 | 모델의 `<meta>`는 무력화되므로 내려받은 `document.html`에 문자 집합이 없었고, 틀에서 연 링크가 관문 주소를 리퍼러로 보냈다 |
+| 설계 2: `data:` 이미지 | `image/jpg`도 JPEG로 받는다. 2 MB는 base64를 푼 바이트로 센다(패딩 제외). `data:image/svg+xml`은 풀기 전에 인코딩된 길이를 `9 × 256 KB`로 묶는다. 허용되지 않은 `data:` 이미지는 주소 전체가 아니라 `data:image/avif;base64,… (120 KB)`처럼 형식과 크기만 글로 보인다. 바깥 주소 이미지의 링크는 새 탭(`noopener noreferrer`)에서 열린다 | 몇 MB의 base64가 답 글에 그대로 찍히지 않게. 위키 보기의 링크 규칙이 그 링크에 닿지 않는다 |
+| 설계 5·6: 글 복사와 내보내기 | 참조식 링크와 이미지(`[글][r]`, `![설명][r]` + `[r]: 주소`)는 정의를 따라가 인라인과 같게 다룬다(`plain-text.ts`의 `mdTree`). 설명 없는 `data:` 이미지는 글 복사에서 `[이미지]`. 내보내기는 한 번에 하나만 돌고(단추 `내보내는 중…`), 실패는 `내보내기 실패: <까닭>`으로 알린다. 남은 예산보다 큰 이미지는 받은 뒤 바로 놓는다 | 참조식 이미지가 내보내기에서 빠지고 글 복사에 base64 일부가 이름으로 들어갔다 |
+| 설계 1: 에이전트 서버의 파일 읽기(리뷰 뒤 고침) | 경로의 어느 부분이든 Windows 장치 이름(`CON`, `PRN`, `AUX`, `NUL`, `COM0`~`COM9`, `LPT0`~`LPT9`, 위첨자 `¹²³` 포함. 첫 점 앞, 대소문자 무시, 끝 공백·점 무시, 드라이브 글자 뒤도)이면 어느 운영체제에서나 파일 시스템을 부르기 전에 404. 읽기 버퍼는 fstat 크기 + 1바이트이고 확인한 뒤 커진 파일은 404(8 MB를 넘으면 413). SVG 시작은 앞 256 KB에서만 찾고 내용 검사의 어떤 실패도 404 | 장치를 여는 길을 막고, 요청마다 8 MB를 잡지 않고, 큰 앞 주석이 정규식 스택을 넘겨 500이 되던 것을 막기 |

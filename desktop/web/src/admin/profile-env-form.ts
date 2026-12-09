@@ -67,6 +67,15 @@ export function secretError(name: string, value: string, env: string[], secrets:
   return isNew && secrets.includes(n) ? `${n}은(는) 이미 비밀 환경 변수입니다. 그 줄의 바꾸기를 쓰세요` : null;
 }
 
+/** Whether "비밀 환경 변수 추가" may send: never while the names could not be listed (listed false), since a PUT of a name that is
+ * already there replaces its value without the screen showing it; and not past the limit. */
+export const canAddSecret = (name: string, value: string, secrets: string[], listed: boolean): boolean =>
+  listed && name.trim() !== "" && value !== "" && secrets.length < ENV_MAX;
+
+/** A failed secret list as the screen shows it: the text, and whether "모두 지우기" repairs it (the gateway's 422 for this profile's entry). */
+export const listFailure = (e: unknown, errText: (e: unknown) => string): { text: string; clear: boolean } =>
+  ({ text: envErrOf(e, errText), clear: (e as { status?: unknown } | null)?.status === 422 });
+
 /** The gateway's English answer as Korean text; an answer this does not know stays as it is. */
 export function envErrText(m: string): string {
   const name = /^(?:profile "[^"]*": )?env name "([^"]*)"/.exec(m)?.[1];

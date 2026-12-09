@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, clearSecrets, deleteSecret, errText, putProfileEnv, putSecret, secretNames } from "../api.ts";
 import { Confirm } from "./Confirm.tsx";
-import { ENV_MAX, PATH_DIRS_MAX, emptyForm, envErrOf, formError, formOf, secretError, toEnvBody } from "./profile-env-form.ts";
+import { ENV_MAX, PATH_DIRS_MAX, canAddSecret, emptyForm, envErrOf, formError, formOf, listFailure, secretError, toEnvBody } from "./profile-env-form.ts";
 import type { EnvForm } from "./profile-env-form.ts";
 
 // Environment variables and run paths (one save: the endpoint replaces both) and secret environment variables (each action saves at once).
@@ -23,7 +23,7 @@ export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; ro
   const load = useCallback(() => Promise.all([api<{ profileJson?: { env?: unknown; pathDirs?: unknown } | null }>(`/v1/admin/profiles/${encodeURIComponent(name)}`),
     secretNames(name).then((s) => ({ s }), (e: unknown) => ({ e }))]).then(([d, r]) => {
     const n = formOf(d.profileJson); setF(n); setOrig(JSON.stringify(n)); setSecrets("s" in r ? r.s : []);
-    setBroken("e" in r ? { text: envErrOf(r.e, errText), clear: (r.e as { status?: number }).status === 422 } : null); setLoaded(true);
+    setBroken("e" in r ? listFailure(r.e, errText) : null); setLoaded(true);
   }, (e) => setErr(envErrOf(e, errText))), [name]);
   useEffect(() => { load(); }, [load]);
   const dEnv = JSON.stringify(f) !== orig, dSecret = Object.values(chg).some(Boolean) || nn !== "" || nv !== "";
@@ -47,6 +47,8 @@ export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; ro
     });
   };
   const rm = (variable: string) => run(async () => { setSecrets(await deleteSecret(name, variable)); setAsk(""); setChg(({ [variable]: _, ...rest }) => rest); setMsg("지웠습니다. 다음에 시작하는 세션부터 반영됩니다"); });
+  // The names only: load() would also reset the env form, dropping what was typed there.
+  const relist = async () => { setBusy(true); try { await secretNames(name).then((s) => { setSecrets(s); setBroken(null); }, (e: unknown) => setBroken(listFailure(e, errText))); } finally { setBusy(false); } };
   const clearAll = () => run(async () => { setSecrets(await clearSecrets(name)); setAsk(""); setBroken(null); setChg({}); setMsg("지웠습니다. 다음에 시작하는 세션부터 반영됩니다"); });
   const row = (i: number, p: Partial<EnvForm["rows"][number]>) => setF({ ...f, rows: f.rows.map((r, j) => (j === i ? { ...r, ...p } : r)) });
   const dir = (i: number, v: string) => setF({ ...f, dirs: f.dirs.map((d, j) => (j === i ? v : d)) });
@@ -57,7 +59,7 @@ export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; ro
       {msg && <p role="status" className="status">{msg}</p>}
       {!loaded && !err && <p className="muted">불러오는 중…</p>}
       <form className="editor" aria-label="환경 변수와 실행 경로 저장" onSubmit={saveEnv}>
-        <fieldset disabled={!loaded}><legend>환경 변수</legend>
+        <fieldset disabled={!loaded || busy}><legend>환경 변수</legend>
           <p className="muted">이 프로파일의 세션 프로세스에 넣는 값입니다. 이름은 영문 대문자·숫자·_ 입니다. 비밀이 아닌 값만 넣으세요(최대 {ENV_MAX}개). 바꾼 값은 세션 프로세스가 다음에 시작할 때 반영됩니다.</p>
           {f.rows.map((r, i) => (
             <div key={i} className="actions">
@@ -68,7 +70,7 @@ export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; ro
           {!f.rows.length && <p className="muted">환경 변수가 없습니다</p>}
           <button type="button" className="sm" disabled={f.rows.length >= ENV_MAX} onClick={() => setF({ ...f, rows: [...f.rows, { name: "", value: "" }] })}>환경 변수 추가</button>
         </fieldset>
-        <fieldset disabled={!loaded}><legend>실행 경로</legend>
+        <fieldset disabled={!loaded || busy}><legend>실행 경로</legend>
           <p className="muted">이 폴더들에 있는 프로그램을 이름만으로 실행할 수 있습니다. 적은 순서대로 PATH 맨 앞에 옵니다(최대 {PATH_DIRS_MAX}개). 있는 폴더의 절대 경로만 쓸 수 있고, 세션을 시작할 때 다시 확인합니다.</p>
           {noRoots && <p className="alert">서버의 RUN_PATH_ROOTS 설정이 비어 있어 실행 경로를 쓸 수 없습니다.</p>}
           {f.dirs.map((d, i) => (
@@ -93,7 +95,7 @@ export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; ro
               ? <Confirm text={`${s}을(를) 지울까요?`} yes={() => void rm(s)} no={() => setAsk("")} />
               : <button type="button" className="sm danger" aria-label={`${s} 지우기`} onClick={() => setAsk(s)}>지우기</button>}
           </div>))}
-        {broken && <p role="alert" className="alert">{broken.text}</p>}
+        {broken && <p role="alert" className="alert">{broken.text} <button type="button" className="sm" onClick={() => void relist()}>다시 읽기</button></p>}
         {broken?.clear && (ask === "*"
           ? <Confirm text="이 프로파일의 비밀 환경 변수를 모두 지울까요? 지운 값은 다시 넣어야 합니다" yes={() => void clearAll()} no={() => setAsk("")} />
           : <button type="button" className="sm danger" onClick={() => setAsk("*")}>비밀 환경 변수 모두 지우기</button>)}
@@ -101,7 +103,7 @@ export function ProfileEnv({ name, roots, onDirty, onSaved }: { name: string; ro
         <div className="actions">
           <input aria-label="새 비밀 환경 변수 이름" placeholder="GH_TOKEN" value={nn} onChange={(e) => setNn(e.target.value)} />
           <input type="password" autoComplete="off" aria-label="새 비밀 환경 변수 값" placeholder="값" value={nv} onChange={(e) => setNv(e.target.value)} />
-          <button type="button" className="sm" disabled={!nn.trim() || !nv || secrets.length >= ENV_MAX} onClick={() => setSecret(nn, nv, true)}>비밀 환경 변수 추가</button>
+          <button type="button" className="sm" disabled={!canAddSecret(nn, nv, secrets, !broken)} onClick={() => setSecret(nn, nv, true)}>비밀 환경 변수 추가</button>
         </div>
       </fieldset>
     </section>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { api, errText } from "../../web/src/api.ts";
-import { envErrOf, envErrText, formError, formOf, nameError, secretError, toEnvBody } from "../../web/src/admin/profile-env-form.ts";
+import { canAddSecret, envErrOf, envErrText, formError, formOf, listFailure, nameError, secretError, toEnvBody } from "../../web/src/admin/profile-env-form.ts";
 
 test("이름 규칙: 대문자·숫자·_ 만, 예약 이름 거절", () => {
   assert.equal(nameError("MY_VAR1"), null);
@@ -62,4 +62,20 @@ test("envErrOf: what the screen shows for a failed call, through api() and errTe
   assert.match(await fail(422, "the secret environment variables of this profile would not fit in the 6144-character hand-off"), /너무 길어/);
   assert.equal(await fail(403, "admin only"), "권한이 없습니다 (403)");
   assert.equal(await fail(400, "something else"), "something else");
+});
+
+test("비밀 환경 변수 추가: 목록을 읽지 못한 동안은 누를 수 없다(이미 있는 값을 모르고 덮어쓰지 않게), 이름·값이 있고 한도 안일 때만", () => {
+  assert.equal(canAddSecret("GH_TOKEN", "v", [], true), true);
+  assert.equal(canAddSecret("GH_TOKEN", "v", [], false), false);
+  assert.equal(canAddSecret(" ", "v", [], true), false);
+  assert.equal(canAddSecret("GH_TOKEN", "", [], true), false);
+  assert.equal(canAddSecret("GH_TOKEN", "v", Array.from({ length: 20 }, (_, i) => `S${i}`), true), false);
+});
+
+test("listFailure: 목록 실패의 문구와, 422(이 프로파일의 항목이 어긋남)일 때만 모두 지우기", () => {
+  const err = (status: number, message: string) => Object.assign(new Error(message), { status });
+  assert.deepEqual(listFailure(err(422, "the secret environment variables of this profile are not valid in the secrets file; clear them and enter them again"), errText).clear, true);
+  const corrupt = listFailure(err(503, "profile secrets file cannot be read"), errText);
+  assert.deepEqual([corrupt.clear, /운영자/.test(corrupt.text)], [false, true]);
+  assert.equal(listFailure(new Error("network"), errText).clear, false);
 });

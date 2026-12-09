@@ -1148,6 +1148,12 @@ curl -s http://<관문>/v1/profiles -H "Authorization: Bearer <키>"
    ```
    **[바뀜 2026-12-07]** 첫 줄은 답이 도는 동안에는 그 답이 끝난 뒤에 옵니다. 둘째 줄(`?live=1`)은 도는 답이 끝나기를 기다리지 않고 지금까지(이미 끝난 메시지, 흘러나오는 중인 글은 없음)를 줍니다. 답이 Pi에서 돌면 바로 묻고, 답이 아직 준비 중이거나 Pi가 뜨는 중이면 Pi가 뜰 때까지만 기다렸다가 묻습니다. Pi가 3초 안에 답하지 않거나 묻기가 실패하면, 또는 질문이 다른 작업(모델 바꾸기 등) 뒤에 줄 서 있어 아직 시작하지 않았으면 첫 줄처럼 답이 끝날 때까지 기다립니다. 답이 막 시작한 때에는 이번 질문이 아직 없을 수 있습니다(Pi는 질문을 실행을 시작할 때 기록에 넣습니다). 셋째 줄에서 첫 사건을 받은 뒤에 읽으면 들어 있습니다. 셋째 줄은 도는 답에 붙습니다(내가 보내지 않은 답도). 답이 돌지 않으면 본문 없는 204, 돌면 (앞부분을 버렸으면 `{"type":"gap"}`) 지금까지의 사건, `: ping` 한 줄(사건이 아직 없으면 이것이 바로 옴), 이후 사건(`text`, `tool_start`, `tool_end`)이 차례로 오고, 턴이 끝나면 `{"type":"end"}`로 닫힙니다. `done`과 `error`는 오지 않으므로 답의 마지막 모양은 기록을 다시 읽어 봅니다. 권한은 기록 읽기와 같고, 사용 한도와 감사 기록을 타지 않으며, 끊어도 답은 계속 돕니다. 한 답에 붙은 연결은 32개까지이고 그다음은 204입니다. 읽지 않아 보내지 못한 것이 4 MiB를 넘은 연결은 에이전트 서버와 관문이 끊습니다(답과 다른 연결은 계속). 사건은 그 세션을 맡은 에이전트 서버의 메모리에만 있습니다(`docs/stream-reattach-cautions.md`).
 
+   세션이 쓴 그림 파일 하나는 `GET /v1/sessions/<프로파일>/<id>/image?path=<경로>`로 받습니다.
+   ```sh
+   curl -s "$GW/v1/sessions/lot-status/<ID>/image?path=out/chart.png" -H "Authorization: Bearer $KEY" -o chart.png
+   ```
+   기록 읽기와 같은 사람(세션 주인이나 관리자, 아니면 403)만 부르고, 에이전트를 띄우지 않으며 사용 한도와 감사 기록에 남지 않습니다. 상대 경로는 세션의 작업 폴더 기준이고 절대 경로도 됩니다. 실제 경로(링크를 푼 것)가 작업 폴더나 그 세션의 추가 경로(프로파일의 것과 세션이 고른 것) 안에 있어야 합니다. 확장자와 내용이 모두 png·jpg·jpeg·gif·webp·svg 중 하나여야 하고 크기는 8 MB까지입니다. `path`가 없거나 비면 400 `path is required`, 8 MB를 넘으면 413 `image is larger than 8 MB`, 그 밖의 모든 실패(없는 파일, 허용 밖 경로, 그림이 아님, 폴더, NUL·UNC·장치 경로, 4096자 초과)는 한 가지 404 `image not found`입니다(어떤 파일이 있는지 캐지 못하게 이유를 가르지 않습니다). 응답에 `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, `Cache-Control: private, no-cache`가 붙습니다.
+
 7. 모델을 바꿉니다(Pi 1.5 이상 프로파일).
    ```sh
    curl -s -X PUT $GW/v1/sessions/lot-status/<ID>/model -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \

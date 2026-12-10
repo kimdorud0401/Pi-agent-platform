@@ -513,9 +513,9 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   v1.get("/admin/code-repos", opts(), codeReposView);
 
   v1.put<{ Body: { repos: unknown[] } }>("/admin/code-repos", opts({
-    // Bounds only, no types: a wrong type stays parseCodeRepos's 422 (a typed schema would coerce 1 to "1"). Long values never reach a regex.
+    // Bounds the work before any regex runs; parseCodeRepos and checkManagedRepo still check every rule (like other admin bodies, a number is coerced to a string).
     body: { type: "object", additionalProperties: false, required: ["repos"], properties: { repos: { type: "array", maxItems: MAX_MANAGED_REPOS,
-      items: { properties: { name: { maxLength: 64 }, url: { maxLength: 2000 }, branch: { maxLength: 200 } } } } } },
+      items: { type: "object", properties: { name: { type: "string", maxLength: 64 }, url: { type: "string", maxLength: 2000 }, branch: { type: "string", maxLength: 200 } } } } } },
   }), async (req) => {
     if (cfg.codeReposFile) throw fail(409, "code repositories are managed by CODE_REPOS_FILE on this server");
     let repos: CodeRepo[];

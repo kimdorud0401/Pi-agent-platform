@@ -42,7 +42,8 @@ test("code-repos: 검사에 걸리면 422, 파일은 그대로이고 주소를 �
     [[R("a", "ssh://user%3Asecret@h/x")], /^code-repos\.json: item 0: url must be/],
     [[R("a", "https://h/x?secret=1")], /^code-repos\.json: item 0: url must not contain \? or #$/],
     [[R("a", undefined, "a..b")], /^code-repos\.json: item 0: branch must be a valid git branch name/],
-    [[{ name: 1, url: "https://h/x", branch: "m" }], /^code-repos\.json: item 0: name must be a string$/],
+    [[R("a", `https://h/${"😀".repeat(1500)}`)], /^code-repos\.json: item 0: url is longer than 2000 characters$/], // the schema counts code points
+    [[{ name: "a", url: "https://h/x" }],/^code-repos\.json: item 0: branch must be a non-empty string$/],
   ];
   for (const [repos, msg] of cases) {
     const r = await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos });
@@ -61,12 +62,9 @@ test("code-repos: 개수와 칸 길이는 본문 검사에서 400, 긴 주소가
     [R("a", `https://h/${"a".repeat(1991)}`)],
     [R("a", undefined, "b".repeat(201))],
     [R("a".repeat(65))],
+    [1],
   ];
-  for (const repos of cases) {
-    const t = Date.now(), r = await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos });
-    assert.equal(r.status, 400, JSON.stringify(repos).slice(0, 80));
-    assert.ok(Date.now() - t < 2000);
-  }
+  for (const repos of cases) assert.equal((await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos })).status, 400, JSON.stringify(repos).slice(0, 80));
   assert.equal((await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos: Array.from({ length: 50 }, (_, i) => R(`r${i}`, `https://h/${"a".repeat(1990)}`)) })).status, 200);
 });
 

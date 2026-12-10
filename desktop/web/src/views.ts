@@ -3,7 +3,7 @@ import { showMenu } from "./library.ts";
 export const VIEWS = { chat: "채팅", library: "라이브러리", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", serverSettings: "서버 설정", skills: "스킬", extensions: "확장", mcp: "MCP", adminLibrary: "라이브러리", codeRepos: "코드 저장소", schedules: "예약", piVersions: "Pi 버전", usage: "사용량", audit: "감사 로그", feedback: "답 평가", settings: "설정" } as const;
 export type View = keyof typeof VIEWS;
 export type AdminView = Exclude<View, "chat" | "library" | "settings">;
-// Top bar tabs. The admin tab holds the admin views (sixteen, seventeen in the desktop app), listed on its left in three groups (each admin key appears once).
+// Top bar tabs. The admin tab holds the admin views (seventeen, eighteen in the desktop app), listed on its left in three groups (each admin key appears once).
 export type Top = "chat" | "library" | "admin" | "settings";
 const TABS: [Top, string][] = [["chat", "채팅"], ["library", "라이브러리"], ["admin", "관리"], ["settings", "설정"]];
 export const topOf = (v: View): Top => (v === "chat" || v === "library" || v === "settings" ? v : "admin");

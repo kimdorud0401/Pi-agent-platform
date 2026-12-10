@@ -3484,8 +3484,9 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | 서버 로그 `code repository "<이름>" left out: its url is not allowed here` | 등록부의 그 항목이 이 서버의 주소 규칙에 맞지 않아 빠졌습니다(이름마다 한 번). 손으로 고친 등록부이거나, `CODE_LOCAL_REPOS`가 관문과 이 서버에서 다릅니다 | 화면에서 주소를 고치거나 두 서비스의 `CODE_LOCAL_REPOS`를 맞춥니다 |
 | 서버 로그 `code repositories are off: git is not available` | `CODE_REPOS_FILE`이 없는 서버에 git이 없어 코드 읽기가 꺼졌습니다. 서버는 시작합니다 | git을 설치하고 서버를 다시 시작합니다 |
 | 서버 로그 `profile <이름>: code repositories skipped, git is not available on this server` | 위와 같은 서버에서 `codeRepos`가 있는 프로파일의 세션이 시작됐습니다. 도구 없이 시작합니다 | 위와 같습니다 |
-| 화면 저장이 422 `code-repos.json: item <n>: <까닭>` | `<n>`(0부터 센) 번째 항목이 규칙에 맞지 않습니다. 까닭은 `url must be https://, http://, ssh:// or user@host:path`(로컬 폴더를 받는 서버는 `…, user@host:path or an absolute folder path`), `url must not contain credentials`, `url is longer than 2000 characters`, `branch is longer than 200 characters`, `branch may hold only A-Z a-z 0-9 . _ / - and must not start with -`, 이름 규칙 위반 등입니다. 주소 값은 찍지 않습니다 | 아래 "참고: 코드 저장소 등록부와 주소 규칙"대로 고칩니다 |
-| 화면 저장이 422 `code-repos.json: duplicate name "<이름>"` 또는 `code-repos.json: at most 50 repositories` | 이름이 겹치거나 51개 이상입니다 | 고쳐서 다시 저장합니다 |
+| 화면 저장이 422 `code-repos.json: item <n>: <까닭>` | `<n>`(0부터 센) 번째 항목이 규칙에 맞지 않습니다. 까닭은 `url must be https://, http://, ssh:// or user@host:path`(로컬 폴더를 받는 서버는 `…, user@host:path or an absolute folder path`), `url must not contain credentials`, `url must not contain ? or #`, `branch must be a valid git branch name (A-Z a-z 0-9 . _ / -)`, 이름 규칙 위반 등입니다. 주소 값은 찍지 않습니다 | 아래 "참고: 코드 저장소 등록부와 주소 규칙"대로 고칩니다 |
+| 화면 저장이 422 `code-repos.json: duplicate name "<이름>"` | 이름이 겹칩니다 | 고쳐서 다시 저장합니다 |
+| 저장(`PUT`)이 400 `body/repos must NOT have more than 50 items`, `body/repos/<n>/url must NOT have more than 2000 characters`(`name` 64자, `branch` 200자도 같은 꼴) | 51개 이상이거나 칸이 너무 깁니다. 본문 검사에서 거절하므로 422 검사까지 가지 않습니다. 화면은 저장 전에 개수와 칸 길이를 막으므로 API를 직접 부를 때만 봅니다 | 줄여서 다시 보냅니다 |
 | 화면 저장이 409 `code repositories are managed by CODE_REPOS_FILE on this server` | 관문에 `CODE_REPOS_FILE`이 있습니다. 화면은 읽기 전용이고 "서버 설정 파일의 CODE_REPOS_FILE로 관리합니다. 이 화면에서는 고칠 수 없습니다."가 보입니다 | 그 파일을 고치거나, 그 줄을 지우고 다시 시작해 등록부로 옮깁니다 |
 | 화면 저장이 500 `code repository registry is not writable` | 관문 계정이 `<NFS>/agent/registry/`에 쓰지 못했습니다(관문 로그에 `code repository registry write failed (<코드>)`) | 1장 6단계의 권한을 다시 줍니다 |
 | 화면에 "서버 <주소>는 자신의 CODE_REPOS_FILE을 읽습니다. 이 목록이 적용되지 않습니다." | 그 에이전트 서버에는 `CODE_REPOS_FILE`이 있어 등록부를 읽지 않습니다 | 그 서버의 값을 지우고 다시 시작하거나, 그 파일에 같은 저장소를 적습니다 |
@@ -3507,11 +3508,13 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 관문은 `GET /v1/admin/code-repos`(관리자)로 목록을 보여 주고 `PUT /v1/admin/code-repos`(본문 `{ "repos": [...] }`, 목록 전체를 바꿈)로 파일 잠금 아래에서 씁니다. 감사 로그의 대상은 저장소 이름 목록이고 주소는 남기지 않습니다.
 - `CODE_REPOS_FILE`이 없는 에이전트 서버가 세션을 시작할 때와 요청마다 다시 읽습니다. 파일이 없으면 빈 목록이고 기록을 남기지 않습니다. 읽을 수 없거나 모양이 틀리면 마지막으로 읽은 올바른 내용을 씁니다.
 - 주소 규칙(등록부에만 적용. 관문이 저장할 때, 에이전트 서버가 읽을 때 같은 규칙으로 검사합니다):
-  - 받는 주소: `https://…`, `http://…`, `ssh://…`, `<사용자>@<호스트>:<경로>`. 호스트는 `-`로 시작하지 않습니다. 공백과 제어 문자는 받지 않습니다.
-  - `CODE_LOCAL_REPOS=true`인 서버(데스크탑 앱)는 절대 경로 폴더(`C:/…`, `C:\…`, `/…`)도 받습니다. `file://`은 받지 않습니다.
-  - 그 밖(`ext::`, `git://`, 상대 경로, `-`로 시작하는 값)은 거절합니다. 사용자 정보 규칙은 아래 "참고: 설정 파일"과 같습니다.
-  - 주소 2000자, 브랜치 200자까지. 브랜치는 `A-Za-z0-9._/-`만, `-`로 시작하지 않습니다. 저장소는 50개까지. 이름 규칙과 중복 검사는 설정 파일과 같습니다.
-  - 에이전트 서버는 규칙에 맞지 않는 항목만 빼고 `code repository "<이름>" left out: its url is not allowed here`를 이름마다 한 번 남깁니다.
+  - 받는 주소: `https://…`, `http://…`, `ssh://…`, `<사용자>@<호스트>:<경로>`. 호스트는 `-`, `[`, `%`로 시작하지 않습니다. 그래서 IPv6 주소를 그대로 적은 호스트(`https://[::1]/…`)는 받지 않습니다. 이름이 있는 호스트를 씁니다. 공백과 제어 문자는 받지 않습니다.
+  - 사용자 부분(`@` 앞): `https://`·`http://`는 받지 않습니다. `ssh://`와 `<사용자>@<호스트>:<경로>`는 `A-Za-z0-9._-`만이고 `-`로 시작하지 않습니다(`git@…`는 되고 `user%3Apass@…`는 안 됨).
+  - 주소 어디에도 `?`와 `#`을 받지 않습니다(로컬 폴더 경로도 같습니다).
+  - `CODE_LOCAL_REPOS=true`인 서버(데스크탑 앱)는 절대 경로 폴더(`C:/…`, `C:\…`, `/…`)도 받습니다. 빗금 두 개로 시작하는 경로(`//…`, `\\…`, `/\…`, `\/…`. Windows에서 네트워크 경로나 장치 경로)와 `file://`은 받지 않습니다.
+  - 그 밖(`ext::`, `git://`, 상대 경로, `-`로 시작하는 값)은 거절합니다.
+  - 주소 2000자, 브랜치 200자까지. 브랜치는 `code_pr`의 `base`와 같은 이름 규칙입니다: `A-Za-z0-9._/-`만, `-`·`/`로 시작하지 않고, `..`·`//`가 없고, `/`·`.`·`.lock`으로 끝나지 않습니다. 저장소는 50개까지. 이름 규칙과 중복 검사는 설정 파일과 같습니다. 관문은 개수와 칸 길이(이름 64자, 주소 2000자, 브랜치 200자)를 본문 검사에서 먼저 400으로 거절합니다.
+  - 에이전트 서버는 규칙에 맞지 않는 항목만 빼고 `code repository "<이름>" left out: its url is not allowed here`를 남깁니다. 같은 이름은 한 번만 남기지만, 고쳐져 다시 받아들인 뒤 또 틀리면 다시 남깁니다.
 - 지우기는 목록에서만 뺍니다. 받아 둔 사본 폴더(`<NFS>/agent/code/<이름>/`)는 남습니다. 화면도 "받아 둔 사본 폴더(agent/code/<이름>)는 남습니다. 같은 이름을 다른 주소로 다시 쓰려면 그 폴더를 지워야 합니다."라고 알립니다(아래 "주소나 브랜치를 바꿀 때").
 - 관리자는 이 화면으로 서버 계정이 아무 주소(사내 주소 포함)에 git 접속을 하게 할 수 있습니다. 관리자 권한의 일로 봅니다(`docs/code-at-cautions.md`).
 

@@ -426,6 +426,27 @@ test("목록 파일이 실행 중에 틀려지면 마지막 올바른 목록을 
   assert.ok(b.lines.some((l) => l?.err === "repos file invalid"));
 });
 
+test("REVIEW_REPOS_FILE이 실행 중에 지워져도 마지막 올바른 목록을 쓴다(등록부처럼 빈 목록이 되지 않는다)", async () => {
+  const b = await setup();
+  rmSync(b.reposFile);
+  assert.equal((await trigger(b, { github: "Team/Repo", number: 7 })).statusCode, 202);
+  await b.idle();
+  assert.deepEqual(b.results(), ["posted"]);
+  assert.ok(b.lines.some((l) => l?.err === "repos file invalid"));
+});
+
+test("등록부가 실행 중에 1 MiB를 넘으면 마지막 올바른 목록을 쓴다", async () => {
+  const b = await setup({ reposFile: undefined });
+  const reg = paths(b.dir, "").reviewReposFile;
+  mkdirSync(dirname(reg), { recursive: true });
+  writeFileSync(reg, JSON.stringify(REPOS));
+  assert.equal((await trigger(b, { github: "Team/Repo", number: 7 })).statusCode, 202);
+  writeFileSync(reg, JSON.stringify([...REPOS, { pad: "x".repeat(1 << 20) }]));
+  assert.equal((await trigger(b, { github: "team/inline", number: 8 })).statusCode, 202);
+  await b.idle();
+  assert.ok(b.lines.some((l) => l?.err === "repos file invalid"));
+});
+
 test("시작할 때 목록 파일이 틀리면 만들지 않는다", async () => {
   const dir = mkdtempSync(join(tmpdir(), "review-bridge-"));
   closers.push(async () => rmSync(dir, { recursive: true, force: true }));

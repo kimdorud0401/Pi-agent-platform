@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { gatewayClient } from "../../src/shared/gateway-client.ts";
+import { paths } from "../../src/shared/paths.ts";
 import { githubClient } from "../../src/review-bridge/github.ts";
 import { buildReviewBridge, type ReviewBridgeConfig } from "../../src/review-bridge/server.ts";
 import { MARKER } from "../../src/review-bridge/review-text.ts";
@@ -430,6 +431,41 @@ test("시작할 때 목록 파일이 틀리면 만들지 않는다", async () =>
   closers.push(async () => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "r.json"), "[1]");
   assert.throws(() => buildReviewBridge({ reposFile: join(dir, "r.json"), nfsRoot: dir } as any), /REVIEW_REPOS_FILE/);
+});
+
+test("REVIEW_REPOS_FILE이 없으면 등록부를 읽는다: 파일이 없으면 빈 목록, 요청마다 다시 읽고, 지워지면 다시 빈 목록", async () => {
+  const b = await setup({ reposFile: undefined });
+  assert.equal((await trigger(b, { github: "Team/Repo", number: 7 })).statusCode, 404);
+  assert.ok(b.lines.includes("review repositories: registry (0 items)"));
+  const reg = paths(b.dir, "").reviewReposFile;
+  mkdirSync(dirname(reg), { recursive: true });
+  writeFileSync(reg, JSON.stringify(REPOS));
+  assert.equal((await trigger(b, { github: "team/repo", number: 7 })).statusCode, 202);
+  await b.idle();
+  assert.deepEqual(b.results(), ["posted"]);
+  writeFileSync(reg, "{ broken"); // the last valid list stays
+  assert.equal((await trigger(b, { github: "team/inline", number: 8 })).statusCode, 202);
+  await b.idle();
+  assert.ok(b.lines.some((l) => l?.err === "repos file invalid"));
+  rmSync(reg);
+  assert.equal((await trigger(b, { github: "Team/Repo", number: 9 })).statusCode, 404);
+});
+
+test("등록부가 시작할 때 틀리면 기록을 남기고 빈 목록으로 시작한다(경로는 싣지 않는다)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "review-bridge-"));
+  closers.push(async () => rmSync(dir, { recursive: true, force: true }));
+  const reg = paths(dir, "").reviewReposFile;
+  mkdirSync(dirname(reg), { recursive: true });
+  writeFileSync(reg, JSON.stringify([...REPOS, 1]));
+  const b = await setup({ reposFile: undefined, nfsRoot: dir });
+  assert.equal((await trigger(b, { github: "Team/Repo", number: 7 })).statusCode, 404);
+  assert.ok(b.lines.some((l) => l?.err === "review-repos.json: item 2 must be an object"));
+  assert.ok(b.lines.includes("review repositories: registry (0 items)"));
+  assert.ok(!JSON.stringify(b.lines).includes(dir.replaceAll("\\", "\\\\")));
+  // REVIEW_REPOS_FILE set: no registry line, as before
+  const f = await setup();
+  await f.app.ready();
+  assert.ok(!f.lines.some((l) => typeof l === "string" && l.startsWith("review repositories")));
 });
 
 test("로그에 토큰·관문 주소·답 글이 없다", async () => {

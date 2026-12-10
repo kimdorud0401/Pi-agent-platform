@@ -37,6 +37,7 @@ export function paths(nfsRoot: string, logRoot: string) {
     schedulesDir: join(root, "schedules"), // 예약: <id>.json (admin), <id>.state.json (gateway), <id>.lease.json.<n>; the gateway account writes here too
     libraryFile: join(root, "registry", "library.json"),
     codeReposFile: join(root, "registry", "code-repos.json"), // read by agent servers without CODE_REPOS_FILE; the gateway writes it
+    reviewReposFile: join(root, "registry", "review-repos.json"), // read by the review bridge without REVIEW_REPOS_FILE; the gateway writes it
     libraryRoot,
     libraryDefault,
     logRoot,

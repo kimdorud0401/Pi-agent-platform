@@ -50,6 +50,15 @@ test("실제 Pi: ask_user는 카드를 밝힌 턴의 모델 요청에만 있다(
   });
 });
 
+test("실제 Pi: 새 프로세스의 첫 턴이 카드를 밝히지 않으면 첫 모델 요청부터 ask_user도 그 규칙도 없다", T, async () => {
+  await withSession(async ({ m, id, model }) => {
+    await m.send("p", id, "hi");
+    assert.equal(model.calls(), 1);
+    assert.ok(!toolNames(model.lastBody()).includes("ask_user"), String(toolNames(model.lastBody())));
+    assert.ok(!JSON.stringify(model.lastBody()).includes("ask_user"), "ask_user appears in the request body");
+  });
+});
+
 test("실제 Pi: 답이 도구 결과로 모델에 가고, 기록에는 호출과 결과가 짝으로 남는다", T, async () => {
   await withSession(async ({ m, id, model }) => {
     const args = { kind: "question", questions: [{ question: "어느 브랜치?", options: ["main", "release/2.4"] }] };
@@ -58,6 +67,11 @@ test("실제 Pi: 답이 도구 결과로 모델에 가고, 기록에는 호출�
     const run = m.send("p", id, "go", { cards: true, onEvent: (e) => events.push(e) });
     const open = await openCard(events);
     assert.deepEqual(m.pendingCard("p", id), open);
+    // A live history read while the card waits: the call is there, its result is not yet.
+    const live = (await m.history("p", id, false, true)) as any[];
+    const liveCall = live.flatMap((x) => (x.role === "assistant" && Array.isArray(x.content) ? x.content : [])).find((c: any) => c.type === "toolCall" && c.name === "ask_user");
+    assert.ok(liveCall, JSON.stringify(live));
+    assert.equal(live.some((x) => x.role === "toolResult" && x.toolCallId === liveCall.id), false);
     m.answerCard("p", id, { id: open.id, answers: [{ picked: [1], text: "" }] });
     await run;
     const text = '{"outcome":"answered","answers":[{"question":"어느 브랜치?","selected":["release/2.4"],"text":""}]}';

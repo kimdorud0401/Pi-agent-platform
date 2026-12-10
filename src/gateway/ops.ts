@@ -37,7 +37,7 @@ export const schemas = {
     type: "object", additionalProperties: false, required: ["message"],
     properties: {
       message: { type: "string", minLength: 1, maxLength: 1_000_000 }, stream: { type: "boolean" }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 },
-      cards: { type: "boolean" },
+      cards: { enum: [true, false] }, // no "type": Fastify's coercion acts on "type" only, so "true", 1 or null is 400 instead of a flag
       files: { type: "array", maxItems: 10, items: { type: "string", minLength: 1, maxLength: 255 } },
     },
   },

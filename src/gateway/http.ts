@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import fastifyStatic from "@fastify/static";
+import { Ajv } from "ajv";
 import Fastify, { LogController } from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from "fastify";
 import { validSubject } from "../shared/names.ts";
@@ -76,6 +77,9 @@ const issueSchema = {
   },
 } as const;
 
+// A card answer is checked without Fastify's type coercion: 1, "true" or [true] must not become an approval, nor null a rejection.
+const literalAjv = new Ajv({ strict: false, addUsedSchema: false });
+const literalTypes = ({ schema }: { schema: object }) => literalAjv.compile(schema);
 const MAX_FAILS = 5;
 const SLOW_READER_MAX = 4 * 1024 * 1024; // bytes an attach stream may hold unsent before its caller is dropped (the agent server has the same)
 const LOCK_MS = 5 * 60_000;
@@ -381,7 +385,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
-    v1.post<Params & { Body: object }>("/sessions/:profile/:id/card", { schema: { body: schemas.card } }, async (req, reply) => {
+    v1.post<Params & { Body: object }>("/sessions/:profile/:id/card", { schema: { body: schemas.card }, validatorCompiler: literalTypes }, async (req, reply) => {
       const r = await ops.answerCard(ctxOf(req), { ...req.params, body: req.body as object });
       return reply.code(r.status).send(r.body);
     });

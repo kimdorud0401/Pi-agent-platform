@@ -640,7 +640,10 @@ test("확인 카드: POST /card는 본문을 넘기고 204, 스키마 밖은 400
   assert.equal((await post(app, url, { id: "c1", approve: false, reason: "r" })).statusCode, 204);
   assert.deepEqual(f.calls.filter((x) => x.m === "answerCard").map((x) => x.args), [["p1", "s1", body], ["p1", "s1", { id: "c1", approve: false, reason: "r" }]]);
   for (const bad of [{}, { id: "" }, { id: "c1", x: 1 }, { id: "c1", answers: [] }, { id: "c1", answers: Array(5).fill({ picked: [0] }) }, { id: "c1", answers: [{ picked: [5] }] },
-    { id: "c1", answers: [{ picked: [0, 1, 2, 3, 4, 0] }] }, { id: "c1", answers: [{ picked: [0], y: 1 }] }, { id: "c1", answers: [{ text: "x".repeat(1001) }] }, { id: "c1", reason: "x".repeat(501) }, { id: "c1", approve: "yes" }]) {
+    { id: "c1", answers: [{ picked: [0, 1, 2, 3, 4, 0] }] }, { id: "c1", answers: [{ picked: [0], y: 1 }] }, { id: "c1", answers: [{ text: "x".repeat(1001) }] }, { id: "c1", reason: "x".repeat(501) }, { id: "c1", approve: "yes" },
+    // what Fastify's default coercion would accept as the right type
+    { id: "c1", approve: 1 }, { id: "c1", approve: "true" }, { id: "c1", approve: [true] }, { id: "c1", approve: null }, { id: 5, approve: true }, { id: "c1", approve: false, reason: 1 },
+    { id: "c1", answers: [{ picked: ["1"] }] }, { id: "c1", answers: [{ picked: 1 }] }, { id: "c1", answers: [{ text: true }] }, { id: "c1", answers: { picked: [0] } }]) {
     assert.equal((await post(app, url, bad)).statusCode, 400, JSON.stringify(bad));
   }
   assert.equal(f.calls.filter((x) => x.m === "answerCard").length, 2);

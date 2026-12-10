@@ -58,7 +58,11 @@ test("messages: cards without stream is 400 and never reaches the agent server; 
     const r = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.alice, body);
     assert.deepEqual([r.status, r.json], [400, { error: "cards needs stream: true" }]);
   }
-  assert.equal((await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.alice, { message: "hi", stream: true, cards: "yes" })).status, 400);
+  // Literal booleans only: Fastify's coercion must not turn these into the flag (or drop it as false)
+  for (const cards of ["yes", "true", 1, 0, null, [true], "false"]) {
+    const r = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.alice, { message: "hi", stream: true, cards });
+    assert.equal(r.status, 400, JSON.stringify(cards));
+  }
   assert.deepEqual(f.hits, []);
 });
 
@@ -122,7 +126,11 @@ test("POST …/card: the body shape is checked here (400, unknown fields too); t
     { id: "c1", reason: "r".repeat(501) }, { id: "c1", answers: [] }, { id: "c1", answers: Array(5).fill({ picked: [0], text: "" }) },
     { id: "c1", answers: [{ picked: [5], text: "" }] }, { id: "c1", answers: [{ picked: [0, 1, 2, 3, 4, 0], text: "" }] }, { id: "c1", answers: [{ picked: [-1], text: "" }] },
     { id: "c1", answers: [{ picked: [0], text: "t".repeat(1001) }] }, { id: "c1", answers: [{ picked: [0], text: "", more: 1 }] }];
-  for (const body of bad) assert.equal((await e.call("POST", `/v1/sessions/p1/${id}/card`, e.k.alice, body)).status, 400, JSON.stringify(body).slice(0, 80));
+  // values Fastify's default coercion would turn into the right type (1 or [true] into an approval, null into a rejection, "1" into an option)
+  const coercible: unknown[] = [{ id: "c1", approve: 1 }, { id: "c1", approve: "true" }, { id: "c1", approve: [true] }, { id: "c1", approve: null }, { id: "c1", approve: 0 },
+    { id: 5, approve: true }, { id: "c1", approve: false, reason: 1 }, { id: "c1", answers: [{ picked: ["1"], text: "" }] }, { id: "c1", answers: [{ picked: 1, text: "" }] },
+    { id: "c1", answers: [{ picked: [0], text: true }] }, { id: "c1", answers: { picked: [0], text: "" } }, { id: "c1", answers: [{ picked: [null], text: "" }] }];
+  for (const body of [...bad, ...coercible]) assert.equal((await e.call("POST", `/v1/sessions/p1/${id}/card`, e.k.alice, body)).status, 400, JSON.stringify(body).slice(0, 80));
   assert.deepEqual(f.hits, []);
   const ok = [{ id: "c1", answers: [{ picked: [0, 1, 2, 3, 4], text: "t".repeat(1000) }] }, { id: "c".repeat(200), approve: false, reason: "r".repeat(500) }];
   for (const [i, c] of [{ status: 400, body: { error: "answer does not match the card" } }, { status: 404, body: { error: "card not found" } }, { status: 409, body: { error: "card already answered" } }, { status: 410, body: { error: "card expired" } }].entries()) {

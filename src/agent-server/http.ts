@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { Ajv } from "ajv";
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from "fastify";
 import { decodeRevision, decodeSecrets, SECRETS_HEADER, SECRETS_REV_HEADER } from "../shared/profile-env.ts";
@@ -50,6 +51,9 @@ const cardBody = {
     approve: { type: "boolean" }, reason: { type: "string", maxLength: 500 },
   },
 } as const;
+// The card answer is checked without Fastify's type coercion, as the gateway does: 1, "true" or [true] is not an approval.
+const literalAjv = new Ajv({ strict: false, addUsedSchema: false });
+const literalTypes = ({ schema }: { schema: object }) => literalAjv.compile(schema);
 
 // Errors without a numeric 4xx/5xx statusCode are unknown: 500 and the message stays inside.
 const bodyOf = (e: any) => {
@@ -121,7 +125,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     return { ...(await manager.get(req.params.profile, req.params.id)), running: manager.running(req.params.profile, req.params.id), ...(card ? { card } : {}) }; // true on the lease owner only
   });
   // The user's answer to the waiting confirmation card. 204: the card closed (its event went to the turn's streams). Takes no lease.
-  app.post<{ Params: P; Body: CardAnswer }>("/internal/sessions/:profile/:id/card", { schema: { body: cardBody } }, async (req, reply) => {
+  app.post<{ Params: P; Body: CardAnswer }>("/internal/sessions/:profile/:id/card", { schema: { body: cardBody }, validatorCompiler: literalTypes }, async (req, reply) => {
     names(req.params);
     manager.answerCard(req.params.profile, req.params.id, req.body);
     return reply.code(204).send();

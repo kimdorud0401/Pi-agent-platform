@@ -367,16 +367,16 @@ PR 리뷰 연결 묶음(같은 날, `ReviewRepos.tsx`·`review-repos-form.ts`, �
 
 ## 확인 카드 (2026-12-11)
 
-웹 화면의 확인 카드를 같은 코드로 복사했습니다(`src/confirm-card.ts`, `src/ConfirmCard.tsx`, `src/api.ts`, `src/export.ts`는 웹 화면과 같은 바이트). 앱 화면의 `history.ts`, `Chat.tsx`, `style.css`(색 변수가 다름), `admin/Profiles.tsx`는 손으로 맞췄고, 앱에만 `bridge.ts`·`desktop/preload.cjs`·`desktop/main.mjs`의 `attention`이 있습니다. 설계: `docs/superpowers/specs/2026-12-11-confirm-cards-design.md`. 앱 창이나 브라우저에서는 하나도 보지 않았습니다.
+웹 화면의 확인 카드를 같은 코드로 복사했습니다(`src/confirm-card.ts`, `src/ConfirmCard.tsx`, `src/api.ts`, `src/export.ts`는 웹 화면과 같은 바이트). 앱 화면의 `history.ts`, `Chat.tsx`, `style.css`(색 변수가 다름), `admin/Profiles.tsx`는 손으로 맞췄고, 앱에만 `bridge.ts`·`desktop/preload.cjs`·`desktop/main.mjs`의 `attention`이 있습니다. 설계: `docs/superpowers/specs/2026-12-11-confirm-cards-design.md`. 앱 창에서는 하나도 보지 않았습니다. 2026-12-11 통합 확인에서 앱 화면의 빌드를 브라우저로 열어(임시 단일 서버, 실제 Pi 1.8.0, 가짜 모델) 질문 카드 하나를 직접 입력과 체크 상자로 답하고 접힌 줄을 보았습니다. 그 확인 뒤에 최종 검수로 바뀐 것(카드의 CSS 이름 `.confirm-card*`, 열릴 때 맨 아래로 내리고 `preventScroll`로 초점, 직접 입력 칸의 읽히는 이름, 상태 읽기와 열린 카드 맞추기, 열린 카드의 key, 긴 답의 기록, 붙는 스트림의 `card` 사건을 기록 읽기 전에 보이기, 내보내기, 알림을 카드마다 한 번, 승인 카드의 기한 줄, 창 제목 되돌리기)은 단위 시험과 빌드만 거쳤고 브라우저나 앱 창에서 다시 보지 않았습니다.
 
 | # | 할 수 있는 일 | 확인 |
 |---|---|---|
-| CC1 | 에이전트가 `ask_user`로 묻으면 대화에 질문 카드나 승인 카드가 뜬다(메시지에 `cards: true`를 보낸다). 답하면 닫히고 접힌 한 줄이 남는다 | 확인 못 함(앱 창에서 보지 않음. 순수 모듈과 `toChat`은 `confirm-card.test.ts`, `history.test.ts`가 덮는다) |
-| CC2 | 다시 열거나 다른 창에서 볼 때 기다리는 카드가 상태 읽기의 `card`로 다시 뜬다. 도는 중인데 `card`가 없으면 열린 카드를 지운다 | 확인 못 함(코드로만) |
+| CC1 | 에이전트가 `ask_user`로 묻으면 대화에 질문 카드나 승인 카드가 뜬다(메시지에 `cards: true`를 보낸다). 열리면 대화가 맨 아래로 내려가 카드 전체가 보이고 초점이 카드 제목으로 간다(카드마다 한 번). 승인 카드에도 `<시:분>까지 기다립니다`가 있다. 답하면 닫히고 접힌 한 줄이 남는다 | 일부 확인함(2026-12-11, 앱 화면의 빌드를 브라우저로: 질문 카드를 직접 입력과 체크 상자로 답함, 접힌 줄. 승인 카드와 그 뒤에 바뀐 굴림·초점·기한 줄은 보지 않음. 순수 모듈과 `toChat`은 `confirm-card.test.ts`, `history.test.ts`가 덮는다. 앱 창에서는 보지 않음) |
+| CC2 | 다시 열거나 다른 창에서 볼 때 기다리는 카드가 붙는 스트림의 `card` 사건(기록 읽기를 기다리지 않음)이나 상태 읽기의 `card`로 다시 뜬다. 상태 읽기의 카드와 다른 열린 카드는 지워 열린 카드는 하나다 | 확인 못 함(`reattach.test.ts`, `confirm-card.test.ts`의 `reconcile`·`withOpen`이 덮는다. 웹 화면에서는 새로 고침 뒤 다시 보임을 브라우저로 보았으나 그 뒤에 바뀌었다) |
 | CC3 | 카드가 열려 있으면 입력 칸 위에 "에이전트가 답을 기다리고 있습니다" 안내가 나오고 "응답 생성 중" 점은 숨는다 | 확인 못 함(코드로만) |
-| CC4 | 앱에만: 카드가 기다리는 동안 창 제목이 `확인 필요 · MAGENTA Cowork <버전>`이 되고 창에 초점이 없으면 작업 표시줄이 깜빡인다. 카드가 닫히거나 그 채팅을 떠나면 제목이 돌아오고, 창이 초점을 얻으면 깜빡임이 멈춘다. 브라우저(`window.cowork` 없음)에서는 아무 일도 없다 | 확인 못 함(Electron 창은 자동 시험이 없다. `bridge.test.ts`가 preload·처리기·타입이 같이 있는 것만 읽는다) |
+| CC4 | 앱에만: 카드가 기다리는 동안 창 제목이 `확인 필요 · MAGENTA Cowork <버전>`이 되고 창에 초점이 없으면 작업 표시줄이 깜빡인다. 카드가 닫히거나 그 채팅을 떠나면 제목이 돌아오고, 창이 초점을 얻으면 깜빡임이 멈춘다. 창의 페이지가 다른 주소로 가거나(새로 고침 포함) 화면 프로세스가 죽어도 제목과 깜빡임이 돌아온다. 브라우저(`window.cowork` 없음)에서는 아무 일도 없다 | 확인 못 함(Electron 창은 자동 시험이 없다. `bridge.test.ts`가 preload·처리기·타입이 같이 있는 것과 `main.mjs`의 `did-navigate`·`render-process-gone` 줄만 읽는다) |
 | CC5 | 프로파일 편집 "도구·실행 설정"의 "확인 카드" 체크 상자(끄면 `confirmCards: false`, 켜짐이 기본이라 켠 채로는 파일에 쓰지 않는다) | 확인 못 함(코드로만) |
-| CC6 | 내보내기에 카드가 `> [질문 카드] …` 인용 줄로 들어가고 결과 없는 카드는 `취소됨` | 확인 못 함(`export.test.ts`가 덮는다) |
+| CC6 | 내보내기에 카드가 `> [질문 카드] …` 인용 줄로 들어가고(카드 글의 마크다운 기호는 앞에 백슬래시를 붙여 막음) 결과 없는 카드는 `취소됨`, 아직 기다리는 카드는 `… — 답을 기다리는 중` | 확인 못 함(`export.test.ts`가 덮는다) |
 
 ## 일 나눠 맡기기 (앱에만 있음)
 

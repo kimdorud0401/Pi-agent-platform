@@ -326,21 +326,21 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .tool.fail .dot { background: var(--danger); }
 .tool pre { max-height: 40vh; overflow: auto; margin: 6px 0 0; padding: var(--s-2) var(--s-3); font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); }
 /* confirmation cards: open (a form in the thread) and collapsed (a chip-like line) */
-.confirm { display: grid; gap: var(--s-3); padding: var(--s-3) var(--s-4); background: var(--surface); border: 1px solid var(--accent-border); border-radius: 12px; }
-.confirm > h3 { font-size: var(--fs-sm); margin: 0; width: fit-content; }
-.confirm > h3:focus-visible { outline-offset: 2px; }
-.confirm .confirm-title { font-weight: 600; margin: 0; }
-.confirm-rows { display: grid; gap: var(--s-1); margin: 0; }
-.confirm-rows > div { display: flex; gap: var(--s-2); }
-.confirm-rows dt { flex: none; color: var(--text-muted); }
-.confirm-rows dt::after { content: ":"; }
-.confirm-rows dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.confirm .confirm-note { font-size: var(--fs-xs); margin: 0; }
-.confirm-done { display: flex; align-items: baseline; gap: var(--s-2); font-size: var(--fs-sm); color: var(--text-muted); min-width: 0; }
-.confirm-done > span:last-child { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-details.confirm-done { display: block; }
-details.confirm-done > summary { max-width: 100%; height: auto; min-height: 24px; padding: 2px var(--s-2); gap: var(--s-2); font-family: var(--font); line-height: 1.4; white-space: normal; border-radius: var(--r); }
-details.confirm-done .confirm-rows { margin-top: 6px; }
+.confirm-card { display: grid; gap: var(--s-3); padding: var(--s-3) var(--s-4); background: var(--surface); border: 1px solid var(--accent-border); border-radius: 12px; }
+.confirm-card > h3 { font-size: var(--fs-sm); margin: 0; width: fit-content; }
+.confirm-card > h3:focus-visible { outline-offset: 2px; }
+.confirm-card .confirm-card-title { font-weight: 600; margin: 0; }
+.confirm-card-rows { display: grid; gap: var(--s-1); margin: 0; }
+.confirm-card-rows > div { display: flex; gap: var(--s-2); }
+.confirm-card-rows dt { flex: none; color: var(--text-muted); }
+.confirm-card-rows dt::after { content: ":"; }
+.confirm-card-rows dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.confirm-card .confirm-card-note { font-size: var(--fs-xs); margin: 0; }
+.confirm-card-done { display: flex; align-items: baseline; gap: var(--s-2); font-size: var(--fs-sm); color: var(--text-muted); min-width: 0; }
+.confirm-card-done > span:last-child { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+details.confirm-card-done { display: block; }
+details.confirm-card-done > summary { max-width: 100%; height: auto; min-height: 24px; padding: 2px var(--s-2); gap: var(--s-2); font-family: var(--font); line-height: 1.4; white-space: normal; border-radius: var(--r); }
+details.confirm-card-done .confirm-card-rows { margin-top: 6px; }
 .typing { display: inline-flex; gap: 4px; padding: var(--s-2) 0; }
 .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-subtle); animation: pulse 1.2s ease-in-out infinite; }
 .typing span:nth-child(2) { animation-delay: .15s; }

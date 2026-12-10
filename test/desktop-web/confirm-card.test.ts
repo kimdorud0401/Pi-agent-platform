@@ -165,8 +165,17 @@ test("소스 글 검사: 보내기, 부품의 접근성, 카드 글은 Md를 거
   assert.match(read("desktop/web/src/Chat.tsx"), /cards: true/);
   assert.ok(read("desktop/web/src/Chat.tsx").includes("b.attention(true)")); // 창 제목과 깜빡임(브라우저에는 bridge()가 null이라 건너뛴다)
   const card = read("desktop/web/src/ConfirmCard.tsx");
-  for (const s of ["<fieldset", "<legend>", 'role="group"', "aria-labelledby", "tabIndex={-1}", 'role="alert"', 'role="status"', "직접 입력", "답 보내기", "거절 까닭 (선택)", "거절 보내기", "돌아가기", "여러 개 고를 수 있습니다", "보내는 중…"]) assert.ok(card.includes(s), s);
+  for (const s of ["<fieldset", "<legend id=", 'role="group"', "aria-labelledby", "tabIndex={-1}", 'role="alert"', 'role="status"', "직접 입력", "답 보내기", "거절 까닭 (선택)", "거절 보내기", "돌아가기", "여러 개 고를 수 있습니다", "보내는 중…"]) assert.ok(card.includes(s), s);
   assert.ok(!/from "\.\/md\.ts"/.test(card));
+  // its own class (the admin screens' inline .confirm is small and dim), focus without scrolling and once per card, each typed
+  // answer named by its question, the deadline on both kinds; the chat keys an open card by its id, scrolls to it, and is not busy while it waits
+  assert.ok(card.includes('className="confirm-card"') && !card.includes('className="confirm"'));
+  assert.ok(card.includes("focus({ preventScroll: true })") && card.includes("opened.has(id)"));
+  assert.ok(card.includes("aria-labelledby={`${uid}-l${qi} ${uid}-t${qi}`}"));
+  assert.equal(card.match(/\{wait\}/g)?.length, 3);
+  assert.match(read("desktop/web/src/style.css"), /\n\.confirm-card \{ display: grid;/);
+  const chat = read("desktop/web/src/Chat.tsx");
+  for (const s of ["key={l.card.open ? `open-${l.card.id}` : i}", "last?.card?.open) toBottom()", "aria-busy={busy && !open}", "withOpen(x, l)", "reconcile(l, e)", "settle(lines, locked)"]) assert.ok(chat.includes(s), s);
   assert.match(read("desktop/web/src/admin/Profiles.tsx"), /확인 카드<\/label>/);
   assert.match(read("desktop/web/src/admin/Profiles.tsx"), /에이전트가 일하다가 선택지나 승인을 카드로 묻습니다\./);
 });

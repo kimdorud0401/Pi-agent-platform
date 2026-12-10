@@ -155,11 +155,12 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const stick = useRef(true), seen = useRef(0); // stick: the view sits at the bottom, so new content follows
   const [away, setAway] = useState(false);
   const toBottom = () => { const el = list.current; if (el) { el.scrollTop = el.scrollHeight; stick.current = true; setAway(false); } };
-  // Follow only near the bottom; always jump on the first load and when my own message is the last line.
+  // Follow only near the bottom; always jump on the first load, when my own message is the last line and when a card waits (it is the
+  // last line: the whole card, down to its buttons, comes into view).
   useEffect(() => {
-    const first = seen.current === 0 && lines.length > 0;
+    const first = seen.current === 0 && lines.length > 0, last = lines[lines.length - 1];
     seen.current = lines.length;
-    if (first || stick.current || lines[lines.length - 1]?.role === "user") toBottom();
+    if (first || stick.current || last?.role === "user" || last?.card?.open) toBottom();
     else if (lines.length) setAway(true);
   }, [lines, busy]);
   const attach = useAttach({ base, files, uploading, setFiles, setUploading, onError: (m) => { setErr(m); setFix(null); } });
@@ -287,7 +288,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
         )}
       </header>
       {wiki && session.lot && <WikiDialog category="lot" item={session.lot} onClose={() => { setWiki(false); wikiBtn.current?.focus(); }} />}
-      <div className="lines" aria-busy={busy} ref={list} onScroll={(e) => { const n = nearBottom(e.currentTarget); stick.current = n; setAway(!n); }}>
+      <div className="lines" aria-busy={busy && !open} ref={list} onScroll={(e) => { const n = nearBottom(e.currentTarget); stick.current = n; setAway(!n); }}>
         <div className="thread">
           {view.map(line)}
           {waiting && <div className="typing" role="status" aria-label="응답 생성 중"><span /><span /><span /></div>}

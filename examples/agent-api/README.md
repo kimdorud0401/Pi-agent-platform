@@ -106,7 +106,7 @@ const text = await api.sourceFile("server-check", "srv01", files[0].path);      
 | `timeoutSec` | 아니오 | 1~3600. 비우면 600 |
 | `files` | 아니오 | 세션에 미리 올린 첨부 파일 이름, 10개까지 |
 | `stream` | 아니오 | `true`면 아래 사건 스트림, 아니면 답 JSON 하나 |
-| `cards` | 아니오 | `true`면 이 턴에서 확인 카드를 받고 답할 수 있다고 밝힌다. `stream: true`와 함께만 받는다(아니면 400 `cards needs stream: true`). 아래 "확인 카드" |
+| `cards` | 아니오 | `true`면 이 턴에서 확인 카드를 받고 답할 수 있다고 밝힌다. `stream: true`와 함께만 받는다(아니면 400 `cards needs stream: true`). JSON 불리언 그대로여야 한다(`"true"`, `1`은 400). 관리자가 남의 세션에 보내면 관문이 버린다(카드에 답할 수 있는 사람은 주인뿐). 아래 "확인 카드" |
 
 이 밖의 칸을 넣으면 400이다.
 
@@ -176,7 +176,7 @@ data: {"type":"card","id":"<uuid>","state":"answered","answers":[{"picked":[0],"
 { "id": "<카드 id>", "approve": false, "reason": "다른 폴더입니다" }
 ```
 
-  질문 카드는 `answers`만, 승인 카드는 `approve`(와 거절할 때 `reason`)만 보낸다. `answers`는 질문마다 하나이고(1~4개) `picked`는 0~4의 정수 0~5개(겹치지 않게), `text`는 1000자까지, `reason`은 500자까지다. 하나 고르기 질문은 선택지 하나 **또는** 직접 입력 하나, 여럿 고르기 질문은 합쳐 하나 이상이어야 하고 모든 질문에 답이 있어야 한다.
+  질문 카드는 `answers`만, 승인 카드는 `approve`(와 거절할 때 `reason`)만 보낸다. `answers`는 질문마다 하나이고(1~4개) `picked`는 0~4의 정수 0~5개(겹치지 않게), `text`는 1000자까지, `reason`은 500자까지다. 하나 고르기 질문은 선택지 하나 **또는** 직접 입력 하나, 여럿 고르기 질문은 합쳐 하나 이상이어야 하고 모든 질문에 답이 있어야 한다. 형은 JSON 그대로 본다: `approve`는 `true`/`false`, `picked`는 정수 배열이고 `"true"`, `1`, `"1"`, `null`은 바꿔 읽지 않고 400이다.
 - **권한.** 세션의 주인만 답할 수 있다. 관리자도 다른 사람 세션의 카드에는 답하지 못한다(다른 세션 엔드포인트와 규칙이 다르다).
 
 | 응답 | 뜻 |

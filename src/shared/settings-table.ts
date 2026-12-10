@@ -118,9 +118,14 @@ export function checkValue(s: Setting, raw: string): string | null {
   if (s.type === "name") {
     try { assertName("profile", raw); return null; } catch { return "영문자·숫자·점·밑줄·붙임표만 쓸 수 있고 64자까지입니다."; }
   }
-  if (s.type === "url") return !parseRegistry(raw) ? "http:// 또는 https:// 주소여야 하고 사용자, 비밀번호, ?, #은 넣을 수 없습니다." : SAFE.test(raw) ? null : "주소에 쓸 수 없는 문자(공백, 따옴표 등)가 있습니다.";
+  if (s.type === "url") {
+    return !parseRegistry(raw) ? "http:// 또는 https:// 주소여야 하고 사용자, 비밀번호, ?, #은 넣을 수 없습니다." : SAFE.test(raw) ? null : "이 주소는 화면에서 저장할 수 없습니다(공백, 따옴표, IPv6 주소, 한글 도메인 등). 설정 파일에서 적습니다.";
+  }
   return null;
 }
+
+/** What is written for a value that passed checkValue: a url is saved as the gateway reads it (lower-case host, trailing "/"). */
+export const normalizeValue = (s: Setting, raw: string): string => (s.type === "url" ? parseRegistry(raw) ?? raw : raw);
 
 /** The range an int setting runs with (services read it instead of their own numbers). Throws for a non-int key. */
 export function intRange(key: string): { def: number; min: number; max: number } {

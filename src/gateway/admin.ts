@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { readJson, withLock, writeJson } from "../shared/json-file.ts";
+import { readJson, readRegistry, withLock, writeJson } from "../shared/json-file.ts";
 import { assertName, validSubject } from "../shared/names.ts";
 import { listLogFiles } from "../shared/log-files.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, PI15, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import { MAX_BYTES, parseLibrary, type RawCategory } from "../shared/library.ts";
-import { checkManagedRepo, MAX_MANAGED_REPOS, parseCodeRepos, type CodeRepo } from "../shared/code-repos.ts";
+import { MAX_MANAGED_REPOS, parseCodeRepos, type CodeRepo } from "../shared/code-repos.ts";
 import { MAX_REVIEW_REPOS, parseReviewRepos, type ReviewRepo } from "../shared/review-repos.ts";
 import { overlapsReal, scriptRootPath } from "../shared/extra-paths.ts";
 import { readAudit } from "./audit.ts";
@@ -496,13 +496,14 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   });
 
   // 코드 저장소: the registry agent servers read when they have no CODE_REPOS_FILE. With CODE_REPOS_FILE in this gateway's
-  // environment the screen shows that file read-only. servers: each live agent server's health code (an older server has none and is left out).
+  // environment the screen shows that file read-only, each url cut at its first ? or # (a hand-written url may carry a token there).
+  // servers: each live agent server's health code (an older server has none and is left out); none when the heartbeats cannot be read.
   const codeReposView = async () => {
     const own = cfg.codeReposFile, file = own ?? p.codeReposFile, label = own ? "CODE_REPOS_FILE" : "code-repos.json";
     let repos: CodeRepo[] = [], error: string | null = null;
-    try { repos = parseCodeRepos(await readFile(file, "utf8").catch((e) => { if (!own && missing(e)) return "[]"; throw e; }), label); }
+    try { repos = own ? parseCodeRepos(await readFile(own, "utf8")).map((r) => ({ ...r, url: r.url.replace(/[?#][\s\S]*$/, "?…") })) : parseCodeRepos(await readRegistry(file, label), label); }
     catch (e: any) { error = e instanceof Error && e.message.startsWith(`${label}:`) ? e.message : `${label}: unreadable`; } // a file system message holds the path
-    const servers = (await Promise.all((await liveServers(p)).map(async ({ addr }) => {
+    const servers = (await Promise.all((await liveServers(p).catch(() => [])).map(async ({ addr }) => {
       try {
         const r = await fetch(`http://${addr}/internal/health`, { headers: { "x-internal-token": cfg.internalToken }, signal: AbortSignal.timeout(2000), redirect: "error" });
         const b: any = r.ok ? await r.json() : null;
@@ -520,8 +521,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   }), async (req) => {
     if (cfg.codeReposFile) throw fail(409, "code repositories are managed by CODE_REPOS_FILE on this server");
     let repos: CodeRepo[];
-    try { repos = parseCodeRepos(JSON.stringify(req.body.repos), "code-repos.json"); } catch (e: any) { throw fail(422, e.message); } // never echoes a url
-    for (const [i, r] of repos.entries()) { const why = checkManagedRepo(r, { local: !!cfg.codeLocalRepos }); if (why) throw fail(422, `code-repos.json: item ${i}: ${why}`); }
+    // The agent servers read the registry with the same rules (an entry breaking one is left out there); never echoes a url.
+    try { repos = parseCodeRepos(JSON.stringify(req.body.repos), "code-repos.json", { local: !!cfg.codeLocalRepos }); } catch (e: any) { throw fail(422, e.message); }
     req.audit = { target: repos.map((r) => r.name).join(",") }; // names only: a url may name an internal host
     try { await withLock(p.codeReposFile, () => writeJson(p.codeReposFile, repos)); } catch (e: any) {
       if (e?.statusCode) throw e; // the lock is busy: 503
@@ -536,12 +537,13 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   const reviewReposView = async () => {
     const file = p.reviewReposFile;
     let items: ReviewRepo[] = [], error: string | null = null;
-    try { items = parseReviewRepos(await readFile(file, "utf8").catch((e) => { if (missing(e)) return "[]"; throw e; }), "review-repos.json"); }
+    try { items = parseReviewRepos(await readRegistry(file, "review-repos.json"), "review-repos.json"); }
     catch (e: any) { error = e instanceof Error && e.message.startsWith("review-repos.json:") ? e.message : "review-repos.json: unreadable"; } // a file system message holds the path
     // A check whose input cannot be read is skipped: a broken profile or registry is shown on its own screen, never as a wrong warning here.
     const names = await listProfiles(p).catch(() => null);
-    const registered = cfg.codeReposFile ? null : await readFile(p.codeReposFile, "utf8").catch((e) => { if (missing(e)) return "[]"; throw e; })
-      .then((t) => parseCodeRepos(t, "code-repos.json").map((r) => r.name)).catch(() => null);
+    // The names the agent servers use: an entry they leave out is not registered.
+    const registered = cfg.codeReposFile ? null : await readRegistry(p.codeReposFile, "code-repos.json")
+      .then((t) => parseCodeRepos(t, "code-repos.json", { local: !!cfg.codeLocalRepos, skip: () => {} }).map((r) => r.name)).catch(() => null);
     const loaded = new Map<string, Promise<{ codeRepos: string[]; codePullRequests: boolean } | null>>();
     const profile = (n: string) => { if (!loaded.has(n)) loaded.set(n, loadProfile(p, n).catch(() => null)); return loaded.get(n)!; };
     const warnings: { github: string; why: string }[] = [];

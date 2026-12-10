@@ -125,3 +125,43 @@ test("code-repos: 등록부 폴더에 쓸 수 없으면 500 code repository regi
   assert.equal(r.json.error, "code repository registry is not writable");
   assert.ok(!r.text.includes(e.root));
 });
+
+test("code-repos: 등록부에서는 대소문자만 다른 이름이 422 duplicate name", async () => {
+  const e = await mkEnv();
+  const r = await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos: [R("Api"), R("api", "https://git.example.com/other.git")] });
+  assert.equal(r.status, 422);
+  assert.equal(r.json.error, 'code-repos.json: duplicate name "api"');
+  for (const u of ["ssh://h%20-oProxyCommand=x/p", "HTTPS://h/a", "git@h;calc:p"]) assert.equal((await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos: [R("a", u)] })).status, 422, u);
+});
+
+test("code-repos: CODE_REPOS_FILE의 주소는 ?나 # 앞까지만 보여 주고 파일은 그대로", async () => {
+  const e = await mkEnv();
+  const own = path.join(e.root, "repos.json"), hand = [R("a", "https://h/x.git?token=tok-secret"), R("b", "https://h/y.git#tok-secret"), R("c", "https://h/z.git")];
+  writeFileSync(own, JSON.stringify(hand));
+  const f = await mkEnv({ gw: { codeReposFile: own } });
+  const g = await f.call("GET", "/v1/admin/code-repos", f.k.admin);
+  assert.deepEqual(g.json.repos.map((r: any) => r.url), ["https://h/x.git?…", "https://h/y.git?…", "https://h/z.git"]);
+  assert.ok(!g.text.includes("tok-secret"));
+  assert.deepEqual(JSON.parse(readFileSync(own, "utf8")), hand);
+});
+
+test("code-repos: 서버 심장박동 폴더를 읽지 못해도 GET과 PUT은 servers 없이 답한다", async () => {
+  const e = await mkEnv();
+  mkdirSync(path.dirname(e.p.serversDir), { recursive: true });
+  writeFileSync(e.p.serversDir, "not a folder");
+  const g = await e.call("GET", "/v1/admin/code-repos", e.k.admin);
+  assert.deepEqual([g.status, g.json.servers], [200, []]);
+  const put = await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos: [R("a")] });
+  assert.deepEqual([put.status, put.json.servers, put.json.repos], [200, [], [R("a")]]);
+});
+
+test("code-repos: 등록부가 1 MiB나 50개를 넘으면 GET은 빈 목록과 error", async () => {
+  const e = await mkEnv();
+  mkdirSync(path.dirname(e.p.codeReposFile), { recursive: true });
+  writeFileSync(e.p.codeReposFile, JSON.stringify(Array.from({ length: 51 }, (_, i) => R(`r${i}`))));
+  let g = (await e.call("GET", "/v1/admin/code-repos", e.k.admin)).json;
+  assert.deepEqual([g.repos, g.error], [[], "code-repos.json: at most 50 items"]);
+  writeFileSync(e.p.codeReposFile, "[" + " ".repeat(1 << 20) + "]");
+  g = (await e.call("GET", "/v1/admin/code-repos", e.k.admin)).json;
+  assert.deepEqual([g.repos, g.error], [[], "code-repos.json: file is larger than 1 MiB"]);
+});

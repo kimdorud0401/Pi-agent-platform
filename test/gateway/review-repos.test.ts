@@ -114,3 +114,24 @@ test("review-repos: 등록부 폴더에 쓸 수 없으면 500 review repository 
   assert.equal(r.json.error, "review repository registry is not writable");
   assert.ok(!r.text.includes(e.root));
 });
+
+test("review-repos: owner나 저장소가 .이나 ..이면 422, 등록부가 1 MiB를 넘으면 GET은 error", async () => {
+  const e = await mkEnv();
+  for (const g of ["../x", "t/.", "./x"]) {
+    const r = await e.call("PUT", "/v1/admin/review-repos", e.k.admin, { items: [I(g)] });
+    assert.deepEqual([r.status, r.json.error], [422, "review-repos.json: item 0: github must be owner/repository"], g);
+  }
+  mkdirSync(path.dirname(e.p.reviewReposFile), { recursive: true });
+  writeFileSync(e.p.reviewReposFile, "[" + " ".repeat(1 << 20) + "]");
+  const g = (await e.call("GET", "/v1/admin/review-repos", e.k.admin)).json;
+  assert.deepEqual([g.items, g.error], [[], "review-repos.json: file is larger than 1 MiB"]);
+});
+
+test("review-repos: 에이전트 서버가 빼는 코드 저장소 항목은 등록되지 않은 것으로 본다", async () => {
+  const e = await mkEnv();
+  addProfile(e, "rev", { codeRepos: ["app", "tok"], codePullRequests: true });
+  mkdirSync(path.dirname(e.p.codeReposFile), { recursive: true });
+  writeFileSync(e.p.codeReposFile, JSON.stringify([R("app"), { name: "tok", url: "https://u:p@h/x.git", branch: "main" }]));
+  const put = await e.call("PUT", "/v1/admin/review-repos", e.k.admin, { items: [I("t/a"), I("t/b", "tok")] });
+  assert.deepEqual(put.json.warnings, [{ github: "t/b", why: "repository is not registered" }]);
+});

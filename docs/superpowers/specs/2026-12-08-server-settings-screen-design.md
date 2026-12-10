@@ -44,7 +44,7 @@
 | 종류 | 화면 | 항목 |
 |---|---|---|
 | 고침 | 값을 고친다. 비우면 기본값 | 아래 "고치는 항목" |
-| 파일 전용 | 값을 읽기만 한다. "서버의 설정 파일에서만 바꿉니다" 표시 | 보안 스위치와 허용 범위: `ALLOW_FREE_PROFILES`, `ALLOW_ORCHESTRATION`, `MCP_COMMAND_SERVERS`, `SCRIPT_ROOT`, `EXTRA_PATH_ROOTS`, `RUN_PATH_ROOTS`(2026-12-09 더함), `LIBRARY_ROOTS`, `LIBRARY_ANY_SOURCE`, `LIBRARY_SOURCE_VIEW`, `ADMIN_SUBJECTS`, `ALLOWED_USERS`, `CONTAINER_*` 일곱 개, `EXTENSION_NPM_REGISTRY`(2026-12-11에 고침 항목으로 옮김), `NPM_CLI_PATH`. 위치와 주소: `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`, `WIKI_RUN_DIR`, `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT`, `WEB_DIR`, `CODE_REPOS_FILE`, `GATEWAY_PORT`, `AGENT_PORT`, `BRIDGE_PORT`, `LISTEN_HOST`, `PUBLIC_URL`, `COOKIE_SECURE`, `BRIDGE_URL`, `BRIDGE_REPLY_URL`, `BRIDGE_ADAPTER`, `INSTANCE_ID`, `LOG_ENCODINGS`, `LOG_ENCODING` |
+| 파일 전용 | 값을 읽기만 한다. "서버의 설정 파일에서만 바꿉니다" 표시 | 보안 스위치와 허용 범위: `ALLOW_FREE_PROFILES`, `ALLOW_ORCHESTRATION`, `MCP_COMMAND_SERVERS`, `SCRIPT_ROOT`, `EXTRA_PATH_ROOTS`, `RUN_PATH_ROOTS`(2026-12-09 더함), `LIBRARY_ROOTS`, `LIBRARY_ANY_SOURCE`, `LIBRARY_SOURCE_VIEW`, `ADMIN_SUBJECTS`, `ALLOWED_USERS`, `CONTAINER_*` 일곱 개, `NPM_CLI_PATH`. 위치와 주소: `NFS_ROOT`, `LOG_ROOT`, `RUN_LOG_DIR`, `LOCAL_RUN_DIR`, `WIKI_RUN_DIR`, `LOT_WIKI_ROOT`, `LIBRARY_WIKI_ROOT`, `WEB_DIR`, `CODE_REPOS_FILE`, `GATEWAY_PORT`, `AGENT_PORT`, `BRIDGE_PORT`, `LISTEN_HOST`, `PUBLIC_URL`, `COOKIE_SECURE`, `BRIDGE_URL`, `BRIDGE_REPLY_URL`, `BRIDGE_ADAPTER`, `INSTANCE_ID`, `LOG_ENCODINGS`, `LOG_ENCODING` |
 | 비밀 | "설정됨" 또는 "비어 있음"만 | `INTERNAL_TOKEN`, `COOKIE_SECRET`, `BRIDGE_SEND_TOKEN`, `BRIDGE_KEY`, `BRIDGE_WEBHOOK_SECRET` |
 
 ### 고치는 항목
@@ -74,6 +74,7 @@
 | 메신저 | `DEFAULT_PROFILE` | 프로파일 이름 |
 | 메신저 | `MAX_REPLY_CHARS` | 정수 2 이상 |
 | 메신저 | `REPLY_TIMEOUT_SEC` | 정수 1~3600 |
+| 보안·허용 범위 | `EXTENSION_NPM_REGISTRY` | http(s) 주소(2026-12-11에 파일 전용에서 옮김). 저장은 `parseRegistry`로 정리한 값(소문자 호스트, 끝의 `/`)이고, 설정 파일 쓰기가 받는 글자만 되므로 IPv6 주소와 한글 도메인은 거절된다 |
 
 범위와 기본값은 예시 파일의 주석이 아니라 각 서비스의 코드(`intEnv` 호출)에서 찾아 표에 옮긴다. 표의 범위가 서비스의 범위와 어긋나면 화면에서 통과한 값으로 서비스가 뜨지 않는다. **[내 판단, 검토 뒤 바꿈]** 그래서 고침 항목에 한해 서비스가 범위와 기본값을 표에서 읽게 고친다(각 서비스 `main.ts`의 해당 `intEnv` 호출이 숫자 대신 표의 값을 쓴다). 숫자가 한 곳에만 있게 되어 둘을 맞춰 보는 테스트가 필요 없다. 서비스의 `intEnv` 자체와 고침이 아닌 항목은 건드리지 않는다.
 

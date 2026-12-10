@@ -557,12 +557,11 @@ P2를 쓰고 P1의 답을 안전망으로 함께 둔다: 끄기가 듣지 않는
 | 3 관문 | 본문 검사: `picked`는 0~5개, `text`는 1000자까지 | `answers[]`의 `picked`와 `text`는 둘 다 선택이다(칸이 있으면 위 한도). 칸 없이 오면 관문은 통과시키고 에이전트 서버가 카드와 맞는지 본다 | 문서가 필수라고 하지 않았다. 맞는지는 에이전트 서버의 일이다 |
 | 3 관문 | 에이전트의 호출에서는 `cards`를 버린다 | `stream` 없이 `cards: true`를 보낸 에이전트의 호출은 400이 아니라 버려져 그냥 처리된다 | "버린다"를 글자 그대로 읽었다. 400은 사람 클라이언트에만 간다 |
 | 3 관문 | `card`는 `running`이 참일 때만 있다 | 관문은 객체인 `card`만, `running`이 참일 때만 싣는다. 그 밖의 값은 버린다 | 옛 서버나 어긋난 답이 화면에 닿지 않게 |
-|---|---|---|
-| 1: 틀린 호출의 글 목록 | `multiple`이 불리언이 아니면 `ask_user: question <n>: multiple must be true or false`(`confirm-cards.ts`의 `parseCard`). 질문 항목과 줄 항목 안의 모르는 칸도 `ask_user: unknown field "<이름>"` | 본문에 그 경우의 글이 없다 |
-| 1: `rows` 0~8개 | `rows`가 없으면 빈 목록으로 받는다(`{ kind: "approval", title }`가 통과) | 0개를 허용하므로 칸이 없는 것도 같이 본다 |
-| 1: "길이를 센다" | 길이는 JavaScript 문자열 길이(UTF-16 단위, `String.length`)다. 이모지 하나는 2로 센다. 정리는 `\p{Cc}`(U+0000~001F, U+007F~009F)와 U+2028·U+2029를 빈칸으로 바꾸고 앞뒤 빈칸을 뗀다(`oneLine`) | 화면의 `confirm-card.ts`가 같은 셈을 써야 서버와 판단이 같다 |
-| 3: 도구 인자 스키마 | 모델이 보는 `parameters`는 형과 설명만 있고 `required`·`enum`·길이가 없다(`ask-tool.ts`) | Pi가 스키마로 먼저 거절하면 서버의 `ask_user: …` 글이 닿지 않는다. 실제 Pi에서 `kind: "poll"`이 서버 글로 돌아오는 것을 시험으로 고정했다(`test/contract/ask-user-pi.test.ts`) |
-| 3: 턴 물음의 답 | 처리기 답은 `{ ok: true, text: "on" }` 또는 `"off"`. `ctx.ui.input`이 던지면 도구 목록을 그대로 두고, 답이 `"on"`이 아니면(JSON이 아님, 고정 문구, Pi의 `undefined` 포함) 끈다 | 본문의 "아니면 끈다"와 "실패해도 그대로 둔다"를 이렇게 나눴다 |
-| 5: 에이전트 서버의 본문 검사 | 내부 경로 `POST /internal/sessions/<profile>/<id>/card`도 관문과 같은 스키마로 검사한다(모르는 칸 400). `answers[]`의 `picked`·`text`가 없으면 `[]`·`""`로 읽는다. 승인(`approve: true`)에 `reason`이 있으면 400 `answer does not match the card` | 내부 구간도 받는 쪽에서 모양을 확인한다. 본문의 "거절일 때 reason"을 그대로 따른 것이다 |
-| 3: `session-manager.ts`의 이름 | 기다리는 한도는 관리자 설정 `confirmWaitMin`(분, 없으면 30)으로 받고 `main.ts`가 `CONFIRM_WAIT_MIN`을 `editInt`로 읽어 넘긴다. 실행기 옵션 `SendOptions.cards`가 턴의 밝힘이다 | 구현하는 사람에게 맡긴 부분 |
-| 시험 표: 관리자·HTTP | 카드의 관리자·HTTP 시험은 `test/agent-server/turn-log.test.ts`(사건 기록, 붙는 스트림, 상태의 `card`, `POST /internal/…/card`의 204·409·404, 밝히지 않은 턴의 오류, 중단)와 `http.test.ts`(`?cards=1`, 상태, 본문 검사, 오류 전달)에 두었다. `session-manager.test.ts`, `running.test.ts`는 고치지 않았다 | 시험이 쓰는 각본 어댑터가 `turn-log.test.ts`에 있다 |
+| 2 에이전트 서버 | 1: 틀린 호출의 글 목록 | `multiple`이 불리언이 아니면 `ask_user: question <n>: multiple must be true or false`(`confirm-cards.ts`의 `parseCard`). 질문 항목과 줄 항목 안의 모르는 칸도 `ask_user: unknown field "<이름>"` | 본문에 그 경우의 글이 없다 |
+| 2 에이전트 서버 | 1: `rows` 0~8개 | `rows`가 없으면 빈 목록으로 받는다(`{ kind: "approval", title }`가 통과) | 0개를 허용하므로 칸이 없는 것도 같이 본다 |
+| 2 에이전트 서버 | 1: "길이를 센다" | 길이는 JavaScript 문자열 길이(UTF-16 단위, `String.length`)다. 이모지 하나는 2로 센다. 정리는 `\p{Cc}`(U+0000~001F, U+007F~009F)와 U+2028·U+2029를 빈칸으로 바꾸고 앞뒤 빈칸을 뗀다(`oneLine`) | 화면의 `confirm-card.ts`가 같은 셈을 써야 서버와 판단이 같다 |
+| 2 에이전트 서버 | 3: 도구 인자 스키마 | 모델이 보는 `parameters`는 형과 설명만 있고 `required`·`enum`·길이가 없다(`ask-tool.ts`) | Pi가 스키마로 먼저 거절하면 서버의 `ask_user: …` 글이 닿지 않는다. 실제 Pi에서 `kind: "poll"`이 서버 글로 돌아오는 것을 시험으로 고정했다(`test/contract/ask-user-pi.test.ts`) |
+| 2 에이전트 서버 | 3: 턴 물음의 답 | 처리기 답은 `{ ok: true, text: "on" }` 또는 `"off"`. `ctx.ui.input`이 던지면 도구 목록을 그대로 두고, 답이 `"on"`이 아니면(JSON이 아님, 고정 문구, Pi의 `undefined` 포함) 끈다 | 본문의 "아니면 끈다"와 "실패해도 그대로 둔다"를 이렇게 나눴다 |
+| 2 에이전트 서버 | 5: 에이전트 서버의 본문 검사 | 내부 경로 `POST /internal/sessions/<profile>/<id>/card`도 관문과 같은 스키마로 검사한다(모르는 칸 400). `answers[]`의 `picked`·`text`가 없으면 `[]`·`""`로 읽는다. 승인(`approve: true`)에 `reason`이 있으면 400 `answer does not match the card` | 내부 구간도 받는 쪽에서 모양을 확인한다. 본문의 "거절일 때 reason"을 그대로 따른 것이다 |
+| 2 에이전트 서버 | 3: `session-manager.ts`의 이름 | 기다리는 한도는 관리자 설정 `confirmWaitMin`(분, 없으면 30)으로 받고 `main.ts`가 `CONFIRM_WAIT_MIN`을 `editInt`로 읽어 넘긴다. 실행기 옵션 `SendOptions.cards`가 턴의 밝힘이다 | 구현하는 사람에게 맡긴 부분 |
+| 2 에이전트 서버 | 시험 표: 관리자·HTTP | 카드의 관리자·HTTP 시험은 `test/agent-server/turn-log.test.ts`(사건 기록, 붙는 스트림, 상태의 `card`, `POST /internal/…/card`의 204·409·404, 밝히지 않은 턴의 오류, 중단)와 `http.test.ts`(`?cards=1`, 상태, 본문 검사, 오류 전달)에 두었다. `session-manager.test.ts`, `running.test.ts`는 고치지 않았다 | 시험이 쓰는 각본 어댑터가 `turn-log.test.ts`에 있다 |

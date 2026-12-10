@@ -8,4 +8,5 @@ contextBridge.exposeInMainWorld("cowork", {
   piVersions: () => ipcRenderer.invoke("cowork:pi-versions"),
   installPi: (version) => ipcRenderer.invoke("cowork:pi-install", version),
   removePi: (version) => ipcRenderer.invoke("cowork:pi-remove", version),
+  attention: (on) => ipcRenderer.invoke("cowork:attention", on === true),
 });

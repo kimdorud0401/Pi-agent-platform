@@ -791,3 +791,18 @@ test("ask_user: abort는 기다리는 카드의 signal을 끊고 Pi에 cancelled
     assert.deepEqual((await uiResponses(spec.cwd)).map((x) => x.value), ['{"ok":false,"error":"cancelled"}']);
   } finally { await h.stop(); }
 });
+
+test("ask_user: Pi가 중단 전에 보냈지만 중단이 시작된 뒤에 읽힌 카드 요청은 카드를 열지 않고 cancelled", async () => {
+  let asked = 0;
+  const spec = fakeSpec({ askUser: { toolPath: "x", offered: () => true, handle: (_a, _s, emit) => { asked++; emit({ type: "card", id: "c1", state: "open" } as AgentEvent); return new Promise(() => {}); } } });
+  const h = await piAdapter.start(spec);
+  try {
+    const events: AgentEvent[] = [];
+    const run = h.send("__uiabort__" + JSON.stringify({ method: "input", title: "agent-server:ask_user", placeholder: '{"kind":"question"}' }), (e) => events.push(e));
+    await h.abort(); // fake Pi reads the prompt first (written in order), then emits the request on reading abort
+    await assert.rejects(run, { message: "run aborted" });
+    assert.deepEqual((await uiResponses(spec.cwd)).map((x) => x.value), ['{"ok":false,"error":"cancelled"}']);
+    assert.equal(asked, 0);
+    assert.deepEqual(events.filter((e) => e.type === "card"), []);
+  } finally { await h.stop(); }
+});

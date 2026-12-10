@@ -188,7 +188,9 @@ class PiHandle implements AgentHandle {
     if (spec.delegate) tools.set(DELEGATE_TITLE, [spec.delegate.handle, "delegate not available"]);
     const ask = spec.askUser;
     // The turn question: "on" turns the tool on; any other answer (the fixed phrase included) reads as off in ask-tool.ts.
-    if (ask) tools.set(ASK_TITLE, [(args, signal) => ask.handle(args, signal, (e) => this.turnEmit?.(e)), "confirmation card not available"])
+    // A card belongs to the turn that asked it: a request read once this send's abort began (user stop or turn timeout; Pi may have
+    // sent it before reading abort) opens no card and gets the abort's answer.
+    if (ask) tools.set(ASK_TITLE, [(args, signal) => (this.abortAsked ? Promise.reject(new Error("cancelled")) : ask.handle(args, signal, (e) => this.turnEmit?.(e))), "confirmation card not available"])
       .set(ASK_TURN_TITLE, [async () => (ask.offered() ? "on" : "off"), "confirmation card not available"]);
     if (tools.size) proc.onEvent((ev) => {
       const t = ev.type === "extension_ui_request" && ev.method === "input" ? tools.get(ev.title) : undefined;

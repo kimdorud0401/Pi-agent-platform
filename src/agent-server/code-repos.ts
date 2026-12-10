@@ -2,8 +2,8 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { access, mkdir, open, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { readJson, withLock, writeJson } from "../shared/json-file.ts";
-import { checkManagedRepo, parseCodeRepos, validBranch, type CodeRepo } from "../shared/code-repos.ts";
+import { readJson, readRegistry, withLock, writeJson } from "../shared/json-file.ts";
+import { parseCodeRepos, validBranch, type CodeRepo } from "../shared/code-repos.ts";
 
 export { parseCodeRepos, type CodeRepo };
 export class CodeError extends Error {}
@@ -11,7 +11,7 @@ export class CodeError extends Error {}
 export type CodeAtResult = { path: string; commit: string; text: string; created: boolean };
 export type CodeReposConfig = {
   file: string; root: string; fetchSec: number; keepDays: number; timeoutSec: number;
-  // the registry the admin screen writes (no CODE_REPOS_FILE): a missing file is an empty list, entries breaking the url rules are left out.
+  // the registry the admin screen writes (no CODE_REPOS_FILE): a missing file is an empty list, an entry breaking a rule is left out alone.
   // local: CODE_LOCAL_REPOS=true. Absent: the hand-written CODE_REPOS_FILE, read as before.
   registry?: { local: boolean };
   now: () => number; log: (m: string) => void;
@@ -90,19 +90,26 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
   const list = async (): Promise<CodeRepo[]> => {
     const reg = cfg.registry;
     try {
-      const text = await readFile(cfg.file, "utf8").catch((e) => { if (reg && e?.code === "ENOENT") return "[]"; throw e; });
-      // The registry folder is written by the gateway account: this server checks the url rules itself.
-      lastGood = parseCodeRepos(text, reg ? "code-repos.json" : undefined).filter((r) => {
-        if (!reg || !checkManagedRepo(r, reg)) { leftOut.delete(r.name); return true; } // logged again if it breaks again
-        if (!leftOut.has(r.name)) { leftOut.add(r.name); cfg.log(`code repository "${r.name}" left out: its url is not allowed here`); }
-        return false;
-      });
+      if (!reg) return (lastGood = parseCodeRepos(await readFile(cfg.file, "utf8")));
+      // The registry folder is written by the gateway account: this server checks every rule itself. A broken entry goes alone, logged
+      // once (by name, or by place when the name itself is bad) and again if it breaks again after being fixed; the reason never holds the url.
+      const out: string[] = [];
+      lastGood = parseCodeRepos(await readRegistry(cfg.file, "code-repos.json"), "code-repos.json", { local: reg.local, skip: (i, name, why) => {
+        const key = name ?? `#${i}`;
+        out.push(key);
+        if (!leftOut.has(key)) cfg.log(`code repository ${name ? `"${name}"` : `item ${i}`} left out: ${why.startsWith("url") ? "its url is not allowed here" : why}`);
+      } });
+      leftOut.clear();
+      for (const k of out) leftOut.add(k);
     } catch (e: any) { cfg.log(`code repos file unreadable, keeping last good: ${e.message}`); }
     return lastGood;
   };
 
   const fetchMs = cfg.fetchSec * 1000, localMs = cfg.timeoutSec * 1000;
   const git = (args: string[], env: Record<string, string | undefined> = {}, ms = localMs) => runGit(args, env, ms);
+  // Calls that reach the remote: from the registry, git may use only the transports the url rules allow, whatever the url becomes
+  // (an insteadOf rule in the server account's git config, a scheme git hands to a remote helper). CODE_REPOS_FILE: as before.
+  const remote = cfg.registry ? { GIT_ALLOW_PROTOCOL: cfg.registry.local ? "https:http:ssh:file" : "https:http:ssh" } : {};
   const readFetched = async (name: string) => readJson<{ at: number; failedAt?: number }>(join(dirOf(name), "fetched.json")).catch(() => null);
   const mv = cfg._rename ?? rename;
   // repo.git must still come from the configured url/branch.
@@ -196,7 +203,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
         // Clone beside the final place and rename, so repo.git is never half-written.
         const part = join(dir, "tmp", `${randomUUID()}.git`);
         try {
-          await git(["clone", "--bare", "--single-branch", "--branch", r.branch, "--", r.url, part], {}, CLONE_MS);
+          await git(["clone", "--bare", "--single-branch", "--branch", r.branch, "--", r.url, part], remote, CLONE_MS);
           await renameRetry(part, gitDir).catch(async (e) => { if (!(await exists(gitDir))) throw e; });
         } finally { await rm(part, { recursive: true, force: true }); }
         await meta("origin.json", { url: r.url, branch: r.branch });
@@ -206,7 +213,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
         const fetchLimit = Math.max(1000, Math.min(localMs / 2, deadline - Date.now() - localMs / 4));
         await dropStaleLocks(r, gitDir);
         try {
-          await git(["--git-dir", gitDir, "fetch", "--prune", "--", "origin", `+refs/heads/${r.branch}:refs/heads/${r.branch}`], {}, fetchLimit);
+          await git(["--git-dir", gitDir, "fetch", "--prune", "--", "origin", `+refs/heads/${r.branch}:refs/heads/${r.branch}`], remote, fetchLimit);
           await writeJson(join(dir, "fetched.json"), { at: cfg.now() });
         } catch (e: any) {
           failed = true;
@@ -305,7 +312,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
       ({ head, baseSha, mergeBase } = await withLock(join(dir, "fetch"), async () => {
         const fetchLimit = Math.max(1000, Math.min(localMs / 2, deadline - Date.now() - localMs / 4));
         await dropStaleLocks(r, gitDir, [join("refs", "pr", String(n), "head.lock"), join("refs", "pr", String(n), "base.lock")]);
-        await git(["--git-dir", gitDir, "fetch", "--", "origin", `+refs/pull/${n}/head:refs/pr/${n}/head`, `+refs/heads/${base}:refs/pr/${n}/base`], {}, fetchLimit);
+        await git(["--git-dir", gitDir, "fetch", "--", "origin", `+refs/pull/${n}/head:refs/pr/${n}/head`, `+refs/heads/${base}:refs/pr/${n}/base`], remote, fetchLimit);
         const rev = async (ref: string) => (await git(["--git-dir", gitDir, "rev-parse", "--verify", `${ref}^{commit}`])).trim();
         const [head, baseSha] = [await rev(`refs/pr/${n}/head`), await rev(`refs/pr/${n}/base`)];
         await cleanup(r, gitDir); // before the folders are checked below, so one it removes is made again

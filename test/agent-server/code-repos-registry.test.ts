@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -12,11 +12,12 @@ const dirs: string[] = [];
 after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "code-reg-")); dirs.push(d); return d; };
 
-const setup = (local = false) => {
-  const dir = tmp(), file = path.join(dir, "registry", "code-repos.json"), logs: string[] = [];
-  const repos = createCodeRepos({ file, root: path.join(dir, "code"), registry: { local }, fetchSec: 60, keepDays: 7, timeoutSec: 60, now: Date.now, log: (m) => logs.push(m) });
+const setup = (local: boolean | null = false, dir = tmp(), fetchSec = 60) => {
+  const file = path.join(dir, "registry", "code-repos.json"), logs: string[] = [];
+  // local null: CODE_REPOS_FILE mode on the same file
+  const repos = createCodeRepos({ file, root: path.join(dir, "code"), ...(local === null ? {} : { registry: { local } }), fetchSec, keepDays: 7, timeoutSec: 60, now: Date.now, log: (m) => logs.push(m) });
   const write = (v: unknown) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof v === "string" ? v : JSON.stringify(v)); };
-  return { repos, logs, write };
+  return { repos, logs, write, dir };
 };
 
 test("등록부: 파일이 없으면 빈 목록이고 기록을 남기지 않는다", async () => {
@@ -49,6 +50,80 @@ test("등록부: 고쳤다가 다시 깨진 항목은 다시 남기고, 너무 �
   assert.equal(logs.at(-1), 'code repository "long" left out: its url is not allowed here');
 });
 
+test("등록부: 규칙에 걸린 항목(인증 정보 포함)은 그것만 빼고, 지운 항목은 바로 빠진다. 처음 읽을 때도 맞는 항목은 남는다", async () => {
+  const { repos, logs, write } = setup();
+  const R = (name: string, url = `https://h/${name}.git`, branch = "main") => ({ name, url, branch });
+  write([R("a"), R("b")]);
+  assert.deepEqual(await repos.names(), ["a", "b"]);
+  write([R("a"), R("c", "https://u:tok-secret@h/c.git")]);
+  assert.deepEqual(await repos.names(), ["a"]);
+  assert.deepEqual(logs, ['code repository "c" left out: its url is not allowed here']);
+  const cold = setup();
+  cold.write([R("x", "https://tok-secret@h/x.git"), R("ok"), { name: "../y", url: "https://h/y", branch: "main" }, R("br", undefined, "a.lock/b"), R("nourl", "")]);
+  assert.deepEqual(await cold.repos.names(), ["ok"]);
+  assert.deepEqual(cold.logs, ['code repository "x" left out: its url is not allowed here', "code repository item 2 left out: invalid repository name",
+    'code repository "br" left out: branch must be a valid git branch name (A-Z a-z 0-9 . _ / -)', 'code repository "nourl" left out: its url is not allowed here']);
+  assert.ok(!cold.logs.join("\n").includes("secret"));
+  await cold.repos.names();
+  assert.equal(cold.logs.length, 4); // once per entry
+});
+
+test("등록부: 대소문자만 다른 이름은 뒤의 것을 뺀다(Windows에서 같은 폴더)", async () => {
+  const { repos, logs, write } = setup();
+  write([{ name: "Api", url: "https://h/a.git", branch: "main" }, { name: "api", url: "https://h/b.git", branch: "main" }]);
+  assert.deepEqual(await repos.names(), ["Api"]);
+  assert.deepEqual(logs, ['code repository "api" left out: duplicate name "api"']);
+});
+
+test("등록부: 1 MiB나 50개를 넘는 파일은 통째로 직전 내용을 쓴다", async () => {
+  const { repos, logs, write } = setup();
+  write([{ name: "a", url: "https://h/a.git", branch: "main" }]);
+  await repos.names();
+  write(Array.from({ length: 51 }, (_, i) => ({ name: `r${i}`, url: "https://h/a.git", branch: "main" })));
+  assert.deepEqual(await repos.names(), ["a"]);
+  assert.equal(logs.at(-1), "code repos file unreadable, keeping last good: code-repos.json: at most 50 items");
+  write("[" + " ".repeat(1 << 20) + "]");
+  assert.deepEqual(await repos.names(), ["a"]);
+  assert.equal(logs.at(-1), "code repos file unreadable, keeping last good: code-repos.json: file is larger than 1 MiB");
+});
+
+// An insteadOf rule in the server account's git config turns an accepted https url into a local folder.
+test("등록부: git이 주소를 다른 방식으로 바꿔도 허용한 방식만 쓴다(로컬이 꺼져 있으면 폴더로 받지 않는다)", async () => {
+  const dir = tmp(), origin = path.join(dir, "origin");
+  fs.mkdirSync(origin);
+  const g = (args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: origin, stdio: "pipe" });
+  g(["init", "-b", "main"]);
+  fs.writeFileSync(path.join(origin, "a.txt"), "v1");
+  g(["add", "."]); g(["commit", "-m", "c1"]);
+  const cfgFile = path.join(dir, "gitconfig");
+  fs.writeFileSync(cfgFile, `[url "${dir.replaceAll("\\", "/")}/"]\n\tinsteadOf = https://example.invalid/\n`);
+  const saved = { g: process.env.GIT_CONFIG_GLOBAL, s: process.env.GIT_CONFIG_NOSYSTEM };
+  process.env.GIT_CONFIG_GLOBAL = cfgFile; // no user or system config: only this rule
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
+  try {
+    const entry = [{ name: "r", url: "https://example.invalid/origin", branch: "main" }];
+    const ask = (repos: ReturnType<typeof createCodeRepos>) => repos.resolve({ repo: "r", allowed: ["r"], mayCreate: true });
+    // CODE_REPOS_FILE mode: unchanged, the rewrite works (so the rule is in effect)
+    const file = setup(null);
+    file.write(entry);
+    assert.match((await ask(file.repos)).text, /커밋: [0-9a-f]{40}/);
+    const off = setup(false);
+    off.write(entry);
+    await assert.rejects(ask(off.repos), /repository not available/);
+    assert.ok(off.logs.some((l) => /transport 'file' not allowed/.test(l)), off.logs.join("\n"));
+    // both fetch paths, on the copy the file mode made: refused too
+    const again = setup(false, file.dir, 0);
+    assert.match((await ask(again.repos)).text, /이미 가진 사본으로 답한다/);
+    await assert.rejects(again.repos.resolvePr({ repo: "r", number: 1, allowed: ["r"], mayCreate: true }), /pull request not available/);
+    assert.equal(again.logs.filter((l) => /transport 'file' not allowed/.test(l)).length, 2, again.logs.join("\n"));
+    const on = setup(true);
+    on.write([{ name: "r", url: origin, branch: "main" }]);
+    assert.match((await ask(on.repos)).text, /커밋: [0-9a-f]{40}/);
+  } finally {
+    for (const [k, v] of [["GIT_CONFIG_GLOBAL", saved.g], ["GIT_CONFIG_NOSYSTEM", saved.s]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
+
 test("등록부: CODE_LOCAL_REPOS면 절대 경로 폴더를 읽는다", async () => {
   const { repos, logs, write } = setup(true);
   write([{ name: "dir", url: "C:/repos/dir", branch: "main" }, { name: "posix", url: "/srv/x", branch: "main" }]);
@@ -64,6 +139,7 @@ const baseEnv = (base: string, port: number, pathVar: string) => ({ PATH: pathVa
 
 async function healthOf(env: Record<string, string | undefined>, port: number) {
   const c = spawn(process.execPath, [MAIN], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const exited = new Promise((r) => c.once("exit", r)); // taken now: an exit before the loop sees it must not leave finally waiting
   let out = "";
   c.stdout.on("data", (d) => (out += d));
   c.stderr.on("data", (d) => (out += d));
@@ -74,7 +150,7 @@ async function healthOf(env: Record<string, string | undefined>, port: number) {
       if (r?.ok) return { health: await r.json() as any, out };
     }
     throw new Error(`no health: ${out}`);
-  } finally { c.kill(); await new Promise((r) => c.once("exit", r)); }
+  } finally { c.kill(); await exited; }
 }
 
 test("main: CODE_REPOS_FILE 없이 git도 없으면 시작하고 health code는 no-git, 한 줄 남긴다", async () => {

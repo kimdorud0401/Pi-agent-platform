@@ -9,6 +9,7 @@ import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, PI15, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import { MAX_BYTES, parseLibrary, type RawCategory } from "../shared/library.ts";
 import { checkManagedRepo, MAX_MANAGED_REPOS, parseCodeRepos, type CodeRepo } from "../shared/code-repos.ts";
+import { MAX_REVIEW_REPOS, parseReviewRepos, type ReviewRepo } from "../shared/review-repos.ts";
 import { overlapsReal, scriptRootPath } from "../shared/extra-paths.ts";
 import { readAudit } from "./audit.ts";
 import type { FeedbackEntry } from "./ops.ts";
@@ -528,6 +529,47 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       throw fail(500, "code repository registry is not writable");
     }
     return codeReposView();
+  });
+
+  // PR 리뷰 연결: the registry the review bridge reads when it has no REVIEW_REPOS_FILE (that value is the bridge's own, the gateway never sees it).
+  // warnings: the first reason per item that its review cannot work; saved anyway, so the profile can be fixed afterwards.
+  const reviewReposView = async () => {
+    const file = p.reviewReposFile;
+    let items: ReviewRepo[] = [], error: string | null = null;
+    try { items = parseReviewRepos(await readFile(file, "utf8").catch((e) => { if (missing(e)) return "[]"; throw e; }), "review-repos.json"); }
+    catch (e: any) { error = e instanceof Error && e.message.startsWith("review-repos.json:") ? e.message : "review-repos.json: unreadable"; } // a file system message holds the path
+    // A check whose input cannot be read is skipped: a broken profile or registry is shown on its own screen, never as a wrong warning here.
+    const names = await listProfiles(p).catch(() => null);
+    const registered = cfg.codeReposFile ? null : await readFile(p.codeReposFile, "utf8").catch((e) => { if (missing(e)) return "[]"; throw e; })
+      .then((t) => parseCodeRepos(t, "code-repos.json").map((r) => r.name)).catch(() => null);
+    const loaded = new Map<string, Promise<{ codeRepos: string[]; codePullRequests: boolean } | null>>();
+    const profile = (n: string) => { if (!loaded.has(n)) loaded.set(n, loadProfile(p, n).catch(() => null)); return loaded.get(n)!; };
+    const warnings: { github: string; why: string }[] = [];
+    for (const it of items) {
+      const found = !names || names.includes(it.profile), pr = names && found ? await profile(it.profile) : null;
+      const why = !found ? "profile not found"
+        : pr && !pr.codeRepos.includes(it.repo) ? "profile does not read this repository"
+        : pr && !pr.codePullRequests ? "profile does not read pull requests"
+        : registered && !registered.includes(it.repo) ? "repository is not registered" : null;
+      if (why) warnings.push({ github: it.github, why });
+    }
+    return { file, items, error, warnings };
+  };
+  v1.get("/admin/review-repos", opts(), reviewReposView);
+
+  v1.put<{ Body: { items: unknown[] } }>("/admin/review-repos", opts({
+    body: { type: "object", additionalProperties: false, required: ["items"], properties: { items: { type: "array", maxItems: MAX_REVIEW_REPOS,
+      items: { type: "object", properties: { github: { type: "string", maxLength: 200 }, repo: { type: "string", maxLength: 64 }, profile: { type: "string", maxLength: 64 }, comments: { type: "string", maxLength: 16 } } } } } },
+  }), async (req) => {
+    let items: ReviewRepo[];
+    try { items = parseReviewRepos(JSON.stringify(req.body.items), "review-repos.json"); } catch (e: any) { throw fail(422, e.message); }
+    req.audit = { target: items.map((r) => r.github).join(",") };
+    try { await withLock(p.reviewReposFile, () => writeJson(p.reviewReposFile, items)); } catch (e: any) {
+      if (e?.statusCode) throw e; // the lock is busy: 503
+      req.log.error(`review repository registry write failed (${e?.code ?? "unknown"})`); // the code only: the message of a file system error holds the path
+      throw fail(500, "review repository registry is not writable");
+    }
+    return reviewReposView();
   });
 
   // Counts and the newest mtime only: the files map chat rooms to sessions.

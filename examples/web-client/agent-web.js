@@ -7,12 +7,17 @@
  * @typedef {{ id: string, title: string, session?: string, state: "queued" | "running" | "done" | "failed" | "stopped" | "timeout", createdAt: string, startedAt?: string, endedAt?: string, now?: string, reason?: string }} TaskRecord 일 나눠 맡기기로 세션이 맡긴 태스크 하나. session: 맡은 세션 id(메시지를 받기 전에 실패해 그 세션을 지운 태스크에는 없다). now: 도는 동안의 마지막 도구("tool: <이름>")나 답의 끝 200자. reason: done이 아닌 태스크가 끝난 까닭(알려진 오류가 아니면 "internal error")
  * @typedef {{ id: string, name: string, workspace?: string }} SessionGroup 내 세션 묶음 하나(프로파일마다 따로). workspace: 이 묶음에서 만드는 세션의 기본 워크스페이스
  * @typedef {{ name: string, agent: string, model: string, models: string[] }} Profile
- * @typedef {{ message: string, timeoutSec?: number, files?: string[] }} MessageRequest
+ * @typedef {{ message: string, timeoutSec?: number, files?: string[], cards?: boolean }} MessageRequest cards: true면 이 턴에서 card 사건을 그리고 answerCard로 답할 수 있다고 밝힌다(확인 카드). 안 밝히면 에이전트는 카드를 띄우지 않는다. stream과 함께만(send는 늘 stream)
+ * @typedef {{ type: "card", id: string, state: "open", kind: "question", expiresAt: string, questions: { question: string, options: string[], multiple: boolean }[] }
+ *   | { type: "card", id: string, state: "open", kind: "approval", expiresAt: string, title: string, rows: { name: string, value: string }[], note?: string }} OpenCard 답을 기다리는 확인 카드(열림 사건). expiresAt은 서버 시계라 보여 주기만 한다
+ * @typedef {OpenCard | { type: "card", id: string, state: "answered", answers: { picked: number[], text: string }[] }
+ *   | { type: "card", id: string, state: "approved" | "no_answer" | "cancelled" } | { type: "card", id: string, state: "rejected", reason: string }} CardEvent 카드 하나는 같은 id로 열림 한 번, 닫힘 한 번. answered의 picked는 선택지 번호(0부터), text는 직접 입력
+ * @typedef {{ id: string, answers: { picked: number[], text: string }[] } | { id: string, approve: boolean, reason?: string }} CardAnswer 질문 카드는 answers만, 승인 카드는 approve(와 거절할 때 reason)만
  * @typedef {{ text: string, structured?: unknown, contextPct?: number | null, usage?: { input: number, output: number } }} MessageReply
  * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean, error?: string }
- *   | ({ type: "done" } & MessageReply) | { type: "error", message: string, status?: number }} AgentEvent tool_end의 error: ok가 false일 때 도구가 낸 실패 글(2000자에서 자르고 "…")
+ *   | ({ type: "done" } & MessageReply) | { type: "error", message: string, status?: number } | CardEvent} AgentEvent tool_end의 error: ok가 false일 때 도구가 낸 실패 글(2000자에서 자르고 "…")
  * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean, error?: string }
- *   | { type: "gap" } | { type: "end" }} AttachEvent 도는 답에 붙은 스트림(…/stream)의 사건. done·error는 없다. gap: 기록이 길어(2 MiB) 앞부분을 버렸다(맨 앞에 한 번). end: 그 턴이 끝났다(마지막)
+ *   | CardEvent | { type: "gap" } | { type: "end" }} AttachEvent 도는 답에 붙은 스트림(…/stream)의 사건. done·error는 없다. gap: 기록이 길어(2 MiB) 앞부분을 버렸다(맨 앞에 한 번). end: 그 턴이 끝났다(마지막)
  * @typedef {{ name: string, description: string, kind: "lot" | "library" | "code", wiki: boolean }} LibraryCategory
  * @typedef {{ name: string, pages: number | null, wikiUpdatedAt: string | null }} LibraryItem pages: log.md를 뺀 위키 페이지 수(읽지 못하면 null)
  * @typedef {{ path: string, title: string, bytes: number, updatedAt: string }} WikiPageInfo
@@ -146,6 +151,14 @@ export function agentWeb(o = {}) {
       if (!done) throw new ApiError(502, "stream ended without an answer");
       return done;
     },
+    /** 세션 상태. running: 답이 도는 중. card: 답을 기다리는 카드(열림 사건, running이 참일 때만). 화면을 다시 열 때 기다리는 카드를 찾는다. @param {{ profile: string, id: string }} s @returns {Promise<{ running: boolean, card?: OpenCard }>} */
+    status: (s) => json("GET", at(s)),
+    /**
+     * 확인 카드에 답한다(204). 세션의 주인만 답할 수 있다(관리자도 다른 사람 세션은 403). 400 answer does not match the card, 404 card not found, 409 card already answered, 410 card expired는 ApiError.
+     * 닫힘은 이 호출이 아니라 스트림의 card 사건으로 안다.
+     * @param {{ profile: string, id: string }} s @param {CardAnswer} answer
+     */
+    answerCard: async (s, answer) => { await call("POST", `${at(s)}/card`, answer); },
     /**
      * 세션의 기록(Pi의 메시지 목록). 답이 도는 중이면 그 답이 끝날 때까지 기다린다.
      * live: 답이 끝나기를 기다리지 않고 지금까지를 준다(끝난 메시지까지. 흘러나오는 중인 글은 없으니 attach로 받는다). 에이전트가 뜨는 중이면

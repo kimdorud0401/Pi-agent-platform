@@ -13,7 +13,7 @@ import { buildGateway, sourceForbidden, validSubject } from "./http.ts";
 import type { GatewayConfig } from "./http.ts";
 import { requestRestart } from "./settings.ts";
 import { KeyStore } from "./keys.ts";
-import { parseRegistry } from "./npm-install.ts";
+import { parseRegistry } from "../shared/registry-url.ts";
 import { seedDefaultSkills } from "./skills.ts";
 import { DEFAULT_ADMIN, UserStore } from "./users.ts";
 

@@ -3,7 +3,8 @@ import path from "node:path";
 import { test } from "node:test";
 // @ts-expect-error plain JS module without type declarations
 import { lockProblem as appLock, npmArgs as appArgs, npmEnv as appEnv, PI_PKG } from "../../desktop/lib/pi-versions.mjs";
-import { lockProblem, npmArgs, npmEnv, parseRegistry } from "../../src/gateway/npm-install.ts";
+import { lockProblem, npmArgs, npmEnv } from "../../src/gateway/npm-install.ts";
+import { parseRegistry } from "../../src/shared/registry-url.ts";
 
 // The gateway keeps its own copy of the app's npm isolation (src may not import desktop/lib): both must build the same command line,
 // the same environment and the same lock verdicts. The intended differences are pinned here, nothing else may differ.

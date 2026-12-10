@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { removeKeys, readKeys, setKeys } from "../shared/env-file.ts";
 import { withLock, writeText } from "../shared/json-file.ts";
-import { checkValue, GROUPS, SETTINGS, settingOf, type Setting } from "../shared/settings-table.ts";
+import { parseRegistry } from "../shared/registry-url.ts";
+import { checkValue, GROUPS, normalizeValue, SETTINGS, settingOf, type Setting } from "../shared/settings-table.ts";
 import type { AdminHelpers } from "./admin.ts";
 import type { GatewayConfig } from "./http.ts";
 
@@ -37,7 +38,8 @@ export function registerSettings(v1: FastifyInstance, h: AdminHelpers, s: Gatewa
       groups: GROUPS.map((g) => ({ ...g, items: SETTINGS.filter((x) => x.group === g.id).map((x) => {
         const v = have[x.key] || undefined; // an empty value is the same as none
         if (x.kind === "secret") return { ...x, set: v !== undefined };
-        const bad = x.kind === "edit" && v !== undefined ? checkValue(x, v) : null;
+        // A url the gateway accepts stays valid even if the screen cannot save it (IPv6 and the like are written in the file by hand).
+        const bad = x.kind === "edit" && v !== undefined && !(x.type === "url" && parseRegistry(v)) ? checkValue(x, v) : null;
         return { ...x, ...(v !== undefined ? { value: v } : {}), ...(bad ? { invalid: bad } : {}) };
       }) })),
     };
@@ -48,11 +50,12 @@ export function registerSettings(v1: FastifyInstance, h: AdminHelpers, s: Gatewa
     const f = managed().file;
     const values = Object.entries(req.body.values);
     // The trust boundary: nothing but a known "edit" key with a passing value is written, and one bad entry rejects them all.
-    for (const [k, v] of values) {
+    for (const [i, [k, v]] of values.entries()) {
       const def = settingOf(k);
       if (def?.kind !== "edit") throw h.fail(400, `${k}: 화면에서 바꿀 수 없는 항목입니다`);
       const bad = v === null ? null : checkValue(def, v);
       if (bad) throw h.fail(400, `${k}: ${bad}`);
+      if (v !== null) values[i] = [k, normalizeValue(def, v)]; // the file and the audit line carry what the gateway really uses
     }
     const changes = await withLock(f, async () => {
       const text = await readFile(f, "utf8"), had = readKeys(text);

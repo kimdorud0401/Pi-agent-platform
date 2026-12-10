@@ -1,4 +1,6 @@
 import { assertName } from "./names.ts";
+import { SAFE } from "./env-file.ts";
+import { parseRegistry } from "./registry-url.ts";
 
 export type GroupId = "session" | "login" | "wiki" | "code" | "orch" | "messenger" | "place" | "guard" | "secret";
 export const GROUPS: { id: GroupId; label: string }[] = [
@@ -15,7 +17,7 @@ export const GROUPS: { id: GroupId; label: string }[] = [
 
 export type Setting = {
   key: string; group: GroupId; kind: "edit" | "file" | "secret"; label: string; help: string;
-  type: "int" | "number" | "bool" | "name" | "text"; min?: number; max?: number; def?: number | string; shownDef?: string; unit?: string;
+  type: "int" | "number" | "bool" | "name" | "url" | "text"; min?: number; max?: number; def?: number | string; shownDef?: string; unit?: string;
 };
 
 type Edit = Pick<Setting, "type" | "min" | "max" | "def" | "shownDef" | "unit">;
@@ -68,7 +70,7 @@ export const SETTINGS: Setting[] = [
   file("CONTAINER_MEMORY", "guard", "컨테이너 메모리", "컨테이너 메모리 상한입니다(예: 512m, 1g)."),
   file("CONTAINER_PIDS", "guard", "컨테이너 프로세스 수", "컨테이너 프로세스 수의 상한입니다."),
   file("CONTAINER_EXTRA_ARGS", "guard", "컨테이너 추가 인자", "컨테이너 실행 명령에 더할 인자의 문자열 JSON 배열입니다."),
-  file("EXTENSION_NPM_REGISTRY", "guard", "npm 레지스트리", "관리 > 확장에서 npm 패키지를 설치할 레지스트리 주소입니다."),
+  edit("EXTENSION_NPM_REGISTRY", "guard", "npm 레지스트리", "관리 > 확장에서 npm 패키지를 설치할 레지스트리 주소입니다. 폐쇄망이면 내부 미러 주소를 적습니다.", { type: "url", shownDef: "https://registry.npmjs.org/" }),
   file("NPM_CLI_PATH", "guard", "npm-cli.js 경로", "npm 설치에 쓰는 npm-cli.js의 경로입니다."),
   file("NFS_ROOT", "place", "저장소 폴더", "프로파일과 세션을 두는 저장소입니다. 비우면 Windows는 C:/nfs, Linux는 data/nfs입니다."),
   file("LOG_ROOT", "place", "로그 폴더", "구조화할 로그가 있는 폴더입니다."),
@@ -116,8 +118,14 @@ export function checkValue(s: Setting, raw: string): string | null {
   if (s.type === "name") {
     try { assertName("profile", raw); return null; } catch { return "영문자·숫자·점·밑줄·붙임표만 쓸 수 있고 64자까지입니다."; }
   }
+  if (s.type === "url") {
+    return !parseRegistry(raw) ? "http:// 또는 https:// 주소여야 하고 사용자, 비밀번호, ?, #은 넣을 수 없습니다." : SAFE.test(raw) ? null : "이 주소는 화면에서 저장할 수 없습니다(공백, 따옴표, IPv6 주소, 한글 도메인 등). 설정 파일에서 적습니다.";
+  }
   return null;
 }
+
+/** What is written for a value that passed checkValue: a url is saved as the gateway reads it (lower-case host, trailing "/"). */
+export const normalizeValue = (s: Setting, raw: string): string => (s.type === "url" ? parseRegistry(raw) ?? raw : raw);
 
 /** The range an int setting runs with (services read it instead of their own numbers). Throws for a non-int key. */
 export function intRange(key: string): { def: number; min: number; max: number } {

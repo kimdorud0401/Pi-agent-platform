@@ -96,7 +96,7 @@ export function Extensions() {
               : <button type="button" className="primary" disabled={busy || !pkg.trim()} onClick={() => begin("npm")}>{running ? "설치 중…" : "설치"}</button>}
           </div>
         </fieldset>
-        {lib && <p className="muted">받는 레지스트리: <span className="mono">{lib.registry}</span> (서버 설정 값이며 화면에서 바꿀 수 없습니다). 설치 스크립트는 실행하지 않습니다.</p>}
+        {lib && <p className="muted">받는 레지스트리: <span className="mono">{lib.registry}</span> (관리 &gt; 서버 설정에서 바꿉니다). 설치 스크립트는 실행하지 않습니다.</p>}
       </section>
       <div className="table-wrap">
         <table className="data">

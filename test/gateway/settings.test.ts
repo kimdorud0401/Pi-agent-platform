@@ -191,3 +191,35 @@ test("설정: 실행기와의 통로가 닫힌 뒤의 다시 시작 요청은 �
   assert.equal(out.trim(), "alive");
   assert.match(err, /restart request failed/);
 });
+
+const NOT_URL = "http:// 또는 https:// 주소여야 하고 사용자, 비밀번호, ?, #은 넣을 수 없습니다.";
+const NOT_SAVABLE = "이 주소는 화면에서 저장할 수 없습니다(공백, 따옴표, IPv6 주소, 한글 도메인 등). 설정 파일에서 적습니다.";
+
+test("설정: npm 레지스트리는 http(s) 주소만 저장되고 정리된 값이 파일과 감사 줄에 남음", async () => {
+  const { e, file, get, put } = await mk();
+  for (const [bad, why] of [["ftp://x/", NOT_URL], ["https://u:p@x/", NOT_URL], ["https://x/?a=1", NOT_URL], ["https://x/#f", NOT_URL], ["x", NOT_URL], ["https://x/a b", NOT_SAVABLE], ["http://[::1]:4873/", NOT_SAVABLE]] as const) {
+    const r = await put({ EXTENSION_NPM_REGISTRY: bad });
+    assert.equal(r.status, 400, bad);
+    assert.equal(r.json.error, `EXTENSION_NPM_REGISTRY: ${why}`, bad);
+    assert.equal(readFileSync(file, "utf8"), FILE, bad);
+  }
+  const r = await put({ EXTENSION_NPM_REGISTRY: "HTTPS://Registry.Example.COM/npm" });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(item(r.json, "EXTENSION_NPM_REGISTRY").kind, "edit");
+  assert.equal(item(r.json, "EXTENSION_NPM_REGISTRY").value, "https://registry.example.com/npm/");
+  assert.equal(item(await get(), "EXTENSION_NPM_REGISTRY").value, "https://registry.example.com/npm/");
+  assert.match(readFileSync(file, "utf8"), /^EXTENSION_NPM_REGISTRY=https:\/\/registry\.example\.com\/npm\/$/m);
+  const line = (await e.auditLines()).filter((l) => l.route === "/v1/admin/settings" && l.method === "PUT" && l.target)[0]!;
+  assert.equal(line.target, "EXTENSION_NPM_REGISTRY: (기본값) → https://registry.example.com/npm/");
+});
+
+test("설정: 파일에 있는 IPv6 레지스트리는 관문이 받으므로 invalid가 아님, 200자가 넘으면 본문 검사가 400", async () => {
+  const { get, put } = await mk(`${FILE}EXTENSION_NPM_REGISTRY=http://[::1]:4873/
+`);
+  const it = item(await get(), "EXTENSION_NPM_REGISTRY");
+  assert.equal(it.value, "http://[::1]:4873/");
+  assert.equal("invalid" in it, false);
+  const r = await put({ EXTENSION_NPM_REGISTRY: `https://x/${"a".repeat(200)}` });
+  assert.equal(r.status, 400);
+  assert.equal(r.json.error, "body/values/EXTENSION_NPM_REGISTRY must NOT have more than 200 characters");
+});

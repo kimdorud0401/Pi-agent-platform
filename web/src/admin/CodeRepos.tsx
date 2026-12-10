@@ -5,6 +5,7 @@ import { setUnsaved } from "./unsaved.ts";
 import { PageHeader } from "../ui.tsx";
 import { MAX_REPOS, SAVED, checkRows, removedNote, statusLines, trimmed, urlHelp } from "./code-repos-form.ts";
 import type { CodeRepo, CodeReposView } from "./code-repos-form.ts";
+import { ReviewRepos } from "./ReviewRepos.tsx";
 
 export function CodeRepos() {
   const [view, setView] = useState<CodeReposView | null>(null);
@@ -37,7 +38,7 @@ export function CodeRepos() {
     setBusy(false);
   };
 
-  return (
+  return (<>
     <form onSubmit={(e) => { e.preventDefault(); save(); }}>
       <PageHeader title="코드 저장소" desc="세션의 code_at·code_pr 도구가 읽는 git 저장소를 등록합니다. 프로파일의 코드 저장소 칸에 적은 이름만 그 프로파일이 읽습니다." />
       {err && <p role="alert" className="alert">{err}</p>}
@@ -69,5 +70,6 @@ export function CodeRepos() {
         </div>}
       </>}
     </form>
-  );
+    <ReviewRepos repoNames={view?.repos.map((r) => r.name) ?? []} />
+  </>);
 }

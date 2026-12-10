@@ -281,7 +281,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
   const exportMd = () => once(async () => {
     const load = (p: string) => fetch(imageUrl(p)).then((r) => (r.ok ? r.blob() : null), () => null);
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([toMarkdown(session, await withImages(lines, load))], { type: "text/markdown;charset=utf-8" }));
+    a.href = URL.createObjectURL(new Blob([toMarkdown(session, await withImages(settle(lines, locked), load))], { type: "text/markdown;charset=utf-8" }));
     a.download = exportName(session); a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }).catch((e) => { setErr(`내보내기 실패: ${errText(e)}`); setFix(null); });

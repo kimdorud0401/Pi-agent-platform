@@ -7,8 +7,8 @@ export const SAVED = "저장했습니다. 새 세션부터 적용됩니다. 프�
 export const removedNote = (name: string) => `받아 둔 사본 폴더(agent/code/${name || "<이름>"})는 남습니다. 같은 이름을 다른 주소로 다시 쓰려면 그 폴더를 지워야 합니다.`;
 // No "scheme://" written out: the built screen is checked for absolute addresses (no-external test).
 export const urlHelp = (local: boolean) => local
-  ? "원격 저장소 주소(https·http·ssh 주소 또는 사용자@호스트:경로)나 이 서버의 절대 경로 폴더(C:/… 또는 /…). 비밀번호나 토큰은 주소에 넣지 않고 서버 계정의 git 설정에 둡니다."
-  : "원격 저장소 주소(https·http·ssh 주소 또는 사용자@호스트:경로). 비밀번호나 토큰은 주소에 넣지 않고 서버 계정의 git 설정에 둡니다.";
+  ? "원격 저장소 주소(소문자 https·http·ssh 주소 또는 사용자@호스트:경로, ?·# 없이)나 이 서버의 절대 경로 폴더(C:/… 또는 /…, 드라이브 뒤에 : 없이). 비밀번호나 토큰은 주소에 넣지 않고 서버 계정의 git 설정에 둡니다."
+  : "원격 저장소 주소(소문자 https·http·ssh 주소 또는 사용자@호스트:경로, ?·# 없이). 비밀번호나 토큰은 주소에 넣지 않고 서버 계정의 git 설정에 둡니다.";
 
 // One line per state worth telling, in the order the screen shows them.
 export function statusLines(v: CodeReposView): string[] {
@@ -21,6 +21,9 @@ export function statusLines(v: CodeReposView): string[] {
   if (v.error) out.push(v.error);
   return out;
 }
+
+// The saved names the PR 리뷰 연결 section offers; null (not loaded) when the list could not be read, so its saved values show plainly.
+export const savedNames = (v: CodeReposView | null): string[] | null => (v && !v.error ? v.repos.map((r) => r.name) : null);
 
 export const trimmed = (rows: CodeRepo[]): CodeRepo[] => rows.map((r) => ({ name: r.name.trim(), url: r.url.trim(), branch: r.branch.trim() }));
 

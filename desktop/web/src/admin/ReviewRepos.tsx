@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { setUnsaved } from "./unsaved.ts";
-import { COMMENTS, MAX_REVIEW_REPOS, REVIEW_DESC, REVIEW_NOTE, REVIEW_SAVED, checkReviewRows, choices, trimmedReview, warningText } from "./review-repos-form.ts";
+import { COMMENTS, MAX_REVIEW_REPOS, REVIEW_DESC, REVIEW_NOTE, REVIEW_SAVED, checkReviewRows, choices, refreshed, trimmedReview, warningText } from "./review-repos-form.ts";
 import type { ReviewRepo, ReviewReposView } from "./review-repos-form.ts";
 
-// PR 리뷰 연결, under the 코드 저장소 table and saved on its own. repoNames: the names saved in that table, null until it is loaded.
-export function ReviewRepos({ repoNames }: { repoNames: string[] | null }) {
+// PR 리뷰 연결, under the 코드 저장소 table and saved on its own. repoNames: the names saved in that table, null until it is loaded
+// (or when it could not be read). refresh: bumped when that table is saved, so the warnings are read again.
+export function ReviewRepos({ repoNames, refresh }: { repoNames: string[] | null; refresh: number }) {
   const [view, setView] = useState<ReviewReposView | null>(null);
   const [rows, setRows] = useState<ReviewRepo[]>([]);
   const [profiles, setProfiles] = useState<string[] | null>(null);
@@ -16,10 +17,15 @@ export function ReviewRepos({ repoNames }: { repoNames: string[] | null }) {
   const lastGithub = useRef<HTMLInputElement>(null);
   const [focusNew, setFocusNew] = useState(0); // bumped after "add" so the new github field takes focus
   const take = (v: ReviewReposView) => { setView(v); setRows(v.items); };
+  const cur = useRef({ view, rows });
+  cur.current = { view, rows };
   useEffect(() => {
     api<ReviewReposView>("/v1/admin/review-repos").then(take, (e) => setErr(errText(e)));
     api<{ name: string }[]>("/v1/admin/profiles").then((l) => setProfiles(l.map((p) => p.name)), (e) => setErr(errText(e)));
   }, []);
+  useEffect(() => {
+    if (refresh) api<ReviewReposView>("/v1/admin/review-repos").then((v) => { const n = refreshed(cur.current.view, v, cur.current.rows); setView(n.view); setRows(n.rows); }, (e) => setErr(errText(e)));
+  }, [refresh]);
   const dirty = !!view && JSON.stringify(trimmedReview(rows)) !== JSON.stringify(view.items);
   useEffect(() => { setUnsaved("reviewRepos", dirty); }, [dirty]);
   useEffect(() => () => setUnsaved("reviewRepos", false), []);
@@ -49,6 +55,8 @@ export function ReviewRepos({ repoNames }: { repoNames: string[] | null }) {
       {view && <>
         <p className="muted">목록 파일: <span className="mono">{view.file}</span></p>
         {view.error && <p className="alert info">{view.error}</p>}
+        {/* disabled while saving: an edit made then would be replaced by the answer */}
+        <fieldset disabled={busy}>
         <div className="table-wrap">
           <table className="data">
             <thead><tr><th>GitHub 저장소</th><th>코드 저장소</th><th>프로파일</th><th>댓글</th><th>지우기</th></tr></thead>
@@ -73,6 +81,7 @@ export function ReviewRepos({ repoNames }: { repoNames: string[] | null }) {
           <button type="button" ref={addBtn} disabled={rows.length >= MAX_REVIEW_REPOS} onClick={add}>연결 추가</button>
           <button className="primary" disabled={busy}>저장</button>
         </div>
+        </fieldset>
       </>}
     </form>
   );

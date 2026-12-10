@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { checkRows, removedNote, SAVED, statusLines, trimmed, urlHelp } from "../../desktop/web/src/admin/code-repos-form.ts";
+import { checkRows, removedNote, SAVED, savedNames, statusLines, trimmed, urlHelp } from "../../desktop/web/src/admin/code-repos-form.ts";
 import type { CodeReposView } from "../../desktop/web/src/admin/code-repos-form.ts";
 
 const view = (over: Partial<CodeReposView> = {}): CodeReposView => ({ source: "registry", file: "/nfs/agent/registry/code-repos.json", repos: [], local: false, error: null, servers: [], ...over });
@@ -34,4 +35,20 @@ test("checkRows·trimmed: 빈 칸, 이름 규칙, 중복, 50개", () => {
   assert.match(checkRows([r("a", " ")]), /a: 주소를 입력하세요/);
   assert.match(checkRows([r("a", "u", "")]), /a: 브랜치를 입력하세요/);
   assert.match(checkRows(Array.from({ length: 51 }, (_, i) => r(`r${i}`))), /50개까지/);
+});
+
+test("savedNames: 목록을 읽지 못했으면(error) 리뷰 연결에 '불러오지 않음'(null)을 넘긴다", () => {
+  const r = (name: string) => ({ name, url: "https://h/x", branch: "main" });
+  assert.equal(savedNames(null), null);
+  assert.deepEqual(savedNames(view({ repos: [r("a"), r("b")] })), ["a", "b"]);
+  assert.equal(savedNames(view({ error: "code-repos.json: not valid JSON" })), null);
+});
+
+test("저장하는 동안 두 표의 입력 전체가 fieldset으로 막힌다", () => {
+  for (const f of ["CodeRepos.tsx", "ReviewRepos.tsx"]) {
+    const src = readFileSync(new URL(`../../desktop/web/src/admin/${f}`, import.meta.url), "utf8");
+    const open = src.indexOf("<fieldset disabled={busy}>"), close = src.indexOf("</fieldset>");
+    assert.ok(open > 0 && close > open, f);
+    for (const part of ["<table", "저장</button>", "onClick={add}"]) { const at = src.indexOf(part); assert.ok(at > open && at < close, `${f}: ${part}`); }
+  }
 });

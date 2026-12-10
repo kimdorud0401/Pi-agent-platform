@@ -27,6 +27,12 @@ export function warningText(v: ReviewReposView, github: string): string {
   return w.why;
 }
 
+// After the 코드 저장소 table is saved its warnings may change: the fresh view, keeping rows that hold unsaved edits.
+export function refreshed(old: ReviewReposView | null, fresh: ReviewReposView, rows: ReviewRepo[]): { view: ReviewReposView; rows: ReviewRepo[] } {
+  const edited = !!old && JSON.stringify(trimmedReview(rows)) !== JSON.stringify(old.items);
+  return { view: fresh, rows: edited ? rows : fresh.items };
+}
+
 export const trimmedReview = (rows: ReviewRepo[]): ReviewRepo[] => rows.map((r) => ({ ...r, github: r.github.trim() }));
 
 // Quick checks before saving.

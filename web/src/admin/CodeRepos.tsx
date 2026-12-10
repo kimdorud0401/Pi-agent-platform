@@ -3,7 +3,7 @@ import { api, errText } from "../api.ts";
 import { Confirm } from "./Confirm.tsx";
 import { setUnsaved } from "./unsaved.ts";
 import { PageHeader } from "../ui.tsx";
-import { MAX_REPOS, SAVED, checkRows, removedNote, statusLines, trimmed, urlHelp } from "./code-repos-form.ts";
+import { MAX_REPOS, SAVED, checkRows, removedNote, savedNames, statusLines, trimmed, urlHelp } from "./code-repos-form.ts";
 import type { CodeRepo, CodeReposView } from "./code-repos-form.ts";
 import { ReviewRepos } from "./ReviewRepos.tsx";
 
@@ -14,6 +14,7 @@ export function CodeRepos() {
   const [note, setNote] = useState("");
   const [askDel, setAskDel] = useState(-1); // the row whose 지우기 was pressed
   const [busy, setBusy] = useState(false);
+  const [saves, setSaves] = useState(0); // bumped after a save, so the review section reads its warnings again
   const addBtn = useRef<HTMLButtonElement>(null);
   const lastName = useRef<HTMLInputElement>(null);
   const [focusNew, setFocusNew] = useState(0); // bumped after "add" so the new name field takes focus
@@ -33,7 +34,7 @@ export function CodeRepos() {
     const bad = checkRows(rows);
     if (bad) { setErr(bad); return; }
     setBusy(true);
-    try { take(await api<CodeReposView>("/v1/admin/code-repos", { method: "PUT", body: { repos: trimmed(rows) } })); setNote(SAVED); }
+    try { take(await api<CodeReposView>("/v1/admin/code-repos", { method: "PUT", body: { repos: trimmed(rows) } })); setNote(SAVED); setSaves((n) => n + 1); }
     catch (x) { setErr(errText(x)); }
     setBusy(false);
   };
@@ -47,6 +48,8 @@ export function CodeRepos() {
       {view && <>
         <p className="muted">목록 파일: <span className="mono">{view.file}</span></p>
         {statusLines(view).map((l) => <p key={l} className="alert info">{l}</p>)}
+        {/* disabled while saving: an edit made then would be replaced by the answer */}
+        <fieldset disabled={busy}>
         <div className="table-wrap">
           <table className="data">
             <thead><tr><th>이름</th><th>주소</th><th>브랜치</th>{!readOnly && <th>지우기</th>}</tr></thead>
@@ -68,8 +71,9 @@ export function CodeRepos() {
           <button type="button" ref={addBtn} disabled={rows.length >= MAX_REPOS} onClick={add}>저장소 추가</button>
           <button className="primary" disabled={busy}>저장</button>
         </div>}
+        </fieldset>
       </>}
     </form>
-    <ReviewRepos repoNames={view ? view.repos.map((r) => r.name) : null} />
+    <ReviewRepos repoNames={savedNames(view)} refresh={saves} />
   </>);
 }

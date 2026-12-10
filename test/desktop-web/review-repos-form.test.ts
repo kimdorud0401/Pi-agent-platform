@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkReviewRows, choices, COMMENTS, REVIEW_DESC, REVIEW_NOTE, REVIEW_SAVED, trimmedReview, warningText } from "../../desktop/web/src/admin/review-repos-form.ts";
+import { checkReviewRows, choices, COMMENTS, refreshed, REVIEW_DESC, REVIEW_NOTE, REVIEW_SAVED, trimmedReview, warningText } from "../../desktop/web/src/admin/review-repos-form.ts";
 import type { ReviewRepo, ReviewReposView } from "../../desktop/web/src/admin/review-repos-form.ts";
 
 const I = (github: string, repo = "app", profile = "rev", comments: ReviewRepo["comments"] = "summary"): ReviewRepo => ({ github, repo, profile, comments });
@@ -41,4 +41,13 @@ test("checkReviewRows·trimmedReview: 빈 칸, owner/저장소, 중복(대소문
   assert.match(checkReviewRows([I("t/a", "")]), /t\/a: 코드 저장소를 고르세요/);
   assert.match(checkReviewRows([I("t/a", "app", "")]), /t\/a: 프로파일을 고르세요/);
   assert.match(checkReviewRows(Array.from({ length: 201 }, (_, i) => I(`t/r${i}`))), /200개까지/);
+});
+
+test("refreshed: 위 표를 저장한 뒤 새 경고를 받고, 저장하지 않은 고침은 그대로 둔다", () => {
+  const old = view({ items: [I("t/a")] });
+  const fresh = view({ items: [I("t/a")], warnings: [{ github: "t/a", why: "repository is not registered" }] });
+  assert.deepEqual(refreshed(old, fresh, [I(" t/a ")]), { view: fresh, rows: [I("t/a")] }); // only spaces: nothing unsaved
+  const edited = [I("t/a"), I("t/new")];
+  assert.deepEqual(refreshed(old, fresh, edited), { view: fresh, rows: edited });
+  assert.deepEqual(refreshed(null, fresh, []), { view: fresh, rows: [I("t/a")] });
 });

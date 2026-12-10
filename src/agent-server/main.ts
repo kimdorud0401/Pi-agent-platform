@@ -65,17 +65,24 @@ let runPathRoots: string[] = [];
 try { runPathRoots = parseRunPathRoots(env.RUN_PATH_ROOTS, [...forbidden, ...wikiRunDirs], [...extraPathRoots, ...libraryRoots, ...(scriptRoot ? [scriptRoot] : [])]); } catch (e) { fail((e as Error).message); }
 const scriptTimeoutSec = editInt("SCRIPT_TIMEOUT_SEC");
 const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: [...forbidden, scriptRoot], scriptRoot, anySource: libraryAnySource, log: (m) => app.log.warn(m) });
-// Code repositories: unset CODE_REPOS_FILE keeps everything as before; a set but broken one stops the server.
+// Code repositories: a set CODE_REPOS_FILE is read alone and, broken or without git, stops the server. Unset: the registry the admin
+// screen writes (a missing file is an empty list); without git the server still starts with code reading off (health code "no-git").
 let codeRepos;
+let code: "file" | "registry" | "no-git";
+const codeCfg = () => ({
+  root: paths(env.NFS_ROOT!, env.LOG_ROOT!).codeRoot,
+  fetchSec: editInt("CODE_FETCH_SEC"), keepDays: editInt("CODE_KEEP_DAYS"), timeoutSec: editInt("CODE_TIMEOUT_SEC"),
+  now: Date.now, log: (m: string) => app.log.warn(m),
+});
 if (env.CODE_REPOS_FILE) {
   try { parseCodeRepos(readFileSync(env.CODE_REPOS_FILE, "utf8")); } catch (e) { fail(`CODE_REPOS_FILE: ${(e as Error).message.replace(/^CODE_REPOS_FILE: /, "")}`); }
   if (!(await gitAvailable())) fail("CODE_REPOS_FILE is set but git is not available");
-  codeRepos = createCodeRepos({
-    file: env.CODE_REPOS_FILE, root: paths(env.NFS_ROOT!, env.LOG_ROOT!).codeRoot,
-    fetchSec: editInt("CODE_FETCH_SEC"), keepDays: editInt("CODE_KEEP_DAYS"), timeoutSec: editInt("CODE_TIMEOUT_SEC"),
-    now: Date.now, log: (m) => app.log.warn(m),
-  });
-}
+  codeRepos = createCodeRepos({ file: env.CODE_REPOS_FILE, ...codeCfg() });
+  code = "file";
+} else if (await gitAvailable()) {
+  codeRepos = createCodeRepos({ file: paths(env.NFS_ROOT!, env.LOG_ROOT!).codeReposFile, registry: { local: env.CODE_LOCAL_REPOS === "true" }, ...codeCfg() });
+  code = "registry";
+} else code = "no-git";
 // Orchestration (delegate tool): off unless ALLOW_ORCHESTRATION=1; the numbers are read (and checked) only then.
 const orchestration = env.ALLOW_ORCHESTRATION === "1"
   ? { maxParallel: editInt("ORCH_MAX_PARALLEL"), maxChildren: editInt("ORCH_MAX_CHILDREN"), taskTimeoutSec: editInt("ORCH_TASK_TIMEOUT_SEC") }
@@ -84,11 +91,12 @@ const relay = createRelay({ log: (m) => app.log.warn(m) });
 const manager = new SessionManager({ relay,
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
   localRunDir, extraPathRoots, runPathRoots, wikiRunDirs, scriptRoot, scriptTimeoutSec, adapters: { pi: piAdapter },
-  container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), library, allowFreeProfiles: env.ALLOW_FREE_PROFILES === "1",
+  container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), ...(code === "no-git" ? { codeNoGit: true } : {}), library, allowFreeProfiles: env.ALLOW_FREE_PROFILES === "1",
   ...(orchestration ? { orchestration } : {}),
 });
 // health says orchestration only where it works: without free profiles nothing delegates, so the gateway refuses the profile switch.
-const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { relay, maxActive, logger: true, ...(orchestration && env.ALLOW_FREE_PROFILES === "1" ? { orchestration: true } : {}) });
+const app = buildAgentServer(manager, env.INTERNAL_TOKEN!, { relay, maxActive, logger: true, code, ...(orchestration && env.ALLOW_FREE_PROFILES === "1" ? { orchestration: true } : {}) });
+if (code === "no-git") app.log.warn("code repositories are off: git is not available");
 await manager.start();
 await app.listen({ port, host });
 codeRepos?.warm();

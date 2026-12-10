@@ -1,35 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseReviewRepos, readEnv } from "../../src/review-bridge/config.ts";
-
-const item = { github: "Team/Repo", repo: "equip-control", profile: "code-review", comments: "inline" };
-const rejects = (text: string, re: RegExp) => assert.throws(() => parseReviewRepos(text), re);
-
-test("정상 항목을 읽는다", () => {
-  assert.deepEqual(parseReviewRepos(JSON.stringify([item])), [item]);
-});
-
-test("comments가 없으면 summary", () => {
-  const { comments, ...rest } = item;
-  assert.equal(parseReviewRepos(JSON.stringify([rest]))[0].comments, "summary");
-});
-
-test("틀린 comments는 거부한다", () => {
-  rejects(JSON.stringify([{ ...item, comments: "all" }]), /^Error: REVIEW_REPOS_FILE: item 0: comments must be "summary" or "inline"$/);
-});
-
-test("github 중복은 대소문자를 가리지 않고 거부한다", () => {
-  rejects(JSON.stringify([item, { ...item, github: "team/repo" }]), /REVIEW_REPOS_FILE: duplicate github "team\/repo"/);
-});
-
-test("모양이 틀린 목록을 거부한다", () => {
-  rejects("{", /REVIEW_REPOS_FILE: not valid JSON/);
-  rejects("{}", /REVIEW_REPOS_FILE: must be an array/);
-  rejects("[1]", /REVIEW_REPOS_FILE: item 0 must be an object/);
-  rejects(JSON.stringify([{ ...item, github: "no-slash" }]), /item 0: github must be/);
-  rejects(JSON.stringify([{ ...item, repo: "../x" }]), /item 0: invalid repo name/);
-  rejects(JSON.stringify([{ ...item, profile: 3 }]), /item 0: profile must be a string/);
-});
+import { readEnv } from "../../src/review-bridge/config.ts";
 
 const S = "s".repeat(32);
 const base = { GATEWAY_URL: "http://gw:1", REVIEW_KEY: "k", NFS_ROOT: "/nfs", REVIEW_REPOS_FILE: "/r.json", GITHUB_API_URL: "https://ghe.example/api/v3/", GITHUB_TOKEN: "t", GITHUB_WEBHOOK_SECRET: S };
@@ -45,6 +16,12 @@ test("정상 환경과 기본값 셋", () => {
 
 test("필수 누락은 이름을 모아 알린다", () => {
   bad({ ...base, GATEWAY_URL: undefined, GITHUB_TOKEN: "" }, /^Error: missing required environment variables: GATEWAY_URL, GITHUB_TOKEN$/);
+});
+
+test("REVIEW_REPOS_FILE은 선택이다: 없거나 비면 등록부를 읽는다", () => {
+  assert.equal(readEnv(base).reposFile, "/r.json");
+  for (const v of [undefined, ""]) assert.equal(readEnv({ ...base, REVIEW_REPOS_FILE: v }).reposFile, undefined);
+  bad({ GATEWAY_URL: "x" }, /^Error: missing required environment variables: REVIEW_KEY, NFS_ROOT, GITHUB_API_URL, GITHUB_TOKEN$/);
 });
 
 test("웹훅 비밀과 실행 키가 둘 다 없으면 거부한다", () => {

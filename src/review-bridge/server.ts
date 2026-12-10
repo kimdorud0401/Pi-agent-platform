@@ -4,8 +4,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import Fastify, { LogController, type FastifyInstance } from "fastify";
 import type { Gw, GwResult } from "../shared/gateway-client.ts";
+import { paths } from "../shared/paths.ts";
+import { parseReviewRepos, type ReviewRepo } from "../shared/review-repos.ts";
 import { seenStore } from "../shared/seen-store.ts";
-import { parseReviewRepos, type BridgeEnv, type ReviewRepo } from "./config.ts";
+import type { BridgeEnv } from "./config.ts";
 import type { Github, Pull } from "./github.ts";
 import { failureBody, parseAnswer, promptFor, summaryBody, type Finding } from "./review-text.ts";
 
@@ -25,7 +27,14 @@ const sameSecret = (got: unknown, want: string) => {
 const isNumber = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) > 0;
 
 export function buildReviewBridge(cfg: ReviewBridgeConfig): { app: FastifyInstance; idle(): Promise<void> } {
-  let repos = parseReviewRepos(readFileSync(cfg.reposFile, "utf8")); // a bad file at startup stops the service
+  // REVIEW_REPOS_FILE: a bad file at startup stops the service. The registry (no REVIEW_REPOS_FILE): a missing file is an empty list,
+  // a bad one starts empty and is logged, since the admin screen can fix it without a restart.
+  const own = cfg.reposFile, file = own ?? paths(cfg.nfsRoot, "").reviewReposFile, label = own ? "REVIEW_REPOS_FILE" : "review-repos.json";
+  let repos: ReviewRepo[] = [], startErr: string | undefined;
+  if (own) repos = parseReviewRepos(readFileSync(own, "utf8"));
+  else try { repos = parseReviewRepos(readFileSync(file, "utf8"), label); } catch (e: any) {
+    if (e?.code !== "ENOENT") startErr = String(e?.message).startsWith(`${label}:`) ? e.message : `${label}: cannot read`; // a file system message holds the path
+  }
   const app = Fastify({ bodyLimit: 5 * 1024 * 1024, logger: cfg.logger ?? false, logController: new LogController({ disableRequestLogging: true }) });
   app.removeAllContentTypeParsers();
   app.addContentTypeParser("*", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
@@ -33,7 +42,7 @@ export function buildReviewBridge(cfg: ReviewBridgeConfig): { app: FastifyInstan
   const retryMs = cfg.retryMs ?? 30_000;
 
   async function findRepo(github: string): Promise<ReviewRepo | undefined> {
-    try { repos = parseReviewRepos(await readFile(cfg.reposFile, "utf8")); } catch { app.log.error({ err: "repos file invalid" }, "using the last valid repository list"); }
+    try { repos = parseReviewRepos(await readFile(file, "utf8").catch((e) => { if (!own && e?.code === "ENOENT") return "[]"; throw e; }), label); } catch { app.log.error({ err: "repos file invalid" }, "using the last valid repository list"); }
     return repos.find((r) => r.github.toLowerCase() === github.toLowerCase());
   }
 
@@ -183,7 +192,14 @@ export function buildReviewBridge(cfg: ReviewBridgeConfig): { app: FastifyInstan
 
   let timer: NodeJS.Timeout | undefined;
   const sweep = () => seen.sweep().catch(() => app.log.error({ err: "seen sweep failed" }, "seen sweep failed"));
-  app.addHook("onReady", async () => { await sweep(); timer = setInterval(sweep, DAY).unref(); });
+  app.addHook("onReady", async () => {
+    if (!own) { // without REVIEW_REPOS_FILE the service now starts instead of failing: say which list it reads
+      if (startErr) app.log.error({ err: startErr }, "starting with an empty repository list");
+      app.log.info(`review repositories: registry (${repos.length} items)`);
+    }
+    await sweep();
+    timer = setInterval(sweep, DAY).unref();
+  });
   app.addHook("onClose", async () => { clearInterval(timer); await idle(); });
   return { app, idle };
 }

@@ -31,7 +31,7 @@
 ## 한 번의 리뷰가 도는 순서
 
 1. GitHub가 웹훅을 보내거나 Actions 워크플로가 서비스를 부릅니다. 이벤트는 `opened`, `reopened`, `ready_for_review`, `synchronize`(새 커밋)만 씁니다.
-2. 서비스가 저장소 목록(`REVIEW_REPOS_FILE`)에서 저장소를 찾습니다. 없으면 끝입니다.
+2. 서비스가 PR 리뷰 연결 목록(관리 화면 **코드 저장소**의 "PR 리뷰 연결", 서비스에 `REVIEW_REPOS_FILE`을 적었으면 그 파일)에서 저장소를 찾습니다. 없으면 끝입니다.
 3. 서비스가 GitHub API로 PR의 지금 상태를 읽습니다. 닫혔거나, 초안이거나, 포크에서 왔으면 끝입니다.
 4. 같은 PR의 리뷰가 돌고 있으면: head가 같으면 새 요청을 버리고, 다르면 돌던 리뷰를 멈추게 합니다.
 5. 관문에 세션을 만들고(`<github>#<번호>` 이름) 리뷰를 시키는 글 하나를 보냅니다. 에이전트는 `code_pr`로 변경분을 받아 읽고 JSON 하나로 답합니다.
@@ -42,9 +42,9 @@
 
 ### 1. 에이전트 서버: 코드 저장소와 git 인증
 
-`code_pr`은 `code_at`과 같은 저장소 설정을 씁니다. 리뷰할 저장소가 에이전트 서버의 `CODE_REPOS_FILE`에 있어야 합니다.
+`code_pr`은 `code_at`과 같은 저장소 목록을 씁니다. 리뷰할 저장소가 관리 화면 **코드 저장소**(에이전트 서버가 `CODE_REPOS_FILE`을 읽으면 그 파일)에 있어야 합니다.
 
-1. `docs/runbook.md` 20장대로 `CODE_REPOS_FILE`을 쓰고 에이전트 서버를 다시 시작합니다. `CODE_REPOS_FILE`의 형식은 PR 리뷰 때문에 바뀌지 않습니다.
+1. `docs/runbook.md` 20장대로 관리 화면 **코드 저장소**에 저장소를 등록합니다(다시 시작 없음). `CODE_REPOS_FILE`로 두는 설치는 그 파일에 적습니다. 에이전트 서버가 세션을 시작하거나 `code_at`·`code_pr`을 부를 때마다 그 파일을 다시 읽으므로 다시 시작하지 않습니다. 다시 시작은 `CODE_REPOS_FILE` 값 자체를 새로 정하거나 바꾸거나 지울 때만 합니다. 항목의 모양은 둘이 같고 PR 리뷰 때문에 바뀌지 않습니다.
    ```json
    [{ "name": "equip-control", "url": "ssh://git@ghe.example/team/equip-control.git", "branch": "release" }]
    ```
@@ -132,9 +132,18 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 
 어떤 토큰 종류와 범위가 GHES 버전마다 꼭 맞는지는 실제 서버로 확인하지 않았습니다(`docs/pr-review-cautions.md` "확인하지 않은 것").
 
-### 5. 저장소 목록 `REVIEW_REPOS_FILE` 쓰기
+### 5. PR 리뷰 연결 목록 만들기
 
-어떤 GitHub 저장소를 어떤 프로파일과 방식으로 리뷰할지 적은 JSON 파일입니다. 서비스 호스트의 로컬 경로(절대 경로)에 둡니다. 목록에 없는 저장소의 이벤트는 무시합니다.
+어떤 GitHub 저장소를 어떤 프로파일과 방식으로 리뷰할지 정한 목록입니다. 목록에 없는 저장소의 이벤트는 무시합니다. 두 가지 중 하나로 둡니다.
+
+- **관리 화면(기본):** 관리 화면 **코드 저장소** 아래의 "PR 리뷰 연결"에서 **연결 추가**로 줄을 더하고 GitHub 저장소(`소유자/저장소`), 코드 저장소, 프로파일, 댓글(**요약 댓글** = `summary`, **줄별 댓글** = `inline`)을 고른 뒤 **저장**을 누릅니다. 위쪽 저장소 표의 **저장**과는 따로입니다.
+  - 관문이 `<NFS>/agent/registry/review-repos.json`에 쓰고, 서비스는 `REVIEW_REPOS_FILE`이 없으면 이 파일을 읽습니다. 서비스를 다시 시작하지 않습니다("저장했습니다. 리뷰 연결 서비스의 다음 요청부터 적용됩니다.").
+  - 서비스 계정이 `<NFS>/agent/registry/`를 읽을 수 있어야 합니다.
+  - 리뷰가 돌 수 없는 줄은 저장은 되고 줄 아래에 까닭이 보입니다: "프로파일 <이름>이 없습니다.", "프로파일 <이름>의 코드 저장소 칸에 <repo>가 없습니다.", "프로파일 <이름>의 PR(병합 전 코드) 읽기가 꺼져 있습니다.", "코드 저장소 <repo>가 위 목록에 없습니다."(관문에 `CODE_REPOS_FILE`이 없을 때만). 프로파일을 나중에 고쳐도 됩니다.
+  - 관문은 서비스가 어느 목록을 읽는지 모릅니다. 서비스에 `REVIEW_REPOS_FILE`을 적어 두었다면 화면의 목록은 쓰이지 않습니다(화면에도 그렇게 적혀 있습니다).
+- **손으로 적은 파일:** 서비스 호스트의 로컬 경로(절대 경로)에 JSON 파일을 두고 서비스의 `REVIEW_REPOS_FILE`에 그 경로를 적습니다. 적으면 그 파일만 읽습니다.
+
+파일의 모양은 두 방식이 같습니다.
 ```json
 [
   { "github": "team/equip-control", "repo": "equip-control", "profile": "code-review", "comments": "summary" },
@@ -145,12 +154,13 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 | 칸 | 필수 | 뜻 |
 |---|---|---|
 | `github` | 예 | GitHub의 `소유자/저장소`. 영문, 숫자, `_`, `.`, `-`만. 대소문자를 가리지 않고 비교하며 중복은 안 됩니다 |
-| `repo` | 예 | 에이전트 서버 `CODE_REPOS_FILE`의 `name`. 이름 규칙은 프로파일 이름과 같습니다 |
+| `repo` | 예 | 코드 저장소 목록(관리 화면 **코드 저장소** 또는 `CODE_REPOS_FILE`)의 `name`. 이름 규칙은 프로파일 이름과 같습니다 |
 | `profile` | 예 | 리뷰에 쓸 프로파일 이름. 3단계 키의 `--profiles`에 있어야 합니다 |
 | `comments` | 아니오 | `"summary"`(기본) 또는 `"inline"`. 아래 "댓글 방식 둘" |
 
-- 시작할 때 파일이 틀리면 서비스가 시작하지 않습니다(`REVIEW_REPOS_FILE: <이유>`).
-- 이벤트마다 다시 읽으므로 바꾼 뒤 다시 시작하지 않아도 됩니다. 실행 중에 틀려지면 마지막으로 읽은 올바른 내용을 쓰고 로그에 `repos file invalid`를 남깁니다.
+- `REVIEW_REPOS_FILE`: 시작할 때 파일이 없거나 틀리면 서비스가 시작하지 않습니다(`REVIEW_REPOS_FILE: <이유>`).
+- 관리 화면 목록: 시작할 때 파일이 없으면 빈 목록, 틀리면 로그에 `review-repos.json: <이유>`를 남기고 빈 목록으로 시작합니다(화면에서 고치면 됩니다). 항목은 200개까지입니다. 시작할 때 `review repositories: registry (<n> items)` 한 줄을 남깁니다. `REVIEW_REPOS_FILE`을 빠뜨린 설치도 이제 시작은 하므로, 이 줄의 `<n>`이 0이면 아무 저장소도 리뷰하지 않는 상태입니다.
+- 이벤트마다 다시 읽으므로 바꾼 뒤 다시 시작하지 않아도 됩니다. 실행 중에 틀려지면 마지막으로 읽은 올바른 내용을 쓰고 로그에 `repos file invalid`를 남깁니다. 관리 화면 목록의 파일이 없어지면 빈 목록입니다.
 
 ### 6. 서비스 실행
 
@@ -161,10 +171,11 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
    `<리뷰 계정>`은 서비스를 실행하는 계정입니다. 관문과 에이전트 서버는 이 폴더를 쓰지도 읽지도 않습니다. `seen/`은 서비스가 만듭니다. 이 명령은 실제 Linux NFS에서 확인하지 않았습니다.
 2. 서비스를 시작합니다.
    ```sh
-   NFS_ROOT=<NFS> GATEWAY_URL=http://<관문 주소>:<포트> REVIEW_KEY=<3단계 키> REVIEW_REPOS_FILE=<목록 파일> \
+   NFS_ROOT=<NFS> GATEWAY_URL=http://<관문 주소>:<포트> REVIEW_KEY=<3단계 키> \
    GITHUB_API_URL=https://<GHES 호스트>/api/v3 GITHUB_TOKEN=<4단계 토큰> GITHUB_WEBHOOK_SECRET=<32바이트 이상> \
    npm run start:review-bridge
    ```
+   손으로 적은 목록 파일을 쓰면 `REVIEW_REPOS_FILE=<목록 파일>`을 더합니다.
    `node src/review-bridge/main.ts`로 직접 실행해도 됩니다. 포트는 `0.0.0.0`의 `PORT`(기본 8084)에 엽니다. 로그는 표준 출력에 JSON 한 줄씩 나옵니다. 단일 노드 실행기(`start.sh`/`start.bat`)는 이 서비스를 띄우지 않습니다.
 3. 확인: `curl http://<서비스 주소>:8084/health`가 `{"ok":true}`를 돌려줍니다.
 4. 멈출 때는 SIGTERM이나 SIGINT를 보냅니다. 돌고 있거나 줄 선 리뷰가 끝날 때까지 기다린 뒤 끝납니다. 두 번째 신호는 기다리지 않고 바로 끝냅니다(종료 코드 1). 기다리는 시간이 서비스 관리자의 정지 제한보다 길 수 있습니다(`docs/pr-review-cautions.md`).
@@ -175,8 +186,8 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 |---|---|---|---|
 | `GATEWAY_URL` | 예 | | 관문 주소. `http://` 또는 `https://` |
 | `REVIEW_KEY` | 예 | | 3단계의 관문 인증키 |
-| `NFS_ROOT` | 예 | | 상태 폴더 `<NFS_ROOT>/agent/review/`의 위치 |
-| `REVIEW_REPOS_FILE` | 예 | | 5단계 목록 파일의 절대 경로 |
+| `NFS_ROOT` | 예 | | 상태 폴더 `<NFS_ROOT>/agent/review/`의 위치. `REVIEW_REPOS_FILE`이 없으면 관리 화면 목록 `<NFS_ROOT>/agent/registry/review-repos.json`도 여기서 읽습니다 |
+| `REVIEW_REPOS_FILE` | 아니오 | (없음: 관리 화면 목록) | 손으로 적은 목록 파일의 절대 경로(5단계). 적으면 관리 화면 목록은 읽지 않습니다 |
 | `GITHUB_API_URL` | 예 | | GHES API 주소. 예: `https://ghe.example/api/v3`. `https://`만 됩니다(시험용 `http://127.0.0.1`, `http://localhost`는 허용). 끝의 `/`는 떼고 씁니다 |
 | `GITHUB_TOKEN` | 예 | | 4단계 봇 계정의 토큰 |
 | `GITHUB_WEBHOOK_SECRET` | 둘 중 하나 이상 | | 있으면 웹훅 입구 `POST /github/webhook`을 엽니다. 32바이트 이상 |
@@ -279,11 +290,13 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 | `invalid GITHUB_API_URL` | `https://`가 아니고 로컬 시험 주소도 아닙니다 | `https://<호스트>/api/v3` 꼴로 고칩니다 |
 | `invalid <이름>: <값>` | `PORT`, `REVIEW_TIMEOUT_SEC`, `MAX_PARALLEL_REVIEWS`가 정수가 아니거나 범위 밖입니다 | 표의 범위로 고칩니다 |
 | `invalid GATEWAY_URL (need http:// or https://)` | 관문 주소가 틀렸습니다 | 주소를 고칩니다 |
-| `REVIEW_REPOS_FILE: cannot read` | 목록 파일을 읽지 못했습니다(없음, 권한) | 경로와 권한을 봅니다 |
+| `REVIEW_REPOS_FILE: cannot read` | 목록 파일을 읽지 못했습니다(없음, 권한). 이 줄과 아래 `REVIEW_REPOS_FILE: …` 줄은 그 변수를 적은 설치에만 나옵니다 | 경로와 권한을 봅니다 |
 | `REVIEW_REPOS_FILE: not valid JSON`, `must be an array` | 파일 모양이 틀렸습니다 | 5단계 예시처럼 배열로 씁니다 |
 | `REVIEW_REPOS_FILE: item <n>: <이유>` | `n`번째 항목(0부터)이 틀렸습니다. 이유: `github must be owner/repository`, `repo must be a string`, `profile must be a string`, `invalid repo name`, `invalid profile name`, `comments must be "summary" or "inline"` | 그 항목을 고칩니다 |
 | `REVIEW_REPOS_FILE: item <n> must be an object` | 항목이 객체(`{...}`)가 아닙니다 | 그 항목을 고칩니다 |
 | `REVIEW_REPOS_FILE: duplicate github "<소유자/저장소>"` | 같은 저장소가 두 번 있습니다(대소문자 무시) | 하나를 지웁니다 |
+
+관리 화면 목록(`REVIEW_REPOS_FILE` 없음)은 틀려도 서비스가 시작합니다. 시작할 때 로그에 `"err":"review-repos.json: <이유>"`와 `starting with an empty repository list`가 남고(이유는 위 표와 같고, `at most 200 items`가 더 있음. 읽지 못하면 `cannot read`), 빈 목록으로 돕니다. 관리 화면에서 목록을 다시 저장하면 다음 요청부터 읽습니다.
 
 ### 입구의 응답 코드
 
@@ -294,7 +307,7 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 | 둘 다 | 401 `{"error":"unauthorized"}` | 웹훅 서명(`X-Hub-Signature-256`)이나 `Authorization: Bearer` 키가 틀렸습니다 | 웹훅은 GitHub 웹훅 설정의 Secret을 서비스의 `GITHUB_WEBHOOK_SECRET`과, Actions는 저장소 시크릿 `REVIEW_TRIGGER_KEY`를 서비스의 `REVIEW_TRIGGER_KEY`와 같은 값으로 맞춥니다 |
 | 웹훅 | 503 `{"error":"state store unavailable"}` | `<NFS>/agent/review/seen/`에 쓰지 못했습니다 | 6단계 권한을 봅니다. GitHub의 Redeliver로 다시 보내면 그때 처리됩니다 |
 | Actions | 400 `{"error":"bad request"}` | 본문이 `{"github":"소유자/저장소","number":<1 이상 정수>}`가 아닙니다 | 워크플로의 `curl` 본문을 봅니다 |
-| Actions | 404 `{"error":"repository not configured"}` | 목록에 없는 저장소입니다 | `REVIEW_REPOS_FILE`에 넣습니다 |
+| Actions | 404 `{"error":"repository not configured"}` | 목록에 없는 저장소입니다 | 관리 화면 "PR 리뷰 연결"(또는 서비스의 `REVIEW_REPOS_FILE`)에 넣습니다 |
 | 둘 다 | 413 `{"statusCode":413,"code":"FST_ERR_CTP_BODY_TOO_LARGE",…}` | 본문이 5 MB를 넘었습니다 | 웹훅은 이벤트를 Pull requests만 고릅니다. Actions는 워크플로의 `curl` 본문을 봅니다 |
 | 둘 다 | 404(다른 본문) | 그 입구가 열려 있지 않습니다(비밀이나 키를 넣지 않음) | `GITHUB_WEBHOOK_SECRET` 또는 `REVIEW_TRIGGER_KEY`를 넣고 다시 시작합니다 |
 
@@ -314,13 +327,13 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 | `discarded` | `superseded` | 새 커밋의 리뷰가 와서 이 리뷰를 멈췄습니다. 댓글은 쓰지 않고 세션을 지웁니다 | |
 | `discarded` | `head changed` | 답을 받고 보니 PR의 head가 바뀌었습니다 | 새 커밋의 리뷰를 기다립니다 |
 | `discarded` | `closed` | 답을 받고 보니 PR이 닫혔거나 없어졌습니다 | |
-| `failed` | `gateway <코드>` | 관문이 실패로 답했습니다. 403은 키에 그 프로파일이 없음(`REVIEW_REPOS_FILE`의 `profile`이 키를 만들 때 준 `--profiles` 안에 있어야 합니다), 429는 사용 한도, 503은 서버가 꽉 차거나 내려가는 중(30초 간격으로 5번 다시 한 뒤), 504는 `REVIEW_TIMEOUT_SEC` 초과, 0은 연결 실패나 응답 대기 시간 초과입니다. 200이면 답이 비었습니다 | 코드대로 키, 한도, 서버를 봅니다. 남은 세션의 대화 기록에서 원인을 봅니다 |
+| `failed` | `gateway <코드>` | 관문이 실패로 답했습니다. 403은 키에 그 프로파일이 없음(PR 리뷰 연결 목록의 `profile`이 키를 만들 때 준 `--profiles` 안에 있어야 합니다), 429는 사용 한도, 503은 서버가 꽉 차거나 내려가는 중(30초 간격으로 5번 다시 한 뒤), 504는 `REVIEW_TIMEOUT_SEC` 초과, 0은 연결 실패나 응답 대기 시간 초과입니다. 200이면 답이 비었습니다 | 코드대로 키, 한도, 서버를 봅니다. 남은 세션의 대화 기록에서 원인을 봅니다 |
 | `failed` | `github <코드>`, `github network`, `github timeout`, `github no login` | GitHub API 호출이 실패했습니다(5xx와 연결 실패는 2번 더 시도한 뒤). `no login`은 `GET /user`가 계정 이름을 주지 않은 것입니다 | 토큰 권한, `GITHUB_API_URL`, 네트워크를 봅니다 |
 | `failed` | `tool error` | 에이전트가 `code_pr`이 없거나 오류라고 답했습니다(고정 지시의 `{"error":…}` 답). 모델이 쓴 오류 글은 로그와 댓글에 남기지 않습니다 | 남은 세션의 대화에서 `code_pr` 결과를 보고, 에이전트 서버 로그의 `code_pr … error=` 줄을 봅니다. 사유는 아래 "`code_pr` 오류" 표에 있습니다. `code_pr` 줄이 아예 없으면 그 프로파일에 도구가 없습니다(**PR(병합 전 코드) 읽기** 꺼짐, 또는 `codeRepos`에 읽을 저장소 없음) |
 | `failed` | `error` | 그 밖의 오류입니다 | 서비스 로그의 앞뒤 줄을 봅니다 |
 
 - `failed`이면 실패 댓글을 쓰고 세션은 남깁니다(관리 화면 **세션**에서 `<github>#<번호>` 이름으로 찾습니다). 단, 처음 PR을 읽다가 실패하면(`head` 칸이 빈 줄) 댓글을 쓰지 않습니다.
-- 그 밖의 오류 줄: `review failed`, `failure comment failed`(실패 댓글도 못 씀), `using the last valid repository list`(`"err":"repos file invalid"`), `set the webhook content type to application/json`(`"err":"webhook body not JSON"`), `seen store failed`, `seen sweep failed`.
+- 그 밖의 오류 줄: `review failed`, `failure comment failed`(실패 댓글도 못 씀), `using the last valid repository list`(`"err":"repos file invalid"`), `starting with an empty repository list`(`"err":"review-repos.json: <이유>"`, 시작할 때만). 정보 줄 `review repositories: registry (<n> items)`는 관리 화면 목록을 읽는 서비스가 시작할 때 한 번 남깁니다. `set the webhook content type to application/json`(`"err":"webhook body not JSON"`), `seen store failed`, `seen sweep failed`.
 
 ### 리뷰가 돌지 않을 때
 
@@ -338,7 +351,7 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 
 | 문구 | 뜻 | 할 일 |
 |---|---|---|
-| `unknown repository` | 이름이 서버의 `CODE_REPOS_FILE`에 없거나, 프로파일의 `codeRepos`에 없거나, PR 읽기가 켜지지 않았습니다 | `REVIEW_REPOS_FILE`의 `repo`, `CODE_REPOS_FILE`의 `name`, 프로파일의 `codeRepos`·`codePullRequests`를 맞춥니다 |
+| `unknown repository` | 이름이 서버가 읽는 코드 저장소 목록에 없거나, 프로파일의 `codeRepos`에 없거나, PR 읽기가 켜지지 않았습니다 | PR 리뷰 연결 목록의 `repo`, 코드 저장소 목록의 `name`, 프로파일의 `codeRepos`·`codePullRequests`를 맞춥니다 |
 | `bad pull request number` | 번호가 1 이상 정수가 아닙니다 | |
 | `bad base branch` | `base`가 브랜치 이름 규칙에 맞지 않습니다(`A-Za-z0-9._/-`, 200자 이하, `-`·`/`로 시작하지 않고 `..`·`//`·`@{`가 없고 `/`·`.`·`.lock`으로 끝나지 않음) | |
 | `pull request head changed` | 받아 온 PR의 head가 서비스가 준 head와 다릅니다(그새 새 커밋이 올라옴) | 새 커밋의 리뷰가 따로 돕니다 |

@@ -332,7 +332,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
           {isoWarn && <p className="alert">{isoWarn}</p>}
         </fieldset>
         <label className="field">코드 저장소<input value={tf.repos} aria-describedby="code-repos-help" onChange={(e) => setTf({ ...tf, repos: e.target.value })} /></label>
-        <p id="code-repos-help" className="muted">쉼표로 구분한 저장소 이름. 서버의 CODE_REPOS_FILE에 있는 이름만 적용된다. 비우면 이 프로파일은 코드를 읽지 않는다.</p>
+        <p id="code-repos-help" className="muted">쉼표로 구분한 저장소 이름. 관리 화면 <strong>코드 저장소</strong>에 등록한 이름(또는 서버의 CODE_REPOS_FILE에 있는 이름)만 적용된다. 비우면 이 프로파일은 코드를 읽지 않는다.</p>
         <label><input type="checkbox" checked={tf.prs} onChange={(e) => setTf({ ...tf, prs: e.target.checked })} /> PR(병합 전 코드) 읽기</label>
         <fieldset aria-describedby="scripts-help"><legend>스크립트 묶음</legend>
           {bundles === undefined ? <p className="muted">묶음 목록을 불러오는 중입니다</p>

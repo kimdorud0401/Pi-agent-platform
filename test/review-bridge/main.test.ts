@@ -42,6 +42,24 @@ describe("review-bridge main", () => {
     assert.doesNotMatch(missing.stderr, /none\.json/);
   });
 
+  it("REVIEW_REPOS_FILE이 없으면 등록부(없음)로 시작해 /health가 답하고 registry (0 items)를 남긴다", async () => {
+    const port = await freePort(), { REVIEW_REPOS_FILE, ...env } = OK();
+    const child = spawn(process.execPath, [MAIN], { env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...env, PORT: String(port) } });
+    let out = "";
+    child.stdout.on("data", (b) => { out += b; });
+    const exited = new Promise((res) => child.on("exit", res));
+    try {
+      const deadline = Date.now() + 5000;
+      while (!out.includes("review repositories: registry (0 items)") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+      assert.match(out, /review repositories: registry \(0 items\)/);
+      const status = await new Promise<number>((res) => { const req = http.get({ host: "127.0.0.1", port, path: "/health" }, (r) => { r.resume(); res(r.statusCode ?? 0); }); req.on("error", () => res(0)); });
+      assert.equal(status, 200);
+    } finally {
+      child.kill("SIGTERM");
+      await exited;
+    }
+  });
+
   // On Windows kill() terminates the process at once (exit null/"SIGTERM" even with a handler), so the graceful stop is checked on POSIX only.
   it("정상 기동 후 /health가 답하고, SIGTERM이면 코드 0으로 끝남(Windows에서는 종료만 확인)", async () => {
     const port = await freePort();

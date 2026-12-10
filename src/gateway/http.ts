@@ -45,6 +45,8 @@ export type GatewayConfig = {
   settings?: { file: string; hash: string; restart: () => void }; // set only when the single-node runner started this gateway: its settings file, that file's sha256 at start, and the restart request
   libraryRoots?: string[]; // LIBRARY_ROOTS, given only with LIBRARY_SOURCE_VIEW=true and already checked (parseExtraRoots); empty or absent: the source view is off
   runDirs?: string[]; // the agent server's and the structurer's run folders (LOCAL_RUN_DIR, WIKI_RUN_DIR, <tmp>/lot-wiki-run): no source may touch them
+  // CODE_REPOS_FILE (the code repository screen is read-only) and CODE_LOCAL_REPOS=true (that screen also takes absolute folders), as this gateway's environment has them
+  codeReposFile?: string; codeLocalRepos?: boolean;
   // test seam: returns an addr to override the real pickServer, or undefined to fall through
   instance?: string; // audit file name part, e.g. hostname-port
   _audit?: ReturnType<typeof createAudit>; // test seam

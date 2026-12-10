@@ -105,3 +105,5 @@ export const deleteSecret = (name: string, variable: string) =>
 // All of them, also an entry the gateway can no longer read (the way out of its "not valid in the secrets file" answer).
 export const clearSecrets = (name: string) => api<{ names: string[] }>(`${profileUrl(name)}/secrets`, { method: "DELETE" }).then((r) => r.names);
 export const sessionImageUrl = (profile: string, id: string, path: string): string => `/v1/sessions/${encodeURIComponent(profile)}/${encodeURIComponent(id)}/image?path=${encodeURIComponent(path)}`;
+// The answer to a confirmation card (204). The card closes with a card event on the stream, not with this response.
+export const answerCard = (base: string, body: unknown) => api<void>(`${base}/card`, { method: "POST", body });

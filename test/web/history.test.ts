@@ -122,3 +122,10 @@ test("ask_user: 결과가 없으면 결과 없는 카드 줄, 모양이 틀린 �
   assert.equal(l[0]!.card!.result, undefined);
   assert.deepEqual(l.slice(1).map((x) => [x.role, x.text]), [["tool", "ask_user"], ["tool", "ask_user 실패"]]);
 });
+test("ask_user: 긴 답(직접 입력 둘, 결과 글 2,000자 넘음)도 답한 카드로 읽는다; 화면 자르기는 실패 글에만", () => {
+  const Q = { kind: "question", questions: [{ question: "a?", options: ["x", "y"] }, { question: "b?", options: ["x", "y"] }] };
+  const long = "가".repeat(1000), out = JSON.stringify({ outcome: "answered", answers: [{ question: "a?", selected: [], text: long }, { question: "b?", selected: ["x"], text: long }] });
+  assert.ok(out.length > 2000);
+  const l = toChat([call("a", Q), res("a", out)]);
+  assert.deepEqual(l[0]!.card!.result, { state: "answered", answers: [{ selected: [], text: long }, { selected: ["x"], text: long }] });
+});

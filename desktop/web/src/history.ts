@@ -38,10 +38,11 @@ export function toolCmd(args: unknown): string | undefined {
   return j === "{}" ? undefined : j;
 }
 
-// A tool result's text parts (Pi puts a thrown error's message there), cut for the screen.
+// A tool result's text parts (Pi puts a thrown error's message there); errOf cuts them for the screen, a card's result is read whole.
 const ERR_MAX = 2000;
+const textOf = (content: unknown): string => (Array.isArray(content) ? content.map((p) => (p?.type === "text" && typeof p.text === "string" ? p.text : "")).join("\n").trim() : "");
 const errOf = (content: unknown): string => {
-  const t = Array.isArray(content) ? content.map((p) => (p?.type === "text" && typeof p.text === "string" ? p.text : "")).join("\n").trim() : "";
+  const t = textOf(content);
   return t.length > ERR_MAX ? `${t.slice(0, ERR_MAX)}…` : t;
 };
 
@@ -72,7 +73,7 @@ export function toChat(history: unknown[]): Line[] {
     if (r.role === "toolResult") {
       const cid = r.toolCallId, ci = typeof cid === "string" ? cards.get(cid) : undefined;
       if (ci !== undefined) {
-        const res = resultOf(errOf(r.content), r.isError === true);
+        const res = resultOf(textOf(r.content), r.isError === true); // whole: two long typed answers pass the screen's 2,000 characters
         // neither an outcome nor "cancelled" (a refused call): no card, the failure line instead
         if (res) out[ci] = { ...out[ci]!, card: { ...out[ci]!.card!, result: res } };
         else if (r.isError === true) { const err = errOf(r.content); out[ci] = { role: "tool", text: `${TOOL} 실패`, ...(err ? { err } : {}) }; }

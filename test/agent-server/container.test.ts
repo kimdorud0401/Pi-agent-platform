@@ -17,7 +17,7 @@ const cfg: ContainerConfig = {
 };
 const profile: Profile = {
   name: "p", agent: "pi", runtimeVersion: "1", model: "internal/m", tools: ["read"], isolation: "container",
-  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], extensions: [], free: false, orchestrate: false, subscriptionRefs: [], env: {}, pathDirs: [], idleTimeoutSec: 600, agentDir: "/a",
+  allowShellWithoutContainer: false, attachLotSummary: true, piContextFiles: true, piMcp: true, piExtensions: true, mcpTools: [], extraPaths: [], allowSessionPaths: false, codePullRequests: false, sessionWorkspace: false, codeRepos: [], scripts: [], extensions: [], free: false, confirmCards: true, orchestrate: false, subscriptionRefs: [], env: {}, pathDirs: [], idleTimeoutSec: 600, agentDir: "/a",
 };
 const mkSpec = (mounts: Mount[], config = cfg): StartSpec => ({
   profile, cliPath: "/rt/cli.js", agentDir: "/a", sessionDir: "/s", sessionId: "s1", cwd: "/s/pi",

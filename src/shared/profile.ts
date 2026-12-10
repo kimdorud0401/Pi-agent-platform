@@ -50,6 +50,7 @@ export type Profile = {
   scripts: string[]; // script bundle names: folders directly under the agent server's SCRIPT_ROOT
   extensions: string[]; // extension library names; the agent server passes each with -e (Pi 1.5+, set on their own screen)
   free: boolean; // no path guard and every tool; a session starts only where the agent server has ALLOW_FREE_PROFILES=1
+  confirmCards: boolean; // the agent may ask the user with a question or approval card (absent in the file: on)
   orchestrate: boolean; // free profiles only (false otherwise, whatever the file says): a parentless session gets the delegate tool where the agent server has ALLOW_ORCHESTRATION=1
   subscriptionRefs: string[]; // "<provider>/<model>" of subscription providers; the only mark of a subscription model
   env: Record<string, string>; // plain profile environment variables (profile-env.ts); secret ones never come from this file
@@ -107,6 +108,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
   if (raw.free !== undefined && typeof raw.free !== "boolean") return fail(`profile "${name}": free must be a boolean`);
   if (raw.free === true && isolation === "container") return fail(`profile "${name}": free cannot be used with isolation "container"`);
   if (raw.orchestrate !== undefined && typeof raw.orchestrate !== "boolean") return fail(`profile "${name}": orchestrate must be a boolean`);
+  if (raw.confirmCards !== undefined && typeof raw.confirmCards !== "boolean") return fail(`profile "${name}": confirmCards must be a boolean`);
   // Allow-list: every tool beyond the read-only defaults can change or run things. A free profile's tools are not used.
   if (raw.free !== true && isolation === "account" && tools.some((t) => !DEFAULT_TOOLS.includes(t)) && allowShell !== true) {
     return fail(`profile "${name}": tools other than read, grep, find and ls need allowShellWithoutContainer: true`);
@@ -190,6 +192,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     scripts: scripts as string[],
     extensions: extensions as string[],
     free: raw.free === true,
+    confirmCards: raw.confirmCards ?? true,
     orchestrate: raw.orchestrate === true && raw.free === true, // a profile that is not free keeps it in the file, off
     subscriptionRefs: subscriptionRefs as string[],
     env: { ...(env as Record<string, string>) },

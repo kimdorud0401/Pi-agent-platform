@@ -14,7 +14,7 @@ type Emit = (e: AgentEvent) => void;
 
 // One turn of one session, in memory only and gone when the turn ends: whether the client that sent it takes cards, the card
 // waiting for its answer (at most one), the card that closed last (for 409/410), and whether a card of this turn went unanswered.
-type TurnCards = {
+export type TurnCards = {
   offered: boolean;
   waiting?: { open: OpenEvent; close: (e: ClosedEvent, text?: string) => void };
   last?: { id: string; state: ClosedEvent["state"] };

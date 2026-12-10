@@ -18,6 +18,9 @@ export type StartSpec = {
   runScript?: { toolPath: string; handle: (args: { bundle?: unknown; file?: unknown; args?: unknown }, signal: AbortSignal) => Promise<string> };
   // delegate session tool (orchestration.ts): only an unconfined spec gets it, so --tools is already "*"; failures throw Error(message shown to the session)
   delegate?: { toolPath: string; handle: (args: { tasks?: unknown }, signal: AbortSignal) => Promise<string> };
+  // ask_user session tool (confirm-cards.ts): handle answers one card with the result text, failures throw Error(message shown to the session);
+  // emit sends the card's events down the running turn's event path. offered: whether the running turn's client takes cards (the tool is on only then).
+  askUser?: { toolPath: string; handle: (args: Record<string, unknown>, signal: AbortSignal, emit: (e: AgentEvent) => void) => Promise<string>; offered: () => boolean };
   // The profile's secret environment variables as the gateway last handed them over (memory only, never written anywhere); only session-manager.ts sets it.
   secretEnv?: Record<string, string>;
   pathDirs?: string[]; // run paths as real paths, checked at this start (confinement.ts); only session-start.ts sets it (a lot wiki run gets none)

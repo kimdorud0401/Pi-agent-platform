@@ -64,6 +64,7 @@ const wikiRunDirs = [env.WIKI_RUN_DIR, path.join(os.tmpdir(), "lot-wiki-run")].f
 let runPathRoots: string[] = [];
 try { runPathRoots = parseRunPathRoots(env.RUN_PATH_ROOTS, [...forbidden, ...wikiRunDirs], [...extraPathRoots, ...libraryRoots, ...(scriptRoot ? [scriptRoot] : [])]); } catch (e) { fail((e as Error).message); }
 const scriptTimeoutSec = editInt("SCRIPT_TIMEOUT_SEC");
+const confirmWaitMin = editInt("CONFIRM_WAIT_MIN");
 const library = createLibrary({ nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, roots: libraryRoots, forbidden: [...forbidden, scriptRoot], scriptRoot, anySource: libraryAnySource, log: (m) => app.log.warn(m) });
 // Code repositories: a set CODE_REPOS_FILE is read alone and, broken or without git, stops the server. Unset: the registry the admin
 // screen writes (a missing file is an empty list); without git the server still starts with code reading off (health code "no-git").
@@ -90,7 +91,7 @@ const orchestration = env.ALLOW_ORCHESTRATION === "1"
 const relay = createRelay({ log: (m) => app.log.warn(m) });
 const manager = new SessionManager({ relay,
   nfsRoot: env.NFS_ROOT!, logRoot: env.LOG_ROOT!, serverId: env.ADVERTISE_ADDR!, addr: env.ADVERTISE_ADDR!, maxActive,
-  localRunDir, extraPathRoots, runPathRoots, wikiRunDirs, scriptRoot, scriptTimeoutSec, adapters: { pi: piAdapter },
+  localRunDir, extraPathRoots, runPathRoots, wikiRunDirs, scriptRoot, scriptTimeoutSec, confirmWaitMin, adapters: { pi: piAdapter },
   container, log: (m) => app.log.warn(m), ...(codeRepos ? { codeRepos } : {}), ...(code === "no-git" ? { codeNoGit: true } : {}), library, allowFreeProfiles: env.ALLOW_FREE_PROFILES === "1",
   ...(orchestration ? { orchestration } : {}),
 });

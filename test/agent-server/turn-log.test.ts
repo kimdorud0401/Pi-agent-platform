@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import type { AgentAdapter, AgentHandle } from "../../src/agent-server/adapter.ts";
+import type { AgentAdapter, AgentHandle, StartSpec } from "../../src/agent-server/adapter.ts";
+import { buildAgentServer } from "../../src/agent-server/http.ts";
 import { ModelError } from "../../src/agent-server/pi-adapter.ts";
 import { ATTACH_MAX, SessionManager, type AttachEvent } from "../../src/agent-server/session-manager.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -26,7 +27,8 @@ class Scripted implements AgentHandle {
 }
 const handles: Scripted[] = [];
 let gate: Promise<void> | undefined; // a process start waits for it
-const adapter: AgentAdapter = { start: async () => { await gate; const h = new Scripted(); handles.push(h); return h; } };
+const specs: StartSpec[] = []; // every start's spec, for the session tools it carries (ask_user)
+const adapter: AgentAdapter = { start: async (s) => { specs.push(s); await gate; const h = new Scripted(); handles.push(h); return h; } };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until<T>(get: () => T | undefined, ms = 5000): Promise<T> {
@@ -221,4 +223,78 @@ test("턴 기록: 한 턴에 붙는 클라이언트는 32개까지, 하나 더�
   await run;
   assert.equal(await again.ended, false);
   assert.ok(ws.slice(1).every((w) => w.got.at(-1)?.type === "end"));
+});
+
+// The ask_user handler of the process that runs session `id` (its last start), bound to a turn's event sink.
+const askOf = (id: string, t: { emit: (e: AgentEvent) => void }) => {
+  const a = specs.findLast((s) => s.sessionId === id)!.askUser!;
+  return { offered: a.offered, ask: (args: object, signal = new AbortController().signal) => a.handle(args as Record<string, unknown>, signal, t.emit) };
+};
+const APPROVAL = { kind: "approval", title: "지웁니다", rows: [{ name: "폴더", value: "/tmp" }] };
+
+test("확인 카드: cards를 밝힌 턴의 카드는 사건 기록·붙는 스트림·상태에 실리고, 답 경로가 닫는다", async () => {
+  const id = await session();
+  const app = buildAgentServer(m, "tok");
+  const H = { "x-internal-token": "tok" };
+  try {
+    const live: AgentEvent[] = [];
+    const run = m.send("p1", id, "q", { cards: true, onEvent: (e) => live.push(e) });
+    const t = await reached(turns.length + 1);
+    const { offered, ask } = askOf(id, t);
+    assert.equal(offered(), true);
+    t.emit({ type: "tool_start", name: "ask_user", args: APPROVAL });
+    const result = ask(APPROVAL);
+    const open = live.at(-1) as Extract<AgentEvent, { type: "card" }> & { state: "open" };
+    assert.equal(open.state, "open");
+    assert.deepEqual(watch(m, id).got, [{ type: "tool_start", name: "ask_user", args: APPROVAL }, open]); // a client attaching later gets it
+    const status = (await app.inject({ method: "GET", url: `/internal/sessions/p1/${id}`, headers: H })).json();
+    assert.deepEqual([status.running, status.card], [true, open]);
+    const w = watch(m, id);
+    const ans = await app.inject({ method: "POST", url: `/internal/sessions/p1/${id}/card`, headers: H, payload: { id: open.id, approve: true } });
+    assert.equal(ans.statusCode, 204);
+    assert.equal(await result, '{"outcome":"approved"}');
+    assert.deepEqual(w.got.at(-1), { type: "card", id: open.id, state: "approved" }); // the closing went out before the 204
+    const again = await app.inject({ method: "POST", url: `/internal/sessions/p1/${id}/card`, headers: H, payload: { id: open.id, approve: true } });
+    assert.deepEqual([again.statusCode, again.json()], [409, { error: "card already answered" }]);
+    assert.equal("card" in (await app.inject({ method: "GET", url: `/internal/sessions/p1/${id}`, headers: H })).json(), false);
+    t.finish("done");
+    await run;
+    const late = await app.inject({ method: "POST", url: `/internal/sessions/p1/${id}/card`, headers: H, payload: { id: open.id, approve: true } });
+    assert.deepEqual([late.statusCode, late.json()], [404, { error: "card not found" }]); // the turn is over
+  } finally { await app.close(); }
+});
+
+test("확인 카드: 밝히지 않은 턴은 도구를 끄고, 그래도 부르면 오류 결과; 다음 턴의 밝힘은 그 턴의 것", async () => {
+  const id = await session();
+  const run = m.send("p1", id, "plain");
+  const t = await reached(turns.length + 1);
+  const { offered, ask } = askOf(id, t);
+  assert.equal(offered(), false);
+  await assert.rejects(ask(APPROVAL), { message: "confirmation cards are not available in this conversation" });
+  const k = turns.length;
+  const next = m.send("p1", id, "with cards", { cards: true }); // queued behind the plain turn
+  t.finish("x");
+  await run;
+  const t2 = await reached(k + 1);
+  assert.equal(offered(), true);
+  t2.finish("y");
+  await next;
+  assert.equal(offered(), false); // no turn: nothing offered
+});
+
+test("확인 카드: 기다리는 동안 중단하면 카드는 cancelled로 닫히고 기록에 남는다", async () => {
+  const id = await session();
+  const live: AgentEvent[] = [];
+  const run = m.send("p1", id, "q", { cards: true, onEvent: (e) => live.push(e) });
+  const t = await reached(turns.length + 1);
+  const ctl = new AbortController();
+  const result = askOf(id, t).ask(APPROVAL, ctl.signal);
+  const w = watch(m, id);
+  ctl.abort(); // what the adapter does on abort, process exit, deletion or server stop
+  await assert.rejects(result, { message: "cancelled" });
+  assert.deepEqual((w.got.at(-1) as { state: string }).state, "cancelled");
+  assert.equal(m.pendingCard("p1", id), undefined);
+  t.finish("x");
+  await run;
+  assert.deepEqual(live.filter((e) => e.type === "card").map((e) => (e as { state: string }).state), ["open", "cancelled"]);
 });

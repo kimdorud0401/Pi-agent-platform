@@ -365,6 +365,19 @@ PR 리뷰 연결 묶음(같은 날, `ReviewRepos.tsx`·`review-repos-form.ts`, �
 |---|---|---|
 | FB1 | 기간(UTC)과 평가로 조회, 좋아요·싫어요 수, 표(시각, 사용자, 평가, 의견, 질문, 답, 세션) | 확인함(채팅에서 남긴 "좋은 답" 둘) |
 
+## 확인 카드 (2026-12-11)
+
+웹 화면의 확인 카드를 같은 코드로 복사했습니다(`src/confirm-card.ts`, `src/ConfirmCard.tsx`, `src/api.ts`, `src/export.ts`는 웹 화면과 같은 바이트). 앱 화면의 `history.ts`, `Chat.tsx`, `style.css`(색 변수가 다름), `admin/Profiles.tsx`는 손으로 맞췄고, 앱에만 `bridge.ts`·`desktop/preload.cjs`·`desktop/main.mjs`의 `attention`이 있습니다. 설계: `docs/superpowers/specs/2026-12-11-confirm-cards-design.md`. 앱 창이나 브라우저에서는 하나도 보지 않았습니다.
+
+| # | 할 수 있는 일 | 확인 |
+|---|---|---|
+| CC1 | 에이전트가 `ask_user`로 묻으면 대화에 질문 카드나 승인 카드가 뜬다(메시지에 `cards: true`를 보낸다). 답하면 닫히고 접힌 한 줄이 남는다 | 확인 못 함(앱 창에서 보지 않음. 순수 모듈과 `toChat`은 `confirm-card.test.ts`, `history.test.ts`가 덮는다) |
+| CC2 | 다시 열거나 다른 창에서 볼 때 기다리는 카드가 상태 읽기의 `card`로 다시 뜬다. 도는 중인데 `card`가 없으면 열린 카드를 지운다 | 확인 못 함(코드로만) |
+| CC3 | 카드가 열려 있으면 입력 칸 위에 "답하지 않으면 …" 안내가 나오고 "응답 생성 중" 점은 숨는다 | 확인 못 함(코드로만) |
+| CC4 | 앱에만: 카드가 기다리는 동안 창 제목이 `확인 필요 · MAGENTA Cowork <버전>`이 되고 창에 초점이 없으면 작업 표시줄이 깜빡인다. 카드가 닫히거나 그 채팅을 떠나면 제목이 돌아오고, 창이 초점을 얻으면 깜빡임이 멈춘다. 브라우저(`window.cowork` 없음)에서는 아무 일도 없다 | 확인 못 함(Electron 창은 자동 시험이 없다. `bridge.test.ts`가 preload·처리기·타입이 같이 있는 것만 읽는다) |
+| CC5 | 프로파일 편집 "도구·실행 설정"의 "확인 카드" 체크 상자(끄면 `confirmCards: false`, 켜짐이 기본이라 켠 채로는 파일에 쓰지 않는다) | 확인 못 함(코드로만) |
+| CC6 | 내보내기에 카드가 `> [질문 카드] …` 인용 줄로 들어가고 결과 없는 카드는 `취소됨` | 확인 못 함(`export.test.ts`가 덮는다) |
+
 ## 일 나눠 맡기기 (앱에만 있음)
 
 2026-12-06에 앱 화면에만 더한 화면입니다(`src/Tasks.tsx`, `src/tasks.ts`, `src/Chat.tsx`, `src/history.ts`, `src/Sessions.tsx`, `src/session-groups.ts`, `src/extra-paths.ts`, `src/admin/Profiles.tsx`, `src/admin/AllSessions.tsx`). 웹 화면에서 복사한 기능이 아니므로 위의 셈 밖에서 따로 셉니다. 앱 창에서는 하나도 보지 않았습니다. 리뷰 수정(커밋 `27bbdf9`) 전 상태(`f9745ca`)의 화면과 리뷰 수정 뒤 상태(`80ff714`, 2026-12-07)의 화면은 헤드리스 Chrome에서 끝까지 돌려 보았습니다(`docs/orchestration-cautions.md`의 "확인 기록"). 그 뒤 최종 검수로 고친 화면(조회 지속과 404, 멈춤 재확인과 다시 누르기, 같은 호출 id, 보내기 전 중단, 자식 순서)은 단위 시험(`test/desktop-web/tasks.test.ts`, `session-groups.test.ts`, `history.test.ts`, `first-send.test.ts`, `extra-paths.test.ts`)과 빌드를 거쳤고, 그 가운데 보내기 전 중단과 자식 순서는 2026-12-07 커밋 `3ff139b`에서 헤드리스 Chrome으로도 보았습니다(그 뒤의 잔손질은 보지 않았습니다). 서버 쪽 동작은 `docs/runbook.md` 19장·25장 "일 나눠 맡기기", 남은 위험은 `docs/orchestration-cautions.md`에 있습니다.

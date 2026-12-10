@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { mkEnv } from "./env.ts";
@@ -94,15 +94,13 @@ test("code-repos: 감사 기록에는 저장소 이름 목록만, 주소는 없�
   assert.ok(!text.includes("internal-host") && !text.includes("evil"));
 });
 
-test("code-repos: 등록부 폴더에 쓸 수 없으면 500 code repository registry is not writable(경로 없음)", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+test("code-repos: 등록부 폴더에 쓸 수 없으면 500 code repository registry is not writable(경로 없음)", async () => {
   const e = await mkEnv();
-  const dir = path.dirname(e.p.codeReposFile);
-  mkdirSync(dir, { recursive: true });
-  chmodSync(dir, 0o500);
-  try {
-    const r = await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos: [R("a")] });
-    assert.equal(r.status, 500);
-    assert.equal(r.json.error, "code repository registry is not writable");
-    assert.ok(!r.text.includes(e.root));
-  } finally { chmodSync(dir, 0o700); }
+  // A plain file where registry/ should be: the write fails on every platform (chmod cannot deny a folder on Windows).
+  mkdirSync(path.dirname(path.dirname(e.p.codeReposFile)), { recursive: true });
+  writeFileSync(path.dirname(e.p.codeReposFile), "not a folder");
+  const r = await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos: [R("a")] });
+  assert.equal(r.status, 500);
+  assert.equal(r.json.error, "code repository registry is not writable");
+  assert.ok(!r.text.includes(e.root));
 });

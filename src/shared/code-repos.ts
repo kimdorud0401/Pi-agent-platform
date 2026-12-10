@@ -35,9 +35,9 @@ export function checkManagedRepo(r: CodeRepo, o: { local: boolean }): string | n
   if (!/^[A-Za-z0-9._/-]+$/.test(r.branch) || r.branch.startsWith("-")) return "branch may hold only A-Z a-z 0-9 . _ / - and must not start with -";
   const u = r.url;
   const remote = !/[\x00-\x20\x7f]/.test(u) && (
-    /^(?:https?|ssh):\/\/(?:[^/?#@]*@)?[^-/?#@][^/?#@]*(?:[/?#].*)?$/i.test(u) || // scheme://[user@]host[...], host not starting with -
+    /^(?:https?|ssh):\/\/(?:[^-/?#@][^/?#@]*@)?[^-/?#@][^/?#@]*(?:[/?#].*)?$/i.test(u) || // scheme://[user@]host[...], neither user nor host starting with -
     /^[^-@:/\\][^@:/\\]*@[^-@:/\\][^@:/\\]*:.+$/.test(u)); // user@host:path (scp form; no ":" in the user part)
-  const folder = o.local && !/[\x00-\x1f\x7f]/.test(u) && /^(?:[A-Za-z]:[\\/]|\/)/.test(u);
+  const folder = o.local && !/[\x00-\x1f\x7f]/.test(u) && /^(?:[A-Za-z]:[\\/]|\/(?!\/))/.test(u); // not //host/share: a network path like \\host\share
   if (remote || folder) return null;
   return o.local ? "url must be https://, http://, ssh://, user@host:path or an absolute folder path" : "url must be https://, http://, ssh:// or user@host:path";
 }

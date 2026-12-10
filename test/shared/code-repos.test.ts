@@ -6,13 +6,13 @@ const ok = (url: string, local = false, branch = "main") => checkManagedRepo({ n
 
 test("checkManagedRepo: 원격 주소만 받고, 호스트는 -로 시작하지 않는다", () => {
   for (const u of ["https://git.example.com/a.git", "http://h:8080/a", "HTTPS://h/a", "ssh://git@h:22/a.git", "ssh://h/a", "git@github.com:team/a.git", "u.name@h-1.corp:a/b"]) assert.ok(ok(u), u);
-  for (const u of ["ext::sh -c x", "git://h/a", "file:///srv/a", "a/b", "./a", "-oProxyCommand=x", "ssh://-oProxyCommand=x/a", "ssh://git@-x/a", "https://-h/a",
+  for (const u of ["ext::sh -c x", "git://h/a", "file:///srv/a", "a/b", "./a", "-oProxyCommand=x", "ssh://-oProxyCommand=x/a", "ssh://git@-x/a", "ssh://-x@h/a", "https://-h/a",
     "https://", "git@-h:a", "-u@h:a", "u@h:", "h:a", "C:/repos/a", "/srv/a", "https://h/a b", "https://h/a\n"]) assert.ok(!ok(u), u); // credentials are parseCodeRepos's check
 });
 
 test("checkManagedRepo: local이면 절대 경로 폴더도 받는다(file://은 아님)", () => {
   for (const u of ["C:/repos/a", "c:\\repos\\내 저장소", "/srv/a"]) assert.ok(ok(u, true), u);
-  for (const u of ["file:///srv/a", "repos/a", "\\\\srv\\a", "/srv/a\u0000"]) assert.ok(!ok(u, true), u);
+  for (const u of ["file:///srv/a", "repos/a", "\\\\srv\\a", "//srv/a", "/srv/a\u0000"]) assert.ok(!ok(u, true), u);
 });
 
 test("checkManagedRepo: 길이와 브랜치 규칙, 까닭에 주소를 싣지 않는다", () => {

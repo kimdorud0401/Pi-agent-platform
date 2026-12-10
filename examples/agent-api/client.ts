@@ -20,6 +20,7 @@ export type MessageRequest = {
   message: string;      // 1~1,000,000자
   timeoutSec?: number;  // 1~3600. 이 시간 안에 답이 끝나지 않으면 실패
   files?: string[];     // 세션에 미리 올린 첨부 파일 이름, 10개까지
+  cards?: boolean;      // true면 이 턴에서 card 사건을 보여 주고 answerCard로 답할 수 있다고 밝힌다(확인 카드). 사람이 붙어 있을 때만 보낸다
 };
 /** 답. 스트림에서는 마지막 done 사건에 실려 온다. stream을 끄면 응답 본문이 이 모양인데 text와 structured만 온다. */
 export type MessageReply<T = unknown> = {
@@ -28,18 +29,35 @@ export type MessageReply<T = unknown> = {
   contextPct?: number | null;                 // 모델 문맥 사용률(%)
   usage?: { input: number; output: number };  // 이 차례에 쓴 토큰
 };
+/**
+ * 확인 카드 사건(카드 하나당 열림 한 번, 닫힘 한 번. 같은 id). 열림에는 카드 내용과 expiresAt(서버 시계)이 오고, 닫힘의 state가 끝난 모양이다.
+ * answered의 picked는 선택지 번호(0부터), text는 직접 입력한 글이다.
+ */
+export type OpenCard =
+  | { type: "card"; id: string; state: "open"; kind: "question"; expiresAt: string; questions: { question: string; options: string[]; multiple: boolean }[] }
+  | { type: "card"; id: string; state: "open"; kind: "approval"; expiresAt: string; title: string; rows: { name: string; value: string }[]; note?: string };
+export type CardEvent =
+  | OpenCard
+  | { type: "card"; id: string; state: "answered"; answers: { picked: number[]; text: string }[] }
+  | { type: "card"; id: string; state: "approved" | "no_answer" | "cancelled" }
+  | { type: "card"; id: string; state: "rejected"; reason: string };
+/** 카드에 대한 답 본문(POST …/card). 질문 카드는 answers만, 승인 카드는 approve(와 거절할 때 reason)만 */
+export type CardAnswer =
+  | { id: string; answers: { picked: number[]; text: string }[] }
+  | { id: string; approve: boolean; reason?: string };
 /** 스트림 사건: `data: <JSON>` 한 줄이 사건 하나. done이나 error가 마지막이다. */
 export type AgentEvent =
   | { type: "text"; delta: string }
   | { type: "tool_start"; name: string; args?: unknown }
   | { type: "tool_end"; name: string; ok: boolean; error?: string }  // error: ok가 false일 때 도구가 낸 실패 글(2000자에서 자르고 "…")
   | ({ type: "done" } & MessageReply)
-  | { type: "error"; message: string; status?: number };
+  | { type: "error"; message: string; status?: number }
+  | CardEvent;  // cards: true로 밝힌 턴에서만 온다(붙는 스트림에서는 밝히지 않아도 온다)
 /**
  * 도는 답에 붙은 스트림의 사건(GET /v1/sessions/<프로파일>/<세션>/stream). 글·도구 사건은 메시지 스트림과 같고 done·error는 없다.
  * gap: 기록이 길어(2 MiB) 앞부분을 버렸다(맨 앞에 한 번). end: 그 턴이 끝났다(마지막). 답의 마지막 모양(사용량, 오류)은 기록을 다시 읽어 얻는다.
  */
-export type AttachEvent = Extract<AgentEvent, { type: "text" | "tool_start" | "tool_end" }> | { type: "gap" } | { type: "end" };
+export type AttachEvent = Extract<AgentEvent, { type: "text" | "tool_start" | "tool_end" | "card" }> | { type: "gap" } | { type: "end" };
 // ---- 자료 라이브러리 (GET /v1/library...) ----
 export type LibraryCategory = { name: string; description: string; kind: "lot" | "library" | "code"; wiki: boolean };
 /** pages: log.md를 뺀 위키 페이지 수. 읽지 못하면 null(code 카테고리는 항상 null) */
@@ -155,6 +173,14 @@ export function agentClient(o: { url: string; key: string }) {
       if (done === undefined) throw new ApiError(502, "stream ended without an answer");
       return done;
     },
+    /** 세션 상태. running: 답이 도는 중. card: 답을 기다리는 카드(열림 사건. running이 참일 때만 있다). 화면을 다시 열 때 기다리는 카드를 찾는 데 쓴다 */
+    status: (s: { profile: string; id: string }) => json<{ running: boolean; card?: OpenCard }>("GET", at(s)),
+    /**
+     * 확인 카드에 답한다(POST …/card, 204). 세션의 주인만 답할 수 있다(관리자도 다른 사람 세션은 403 forbidden).
+     * 400 answer does not match the card, 404 card not found, 409 card already answered, 410 card expired는 ApiError다.
+     * 카드가 닫혔는지는 이 호출이 아니라 스트림의 card 사건으로 안다.
+     */
+    answerCard: async (s: { profile: string; id: string }, answer: CardAnswer) => { await call("POST", `${at(s)}/card`, answer); },
     /**
      * 세션의 기록(Pi의 메시지 목록). 답이 도는 중이면 그 답이 끝날 때까지 기다린다.
      * live: 답이 끝나기를 기다리지 않고 지금까지를 준다(끝난 메시지까지. 흘러나오는 중인 글은 없으니 attach로 받는다). 에이전트가 뜨는 중이면

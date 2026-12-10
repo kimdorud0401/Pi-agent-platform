@@ -3526,7 +3526,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
   - `source`: `registry`(등록부) 또는 `file`(관문에 `CODE_REPOS_FILE`이 있음. 화면은 읽기 전용이고 `PUT`은 409). `file`은 읽은 파일의 경로입니다.
   - `repos`: 파일의 항목. `source`가 `file`이면 각 `url`을 처음 `?`나 `#` 앞에서 자르고 `?…`를 붙여 보여 줍니다(손으로 쓴 주소에 토큰이 붙어 있을 수 있어서). 파일과 에이전트 서버가 쓰는 주소는 그대로입니다.
   - `local`: 관문의 `CODE_LOCAL_REPOS`가 `true`인지.
-  - `error`: 파일을 읽지 못했거나 틀렸을 때 `<글머리>: <이유>`(`code-repos.json: not valid JSON`, `code-repos.json: file is larger than 1 MiB`, `code-repos.json: at most 50 items`, `CODE_REPOS_FILE: unreadable` 등. 경로와 주소는 싣지 않습니다). 이때 `repos`는 `[]`입니다. 등록부의 항목 하나가 규칙에 걸려도 파일 전체가 `error`입니다(에이전트 서버는 그 항목만 뺍니다).
+  - `error`: 파일을 읽지 못했거나 틀렸을 때 `<글머리>: <이유>`(`code-repos.json: not valid JSON`, `code-repos.json: file is larger than 1 MiB`, `code-repos.json: at most 50 items`, `CODE_REPOS_FILE: unreadable` 등. 경로와 주소는 싣지 않습니다). 이때 `repos`는 `[]`입니다. 등록부의 항목 하나가 기본 규칙(이름, 빈 주소·브랜치, 인증 정보가 든 주소, 겹치는 이름)에 걸려도 파일 전체가 `error`입니다(에이전트 서버는 그 항목만 뺍니다). 주소 규칙(방식·호스트·`?`·`#`·폴더·길이)과 브랜치 이름 규칙에만 걸린 항목은 `GET`이 검사하지 않아 표에 그대로 보이고, 에이전트 서버만 그 항목을 빼고 `left out` 줄을 남깁니다.
   - `servers`: 살아 있는 에이전트 서버마다 `/internal/health`의 `code`(7장). 2초 안에 답하지 않았거나 `code`가 없는 옛 서버는 빠지고, 서버 등록 폴더(`<NFS>/agent/servers/`)를 읽지 못하면 `[]`입니다.
 - `CODE_REPOS_FILE`이 없는 에이전트 서버가 세션을 시작할 때와 요청마다 다시 읽습니다. 파일이 없으면 빈 목록이고 기록을 남기지 않습니다. 항목 하나가 규칙에 걸리면 그 항목만 빼고(`left out` 줄) 나머지를 씁니다. 파일 전체가 읽을 수 없거나 JSON 배열이 아니거나 객체가 아닌 항목이 있거나 1 MiB·50개를 넘으면 마지막으로 읽은 올바른 내용을 씁니다.
 - 원격에 닿는 git 명령(복제와 두 가지 받아 오기)은 `GIT_ALLOW_PROTOCOL=https:http:ssh`(`CODE_LOCAL_REPOS=true`면 `:file`을 더함)로 부릅니다. 서버 계정의 git 설정에 `url.<주소>.insteadOf` 같은 바꿔 쓰기가 있어 받은 주소가 로컬 폴더나 다른 방식으로 바뀌면 git이 `transport '<방식>' not allowed`로 거절합니다. `CODE_REPOS_FILE`을 읽는 서버에는 이 값을 주지 않습니다(전과 같음).

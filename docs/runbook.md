@@ -91,6 +91,7 @@
 | 세션 묶음 | 한 사용자가 한 프로파일 안에서 세션을 모아 두는 이름 붙은 단위. 워크스페이스를 가지면 그 묶음에서 만드는 세션의 워크스페이스가 됩니다(11장 "참고: 세션 묶음") |
 | 코드 저장소 | 세션이 `code_at` 도구로 읽는 git 저장소(20장) |
 | 코드 저장소 등록부 | 관리 화면 **코드 저장소**가 쓰는 저장소 목록 파일(`registry/code-repos.json`). `CODE_REPOS_FILE`이 없는 에이전트 서버가 읽습니다(20장) |
+| PR 리뷰 연결 목록 | 관리 화면 **코드 저장소**의 "PR 리뷰 연결"이 쓰는, 어느 GitHub 저장소의 PR을 어느 프로파일로 리뷰할지 정한 파일(`registry/review-repos.json`). `REVIEW_REPOS_FILE`이 없는 리뷰 연결 서비스가 읽습니다(22장) |
 | 스크립트 묶음, `run_script` | 스크립트 뿌리(`SCRIPT_ROOT`) 바로 아래 폴더 하나가 묶음입니다. 프로파일에 배정한 묶음의 스크립트를 세션이 `run_script` 도구로 서버에서 실행합니다(23장) |
 | PR, `code_pr` | PR(풀 리퀘스트)은 한 브랜치의 변경을 다른 브랜치에 합쳐 달라는 요청입니다. `code_pr`은 PR의 코드와 변경분을 읽기 전용 폴더로 주는 세션 도구입니다(20장) |
 | 리뷰 연결 | GitHub PR을 자동으로 리뷰시키고 결과를 PR 댓글로 쓰는 별도 프로그램(`src/review-bridge/main.ts`, 22장) |
@@ -309,6 +310,12 @@
     mkdir -p <NFS>/agent/review && chown <리뷰 계정> <NFS>/agent/review
     ```
     서비스는 그 안에 `seen/`을 만들어 웹훅 전달 ID를 남깁니다. 관문과 에이전트 서버는 이 폴더를 쓰지도 읽지도 않습니다. 이 명령은 실제 Linux NFS에서 확인하지 않았습니다.
+    PR 리뷰 연결 목록을 관리 화면에서 정하면(`REVIEW_REPOS_FILE`을 쓰지 않으면) 서비스 계정이 `registry/review-repos.json`을 읽어야 합니다. 6단계의 `registry/`에 읽기를 더합니다.
+    ```sh
+    setfacl -m u:<리뷰 계정>:rX <NFS>/agent/registry && setfacl -d -m u:<리뷰 계정>:rX <NFS>/agent/registry
+    setfacl -m u:<리뷰 계정>:r <NFS>/agent/registry/review-repos.json 2>/dev/null || true # 이미 만든 파일
+    ```
+    이 명령도 실제 Linux NFS에서 확인하지 않았습니다.
 
 14. 확장 보관함 폴더(3장 "참고: 확장 보관함")에 권한을 줍니다. 6단계의 `registry/`와 같은 모델입니다.
     ```sh
@@ -350,6 +357,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | 관리 화면에서 프로파일 만들기·저장이 500 `internal error` | `gw`에게 `profiles/` 쓰기 권한이 없습니다 | 3단계를 다시 실행합니다 |
 | 관리 화면의 라이브러리 저장이 500 `library registry is not writable` | `gw`에게 `registry/` 쓰기 권한이 없습니다 | 6단계를 다시 실행합니다(21장) |
 | 관리 화면의 코드 저장소 저장이 500 `code repository registry is not writable` | 위와 같습니다 | 6단계를 다시 실행합니다(20장) |
+| 관리 화면 "PR 리뷰 연결" 저장이 500 `review repository registry is not writable` | 위와 같습니다 | 6단계를 다시 실행합니다(22장) |
 | 확장 올리기가 500, 설치 상태가 "설치하지 못했습니다(EACCES)." 같은 실패, 또는 에이전트 서버 로그에 `extension "<이름>" skipped: meta.json을 읽지 못했습니다(EACCES)` | `gw`에게 `extension-library/` 쓰기가 없거나 `agent`에게 읽기가 없습니다 | 14단계를 다시 실행합니다 |
 | 저장은 되는데 에이전트가 프로파일을 읽지 못함 | 폴백 그룹 방식에서 `gw`가 그룹에 없거나 umask가 027이 아닙니다 | 위 폴백 방식의 1~3단계를 확인합니다 |
 | `getfacl` 결과에 `user:gw:rw-`가 없고 `#effective`가 좁음 | 마스크(`m::`)는 계정별 권한의 상한선입니다. 이 값이 좁아서 준 권한이 실제로는 적용되지 않습니다 | 마스크를 `m::rwX`로 다시 줍니다(아래 참고) |
@@ -366,7 +374,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `servers/` | 에이전트 서버 | 관문 |
 | `lots/` | 로그 구조화 서비스(`wiki/`, `state.json`, `lease.json.<n>`. 예전 방식의 `summary.md`·`index.jsonl`) | 에이전트 서버 |
 | `library/` (`<카테고리>/<항목>/`: `lots/`와 같은 구조. 21장) | 로그 구조화 서비스(에이전트 서버는 세션을 시작할 때 `<카테고리>/` 폴더만 만듭니다) | 에이전트 서버, 관문(라이브러리 화면) |
-| `registry/` (`library.json`: 자료 라이브러리 등록부. 21장. `code-repos.json`: 코드 저장소 등록부. 20장) | 관문(관리 화면의 저장. `registry/` 폴더 쓰기가 필요합니다), ops(손으로) | 로그 구조화 서비스, 에이전트 서버, 관문. 세션은 읽지도 쓰지도 못합니다(허용 목록에도 컨테이너 연결에도 없음) |
+| `registry/` (`library.json`: 자료 라이브러리 등록부. 21장. `code-repos.json`: 코드 저장소 등록부. 20장. `review-repos.json`: PR 리뷰 연결 목록. 22장) | 관문(관리 화면의 저장. `registry/` 폴더 쓰기가 필요합니다), ops(손으로) | 로그 구조화 서비스, 에이전트 서버, 관문, 리뷰 연결(`review-repos.json`. `REVIEW_REPOS_FILE`이 없을 때). 세션은 읽지도 쓰지도 못합니다(허용 목록에도 컨테이너 연결에도 없음) |
 | `auth/` (`keys.json`, `users.json`, `model-servers.json`, `mcp-servers.json`, `limits.json`, `subscriptions.json`: 구독 로그인의 토큰. 3장 "참고: 구독 로그인", `profile-secrets.json`: 프로파일의 비밀 환경 변수. 3장 "참고: 프로파일 환경 변수와 실행 경로") | 관문 | 관문만 |
 | `audit/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
 | `feedback/` (`<날짜>-<호스트-포트>.jsonl`) | 관문 | 관문만(`agent` 계정은 접근 없음) |
@@ -3083,7 +3091,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `session-groups/` | 사용자별 세션 묶음(이름과 워크스페이스. 11장). 잃으면 묶음만 없어지고 세션은 묶음 없는 세션으로 보입니다 |
 | `systems.json` | 로그 구조화 서비스의 시스템 목록(14장). 없으면 건너뜁니다 |
 | `lots/` | 구조화 결과(`wiki/`, `state.json`). `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`로 옮겼으면(14장 "위키 저장 위치 바꾸기") 옮긴 폴더를 따로 백업합니다. `<NFS>/agent/` 밖일 수 있습니다 |
-| `registry/`, `library/` | 코드 저장소 등록부(`registry/code-repos.json`)와 자료 라이브러리의 등록부(`registry/library.json`. 관리 화면이나 손으로 쓴 파일이라 원본에서 다시 만들 수 없습니다)와 카테고리별 구조화 결과(`<카테고리>/<항목>/wiki/`, `state.json`). 쓰지 않으면 없습니다(21장) |
+| `registry/`, `library/` | 코드 저장소 등록부(`registry/code-repos.json`), PR 리뷰 연결 목록(`registry/review-repos.json`. 22장)과 자료 라이브러리의 등록부(`registry/library.json`. 관리 화면이나 손으로 쓴 파일이라 원본에서 다시 만들 수 없습니다)와 카테고리별 구조화 결과(`<카테고리>/<항목>/wiki/`, `state.json`). 쓰지 않으면 없습니다(21장) |
 | `bridge/` | 메신저 연결 상태(`conversations/`, `seen/`). 메신저를 쓸 때만 있습니다 |
 | `review/` | 리뷰 연결의 `seen/`(받은 웹훅 전달 ID). PR 자동 리뷰를 쓸 때만 있습니다. 잃으면 7일 안의 같은 전달을 다시 처리할 수 있을 뿐입니다 |
 | `audit/`, `usage/`, `feedback/` | 감사 로그, 사용량(하루 한도 계산에 쓰임), 답 평가 |
@@ -3109,7 +3117,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `BRIDGE_KEY` | 메신저 연결(관문이 발급한 키 원문) | 메신저가 관문에 인증하지 못합니다. 원문을 잃었으면 새 키를 발급해 넣습니다 |
 | `BRIDGE_WEBHOOK_SECRET` | 메신저 연결과 메신저(같은 값) | 서명이 맞지 않아 웹훅이 401이 됩니다. 새 값을 양쪽에 넣습니다 |
 | `BRIDGE_SEND_TOKEN` | 관문과 메신저 연결(같은 값, 예약을 메신저로 보낼 때만) | 예약의 답이 메신저로 가지 않고 실행 기록에 `messenger bridge answered 401`이 남습니다. 새 값을 양쪽에 넣고 다시 시작합니다 |
-| `REVIEW_KEY`, `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, `REVIEW_TRIGGER_KEY`, `REVIEW_REPOS_FILE`과 그 파일 | 리뷰 연결(22장) | 키는 새로 발급, 토큰은 봇 계정으로 새로 만들고, 비밀은 GitHub 웹훅이나 Actions 시크릿과 함께 바꿉니다 |
+| `REVIEW_KEY`, `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, `REVIEW_TRIGGER_KEY`, `REVIEW_REPOS_FILE`과 그 파일(쓸 때만. 관리 화면 목록은 `registry/`에 있습니다) | 리뷰 연결(22장) | 키는 새로 발급, 토큰은 봇 계정으로 새로 만들고, 비밀은 GitHub 웹훅이나 Actions 시크릿과 함께 바꿉니다 |
 | `CONTAINER_*` | 에이전트 서버(`CONTAINER_RUNTIME`, `CONTAINER_IMAGE`, `CONTAINER_NETWORK`, `CONTAINER_USER`, `CONTAINER_MEMORY`, `CONTAINER_PIDS`, `CONTAINER_EXTRA_ARGS`) | 비밀은 아니지만 설정 값이라 함께 적어 둡니다(13장) |
 
 그 밖의 환경 변수(`NFS_ROOT`, `LOG_ROOT`, `PUBLIC_URL`, `ADVERTISE_ADDR`, `CODE_REPOS_FILE`과 그 파일 등)도 4장의 실행 설정과 함께 보관합니다.
@@ -3413,6 +3421,8 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 저장소 목록을 두는 방법은 둘입니다.
 - **관리 화면 코드 저장소(기본)**: 관리 메뉴 "에이전트 설정"의 **코드 저장소**에서 더하고 고치고 지웁니다. 관문이 `<NFS>/agent/registry/code-repos.json`(코드 저장소 등록부)에 쓰고, `CODE_REPOS_FILE`이 없는 에이전트 서버가 이 파일을 읽습니다. 서버를 다시 시작하지 않고 새 세션부터 반영됩니다.
 - **`CODE_REPOS_FILE`(예전 방식)**: 설정 파일에 경로를 적으면 그 서버는 그 파일만 읽고 등록부는 보지 않습니다. 관문에도 이 값이 있으면(단일 노드 실행기는 모든 값을 관문에도 넘깁니다) 화면은 그 파일을 읽기 전용으로 보여 줍니다.
+
+같은 화면 아래의 "PR 리뷰 연결" 묶음은 PR 자동 리뷰(22장)의 저장소 목록입니다. 저장은 저장소 표와 따로 하고, `CODE_REPOS_FILE`이 있어도 읽기 전용이 되지 않습니다.
 
 설계는 `docs/superpowers/specs/2026-12-10-code-repos-admin-design.md`에 있습니다.
 
@@ -3983,16 +3993,18 @@ PR 자동 리뷰를 쓸 때만 필요합니다. 쓰지 않으면 건너뜁니다
 - 리뷰 프로파일(`codeRepos`에 대상 저장소, `codePullRequests` 켬, 도구는 `read, grep, find, ls`).
 - 리뷰 프로파일만 허용한 관문 키(`issue-key --subject review-bridge --profiles <리뷰 프로파일>`).
 - GitHub 봇 계정과 그 토큰(대상 저장소의 PR 읽기와 댓글 쓰기).
-- 서비스 계정이 쓸 수 있는 `<NFS>/agent/review/`(1장 13단계).
+- 서비스 계정이 쓸 수 있는 `<NFS>/agent/review/`(1장 13단계)와, 관리 화면 목록을 쓰면 읽을 수 있는 `<NFS>/agent/registry/`(1장 6단계).
 
 ### 순서
 
 `docs/guide-code-review.md`의 "켜는 순서" 1~7을 따릅니다. 서비스 실행은 이렇습니다.
 ```sh
-NFS_ROOT=<NFS> GATEWAY_URL=http://<관문 주소>:<포트> REVIEW_KEY=<인증키> REVIEW_REPOS_FILE=<목록 파일> \
+NFS_ROOT=<NFS> GATEWAY_URL=http://<관문 주소>:<포트> REVIEW_KEY=<인증키> \
 GITHUB_API_URL=https://<GHES 호스트>/api/v3 GITHUB_TOKEN=<봇 토큰> GITHUB_WEBHOOK_SECRET=<32바이트 이상> \
 npm run start:review-bridge
 ```
+- 어느 저장소를 어느 프로파일로 리뷰할지(PR 리뷰 연결 목록)는 관리 화면 **코드 저장소** 아래의 "PR 리뷰 연결"에서 정합니다. 관문이 `<NFS>/agent/registry/review-repos.json`에 쓰고, `REVIEW_REPOS_FILE`이 없는 서비스가 요청마다 읽습니다(다시 시작 없음). 시작할 때 로그에 `review repositories: registry (<n> items)`가 남습니다.
+- 손으로 적은 목록 파일을 쓰려면 `REVIEW_REPOS_FILE=<목록 파일>`을 더합니다. 그러면 그 파일만 읽고, 화면의 목록은 쓰이지 않습니다(관문은 서비스의 이 값을 모르므로 화면은 저장에 성공했다고만 말합니다).
 - 포트는 `0.0.0.0`의 `PORT`(기본 8084)에 엽니다. 로그는 표준 출력에 JSON 한 줄씩 나옵니다.
 - 단일 노드 실행기(16장)는 이 서비스를 띄우지 않습니다.
 - 서비스는 한 대만 띄웁니다(같은 PR의 순서와 겹침 처리는 프로세스 하나 안에서만 맞습니다).
@@ -4014,7 +4026,12 @@ npm run start:review-bridge
 | 웹훅이 200인데 로그에 `webhook body not JSON` | 웹훅의 Content type이 `application/json`이 아닙니다 | Content type을 바꿉니다 |
 | 웹훅이 503 `{"error":"state store unavailable"}` | `<NFS>/agent/review/seen/`에 쓰지 못했습니다 | 1장 13단계의 권한을 봅니다 |
 | 로그 `"result":"ignored","reason":"fork"` | 포크 PR은 자동 리뷰하지 않습니다 | 필요하면 채팅에서 리뷰시킵니다 |
-| 로그 `"result":"failed","reason":"gateway 403"` | 키에 그 프로파일이 없습니다. `REVIEW_REPOS_FILE`의 `profile`은 그 키를 만들 때 준 `--profiles` 안에 있어야 합니다 | 키를 다시 발급하거나 `REVIEW_REPOS_FILE`의 `profile`을 고칩니다 |
+| 로그 `"result":"failed","reason":"gateway 403"` | 키에 그 프로파일이 없습니다. PR 리뷰 연결 목록의 `profile`은 그 키를 만들 때 준 `--profiles` 안에 있어야 합니다 | 키를 다시 발급하거나 목록의 `profile`을 고칩니다 |
+| 시작 로그 `review repositories: registry (0 items)` | 서비스가 관리 화면 목록을 읽는데 비어 있습니다(`REVIEW_REPOS_FILE`을 빠뜨린 설치도 이렇게 뜹니다) | 화면에서 연결을 더하거나, 손으로 적은 파일을 쓰던 설치면 `REVIEW_REPOS_FILE`을 다시 넣습니다 |
+| 시작 로그 `starting with an empty repository list`(`"err":"review-repos.json: <이유>"`) | 관리 화면 목록 파일이 틀렸거나(`cannot read`면 읽지 못함) 빈 목록으로 시작했습니다 | 화면에서 목록을 다시 저장합니다. `cannot read`면 서비스 계정의 `registry/` 읽기 권한을 봅니다 |
+| 화면 저장이 422 `review-repos.json: item <n>: <까닭>` | `<n>`(0부터) 번째 줄이 규칙에 맞지 않습니다. 까닭은 `github must be owner/repository`, `invalid repo name`, `invalid profile name`, `comments must be "summary" or "inline"` 등. 중복은 번호 없이 `review-repos.json: duplicate github "<소유자/저장소>"` | 고쳐서 다시 저장합니다 |
+| 화면 저장이 500 `review repository registry is not writable` | 관문 계정이 `<NFS>/agent/registry/`에 쓰지 못했습니다(관문 로그에 `review repository registry write failed (<코드>)`) | 1장 6단계의 권한을 봅니다 |
+| 화면의 줄 아래 경고(예: "프로파일 <이름>의 PR(병합 전 코드) 읽기가 꺼져 있습니다.") | 그 줄의 리뷰가 돌 수 없습니다. 저장은 되었습니다 | 문구대로 프로파일이나 코드 저장소를 고칩니다 |
 | 로그 `"result":"failed","reason":"tool error"` | 에이전트가 `code_pr`이 없거나 오류라고 답했습니다 | 남은 세션의 대화와 에이전트 서버 로그의 `code_pr … error=` 줄을 봅니다 |
 
 ### 참고: 환경 변수
@@ -4023,8 +4040,8 @@ npm run start:review-bridge
 |---|---|---|---|
 | `GATEWAY_URL` | 예 | | 관문 주소. `http://` 또는 `https://` |
 | `REVIEW_KEY` | 예 | | 관문 인증키(subject `review-bridge`, 리뷰 프로파일만 허용) |
-| `NFS_ROOT` | 예 | | 상태 폴더 `<NFS_ROOT>/agent/review/`의 위치 |
-| `REVIEW_REPOS_FILE` | 예 | | 대상 저장소 목록(JSON) 절대 경로. 항목은 `{"github","repo","profile","comments"}`(`comments`는 `summary` 또는 `inline`, 생략하면 `summary`) |
+| `NFS_ROOT` | 예 | | 상태 폴더 `<NFS_ROOT>/agent/review/`의 위치. `REVIEW_REPOS_FILE`이 없으면 관리 화면 목록 `<NFS_ROOT>/agent/registry/review-repos.json`도 여기서 읽습니다 |
+| `REVIEW_REPOS_FILE` | 아니오 | 비움(관리 화면 목록) | 손으로 적은 대상 저장소 목록(JSON) 절대 경로. 항목은 `{"github","repo","profile","comments"}`(`comments`는 `summary` 또는 `inline`, 생략하면 `summary`). 적으면 이 파일만 읽고, 시작할 때 없거나 틀리면 시작하지 않습니다. 비우면 관리 화면 목록을 읽습니다(없으면 빈 목록, 틀리면 기록을 남기고 빈 목록, 항목 200개까지) |
 | `GITHUB_API_URL` | 예 | | 예: `https://ghe.example/api/v3`. `https://`만(시험용 `http://127.0.0.1`, `http://localhost`는 허용) |
 | `GITHUB_TOKEN` | 예 | | 리뷰 봇 계정의 토큰 |
 | `GITHUB_WEBHOOK_SECRET` | 둘 중 하나 이상 | | 있으면 웹훅 입구를 엽니다. 32바이트 이상 |

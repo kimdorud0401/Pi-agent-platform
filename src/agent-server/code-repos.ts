@@ -2,37 +2,18 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { access, mkdir, open, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { assertName } from "../shared/names.ts";
 import { readJson, withLock, writeJson } from "../shared/json-file.ts";
+import { checkManagedRepo, parseCodeRepos, type CodeRepo } from "../shared/code-repos.ts";
 
-export type CodeRepo = { name: string; url: string; branch: string };
+export { parseCodeRepos, type CodeRepo };
 export class CodeError extends Error {}
-
-export function parseCodeRepos(text: string): CodeRepo[] {
-  const bad = (why: string): never => { throw new Error(`CODE_REPOS_FILE: ${why}`); };
-  let v: unknown;
-  try { v = JSON.parse(text); } catch { return bad("not valid JSON"); }
-  if (!Array.isArray(v)) return bad("must be an array");
-  const seen = new Set<string>();
-  return v.map((it, i) => {
-    if (typeof it !== "object" || it === null || Array.isArray(it)) return bad(`item ${i} must be an object`);
-    const { name, url, branch } = it as Record<string, unknown>;
-    if (typeof name !== "string") return bad(`item ${i}: name must be a string`);
-    try { assertName("repository", name); } catch (e: any) { return bad(`item ${i}: ${e.message}`); }
-    if (typeof url !== "string" || !url) return bad(`item ${i}: url must be a non-empty string`);
-    // A password or token in the url would end up in shared storage and logs; the message does not echo the url.
-    // http(s): any userinfo may be a token; other schemes: only user:secret (ssh://git@host stays valid).
-    if (/^https?:\/\/[^/?#]*@/i.test(url) || /^[a-z][a-z0-9+.-]*:\/\/[^/?#@]*:[^/?#@]*@/i.test(url)) return bad(`item ${i}: url must not contain credentials`);
-    if (typeof branch !== "string" || !branch) return bad(`item ${i}: branch must be a non-empty string`);
-    if (seen.has(name)) return bad(`duplicate name "${name}"`);
-    seen.add(name);
-    return { name, url, branch };
-  });
-}
 
 export type CodeAtResult = { path: string; commit: string; text: string; created: boolean };
 export type CodeReposConfig = {
   file: string; root: string; fetchSec: number; keepDays: number; timeoutSec: number;
+  // the registry the admin screen writes (no CODE_REPOS_FILE): a missing file is an empty list, entries breaking the url rules are left out.
+  // local: CODE_LOCAL_REPOS=true. Absent: the hand-written CODE_REPOS_FILE, read as before.
+  registry?: { local: boolean };
   now: () => number; log: (m: string) => void;
   // test seams: wait for a busy fetch lock, and the rename cleanup uses to move a folder out of at/
   _lockWaitMs?: number; _rename?: typeof rename;
@@ -104,9 +85,19 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
   const atDir = (name: string) => join(dirOf(name), "at");
   const prDir = (name: string) => join(dirOf(name), "pr");
   let lastGood: CodeRepo[] = [];
+  const leftOut = new Set<string>(); // names already logged as left out, so a session start or a call does not repeat the line
 
   const list = async (): Promise<CodeRepo[]> => {
-    try { lastGood = parseCodeRepos(await readFile(cfg.file, "utf8")); } catch (e: any) { cfg.log(`code repos file unreadable, keeping last good: ${e.message}`); }
+    const reg = cfg.registry;
+    try {
+      const text = await readFile(cfg.file, "utf8").catch((e) => { if (reg && e?.code === "ENOENT") return "[]"; throw e; });
+      // The registry folder is written by the gateway account: this server checks the url rules itself.
+      lastGood = parseCodeRepos(text, reg ? "code-repos.json" : undefined).filter((r) => {
+        if (!reg || !checkManagedRepo(r, reg)) return true;
+        if (!leftOut.has(r.name)) { leftOut.add(r.name); cfg.log(`code repository "${r.name}" left out: its url is not allowed here`); }
+        return false;
+      });
+    } catch (e: any) { cfg.log(`code repos file unreadable, keeping last good: ${e.message}`); }
     return lastGood;
   };
 

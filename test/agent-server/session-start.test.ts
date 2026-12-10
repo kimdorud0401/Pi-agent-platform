@@ -189,6 +189,15 @@ test("code_at: 꺼진 경우(빈 codeRepos, 설정 없음, 아는 이름 없음)
   }
 });
 
+test("code_at: git이 없어 꺼진 서버는 코드 저장소를 고른 프로파일에만 한 줄 남긴다", async () => {
+  for (const [extra, n] of [[{ codeRepos: ["r1"] }, 1], [{ codeRepos: [] }, 0]] as const) {
+    const { specOf, logs } = codeSetup(extra);
+    const sp = await specOf({ codeNoGit: true, log: (w) => logs.push(w) });
+    assert.equal(sp.codeAt, undefined);
+    assert.equal(logs.filter((l) => l === "profile p1: code repositories skipped, git is not available on this server").length, n, String(logs));
+  }
+});
+
 test("code_at: 한도 직전(19)에 동시에 두 번 부르면 mayCreate가 참인 호출은 하나", async () => {
   const { specOf, fake, calls } = codeSetup({ codeRepos: ["r1"] });
   const slow = { ...fake, resolve: async (req: any) => { calls.push(req); await sleep(50); return { path: "/x", commit: "c", text: "T", created: true }; } };

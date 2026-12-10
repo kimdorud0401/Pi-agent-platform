@@ -11,7 +11,8 @@ import type { Relay } from "./subscription-relay.ts";
 
 type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "attach" | "scriptBundles" | "tasks" | "setProfileSecrets" | "image">;
 // orchestration: ALLOW_ORCHESTRATION=1 with ALLOW_FREE_PROFILES=1 (health says so, for the gateway's profile save check); absent: health answers as before.
-export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; orchestration?: boolean; logger?: FastifyServerOptions["logger"] };
+// code: where this server reads its code repositories (the admin screen's 코드 저장소 shows it); absent: health has no code.
+export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; orchestration?: boolean; code?: "file" | "registry" | "no-git"; logger?: FastifyServerOptions["logger"] };
 
 const str = { type: "string", minLength: 1, maxLength: 200 } as const;
 const SLOW_READER_MAX = 4 * 1024 * 1024; // bytes an attach stream may hold unsent before its reader is dropped (the gateway has the same)
@@ -92,7 +93,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
     return () => { if (s) manager.setProfileSecrets(req.params.profile, s, rev ?? undefined); };
   };
 
-  app.get("/internal/health", async () => ({ active: manager.activeCount, max: opts.maxActive, ...(opts.orchestration ? { orchestration: true } : {}) }));
+  app.get("/internal/health", async () => ({ active: manager.activeCount, max: opts.maxActive, ...(opts.orchestration ? { orchestration: true } : {}), ...(opts.code ? { code: opts.code } : {}) }));
   // Bundle folder names under this server's SCRIPT_ROOT for the admin screen: names only, never files or README text.
   app.get("/internal/scripts", async () => ({ bundles: await manager.scriptBundles() }));
   app.post<{ Params: { profile: string } }>("/internal/profiles/:profile/restart", async (req) => manager.restartProfile(req.params.profile));

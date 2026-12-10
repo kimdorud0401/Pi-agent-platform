@@ -29,7 +29,8 @@ export type StartConfig = {
   cliPathFor?: (profile: Profile) => string;
   container?: ContainerSetup; // from the environment; absent or incomplete: container profiles answer 422
   log?: (warning: string) => void; // operator-facing warnings
-  codeRepos?: CodeRepos; // from CODE_REPOS_FILE; absent: no profile gets code_at
+  codeRepos?: CodeRepos; // from CODE_REPOS_FILE or the registry (code-repos.json); absent: no profile gets code_at
+  codeNoGit?: boolean; // the registry would be read but git is missing: a profile with codeRepos gets a warning
   library?: Library; // from LIBRARY_ROOTS; absent: sessions read lot data only
   scriptRoot?: string; // SCRIPT_ROOT (default <NFS_ROOT>/agent/run_script); not a root of any guarded session (a free profile's session reaches it); absent: no script bundles, no tool, no block
   scriptTimeoutSec?: number; // SCRIPT_TIMEOUT_SEC; absent: 300
@@ -114,6 +115,7 @@ export function createSessionStart(cfg: StartConfig) {
     // Without a SYSTEM.md on Pi < 1.5 the [코드] block cannot be written, so the tool would be given without the repository names: no code feature then.
     const codeOff = !!cfg.codeRepos && profile.codeRepos.length > 0 && !promptFile;
     if (codeOff) cfg.log?.(`profile ${profile.name}: code repositories skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [코드] instructions`);
+    if (cfg.codeNoGit && !cfg.codeRepos && profile.codeRepos.length) cfg.log?.(`profile ${profile.name}: code repositories skipped, git is not available on this server`);
     const known = cfg.codeRepos && profile.codeRepos.length && !codeOff ? await cfg.codeRepos.names() : [];
     const codeNames: string[] = [];
     for (const n of profile.codeRepos) if (cfg.codeRepos && !codeOff && !known.includes(n)) cfg.log?.(`profile ${profile.name}: code repository "${n}" is not configured on this server`);

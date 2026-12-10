@@ -6,7 +6,7 @@ import { changedValues, dirtyGroups, hintText, quietPolls, restartText, SETTLED_
 import { setUnsaved } from "./unsaved.ts";
 
 // Same shape as SettingsView in src/gateway/settings.ts (the screen holds no key list of its own).
-type Item = { key: string; kind: "edit" | "file" | "secret"; label: string; help: string; type: "int" | "number" | "bool" | "name" | "text"; min?: number; max?: number; def?: number | string; shownDef?: string; unit?: string; value?: string; set?: boolean; invalid?: string };
+type Item = { key: string; kind: "edit" | "file" | "secret"; label: string; help: string; type: "int" | "number" | "bool" | "name" | "url" | "text"; min?: number; max?: number; def?: number | string; shownDef?: string; unit?: string; value?: string; set?: boolean; invalid?: string };
 type View = { managed: boolean; restartNeeded: boolean; drains: boolean; rolledBack?: { at: string; rejected: string }; groups: { id: string; label: string; items: Item[] }[] };
 
 const valuesOf = (v: View) => Object.fromEntries(v.groups.flatMap((g) => g.items.filter((i) => i.kind === "edit").map((i) => [i.key, i.value ?? ""])));

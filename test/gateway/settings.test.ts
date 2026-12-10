@@ -191,3 +191,20 @@ test("설정: 실행기와의 통로가 닫힌 뒤의 다시 시작 요청은 �
   assert.equal(out.trim(), "alive");
   assert.match(err, /restart request failed/);
 });
+
+test("설정: npm 레지스트리는 http(s) 주소만 저장되고 감사 줄에 전후 값이 남음", async () => {
+  const { e, file, get, put } = await mk();
+  for (const bad of ["ftp://x/", "https://u:p@x/", "https://x/?a=1", "https://x/#f", "x", "https://x/a b"]) {
+    const r = await put({ EXTENSION_NPM_REGISTRY: bad });
+    assert.equal(r.status, 400, bad);
+    assert.match(r.json.error, /^EXTENSION_NPM_REGISTRY: /);
+    assert.equal(readFileSync(file, "utf8"), FILE, bad);
+  }
+  const r = await put({ EXTENSION_NPM_REGISTRY: "http://10.0.0.1:4873/npm/" });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(item(r.json, "EXTENSION_NPM_REGISTRY").kind, "edit");
+  assert.equal(item(await get(), "EXTENSION_NPM_REGISTRY").value, "http://10.0.0.1:4873/npm/");
+  assert.match(readFileSync(file, "utf8"), /^EXTENSION_NPM_REGISTRY=http:\/\/10\.0\.0\.1:4873\/npm\/$/m);
+  const line = (await e.auditLines()).filter((l) => l.route === "/v1/admin/settings" && l.method === "PUT" && l.target)[0]!;
+  assert.equal(line.target, "EXTENSION_NPM_REGISTRY: (기본값) → http://10.0.0.1:4873/npm/");
+});

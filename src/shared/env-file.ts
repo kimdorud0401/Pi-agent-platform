@@ -1,7 +1,8 @@
 import { parseEnv } from "node:util";
 
 const BOM = /^\uFEFF/;
-const SAFE = /^[A-Za-z0-9._-]+$/;
+// ":/%~@" let an http(s) address through (EXTENSION_NPM_REGISTRY); none of them is special to the parser, and "#", quotes and spaces still are not.
+export const SAFE = /^[A-Za-z0-9._:/%~@-]+$/;
 
 /** The active KEY=VALUE pairs of a settings file, read as the runner (tools/single-node.mjs) reads it. */
 export function readKeys(text: string): Record<string, string> {

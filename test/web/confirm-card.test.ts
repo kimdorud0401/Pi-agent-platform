@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { answerBody, answerError, applyEvent, approveBody, clock, closing, collapsed, complete, drafts, dropOpen, hasOpen, parseEvent, parseSpec, pick, rejectBody, resultOf, settle, tabTitle, typeText } from "../../web/src/confirm-card.ts";
+import { answerBody, answerError, applyEvent, approveBody, clock, closing, collapsed, complete, drafts, hasOpen, parseEvent, parseSpec, pick, reconcile, rejectBody, resultOf, settle, tabTitle, typeText, withOpen } from "../../web/src/confirm-card.ts";
 import type { CardLine, CardSpec } from "../../web/src/confirm-card.ts";
 
 const Q: CardSpec = { kind: "question", questions: [{ question: "브랜치?", options: ["main", "release"], multiple: false }, { question: "무엇을?", options: ["a", "b", "c"], multiple: true }] };
@@ -113,8 +113,39 @@ test("applyEvent: 열림은 한 번만, 닫힘은 같은 id의 줄을 고치고 
   assert.equal(hasOpen(closed), false);
   assert.deepEqual(closed[1]!.card!.result, { state: "approved" });
   assert.equal(applyEvent(closed, { type: "card", id: "zz", state: "cancelled" }), closed);
-  assert.equal(dropOpen(l).length, 1);
-  assert.equal(dropOpen(closed), closed);
+  assert.equal(reconcile(l, undefined).length, 1); // 도는데 상태에 카드가 없다: 다른 곳에서 닫혔다
+  assert.equal(reconcile(closed, undefined), closed);
+});
+
+test("applyEvent: 이미 열린 카드의 열림을 다시 받으면 그 줄(초안 포함)을 그대로 맨 끝으로 옮긴다", () => {
+  const open = parseEvent({ type: "card", id: "c1", state: "open", kind: "approval", expiresAt: "x", title: "t", rows: [] })!;
+  const l = applyEvent<L>([{ role: "user", text: "u" }], open);
+  const after: L[] = [...l, { role: "assistant", text: "a" }];
+  const moved = applyEvent(after, open);
+  assert.deepEqual(moved.map((x) => x.role), ["user", "assistant", "card"]);
+  assert.equal(moved[2], l[1]);
+  const closed = applyEvent(after, { type: "card", id: "c1", state: "approved" });
+  assert.equal(applyEvent(closed, open), closed); // 닫힌 카드는 다시 열리지 않는다
+});
+
+test("reconcile: 상태의 카드 하나에 맞춘다(다른 열린 카드는 지우고, 같은 id면 줄과 초안을 둔다)", () => {
+  const ev = (id: string) => parseEvent({ type: "card", id, state: "open", kind: "approval", expiresAt: "x", title: id, rows: [] })!;
+  let l: L[] = [{ role: "user", text: "hi" }];
+  l = reconcile(l, ev("A")); // 첫 상태 읽기: A가 기다린다
+  const a = l[1];
+  assert.equal(reconcile(l, ev("A")), l); // 같은 카드: 그대로
+  l = reconcile(l, ev("B")); // A는 다른 탭에서 답했고 B가 열렸다
+  assert.deepEqual(l.filter((x) => x.card?.open).map((x) => x.card!.id), ["B"]);
+  assert.ok(!l.includes(a!));
+});
+
+test("withOpen: 도는 턴의 기록 읽기는 열린 카드를 지우지 않고 맨 끝에 둔다", () => {
+  const card: L = { role: "card", text: "t", card: { id: "c1", spec: A, open: true } };
+  const next: L[] = [{ role: "user", text: "q" }];
+  assert.deepEqual(withOpen([{ role: "user", text: "old" }, card], next), [...next, card]);
+  assert.equal(withOpen([{ role: "user", text: "old" }], next), next);
+  const done: L = { role: "card", text: "t", card: { id: "c1", spec: A, result: { state: "approved" } } };
+  assert.equal(withOpen([done], next), next); // 닫힌 카드는 기록이 그린다
 });
 
 test("settle: 결과 없는 기록의 카드는 돌고 있는 턴의 것이 아니면 취소됨", () => {

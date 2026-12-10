@@ -247,3 +247,52 @@ test("sleep: 시간이 되거나 중단되면 풀리고, 어느 쪽이든 신호
   assert.equal(getEventListeners(ac.signal, "abort").length, 0);
   await sleep(10_000, ac.signal); // already aborted: at once
 });
+
+// A waiting card while the seam read waits behind its turn (a live read past its 3 s falls back to the queue): the card must not wait for it.
+const OPEN = { type: "card", id: "c1", state: "open", expiresAt: "2026-12-11T05:30:00.000Z", kind: "approval", title: "지웁니다", rows: [] };
+const SHUT = { type: "card", id: "c1", state: "approved" };
+test("확인 카드: 이음매 읽기가 답하지 않아도 card 사건은 바로 화면에 가고(phase stream), 이음매 뒤에 모아 둔 사건과 함께 한 번 더 간다", async () => {
+  const seam = later();
+  let emit!: (e: unknown) => void, close!: (v: boolean) => void;
+  const r = rig({ histories: [[U("q1")], seam.p, [U("q1"), A("done")]], attaches: [(on) => { emit = on; return new Promise<boolean>((res) => { close = res; }); }] });
+  const p = follow(r.d, new AbortController().signal);
+  await tick(); await tick();
+  emit(text("a")); emit(OPEN);
+  await tick();
+  assert.deepEqual(r.events, [OPEN]); // the text waits for the seam, the card does not
+  assert.deepEqual(r.phases(), ["wait", "stream"]);
+  emit(SHUT); // answered: the turn goes on, so the seam read can come back
+  assert.deepEqual(r.events, [OPEN, SHUT]);
+  seam.release([U("q1")]);
+  await tick(); await tick();
+  assert.deepEqual(r.events, [OPEN, SHUT, text("a"), OPEN, SHUT]); // the buffer, in order
+  close(true);
+  await p;
+  assert.deepEqual(r.finished, [[U("q1"), A("done")]]);
+});
+
+test("확인 카드: 화면 모형(applyEvent, withOpen)으로 보면 열린 카드는 기록 읽기에 지워지지 않고 다시 받아도 하나이며 마지막 줄이다", async () => {
+  const { applyEvent, parseEvent, withOpen } = await import("../../desktop/web/src/confirm-card.ts");
+  const seam = later();
+  let emit!: (e: unknown) => void, close!: (v: boolean) => void;
+  const r = rig({ histories: [[U("q1")], seam.p, [U("q1"), A("done")]], attaches: [(on) => { emit = on; return new Promise<boolean>((res) => { close = res; }); }] });
+  let lines: Line[] = [];
+  r.d.show = (l) => { lines = withOpen(lines, l); };
+  r.d.event = (e) => {
+    const c = parseEvent(e);
+    if (c) lines = applyEvent(lines, c);
+    else if ((e as { type: string }).type === "text") lines = [...lines, A((e as { delta: string }).delta)];
+  };
+  const p = follow(r.d, new AbortController().signal);
+  await tick(); await tick();
+  emit(text("a")); emit(OPEN);
+  await tick();
+  assert.deepEqual(lines.map((l) => l.role), ["user", "card"]); // the display read, then the card at once
+  const shown = lines[1];
+  seam.release([U("q1"), { role: "card", text: "지웁니다", card: { id: "call_1", spec: { kind: "approval", title: "지웁니다", rows: [] } } }]);
+  await tick(); await tick();
+  assert.deepEqual(lines.map((l) => [l.role, l.text]), [["user", "q1"], ["assistant", "a"], ["card", "지웁니다"]]); // cut at the user line, the text before the card, the card last
+  assert.equal(lines[2], shown); // the same line (its draft stays)
+  close(true);
+  await p;
+});

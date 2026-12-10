@@ -19,7 +19,7 @@ import { afterFailure } from "./retry.ts";
 import { toMarkdown, exportName, oneAtATime, withImages } from "./export.ts";
 import { CopyBtn } from "./CopyBtn.tsx";
 import { ConfirmCard } from "./ConfirmCard.tsx";
-import { NO_ANSWER_HINT, TOOL, applyEvent, dropOpen, hasOpen, parseEvent, settle, tabTitle } from "./confirm-card.ts";
+import { NO_ANSWER_HINT, TOOL, applyEvent, hasOpen, parseEvent, reconcile, settle, withOpen, tabTitle } from "./confirm-card.ts";
 import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
@@ -98,11 +98,10 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     if (p && v === "unsure") { setInput(p.message); setFiles(p.files); setErr("전송 여부를 확인할 수 없습니다. 대화를 확인한 뒤 필요하면 다시 보내세요"); }
     else if (p && server[server.length - 1]?.role !== "user") setErr(""); // a question left without an answer keeps the error
   };
-  // A status read: running, and its waiting card shown (the stream sends the same open event again: same id, nothing changes). A running turn
-  // without a card in the status has none open: one still shown was closed elsewhere and the record draws it later.
+  // A status read: running, and the turn's one waiting card (the stream sends the same open event again: same id, nothing changes). Any
+  // other open card was closed elsewhere and goes (the record draws it later); a card already shown keeps its draft.
   const seeCard = (st: { running?: boolean; card?: unknown }): boolean => {
-    const e = st.running === true ? parseEvent(st.card) : undefined;
-    if (e) setLines((l) => applyEvent(l, e)); else if (st.running === true) setLines(dropOpen);
+    if (st.running === true) { const e = parseEvent(st.card); setLines((l) => reconcile(l, e)); }
     return st.running === true;
   };
   useEffect(() => {
@@ -124,7 +123,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
           history: async (signal, wait) => toChat(await readHistory(base, { live: !wait, signal })),
           running,
           event: (e) => { if (live) onEvent(e); },
-          show: (l) => { if (live) setLines(l); },
+          show: (l) => { if (live) setLines((x) => withOpen(x, l)); }, // the card waiting in this turn stays
           finish: (l) => { if (live) synced(l); },
           phase: (p) => { if (live) setPhase(p); },
           sleep,
@@ -253,7 +252,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
   const edit = (text: string) => { const r = redo(text); setInput(r.message); setFiles(r.files); box.current?.focus(); };
   const regenerate = (text: string) => { const r = redo(text); setLines((l) => [...l, { role: "user", text: r.message + (r.files.length ? attachNote(r.files) : "") }]); void send(r); };
   const line = (l: Line, i: number) => {
-    if (l.role === "card" && l.card) return <div key={i} className="msg"><ConfirmCard card={l.card} base={base} /></div>;
+    if (l.role === "card" && l.card) return <div key={l.card.open ? `open-${l.card.id}` : i} className="msg"><ConfirmCard card={l.card} base={base} /></div>;
     if (l.role === "tool") {
       const [cls, word] = toolState(l.text);
       return (

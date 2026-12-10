@@ -142,12 +142,13 @@ export const rejectBody = (id: string, reason: string) => { const r = oneLine(re
 type CardLike = { role: string; text: string; card?: CardLine };
 const cardLine = <L extends CardLike>(c: CardLine): L => ({ role: "card", text: headline(c.spec), card: c }) as L;
 
-// A card event applied to the lines: open adds the card (a second open of the same id changes nothing), a closing event ends it.
+// A card event applied to the lines: open adds the card, a closing event ends it. A second open of a card already shown keeps that
+// line (its draft) and only moves it to the end: an open card is the last line of its turn (a replay may have put events after it).
 // A closing event for a card not shown is dropped (the history draws it).
 export function applyEvent<L extends CardLike>(lines: L[], e: CardEvent): L[] {
   const i = lines.findIndex((l) => l.card?.id === e.id);
   if (e.state === "open") {
-    if (i >= 0) return lines;
+    if (i >= 0) return !lines[i]!.card!.open || i === lines.length - 1 ? lines : [...lines.slice(0, i), ...lines.slice(i + 1), lines[i]!];
     const { type: _t, id, state: _s, expiresAt, ...spec } = e;
     return [...lines, cardLine<L>({ id, spec: spec as CardSpec, open: true, expiresAt })];
   }
@@ -155,8 +156,18 @@ export function applyEvent<L extends CardLike>(lines: L[], e: CardEvent): L[] {
   const c = lines[i]!.card!, { open: _o, ...rest } = c;
   return lines.map((l, j) => (j === i ? { ...l, card: { ...rest, result: closing(c.spec, e) } } : l));
 }
-// An open card the server no longer reports (status without card while the turn runs): it was closed elsewhere, the record will draw it.
-export const dropOpen = <L extends CardLike>(lines: L[]): L[] => lines.some((l) => l.card?.open) ? lines.filter((l) => !l.card?.open) : lines;
+// A status read: the session has at most one waiting card (`open`, the status's card; none while it has none). Any other open card
+// was closed elsewhere (the record draws it later) and goes; the reported one is added, or kept with its draft when already shown.
+export function reconcile<L extends CardLike>(lines: L[], open: CardEvent | undefined): L[] {
+  const stale = (l: L) => l.card?.open === true && l.card.id !== open?.id;
+  const kept = lines.some(stale) ? lines.filter((l) => !stale(l)) : lines;
+  return open ? applyEvent(kept, open) : kept;
+}
+// The lines a history read shows while the turn still runs: the open card stays (the read has only its call, without a result), last.
+export const withOpen = <L extends CardLike>(shown: L[], next: L[]): L[] => {
+  const open = shown.filter((l) => l.card?.open === true);
+  return open.length ? [...next, ...open] : next;
+};
 export const hasOpen = (lines: CardLike[]): boolean => lines.some((l) => l.card?.open === true);
 // Calls from the history without a result: while a turn runs those after the last user line belong to it (the stream or the status
 // brings its card), every other one is a card nobody can answer any more: cancelled.

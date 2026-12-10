@@ -121,8 +121,10 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.get<{ Params: { profile: string } }>("/internal/extra-paths/:profile", async (req) => { names(req.params); return manager.extraPathInfo(req.params.profile); });
   app.get<{ Params: P }>("/internal/sessions/:profile/:id", async (req) => {
     names(req.params);
-    const card = manager.pendingCard(req.params.profile, req.params.id); // the open event of a card waiting in the running turn
-    return { ...(await manager.get(req.params.profile, req.params.id)), running: manager.running(req.params.profile, req.params.id), ...(card ? { card } : {}) }; // true on the lease owner only
+    const meta = await manager.get(req.params.profile, req.params.id);
+    // read together after the await, so one answer never mixes two turns; card: the open event of the running turn's waiting card
+    const running = manager.running(req.params.profile, req.params.id), card = manager.pendingCard(req.params.profile, req.params.id);
+    return { ...meta, running, ...(card ? { card } : {}) }; // running is true on the lease owner only
   });
   // The user's answer to the waiting confirmation card. 204: the card closed (its event went to the turn's streams). Takes no lease.
   app.post<{ Params: P; Body: CardAnswer }>("/internal/sessions/:profile/:id/card", { schema: { body: cardBody }, validatorCompiler: literalTypes }, async (req, reply) => {

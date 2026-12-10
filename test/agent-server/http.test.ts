@@ -629,6 +629,9 @@ test("확인 카드: 상태는 기다리는 카드가 있을 때만 card를 싣�
   f.manager.running = () => true;
   f.manager.pendingCard = (p: string, i: string) => (p === "p1" && i === "s1" ? card : undefined);
   assert.deepEqual(await get(), { ...meta, running: true, card });
+  // The turn ends (its card gone, running false) while the metadata is read: the answer is the state after, never the card of one turn beside the running of the next
+  f.manager.get = async () => { f.manager.running = () => false; f.manager.pendingCard = () => undefined; return meta; };
+  assert.deepEqual(await get(), { ...meta, running: false });
 });
 
 test("확인 카드: POST /card는 본문을 넘기고 204, 스키마 밖은 400, 관리자의 오류는 그 상태와 글", async () => {

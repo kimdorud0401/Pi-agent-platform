@@ -381,6 +381,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
+    v1.post<Params & { Body: object }>("/sessions/:profile/:id/card", { schema: { body: schemas.card } }, async (req, reply) => {
+      const r = await ops.answerCard(ctxOf(req), { ...req.params, body: req.body as object });
+      return reply.code(r.status).send(r.body);
+    });
+
     v1.put<Params & { Body: { model: string } }>("/sessions/:profile/:id/model", { schema: { body: schemas.model } }, async (req, reply) => {
       const r = await ops.setModel(ctxOf(req), { ...req.params, model: req.body.model });
       return reply.code(r.status).send(r.body);
@@ -410,10 +415,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
-    v1.post<Params & { Body: { message: string; stream?: boolean; timeoutSec?: number; files?: string[] } }>(
+    v1.post<Params & { Body: { message: string; stream?: boolean; timeoutSec?: number; files?: string[]; cards?: boolean } }>(
       "/sessions/:profile/:id/messages", { schema: { body: schemas.message } }, async (req, reply) => {
-        const { message, stream, timeoutSec, files } = req.body;
-        const args = { ...req.params, message, ...(timeoutSec ? { timeoutSec } : {}), ...(files?.length ? { files } : {}) };
+        const { message, stream, timeoutSec, files, cards } = req.body;
+        if (cards && !stream && req.headers[AGENT_CALL_HEADER] === undefined) throw fail(400, "cards needs stream: true");
+        const args = { ...req.params, message, ...(timeoutSec ? { timeoutSec } : {}), ...(files?.length ? { files } : {}), ...(cards ? { cards } : {}) };
         if (!stream) {
           const r = await ops.sendMessage(ctxOf(req), args);
           return reply.code(r.status).send(r.body);

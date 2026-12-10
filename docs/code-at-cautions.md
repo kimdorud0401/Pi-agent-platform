@@ -28,12 +28,21 @@
 ## 관리 화면 코드 저장소(등록부)
 
 - **관리자는 서버 계정으로 아무 주소에나 git 접속을 시킬 수 있습니다.**
-  - *무슨 일:* 화면에 적은 주소로 에이전트 서버 계정이 `git clone`·`git fetch`를 합니다. 사내 주소도 됩니다. 화면은 `https://`, `http://`, `ssh://`, `사용자@호스트:경로`만 받고 `ext::`, `file://`, `-`로 시작하는 값, `-`·`[`·`%`로 시작하는 호스트, `?`·`#`이 든 주소는 거절하지만, 어느 호스트로 가는지는 막지 않습니다. IPv6 주소를 그대로 적은 호스트(`[::1]`)도 거절되므로 이름이 있는 호스트를 씁니다. 관리자 권한의 일로 받아들였습니다.
+  - *무슨 일:* 화면에 적은 주소로 에이전트 서버 계정이 `git clone`·`git fetch`를 합니다. 사내 주소도 됩니다. 화면은 소문자 `https://`, `http://`, `ssh://`와 `사용자@호스트:경로`만 받고 `ext::`, `file://`, `-`로 시작하는 값, `A-Za-z0-9._-` 밖의 글자가 든 호스트(`%`, `` ` ``, `$`, `;`, `[` 등)와 `-`로 시작하는 호스트, `?`·`#`이 든 주소는 거절하지만, 어느 호스트로 가는지는 막지 않습니다. 등록부를 읽는 에이전트 서버는 복제와 받아 오기를 `GIT_ALLOW_PROTOCOL=https:http:ssh`(로컬을 받으면 `:file`)로 부르므로, 서버 계정의 git 설정(`url.<주소>.insteadOf`)이 주소를 로컬 폴더 같은 다른 방식으로 바꾸면 git이 거절합니다(`transport 'file' not allowed`). 같은 방식 안에서 다른 호스트로 바꾸는 설정은 막지 않습니다. IPv6 주소를 그대로 적은 호스트(`[::1]`)도 거절되므로 이름이 있는 호스트를 씁니다. 관리자 권한의 일로 받아들였습니다.
   - *알아차리는 법:* 감사 로그에는 저장소 이름 목록만 남고 주소는 남지 않습니다. 주소는 등록부 파일과 각 저장소의 `origin.json`에서 봅니다.
   - *할 일:* 관리자 계정을 좁게 줍니다. 서버 계정의 네트워크와 git 인증을 필요한 저장소로만 엽니다.
 - **`CODE_LOCAL_REPOS=true`인 서버에서는 관리자가 서버의 아무 git 폴더나 세션이 읽게 할 수 있습니다.**
-  - *무슨 일:* 데스크탑 앱이 켜는 값입니다. 켜면 등록부에 절대 경로 폴더(`C:/…`, `/…`)를 적을 수 있고(빗금 두 개로 시작하는 `//…`, `\\…`, `/\…` 같은 네트워크·장치 경로와 `?`·`#`이 든 경로는 받지 않음), 그 폴더의 배포 브랜치가 커밋 폴더로 풀려 세션이 읽습니다.
+  - *무슨 일:* 데스크탑 앱이 켜는 값입니다. 켜면 등록부에 절대 경로 폴더(`C:/…`, `/…`)를 적을 수 있고(빗금 두 개로 시작하는 `//…`, `\\…`, `/\…` 같은 네트워크·장치 경로, `C://…`, 드라이브 다음에 `:`가 또 있는 경로는 받지 않음. `?`·`#`은 폴더 경로에 있어도 됨), 그 폴더의 배포 브랜치가 커밋 폴더로 풀려 세션이 읽습니다.
   - *할 일:* 서버 설치에서는 켜지 않습니다. 관문과 에이전트 서버의 값이 다르면 관문이 받은 폴더를 에이전트 서버가 `code repository "<이름>" left out: its url is not allowed here`로 뺍니다.
+- **`CODE_REPOS_FILE`은 대소문자만 다른 이름을 검사하지 않습니다.**
+  - *무슨 일:* 등록부는 `Api`와 `api`를 같은 이름으로 보고 거절하거나(화면 저장 422 `duplicate name`) 뒤의 것을 뺍니다(`left out: duplicate name "<이름>"`). 손으로 쓴 `CODE_REPOS_FILE`은 예전처럼 대소문자를 가리므로 두 이름을 모두 받고, Windows에서는 둘이 같은 `agent/code/<이름>` 폴더를 씁니다. 그러면 한쪽만 허락된 프로파일이 다른 쪽 사본을 읽고, `origin.json`이 맞지 않는 쪽은 `repository not available`입니다.
+  - *할 일:* `CODE_REPOS_FILE`에 대소문자만 다른 이름을 두지 않습니다.
+- **등록부의 틀린 항목 하나는 그것만 빠집니다.**
+  - *무슨 일:* 등록부 방식의 에이전트 서버는 인증 정보가 든 주소, 틀린 이름·브랜치, 겹치는 이름 같은 항목을 그것만 빼고 나머지를 씁니다(`code repository "<이름>" left out: <까닭>`, 이름이 틀리면 `code repository item <번호> left out: …`). 파일 전체가 틀렸을 때(JSON 배열이 아님, 객체가 아닌 항목, 1 MiB나 50개 초과)만 마지막으로 읽은 올바른 내용을 씁니다. 관리 화면은 같은 등록부를 항목 하나라도 틀리면 파일 전체의 `error`로 보여 주고 표를 비웁니다. 그 상태에서 저장하면 화면에 보이는 줄로 파일 전체가 바뀝니다(`docs/pr-review-cautions.md`).
+  - *할 일:* 손으로 고친 등록부는 화면을 열어 `error`가 없는지 봅니다.
+- **`CODE_REPOS_FILE`의 주소는 화면에 `?`나 `#` 앞까지만 보입니다.**
+  - *무슨 일:* 손으로 쓴 파일에는 `https://h/x?token=…`도 적을 수 있어, 관리 화면(`GET /v1/admin/code-repos`)은 각 주소를 처음 `?`·`#` 앞에서 자르고 `?…`를 붙여 보입니다. 파일과 에이전트 서버가 쓰는 주소는 그대로이고, 토큰은 그 파일과 각 저장소의 `origin.json`에 남습니다.
+  - *할 일:* 토큰은 주소가 아니라 서비스 계정의 git 설정에 둡니다.
 - **git이 없는 서버에서는 조용히 꺼집니다.**
   - *무슨 일:* `CODE_REPOS_FILE`이 없는 에이전트 서버는 git이 없어도 시작하고 코드 읽기만 끕니다.
   - *알아차리는 법:* 서버 기록에 `code repositories are off: git is not available`이 시작 때 한 번, 코드 저장소를 고른 프로파일의 세션이 시작될 때마다 `profile <이름>: code repositories skipped, git is not available on this server`가 남습니다. 화면에 "서버 <주소>에 git이 없어 코드 읽기가 꺼져 있습니다."가 보입니다(그 서버가 살아 있을 때).
@@ -71,7 +80,7 @@
 
 - **프로파일에 적은 저장소 이름이 서버에 없습니다.**
   - *알아차리는 법:* 서버 기록에 `profile <이름>: code repository "<n>" is not configured on this server`가 남습니다.
-  - *할 일:* 프로파일의 "코드 저장소" 이름과 관리 화면 **코드 저장소**(그 서버가 `CODE_REPOS_FILE`을 읽으면 그 파일)의 이름을 맞춥니다. 등록부의 항목이 주소 규칙에 걸려 빠졌으면 `code repository "<n>" left out: its url is not allowed here`도 남습니다.
+  - *할 일:* 프로파일의 "코드 저장소" 이름과 관리 화면 **코드 저장소**(그 서버가 `CODE_REPOS_FILE`을 읽으면 그 파일)의 이름을 맞춥니다. 등록부의 항목이 규칙에 걸려 빠졌으면 `code repository "<n>" left out: its url is not allowed here`(주소)나 `code repository "<n>" left out: <까닭>`(브랜치, 중복 등)도 남습니다.
 - **런타임 버전이 낮고 `SYSTEM.md`가 없습니다.**
   - *무슨 일:* Pi 런타임 버전이 1.5 미만이고 `SYSTEM.md`가 없는 프로파일은 코드 읽기가 켜지지 않습니다. 런타임 버전을 `1`처럼 적은 프로파일도 해당합니다.
   - *알아차리는 법:* 서버 기록에 `profile <이름>: code repositories skipped, runtime below Pi 1.5 without SYSTEM.md cannot carry the [코드] instructions`가 남습니다.
@@ -136,7 +145,7 @@
 - Linux에서만 도는 시험도 통과했습니다. 저장소에 커밋된 심볼릭 링크는 파일로 풀려 `repo.git` 내용을 읽을 수 없고, 줄 끝은 호스트 git 설정과 상관없이 그대로입니다.
 - 코드 저장소 등록부(2026-12-10, Windows 11): 관문의 `GET`·`PUT /v1/admin/code-repos`(읽기, 저장, 409, 422, 감사에 이름만, 오류 글에 주소 없음), 에이전트 서버의 등록부 읽기(없는 파일, 규칙에 걸린 항목 빼기와 한 번만 남기기, 깨진 파일), 주소 규칙, 실제 `main.ts`를 `PATH`에 git이 없게 띄워 시작하고 health `code`가 `no-git`인 것, `CODE_REPOS_FILE`이 있는데 git이 없으면 예전처럼 시작하지 않는 것을 자동 시험으로 확인했습니다(`test/gateway/code-repos.test.ts`, `test/agent-server/code-repos-registry.test.ts`, `test/shared/code-repos.test.ts`).
 - 등록부 폴더에 쓸 수 없을 때 저장이 500 `code repository registry is not writable`이고 오류 글에 경로가 없는 것(`test/gateway/code-repos.test.ts`). 시험은 `registry/` 자리에 일반 파일을 두어 쓰기를 실패시키므로 Windows와 Linux 모두에서 돕니다. 실제 권한 거부(`EACCES`)로 실패하는 경우는 같은 경로로 처리되지만 따로 시험하지 않았습니다.
-- 리뷰에서 찾은 주소 규칙의 구멍(2026-12-10): `local`에서 `/\host\share`, `-`·`[`·`%`로 시작하는 호스트, `ssh://user%3Apass@…`, `?`·`#`, git이 받지 않는 브랜치 이름이 이제 거절되는 것, 2000자를 넘는 주소가 인증 정보 정규식에 닿지 않는 것, `CODE_REPOS_FILE`의 인증 정보 검사가 예전과 같은 주소를 받고 거절하면서(짧은 문자열 전부를 예전 정규식과 비교) 선형으로 도는 것, 고쳤다가 다시 틀린 항목을 다시 남기는 것(`test/shared/code-repos.test.ts`, `test/gateway/code-repos.test.ts`, `test/agent-server/code-repos-registry.test.ts`).
+- 리뷰에서 찾은 주소 규칙의 구멍(2026-12-10): `local`에서 `/\host\share`, `-`·`[`·`%`로 시작하는 호스트, `ssh://user%3Apass@…`, `?`·`#`, git이 받지 않는 브랜치 이름이 이제 거절되는 것, 인증 정보 정규식이 10만 자 주소에도 선형인 것(등록부의 길이 우회는 최종 리뷰 뒤 지웠습니다), `CODE_REPOS_FILE`의 인증 정보 검사가 예전과 같은 주소를 받고 거절하면서(짧은 문자열 전부를 예전 정규식과 비교) 선형으로 도는 것, 고쳤다가 다시 틀린 항목을 다시 남기는 것(`test/shared/code-repos.test.ts`, `test/gateway/code-repos.test.ts`, `test/agent-server/code-repos-registry.test.ts`).
 
 ## 확인하지 않은 것
 
@@ -149,6 +158,7 @@
 - 서버가 내려갈 때 돌고 있던 git이 실제로 함께 끝나는지. 끝내는 함수만 테스트했습니다.
 - 서버 계정의 전역 git 설정이 코드를 푸는 과정에 끼어드는지.
 - 관리 화면에서 서버가 거절하는 값(이름 규칙 위반, 21개 이상)을 넣었을 때의 오류 표시.
+- 최종 리뷰 뒤 고친 것(2026-12-10) 가운데 브라우저와 실제 서버로 보지 않은 것: 저장하는 동안 표가 막히는지(소스 글에 `<fieldset disabled={busy}>`가 표와 버튼을 감싸는지만 시험), 위 표 저장 뒤 "PR 리뷰 연결"의 경고가 실제로 바뀌는지(도우미 함수만 시험), Linux의 `git check-ref-format`(Windows의 git 2.54와만 맞춰 봄), 실제 사내 git 서버에서 `GIT_ALLOW_PROTOCOL`이 https·ssh 복제를 막지 않는지(로컬 임시 저장소와 `insteadOf`로만 시험), 오래된 git(`GIT_ALLOW_PROTOCOL`은 git 2.6.1에 들어왔습니다. 2.54에서만 시험). 자동 시험으로 확인한 것: 호스트 허용 목록과 거절 예, 로컬 폴더의 `?`·`#`과 `:` 규칙, 브랜치 표를 실제 `git check-ref-format --branch`와 대조, 대소문자만 다른 이름, 항목 하나만 빼기(처음 읽기 포함), 1 MiB·50개, `insteadOf`로 바뀐 주소를 복제와 두 받아 오기가 거절하고 `CODE_REPOS_FILE` 방식은 그대로 받는 것, `CODE_REPOS_FILE` 주소 가리기, 서버 등록 폴더를 읽지 못할 때 `servers: []`.
 
 ## 흔들리는 테스트
 

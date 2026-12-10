@@ -1304,7 +1304,8 @@ curl -s $GW/v1/sessions/<프로파일>/<ID>/tasks -H "Authorization: Bearer $KEY
    ```sh
    curl -H "x-internal-token: <비밀값>" http://<서버>/internal/health
    ```
-   `{"active":0,"max":50}`처럼 지금 떠 있는 Pi 수와 상한이 나오면 됩니다. `<비밀값>`은 `INTERNAL_TOKEN`, `<서버>`는 `ADVERTISE_ADDR` 값입니다.
+   `{"active":0,"max":50,"code":"registry"}`처럼 지금 떠 있는 Pi 수와 상한이 나오면 됩니다. `<비밀값>`은 `INTERNAL_TOKEN`, `<서버>`는 `ADVERTISE_ADDR` 값입니다.
+   `code`는 그 서버가 코드 저장소 목록을 어디서 읽는지입니다(20장): `file`(`CODE_REPOS_FILE`을 읽음), `registry`(관리 화면의 등록부 `registry/code-repos.json`을 읽음), `no-git`(`CODE_REPOS_FILE`이 없는데 git이 없어 코드 읽기가 꺼짐). 이 값이 없는 옛 서버는 관리 화면 **코드 저장소**의 서버 안내에 나오지 않습니다. `ALLOW_ORCHESTRATION=1`과 `ALLOW_FREE_PROFILES=1`이 함께 있으면 `"orchestration":true`도 붙습니다(19장).
 
 ### 잘 됐는지 확인하는 방법
 
@@ -3444,7 +3445,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 1. 관리 화면의 **코드 저장소**를 엽니다. 위쪽에 `목록 파일: <전체 경로>`가 보입니다.
 2. **저장소 추가**를 누르고 이름, 주소, 브랜치를 적은 뒤 **저장**을 누릅니다.
    - 이름은 에이전트가 저장소를 부를 이름이고, 주소는 git 주소, 브랜치는 배포 브랜치입니다.
-   - 주소는 원격 주소(`https://`, `http://`, `ssh://`, `<사용자>@<호스트>:<경로>`)만 받습니다. 규칙은 아래 "참고: 코드 저장소 등록부와 주소 규칙"에 있습니다.
+   - 주소는 원격 주소(소문자 `https://`, `http://`, `ssh://`와 `<사용자>@<호스트>:<경로>`)만 받습니다. 규칙은 아래 "참고: 코드 저장소 등록부와 주소 규칙"에 있습니다.
    - 저장하면 "저장했습니다. 새 세션부터 적용됩니다. 프로파일의 코드 저장소 칸에 이름을 적어야 그 프로파일이 읽습니다."가 보입니다. 서버는 다시 시작하지 않습니다.
    - 새로 등록한 저장소는 처음 `code_at`을 부를 때 복제합니다. 큰 저장소는 첫 호출이 `timed out`일 수 있습니다(복제는 다른 세션을 위해 끝까지 갑니다).
 
@@ -3476,7 +3477,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 | 보이는 증상 또는 문구 | 뜻 | 해결 |
 |---|---|---|
-| `unknown repository` | 이름이 서버 설정에 없거나, 이 세션의 프로파일이 켜지 않은 저장소입니다 | 설정 파일과 프로파일의 `codeRepos`를 맞춥니다 |
+| `unknown repository` | 이름이 서버 설정에 없거나(등록부에서 규칙에 걸려 빠진 항목 포함), 이 세션의 프로파일이 켜지 않은 저장소입니다 | 설정 파일과 프로파일의 `codeRepos`를 맞춥니다 |
 | `time must be ISO 8601 with a time zone` | `time`에 시간대가 없거나 형식이 다릅니다 | 에이전트가 `2026-11-21T13:05:00+09:00`처럼 시간대를 붙여 다시 부릅니다. 시간대를 알 수 없으면 사용자에게 묻도록 지시에 적혀 있습니다 |
 | `time is in the future` | 요청 시각이 서버 시각보다 늦습니다 | 시각을 확인합니다 |
 | `no commit on <브랜치> at or before <time>` | 그 시각 이전의 커밋이 그 브랜치의 첫 부모 줄기에 없습니다(첫 커밋보다 이릅니다) | 시각을 확인합니다 |
@@ -3490,12 +3491,13 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | 시작 실패 `CODE_REPOS_FILE: item <n>: url must not contain credentials` | `url`에 사용자 정보가 있습니다 | 아래 "참고: 설정 파일"의 규칙대로 고칩니다 |
 | 시작 실패 `CODE_REPOS_FILE is set but git is not available` | git이 실행되지 않습니다 | git을 설치하고 `PATH`를 확인합니다 |
 | 시작 실패 `CODE_FETCH_SEC must be an integer between 1 and 86400, got "<값>"` 등 | 숫자가 범위를 벗어났습니다 | 표의 범위로 고칩니다 |
-| 서버 로그 `code repos file unreadable, keeping last good: <이유>` | 실행 중에 읽은 설정 파일이나 등록부(`<이유>`가 `code-repos.json: …`)가 틀렸거나 읽을 수 없습니다. 마지막으로 읽은 올바른 내용을 계속 씁니다 | 파일을 고치거나 화면에서 다시 저장합니다 |
-| 서버 로그 `code repository "<이름>" left out: its url is not allowed here` | 등록부의 그 항목이 이 서버의 주소 규칙에 맞지 않아 빠졌습니다(이름마다 한 번. 고쳐져 다시 받아들인 뒤 또 틀리면 다시 남깁니다). 손으로 고친 등록부이거나, `CODE_LOCAL_REPOS`가 관문과 이 서버에서 다릅니다 | 화면에서 주소를 고치거나 두 서비스의 `CODE_LOCAL_REPOS`를 맞춥니다 |
+| 서버 로그 `code repos file unreadable, keeping last good: <이유>` | 실행 중에 읽은 설정 파일이 틀렸거나 읽을 수 없습니다. 등록부(`<이유>`가 `code-repos.json: …`)는 파일 전체가 틀렸을 때만입니다: JSON이 아님, 배열이 아님, 객체가 아닌 항목(`item <n> must be an object`), `file is larger than 1 MiB`, `at most 50 items`, 읽기 실패. 마지막으로 읽은 올바른 내용을 계속 씁니다(서버가 막 시작했으면 빈 목록) | 파일을 고치거나 화면에서 다시 저장합니다 |
+| 서버 로그 `code repository "<이름>" left out: its url is not allowed here` | 등록부의 그 항목의 주소가 이 서버의 주소 규칙에 맞지 않거나(인증 정보가 든 주소 포함) 비어 있어 그 항목만 빠졌습니다(항목마다 한 번. 고쳐져 다시 받아들인 뒤 또 틀리면 다시 남깁니다). 다른 항목은 그대로 씁니다. 손으로 고친 등록부이거나, `CODE_LOCAL_REPOS`가 관문과 이 서버에서 다릅니다 | 화면에서 주소를 고치거나 두 서비스의 `CODE_LOCAL_REPOS`를 맞춥니다 |
+| 서버 로그 `code repository "<이름>" left out: <이유>`, `code repository item <n> left out: <이유>` | 등록부의 그 항목이 주소 밖의 규칙에 걸려 그것만 빠졌습니다. `<이유>`는 `branch must be a valid git branch name (A-Z a-z 0-9 . _ / -)`, `branch must be a non-empty string`, `duplicate name "<이름>"`(대소문자만 다른 이름도 같은 이름입니다. 앞의 것을 쓰고 뒤의 것을 뺍니다) 등이고, 이름 자체가 틀리면(`invalid repository name`, `name must be a string`) 이름 대신 0부터 센 항목 번호를 적습니다 | 화면이나 파일에서 그 항목을 고칩니다 |
 | 서버 로그 `code repositories are off: git is not available` | `CODE_REPOS_FILE`이 없는 서버에 git이 없어 코드 읽기가 꺼졌습니다. 서버는 시작합니다 | git을 설치하고 서버를 다시 시작합니다 |
 | 서버 로그 `profile <이름>: code repositories skipped, git is not available on this server` | 위와 같은 서버에서 `codeRepos`가 있는 프로파일의 세션이 시작됐습니다. 도구 없이 시작합니다 | 위와 같습니다 |
 | 화면 저장이 422 `code-repos.json: item <n>: <까닭>` | `<n>`(0부터 센) 번째 항목이 규칙에 맞지 않습니다. 까닭은 `url must be https://, http://, ssh:// or user@host:path`(로컬 폴더를 받는 서버는 `…, user@host:path or an absolute folder path`), `url must not contain credentials`, `url must not contain ? or #`, `url is longer than 2000 characters`(본문 검사는 글자 수를, 이 검사는 UTF-16 단위를 세므로 이모지 같은 글자가 많으면 여기서 걸립니다), `branch must be a valid git branch name (A-Z a-z 0-9 . _ / -)`, 이름 규칙 위반 등입니다. 주소 값은 찍지 않습니다 | 아래 "참고: 코드 저장소 등록부와 주소 규칙"대로 고칩니다 |
-| 화면 저장이 422 `code-repos.json: duplicate name "<이름>"` | 이름이 겹칩니다 | 고쳐서 다시 저장합니다 |
+| 화면 저장이 422 `code-repos.json: duplicate name "<이름>"` | 이름이 겹칩니다. 대소문자만 다른 이름(`Api`와 `api`)도 겹치는 것으로 봅니다(Windows에서 같은 사본 폴더가 됩니다) | 고쳐서 다시 저장합니다 |
 | 저장(`PUT`)이 400 `body/repos must NOT have more than 50 items`, `body/repos/<n>/url must NOT have more than 2000 characters`(`name` 64자, `branch` 200자도 같은 꼴) | 51개 이상이거나 칸이 너무 깁니다. 항목이 객체가 아니어도 400입니다(다른 관리 API처럼 숫자 값은 문자열로 바뀐 뒤 검사됩니다). 본문 검사에서 거절하므로 422 검사까지 가지 않습니다. 화면은 저장 전에 개수와 칸 길이를 막으므로 API를 직접 부를 때만 봅니다 | 줄여서 다시 보냅니다 |
 | 화면 저장이 409 `code repositories are managed by CODE_REPOS_FILE on this server` | 관문에 `CODE_REPOS_FILE`이 있습니다. 화면은 읽기 전용이고 "서버 설정 파일의 CODE_REPOS_FILE로 관리합니다. 이 화면에서는 고칠 수 없습니다."가 보입니다 | 그 파일을 고치거나, 그 줄을 지우고 다시 시작해 등록부로 옮깁니다 |
 | 화면 저장이 500 `code repository registry is not writable` | 관문 계정이 `<NFS>/agent/registry/`에 쓰지 못했습니다(관문 로그에 `code repository registry write failed (<코드>)`) | 1장 6단계의 권한을 다시 줍니다 |
@@ -3516,15 +3518,26 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 
 - 위치는 고정입니다(라이브러리 등록부 `library.json` 옆). 화면은 경로를 보여 주기만 합니다. 모양은 설정 파일과 같은 JSON 배열 `[{ "name", "url", "branch" }]`입니다.
 - 관문은 `GET /v1/admin/code-repos`(관리자)로 목록을 보여 주고 `PUT /v1/admin/code-repos`(본문 `{ "repos": [...] }`, 목록 전체를 바꿈)로 파일 잠금 아래에서 씁니다. 감사 로그의 대상은 저장소 이름 목록이고 주소는 남기지 않습니다.
-- `CODE_REPOS_FILE`이 없는 에이전트 서버가 세션을 시작할 때와 요청마다 다시 읽습니다. 파일이 없으면 빈 목록이고 기록을 남기지 않습니다. 읽을 수 없거나 모양이 틀리면 마지막으로 읽은 올바른 내용을 씁니다.
+- 두 응답의 모양은 같습니다(`PUT`은 저장한 뒤의 `GET`과 같은 답).
+  ```json
+  { "source": "registry", "file": "<NFS>/agent/registry/code-repos.json", "repos": [{ "name": "app", "url": "https://git.example.com/app.git", "branch": "main" }],
+    "local": false, "error": null, "servers": [{ "id": "agent1:8081", "code": "registry" }] }
+  ```
+  - `source`: `registry`(등록부) 또는 `file`(관문에 `CODE_REPOS_FILE`이 있음. 화면은 읽기 전용이고 `PUT`은 409). `file`은 읽은 파일의 경로입니다.
+  - `repos`: 파일의 항목. `source`가 `file`이면 각 `url`을 처음 `?`나 `#` 앞에서 자르고 `?…`를 붙여 보여 줍니다(손으로 쓴 주소에 토큰이 붙어 있을 수 있어서). 파일과 에이전트 서버가 쓰는 주소는 그대로입니다.
+  - `local`: 관문의 `CODE_LOCAL_REPOS`가 `true`인지.
+  - `error`: 파일을 읽지 못했거나 틀렸을 때 `<글머리>: <이유>`(`code-repos.json: not valid JSON`, `code-repos.json: file is larger than 1 MiB`, `code-repos.json: at most 50 items`, `CODE_REPOS_FILE: unreadable` 등. 경로와 주소는 싣지 않습니다). 이때 `repos`는 `[]`입니다. 등록부의 항목 하나가 규칙에 걸려도 파일 전체가 `error`입니다(에이전트 서버는 그 항목만 뺍니다).
+  - `servers`: 살아 있는 에이전트 서버마다 `/internal/health`의 `code`(7장). 2초 안에 답하지 않았거나 `code`가 없는 옛 서버는 빠지고, 서버 등록 폴더(`<NFS>/agent/servers/`)를 읽지 못하면 `[]`입니다.
+- `CODE_REPOS_FILE`이 없는 에이전트 서버가 세션을 시작할 때와 요청마다 다시 읽습니다. 파일이 없으면 빈 목록이고 기록을 남기지 않습니다. 항목 하나가 규칙에 걸리면 그 항목만 빼고(`left out` 줄) 나머지를 씁니다. 파일 전체가 읽을 수 없거나 JSON 배열이 아니거나 객체가 아닌 항목이 있거나 1 MiB·50개를 넘으면 마지막으로 읽은 올바른 내용을 씁니다.
+- 원격에 닿는 git 명령(복제와 두 가지 받아 오기)은 `GIT_ALLOW_PROTOCOL=https:http:ssh`(`CODE_LOCAL_REPOS=true`면 `:file`을 더함)로 부릅니다. 서버 계정의 git 설정에 `url.<주소>.insteadOf` 같은 바꿔 쓰기가 있어 받은 주소가 로컬 폴더나 다른 방식으로 바뀌면 git이 `transport '<방식>' not allowed`로 거절합니다. `CODE_REPOS_FILE`을 읽는 서버에는 이 값을 주지 않습니다(전과 같음).
 - 주소 규칙(등록부에만 적용. 관문이 저장할 때, 에이전트 서버가 읽을 때 같은 규칙으로 검사합니다):
-  - 받는 주소: `https://…`, `http://…`, `ssh://…`, `<사용자>@<호스트>:<경로>`. 호스트는 `-`, `[`, `%`로 시작하지 않습니다. 그래서 IPv6 주소를 그대로 적은 호스트(`https://[::1]/…`)는 받지 않습니다. 이름이 있는 호스트를 씁니다. 공백과 제어 문자는 받지 않습니다.
+  - 받는 주소: `https://…`, `http://…`, `ssh://…`(방식 이름은 소문자만. `HTTPS://`는 받지 않습니다), `<사용자>@<호스트>:<경로>`. 호스트는 `A-Za-z0-9._-`만이고 `-`로 시작하지 않습니다. `https://`·`http://`·`ssh://`는 호스트 뒤에 `:<숫자>` 포트를 붙일 수 있습니다. 그래서 `%`, `` ` ``, `$`, `;`, `[` 같은 글자가 든 호스트(`ssh://h%20-oProxyCommand=x/p`, `git@h;calc:p`)와 IPv6 주소를 그대로 적은 호스트(`https://[::1]/…`)는 받지 않습니다. 이름이 있는 호스트를 씁니다. 공백과 제어 문자는 받지 않습니다.
   - 사용자 부분(`@` 앞): `https://`·`http://`는 받지 않습니다. `ssh://`와 `<사용자>@<호스트>:<경로>`는 `A-Za-z0-9._-`만이고 `-`로 시작하지 않습니다(`git@…`는 되고 `user%3Apass@…`는 안 됨).
-  - 주소 어디에도 `?`와 `#`을 받지 않습니다(로컬 폴더 경로도 같습니다).
-  - `CODE_LOCAL_REPOS=true`인 서버(데스크탑 앱)는 절대 경로 폴더(`C:/…`, `C:\…`, `/…`)도 받습니다. 빗금 두 개로 시작하는 경로(`//…`, `\\…`, `/\…`, `\/…`. Windows에서 네트워크 경로나 장치 경로)와 `file://`은 받지 않습니다.
+  - 원격 주소에는 어디에도 `?`와 `#`을 받지 않습니다. 로컬 폴더 경로에는 받습니다(`C:/Users/me/C#/repo`).
+  - `CODE_LOCAL_REPOS=true`인 서버(데스크탑 앱)는 절대 경로 폴더(`C:/…`, `C:\…`, `/…`)도 받습니다. 빗금 두 개로 시작하는 경로(`//…`, `\\…`, `/\…`, `\/…`. Windows에서 네트워크 경로나 장치 경로), `C://…`(git이 `C`라는 방식의 주소로 읽음), 드라이브 다음에 `:`가 또 있는 경로(`C:/a:b`, `C:/x::y`. git이 ssh 주소나 원격 도우미로 읽음. `/…` 경로에도 `:`를 받지 않습니다)와 `file://`은 받지 않습니다.
   - 그 밖(`ext::`, `git://`, 상대 경로, `-`로 시작하는 값)은 거절합니다.
-  - 주소 2000자, 브랜치 200자까지. 브랜치는 `code_pr`의 `base`와 같은 이름 규칙입니다: `A-Za-z0-9._/-`만, `-`·`/`로 시작하지 않고, `..`·`//`가 없고, `/`·`.`·`.lock`으로 끝나지 않습니다. 저장소는 50개까지. 이름 규칙과 중복 검사는 설정 파일과 같습니다. 관문은 개수와 칸 길이(이름 64자, 주소 2000자, 브랜치 200자)를 본문 검사에서 먼저 400으로 거절합니다.
-  - 에이전트 서버는 규칙에 맞지 않는 항목만 빼고 `code repository "<이름>" left out: its url is not allowed here`를 남깁니다. 같은 이름은 한 번만 남기지만, 고쳐져 다시 받아들인 뒤 또 틀리면 다시 남깁니다.
+  - 주소 2000자, 브랜치 200자까지. 브랜치는 `code_pr`의 `base`와 같은 이름 규칙입니다: `A-Za-z0-9._/-`만이고, 그 안에서 `git check-ref-format --branch`가 받는 이름입니다. `-`·`/`로 시작하지 않고, `..`·`//`가 없고, `/`·`.`으로 끝나지 않고, `/`로 나눈 마디가 `.`으로 시작하거나 `.lock`으로 끝나지 않고(`release/.candidate`, `a.lock/b`는 안 됨), `HEAD`가 아닙니다. 저장소는 50개까지, 파일은 1 MiB까지. 이름 규칙은 설정 파일과 같고, 중복 검사는 대소문자를 가리지 않습니다(`Api`와 `api`는 Windows에서 같은 사본 폴더가 되므로). 관문은 개수와 칸 길이(이름 64자, 주소 2000자, 브랜치 200자)를 본문 검사에서 먼저 400으로 거절합니다.
+  - 에이전트 서버는 규칙(인증 정보, 이름, 브랜치, 중복 포함)에 맞지 않는 항목만 빼고 `code repository "<이름>" left out: <까닭>`을 남깁니다. 주소에 걸린 항목의 까닭은 `its url is not allowed here`입니다. 같은 항목은 한 번만 남기지만, 고쳐져 다시 받아들인 뒤 또 틀리면 다시 남깁니다. 관문의 저장은 같은 검사를 하므로 걸리면 422로 저장하지 않습니다.
 - 지우기는 목록에서만 뺍니다. 받아 둔 사본 폴더(`<NFS>/agent/code/<이름>/`)는 남습니다. 화면도 "받아 둔 사본 폴더(agent/code/<이름>)는 남습니다. 같은 이름을 다른 주소로 다시 쓰려면 그 폴더를 지워야 합니다."라고 알립니다(아래 "주소나 브랜치를 바꿀 때").
 - 관리자는 이 화면으로 서버 계정이 아무 주소(사내 주소 포함)에 git 접속을 하게 할 수 있습니다. 관리자 권한의 일로 봅니다(`docs/code-at-cautions.md`).
 
@@ -3993,7 +4006,7 @@ PR 자동 리뷰를 쓸 때만 필요합니다. 쓰지 않으면 건너뜁니다
 - 리뷰 프로파일(`codeRepos`에 대상 저장소, `codePullRequests` 켬, 도구는 `read, grep, find, ls`).
 - 리뷰 프로파일만 허용한 관문 키(`issue-key --subject review-bridge --profiles <리뷰 프로파일>`).
 - GitHub 봇 계정과 그 토큰(대상 저장소의 PR 읽기와 댓글 쓰기).
-- 서비스 계정이 쓸 수 있는 `<NFS>/agent/review/`(1장 13단계)와, 관리 화면 목록을 쓰면 읽을 수 있는 `<NFS>/agent/registry/`(1장 6단계).
+- 서비스 계정이 쓸 수 있는 `<NFS>/agent/review/`(1장 13단계)와, 관리 화면 목록을 쓰면 읽을 수 있는 `<NFS>/agent/registry/`(1장 13단계의 `setfacl` 줄).
 
 ### 순서
 
@@ -4005,7 +4018,7 @@ npm run start:review-bridge
 ```
 - 어느 저장소를 어느 프로파일로 리뷰할지(PR 리뷰 연결 목록)는 관리 화면 **코드 저장소** 아래의 "PR 리뷰 연결"에서 정합니다. 관문이 `<NFS>/agent/registry/review-repos.json`에 쓰고, `REVIEW_REPOS_FILE`이 없는 서비스가 요청마다 읽습니다(다시 시작 없음). 시작할 때 로그에 `review repositories: registry (<n> items)`가 남습니다.
 - 손으로 적은 목록 파일을 쓰려면 `REVIEW_REPOS_FILE=<목록 파일>`을 더합니다. 그러면 그 파일만 읽고, 화면의 목록은 쓰이지 않습니다(관문은 서비스의 이 값을 모르므로 화면은 저장에 성공했다고만 말합니다).
-- 관문은 `GET /v1/admin/review-repos`(관리자. `{file, items, error, warnings}`)로 목록과 줄마다 리뷰가 돌 수 없는 까닭(`profile not found`, `profile does not read this repository`, `profile does not read pull requests`, `repository is not registered`)을 보여 주고, `PUT /v1/admin/review-repos`(본문 `{ "items": [...] }`, 목록 전체를 바꿈)로 파일 잠금 아래에서 씁니다. 경고가 있어도 저장합니다. 규칙 위반은 422 `review-repos.json: item <n>: <까닭>`, 200개 초과나 긴 칸은 400, 쓰지 못하면 500 `review repository registry is not writable`. 감사 로그 대상은 `github` 이름 목록입니다. 409는 없습니다.
+- 관문은 `GET /v1/admin/review-repos`(관리자. `{file, items, error, warnings}`)로 목록과 줄마다 리뷰가 돌 수 없는 까닭(`profile not found`, `profile does not read this repository`, `profile does not read pull requests`, `repository is not registered`)을 보여 주고, `PUT /v1/admin/review-repos`(본문 `{ "items": [...] }`, 목록 전체를 바꿈)로 파일 잠금 아래에서 씁니다. 경고가 있어도 저장합니다. 규칙 위반은 422 `review-repos.json: item <n>: <까닭>`, 200개 초과나 긴 칸은 400, 쓰지 못하면 500 `review repository registry is not writable`. 감사 로그 대상은 `github` 이름 목록입니다. 409는 없습니다. `repository is not registered`는 코드 저장소 등록부에 없거나 에이전트 서버가 규칙에 걸려 빼는 항목입니다. 등록부가 1 MiB를 넘으면 `GET`의 `error`가 `review-repos.json: file is larger than 1 MiB`이고 서비스는 마지막 올바른 목록을 씁니다. 관리 화면 **코드 저장소** 표를 저장하면 화면이 이 `GET`을 다시 불러 경고를 바꿉니다(저장하지 않은 연결 줄은 그대로).
 - 포트는 `0.0.0.0`의 `PORT`(기본 8084)에 엽니다. 로그는 표준 출력에 JSON 한 줄씩 나옵니다.
 - 단일 노드 실행기(16장)는 이 서비스를 띄우지 않습니다.
 - 서비스는 한 대만 띄웁니다(같은 PR의 순서와 겹침 처리는 프로세스 하나 안에서만 맞습니다).
@@ -4030,7 +4043,7 @@ npm run start:review-bridge
 | 로그 `"result":"failed","reason":"gateway 403"` | 키에 그 프로파일이 없습니다. PR 리뷰 연결 목록의 `profile`은 그 키를 만들 때 준 `--profiles` 안에 있어야 합니다 | 키를 다시 발급하거나 목록의 `profile`을 고칩니다 |
 | 시작 로그 `review repositories: registry (0 items)` | 서비스가 관리 화면 목록을 읽는데 비어 있습니다(`REVIEW_REPOS_FILE`을 빠뜨린 설치도 이렇게 뜹니다) | 화면에서 연결을 더하거나, 손으로 적은 파일을 쓰던 설치면 `REVIEW_REPOS_FILE`을 다시 넣습니다 |
 | 시작 로그 `starting with an empty repository list`(`"err":"review-repos.json: <이유>"`) | 관리 화면 목록 파일이 틀렸거나(`cannot read`면 읽지 못함) 빈 목록으로 시작했습니다 | 화면에서 목록을 다시 저장합니다. `cannot read`면 서비스 계정의 `registry/` 읽기 권한을 봅니다 |
-| 화면 저장이 422 `review-repos.json: item <n>: <까닭>` | `<n>`(0부터) 번째 줄이 규칙에 맞지 않습니다. 까닭은 `github must be owner/repository`, `invalid repo name`, `invalid profile name`, `comments must be "summary" or "inline"` 등. 중복은 번호 없이 `review-repos.json: duplicate github "<소유자/저장소>"` | 고쳐서 다시 저장합니다 |
+| 화면 저장이 422 `review-repos.json: item <n>: <까닭>` | `<n>`(0부터) 번째 줄이 규칙에 맞지 않습니다. 까닭은 `github must be owner/repository`(등록부에서는 소유자나 저장소가 `.`·`..`이어도), `invalid repo name`, `invalid profile name`, `comments must be "summary" or "inline"` 등. 중복은 번호 없이 `review-repos.json: duplicate github "<소유자/저장소>"` | 고쳐서 다시 저장합니다 |
 | 화면 저장이 500 `review repository registry is not writable` | 관문 계정이 `<NFS>/agent/registry/`에 쓰지 못했습니다(관문 로그에 `review repository registry write failed (<코드>)`) | 1장 6단계의 권한을 봅니다 |
 | 화면의 줄 아래 경고(예: "프로파일 <이름>의 PR(병합 전 코드) 읽기가 꺼져 있습니다.") | 그 줄의 리뷰가 돌 수 없습니다. 저장은 되었습니다 | 문구대로 프로파일이나 코드 저장소를 고칩니다 |
 | 로그 `"result":"failed","reason":"tool error"` | 에이전트가 `code_pr`이 없거나 오류라고 답했습니다 | 남은 세션의 대화와 에이전트 서버 로그의 `code_pr … error=` 줄을 봅니다 |

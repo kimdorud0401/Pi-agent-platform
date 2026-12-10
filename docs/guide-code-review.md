@@ -44,7 +44,7 @@
 
 `code_pr`은 `code_at`과 같은 저장소 목록을 씁니다. 리뷰할 저장소가 관리 화면 **코드 저장소**(에이전트 서버가 `CODE_REPOS_FILE`을 읽으면 그 파일)에 있어야 합니다.
 
-1. `docs/runbook.md` 20장대로 관리 화면 **코드 저장소**에 저장소를 등록합니다(다시 시작 없음). `CODE_REPOS_FILE`로 두는 설치는 그 파일에 적고 에이전트 서버를 다시 시작합니다. 항목의 모양은 둘이 같고 PR 리뷰 때문에 바뀌지 않습니다.
+1. `docs/runbook.md` 20장대로 관리 화면 **코드 저장소**에 저장소를 등록합니다(다시 시작 없음). `CODE_REPOS_FILE`로 두는 설치는 그 파일에 적습니다. 에이전트 서버가 세션을 시작하거나 `code_at`·`code_pr`을 부를 때마다 그 파일을 다시 읽으므로 다시 시작하지 않습니다. 다시 시작은 `CODE_REPOS_FILE` 값 자체를 새로 정하거나 바꾸거나 지울 때만 합니다. 항목의 모양은 둘이 같고 PR 리뷰 때문에 바뀌지 않습니다.
    ```json
    [{ "name": "equip-control", "url": "ssh://git@ghe.example/team/equip-control.git", "branch": "release" }]
    ```

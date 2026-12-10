@@ -35,6 +35,8 @@ function fake(send?: (...a: any[]) => Promise<any>) {
     remove: rec("remove", async () => {}),
     scriptBundles: rec("scriptBundles", async () => ["b1", "b2"]),
     setProfileSecrets: rec("setProfileSecrets", () => {}),
+    pendingCard: () => undefined,
+    answerCard: rec("answerCard", () => {}),
   };
   return { manager, calls };
 }
@@ -606,4 +608,46 @@ test("GET …/stream: 읽지 않는 클라이언트는 보내지 못한 것이 4
     assert.deepEqual(sse(text).at(-1), { type: "end" });
     assert.equal(sse(text).length, sent + 1); // the reading client missed nothing
   } finally { slow?.destroy(); app.server.closeAllConnections(); await app.close(); }
+});
+
+test("확인 카드: ?cards=1만 send의 cards가 되고, 본문의 cards는 400", async () => {
+  const f = fake();
+  const app = build(f);
+  assert.equal((await post(app, "/internal/sessions/p1/s1/messages?cards=1", { message: "a" })).statusCode, 200);
+  assert.equal((await post(app, "/internal/sessions/p1/s1/messages?cards=0", { message: "b" })).statusCode, 200);
+  assert.equal((await post(app, "/internal/sessions/p1/s1/messages", { message: "c" })).statusCode, 200);
+  assert.deepEqual(f.calls.filter((x) => x.m === "send").map((x) => x.args[3].cards), [true, undefined, undefined]);
+  assert.equal((await post(app, "/internal/sessions/p1/s1/messages", { message: "d", cards: true })).statusCode, 400);
+});
+
+test("확인 카드: 상태는 기다리는 카드가 있을 때만 card를 싣는다", async () => {
+  const f = fake();
+  const app = build(f);
+  const get = async () => (await app.inject({ method: "GET", url: "/internal/sessions/p1/s1", headers: H })).json();
+  assert.equal("card" in (await get()), false);
+  const card = { type: "card", id: "c1", state: "open", kind: "approval", expiresAt: "t", title: "x", rows: [] };
+  f.manager.running = () => true;
+  f.manager.pendingCard = (p: string, i: string) => (p === "p1" && i === "s1" ? card : undefined);
+  assert.deepEqual(await get(), { ...meta, running: true, card });
+});
+
+test("확인 카드: POST /card는 본문을 넘기고 204, 스키마 밖은 400, 관리자의 오류는 그 상태와 글", async () => {
+  const f = fake();
+  const app = build(f);
+  const url = "/internal/sessions/p1/s1/card";
+  const body = { id: "c1", answers: [{ picked: [0, 4], text: "x" }] };
+  assert.equal((await post(app, url, body)).statusCode, 204);
+  assert.equal((await post(app, url, { id: "c1", approve: false, reason: "r" })).statusCode, 204);
+  assert.deepEqual(f.calls.filter((x) => x.m === "answerCard").map((x) => x.args), [["p1", "s1", body], ["p1", "s1", { id: "c1", approve: false, reason: "r" }]]);
+  for (const bad of [{}, { id: "" }, { id: "c1", x: 1 }, { id: "c1", answers: [] }, { id: "c1", answers: Array(5).fill({ picked: [0] }) }, { id: "c1", answers: [{ picked: [5] }] },
+    { id: "c1", answers: [{ picked: [0, 1, 2, 3, 4, 0] }] }, { id: "c1", answers: [{ picked: [0], y: 1 }] }, { id: "c1", answers: [{ text: "x".repeat(1001) }] }, { id: "c1", reason: "x".repeat(501) }, { id: "c1", approve: "yes" }]) {
+    assert.equal((await post(app, url, bad)).statusCode, 400, JSON.stringify(bad));
+  }
+  assert.equal(f.calls.filter((x) => x.m === "answerCard").length, 2);
+  for (const [code, msg] of [[404, "card not found"], [409, "card already answered"], [410, "card expired"], [400, "answer does not match the card"]] as const) {
+    f.manager.answerCard = () => { throw Object.assign(new Error(msg), { statusCode: code }); };
+    const r = await post(app, url, { id: "c1", approve: true });
+    assert.deepEqual([r.statusCode, r.json()], [code, { error: msg }]);
+  }
+  assert.equal((await post(app, "/internal/sessions/p1/%2e%2e/card", { id: "c1", approve: true })).statusCode >= 400, true);
 });

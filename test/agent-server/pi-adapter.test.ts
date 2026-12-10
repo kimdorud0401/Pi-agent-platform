@@ -727,3 +727,67 @@ test("delegate 요청은 delegate.handle로 가고, delegate가 없으면 답하
   assert.equal(existsSync(path.join(none.cwd, "ui-responses.jsonl")), false);
   await h2.stop();
 });
+
+test("ask_user: askUser가 있으면 --tools 끝에 ask_user와 -e toolPath(자유 세션은 *), 없으면 그대로", () => {
+  const askUser = { toolPath: "/x/ask-tool.ts", handle: async () => "", offered: () => true };
+  const a = piArgs(fakeSpec({ askUser }));
+  assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls,ask_user");
+  assert.deepEqual(a.slice(-4), ["-e", GUARD, "-e", "/x/ask-tool.ts"]);
+  const free = piArgs(fakeSpec({ unconfined: true, askUser }));
+  assert.equal(free[free.indexOf("--tools") + 1], "*");
+  assert.deepEqual(free.slice(-2), ["-e", "/x/ask-tool.ts"]);
+  assert.ok(!piArgs(fakeSpec()).includes("ask_user"));
+});
+
+test("ask_user: 카드 요청은 handle로 가고 handle이 낸 card 사건은 send의 사건으로, 답은 extension_ui_response로", async () => {
+  const calls: any[] = [];
+  const card: AgentEvent = { type: "card", id: "c1", state: "approved" };
+  const spec = fakeSpec({ askUser: { toolPath: "x", offered: () => true, handle: async (a, _s, emit) => { calls.push(a); emit(card); return '{"outcome":"approved"}'; } } });
+  const h = await piAdapter.start(spec);
+  try {
+    const events: AgentEvent[] = [];
+    await h.send(REQ('{"kind":"approval","title":"t"}', { title: "agent-server:ask_user" }), (e) => events.push(e));
+    assert.deepEqual(calls, [{ kind: "approval", title: "t" }]);
+    assert.deepEqual(events.filter((e) => e.type === "card"), [card]);
+    assert.ok(events.findIndex((e) => e.type === "card") < events.findIndex((e) => e.type === "done"));
+    const [r] = await uiResponses(spec.cwd);
+    assert.deepEqual(r, { type: "extension_ui_response", id: "u1", value: '{"ok":true,"text":"{\\"outcome\\":\\"approved\\"}"}' });
+  } finally { await h.stop(); }
+});
+
+test("ask_user: 턴 물음은 offered가 참이면 on, 아니면 off; handle의 오류는 그 글, Error가 아니면 고정 문구", async () => {
+  let offered = true, n = 0;
+  const spec = fakeSpec({ askUser: { toolPath: "x", offered: () => offered, handle: async () => { if (n++ === 0) throw new Error("ask_user: kind must be \"question\" or \"approval\""); throw "secret"; } } });
+  const h = await piAdapter.start(spec);
+  try {
+    const TURN = REQ("{}", { title: "agent-server:ask_user_turn" }), ASK = REQ("{}", { title: "agent-server:ask_user" });
+    await h.send(TURN, () => {});
+    offered = false;
+    await h.send(TURN, () => {});
+    await h.send(ASK, () => {});
+    await h.send(ASK, () => {});
+    const r = await uiResponses(spec.cwd, 4);
+    assert.deepEqual(r.map((x) => x.value), ['{"ok":true,"text":"on"}', '{"ok":true,"text":"off"}',
+      JSON.stringify({ ok: false, error: 'ask_user: kind must be "question" or "approval"' }), '{"ok":false,"error":"confirmation card not available"}']);
+  } finally { await h.stop(); }
+  // Without askUser neither title is answered.
+  const plain = fakeSpec();
+  const h2 = await piAdapter.start(plain);
+  await h2.send(REQ("{}", { title: "agent-server:ask_user_turn" }), () => {});
+  await sleep(300);
+  assert.equal(existsSync(path.join(plain.cwd, "ui-responses.jsonl")), false);
+  await h2.stop();
+});
+
+test("ask_user: abort는 기다리는 카드의 signal을 끊고 Pi에 cancelled를 답함", async () => {
+  let sig: AbortSignal | undefined;
+  const spec = fakeSpec({ askUser: { toolPath: "x", offered: () => true, handle: (_a, s) => { sig = s; return new Promise(() => {}); } } });
+  const h = await piAdapter.start(spec);
+  try {
+    await h.send(REQ('{"kind":"question"}', { title: "agent-server:ask_user" }), () => {});
+    while (!sig) await sleep(10);
+    await h.abort();
+    assert.equal(sig.aborted, true);
+    assert.deepEqual((await uiResponses(spec.cwd)).map((x) => x.value), ['{"ok":false,"error":"cancelled"}']);
+  } finally { await h.stop(); }
+});

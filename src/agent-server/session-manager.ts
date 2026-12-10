@@ -26,9 +26,11 @@ import type { SendOptions, SendResult } from "./session-runner.ts";
 import { withSubscription } from "./subscription-inject.ts";
 import type { Relay } from "./subscription-relay.ts";
 import { createOrchestration, type TaskRecord } from "./orchestration.ts";
+import { createConfirmCards, type CardAnswer, type CardEvent, type TurnCards } from "./confirm-cards.ts";
 
 export type ManagerConfig = StartConfig & {
   serverId: string; addr: string; maxActive: number;
+  confirmWaitMin?: number; // CONFIRM_WAIT_MIN: how long a confirmation card waits for its answer; absent: 30
   adapters: Record<string, AgentAdapter>; leaseTtlMs?: number; renewMs?: number;
   relay?: Relay; // subscription models: dummy credentials in the run copy, a loopback relay holds the real token
   _renew?: typeof renewLease; // test seam: replaces renewLease
@@ -124,6 +126,7 @@ export class SessionManager {
   private usageQ: Promise<void> = Promise.resolve(); // never rejects
   private usageWarnAt = -Infinity;
   private orch: ReturnType<typeof createOrchestration>;
+  private cards: ReturnType<typeof createConfirmCards>;
   private metaCache = new Map<string, { key: string; meta: SessionMeta }>(); // `profile/id`; list() only, never trusted without a stat (other servers write meta.json over NFS)
 
   constructor(cfg: ManagerConfig) {
@@ -146,6 +149,7 @@ export class SessionManager {
       send: (profile, id, message, opts) => this.send(profile, id, message, opts), release: (profile, id) => this.releaseIdle(profile, id),
       discard: (profile, id) => this.discard(profile, id), ...(cfg.log ? { log: cfg.log } : {}),
     });
+    this.cards = createConfirmCards({ waitMin: cfg.confirmWaitMin ?? 30 });
   }
 
   get activeCount(): number {
@@ -350,7 +354,9 @@ export class SessionManager {
     const [profile, meta] = await Promise.all([loadProfile(this.p, profileName), readJson<SessionMeta>(this.metaFile(profileName, id))]);
     if (!meta) throw new NotFoundError(`session "${id}" not found`);
     if (profile.isolation === "account" && profile.allowShellWithoutContainer) this.cfg.log?.(`session ${profileName}/${id} started with shell tools and no container`);
-    const spec = await this.sessionStart.specFor(profile, meta, (args, signal) => this.orch.handle(profileName, id, args, signal));
+    const key = `${profileName}/${id}`;
+    const spec = await this.sessionStart.specFor(profile, meta, (args, signal) => this.orch.handle(profileName, id, args, signal),
+      { handle: (args, signal, emit) => this.cards.ask(key, args, signal, emit), offered: () => this.cards.offered(key) });
     const secrets = this.secrets.get(profileName);
     // Loud, never a start without them: no value goes on a command line or into a file instead.
     if (secrets && spec.container?.config.wrapped) throw Object.assign(new Error(WRAPPED_SECRETS), { statusCode: 422 });
@@ -509,6 +515,18 @@ export class SessionManager {
     return (this.sending.get(`${profile}/${id}`) ?? 0) > 0;
   }
 
+  // The confirmation card waiting in the session's running turn (its open event), else undefined. Memory only, like running().
+  pendingCard(profile: string, id: string): CardEvent | undefined {
+    return this.cards.pending(`${profile}/${id}`);
+  }
+
+  // The user's answer to the waiting card (confirm-cards.ts answer: 204, or 400/404/409/410). No lease, no queue: read-only like attach().
+  answerCard(profile: string, id: string, body: CardAnswer): void {
+    assertName("profile", profile);
+    assertName("session", id);
+    this.cards.answer(`${profile}/${id}`, body);
+  }
+
   // The current turn's log per `profile/id`; at most one, dropped when its send settles. In memory only, like `sending`.
   private turns = new Map<string, Turn>();
 
@@ -571,10 +589,12 @@ export class SessionManager {
     const key = `${profile}/${id}`;
     this.sending.set(key, (this.sending.get(key) ?? 0) + 1);
     let turn: Turn | undefined; // set when this send's turn starts
+    let cards: TurnCards | undefined; // this turn's confirmation cards, from the same moment
     const onEvent = (e: AgentEvent) => { if (turn) this.logEvent(turn, e); opts.onEvent?.(e); };
-    return this.doSend(profile, id, message, { ...opts, onEvent }, () => { turn = this.beginTurn(key); }).finally(() => {
+    return this.doSend(profile, id, message, { ...opts, onEvent }, () => { turn = this.beginTurn(key); cards = this.cards.begin(key, opts.cards === true); }).finally(() => {
       const n = this.sending.get(key)! - 1;
       if (n > 0) this.sending.set(key, n); else this.sending.delete(key); // first: a client that gets end and asks sees running false
+      if (cards) this.cards.end(key, cards);
       if (turn) this.closeTurn(key, turn);
       const waiting = this.turns.get(key);
       if (waiting && n <= 0) this.closeTurn(key, waiting); // attach() made it for a send that never started

@@ -24,11 +24,13 @@ class FakeHandle implements AgentHandle {
   aborts = 0;
   abortFails = false;
   abortKeepsHanging = false;
+  emit: (e: AgentEvent) => void = () => {}; // the running send's event sink
   private hangReject?: (e: Error) => void;
   constructor(agent: FakeAgent) { this.agent = agent; }
   async send(message: string, onEvent: (e: AgentEvent) => void): Promise<string> {
     const a = this.agent;
     a.messages.push(message);
+    this.emit = onEvent;
     a.running++;
     a.maxRunning = Math.max(a.maxRunning, a.running);
     try {
@@ -786,4 +788,42 @@ test("history(live): 프로세스가 뜨는 중에 서버가 멈추면 기다리
   const asked = runner.history(false, true);
   await runner.stop();
   await assert.rejects(asked, /session stopped/);
+});
+
+const cardOpen: AgentEvent = { type: "card", id: "c1", state: "open", kind: "approval", expiresAt: "t", title: "x", rows: [] };
+const cardClosed: AgentEvent = { type: "card", id: "c1", state: "approved" };
+
+test("확인 카드: 열려 있는 동안 시간 제한이 멈추고, 닫히면 남은 시간으로 이어진다", async () => {
+  const { agent, runner } = setup();
+  const events: AgentEvent[] = [];
+  agent.script = async (m, h) => {
+    await sleep(40);
+    h.emit(cardOpen);
+    await sleep(250); // far past the 0.1 s limit, but a card was waiting
+    h.emit(cardClosed);
+    if (m === "ends") return "answered";
+    return h.hang(); // 60 ms of the limit are left
+  };
+  assert.equal((await runner.send("ends", { timeoutSec: 0.1, onEvent: (e) => events.push(e) })).text, "answered");
+  assert.deepEqual(events.filter((e) => e.type === "card"), [cardOpen, cardClosed]); // the events still reach the caller
+  const t0 = Date.now();
+  await assert.rejects(runner.send("hangs", { timeoutSec: 0.1 }), TimeoutError);
+  const took = Date.now() - t0;
+  assert.ok(took >= 280 && took < 1500, `${took} ms`); // 40 + 250 + the rest of the limit
+  await runner.stop();
+});
+
+test("확인 카드: 열린 채로 중단하면 run aborted로 끝나고 다음 턴의 시간 제한은 새로 시작한다", async () => {
+  const { agent, runner } = setup();
+  agent.script = async (m, h) => {
+    if (m === "next") return "ok";
+    h.emit(cardOpen);
+    return h.hang();
+  };
+  const p = runner.send("wait", { timeoutSec: 0.05 });
+  await sleep(150); // the limit would have passed
+  await runner.abort();
+  await assert.rejects(p, { message: "run aborted" });
+  assert.equal((await runner.send("next", { timeoutSec: 0.05 })).text, "ok");
+  await runner.stop();
 });

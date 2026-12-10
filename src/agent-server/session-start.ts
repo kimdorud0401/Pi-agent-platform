@@ -15,7 +15,7 @@ import type { ContainerSetup, Mount } from "./container.ts";
 import { createConfinement } from "./confinement.ts";
 import { CodeError, type CodeAtResult } from "./code-repos.ts";
 import type { CodeRepos } from "./code-repos.ts";
-import { CODE_TOOL_PATH, DELEGATE_TOOL_PATH, SCRIPT_TOOL_PATH } from "./pi-adapter.ts";
+import { ASK_TOOL_PATH, CODE_TOOL_PATH, DELEGATE_TOOL_PATH, SCRIPT_TOOL_PATH } from "./pi-adapter.ts";
 import { delegateBlock, type OrchestrationConfig } from "./orchestration.ts";
 import { listBundle, scriptBlock, scriptHandle, type Bundle } from "./scripts.ts";
 import { assertRunCopy } from "./subscription-inject.ts";
@@ -38,6 +38,7 @@ export type StartConfig = {
   orchestration?: OrchestrationConfig; // ALLOW_ORCHESTRATION=1; absent: no session gets the delegate tool
 };
 type DelegateHandle = NonNullable<StartSpec["delegate"]>["handle"];
+type AskUser = Omit<NonNullable<StartSpec["askUser"]>, "toolPath">;
 
 // The session's uploads folder: true a real folder, null missing, false anything else (a symlink, a file).
 export const uploadsState = (dir: string) => lstat(dir).then((s) => s.isDirectory(), (e) => { if (e.code === "ENOENT") return null; throw e; });
@@ -59,7 +60,8 @@ export function createSessionStart(cfg: StartConfig) {
   const confinement = createConfinement(cfg);
 
   // delegate: the manager's handler for this session; used only where confinement.ts says the session orchestrates.
-  async function specFor(profile: Profile, meta: SessionMeta, delegate?: DelegateHandle): Promise<StartSpec> {
+  // askUser: the manager's confirmation cards for this session; given unless the profile turns them off or the session was delegated (meta.parent).
+  async function specFor(profile: Profile, meta: SessionMeta, delegate?: DelegateHandle, askUser?: AskUser): Promise<StartSpec> {
     const sessionDir = p.sessionDir(profile.name, meta.id);
     const runDir = path.join(cfg.localRunDir, profile.name, meta.id);
     const agentDir = path.join(runDir, "agent");
@@ -185,7 +187,8 @@ export function createSessionStart(cfg: StartConfig) {
         libBlock = `\n[자료 라이브러리]\nlot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.\n${lines.join("\n")}\n`;
       }
     }
-    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}), ...(runDirs.length ? { pathDirs: runDirs } : {}) };
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}), ...(runDirs.length ? { pathDirs: runDirs } : {}),
+      ...(askUser && profile.confirmCards && !meta.parent ? { askUser: { toolPath: ASK_TOOL_PATH, ...askUser } } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
       const mounts: Mount[] = [
@@ -195,6 +198,7 @@ export function createSessionStart(cfg: StartConfig) {
       if (mountUploads) mounts.push({ path: uploads, readOnly: true });
       if (codeNames.length) mounts.push({ path: CODE_TOOL_PATH, readOnly: true }, ...[...codeDirs, ...prDirs].map((d) => ({ path: d, readOnly: true })));
       if (bundles.length) mounts.push({ path: SCRIPT_TOOL_PATH, readOnly: true });
+      if (spec.askUser) mounts.push({ path: ASK_TOOL_PATH, readOnly: true });
       mounts.push(...extDirs.map((d) => ({ path: d, readOnly: true })));
       mounts.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]).map((d) => ({ path: d, readOnly: true })));
       for (const dir of [p.lotsRoot, p.logRoot]) {

@@ -12,6 +12,10 @@
   #log { border: 1px solid #8884; border-radius: 6px; padding: 12px; min-height: 240px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .me { font-weight: 600; margin-top: 12px; }
   .tool { color: #777; font-size: 14px; }
+  .card { border: 1px solid #8886; border-radius: 6px; padding: 8px 12px; margin: 8px 0; white-space: normal; }
+  .card fieldset { margin: 8px 0; }
+  .card label { display: block; }
+  .card small { color: #777; }
   #err { color: #c00; }
   [hidden] { display: none; }
 </style>
@@ -46,6 +50,7 @@ const api = agentWeb({ onUnauthorized: () => show(null) });
 let session = null; // 프로파일마다 세션 하나를 만들어 이어서 쓴다
 
 const fail = (e) => { $("err").textContent = e?.message ?? String(e); };
+const el = (tag, text, ...kids) => { const n = document.createElement(tag); if (text) n.textContent = text; n.append(...kids); return n; };
 const line = (cls, text) => { const d = document.createElement("div"); d.className = cls; d.textContent = text; $("log").append(d); return d; };
 
 async function show(me) {
@@ -66,6 +71,62 @@ $("out").onclick = async () => { try { await api.logout(); } catch (e) { fail(e)
 $("profile").onchange = () => { session = null; $("log").replaceChildren(); };
 $("stop").onclick = () => { if (session) api.abort(session).catch(fail); };
 
+// 확인 카드: 열림 사건마다 카드를 그리고, 같은 id의 닫힘 사건이 오면 한 줄로 접는다. 글은 textContent로만 넣는다(HTML로 그리지 않는다).
+// 답은 api.answerCard로 보내고, 닫혔는지는 스트림의 card 사건으로 안다. 화면을 다시 열 때 기다리는 카드는 api.status로 찾을 수 있다(이 예제는 하지 않는다).
+const cards = new Map(); // 카드 id -> { box, card(열림 사건) }
+function openCard(c) {
+  const box = el("section", "", el("strong", c.kind === "question" ? "질문 카드" : "승인 카드"));
+  box.className = "card"; box.setAttribute("role", "group");
+  const lock = (on) => box.querySelectorAll("input, button").forEach((x) => { x.disabled = on; });
+  const send = (body) => { lock(true); api.answerCard(session, { id: c.id, ...body }).catch((e) => { fail(e); lock(false); }); }; // 409 이미 답함, 410 시간 지남, 404 닫힘
+  if (c.kind === "question") {
+    const forms = c.questions.map((q, qi) => {
+      const set = el("fieldset", "", el("legend", q.question)), text = el("input");
+      text.placeholder = "직접 입력"; text.setAttribute("aria-label", "직접 입력");
+      const picks = q.options.map((o, i) => {
+        const inp = el("input"); inp.type = q.multiple ? "checkbox" : "radio"; inp.name = `${c.id}-${qi}`; inp.value = i;
+        if (!q.multiple) inp.onchange = () => { text.value = ""; }; // 하나 고르기: 선택지 하나 또는 직접 입력 하나
+        const lb = el("label", " " + o); lb.prepend(inp); set.append(lb);
+        return inp;
+      });
+      if (!q.multiple) text.oninput = () => { if (text.value) picks.forEach((p) => { p.checked = false; }); };
+      set.append(text);
+      box.append(set);
+      return () => ({ picked: picks.filter((p) => p.checked).map((p) => Number(p.value)), text: text.value.trim() });
+    });
+    const go = el("button", "답 보내기");
+    go.onclick = () => {
+      const answers = forms.map((f) => f());
+      if (answers.some((a) => !a.picked.length && !a.text)) return fail(new Error("모든 질문에 답하세요"));
+      send({ answers });
+    };
+    box.append(go);
+  } else {
+    const dl = el("dl", "", ...c.rows.flatMap((r) => [el("dt", r.name), el("dd", r.value)]));
+    const yes = el("button", "승인"), no = el("button", "거절"), reason = el("input"), back = el("button", "거절 보내기");
+    reason.placeholder = "거절 까닭 (선택)"; reason.setAttribute("aria-label", "거절 까닭 (선택)"); reason.hidden = back.hidden = true;
+    yes.onclick = () => send({ approve: true });
+    no.onclick = () => { reason.hidden = back.hidden = false; reason.focus(); };
+    back.onclick = () => send({ approve: false, reason: reason.value.trim() });
+    box.append(el("div", c.title), dl, ...(c.note ? [el("div", c.note)] : []), yes, no, reason, back,
+      el("div", "", el("small", "에이전트가 스스로 묻는 확인입니다. 거절해도 플랫폼이 그 일을 막지는 않습니다.")));
+  }
+  cards.set(c.id, { box, card: c });
+  return box;
+}
+function closeCard(e) {
+  const hit = cards.get(e.id);
+  if (!hit) return;
+  const c = hit.card, name = c.kind === "question" ? "질문 카드" : "승인 카드", head = c.kind === "question" ? c.questions[0].question : c.title;
+  const text = {
+    answered: () => c.questions.map((q, i) => `${q.question} - ${[...e.answers[i].picked.map((n) => q.options[n]), ...(e.answers[i].text ? [`직접 입력: ${e.answers[i].text}`] : [])].join(", ")}`).join(" / "),
+    approved: () => `${head} - 승인함`, rejected: () => `${head} - 거절함${e.reason ? `: ${e.reason}` : ""}`,
+    no_answer: () => `${head} - 답 없음`, cancelled: () => `${head} - 취소됨`,
+  }[e.state]();
+  hit.box.replaceChildren(el("small", `[${name}] ${text}`));
+  cards.delete(e.id);
+}
+
 $("ask").onsubmit = async (ev) => {
   ev.preventDefault(); $("err").textContent = "";
   const text = $("msg").value.trim();
@@ -75,9 +136,10 @@ $("ask").onsubmit = async (ev) => {
     session ??= await api.createSession($("profile").value, { name: "웹 예제" });
     line("me", text); $("msg").value = "";
     const answer = line("answer", "");
-    const reply = await api.send(session, text, (e) => {
+    const reply = await api.send(session, { message: text, cards: true }, (e) => { // cards: true: 이 화면은 카드를 그리고 답할 수 있다
       if (e.type === "text") answer.textContent += e.delta;
-      else if (e.type === "tool_start") line("tool", `도구: ${e.name}`), $("log").append(answer);
+      else if (e.type === "tool_start") { if (e.name !== "ask_user") line("tool", `도구: ${e.name}`); $("log").append(answer); }
+      else if (e.type === "card") { if (e.state === "open") $("log").append(openCard(e), answer); else closeCard(e); }
     });
     answer.textContent = reply.text;
   } catch (e) { fail(e); } finally { $("go").disabled = false; $("stop").hidden = true; }

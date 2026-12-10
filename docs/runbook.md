@@ -4005,6 +4005,7 @@ npm run start:review-bridge
 ```
 - 어느 저장소를 어느 프로파일로 리뷰할지(PR 리뷰 연결 목록)는 관리 화면 **코드 저장소** 아래의 "PR 리뷰 연결"에서 정합니다. 관문이 `<NFS>/agent/registry/review-repos.json`에 쓰고, `REVIEW_REPOS_FILE`이 없는 서비스가 요청마다 읽습니다(다시 시작 없음). 시작할 때 로그에 `review repositories: registry (<n> items)`가 남습니다.
 - 손으로 적은 목록 파일을 쓰려면 `REVIEW_REPOS_FILE=<목록 파일>`을 더합니다. 그러면 그 파일만 읽고, 화면의 목록은 쓰이지 않습니다(관문은 서비스의 이 값을 모르므로 화면은 저장에 성공했다고만 말합니다).
+- 관문은 `GET /v1/admin/review-repos`(관리자. `{file, items, error, warnings}`)로 목록과 줄마다 리뷰가 돌 수 없는 까닭(`profile not found`, `profile does not read this repository`, `profile does not read pull requests`, `repository is not registered`)을 보여 주고, `PUT /v1/admin/review-repos`(본문 `{ "items": [...] }`, 목록 전체를 바꿈)로 파일 잠금 아래에서 씁니다. 경고가 있어도 저장합니다. 규칙 위반은 422 `review-repos.json: item <n>: <까닭>`, 200개 초과나 긴 칸은 400, 쓰지 못하면 500 `review repository registry is not writable`. 감사 로그 대상은 `github` 이름 목록입니다. 409는 없습니다.
 - 포트는 `0.0.0.0`의 `PORT`(기본 8084)에 엽니다. 로그는 표준 출력에 JSON 한 줄씩 나옵니다.
 - 단일 노드 실행기(16장)는 이 서비스를 띄우지 않습니다.
 - 서비스는 한 대만 띄웁니다(같은 PR의 순서와 겹침 처리는 프로세스 하나 안에서만 맞습니다).

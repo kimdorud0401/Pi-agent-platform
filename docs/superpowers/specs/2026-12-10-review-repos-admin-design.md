@@ -122,4 +122,5 @@
 | 읽지 못하는 등록부 | 관문 `GET`의 `error`는 `review-repos.json: unreadable`, 서비스 시작 기록은 `review-repos.json: cannot read` | 파일 시스템 오류 글에는 경로가 들어 있다. 관문은 코드 저장소 화면의 문구를, 서비스는 `REVIEW_REPOS_FILE: cannot read`의 문구를 따랐다 |
 | 틀린 등록부로 시작하면 `review-repos.json: <까닭>`을 남긴다 | `{"err":"review-repos.json: <까닭>"}`과 글 `starting with an empty repository list` 한 줄, 그리고 `review repositories: registry (<n> items)` 한 줄. 두 줄 모두 서버가 준비될 때(`onReady`) 남기고, `REVIEW_REPOS_FILE`을 적은 설치는 새 줄을 남기지 않는다 | 서비스의 다른 오류 기록과 같은 꼴(고정 글 + `err`). `REVIEW_REPOS_FILE` 설치의 동작과 기록을 바꾸지 않는다 |
 | 경고는 항목 줄 아래 | 줄의 GitHub 저장소(대소문자 무시)로 저장된 항목과 경고를 찾아, 저장된 값의 이름으로 문구를 만든다. 고친 뒤 저장하기 전에는 저장된 줄의 경고가 그대로 보인다 | 경고는 관문이 저장된 목록을 보고 낸 것이다 |
+| 저장된 값이 선택지에 없으면 "(없음) <값>" | 코드 저장소 목록이나 프로파일 목록을 아직 받지 못했거나 받기에 실패했으면 값을 표시 없이 그대로 보인다 | 코드 저장소 목록은 에이전트 서버마다 상태를 묻느라 늦게 올 수 있다. 그 사이 모든 줄이 지워진 값처럼 보이지 않게 |
 | 화면 파일 | `admin/ReviewRepos.tsx`·`admin/review-repos-form.ts`를 따로 두고 `CodeRepos.tsx`가 저장소 표 아래에 붙인다(두 `form`). 새 줄의 선택 상자는 첫 선택지로 시작하고, 선택지가 없거나 값이 비면 "고르세요"를 보인다. 지우기는 묻지 않고 줄을 뺀다(저장해야 파일에 반영) | 저장소 표의 저장·"저장 안 됨"·읽기 전용과 섞이지 않게 한다. 지울 때 남는 것이 없어 확인을 묻지 않는다 |

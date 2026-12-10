@@ -134,6 +134,11 @@ else {
       win.flashFrame(on && !win.isFocused());
     });
     const wc = win.webContents;
+    // A page that is reloaded, replaced or lost cannot say false any more: its attention ends with it. did-navigate is the main
+    // frame only and not the in-page #view routing (did-navigate-in-page), so a card still open keeps the prefix there.
+    const calm = () => { win.setTitle(baseTitle); win.flashFrame(false); };
+    wc.on("did-navigate", calm);
+    wc.on("render-process-gone", calm);
     win.on("page-title-updated", (e) => e.preventDefault());
     wc.setWindowOpenHandler(({ url: target }) => { openOutside(target); return { action: "deny" }; });
     wc.on("will-navigate", (e, target) => {

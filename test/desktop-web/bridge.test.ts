@@ -20,4 +20,6 @@ test("attention: preload, 주 프로세스 처리기, bridge 타입에 같이 �
   const main = read("desktop/main.mjs");
   const h = main.slice(main.indexOf('ipcMain.handle("cowork:attention"'));
   assert.ok(h.slice(0, 600).includes("fromGateway(e)") && h.includes('typeof on !== "boolean"') && h.includes("win.flashFrame(") && h.includes("win.setTitle("));
+  // a page reloaded, replaced or lost ends its attention (not the in-page #view routing)
+  assert.ok(main.includes('wc.on("did-navigate", calm)') && main.includes('wc.on("render-process-gone", calm)') && !main.includes('"did-navigate-in-page", calm'));
 });

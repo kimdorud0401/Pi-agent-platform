@@ -29,6 +29,8 @@ export function ownedSettings(dataDir, gatewayPort, agentPort, appWebDir) {
     ALLOW_ORCHESTRATION: "1", // the delegate tool for free profiles with orchestrate (the app screen shows the delegated tasks)
     // A library category may point at any folder of this PC except the private ones (no LIBRARY_ROOTS in the app).
     LIBRARY_ANY_SOURCE: "true",
+    // The code repository screen also takes a folder of this PC (C:/...), not only a remote address.
+    CODE_LOCAL_REPOS: "true",
     ...(appWebDir ? { WEB_DIR: fwd(path.resolve(appWebDir)) } : {}),
   };
 }

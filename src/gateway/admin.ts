@@ -8,6 +8,7 @@ import { listLogFiles } from "../shared/log-files.ts";
 import type { paths } from "../shared/paths.ts";
 import { listProfiles, loadProfile, PI15, ProfileError, runtimeAtLeast15, validateProfile } from "../shared/profile.ts";
 import { MAX_BYTES, parseLibrary, type RawCategory } from "../shared/library.ts";
+import { checkManagedRepo, MAX_MANAGED_REPOS, parseCodeRepos, type CodeRepo } from "../shared/code-repos.ts";
 import { overlapsReal, scriptRootPath } from "../shared/extra-paths.ts";
 import { readAudit } from "./audit.ts";
 import type { FeedbackEntry } from "./ops.ts";
@@ -491,6 +492,41 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
       throw fail(500, "library registry is not writable");
     }
     return { categories };
+  });
+
+  // 코드 저장소: the registry agent servers read when they have no CODE_REPOS_FILE. With CODE_REPOS_FILE in this gateway's
+  // environment the screen shows that file read-only. servers: each live agent server's health code (an older server has none and is left out).
+  const codeReposView = async () => {
+    const own = cfg.codeReposFile, file = own ?? p.codeReposFile, label = own ? "CODE_REPOS_FILE" : "code-repos.json";
+    let repos: CodeRepo[] = [], error: string | null = null;
+    try { repos = parseCodeRepos(await readFile(file, "utf8").catch((e) => { if (!own && missing(e)) return "[]"; throw e; }), label); }
+    catch (e: any) { error = e instanceof Error && e.message.startsWith(`${label}:`) ? e.message : `${label}: unreadable`; } // a file system message holds the path
+    const servers = (await Promise.all((await liveServers(p)).map(async ({ addr }) => {
+      try {
+        const r = await fetch(`http://${addr}/internal/health`, { headers: { "x-internal-token": cfg.internalToken }, signal: AbortSignal.timeout(2000), redirect: "error" });
+        const b: any = r.ok ? await r.json() : null;
+        return ["file", "registry", "no-git"].includes(b?.code) ? [{ id: addr, code: b.code as string }] : [];
+      } catch { return []; }
+    }))).flat();
+    return { source: own ? "file" : "registry", file, repos, local: !!cfg.codeLocalRepos, error, servers };
+  };
+  v1.get("/admin/code-repos", opts(), codeReposView);
+
+  v1.put<{ Body: { repos: unknown[] } }>("/admin/code-repos", opts({
+    body: { type: "object", additionalProperties: false, required: ["repos"], properties: { repos: { type: "array" } } },
+  }), async (req) => {
+    if (cfg.codeReposFile) throw fail(409, "code repositories are managed by CODE_REPOS_FILE on this server");
+    let repos: CodeRepo[];
+    try { repos = parseCodeRepos(JSON.stringify(req.body.repos), "code-repos.json"); } catch (e: any) { throw fail(422, e.message); } // never echoes a url
+    if (repos.length > MAX_MANAGED_REPOS) throw fail(422, `code-repos.json: at most ${MAX_MANAGED_REPOS} repositories`);
+    for (const [i, r] of repos.entries()) { const why = checkManagedRepo(r, { local: !!cfg.codeLocalRepos }); if (why) throw fail(422, `code-repos.json: item ${i}: ${why}`); }
+    req.audit = { target: repos.map((r) => r.name).join(",") }; // names only: a url may name an internal host
+    try { await withLock(p.codeReposFile, () => writeJson(p.codeReposFile, repos)); } catch (e: any) {
+      if (e?.statusCode) throw e; // the lock is busy: 503
+      req.log.error(`code repository registry write failed (${e?.code ?? "unknown"})`); // the code only: the message of a file system error holds the path
+      throw fail(500, "code repository registry is not writable");
+    }
+    return codeReposView();
   });
 
   // Counts and the newest mtime only: the files map chat rooms to sessions.

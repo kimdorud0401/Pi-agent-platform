@@ -17,7 +17,7 @@ test("예시 파일의 키와 표의 키가 같음", () => {
 
 test("종류별 개수", () => {
   const n = (k: string) => SETTINGS.filter((s) => s.kind === k).length;
-  assert.deepEqual([n("edit"), n("file"), n("secret")], [23, 41, 5]);
+  assert.deepEqual([n("edit"), n("file"), n("secret")], [23, 42, 5]);
 });
 
 test("checkValue", () => {

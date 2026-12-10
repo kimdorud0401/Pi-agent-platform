@@ -52,6 +52,7 @@ Windows 11, Node 24.15.0에서 실제 Pi 시험이 가끔 502 `agent process exi
 
 ## 확인하지 않은 것과 남은 위험
 
+- **확인 카드의 도구 `ask_user`(Pi 확장 `src/agent-server/ask-tool.ts`)는 Pi 1.8.0에서만 확인했습니다.** 턴마다 `ask_user`를 켜고 끄는 것(`before_agent_start`의 `pi.setActiveTools`), 도구의 `execute` 인자, 기록의 모양, 중단 뒤의 기록은 가짜 모델로 직접 돌려 보았고(`test/contract/ask-user-pi.test.ts`), Pi 1.5.2에서는 확인하지 못했습니다(`docs/confirm-cards-cautions.md`).
 - **실제 모델로 채팅하기, 컨테이너 격리 세션(podman/docker)이 복사한 런타임을 읽는 것**은 시험하지 않았습니다. Linux의 실제 Pi 시험은 가짜 모델로만 돌았습니다.
 - **사내 npm 미러에서 `npm run setup:pi`**는 시험하지 않았습니다. lock 파일의 `resolved` 주소는 공개 레지스트리지만 npm은 설정된 레지스트리로 바꿔 받습니다(`replace-registry-host` 기본값).
 - 복사가 끊기면 `<버전>.tmp-<pid>` 폴더가 남습니다. 실행기는 다음 시작에 그 pid가 끝났으면 지웁니다(같은 호스트의 pid만 봅니다).

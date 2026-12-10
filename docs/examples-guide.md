@@ -251,6 +251,8 @@ if (e.type === "done") { const { type: _, ...reply } = e; done = reply as Messag
 - `done` 사건에서 `type`을 뺀 나머지가 최종 답(`MessageReply`)이다.
 - 끝까지 `done`이 없으면 `stream ended without an answer`(502)를 던진다.
 
+**확인 카드.** `send`에 `{ message, cards: true }`를 주면 "이 클라이언트는 확인 카드를 받고 답할 수 있다"고 밝힌 것이다(`stream: true`와 함께만 받으므로 `send`에서만 쓴다. 아니면 400 `cards needs stream: true`). 밝힌 턴에서 에이전트가 `ask_user`로 질문 카드나 승인 카드를 띄우면 `onEvent`로 `{ type: "card", id, state: "open", kind, … }`가 온다. 카드에는 `api.answerCard(s, { id, answers })`(질문 카드) 또는 `api.answerCard(s, { id, approve })`(승인 카드, 거절이면 `reason`도)로 답한다(204. 세션의 주인만 답할 수 있어 관리자도 남의 세션이면 403 `forbidden`). 카드가 닫혔다는 소식은 이 호출의 응답이 아니라 같은 `id`의 `card` 사건(`answered`, `approved`, `rejected`, `no_answer`, `cancelled`)으로 온다. 화면을 다시 열 때 기다리는 카드는 `api.status(s)`의 `card`로 찾는다. 밝히지 않으면 지금과 같다. `cards`를 모르는 옛 관문은 이 칸을 400으로 거절한다. 사건, 답 본문, 오류 표는 `examples/agent-api/README.md`의 "확인 카드"에 있고, `chat.ts`는 터미널에 사람이 붙어 있을 때만 `cards: true`를 보내 선택지를 번호로 보여 주고 한 줄을 읽어 답한다. 승인 카드는 안전장치가 아니다(에이전트가 스스로 묻는 것이라 거절해도 플랫폼이 그 일을 막지 않는다. `docs/confirm-cards-cautions.md`).
+
 #### (5) 답 읽기와 정리
 
 `chat.ts`는 이렇게 쓴다.
@@ -302,7 +304,7 @@ await api.deleteSession(session);
 | `실패 (403): profile not allowed` | 이 키로는 그 프로파일을 못 쓴다 | `AGENT_PROFILE`을 비우거나 쓸 수 있는 프로파일로 바꾼다 |
 | `실패 (404): profile "…" not found` | 없는 프로파일 이름이다 | 이름 철자를 확인한다. `api.profiles()`로 목록을 본다 |
 | `실패 (404): session not found` | 세션이 없거나 지워졌다 | 세션을 새로 만든다 |
-| `실패 (400): body must NOT have additional properties` | 본문에 모르는 칸을 넣었다 | `message`, `timeoutSec`, `files`, `stream` 말고는 넣지 않는다 |
+| `실패 (400): body must NOT have additional properties` | 본문에 모르는 칸을 넣었다 | `message`, `timeoutSec`, `files`, `stream`, `cards` 말고는 넣지 않는다. `cards`를 쓰는데 이 오류가 나면 관문이 `cards`를 모르는 옛 판이다 |
 | `실패 (400): attached file not found: …` | `files`에 적은 첨부 파일이 세션에 없다 | 먼저 파일을 올린다(7장) |
 | `실패 (429): daily usage limit reached` | 하루 사용 한도를 넘었다 | 다음 날을 기다리거나 관리자에게 한도를 묻는다 |
 | `실패 (503): no agent server available` | 일할 에이전트 서버가 없다 | 잠시 뒤 다시 한다. 계속되면 관리자에게 알린다 |
@@ -330,6 +332,8 @@ await api.deleteSession(session);
 | `list_wiki_pages` | 한 항목의 위키 페이지 목록 | `category`, `item` |
 | `read_wiki_page` | 위키 페이지 본문 | `category`, `item`, `path`(항목의 `wiki/` 폴더 기준) |
 | `search_wiki` | 볼 수 있는 위키에서 글이 든 줄 찾기 | `q`(2~100자), `category`(선택), `item`(선택) |
+
+확인 카드는 지원하지 않는다. `send_message`는 카드를 밝히지 않으므로 MCP로 보낸 메시지에서는 에이전트가 질문 카드·승인 카드를 띄우지 않고, 카드에 답하는 도구도 없다(`examples/mcp-client/README.md`). 카드가 필요하면 `agent-api`의 `cards: true`를 쓴다.
 
 위키 도구 다섯은 세션을 만들지 않고, `agent-api`의 `library`·`libraryItems`·`wikiPages`·`wikiPage`·`searchWiki`와 같은 권한·본문·오류 문구를 쓴다. 단 `list_library_items`는 관문의 원본 보기가 켜져 있어도 위키가 꺼진 카테고리에서 결과 폴더의 항목을 준다(`libraryItems`는 원본 항목). 쓰기 도구와 원본 읽기 도구는 없다.
 
@@ -635,6 +639,7 @@ answer.textContent = reply.text;
 - 첫 질문에서 세션을 만들고(`??=`는 "비어 있을 때만"이라는 뜻) 같은 세션을 이어서 쓴다. 프로파일을 바꾸면 세션을 새로 만든다.
 - 글자 조각은 `textContent`에 이어 붙인다. `innerHTML`이 아니라 `textContent`를 쓰는 데에는 이유가 있다. 답에 HTML이 섞여 있어도 글자로만 보여 주므로 안전하다.
 - 끝나면 `reply.text`로 답 전체를 한 번 더 채운다.
+- 이 화면은 `{ message, cards: true }`를 보내 확인 카드를 받는다. 카드가 열리면(`e.type === "card"`) 선택지 단추와 직접 입력 칸(질문 카드) 또는 승인·거절 단추(승인 카드)를 그리고 `api.answerCard`로 답한다. 닫힘은 같은 `id`의 `card` 사건으로 알고, 화면을 다시 열 때 기다리는 카드를 `api.status`로 찾는 일은 이 예제가 하지 않는다. 카드의 글은 `textContent`로만 넣는다.
 
 ### 6.6 내 화면에 가져다 쓰기
 

@@ -793,24 +793,46 @@ test("history(live): 프로세스가 뜨는 중에 서버가 멈추면 기다리
 const cardOpen: AgentEvent = { type: "card", id: "c1", state: "open", kind: "approval", expiresAt: "t", title: "x", rows: [] };
 const cardClosed: AgentEvent = { type: "card", id: "c1", state: "approved" };
 
-test("확인 카드: 열려 있는 동안 시간 제한이 멈추고, 닫히면 남은 시간으로 이어진다", async () => {
+test("확인 카드: 열려 있는 동안 시간 제한이 멈추고, 닫히면 남은 시간으로 이어진다(턴 시계로 잰 남은 시간)", async () => {
   const { agent, runner } = setup();
-  const events: AgentEvent[] = [];
-  agent.script = async (m, h) => {
-    await sleep(40);
-    h.emit(cardOpen);
-    await sleep(250); // far past the 0.1 s limit, but a card was waiting
-    h.emit(cardClosed);
-    if (m === "ends") return "answered";
-    return h.hang(); // 60 ms of the limit are left
-  };
-  assert.equal((await runner.send("ends", { timeoutSec: 0.1, onEvent: (e) => events.push(e) })).text, "answered");
-  assert.deepEqual(events.filter((e) => e.type === "card"), [cardOpen, cardClosed]); // the events still reach the caller
-  const t0 = Date.now();
-  await assert.rejects(runner.send("hangs", { timeoutSec: 0.1 }), TimeoutError);
-  const took = Date.now() - t0;
-  assert.ok(took >= 280 && took < 1500, `${took} ms`); // 40 + 250 + the rest of the limit
-  await runner.stop();
+  const was = _internals.now;
+  let clock = 0;
+  _internals.now = () => clock; // the turn clock: 2.95 s of the 3 s limit pass before the card opens, however long the real wait
+  try {
+    const events: AgentEvent[] = [];
+    agent.script = async (m, h) => {
+      clock = 2950;
+      h.emit(cardOpen);
+      await sleep(100); // real time with the card open: not counted
+      clock = 1e9; // the clock while the card waited does not matter either
+      h.emit(cardClosed);
+      if (m === "ends") return "answered";
+      return h.hang(); // 50 ms of the limit are left
+    };
+    assert.equal((await runner.send("ends", { timeoutSec: 3, onEvent: (e) => events.push(e) })).text, "answered");
+    assert.deepEqual(events.filter((e) => e.type === "card"), [cardOpen, cardClosed]); // the events still reach the caller
+    clock = 0;
+    const t0 = Date.now();
+    await assert.rejects(runner.send("hangs", { timeoutSec: 3 }), TimeoutError);
+    const took = Date.now() - t0;
+    assert.ok(took >= 100 && took < 1500, `${took} ms`); // 100 ms open + the 50 ms left; a fresh full limit after the card would be 3 s more
+  } finally { _internals.now = was; await runner.stop(); }
+});
+
+test("확인 카드: 남은 시간이 없을 때 열린 카드는 시계를 멈추지 않고, 턴은 시간 제한으로 끝난다(답한 뒤 바로 끝나지 않게)", async () => {
+  const { agent, runner } = setup();
+  const was = _internals.now;
+  let clock = 0;
+  _internals.now = () => clock;
+  try {
+    agent.script = async (_m, h) => {
+      clock = 500; // past the 0.2 s limit on the turn clock; its timer has not fired yet
+      h.emit(cardOpen);
+      return h.hang();
+    };
+    const guard = sleep(3000).then(() => { throw new Error("the card stopped the clock"); });
+    await assert.rejects(Promise.race([runner.send("wait", { timeoutSec: 0.2 }), guard]), TimeoutError);
+  } finally { _internals.now = was; await runner.stop(); }
 });
 
 test("확인 카드: 열린 채로 중단하면 run aborted로 끝나고 다음 턴의 시간 제한은 새로 시작한다", async () => {

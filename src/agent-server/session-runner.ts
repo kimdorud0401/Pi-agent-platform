@@ -48,7 +48,8 @@ async function readHead(file: string, max: number): Promise<string> {
 const stoppedError = () => Object.assign(new Error("session stopped"), { statusCode: 503 });
 
 // Test hooks: compile counter, how long to wait for an aborted send to settle, and for a live history answer.
-export const _internals = { compiles: 0, settleWaitMs: 2000, liveHistoryMs: 3000 };
+// now: the turn clock (monotonic: a wall clock moved by the host changes no turn's remaining time); tests replace it.
+export const _internals = { compiles: 0, settleWaitMs: 2000, liveHistoryMs: 3000, now: () => performance.now() };
 
 // Keyed by content: profiles are reloaded on every start, so identity would recompile (and a repeated $id would throw).
 const ajv = new Ajv({ allErrors: true, strict: false, addUsedSchema: false });
@@ -298,10 +299,11 @@ export class SessionRunner {
     const guard = new Promise<never>((_, rej) => { fail = rej; });
     guard.catch(() => {});
     // The time limit does not run while a confirmation card waits for the user: an open card stops the clock, its closing starts it
-    // again with the time that was left. over: the turn is decided, a late card event must not arm a new timer.
+    // again with the time that was left. over: the turn is decided, a late card event must not arm a new timer. A card that opens with
+    // no time left does not stop the clock: the limit timer, already due, ends the turn and cancels the card.
     let left = (opts.timeoutSec ?? 600) * 1000, armedAt = 0, paused = false, over = false;
     const arm = () => {
-      armedAt = Date.now();
+      armedAt = _internals.now();
       timer = setTimeout(() => {
         timedOut = true;
         abortDone = this.abortForTimeout(exSettled);
@@ -314,7 +316,7 @@ export class SessionRunner {
     this.inflight = flight;
     const emit = (e: AgentEvent) => {
       if (e.type === "card" && !timedOut && !over) {
-        if (e.state === "open" && !paused) { paused = true; clearTimeout(timer); left -= Date.now() - armedAt; }
+        if (e.state === "open" && !paused) { const rest = left - (_internals.now() - armedAt); if (rest > 0) { paused = true; clearTimeout(timer); left = rest; } }
         else if (e.state !== "open" && paused) { paused = false; arm(); }
       }
       try { opts.onEvent?.(e); } catch {}

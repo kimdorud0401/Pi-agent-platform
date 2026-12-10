@@ -115,7 +115,7 @@
 
 그다음 **4장(적용 확인)**으로 갑니다.
 
-**폐쇄망(인터넷이 막힌 사내망)이면:** 관문이 npm을 받는 곳은 관문의 설정 값 `EXTENSION_NPM_REGISTRY`입니다(비우면 `https://registry.npmjs.org/`). 사내 미러(사내에 둔 npm 복사본 서버) 주소를 적고 관문을 다시 시작합니다. 이 PC의 `npm config`나 `.npmrc`는 쓰지 않습니다. 주소에 계정이나 비밀번호를 넣을 수 없고, 프록시 설정과 사내 인증서도 넘어가지 않습니다(`docs/extension-library-cautions.md`). 관문이 npm을 찾지 못하면 npm 설치만 안 되고 파일 올리기는 됩니다. 그때는 관문의 설정 값 `NPM_CLI_PATH`에 `npm-cli.js`의 경로를 적습니다(운영 안내서 `runbook.md` 3장 "참고: 확장 보관함").
+**폐쇄망(인터넷이 막힌 사내망)이면:** 관문이 npm을 받는 곳은 관문의 설정 값 `EXTENSION_NPM_REGISTRY`입니다(비우면 `https://registry.npmjs.org/`). 사내 미러(사내에 둔 npm 복사본 서버) 주소를 설정 파일이나 관리 화면 **서버 설정**에 적고 관문을 다시 시작합니다. 이 PC의 `npm config`나 `.npmrc`는 쓰지 않습니다. 주소에 계정이나 비밀번호를 넣을 수 없고, 프록시 설정과 사내 인증서도 넘어가지 않습니다(`docs/extension-library-cautions.md`). 관문이 npm을 찾지 못하면 npm 설치만 안 되고 파일 올리기는 됩니다. 그때는 관문의 설정 값 `NPM_CLI_PATH`에 `npm-cli.js`의 경로를 적습니다(운영 안내서 `runbook.md` 3장 "참고: 확장 보관함").
 
 ---
 

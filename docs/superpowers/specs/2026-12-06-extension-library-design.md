@@ -68,7 +68,7 @@
 ## npm 설치
 
 - npm은 관문을 돌리는 `node` 옆에서 찾습니다(`node_modules/npm/bin/npm-cli.js`, 없으면 `../lib/node_modules/npm/bin/npm-cli.js`). 설정 값 `NPM_CLI_PATH`가 있으면 그 파일만 봅니다. 관문은 시작할 때 그 값을 절대 경로로 바꿔 보관하고(상대 경로는 관문을 시작한 폴더 기준), 일반 파일이 아니면 npm이 없는 것으로 봅니다. 찾지 못하면 npm 설치만 503 `npm not found on the gateway; set NPM_CLI_PATH`로 거절하고 파일 올리기는 됩니다.
-- 레지스트리는 설정 값 `EXTENSION_NPM_REGISTRY`, 비어 있으면 `https://registry.npmjs.org/`입니다. 화면에서는 바꿀 수 없습니다. 관문은 시작할 때 이 값을 검사합니다. `http://`나 `https://`가 아니거나 사용자 이름, 비밀번호, 질의(`?`), 조각(`#`)이 있으면 `invalid EXTENSION_NPM_REGISTRY (need http:// or https:// without user, password, query or fragment)`를 내고 시작하지 않습니다. 끝에 `/`가 없으면 붙입니다(잠금 검사가 주소의 앞부분으로 비교하므로).
+- 레지스트리는 설정 값 `EXTENSION_NPM_REGISTRY`, 비어 있으면 `https://registry.npmjs.org/`입니다. 화면에서는 바꿀 수 없었으나 2026-12-11부터 관리 화면 서버 설정에서 바꿉니다(ADR 0008). 관문은 시작할 때 이 값을 검사합니다. `http://`나 `https://`가 아니거나 사용자 이름, 비밀번호, 질의(`?`), 조각(`#`)이 있으면 `invalid EXTENSION_NPM_REGISTRY (need http:// or https:// without user, password, query or fragment)`를 내고 시작하지 않습니다. 끝에 `/`가 없으면 붙입니다(잠금 검사가 주소의 앞부분으로 비교하므로).
 - 격리와 검사는 Pi 버전 관리(`desktop/lib/pi-versions.mjs`, `pi-manager.mjs`)와 같습니다.
   - 설치 스크립트를 돌리지 않습니다(`--ignore-scripts`). `--no-audit --no-fund --omit=dev --omit=peer --no-update-notifier --no-progress --workspaces=false`를 함께 넘깁니다.
   - 이 PC의 npm 설정을 읽지 않습니다. 설치마다 OS 임시 폴더에 작업 폴더(`ext-npm-*`)를 만들고, 그 안의 빈 파일을 `--userconfig`·`--globalconfig`로, 그 안의 `cache`를 `--cache`로 줍니다. 작업 폴더는 설치 결과(상태 파일과 감사 줄)를 적은 뒤 지웁니다. 설치를 시작할 때 OS 임시 폴더에서 한 시간 넘은 `ext-npm-*` 폴더(즉시 끝난 관문이 남긴 것)를 지웁니다.

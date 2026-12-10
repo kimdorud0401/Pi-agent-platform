@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { access, mkdir, open, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { readJson, withLock, writeJson } from "../shared/json-file.ts";
-import { checkManagedRepo, parseCodeRepos, type CodeRepo } from "../shared/code-repos.ts";
+import { checkManagedRepo, parseCodeRepos, validBranch, type CodeRepo } from "../shared/code-repos.ts";
 
 export { parseCodeRepos, type CodeRepo };
 export class CodeError extends Error {}
@@ -93,7 +93,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
       const text = await readFile(cfg.file, "utf8").catch((e) => { if (reg && e?.code === "ENOENT") return "[]"; throw e; });
       // The registry folder is written by the gateway account: this server checks the url rules itself.
       lastGood = parseCodeRepos(text, reg ? "code-repos.json" : undefined).filter((r) => {
-        if (!reg || !checkManagedRepo(r, reg)) return true;
+        if (!reg || !checkManagedRepo(r, reg)) { leftOut.delete(r.name); return true; } // logged again if it breaks again
         if (!leftOut.has(r.name)) { leftOut.add(r.name); cfg.log(`code repository "${r.name}" left out: its url is not allowed here`); }
         return false;
       });
@@ -294,7 +294,7 @@ export function createCodeRepos(cfg: CodeReposConfig): CodeRepos {
     if (!r) throw new CodeError("unknown repository");
     if (!Number.isInteger(req.number) || req.number < 1) throw new CodeError("bad pull request number");
     const base = req.base || r.branch, n = req.number;
-    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(base) || /^[-/]|\.\.|\/\/|@\{|[/.]$|\.lock$/.test(base)) throw new CodeError("bad base branch");
+    if (!validBranch(base)) throw new CodeError("bad base branch");
     if (req.head && !/^[0-9a-f]{40}$/.test(req.head)) throw new CodeError("pull request head changed");
     const dir = dirOf(r.name), gitDir = join(dir, "repo.git");
     const notAvailable = (e: any): never => { cfg.log(`code repo ${r.name}: ${e.message}`); throw new CodeError("pull request not available"); };

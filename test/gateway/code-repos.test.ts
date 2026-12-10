@@ -38,7 +38,11 @@ test("code-repos: 검사에 걸리면 422, 파일은 그대로이고 주소를 �
     [[R("a", undefined, "-x")], /^code-repos\.json: item 0: branch/],
     [[R("a"), R("a")], /^code-repos\.json: duplicate name "a"$/],
     [[{ name: "../x", url: "https://h/x", branch: "m" }], /^code-repos\.json: item 0:/],
-    [Array.from({ length: 51 }, (_, i) => R(`r${i}`)), /^code-repos\.json: at most 50 repositories$/],
+    [[R("a", "ssh://[-oProxyCommand=x]/p")], /^code-repos\.json: item 0: url must be/],
+    [[R("a", "ssh://user%3Asecret@h/x")], /^code-repos\.json: item 0: url must be/],
+    [[R("a", "https://h/x?secret=1")], /^code-repos\.json: item 0: url must not contain \? or #$/],
+    [[R("a", undefined, "a..b")], /^code-repos\.json: item 0: branch must be a valid git branch name/],
+    [[{ name: 1, url: "https://h/x", branch: "m" }], /^code-repos\.json: item 0: name must be a string$/],
   ];
   for (const [repos, msg] of cases) {
     const r = await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos });
@@ -49,13 +53,32 @@ test("code-repos: 검사에 걸리면 422, 파일은 그대로이고 주소를 �
   assert.equal(readFileSync(e.p.codeReposFile, "utf8"), before);
 });
 
+test("code-repos: 개수와 칸 길이는 본문 검사에서 400, 긴 주소가 정규식에 닿지 않는다", async () => {
+  const e = await mkEnv();
+  const cases: unknown[][] = [
+    Array.from({ length: 51 }, (_, i) => R(`r${i}`)),
+    [R("a", `x://${":".repeat(40_000)}`)],
+    [R("a", `https://h/${"a".repeat(1991)}`)],
+    [R("a", undefined, "b".repeat(201))],
+    [R("a".repeat(65))],
+  ];
+  for (const repos of cases) {
+    const t = Date.now(), r = await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos });
+    assert.equal(r.status, 400, JSON.stringify(repos).slice(0, 80));
+    assert.ok(Date.now() - t < 2000);
+  }
+  assert.equal((await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos: Array.from({ length: 50 }, (_, i) => R(`r${i}`, `https://h/${"a".repeat(1990)}`)) })).status, 200);
+});
+
 test("code-repos: CODE_LOCAL_REPOS면 절대 경로 폴더를 받고, file://은 그래도 받지 않는다", async () => {
   const e = await mkEnv({ gw: { codeLocalRepos: true } });
   assert.equal((await e.call("GET", "/v1/admin/code-repos", e.k.admin)).json.local, true);
   assert.equal((await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos: [R("a", "C:/repos/a"), R("b", "/srv/b")] })).status, 200);
-  const r = await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos: [R("a", "file:///srv/a")] });
-  assert.equal(r.status, 422);
-  assert.match(r.json.error, /or an absolute folder path$/);
+  for (const u of ["file:///srv/a", "/\\srv\\a", "//./C:/a"]) {
+    const r = await e.call("PUT", "/v1/admin/code-repos", e.k.admin, { repos: [R("a", u)] });
+    assert.equal(r.status, 422, u);
+    assert.match(r.json.error, /or an absolute folder path$/);
+  }
 });
 
 test("code-repos: 관문에 CODE_REPOS_FILE이 있으면 그 파일을 읽어 보여 주고, PUT은 409", async () => {

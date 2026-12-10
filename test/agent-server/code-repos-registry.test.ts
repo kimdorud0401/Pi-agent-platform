@@ -37,6 +37,18 @@ test("등록부: 주소 규칙에 맞지 않는 항목은 건너뛰고 이름마
   await assert.rejects(repos.resolve({ repo: "bad", allowed: ["bad"], mayCreate: true }), /unknown repository/);
 });
 
+test("등록부: 고쳤다가 다시 깨진 항목은 다시 남기고, 너무 긴 주소는 그 항목만 뺀다", async () => {
+  const { repos, logs, write } = setup();
+  const bad = { name: "r", url: "ext::x", branch: "main" }, good = { name: "r", url: "https://h/r.git", branch: "main" };
+  write([bad]); await repos.names();
+  write([good]); assert.deepEqual(await repos.names(), ["r"]);
+  write([bad]); assert.deepEqual(await repos.names(), []);
+  assert.equal(logs.filter((l) => l === 'code repository "r" left out: its url is not allowed here').length, 2, logs.join("\n"));
+  write([{ name: "long", url: `x://${":".repeat(5000)}@h`, branch: "main" }, good]);
+  assert.deepEqual(await repos.names(), ["r"]);
+  assert.equal(logs.at(-1), 'code repository "long" left out: its url is not allowed here');
+});
+
 test("등록부: CODE_LOCAL_REPOS면 절대 경로 폴더를 읽는다", async () => {
   const { repos, logs, write } = setup(true);
   write([{ name: "dir", url: "C:/repos/dir", branch: "main" }, { name: "posix", url: "/srv/x", branch: "main" }]);

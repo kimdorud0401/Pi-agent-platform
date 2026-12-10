@@ -513,12 +513,13 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
   v1.get("/admin/code-repos", opts(), codeReposView);
 
   v1.put<{ Body: { repos: unknown[] } }>("/admin/code-repos", opts({
-    body: { type: "object", additionalProperties: false, required: ["repos"], properties: { repos: { type: "array" } } },
+    // Bounds only, no types: a wrong type stays parseCodeRepos's 422 (a typed schema would coerce 1 to "1"). Long values never reach a regex.
+    body: { type: "object", additionalProperties: false, required: ["repos"], properties: { repos: { type: "array", maxItems: MAX_MANAGED_REPOS,
+      items: { properties: { name: { maxLength: 64 }, url: { maxLength: 2000 }, branch: { maxLength: 200 } } } } } },
   }), async (req) => {
     if (cfg.codeReposFile) throw fail(409, "code repositories are managed by CODE_REPOS_FILE on this server");
     let repos: CodeRepo[];
     try { repos = parseCodeRepos(JSON.stringify(req.body.repos), "code-repos.json"); } catch (e: any) { throw fail(422, e.message); } // never echoes a url
-    if (repos.length > MAX_MANAGED_REPOS) throw fail(422, `code-repos.json: at most ${MAX_MANAGED_REPOS} repositories`);
     for (const [i, r] of repos.entries()) { const why = checkManagedRepo(r, { local: !!cfg.codeLocalRepos }); if (why) throw fail(422, `code-repos.json: item ${i}: ${why}`); }
     req.audit = { target: repos.map((r) => r.name).join(",") }; // names only: a url may name an internal host
     try { await withLock(p.codeReposFile, () => writeJson(p.codeReposFile, repos)); } catch (e: any) {

@@ -38,3 +38,14 @@ test("등록부 글머리는 review-repos.json이고 항목은 200개까지(손�
   assert.throws(() => parseReviewRepos(many(201), "review-repos.json"), /^Error: review-repos\.json: at most 200 items$/);
   assert.equal(parseReviewRepos(many(201)).length, 201);
 });
+
+test("등록부는 owner나 저장소가 .이나 ..이면 거절하고 1 MiB를 넘으면 통째로 거절한다(손으로 적은 파일은 지금처럼)", () => {
+  for (const g of ["./repo", "../repo", "team/.", "team/..", "./.."]) {
+    assert.throws(() => parseReviewRepos(JSON.stringify([{ ...item, github: g }]), "review-repos.json"), /^Error: review-repos\.json: item 0: github must be owner\/repository$/, g);
+    assert.equal(parseReviewRepos(JSON.stringify([{ ...item, github: g }]))[0].github, g);
+  }
+  for (const g of ["team/.github", "a.b/..c", "_/-"]) assert.equal(parseReviewRepos(JSON.stringify([{ ...item, github: g }]), "review-repos.json")[0].github, g);
+  const big = JSON.stringify([{ ...item, pad: "x".repeat(1 << 20) }]);
+  assert.throws(() => parseReviewRepos(big, "review-repos.json"), /^Error: review-repos\.json: file is larger than 1 MiB$/);
+  assert.equal(parseReviewRepos(big).length, 1);
+});

@@ -13,6 +13,16 @@ export async function readJson<T>(file: string): Promise<T | null> {
   return JSON.parse(text) as T;
 }
 
+// The registries the admin screen writes (code-repos.json, review-repos.json) have library.json's size limit.
+export const REGISTRY_MAX_BYTES = 1 << 20;
+// A registry file read the way library.json is: a missing one is an empty list, one over the limit is refused unread.
+export async function readRegistry(file: string, label: string): Promise<string> {
+  const missing = (e: any) => { if (e?.code === "ENOENT") return null; throw e; };
+  const st = await stat(file).catch(missing);
+  if (st && st.size > REGISTRY_MAX_BYTES) throw new Error(`${label}: file is larger than 1 MiB`);
+  return (st && (await readFile(file, "utf8").catch(missing))) ?? "[]";
+}
+
 export async function writeJson(file: string, value: unknown, mode?: number): Promise<void> {
   await writeText(file, JSON.stringify(value, null, 2), mode); // a stringify error rejects, as before
 }

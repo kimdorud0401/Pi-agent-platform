@@ -170,7 +170,7 @@ npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 
 
 ## `cowork.env`에서 앱이 덮어쓰는 값
 
-앱은 켤 때마다 아래 열세 개의 줄만 다시 씁니다(`lib/settings.mjs`의 `ownedSettings`와 `setKeys`). 그 줄이 없거나 주석뿐이면 파일 끝에 새 줄을 더하고, 다른 줄은 한 글자도 바꾸지 않습니다. 이 열세 개를 고쳐도 다음에 켤 때 되돌아옵니다.
+앱은 켤 때마다 아래 열네 개의 줄만 다시 씁니다(`lib/settings.mjs`의 `ownedSettings`와 `setKeys`). 그 줄이 없거나 주석뿐이면 파일 끝에 새 줄을 더하고, 다른 줄은 한 글자도 바꾸지 않습니다. 이 열네 개를 고쳐도 다음에 켤 때 되돌아옵니다.
 
 값은 따옴표로 감싸 씁니다(`NFS_ROOT='C:/Users/.../nfs'`). 따옴표가 없으면 실행기가 쓰는 `node:util`의 `parseEnv`가 `#` 뒤를 주석으로 잘라, 사용자 이름이나 폴더 이름에 `#`이 있을 때 모든 경로가 틀어집니다. 작은따옴표를 쓰고, 값에 작은따옴표가 있으면 `` ` ``, 그것도 있으면 큰따옴표를 씁니다(큰따옴표 안에서는 `\n`이 줄바꿈으로 바뀌므로 그런 값에는 쓰지 않습니다). 어느 것으로도 그대로 되읽히지 않는 값이면 앱은 설정 파일을 쓰지 않고 실패 화면에 "cowork.env에 NFS_ROOT 값을 쓸 수 없습니다: <값>"을 보입니다. Windows 경로에는 큰따옴표가 들어갈 수 없으므로 데이터 폴더 경로로는 이 경우가 생기지 않습니다(`setKeys`가 멈추는 것만 자동 시험합니다).
 
@@ -187,6 +187,7 @@ npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 
 | `ALLOW_FREE_PROFILES` | `1` |
 | `ALLOW_ORCHESTRATION` | `1`. 자유 프로파일에서 "일 나눠 맡기기 허용"을 켜면 에이전트가 태스크를 같은 프로파일의 새 세션들에 맡깁니다(`docs/runbook.md` 25장 "일 나눠 맡기기") |
 | `LIBRARY_ANY_SOURCE` | `true`. 라이브러리 카테고리의 원본이 `LIBRARY_ROOTS` 없이 이 PC의 어느 폴더든 될 수 있습니다(금지 구역은 빠짐. `docs/runbook.md` 25장 "라이브러리") |
+| `CODE_LOCAL_REPOS` | `true`. 관리 화면 **코드 저장소**에 원격 주소 말고 이 PC의 git 저장소 폴더(`C:/…`)도 적을 수 있습니다(`docs/runbook.md` 25장 "코드 저장소"). `CODE_REPOS_FILE`은 쓰지 않습니다. 손으로 적었다면 그 파일이 우선합니다 |
 | `WEB_DIR` | 앱 화면 폴더의 절대 경로(설치판 `<설치 폴더>/resources/app-web`). 그 폴더에 `index.html`이 없으면 앱은 이 줄을 써넣지 않고 지웁니다(`removeKeys`). 그러면 관문이 웹 화면을 내보냅니다. 남겨 두면 관문이 `WEB_DIR has no index.html`로 끝나기 때문입니다 |
 
 그 밖의 값(모델, 메신저, `MAX_ACTIVE` 등)은 `cowork.env`를 메모장으로 고치고 앱을 다시 켜면 됩니다. 값의 뜻은 `docs/runbook.md` 16장과 `single-node.env.example`에 있습니다.

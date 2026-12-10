@@ -42,9 +42,9 @@
 
 ### 1. 에이전트 서버: 코드 저장소와 git 인증
 
-`code_pr`은 `code_at`과 같은 저장소 설정을 씁니다. 리뷰할 저장소가 에이전트 서버의 `CODE_REPOS_FILE`에 있어야 합니다.
+`code_pr`은 `code_at`과 같은 저장소 목록을 씁니다. 리뷰할 저장소가 관리 화면 **코드 저장소**(에이전트 서버가 `CODE_REPOS_FILE`을 읽으면 그 파일)에 있어야 합니다.
 
-1. `docs/runbook.md` 20장대로 `CODE_REPOS_FILE`을 쓰고 에이전트 서버를 다시 시작합니다. `CODE_REPOS_FILE`의 형식은 PR 리뷰 때문에 바뀌지 않습니다.
+1. `docs/runbook.md` 20장대로 관리 화면 **코드 저장소**에 저장소를 등록합니다(다시 시작 없음). `CODE_REPOS_FILE`로 두는 설치는 그 파일에 적고 에이전트 서버를 다시 시작합니다. 항목의 모양은 둘이 같고 PR 리뷰 때문에 바뀌지 않습니다.
    ```json
    [{ "name": "equip-control", "url": "ssh://git@ghe.example/team/equip-control.git", "branch": "release" }]
    ```
@@ -145,7 +145,7 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 | 칸 | 필수 | 뜻 |
 |---|---|---|
 | `github` | 예 | GitHub의 `소유자/저장소`. 영문, 숫자, `_`, `.`, `-`만. 대소문자를 가리지 않고 비교하며 중복은 안 됩니다 |
-| `repo` | 예 | 에이전트 서버 `CODE_REPOS_FILE`의 `name`. 이름 규칙은 프로파일 이름과 같습니다 |
+| `repo` | 예 | 코드 저장소 목록(관리 화면 **코드 저장소** 또는 `CODE_REPOS_FILE`)의 `name`. 이름 규칙은 프로파일 이름과 같습니다 |
 | `profile` | 예 | 리뷰에 쓸 프로파일 이름. 3단계 키의 `--profiles`에 있어야 합니다 |
 | `comments` | 아니오 | `"summary"`(기본) 또는 `"inline"`. 아래 "댓글 방식 둘" |
 
@@ -338,7 +338,7 @@ NFS_ROOT=<NFS> node src/gateway/main.ts issue-key --subject review-bridge --prof
 
 | 문구 | 뜻 | 할 일 |
 |---|---|---|
-| `unknown repository` | 이름이 서버의 `CODE_REPOS_FILE`에 없거나, 프로파일의 `codeRepos`에 없거나, PR 읽기가 켜지지 않았습니다 | `REVIEW_REPOS_FILE`의 `repo`, `CODE_REPOS_FILE`의 `name`, 프로파일의 `codeRepos`·`codePullRequests`를 맞춥니다 |
+| `unknown repository` | 이름이 서버가 읽는 코드 저장소 목록에 없거나, 프로파일의 `codeRepos`에 없거나, PR 읽기가 켜지지 않았습니다 | `REVIEW_REPOS_FILE`의 `repo`, 코드 저장소 목록의 `name`, 프로파일의 `codeRepos`·`codePullRequests`를 맞춥니다 |
 | `bad pull request number` | 번호가 1 이상 정수가 아닙니다 | |
 | `bad base branch` | `base`가 브랜치 이름 규칙에 맞지 않습니다(`A-Za-z0-9._/-`, 200자 이하, `-`·`/`로 시작하지 않고 `..`·`//`·`@{`가 없고 `/`·`.`·`.lock`으로 끝나지 않음) | |
 | `pull request head changed` | 받아 온 PR의 head가 서비스가 준 head와 다릅니다(그새 새 커밋이 올라옴) | 새 커밋의 리뷰가 따로 돕니다 |

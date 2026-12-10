@@ -4,11 +4,11 @@ import { setUnsaved } from "./unsaved.ts";
 import { COMMENTS, MAX_REVIEW_REPOS, REVIEW_DESC, REVIEW_NOTE, REVIEW_SAVED, checkReviewRows, choices, trimmedReview, warningText } from "./review-repos-form.ts";
 import type { ReviewRepo, ReviewReposView } from "./review-repos-form.ts";
 
-// PR 리뷰 연결, under the 코드 저장소 table and saved on its own. repoNames: the names saved in that table.
-export function ReviewRepos({ repoNames }: { repoNames: string[] }) {
+// PR 리뷰 연결, under the 코드 저장소 table and saved on its own. repoNames: the names saved in that table, null until it is loaded.
+export function ReviewRepos({ repoNames }: { repoNames: string[] | null }) {
   const [view, setView] = useState<ReviewReposView | null>(null);
   const [rows, setRows] = useState<ReviewRepo[]>([]);
-  const [profiles, setProfiles] = useState<string[]>([]);
+  const [profiles, setProfiles] = useState<string[] | null>(null);
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -26,7 +26,7 @@ export function ReviewRepos({ repoNames }: { repoNames: string[] }) {
   useEffect(() => { if (focusNew) lastGithub.current?.focus(); }, [focusNew]);
 
   const set = (i: number, p: Partial<ReviewRepo>) => { setRows(rows.map((r, j) => j === i ? { ...r, ...p } : r)); setNote(""); };
-  const add = () => { setRows([...rows, { github: "", repo: repoNames[0] ?? "", profile: profiles[0] ?? "", comments: "summary" }]); setNote(""); setFocusNew((n) => n + 1); };
+  const add = () => { setRows([...rows, { github: "", repo: repoNames?.[0] ?? "", profile: profiles?.[0] ?? "", comments: "summary" }]); setNote(""); setFocusNew((n) => n + 1); };
   const remove = (i: number) => { setRows(rows.filter((_, j) => j !== i)); setNote(""); addBtn.current?.focus(); };
   const save = async () => {
     setErr(""); setNote("");

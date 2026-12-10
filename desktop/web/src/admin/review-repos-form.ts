@@ -9,10 +9,11 @@ export const REVIEW_SAVED = "저장했습니다. 리뷰 연결 서비스의 다�
 export const COMMENTS = [["summary", "요약 댓글"], ["inline", "줄별 댓글"]] as const;
 
 // Select options: the known names; a value not among them (a removed repository or profile) stays, shown as "(없음) <값>".
-export function choices(known: string[], value: string): { value: string; label: string }[] {
-  const out = known.map((n) => ({ value: n, label: n }));
+// known null: the list is not loaded (or failed), so a value is shown plainly instead of as removed.
+export function choices(known: string[] | null, value: string): { value: string; label: string }[] {
+  const out = (known ?? []).map((n) => ({ value: n, label: n }));
   if (!value) return [{ value: "", label: "고르세요" }, ...out];
-  return known.includes(value) ? out : [{ value, label: `(없음) ${value}` }, ...out];
+  return known?.includes(value) ? out : [{ value, label: known ? `(없음) ${value}` : value }, ...out];
 }
 
 // The gateway's warning for the saved item with this github, in screen words; "" when there is none.

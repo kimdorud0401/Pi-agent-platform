@@ -70,6 +70,6 @@ export function CodeRepos() {
         </div>}
       </>}
     </form>
-    <ReviewRepos repoNames={view?.repos.map((r) => r.name) ?? []} />
+    <ReviewRepos repoNames={view ? view.repos.map((r) => r.name) : null} />
   </>);
 }

@@ -17,6 +17,7 @@ test("choices: 없는 값은 (없음)으로 남기고, 빈 값은 고르세요",
   assert.deepEqual(choices(["a", "b"], "a"), [{ value: "a", label: "a" }, { value: "b", label: "b" }]);
   assert.deepEqual(choices(["a"], "gone"), [{ value: "gone", label: "(없음) gone" }, { value: "a", label: "a" }]);
   assert.deepEqual(choices([], ""), [{ value: "", label: "고르세요" }]);
+  assert.deepEqual(choices(null, "app"), [{ value: "app", label: "app" }]); // list not loaded: not marked as removed
 });
 
 test("warningText: 경고 네 가지를 저장된 항목의 이름으로, github은 대소문자를 가리지 않는다", () => {

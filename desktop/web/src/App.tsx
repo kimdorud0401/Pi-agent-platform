@@ -13,6 +13,7 @@ import { Password } from "./admin/Password.tsx";
 import { ModelServers } from "./admin/ModelServers.tsx";
 import { McpServers } from "./admin/McpServers.tsx";
 import { Library as LibraryAdmin } from "./admin/Library.tsx";
+import { CodeRepos } from "./admin/CodeRepos.tsx";
 import { Schedules } from "./admin/Schedules.tsx";
 import { Library } from "./Library.tsx";
 import { Profiles } from "./admin/Profiles.tsx";
@@ -38,7 +39,7 @@ const fromHash = (admin: boolean) => viewOf(location.hash, admin, !!bridge());
 
 export type Me = { subject: string; admin: boolean; profiles: string[]; chat: boolean; hasPassword?: boolean };
 
-const ICON: Record<AdminView, IconName> = { adminLibrary: "library", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", serverSettings: "servers", skills: "skills", extensions: "mcp", mcp: "mcp", schedules: "clock", piVersions: "box", usage: "usage", audit: "audit", feedback: "up" };
+const ICON: Record<AdminView, IconName> = { adminLibrary: "library", codeRepos: "folder", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", serverSettings: "servers", skills: "skills", extensions: "mcp", mcp: "mcp", schedules: "clock", piVersions: "box", usage: "usage", audit: "audit", feedback: "up" };
 
 export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const [profiles, setProfiles] = useState<string[] | null>(null);
@@ -116,7 +117,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         <div className="content">
           {view === "library" && me.chat && <main className="admin"><div className="admin-inner"><Library /></div></main>}
           {view === "settings" && <Settings ready={cardsReady} cards={cards} cardsErr={cardsErr} profiles={profiles ?? []} onSaved={(c) => { setCards(c); setCardsErr(""); }} />}
-          {me.admin && top === "admin" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "serverSettings" ? <ServerSettings /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "extensions" ? <Extensions /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "schedules" ? <Schedules /> : view === "piVersions" ? <PiVersions cowork={bridge()!} /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
+          {me.admin && top === "admin" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "serverSettings" ? <ServerSettings /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "extensions" ? <Extensions /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "codeRepos" ? <CodeRepos /> : view === "schedules" ? <Schedules /> : view === "piVersions" ? <PiVersions cowork={bridge()!} /> : view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
           {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} modelSlot={modelSlot} first={starter?.id === session.id ? starter.text : undefined} onFirstSent={() => setStarter(null)} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} onOpen={setSession} onListStale={() => setListStale((n) => n + 1)} /> : <EmptyChat key={profile} profile={profile} cards={cards} onBusy={setStarting} onStart={(s, text) => { setStarter({ id: s.id, text }); setSession(s); }} />}</main>}
         </div>
       </div>

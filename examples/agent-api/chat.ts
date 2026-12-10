@@ -58,8 +58,16 @@ try {
       else if (e.type === "card" && e.state === "open") { // 스트림 읽기를 막지 않도록 입력은 따로 기다린다
         const ac = new AbortController();
         waiting.set(e.id, ac);
-        readAnswer(e, ac.signal)
-          .then((a) => api.answerCard(session, a))
+        (async () => {
+          for (;;) {
+            const a = await readAnswer(e, ac.signal);
+            try { return await api.answerCard(session, a); } catch (err) {
+              // 400: 서버가 받지 않은 답(예: 직접 입력이 1000자를 넘음). 카드는 아직 열려 있으므로 다시 묻는다
+              if (!(err instanceof ApiError && err.status === 400) || ac.signal.aborted) throw err;
+              console.error(`[카드] 서버가 답을 받지 않았습니다(${err.message}). 다시 입력하세요`);
+            }
+          }
+        })()
           .catch((err) => { if (!ac.signal.aborted) console.error(`[카드] 답하지 못했습니다: ${(err as Error).message}`); })
           .finally(() => waiting.delete(e.id));
       } else if (e.type === "card") { // 닫힘: 아직 입력을 기다리고 있으면(다른 곳에서 답함, 한도, 중단) 그만 읽는다

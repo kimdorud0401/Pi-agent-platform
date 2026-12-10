@@ -283,15 +283,16 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     return sub || sec ? { ...sub, ...sec } : undefined;
   };
   const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec, files, cards }) => {
-    const c = await loadSession(ctx, profile, id, canUse);
+    let owner = false; // only the owner may answer a card (answerCard): an admin's turn in another user's session declares none
+    const c = await loadSession(ctx, profile, id, (c, m) => ((owner = m.owner === c.subject), canUse(c, m)));
     // The one place HTTP, SSE, MCP and the messenger all pass: a JSON answer, so scope reaches every caller through toResult.
     const scope = await limiter.check(c.subject, profile);
     if (scope) return { status: 429, type: "application/json", body: Readable.from([JSON.stringify({ error: "daily usage limit reached", scope })]) };
     // Files go into the message text, never as a body field: an older agent server rejects unknown fields.
     if (files?.length) message += await attachText(profile, id, files);
     // noWait in the query, not the body: an agent server from before this flag ignores the query but rejects an unknown body field.
-    // cards likewise (an agent's call never shows cards: the flag is dropped).
-    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : cards ? "/messages?cards=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS, await handoffHeaders(profile));
+    // cards likewise (an agent's call never shows cards, nor a turn the caller could not answer: the flag is dropped).
+    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : cards && owner ? "/messages?cards=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS, await handoffHeaders(profile));
   };
 
   return {

@@ -77,6 +77,15 @@ test("messages: an agent's call (X-Agent-Call) drops cards, with or without stre
   assert.deepEqual(f.hits.map((h) => h.body), [{ message: "hi" }, { message: "hi" }]);
 });
 
+test("messages: an admin's turn in another user's session drops cards (only the owner can answer one); the owner's keeps it", async () => {
+  const { e, f, id } = await ready();
+  const a = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.admin, { message: "hi", stream: true, cards: true });
+  assert.equal(a.status, 200, a.text);
+  const o = await e.call("POST", `/v1/sessions/p1/${id}/messages`, e.k.alice, { message: "hi", stream: true, cards: true });
+  assert.equal(o.status, 200, o.text);
+  assert.deepEqual(f.hits.map((h) => [h.url, h.body]), [[`/internal/sessions/p1/${id}/messages`, { message: "hi" }], [`/internal/sessions/p1/${id}/messages?cards=1`, { message: "hi" }]]);
+});
+
 test("GET session: the waiting card comes along while running, and only then", async () => {
   const state: { status: object } = { status: { running: true, card: OPEN, ownerAddr: "x" } };
   const { e, id } = await ready(state);

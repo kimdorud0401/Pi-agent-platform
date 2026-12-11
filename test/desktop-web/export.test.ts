@@ -21,7 +21,7 @@ test("확인 카드는 > [질문 카드] 인용 줄로, 결과 없는 카드는 
     { role: "card", text: "브랜치?", card: { id: "1", spec: q, result: { state: "answered", answers: [{ selected: ["main"], text: "" }, { selected: [], text: "집" }] } } },
     { role: "card", text: "지웁니다", card: { id: "2", spec: a } },
   ], new Date("2026-01-01T00:00:00Z"));
-  assert.ok(md.endsWith("\n\n> [질문 카드] 브랜치? — main\n\n> [질문 카드] 어디? — 직접 입력: 집\n\n> [승인 카드] 지웁니다 — 취소됨\n"));
+  assert.ok(md.endsWith("\n\n> \\[질문 카드\\] 브랜치? — main\n\n> \\[질문 카드\\] 어디? — 직접 입력: 집\n\n> \\[승인 카드\\] 지웁니다 — 취소됨\n"));
 });
 
 test("확인 카드의 글은 내보낸 파일에서도 글이다(이미지, 링크, HTML, 강조가 마크다운으로 살아나지 않음); 기다리는 카드는 기다리는 중", async () => {
@@ -34,6 +34,7 @@ test("확인 카드의 글은 내보낸 파일에서도 글이다(이미지, 링
   ], new Date("2026-01-01T00:00:00Z"));
   const quotes = md.split("\n").filter((l) => l.startsWith("> "));
   assert.equal(quotes.length, 2);
+  assert.ok(!/^> \[/m.test(md)); // the label is escaped: another `[승인 카드]: url` line in the file cannot turn it into a link
   assert.ok(quotes[1]!.endsWith("— 답을 기다리는 중"));
   for (const q of quotes) {
     const kinds = new Set<string>();

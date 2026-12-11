@@ -336,6 +336,7 @@ p.status, .alert.success { border-color: var(--success-border); background: var(
 .confirm-card-rows dt::after { content: ":"; }
 .confirm-card-rows dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .confirm-card .confirm-card-note { font-size: var(--fs-xs); margin: 0; }
+.confirm-card .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .confirm-card-done { display: flex; align-items: baseline; gap: var(--s-2); font-size: var(--fs-sm); color: var(--text-muted); min-width: 0; }
 .confirm-card-done > span:last-child { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 details.confirm-card-done { display: block; }

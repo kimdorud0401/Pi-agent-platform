@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 // ADR 0006: the app screen keeps its own copy of the web screen's files; the visual-element and copy pieces must not drift.
-const SHARED = ["md.ts", "md-html.ts", "visual.ts", "plain-text.ts", "export.ts", "CopyBtn.tsx", "api.ts"];
+const SHARED = ["md.ts", "md-html.ts", "visual.ts", "plain-text.ts", "export.ts", "CopyBtn.tsx", "api.ts", "confirm-card.ts", "ConfirmCard.tsx", "reattach.ts"];
 const file = (p: string) => readFileSync(path.resolve(import.meta.dirname, "../..", p));
 
 for (const f of SHARED) {

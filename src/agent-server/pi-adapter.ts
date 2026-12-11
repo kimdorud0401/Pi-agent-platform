@@ -61,6 +61,9 @@ export const SCRIPT_TOOL_PATH = path.resolve(import.meta.dirname, "script-tool.t
 export const RUN_SCRIPT_TITLE = "agent-server:run_script"; // script-tool.ts repeats it
 export const DELEGATE_TOOL_PATH = path.resolve(import.meta.dirname, "delegate-tool.ts");
 export const DELEGATE_TITLE = "agent-server:delegate"; // delegate-tool.ts repeats it
+export const ASK_TOOL_PATH = path.resolve(import.meta.dirname, "ask-tool.ts");
+export const ASK_TITLE = "agent-server:ask_user"; // ask-tool.ts repeats both
+export const ASK_TURN_TITLE = "agent-server:ask_user_turn";
 
 export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   const pr = spec.profile;
@@ -70,10 +73,10 @@ export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
   const builtin = !v15 || pr.piExtensions || !pr.piMcp ? [] : ["builtin:mcp", ...(pr.mcpTools.includes("codemode") ? ["builtin:codemode"] : []), ...(pr.mcpTools.includes("tool_search") ? ["builtin:tool-search"] : [])];
   // Unconfined: "*" turns on every registered tool (Pi's default without --tools is only read, bash, edit, write); no guard.
   return ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", spec.sessionId,
-    "--tools", spec.unconfined ? "*" : [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : []), ...(spec.codeAt?.handlePr ? ["code_pr"] : []), ...(spec.runScript ? ["run_script"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
+    "--tools", spec.unconfined ? "*" : [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : []), ...(spec.codeAt?.handlePr ? ["code_pr"] : []), ...(spec.runScript ? ["run_script"] : []), ...(spec.askUser ? ["ask_user"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
     ...(!v15 || pr.piContextFiles ? [] : ["--no-context-files"]), ...(!v15 || pr.piExtensions ? [] : ["--no-extensions"]),
     ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), ...(spec.unconfined ? [] : ["-e", spec.guardPath]), ...(spec.codeAt ? ["-e", spec.codeAt.toolPath] : []), ...(spec.runScript ? ["-e", spec.runScript.toolPath] : []),
-    ...(spec.delegate ? ["-e", spec.delegate.toolPath] : []), ...(spec.extensions ?? []).flatMap((e) => ["-e", e]), ...extra];
+    ...(spec.delegate ? ["-e", spec.delegate.toolPath] : []), ...(spec.askUser ? ["-e", spec.askUser.toolPath] : []), ...(spec.extensions ?? []).flatMap((e) => ["-e", e]), ...extra];
 }
 
 export function piEnv(spec: StartSpec): Record<string, string> {
@@ -171,7 +174,10 @@ class PiHandle implements AgentHandle {
   private codeCalls = new Map<AbortController, unknown>();
   private mask: (t: string) => string; // child text that leaves this handle (errors, the exit tail)
 
-  constructor(proc: JsonlProcess, spec: Pick<StartSpec, "codeAt" | "runScript" | "delegate" | "secretEnv"> = {}) {
+  // The running send's event sink: a card's events go down the same path as the turn's other events, in order.
+  private turnEmit?: (e: AgentEvent) => void;
+
+  constructor(proc: JsonlProcess, spec: Pick<StartSpec, "codeAt" | "runScript" | "delegate" | "askUser" | "secretEnv"> = {}) {
     this.proc = proc;
     this.pid = proc.pid;
     this.mask = secretMask(spec.secretEnv);
@@ -180,6 +186,12 @@ class PiHandle implements AgentHandle {
     if (spec.codeAt) tools.set(CODE_AT_TITLE, [spec.codeAt.handle, "repository not available"]).set(CODE_PR_TITLE, [spec.codeAt.handlePr, "pull request not available"]);
     if (spec.runScript) tools.set(RUN_SCRIPT_TITLE, [spec.runScript.handle, "script not available"]);
     if (spec.delegate) tools.set(DELEGATE_TITLE, [spec.delegate.handle, "delegate not available"]);
+    const ask = spec.askUser;
+    // The turn question: "on" turns the tool on; any other answer (the fixed phrase included) reads as off in ask-tool.ts.
+    // A card belongs to the turn that asked it: a request read once this send's abort began (user stop or turn timeout; Pi may have
+    // sent it before reading abort) opens no card and gets the abort's answer.
+    if (ask) tools.set(ASK_TITLE, [(args, signal) => (this.abortAsked ? Promise.reject(new Error("cancelled")) : ask.handle(args, signal, (e) => this.turnEmit?.(e))), "confirmation card not available"])
+      .set(ASK_TURN_TITLE, [async () => (ask.offered() ? "on" : "off"), "confirmation card not available"]);
     if (tools.size) proc.onEvent((ev) => {
       const t = ev.type === "extension_ui_request" && ev.method === "input" ? tools.get(ev.title) : undefined;
       if (t) void this.answerCodeAt(t[0], t[1], ev.id, ev.placeholder);
@@ -240,6 +252,7 @@ class PiHandle implements AgentHandle {
     const onProcExit = () => fail(new Error("agent process exited"));
     this.exitWaiters.add(onProcExit);
     this.runSettled = false;
+    this.turnEmit = emit;
     // Subscribe before sending the prompt so no event of this run is missed.
     const off = this.proc.onEvent((ev) => {
       if (ev.type === "message_update" && ev.assistantMessageEvent?.type === "text_delta") emit({ type: "text", delta: String(ev.assistantMessageEvent.delta ?? "") });
@@ -285,6 +298,7 @@ class PiHandle implements AgentHandle {
     } finally {
       this.running--;
       this.exitWaiters.delete(onProcExit);
+      if (this.turnEmit === emit) this.turnEmit = undefined;
       off();
     }
   }

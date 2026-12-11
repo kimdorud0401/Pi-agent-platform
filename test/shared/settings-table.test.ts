@@ -17,7 +17,7 @@ test("예시 파일의 키와 표의 키가 같음", () => {
 
 test("종류별 개수", () => {
   const n = (k: string) => SETTINGS.filter((s) => s.kind === k).length;
-  assert.deepEqual([n("edit"), n("file"), n("secret")], [24, 41, 5]);
+  assert.deepEqual([n("edit"), n("file"), n("secret")], [25, 41, 5]);
 });
 
 test("checkValue", () => {
@@ -33,6 +33,8 @@ test("checkValue", () => {
   assert.ok(check("WIKI_PROFILE", "../x"));
   assert.ok(check("RANGE_BYTES", "1048575"));
   assert.ok(check("SESSION_RETENTION_DAYS", "0"));
+  for (const v of ["1", "30", "240"]) assert.equal(check("CONFIRM_WAIT_MIN", v), null, v);
+  for (const v of ["0", "241"]) assert.ok(check("CONFIRM_WAIT_MIN", v), v);
   for (const v of ["https://registry.npmjs.org", "http://10.0.0.1:4873/npm/"]) assert.equal(check("EXTENSION_NPM_REGISTRY", v), null, v);
   for (const v of ["ftp://x/", "https://u:p@x/", "https://x/?a=1", "https://x/#f", "x", "https://x/a b", "https://x/\"q"]) assert.ok(check("EXTENSION_NPM_REGISTRY", v), v);
 });

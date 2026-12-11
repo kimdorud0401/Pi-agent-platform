@@ -98,3 +98,34 @@ test("toolCmd: 문자열 인자(잘린 JSON)는 그대로", async () => {
   assert.equal(toolCmd('{"a":"b…'), '{"a":"b…');
   assert.equal(toolCmd(""), undefined);
 });
+
+const ASK = { kind: "approval", title: "지웁니다", rows: [{ name: "폴더", value: "D:/tmp" }] };
+const call = (id: string, args: unknown = ASK) => ({ role: "assistant", content: [{ type: "toolCall", id, name: "ask_user", arguments: args }] });
+const res = (id: string, text: string, isError = false) => ({ role: "toolResult", toolCallId: id, toolName: "ask_user", isError, content: [{ type: "text", text }] });
+const spec = { kind: "approval", title: "지웁니다", rows: [{ name: "폴더", value: "D:/tmp" }] };
+
+test("ask_user 호출은 카드 줄, 결과가 짝(toolCallId)으로 닫는다", () => {
+  const h = [{ role: "user", content: "지워" }, call("a"), res("a", '{"outcome":"approved"}'), call("b"), res("b", '{"outcome":"rejected","reason":"아니오","note":"n"}'), { role: "assistant", content: "끝" }];
+  const l = toChat(h);
+  assert.deepEqual(l.map((x) => x.role), ["user", "card", "card", "assistant"]); // 결과 줄은 따로 없다
+  assert.deepEqual(l[1]!.card, { id: "a", spec, result: { state: "approved" } });
+  assert.deepEqual(l[2]!.card!.result, { state: "rejected", reason: "아니오" });
+});
+test("ask_user: 취소 오류는 취소됨, 그 밖의 오류는 카드가 아니라 실패 줄과 까닭", () => {
+  const l = toChat([call("a"), res("a", "cancelled", true), call("b"), res("b", "confirmation cards are not available in this conversation", true)]);
+  assert.deepEqual(l[0]!.card!.result, { state: "cancelled" });
+  assert.deepEqual(l[1], { role: "tool", text: "ask_user 실패", err: "confirmation cards are not available in this conversation" });
+});
+test("ask_user: 결과가 없으면 결과 없는 카드 줄, 모양이 틀린 호출은 도구 줄", () => {
+  const l = toChat([call("a"), call("b", { kind: "approval" }), res("b", "ask_user: an approval card takes title", true)]);
+  assert.equal(l[0]!.role, "card");
+  assert.equal(l[0]!.card!.result, undefined);
+  assert.deepEqual(l.slice(1).map((x) => [x.role, x.text]), [["tool", "ask_user"], ["tool", "ask_user 실패"]]);
+});
+test("ask_user: 긴 답(직접 입력 둘, 결과 글 2,000자 넘음)도 답한 카드로 읽는다; 화면 자르기는 실패 글에만", () => {
+  const Q = { kind: "question", questions: [{ question: "a?", options: ["x", "y"] }, { question: "b?", options: ["x", "y"] }] };
+  const long = "가".repeat(1000), out = JSON.stringify({ outcome: "answered", answers: [{ question: "a?", selected: [], text: long }, { question: "b?", selected: ["x"], text: long }] });
+  assert.ok(out.length > 2000);
+  const l = toChat([call("a", Q), res("a", out)]);
+  assert.deepEqual(l[0]!.card!.result, { state: "answered", answers: [{ selected: [], text: long }, { selected: ["x"], text: long }] });
+});

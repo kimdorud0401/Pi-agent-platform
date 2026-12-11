@@ -123,7 +123,22 @@ else {
     ipcMain.handle("cowork:pi-versions", async (e) => { await fromAdmin(e); return pi.state(); });
     ipcMain.handle("cowork:pi-install", async (e, version) => { await fromAdmin(e); return pi.install(version); });
     ipcMain.handle("cowork:pi-remove", async (e, version) => { await fromAdmin(e); return pi.remove(version); });
+    // A confirmation card waits (true): the window title gets the prefix and the taskbar flashes while the window has no focus; false, or focus, ends the flash and false restores the title.
+    // Only a boolean is read; the title text never comes from the page.
+    const baseTitle = win.getTitle();
+    win.on("focus", () => win.flashFrame(false));
+    ipcMain.handle("cowork:attention", (e, on) => {
+      fromGateway(e);
+      if (typeof on !== "boolean") throw new Error("잘못된 요청입니다.");
+      win.setTitle(on ? `확인 필요 · ${baseTitle}` : baseTitle);
+      win.flashFrame(on && !win.isFocused());
+    });
     const wc = win.webContents;
+    // A page that is reloaded, replaced or lost cannot say false any more: its attention ends with it. did-navigate is the main
+    // frame only and not the in-page #view routing (did-navigate-in-page), so a card still open keeps the prefix there.
+    const calm = () => { if (win.isDestroyed()) return; win.setTitle(baseTitle); win.flashFrame(false); };
+    wc.on("did-navigate", calm);
+    wc.on("render-process-gone", calm);
     win.on("page-title-updated", (e) => e.preventDefault());
     wc.setWindowOpenHandler(({ url: target }) => { openOutside(target); return { action: "deny" }; });
     wc.on("will-navigate", (e, target) => {

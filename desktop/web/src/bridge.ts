@@ -12,6 +12,7 @@ export type Cowork = {
   piVersions(): Promise<PiState>;
   installPi(version: string): Promise<PiResult>;
   removePi(version: string): Promise<PiResult>;
+  attention(on: boolean): Promise<void>; // a confirmation card waits (true) or not (false): the window title and the taskbar flash
 };
 declare global { interface Window { cowork?: Cowork } }
 

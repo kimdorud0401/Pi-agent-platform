@@ -1,15 +1,17 @@
 import { timingSafeEqual } from "node:crypto";
+import { Ajv } from "ajv";
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from "fastify";
 import { decodeRevision, decodeSecrets, SECRETS_HEADER, SECRETS_REV_HEADER } from "../shared/profile-env.ts";
 import { HANDOFF_HEADER, withoutRawPacket } from "../shared/subscription.ts";
 import { assertName } from "../shared/names.ts";
 import type { AgentEvent } from "../shared/types.ts";
+import type { CardAnswer } from "./confirm-cards.ts";
 import { IMAGE_HEADERS } from "./session-image.ts";
 import type { SessionManager } from "./session-manager.ts";
 import type { Relay } from "./subscription-relay.ts";
 
-type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "attach" | "scriptBundles" | "tasks" | "setProfileSecrets" | "image">;
+type Manager = Pick<SessionManager, "activeCount" | "list" | "create" | "extraPathInfo" | "get" | "send" | "history" | "abort" | "remove" | "setModel" | "rename" | "setGroup" | "restartProfile" | "upload" | "running" | "attach" | "scriptBundles" | "tasks" | "setProfileSecrets" | "image" | "pendingCard" | "answerCard">;
 // orchestration: ALLOW_ORCHESTRATION=1 with ALLOW_FREE_PROFILES=1 (health says so, for the gateway's profile save check); absent: health answers as before.
 // code: where this server reads its code repositories (the admin screen's 코드 저장소 shows it); absent: health has no code.
 export type ServerOptions = { relay?: Pick<Relay, "accept">; pingMs?: number; maxActive?: number; orchestration?: boolean; code?: "file" | "registry" | "no-git"; logger?: FastifyServerOptions["logger"] };
@@ -39,6 +41,19 @@ const messageBody = {
   type: "object", additionalProperties: false, required: ["message"],
   properties: { message: { type: "string", minLength: 1, maxLength: 1_000_000 }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 } },
 } as const;
+// The answer to a confirmation card, the gateway's schema of POST /v1/sessions/<profile>/<id>/card; confirm-cards.ts checks it against the card.
+const cardBody = {
+  type: "object", additionalProperties: false, required: ["id"],
+  properties: {
+    id: str,
+    answers: { type: "array", minItems: 1, maxItems: 4, items: { type: "object", additionalProperties: false, properties: {
+      picked: { type: "array", maxItems: 5, items: { type: "integer", minimum: 0, maximum: 4 } }, text: { type: "string", maxLength: 1000 } } } },
+    approve: { type: "boolean" }, reason: { type: "string", maxLength: 500 },
+  },
+} as const;
+// The card answer is checked without Fastify's type coercion, as the gateway does: 1, "true" or [true] is not an approval.
+const literalAjv = new Ajv({ strict: false, addUsedSchema: false });
+const literalTypes = ({ schema }: { schema: object }) => literalAjv.compile(schema);
 
 // Errors without a numeric 4xx/5xx statusCode are unknown: 500 and the message stays inside.
 const bodyOf = (e: any) => {
@@ -106,7 +121,16 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   app.get<{ Params: { profile: string } }>("/internal/extra-paths/:profile", async (req) => { names(req.params); return manager.extraPathInfo(req.params.profile); });
   app.get<{ Params: P }>("/internal/sessions/:profile/:id", async (req) => {
     names(req.params);
-    return { ...(await manager.get(req.params.profile, req.params.id)), running: manager.running(req.params.profile, req.params.id) }; // true on the lease owner only
+    const meta = await manager.get(req.params.profile, req.params.id);
+    // read together after the await, so one answer never mixes two turns; card: the open event of the running turn's waiting card
+    const running = manager.running(req.params.profile, req.params.id), card = manager.pendingCard(req.params.profile, req.params.id);
+    return { ...meta, running, ...(card ? { card } : {}) }; // running is true on the lease owner only
+  });
+  // The user's answer to the waiting confirmation card. 204: the card closed (its event went to the turn's streams). Takes no lease.
+  app.post<{ Params: P; Body: CardAnswer }>("/internal/sessions/:profile/:id/card", { schema: { body: cardBody }, validatorCompiler: literalTypes }, async (req, reply) => {
+    names(req.params);
+    manager.answerCard(req.params.profile, req.params.id, req.body);
+    return reply.code(204).send();
   });
   // ?live=1: while a turn runs, Pi is asked at once (once the turn's process is up) instead of after the turn (session-runner.ts history).
   app.get<{ Params: P; Querystring: { noWait?: string; live?: string } }>("/internal/sessions/:profile/:id/messages", async (req) => {
@@ -183,7 +207,8 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
   });
 
   // ?noWait=1: an agent's call (gateway AGENT_CALL_HEADER); a busy session answers 409 instead of queueing it.
-  app.post<{ Params: P; Body: { message: string; timeoutSec?: number }; Querystring: { noWait?: string } }>(
+  // ?cards=1: the client takes confirmation cards in this turn (a query, not a body field: an older agent server refuses unknown body fields).
+  app.post<{ Params: P; Body: { message: string; timeoutSec?: number }; Querystring: { noWait?: string; cards?: string } }>(
     "/internal/sessions/:profile/:id/messages", { schema: { body: messageBody } }, async (req, reply: FastifyReply) => {
       names(req.params);
       const sub = req.headers[HANDOFF_HEADER]; // the access token for subscription models; never logged, handed over only once this server owns the session
@@ -206,7 +231,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
       const ping = setInterval(() => { begin(); if (!closed) raw.write(": ping\n\n"); }, opts.pingMs ?? 15_000);
       try {
         const r = await manager.send(req.params.profile, req.params.id, req.body.message, {
-          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), ...(req.query.noWait === "1" ? { noWait: true } : {}), subject, onOwned, // The adapter's own done/error (prompt reached the agent; the runner's error for a turn aborted before that) only open the stream; the one terminal event is written below.
+          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), ...(req.query.noWait === "1" ? { noWait: true } : {}), ...(req.query.cards === "1" ? { cards: true } : {}), subject, onOwned, // The adapter's own done/error (prompt reached the agent; the runner's error for a turn aborted before that) only open the stream; the one terminal event is written below.
           onEvent: (e: AgentEvent) => (e.type === "done" || e.type === "error" ? begin() : emit(e)),
         });
         emit({ type: "done", text: r.text, ...(r.structured !== undefined ? { structured: r.structured } : {}), ...(r.usage ? { contextPct: r.usage.contextPct, usage: { input: r.usage.inputTokens, output: r.usage.outputTokens } } : {}) });

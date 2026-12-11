@@ -30,6 +30,7 @@ export const SETTINGS: Setting[] = [
   edit("MAX_ACTIVE", "session", "동시 세션 상한", "동시에 띄우는 Pi 프로세스(대화 중인 세션)의 상한입니다. 넘으면 새 요청은 503을 받습니다. 서버 메모리에 맞춰 정합니다.", int(50, 1, undefined, "개")),
   edit("DRAIN_SEC", "session", "끌 때 기다리는 시간", "서비스를 끌 때 진행 중인 답을 기다리는 최대 초입니다. 0이면 기다리지 않고 바로 끕니다.", int(60, 0, 3600, "초", "10")),
   edit("SESSION_RETENTION_DAYS", "session", "세션 보관 일수", "이 일 수 동안 쓰지 않은 세션을 시작할 때와 하루마다 지웁니다. 비우면 지우지 않습니다.", int(0, 1, 3650, "일", "지우지 않음")),
+  edit("CONFIRM_WAIT_MIN", "session", "확인 카드 대기 시간", "확인 카드의 답을 기다리는 최대 분입니다. 지나면 답 없음으로 턴이 이어집니다.", int(30, 1, 240, "분")),
   edit("SESSION_HOURS", "login", "로그인 유지 시간", "로그인을 유지하는 시간입니다. 소수도 됩니다.", { type: "number", def: 8, unit: "시간" }),
   edit("KEY_LOGIN", "login", "인증키로 로그인", "false로 두면 화면의 \"인증키로 로그인\"을 끕니다.", { type: "bool", def: "true" }),
   edit("WIKI_PROFILE", "wiki", "위키 프로파일", "로그 구조화 서비스가 쓰는 프로파일 이름입니다. 그 프로파일이 있을 때만 서비스를 띄웁니다.", { type: "name", def: "lot-wiki" }),

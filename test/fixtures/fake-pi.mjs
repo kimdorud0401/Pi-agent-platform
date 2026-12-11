@@ -7,6 +7,8 @@
 // starts (400 ms after the prompt arrives here; real Pi answers the prompt only at the end of that window; get_messages meanwhile
 // still ends with the previous question), then streams "late" and hangs like __hang__.
 // __ui__<json> emits an extension_ui_request; extension_ui_response lines from the adapter are appended to ui-responses.jsonl.
+// __uiabort__<json> hangs like __hang__ and emits that request (id "u1") when abort arrives, before the run ends: a tool call
+// Pi had already sent that the adapter reads only after its abort began.
 // Lot wiki prompts have their own markers (see the "[새 로그 범위]" branch below).
 // Behavior flags ride in --session-id (the adapter passes no other env): "failstate" makes get_state fail,
 // "ignoreabort" makes abort a no-op, "nostats" makes get_session_stats fail, "statsfailfirst" fails only its first call,
@@ -31,6 +33,7 @@ if (echoed && process.env.FAKE_PI_FAIL === "exit") process.exit(1);
 const messages = [];
 let file;
 let hanging = false;
+let uiOnAbort; // __uiabort__
 let lastText;
 let slowText = false;
 let statsAsked = 0;
@@ -111,6 +114,8 @@ function handle(c) {
     case "extension_ui_response": // written by the adapter; the tests read them back from ui-responses.jsonl in the cwd
       return fs.appendFileSync("ui-responses.jsonl", JSON.stringify(c) + "\n");
     case "abort":
+      if (uiOnAbort) out(uiOnAbort);
+      uiOnAbort = undefined;
       ok("abort");
       if (hanging && !ignoreAbort) {
         hanging = false;
@@ -127,6 +132,7 @@ function handle(c) {
       if (m === "__lateuser__") return void setTimeout(() => { append({ role: "user", content: m }); out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "late" } }); hanging = true; }, 400);
       append({ role: "user", content: m });
       if (m === "__hang__") return void (hanging = true);
+      if (m.startsWith("__uiabort__")) { uiOnAbort = { type: "extension_ui_request", id: "u1", ...JSON.parse(m.slice(11)) }; return void (hanging = true); }
       if (m === "__partial__") {
         out({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "part" } });
         out({ type: "tool_execution_start", toolCallId: "p1", toolName: "bash", args: { command: "ls" } });

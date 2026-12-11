@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { StartSpec } from "../../src/agent-server/adapter.ts";
 import { CodeError } from "../../src/agent-server/code-repos.ts";
-import { AgentStartError, CODE_TOOL_PATH } from "../../src/agent-server/pi-adapter.ts";
+import { AgentStartError, ASK_TOOL_PATH, CODE_TOOL_PATH } from "../../src/agent-server/pi-adapter.ts";
 import { createSessionStart } from "../../src/agent-server/session-start.ts";
 import type { StartConfig } from "../../src/agent-server/session-start.ts";
 import type { Category } from "../../src/shared/library.ts";
@@ -435,4 +435,34 @@ test("extensions: 컨테이너 프로파일은 붙인 확장 폴더만 읽기 �
   const mine = spec.container!.mounts.filter((m) => m.path.startsWith(p.extensionLibrary));
   assert.deepEqual(mine, [{ path: path.join(p.extensionLibrary, "f1"), readOnly: true }]);
   assert.deepEqual(spec.extensions, [path.join(p.extensionLibrary, "f1", "a.ts")]);
+});
+
+test("확인 카드: confirmCards가 켜지고 부모가 없으면 askUser(자유 프로파일도), 꺼졌거나 맡은 세션이거나 관리자가 주지 않으면 없음", async () => {
+  const { startWith, load, meta, writeProfile } = startSetup();
+  const ask = { handle: async () => "", offered: () => true };
+  const spec = await startWith().specFor(await load(), meta(), undefined, ask);
+  assert.deepEqual(spec.askUser, { toolPath: ASK_TOOL_PATH, ...ask });
+  assert.equal((await startWith().specFor(await load(), meta({ parent: "p0", task: "t" }), undefined, ask)).askUser, undefined);
+  assert.equal((await startWith().specFor(await load(), meta())).askUser, undefined); // a caller without cards (none today but the manager)
+  writeProfile({ confirmCards: false });
+  assert.equal((await startWith().specFor(await load(), meta(), undefined, ask)).askUser, undefined);
+  writeProfile({ free: true });
+  const free = await startWith({ allowFreeProfiles: true }).specFor(await load(), meta(), undefined, ask);
+  assert.equal(free.unconfined, true);
+  assert.equal(free.askUser?.toolPath, ASK_TOOL_PATH);
+});
+
+test("확인 카드: 컨테이너 세션은 확장 파일 하나를 읽기 전용으로 마운트, 꺼진 프로파일은 마운트하지 않음", async () => {
+  const { startWith, load, meta, p, writeProfile } = startSetup();
+  const container = { runtime: ["x"], image: "i", network: "n", user: "1:1", memory: "1g", pids: 1, extraArgs: [], serverTag: "t" };
+  const ask = { handle: async () => "", offered: () => true };
+  const run = async () => {
+    const m = meta();
+    mkdirSync(path.join(p.sessionDir("p1", m.id), "pi"), { recursive: true });
+    return startWith({ container }).specFor(await load(), m, undefined, ask);
+  };
+  writeProfile({ isolation: "container", tools: ["read"] });
+  assert.deepEqual((await run()).container!.mounts.filter((x) => x.path === ASK_TOOL_PATH), [{ path: ASK_TOOL_PATH, readOnly: true }]);
+  writeProfile({ isolation: "container", tools: ["read"], confirmCards: false });
+  assert.deepEqual((await run()).container!.mounts.filter((x) => x.path === ASK_TOOL_PATH), []);
 });

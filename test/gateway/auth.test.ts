@@ -155,7 +155,8 @@ test("쿠키 POST의 Origin이 다르거나 없으면 403", async () => {
   const e = await mk();
   const { cookie, key } = await login(e);
   // no agent servers: create -> 503, unknown session -> 404
-  const reqs: [string, string, unknown, number][] = [["POST", "/v1/sessions", { profile: "p1" }, 503], ["POST", "/v1/sessions/p1/abc/messages", { message: "x" }, 404], ["DELETE", "/v1/sessions/p1/abc", undefined, 404]];
+  const reqs: [string, string, unknown, number][] = [["POST", "/v1/sessions", { profile: "p1" }, 503], ["POST", "/v1/sessions/p1/abc/messages", { message: "x" }, 404], ["DELETE", "/v1/sessions/p1/abc", undefined, 404],
+    ["POST", "/v1/sessions/p1/abc/card", { id: "c1", approve: true }, 404]]; // a card answer is a cookie POST like the others
   for (const [m, u, b, want] of reqs) {
     assert.equal((await e.call(m, u, { cookie }, b)).status, 403, `${m} ${u} no origin`);
     assert.equal((await e.call(m, u, { cookie, origin: "https://evil.example" }, b)).status, 403, `${m} ${u} bad origin`);

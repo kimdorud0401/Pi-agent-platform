@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, test } from "node:test";
-import { clearSecrets, deleteSecret, putProfileEnv, putSecret, secretNames, attachStream, history, sendStream } from "../../web/src/api.ts";
+import { answerCard, clearSecrets, deleteSecret, putProfileEnv, putSecret, secretNames, attachStream, history, sendStream } from "../../web/src/api.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -132,4 +132,15 @@ test("프로파일 환경 변수 API: 경로, 메서드, 본문, 이름 인코�
   assert.equal(seen[3]!.body, undefined);
   globalThis.fetch = async () => Response.json({ error: "X is already a plain environment variable of this profile" }, { status: 409 });
   await assert.rejects(putSecret("p", "X", "v"), (e: { status?: number; message: string }) => e.status === 409 && /already a plain/.test(e.message));
+});
+
+test("answerCard: POST …/card 본문 그대로, 204는 값 없음, 오류는 status가 붙는다", async () => {
+  const seen: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = async (url, init) => { seen.push({ url: String(url), init: init! }); return new Response(null, { status: 204 }); };
+  assert.equal(await answerCard("/v1/sessions/p/s", { id: "c1", approve: true }), undefined);
+  assert.equal(seen[0]!.url, "/v1/sessions/p/s/card");
+  assert.equal(seen[0]!.init.method, "POST");
+  assert.equal(seen[0]!.init.body, '{"id":"c1","approve":true}');
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: "card already answered" }), { status: 409 });
+  await assert.rejects(answerCard("/x", { id: "c1" }), (e: { status?: number; message?: string }) => e.status === 409 && e.message === "card already answered");
 });

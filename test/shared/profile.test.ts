@@ -96,6 +96,14 @@ test("일 나눠 맡기기(orchestrate): 기본은 false, 자유 프로파일에
   await assert422("po4", { ...ok, free: true, orchestrate: "yes" }, "orchestrate must be a boolean");
 });
 
+test("확인 카드(confirmCards): 없으면 켬, false는 끔, 불리언이 아니면 422", async () => {
+  await put("pc0", { ...ok });
+  assert.equal((await loadProfile(P, "pc0")).confirmCards, true);
+  await put("pc1", { ...ok, confirmCards: false });
+  assert.equal((await loadProfile(P, "pc1")).confirmCards, false);
+  await assert422("pc2", { ...ok, confirmCards: "yes" }, "confirmCards must be a boolean");
+});
+
 test("isolation container는 allowShellWithoutContainer 없이 셸 도구 허용", async () => {
   await put("p4", { ...ok, isolation: "container", tools: ["bash"] });
   const p = await loadProfile(P, "p4");

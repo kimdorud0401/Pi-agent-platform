@@ -9,8 +9,8 @@ export type Deps = {
   // read, queued behind any turn, so it never returns a turn half done (the final read: another turn may start after the idle check)
   history(signal: AbortSignal, wait?: boolean): Promise<Line[]>;
   running(): Promise<boolean>;
-  event(e: unknown): void; // the screen's onEvent (text, tool_start, tool_end, and gap)
-  show(lines: Line[]): void; // replace the shown lines
+  event(e: unknown): void; // the screen's onEvent (text, tool_start, tool_end, card, and gap); a card event may come twice (see follow)
+  show(lines: Line[]): void; // replace the shown lines (an open card stays: confirm-card.ts withOpen)
   finish(lines: Line[]): void; // the turn is over: the server's record
   phase(p: Phase): void;
   sleep(ms: number, signal: AbortSignal): Promise<void>; // resolves early on abort
@@ -32,7 +32,8 @@ type Hist = { lines: Line[] } | { error: unknown };
 
 // Two history reads per pass. The display read starts at once and is shown uncut, only while no event came: before Pi starts the
 // run its history may still end with the previous question, so it is never cut. The seam read starts at the first event (Pi has
-// started the run, so the question is in): cut at the last user line, then the events buffered meanwhile and the rest, each once.
+// started the run, so the question is in): cut at the last user line, then the events buffered meanwhile and the rest, each once
+// (a card event also when it arrives, so its card never waits for that read).
 export async function follow(d: Deps, signal: AbortSignal): Promise<void> {
   let reads = 0; // bumped by each seam read and by the final read: a display read shows only if none came after it started
   let now: Phase | undefined;
@@ -61,6 +62,9 @@ export async function follow(d: Deps, signal: AbortSignal): Promise<void> {
         if ((e as { type?: string })?.type === "end") return;
         if (ready) return deliver(e);
         buf.push(e);
+        // A card goes out at once as well: the seam read can wait behind this very turn (a live read falls back to the queue), and
+        // the turn waits for the card's answer. Delivered again after the seam (the screen keeps a card shown by its id).
+        if ((e as { type?: string })?.type === "card") deliver(e);
         if (!seam) { reads++; seam = hist(); evented(); }
       }, ac.signal).catch((e) => { if (ac.signal.aborted) return false; throw e; });
       await Promise.race([first, sp]);

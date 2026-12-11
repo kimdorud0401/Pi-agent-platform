@@ -10,7 +10,8 @@ import type { AgentEvent } from "../shared/types.ts";
 // prepare: reads that must be current when the turn starts (it runs inside the turn, so its error fails only this turn); returns the summary file.
 // signal: aborting it stops this turn only, also while it is queued or its process is starting (the delegate tool's child turns).
 // onSent: the message is handed to the agent's process now (before it, nothing of the turn reached the session).
-export type SendOptions = { timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean; onOwned?: () => void; signal?: AbortSignal; onSent?: () => void };
+// cards: the client takes confirmation cards in this turn (?cards=1); read by the session manager only.
+export type SendOptions = { cards?: boolean; timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean; onOwned?: () => void; signal?: AbortSignal; onSent?: () => void };
 export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; stopReason?: string }; // stopReason: lot wiki only, never sent to chat clients
 
 export class TimeoutError extends Error {
@@ -47,7 +48,8 @@ async function readHead(file: string, max: number): Promise<string> {
 const stoppedError = () => Object.assign(new Error("session stopped"), { statusCode: 503 });
 
 // Test hooks: compile counter, how long to wait for an aborted send to settle, and for a live history answer.
-export const _internals = { compiles: 0, settleWaitMs: 2000, liveHistoryMs: 3000 };
+// now: the turn clock (monotonic: a wall clock moved by the host changes no turn's remaining time); tests replace it.
+export const _internals = { compiles: 0, settleWaitMs: 2000, liveHistoryMs: 3000, now: () => performance.now() };
 
 // Keyed by content: profiles are reloaded on every start, so identity would recompile (and a repeated $id would throw).
 const ajv = new Ajv({ allErrors: true, strict: false, addUsedSchema: false });
@@ -294,24 +296,37 @@ export class SessionRunner {
     let timer: NodeJS.Timeout | undefined;
     let exSettled: Promise<unknown> = Promise.resolve();
     let fail!: (e: unknown) => void;
-    const guard = new Promise<never>((_, rej) => {
-      fail = rej;
+    const guard = new Promise<never>((_, rej) => { fail = rej; });
+    guard.catch(() => {});
+    // The time limit does not run while a confirmation card waits for the user: an open card stops the clock, its closing starts it
+    // again with the time that was left. over: the turn is decided, a late card event must not arm a new timer. A card that opens with
+    // no time left does not stop the clock: the limit timer, already due, ends the turn and cancels the card.
+    let left = (opts.timeoutSec ?? 600) * 1000, armedAt = 0, paused = false, over = false;
+    const arm = () => {
+      armedAt = _internals.now();
       timer = setTimeout(() => {
         timedOut = true;
         abortDone = this.abortForTimeout(exSettled);
-        void abortDone.then(() => rej(new TimeoutError(`request timed out after ${opts.timeoutSec ?? 600}s`)));
-      }, (opts.timeoutSec ?? 600) * 1000);
+        void abortDone.then(() => fail(new TimeoutError(`request timed out after ${opts.timeoutSec ?? 600}s`)));
+      }, left);
       timer.unref();
-    });
-    guard.catch(() => {});
+    };
+    arm();
     flight.crash = () => { crashed = true; fail(this.stopped ? stoppedError() : new AgentCrashedError()); };
     this.inflight = flight;
-    const emit = (e: AgentEvent) => { try { opts.onEvent?.(e); } catch {} };
+    const emit = (e: AgentEvent) => {
+      if (e.type === "card" && !timedOut && !over) {
+        if (e.state === "open" && !paused) { const rest = left - (_internals.now() - armedAt); if (rest > 0) { paused = true; clearTimeout(timer); left = rest; } }
+        else if (e.state !== "open" && paused) { paused = false; arm(); }
+      }
+      try { opts.onEvent?.(e); } catch {}
+    };
     try {
       const ex = this.exchange(message, opts, flight, emit, () => timedOut);
       exSettled = ex.then(() => {}, () => {});
       let r: SendResult | undefined, failure: { e: unknown } | undefined;
       try { r = await Promise.race([ex, guard]); } catch (e) { failure = { e }; }
+      over = true;
       clearTimeout(timer); // the usage read below is not part of the turn's time limit
       // A turn that ended with an answer or a model/format error spent tokens; after a timeout or crash the process is busy or gone.
       if (!timedOut) {

@@ -37,6 +37,7 @@ export const schemas = {
     type: "object", additionalProperties: false, required: ["message"],
     properties: {
       message: { type: "string", minLength: 1, maxLength: 1_000_000 }, stream: { type: "boolean" }, timeoutSec: { type: "integer", minimum: 1, maximum: 3600 },
+      cards: { enum: [true, false] }, // no "type": Fastify's coercion acts on "type" only, so "true", 1 or null is 400 instead of a flag
       files: { type: "array", maxItems: 10, items: { type: "string", minLength: 1, maxLength: 255 } },
     },
   },
@@ -52,6 +53,17 @@ export const schemas = {
     type: "object", additionalProperties: false, required: ["rating"],
     properties: { rating: { enum: ["up", "down"] }, comment: { type: "string", maxLength: 200 }, question: { type: "string", maxLength: 200 }, answer: { type: "string", maxLength: 200 } },
   },
+  // The agent server checks the answer against the card; this is only the shape and the sizes.
+  card: {
+    type: "object", additionalProperties: false, required: ["id"],
+    properties: {
+      id: str, approve: { type: "boolean" }, reason: { type: "string", maxLength: 500 },
+      answers: {
+        type: "array", minItems: 1, maxItems: 4,
+        items: { type: "object", additionalProperties: false, properties: { picked: { type: "array", maxItems: 5, items: { type: "integer", minimum: 0, maximum: 4 } }, text: { type: "string", maxLength: 1000 } } },
+      },
+    },
+  },
   listQuery: { type: "object", additionalProperties: false, required: ["profile"], properties: { profile: str, lot: str } },
 } as const;
 
@@ -61,7 +73,7 @@ export type OpResult = { status: number; body?: unknown };
 export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string; extraWrite?: string[]; free?: "1" }) => void; agentCall?: boolean };
 export const AGENT_CALL_HEADER = "x-agent-call";
 export type SessionRef = { profile: string; id: string };
-export type MessageArgs = SessionRef & { message: string; timeoutSec?: number; files?: string[] };
+export type MessageArgs = SessionRef & { message: string; timeoutSec?: number; files?: string[]; cards?: boolean };
 export type FeedbackEntry = { at: string; subject: string; profile: string; id: string; rating: "up" | "down"; comment?: string; question?: string; answer?: string };
 export type Ops = {
   feedback(ctx: OpCtx, a: SessionRef & { rating: "up" | "down"; comment?: string; question?: string; answer?: string }): Promise<OpResult>;
@@ -75,6 +87,7 @@ export type Ops = {
   status(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   tasks(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   abort(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
+  answerCard(ctx: OpCtx, a: SessionRef & { body: object }): Promise<OpResult>;
   remove(ctx: OpCtx, a: SessionRef): Promise<OpResult>;
   setModel(ctx: OpCtx, a: SessionRef & { model: string }): Promise<OpResult>;
   rename(ctx: OpCtx, a: SessionRef & { name: string }): Promise<OpResult>;
@@ -269,15 +282,17 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     const [sub, sec] = [await subscriptionHeader(profile), await secretsHeader(profile)];
     return sub || sec ? { ...sub, ...sec } : undefined;
   };
-  const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec, files }) => {
-    const c = await loadSession(ctx, profile, id, canUse);
+  const openMessage: Ops["openMessage"] = async (ctx, { profile, id, message, timeoutSec, files, cards }) => {
+    let owner = false; // only the owner may answer a card (answerCard): an admin's turn in another user's session declares none
+    const c = await loadSession(ctx, profile, id, (c, m) => ((owner = m.owner === c.subject), canUse(c, m)));
     // The one place HTTP, SSE, MCP and the messenger all pass: a JSON answer, so scope reaches every caller through toResult.
     const scope = await limiter.check(c.subject, profile);
     if (scope) return { status: 429, type: "application/json", body: Readable.from([JSON.stringify({ error: "daily usage limit reached", scope })]) };
     // Files go into the message text, never as a body field: an older agent server rejects unknown fields.
     if (files?.length) message += await attachText(profile, id, files);
     // noWait in the query, not the body: an agent server from before this flag ignores the query but rejects an unknown body field.
-    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS, await handoffHeaders(profile));
+    // cards likewise (an agent's call never shows cards, nor a turn the caller could not answer: the flag is dropped).
+    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : cards && owner ? "/messages?cards=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS, await handoffHeaders(profile));
   };
 
   return {
@@ -358,10 +373,14 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     },
 
     // Asks the lease owner whether a turn runs; takes no lease and starts no process. An agent server without the field: false.
+    // A waiting card (the agent server's open event) comes along while the turn runs.
     async status(ctx, { profile, id }) {
       const c = await loadSession(ctx, profile, id, canUse);
       const r = await toResult(await dispatch(profile, id, c.subject, "GET", sUrl(profile, id)));
-      return r.status === 200 ? { status: 200, body: { running: (r.body as { running?: unknown } | undefined)?.running === true } } : r;
+      if (r.status !== 200) return r;
+      const b = r.body as { running?: unknown; card?: unknown } | undefined;
+      const running = b?.running === true;
+      return { status: 200, body: { running, ...(running && b?.card && typeof b.card === "object" ? { card: b.card } : {}) } };
     },
 
     // The tasks a session delegated (its delegate tool); the lease owner answers from memory while they run.
@@ -373,6 +392,12 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     async abort(ctx, { profile, id }) {
       const c = await loadSession(ctx, profile, id, canUse);
       return toResult(await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/abort")));
+    },
+
+    // The owner only, admins included (same rule as moveSession). The lease owner answers from memory: no usage limit, no audit line.
+    async answerCard(ctx, { profile, id, body }) {
+      const c = await loadSession(ctx, profile, id, (c, m) => m.owner === c.subject);
+      return toResult(await dispatch(profile, id, c.subject, "POST", sUrl(profile, id, "/card"), body));
     },
 
     async remove(ctx, { profile, id }) {

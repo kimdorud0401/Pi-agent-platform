@@ -1,9 +1,15 @@
 import type { Image, Nodes } from "mdast";
 import type { Line } from "./history.ts";
+import { collapsed, headline, kindLabel, oneLine } from "./confirm-card.ts";
 import { mdTree } from "./plain-text.ts";
 import { fileName, filePath, toDataUrl } from "./visual.ts";
 
 const NOTES = new Set(["(응답 실패)", "(중단됨)", "(이전 대화 요약됨)"]);
+// A card's text is the agent's plain text (the screen never renders it as Markdown): one line, Markdown's inline marks escaped, so
+// an image, link, HTML or emphasis in it stays text in the exported file.
+const plainMd = (s: string) => oneLine(s).replace(/[\\`*_[\]<>!&~|]/g, "\\$&");
+// A card still waiting (a turn this screen follows but did not send) is written as waiting, not as cancelled.
+const cardLines = (c: NonNullable<Line["card"]>) => (c.open ? [`${headline(c.spec)} — 답을 기다리는 중`] : collapsed(c.spec, c.result));
 
 export const exportName = (s: { name?: string; lot?: string; id: string }) =>
   `${(s.name || s.lot || s.id).replace(/[\\/:*?"<>|]/g, "_")}.md`;
@@ -12,6 +18,7 @@ export function toMarkdown(s: { name?: string; profile: string; lot?: string; id
   const out = [`# ${s.name || s.lot || s.id}`, "", `- 프로파일: ${s.profile}`, ...(s.lot ? [`- lot: ${s.lot}`] : []), `- 내보낸 시각: ${now.toISOString()}`];
   for (const l of lines) {
     if (l.role === "tool") out.push("", `> 도구: ${(l.cmd ? `${l.text.split(" ")[0]} ${l.cmd}` : l.text).replace(/\s*\n\s*/g, " ")}`);
+    else if (l.role === "card" && l.card) for (const t of cardLines(l.card)) out.push("", `> \\[${kindLabel(l.card.spec)}\\] ${plainMd(t)}`);
     else if (l.role === "assistant" && NOTES.has(l.text)) out.push("", `*${l.text.slice(1, -1)}*`);
     else out.push("", l.role === "user" ? "## 사용자" : "## 에이전트", "", l.text);
   }

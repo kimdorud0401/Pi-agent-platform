@@ -19,6 +19,9 @@ import type { ChatErr } from "./chat-error.ts";
 import { afterFailure } from "./retry.ts";
 import { toMarkdown, exportName, oneAtATime, withImages } from "./export.ts";
 import { CopyBtn } from "./CopyBtn.tsx";
+import { ConfirmCard } from "./ConfirmCard.tsx";
+import { NO_ANSWER_HINT, TOOL, applyEvent, hasOpen, parseEvent, reconcile, settle, withOpen } from "./confirm-card.ts";
+import { bridge } from "./bridge.ts";
 import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
@@ -26,7 +29,7 @@ import { Tasks } from "./Tasks.tsx";
 import { parentNote, turnLimit } from "./tasks.ts";
 import { firstAction, firstInput, presend, sendLock } from "./first-send.ts";
 
-type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string; args?: unknown } | { type: "tool_end"; name: string; ok: boolean; error?: string } | { type: "gap" } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
+type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string; args?: unknown } | { type: "tool_end"; name: string; ok: boolean; error?: string } | { type: "gap" } | { type: "card" } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
 
 // Marker lines written by history.ts; shown as small notes instead of assistant prose (true = failure).
 const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false, "(앞부분이 생략되었습니다)": false };
@@ -119,6 +122,12 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
     if (p && v === "unsure") { setInput(p.message); setFiles(p.files); setErr("전송 여부를 확인할 수 없습니다. 대화를 확인한 뒤 필요하면 다시 보내세요"); }
     else if (p && server[server.length - 1]?.role !== "user") setErr(""); // a question left without an answer keeps the error
   };
+  // A status read: running, and the turn's one waiting card (the stream sends the same open event again: same id, nothing changes). Any
+  // other open card was closed elsewhere and goes (the record draws it later); a card already shown keeps its draft.
+  const seeCard = (st: { running?: boolean; card?: unknown }): boolean => {
+    if (st.running === true) { const e = parseEvent(st.card); setLines((l) => reconcile(l, e)); }
+    return st.running === true;
+  };
   useEffect(() => {
     let live = true, t: ReturnType<typeof setTimeout> | undefined;
     const ac = new AbortController(); // ends the attach stream and its waits on unmount and on another session
@@ -127,7 +136,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
     // A running turn is followed (reattach.ts): its stream and the history read without waiting. Status failures: 3 in a row end it.
     const running = async (): Promise<boolean> => {
       for (let fails = 0;; fails++) {
-        try { return (await api<{ running?: boolean }>(base)).running === true; }
+        try { return seeCard(await api<{ running?: boolean; card?: unknown }>(base)); }
         catch (e) { if (fails >= 2 || ac.signal.aborted) throw e; await sleep(3000, ac.signal); if (ac.signal.aborted) throw e; }
       }
     };
@@ -139,7 +148,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
           history: async (signal, wait) => toChat(await readHistory(base, { live: !wait, signal })),
           running,
           event: (e) => { if (live) onEvent(e); },
-          show: (l) => { if (live) setLines(l); },
+          show: (l) => { if (live) setLines((x) => withOpen(x, l)); }, // the card waiting in this turn stays
           finish: (l) => { if (live) synced(l); },
           phase: (p) => { if (live) setPhase(p); },
           sleep,
@@ -159,7 +168,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
     // Status first: a plain history request would wait behind a running turn. Every 3 s until idle; 3 failures in a row end it.
     const poll = async (fails: number): Promise<void> => {
       let running: boolean;
-      try { running = (await api<{ running?: boolean }>(base)).running === true; }
+      try { running = seeCard(await api<{ running?: boolean; card?: unknown }>(base)); }
       catch (e) {
         if (!live) return;
         if (fails < 2) { t = setTimeout(() => void poll(fails + 1), 3000); return; }
@@ -182,11 +191,12 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
   const stick = useRef(true), seen = useRef(0); // stick: the view sits at the bottom, so new content follows
   const [away, setAway] = useState(false);
   const toBottom = () => { const el = list.current; if (el) { el.scrollTop = el.scrollHeight; stick.current = true; setAway(false); } };
-  // Follow only near the bottom; always jump on the first load and when my own message is the last line.
+  // Follow only near the bottom; always jump on the first load, when my own message is the last line and when a card waits (it is the
+  // last line: the whole card, down to its buttons, comes into view).
   useEffect(() => {
-    const first = seen.current === 0 && lines.length > 0;
+    const first = seen.current === 0 && lines.length > 0, last = lines[lines.length - 1];
     seen.current = lines.length;
-    if (first || stick.current || lines[lines.length - 1]?.role === "user") toBottom();
+    if (first || stick.current || last?.role === "user" || last?.card?.open) toBottom();
     else if (lines.length) setAway(true);
   }, [lines, busy]);
   const attach = useAttach({ base, files, uploading, setFiles, setUploading, onError: (m) => { setErr(m); setFix(null); } });
@@ -195,12 +205,16 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
   useLayoutEffect(() => { const t = box.current; if (t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight}px`; } }, [input]);
   useEffect(() => { if (wasBusy.current && !busy) box.current?.focus(); wasBusy.current = busy; }, [busy]); // a disabled textarea loses focus
 
+  const askCard = useRef(false); // the last ask_user call opened a card
   const onEvent = (raw: unknown) => {
     const e = raw as Ev;
     if (e.type === "text") setLines((l) => {
       const last = l[l.length - 1];
       return last?.role === "assistant" && !Object.hasOwn(NOTES, last.text) ? [...l.slice(0, -1), { ...last, text: last.text + e.delta }] : [...l, { role: "assistant", text: e.delta }];
     });
+    else if (e.type === "card") { const c = parseEvent(raw); if (c) { if (c.state === "open") askCard.current = true; setLines((l) => applyEvent(l, c)); } }
+    else if (e.type === "tool_start" && e.name === TOOL) askCard.current = false; // its card comes as a card event
+    else if (e.type === "tool_end" && e.name === TOOL) { if (!e.ok && !askCard.current) setLines((l) => [...l, { role: "tool", text: `${TOOL} 실패`, ...(e.error ? { err: e.error } : {}) }]); } // a call that opened no card: show why
     else if (e.type === "tool_start") { const cmd = toolCmd(e.args); setLines((l) => [...l, { role: "tool", text: `${e.name} ...`, ...(cmd === undefined ? {} : { cmd }) }]); }
     else if (e.type === "gap") setLines((l) => [...l, { role: "assistant", text: "(앞부분이 생략되었습니다)" }]);
     else if (e.type === "tool_end") setLines((l) => {
@@ -245,7 +259,7 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
     }
     if (gone.current.signal.aborted) { if (again === undefined) saveDraft(draftKey, message); return; } // left while it waited: nothing is sent, the draft stays
     if (again === undefined) saveDraft(draftKey, ""); // now: the effect never runs for a screen left right after sending
-    try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}), ...turnLimit(orchNow.current, session.parent) }, onEvent, gone.current.signal); }
+    try { await sendStream(`${base}/messages`, { message, ...(att.length ? { files: att } : {}), cards: true, ...turnLimit(orchNow.current, session.parent) }, onEvent, gone.current.signal); }
     catch (e) { if (gone.current.signal.aborted) return; fail(e as Error); }
     setBusy(false);
     // Failures come from the catch or from an error event; both end here, after the stream settled.
@@ -267,18 +281,26 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
   const exportMd = () => once(async () => {
     const load = (p: string) => fetch(imageUrl(p)).then((r) => (r.ok ? r.blob() : null), () => null);
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([toMarkdown(session, await withImages(lines, load))], { type: "text/markdown;charset=utf-8" }));
+    a.href = URL.createObjectURL(new Blob([toMarkdown(session, await withImages(settle(lines, locked), load))], { type: "text/markdown;charset=utf-8" }));
     a.download = exportName(session); a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }).catch((e) => { setErr(`내보내기 실패: ${errText(e)}`); setFix(null); });
   const abort = () => { if (!gate.current.cancel()) void api(`${base}/abort`, { method: "POST" }).catch((e) => setErr(errText(e))); };
   // B2: only the last question and the last answer carry buttons, hidden while an error shows (a failed send is checked first, A2). Attachments come back only when this screen sent that very message.
-  const lastUser = lines.map((x) => x.role).lastIndexOf("user");
-  const lastAns = lastUser < 0 ? -1 : lines.reduce((a, x, i) => (i > lastUser && x.role === "assistant" && !Object.hasOwn(NOTES, x.text) ? i : a), -1);
+  const view = settle(lines, locked); // history calls without a result: cancelled unless a running turn owns them
+  const open = hasOpen(view);
+  useEffect(() => { // window title and taskbar flash while a card waits (the preload function is absent in a plain browser)
+    if (!open) return;
+    const b = bridge();
+    if (b) { void b.attention(true).catch(() => {}); return () => { void b.attention(false).catch(() => {}); }; }
+  }, [open]);
+  const lastUser = view.map((x) => x.role).lastIndexOf("user");
+  const lastAns = lastUser < 0 ? -1 : view.reduce((a, x, i) => (i > lastUser && x.role === "assistant" && !Object.hasOwn(NOTES, x.text) ? i : a), -1);
   const redo = (text: string) => { const { message } = splitAttach(text), s = lastSent.current; return { message, files: s && s.message === message ? s.files : [] }; };
   const edit = (text: string) => { const r = redo(text); setInput(r.message); setFiles(r.files); box.current?.focus(); };
   const regenerate = (text: string) => { const r = redo(text); setLines((l) => [...l, { role: "user", text: r.message + (r.files.length ? attachNote(r.files) : "") }]); void send(r); };
   const line = (l: Line, i: number) => {
+    if (l.role === "card" && l.card) return <div key={l.card.open ? `open-${l.card.id}` : i} className="msg"><ConfirmCard card={l.card} base={base} /></div>;
     if (l.role === "tool") {
       const [cls, word] = toolState(l.text);
       return (
@@ -291,9 +313,9 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
     }
     if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}<MsgMeta line={l} />{i === lastUser && !locked && !err &&<button type="button" className="sm msg-act" title="글을 입력창에 가져와 고친 뒤 새 메시지로 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => edit(l.text)}>고쳐 보내기</button>}</div>;
     if (Object.hasOwn(NOTES, l.text)) return <p key={i} className={NOTES[l.text] ? "msg note bad" : "msg note"}>{l.text.slice(1, -1)}</p>;
-    return <div key={i} className="msg assistant md"><span className="msg-gutter" aria-hidden="true" /><span className="sr-only">에이전트:</span><Md text={l.text} files={imageUrl} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && !err &&<button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(lines[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={lines.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
+    return <div key={i} className="msg assistant md"><span className="msg-gutter" aria-hidden="true" /><span className="sr-only">에이전트:</span><Md text={l.text} files={imageUrl} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && !err &&<button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(view[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={view.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
   };
-  const waiting = busy && lines[lines.length - 1]?.role !== "assistant";
+  const waiting = busy && !open && view[view.length - 1]?.role !== "assistant";
   return (
     <section className={drag ? "chat dropping" : "chat"} aria-label="대화"
       onDragOver={(e) => { if (locked || !hasFiles(e)) return; e.preventDefault(); setDrag(true); }}
@@ -315,15 +337,16 @@ export function Chat({ session, models, modelSlot, first, onFirstSent, onMeta, o
       {wiki && session.lot && <WikiDialog category="lot" item={session.lot} onClose={() => { setWiki(false); wikiBtn.current?.focus(); }} />}
       {session.parent && <p className="parent-note"><span>{parentNote(parent)}</span>{parent && <button type="button" className="sm" onClick={() => onOpen(parent)}>부모 세션 열기</button>}</p>}
       {orch && !session.parent && <Tasks profile={session.profile} id={session.id} active={locked} onOpen={(id) => void openSession(id)} onChild={onListStale} onError={(m) => { setErr(m); setFix(null); }} />}
-      <div className="lines" aria-busy={busy} ref={list} onScroll={(e) => { const n = nearBottom(e.currentTarget); stick.current = n; setAway(!n); }}>
+      <div className="lines" aria-busy={busy && !open} ref={list} onScroll={(e) => { const n = nearBottom(e.currentTarget); stick.current = n; setAway(!n); }}>
         <div className="thread">
-          {lines.map(line)}
+          {view.map(line)}
           {waiting && <div className="typing" role="status" aria-label="응답 생성 중"><span /><span /><span /></div>}
         </div>
       </div>
       <div className="chat-foot">
         {away && <button type="button" className="sm to-bottom" aria-label="새 내용으로 이동" onClick={toBottom}>새 내용 ↓</button>}
         {remote && phase !== "stream" && <p role="status" className="hint">{phase === "wait" ? "답변을 준비하고 있습니다" : "답을 생성하고 있습니다. 끝나면 대화가 나타납니다"}</p>}
+        {open && <p className="hint">{NO_ANSWER_HINT}</p>}
         {err && <p role="alert" className="alert">{err}{fix && <button type="button" className="sm" disabled={locked} onClick={() => recover(fix === "retry")}>{fix === "retry" ? "다시 시도" : "대화 다시 불러오기"}</button>}</p>}
         <AttachChips files={files} setFiles={setFiles} uploading={uploading} />
         <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>

@@ -16,6 +16,11 @@ export type AgentEvent =
   | { type: "text"; delta: string }
   | { type: "tool_start"; name: string; args?: unknown }
   | { type: "tool_end"; name: string; ok: boolean; error?: string } // error: a failed tool's text, cut at 2000 chars plus "…"
+  | { type: "card"; id: string; state: "open"; kind: "question"; expiresAt: string; questions: { question: string; options: string[]; multiple: boolean }[] }
+  | { type: "card"; id: string; state: "open"; kind: "approval"; expiresAt: string; title: string; rows: { name: string; value: string }[]; note?: string }
+  | { type: "card"; id: string; state: "answered"; answers: { picked: number[]; text: string }[] }
+  | { type: "card"; id: string; state: "approved" | "no_answer" | "cancelled" }
+  | { type: "card"; id: string; state: "rejected"; reason: string }
   | { type: "done"; text: string; contextPct?: number | null }
   | { type: "error"; message: string };
 // chat comes only from the user store (cookie logins); false blocks every /v1 route but /v1/admin/*.

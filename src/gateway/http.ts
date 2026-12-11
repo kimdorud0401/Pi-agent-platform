@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import fastifyStatic from "@fastify/static";
+import { Ajv } from "ajv";
 import Fastify, { LogController } from "fastify";
 import type { FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from "fastify";
 import { validSubject } from "../shared/names.ts";
@@ -76,6 +77,9 @@ const issueSchema = {
   },
 } as const;
 
+// A card answer is checked without Fastify's type coercion: 1, "true" or [true] must not become an approval, nor null a rejection.
+const literalAjv = new Ajv({ strict: false, addUsedSchema: false });
+const literalTypes = ({ schema }: { schema: object }) => literalAjv.compile(schema);
 const MAX_FAILS = 5;
 const SLOW_READER_MAX = 4 * 1024 * 1024; // bytes an attach stream may hold unsent before its caller is dropped (the agent server has the same)
 const LOCK_MS = 5 * 60_000;
@@ -381,6 +385,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
+    v1.post<Params & { Body: object }>("/sessions/:profile/:id/card", { schema: { body: schemas.card }, validatorCompiler: literalTypes }, async (req, reply) => {
+      const r = await ops.answerCard(ctxOf(req), { ...req.params, body: req.body as object });
+      return reply.code(r.status).send(r.body);
+    });
+
     v1.put<Params & { Body: { model: string } }>("/sessions/:profile/:id/model", { schema: { body: schemas.model } }, async (req, reply) => {
       const r = await ops.setModel(ctxOf(req), { ...req.params, model: req.body.model });
       return reply.code(r.status).send(r.body);
@@ -410,10 +419,11 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
-    v1.post<Params & { Body: { message: string; stream?: boolean; timeoutSec?: number; files?: string[] } }>(
+    v1.post<Params & { Body: { message: string; stream?: boolean; timeoutSec?: number; files?: string[]; cards?: boolean } }>(
       "/sessions/:profile/:id/messages", { schema: { body: schemas.message } }, async (req, reply) => {
-        const { message, stream, timeoutSec, files } = req.body;
-        const args = { ...req.params, message, ...(timeoutSec ? { timeoutSec } : {}), ...(files?.length ? { files } : {}) };
+        const { message, stream, timeoutSec, files, cards } = req.body;
+        if (cards && !stream && req.headers[AGENT_CALL_HEADER] === undefined) throw fail(400, "cards needs stream: true");
+        const args = { ...req.params, message, ...(timeoutSec ? { timeoutSec } : {}), ...(files?.length ? { files } : {}), ...(cards ? { cards } : {}) };
         if (!stream) {
           const r = await ops.sendMessage(ctxOf(req), args);
           return reply.code(r.status).send(r.body);

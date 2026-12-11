@@ -1,4 +1,8 @@
-export type Line = { role: "user" | "assistant" | "tool"; text: string; cmd?: string; err?: string; at?: number; usage?: { input: number; output: number } };
+import { TOOL, headline, parseSpec, resultOf } from "./confirm-card.ts";
+import type { CardLine } from "./confirm-card.ts";
+
+// card: a confirmation card (text is its headline); see confirm-card.ts
+export type Line = { role: "user" | "assistant" | "tool" | "card"; text: string; cmd?: string; err?: string; at?: number; usage?: { input: number; output: number }; card?: CardLine };
 
 // Strings must match src/agent-server/session-runner.ts (the lot summary prepended to each prompt).
 const SUMMARY_HEAD = "[lot 현황 요약]\n", REQUEST_MARK = "\n\n[요청]\n";
@@ -34,10 +38,11 @@ export function toolCmd(args: unknown): string | undefined {
   return j === "{}" ? undefined : j;
 }
 
-// A tool result's text parts (Pi puts a thrown error's message there), cut for the screen.
+// A tool result's text parts (Pi puts a thrown error's message there); errOf cuts them for the screen, a card's result is read whole.
 const ERR_MAX = 2000;
+const textOf = (content: unknown): string => (Array.isArray(content) ? content.map((p) => (p?.type === "text" && typeof p.text === "string" ? p.text : "")).join("\n").trim() : "");
 const errOf = (content: unknown): string => {
-  const t = Array.isArray(content) ? content.map((p) => (p?.type === "text" && typeof p.text === "string" ? p.text : "")).join("\n").trim() : "";
+  const t = textOf(content);
   return t.length > ERR_MAX ? `${t.slice(0, ERR_MAX)}…` : t;
 };
 
@@ -54,6 +59,7 @@ const tokensOf = (u: unknown): { input: number; output: number } | undefined => 
 export function toChat(history: unknown[]): Line[] {
   const out: Line[] = [];
   let sum: { input: number; output: number } | undefined, answer = -1; // this turn's tokens, and its last answer line (where they are shown)
+  const cards = new Map<string, number>(); // an ask_user call's id -> its card line, so its result closes it
   const flush = () => { if (sum && answer >= 0) out[answer] = { ...out[answer]!, usage: sum }; sum = undefined; answer = -1; };
   for (const m of history) {
     const r = m as { role?: unknown; content?: unknown; stopReason?: unknown; isError?: unknown; toolName?: unknown; timestamp?: unknown; usage?: unknown } | null;
@@ -63,6 +69,15 @@ export function toChat(history: unknown[]): Line[] {
     if (u) sum = { input: (sum?.input ?? 0) + u.input, output: (sum?.output ?? 0) + u.output };
     if (r.role === "compactionSummary") { out.push({ role: "assistant", text: "(이전 대화 요약됨)" }); continue; }
     if (r.role === "toolResult") {
+      const cid = (r as { toolCallId?: unknown }).toolCallId, ci = typeof cid === "string" ? cards.get(cid) : undefined;
+      if (ci !== undefined) {
+        const res = resultOf(textOf(r.content), r.isError === true); // whole: two long typed answers pass the screen's 2,000 characters
+        // neither an outcome nor "cancelled" (a refused call): no card, the failure line instead
+        if (res) out[ci] = { ...out[ci]!, card: { ...out[ci]!.card!, result: res } };
+        else if (r.isError === true) { const err = errOf(r.content); out[ci] = { role: "tool", text: `${TOOL} 실패`, ...(err ? { err } : {}) }; }
+        cards.delete(cid as string);
+        continue;
+      }
       if (r.isError === true) { const err = errOf(r.content); out.push({ role: "tool", text: `${typeof r.toolName === "string" ? r.toolName : "도구"} 실패`, ...(err ? { err } : {}) }); }
       continue;
     }
@@ -76,10 +91,17 @@ export function toChat(history: unknown[]): Line[] {
     if (typeof r.content === "string") add(r.content);
     else if (Array.isArray(r.content)) {
       let text = "";
-      for (const p of r.content as Array<{ type?: string; text?: unknown; name?: unknown; arguments?: unknown }>) {
+      for (const p of r.content as Array<{ type?: string; text?: unknown; id?: unknown; name?: unknown; arguments?: unknown }>) {
         if (p?.type === "text" && typeof p.text === "string") text += p.text;
         else if (p?.type === "toolCall" && typeof p.name === "string") {
           add(text); text = "";
+          const spec = p.name === TOOL ? parseSpec(p.arguments) : undefined;
+          if (spec) { // a card, redrawn from the call and its result; a call that does not fit stays a tool line
+            const id = typeof p.id === "string" ? p.id : "";
+            if (id) cards.set(id, out.length);
+            out.push({ role: "card", text: headline(spec), card: { id, spec } });
+            continue;
+          }
           const cmd = toolCmd(p.arguments);
           out.push({ role: "tool", text: p.name, ...(cmd === undefined ? {} : { cmd }) });
         }

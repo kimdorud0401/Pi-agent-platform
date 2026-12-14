@@ -111,3 +111,4 @@
 
 - 2026-12-14, Windows 11, Node 24.15.0: `test/contract/skill-library-pi.test.ts`(15개)와 `test/contract/extension-library-pi.test.ts`가 Pi 1.8.0(`tools/pi-runtime`)과 Pi 1.5.0(임시 폴더에 설치) 모두에서 통과했습니다. 확인한 것: `agentDir` 밖의 `--skill` 폴더가 읽힘, 스킬 폴더들을 담은 폴더를 주면 그 아래를 찾음, 없는 폴더는 건너뛰고 뜸, 읽기 전용 폴더도 읽힘, 같은 이름이면 먼저 받은 것과 `agent/skills`가 이김, `--no-skills`가 홈·작업 폴더·`settings.json`의 `skills` 배열·`packages`의 스킬을 끔, `-e`로 넘긴 패키지의 스킬은 남음, `--no-approve`만으로는 작업 폴더의 스킬이 실리지 않음, 스킬의 `location`이 보관함 경로, 자유 프로파일에서 기본 제공 superpowers 스킬이 실림.
 - 2026-12-14: Linux에서 Task 10의 시험을 돌리지 못했습니다(위 "확인하지 않은 것").
+- 2026-12-14: 손으로 보는 확인(단일 노드 실행에서 화면으로 올리고 배정한 뒤 채팅의 `/skill:<이름>`, 홈의 스킬이 불리지 않는 것, 프로파일 폴더에 사본이 생기지 않는 것, 편집기로 보관함의 `SKILL.md`를 고치려 할 때의 거절)은 하지 않았습니다. 이 PC에서 실제 모델을 쓸 수 없어서입니다. 같은 동작은 관문 시험(`test/gateway/skills.test.ts`, `commands.test.ts`)과 위의 실제 Pi 계약 시험으로만 확인했습니다. 두 화면은 빌드와 단위 시험만 했고 브라우저와 앱 창에서는 보지 않았습니다.

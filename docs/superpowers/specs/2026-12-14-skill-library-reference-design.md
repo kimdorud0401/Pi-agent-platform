@@ -44,6 +44,8 @@
 - **결정 3: 손으로 넣은 폴더와 남은 사본을 가르는 기준은 지금처럼 "그 이름이 이미 배정되어 있었는가" 하나입니다.** 그래서 409는 새로 배정하는 이름에만 납니다. 이미 배정된 이름과 같은 폴더를 나중에 손으로 `agent/skills/`에 넣으면 세션 시작이 건너뛰고, 다음 스킬 저장 때 관문이 지웁니다(지금도 그 폴더는 다음 저장 때 보관함 것으로 덮입니다).
 - **결정 10: Windows에서는 쓰는 중인 스킬을 바꾸거나 지우지 못할 수 있습니다.** 결정은 "막지 않는다"이지만 Windows가 막습니다. 이 PC에서 실행해 보니 폴더 안의 파일을 누가 열고 있거나, 폴더 안을 작업 폴더로 삼은 프로세스(스킬의 스크립트)가 돌고 있으면 그 폴더의 이름 바꾸기가 `EPERM`, 지우기가 `EBUSY`로 실패합니다. 전에는 보관함을 관문만 만졌으므로 이 일이 없었습니다. 그래서 단일 노드 실행(Windows)과 앱에서는 스킬 다시 올리기와 삭제가 몇 초 다시 해 본 뒤 409 `skill folder is in use; try again`으로 끝날 수 있습니다(`src/gateway/skills.ts`의 `installSkill`에는 지금 재시도가 없습니다). Linux와 NFS에서는 열린 파일이 있어도 이름 바꾸기가 됩니다(추정).
 - **결정 14: `--no-skills`는 프로파일의 `settings.json`이 정한 것도 끕니다.** Pi 문서(`docs/cli.md`)는 `--no-skills`가 "찾아낸 스킬과 설정된 스킬"을 끄고 `--skill`로 준 경로만 남긴다고 적습니다. 그래서 (나)는 `--skill`로 다시 넘겨야 합니다. 프로파일의 `settings.json`에 든 패키지의 스킬이 `--no-skills`에서 남는지는 문서로 알 수 없어 계약 시험으로 정합니다(아래 "세션이 싣는 스킬의 범위"). `settings.json`의 `skills` 배열에 적은 경로는 (나)에 들지 않으므로 실리지 않게 됩니다. 프로파일 밖을 가리킬 수 있기 때문입니다.
+- **결정 14: 프로파일 밖에서 오는 스킬이 하나 남습니다.** 확장 보관함에서 배정한 패키지(`-e`)에 든 스킬은 `--no-skills`로도 꺼지지 않습니다(`docs/extension-library-cautions.md`). 결정 14는 (가)와 (나)만 말하므로 이것은 어느 쪽에도 들지 않습니다. 이 설계는 "배정된 확장이 가져온 것"으로 보고 그대로 둡니다. 막으려면 따로 결정이 필요합니다.
+- **결정 14: 위키 세션은 패키지의 스킬을 받지 않을 수 있습니다.** 패키지의 스킬을 `--skill`로 다시 넘겨야 하는 경우(아래 ③)에 위키 세션에는 넘기지 않습니다. 위키 실행은 확장과 패키지를 쓰지 않는 것이 기존 규칙이기 때문입니다. 그러면 지금 위키 프로파일의 `settings.json` 패키지가 가져오던 스킬이 위키 세션에서 빠집니다.
 - **결정 12: `47e6d2f`에서는 50 MiB 스킬을 올릴 수 없습니다**(합계 2 MiB, 본문 4 MiB). 세션 시작 시간의 "앞" 숫자는 스킬을 보관함과 프로파일에 손으로 놓고 잽니다(그 코드는 폴더 크기를 보지 않고 복사합니다). 올리기 메모리의 "앞" 숫자는 2 MiB 스킬로만 잴 수 있고, 50 MiB의 "앞" 숫자는 없습니다. "뒤"는 2 MiB와 50 MiB를 둘 다 잽니다.
 - **결정에 없지만 고쳐야 하는 곳 1: 채팅의 `/` 목록.** `GET /v1/profiles/<프로파일>/commands`(`src/gateway/commands.ts`)는 프로파일의 `agent/skills/`만 읽습니다. 복사를 없애면 배정된 스킬이 목록에서 빠지므로, 배정된 이름은 보관함에서 읽게 고칩니다. 응답 모양은 그대로입니다.
 - **결정에 없지만 고쳐야 하는 곳 2: 하위 에이전트.** `extensions/subagent/gateway-args.ts`가 만드는 자식 Pi는 부모의 `agent/` 복사본은 보지만 부모의 `--skill` 인자는 받지 않습니다. 자식은 환경 변수를 물려받아 부모와 같은 `agent` 폴더를 쓰므로(`index.ts`의 `spawn`에 `env`가 없음. 코드로 본 것이고 실행해 보지는 않음) 지금은 `agent/skills/`의 사본을 봅니다. 부모의 `--no-skills`와 `--skill` 인자를 자식에게 그대로 넘기게 고칩니다. 프로파일에 손으로 넣어 둔 옛 `extensions/subagent`가 있다면 다시 넣기 전까지 자식에게 배정된 스킬이 없고 홈의 스킬이 실립니다(그런 프로파일이 있는지는 확인하지 않음. 주의사항 문서).
@@ -92,7 +94,7 @@ Pi가 스킬을 찾는 곳(Pi 1.8.0의 `docs/skills.md`, `settings.md`, `securit
 방법: `piArgs`가 Pi 1.5 이상이면 늘 `--no-skills`를 넘기고, `spec.skills`의 경로를 `--skill`로 넘깁니다. `spec.skills`는 차례대로 ① 실행 폴더의 `agent/skills`(있으면) ② 배정된 보관함 스킬 ③ 패키지의 스킬 뿌리(필요하면)입니다.
 
 - ①은 폴더 하나를 넘깁니다. Pi는 폴더를 받으면 그 아래에서 `SKILL.md`가 든 폴더를 찾습니다(`docs/skills.md`의 "discovered recursively". `--skill`에도 그런지는 계약 시험으로 확인). 아니라면 그 아래의 폴더를 하나씩 넘깁니다.
-- ③은 계약 시험의 결과로 정합니다. `settings.json`의 `packages`(절대 경로의 로컬 패키지)가 가져온 스킬이 `--no-skills`에서도 실리면 아무것도 더하지 않습니다. 실리지 않으면 `packageSkills`(`src/gateway/skills.ts`)가 스킬 뿌리를 고르는 부분을 `src/shared/skill-library.ts`의 `packageSkillRoots(agentDir)`로 옮겨 관문과 에이전트 서버가 함께 쓰고, 그 뿌리를 `--skill`로 넘깁니다. 이 경우 `npm:`·`git:` 패키지의 스킬은 실리지 않게 됩니다(`packageSkills`가 보여 주지 않는 것이라 결정 14의 (나)에도 들지 않음). 컨테이너 프로파일은 지금처럼 패키지의 스킬이 없습니다(호스트 경로가 마운트되지 않음).
+- ③은 계약 시험의 결과로 정합니다. Pi의 문서(`cli.md`, `packages.md`, `configuration.md`, `settings.md`)에는 `--no-skills`가 패키지의 스킬을 끄는지가 적혀 있지 않습니다. `settings.json`의 `packages`(절대 경로의 로컬 패키지)가 가져온 스킬이 `--no-skills`에서도 실리면 아무것도 더하지 않습니다. 실리지 않으면 `packageSkills`(`src/gateway/skills.ts`)가 스킬 뿌리를 고르는 부분을 `src/shared/skill-library.ts`의 `packageSkillRoots(agentDir)`로 옮겨 관문과 에이전트 서버가 함께 쓰고, 그 뿌리를 `--skill`로 넘깁니다. 이 경우 `npm:`·`git:` 패키지의 스킬은 실리지 않게 됩니다(`packageSkills`가 보여 주지 않는 것이라 결정 14의 (나)에도 들지 않음). 컨테이너 프로파일은 지금처럼 패키지의 스킬이 없습니다(호스트 경로가 마운트되지 않음).
 - **자유 프로파일도 같습니다.** 자유 프로파일은 경로와 도구의 제약만 없고 "배정은 그대로 따른다"(용어집, ADR 0004의 "MCP 서버와 스크립트 묶음의 배정은 그대로다")이므로 스킬도 배정된 것과 프로파일의 것만 싣습니다. 앱의 기본 제공 패키지(superpowers)는 자유 프로파일의 `settings.json`에 경로로 붙으므로 위의 ③이 이것을 지켜야 합니다.
 - **위키 세션도 같습니다**(같은 `piArgs`를 씀).
 - **Pi 1.5 미만 프로파일은 바뀌지 않습니다**(`--no-skills`를 모를 수 있음). 홈의 스킬이 계속 실립니다.
@@ -142,7 +144,7 @@ Pi가 스킬을 찾는 곳(Pi 1.8.0의 `docs/skills.md`, `settings.md`, `securit
 - **읽기 전용과 실행 권한(`installSkill`).** 작업 폴더에 파일을 다 쓴 뒤, 이름을 바꾸기 전에 권한을 정합니다. 파일은 `0o444`, 스크립트 파일은 `0o555`, 폴더(작업 폴더 자신 포함)는 `0o555`입니다. 소유자만의 권한(`0o500`)으로 하지 않는 까닭은 POSIX ACL의 마스크입니다. 그룹 칸이 비면 `agent`와 구조화 계정에 준 읽기 ACL이 가려집니다.
 - **스크립트 파일의 규칙.** 확장자가 `.sh`, `.bash`, `.py`, `.pl`, `.rb`, `.js`, `.mjs`, `.cjs`, `.ts`이거나(대소문자 구분 없음) 내용이 `#!`로 시작하면 스크립트입니다. 그 밖은 아닙니다. Windows에서는 실행 권한이 뜻이 없습니다.
 - **지우기.** 읽기 전용 폴더는 Linux에서 그 안의 파일을 지울 수 없습니다(폴더에 쓰기 권한이 있어야 함). `rmTree(dir)` 하나를 둡니다: 폴더들에 쓰기 권한을 되돌리고(`0o755`) 지웁니다. 먼저 `lstat`으로 보아 진짜 폴더가 아니면(링크, 파일) 권한을 건드리지 않고 그것만 지웁니다(링크가 가리키는 곳의 권한을 바꾸지 않게). 쓰는 곳은 다섯입니다: 교체 뒤 옛 폴더(`.old-`), 실패한 작업 폴더(`.incoming-`), 한 시간 넘은 `.incoming-`·`.old-` 치우기(`clean`), 스킬 삭제(`DELETE`), 프로파일의 남은 사본. 이름 바꾸기는 같은 부모 폴더 안이라 읽기 전용 폴더도 됩니다.
-- **쓰는 중인 폴더(Windows).** 이름 바꾸기는 확장 보관함의 `renameRetry`(`src/gateway/extension-library.ts`. `EPERM`·`EBUSY`·`EACCES`면 0.25초 간격으로 20번)를 내보내 함께 씁니다. 그래도 안 되면 409 `skill folder is in use; try again`입니다. 삭제는 확장 보관함처럼 먼저 `.old-<밀리초>-<uuid>`로 이름을 바꾼 뒤 지웁니다. 이름을 바꾼 뒤의 지우기가 실패하면 삭제는 성공으로 답하고 남은 폴더는 다음 올리기의 치우기가 지웁니다.
+- **쓰는 중인 폴더(Windows).** 이름 바꾸기는 확장 보관함의 `renameRetry`(`src/gateway/extension-library.ts`. `EPERM`·`EBUSY`·`EACCES`면 0.25초 간격으로 20번)를 내보내 함께 씁니다. 그래도 안 되면 Windows에서는 409 `skill folder is in use; try again`입니다. 다른 운영체제에서는 오류를 그대로 냅니다(Linux에서 이름 바꾸기의 `EACCES`는 쓰는 중이 아니라 권한 문제이므로). 삭제는 확장 보관함처럼 먼저 `.old-<밀리초>-<uuid>`로 이름을 바꾼 뒤 지웁니다. 이름을 바꾼 뒤의 지우기가 실패하면 삭제는 성공으로 답하고 남은 폴더는 다음 올리기의 치우기가 지웁니다.
 - **목록과 저장의 비용.** `walk`·`inspect`는 스킬의 모든 파일을 `lstat`합니다. 한도가 2,000개가 되면 **스킬** 화면을 열 때와 스킬을 저장할 때 스킬마다 그만큼 조회합니다. 바꾸지 않고 주의사항 문서에 적습니다.
 - **스킬 올리기.** 프로파일로 다시 복사하는 것(`fanOut`)을 지웁니다. 응답은 `{ok: true, created}`입니다.
 - **배정 저장(`PUT /v1/admin/profiles/<프로파일>/skills`).** `syncProfileSkills`와 `undoSkills`를 지우고 다음 차례로 합니다.
@@ -202,7 +204,8 @@ Pi가 스킬을 찾는 곳(Pi 1.8.0의 `docs/skills.md`, `settings.md`, `securit
 
 | 요청 | 바뀌는 것 | 함께 고칠 곳 |
 |---|---|---|
-| `PUT /v1/admin/skills/<이름>` | 한도(파일 2,000개, 20 MiB, 50 MiB, 6단계 제한 없음), 본문 70 MiB, 응답에서 `rewritten`·`failed` 삭제 | 두 화면의 `Skills.tsx`·`skill-files.ts`, `test/gateway/skills.test.ts`, `test/web/skill-files.test.ts`, `test/desktop-web/skill-files.test.ts`, 운영 안내서 |
+| `PUT /v1/admin/skills/<이름>` | 한도(파일 2,000개, 20 MiB, 50 MiB, 6단계 제한 없음), 본문 70 MiB, 응답에서 `rewritten`·`failed` 삭제. 새 오류: Windows에서 쓰는 중이라 폴더 이름을 바꾸지 못하면 409 `skill folder is in use; try again` | 두 화면의 `Skills.tsx`·`skill-files.ts`, `test/gateway/skills.test.ts`, `test/web/skill-files.test.ts`, `test/desktop-web/skill-files.test.ts`, 운영 안내서 |
+| `DELETE /v1/admin/skills/<이름>` | 먼저 `.old-<밀리초>-<uuid>`로 이름을 바꾼 뒤 지움. 새 오류: 위와 같은 409 | 두 화면은 서버 문구를 그대로 보여 주므로 고치지 않음. `test/gateway/skills.test.ts`, 운영 안내서 |
 | `PUT /v1/admin/profiles/<프로파일>/skills` | 요청과 응답 모양은 그대로. 복사하지 않고 남은 사본을 지움 | 두 화면의 `ProfileSkills.tsx`(문구), `test/gateway/skills.test.ts`, 운영 안내서 |
 | `PUT /v1/admin/extensions/<이름>` | 파일 10 MiB, 본문 15 MiB | 두 화면의 `extension-form.ts`, `test/gateway/extension-library.test.ts`, `test/web/extension-form.test.ts`, `test/desktop-web/extension-form.test.ts`, 운영 안내서, 확장 보관함 설계 문서와 주의사항, `docs/guide-extensions.md` |
 | `GET /v1/admin/servers` | 살아 있는 서버 줄에 `skillLibraryError?: string` | 두 화면의 `server-warnings.ts`, `test/gateway/http.test.ts`, `test/web/server-warnings.test.ts`, `test/desktop-web/server-warnings.test.ts`, 운영 안내서 |
@@ -241,7 +244,7 @@ Pi가 스킬을 찾는 곳(Pi 1.8.0의 `docs/skills.md`, `settings.md`, `securit
 - `docs/ops-manual.html`, `docs/design-overview.html`, `docs/guide-skills.md`, `docs/guide-extensions.md`, `docs/extension-library-cautions.md`, `docs/desktop-app-cautions.md`(홈의 스킬이 실리지 않음, 기본 제공 패키지의 스킬), `docs/free-profile-cautions.md`(자유 프로파일도 스킬은 배정된 것만), `docs/profile-session-faq.md`, `desktop/web/docs/parity.md`, `extensions/subagent/README.md`.
 - 운영 안내서와 주의사항 문서에 동작이 바뀌는 것을 적습니다: 서버 계정의 홈과 `settings.json`의 `skills` 배열에 둔 스킬은 Pi 1.5 이상 세션에 더는 실리지 않는다.
 - 설계 문서: `2026-12-06-extension-library-design.md`(1 MiB를 10 MiB로, "스킬과 같은 방식" 문장), `2026-11-18-admin-pi15-design.md`(D-6의 스킬 복사와 한도에 이 문서를 가리키는 한 줄).
-- ADR 0010: Consequences에 두 줄을 더합니다. Windows에서 폴더를 읽기 전용으로 만들지 못한다는 것, 그리고 세션은 배정된 스킬과 프로파일 폴더의 스킬만 싣고 서버 계정의 홈에 있는 스킬은 싣지 않는다는 것(결정 14).
+- ADR 0010: 결정 14의 한 줄(세션은 배정된 스킬과 프로파일 폴더의 스킬만 싣는다)은 이 문서와 함께 이미 더했습니다. Windows에서 폴더를 읽기 전용으로 만들지 못한다는 한 줄을 Consequences에 더합니다.
 - `single-node.env.example`: 스킬과 관련한 설정 값이 없어 고칠 것이 없습니다(확인함).
 
 ## 시험

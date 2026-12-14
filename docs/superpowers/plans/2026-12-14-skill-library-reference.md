@@ -299,9 +299,10 @@ Expected: 새 시험 FAIL
   - 컨테이너: `extDirs` 마운트 다음 줄에 `mounts.push(...skillDirs.map((d) => ({ path: d, readOnly: true })))`.
   - `piArgs`: `...(spec.extensions ?? []).flatMap(...)` 다음에 `...(v15 ? ["--no-skills", ...(spec.skills ?? []).flatMap((s) => ["--skill", s])] : [])`.
   - `piArgs`의 결과를 통째로 단정하는 기존 시험(`pi-adapter.test.ts`, `test/contract/`)은 `--no-skills`가 더해진 만큼 고친다.
+  - `StartSpec`을 손으로 만드는 곳을 찾는다: `grep -rn "allowedRoots:" src test tools extensions`. `session-start.ts`와 `wiki.ts` 말고 실제 Pi를 띄우면서 `agent/skills`의 스킬에 기대는 곳이 있으면(계약 시험의 `wiki-pi.test.ts`, `code-tool-pi.test.ts` 등) `skills: [path.join(agentDir, "skills")]`를 더한다. 없으면 없다고 커밋 메시지에 적는다.
   - `adapter.ts`의 `extensions` 줄 아래에 `skills?: string[]`과 한 줄 주석.
 
-- [ ] **Step 4: 계약 시험을 새 길로 바꾼다.** `test/contract/skill-library-pi.test.ts`에서 `piArgs(spec, ["--skill", dir])`를, 보관함에 스킬을 두고 `createSessionStart(...).specFor`가 만든 spec의 `piArgs(spec)`로 바꾼다("없는 폴더" 시험만 `extra` 인자를 그대로 쓴다). 남은 사본이 프로파일에 있어도 보관함의 설명이 나오는 시험 하나를 더한다: `실제 Pi: 프로파일에 남은 사본이 있어도 보관함의 스킬이 쓰인다`. 결정 14의 끝에서 끝 시험도 하나 더한다: `실제 Pi: 세션은 배정된 스킬과 프로파일의 스킬만 싣는다`(임시 홈의 `home-skill`과 작업 폴더의 `cwd-a`는 없고, 손으로 넣은 `local`과 배정된 `s1`은 있음. 자유 프로파일(`free: true`, `allowFreeProfiles: true`)로 한 번 더).
+- [ ] **Step 4: 계약 시험을 새 길로 바꾼다.** `test/contract/skill-library-pi.test.ts`에서 `piArgs(spec, ["--skill", dir])`를, 보관함에 스킬을 두고 `createSessionStart(...).specFor`가 만든 spec의 `piArgs(spec)`로 바꾼다("없는 폴더" 시험만 `extra` 인자를 그대로 쓴다. "지금 동작"과 "`--no-approve`만으로" 시험은 `piArgs(spec)`에서 `--no-skills`를 걸러 낸 인자로 띄운다). 남은 사본이 프로파일에 있어도 보관함의 설명이 나오는 시험 하나를 더한다: `실제 Pi: 프로파일에 남은 사본이 있어도 보관함의 스킬이 쓰인다`. 결정 14의 끝에서 끝 시험도 하나 더한다: `실제 Pi: 세션은 배정된 스킬과 프로파일의 스킬만 싣는다`(임시 홈의 `home-skill`과 작업 폴더의 `cwd-a`는 없고, 손으로 넣은 `local`과 배정된 `s1`은 있음. 자유 프로파일(`free: true`, `allowFreeProfiles: true`)로 한 번 더).
 
 - [ ] **Step 5: 통과를 확인한다.**
 
@@ -609,7 +610,7 @@ git commit -m "feat(gateway): assigned skills are no longer copied into the prof
 
 **Interfaces:**
 - Consumes: Task 9의 `rmTree`, `extension-library.ts`의 `renameRetry(from, to)`(`EPERM`·`EBUSY`·`EACCES`면 0.25초 간격으로 20번).
-- 쓰는 중이라 이름을 바꾸지 못하면(재시도 뒤에도 위의 세 오류) 409 `skill folder is in use; try again`. 올리기와 삭제 모두.
+- 쓰는 중이라 이름을 바꾸지 못하면(재시도 뒤에도 위의 세 오류) 409 `skill folder is in use; try again`. 올리기와 삭제 모두. **Windows에서만**(`process.platform === "win32"`) 409로 바꾸고, 다른 운영체제에서는 오류를 그대로 낸다(Linux의 `EACCES`는 권한 문제다).
 - Produces(모두 `skills.ts` 안. `isScript`만 시험을 위해 export):
   ```ts
   export const isScript: (path: string, data: Buffer) => boolean;
@@ -770,6 +771,7 @@ git commit -m "docs: skill start time and upload memory after the change"
   | 관리 화면 안내(1787, 1810행) | **스킬** 화면의 한도 안내와 문구, **스킬 저장**이 하는 일(남은 사본을 지움), **현황**의 서버 경고에 새 줄 |
   | 서버 경고를 설명하는 곳(`serverWarnings`의 문구가 적힌 표) | `<주소>: 스킬 보관함을 읽지 못합니다(<코드>)…`와 조치(14단계의 ACL) |
   | `GET /v1/admin/servers`를 설명하는 곳 | `skillLibraryError` |
+  | 3장 스킬 보관함의 오류 | 올리기와 삭제의 409 `skill folder is in use; try again`(Windows에서 쓰는 중), 삭제가 먼저 `.old-`로 이름을 바꾼다는 것 |
   | 바뀌는 동작 | 3장 스킬 보관함 절에 한 문단: Pi 1.5 이상 세션은 배정된 스킬과 프로파일 폴더의 스킬만 싣는다. 서버 계정의 홈(`~/.agents/skills`)과 `settings.json`의 `skills` 배열에 둔 스킬은 실리지 않으므로 옮긴다. 올리기 전에 서버 계정의 홈에 스킬이 있는지 본다(`ls ~/.agents/skills`) |
   | 올리기(배포) 절차 | **새 절 "스킬 보관함 참조로 올리는 순서"**: ① 보관함에 `agent`와 구조화 계정의 읽기 ACL ② 에이전트 서버와 로그 구조화 서비스를 새 코드로 ③ **현황**에 스킬 보관함 경고가 없는지(관문이 아직 옛 코드면 에이전트 서버 로그) ④ 관문. 반대 순서에서 일어나는 일과 되돌리기 전 `chmod -R u+w` |
   | 복구 절차(3097행), 백업 표(3131행) | 권한 다시 적용에서 `skill-library`를 확장 보관함 쪽으로 옮김 |
@@ -801,7 +803,7 @@ git commit -m "docs: skill library reference in the runbook and ops manual; caut
 - [ ] **Step 2: `docs/guide-extensions.md`, `docs/extension-library-cautions.md`, `2026-12-06-extension-library-design.md`.** 파일 올리기 1 MiB를 10 MiB로, 본문 2 MiB를 15 MiB로, 문구 `파일이 10MiB를 넘습니다`. 확장 설계 문서의 "접근 방식" 1번("스킬과 같은 방식")에 스킬도 2026-12-14부터 참조라는 한 줄. 주의사항의 "스킬이 필요하면 스킬 보관함에 따로 올려…"는 그대로 맞다.
 - [ ] **Step 3: `docs/design-overview.html`, `docs/profile-session-faq.md`, `desktop/web/docs/parity.md`.** 스킬이 프로파일로 복사된다고 적은 곳을 고친다. `profile-session-faq.md` 28행의 "프로파일 원본을 복사해 옵니다"에 "배정된 스킬은 복사하지 않고 보관함에서 읽습니다"를 더한다. `parity.md`의 스킬 절에 바뀐 문구와 "앱 창에서 확인하지 못함"을 적는다.
 - [ ] **Step 4: `2026-11-18-admin-pi15-design.md`.** D-6 줄과 27행의 "프로파일 폴더에 복사" 문장 옆에 "스킬은 2026-12-14부터 복사하지 않는다. `2026-12-14-skill-library-reference-design.md`" 한 줄.
-- [ ] **Step 5: ADR 0010.** Consequences에 두 줄. ① Windows에서는 폴더를 읽기 전용으로 만들 수 없어 있는 파일을 고치는 것만 막는다. ② 세션(Pi 1.5 이상)은 배정된 스킬과 프로파일 폴더의 스킬만 싣는다. Pi에 `--no-skills`를 넘기고 실을 것을 `--skill`로 하나씩 넘기므로, 서버 계정의 홈(`~/.agents/skills`)에 있는 스킬은 실리지 않는다. 자유 프로파일과 위키 세션도 같다. `docs/desktop-app-cautions.md`와 `docs/free-profile-cautions.md`에는 같은 내용을 그 문서의 틀로 한 항목씩 더한다(앱: PC의 홈에 둔 스킬이 앱의 세션에 실리지 않음, 기본 제공 패키지의 스킬은 그대로). Task 2에서 "없는 폴더"가 세션 시작을 실패시켰다면 그것도 한 줄.
+- [ ] **Step 5: ADR 0010.** Consequences에 한 줄: Windows에서는 폴더를 읽기 전용으로 만들 수 없어 있는 파일을 고치는 것만 막는다. 결정 14의 줄(세션은 배정된 스킬과 프로파일 폴더의 스킬만 싣는다)은 이미 들어 있다(`fb0014e`). 구현이 그 줄과 달라졌으면(Task 4B, 판 기준) 고친다. `docs/desktop-app-cautions.md`와 `docs/free-profile-cautions.md`에는 같은 내용을 그 문서의 틀로 한 항목씩 더한다(앱: PC의 홈에 둔 스킬이 앱의 세션에 실리지 않음, 기본 제공 패키지의 스킬은 그대로). Task 2에서 "없는 폴더"가 세션 시작을 실패시켰다면 그것도 한 줄.
 - [ ] **Step 6: 이 작업의 설계 문서.** 상태를 "승인됨, 구현됨"으로 바꾸고, 구현하면서 달라진 곳을 코드에 맞춘다. "확인하지 못한 것"에서 확인한 것을 빼고 결과를 적는다.
 - [ ] **Step 7: 고치지 않은 문서를 보고에 적는다.** `single-node.env.example`(스킬 관련 설정 값 없음), `examples/*/README.md`(바뀐 엔드포인트를 다루지 않음. `grep -rn "admin/skills\|admin/servers\|/commands" examples`가 비어 있음을 확인).
 - [ ] **Step 8: Commit**

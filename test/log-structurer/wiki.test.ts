@@ -62,6 +62,29 @@ test("where: 작업 폴더는 항목의 wiki, 읽기는 그 원본과 자기 위
   assert.ok(l.allowedRoots.includes(join(logs, "item1")));
 });
 
+test("위키 세션: 배정된 스킬은 보관함에서 읽고 쓰기 폴더에는 없다", async () => {
+  const nfs = join(root, "sk", "nfs"), logs = join(root, "sk", "logs");
+  await writeProfile(nfs, "lot-wiki", "1.5.0");
+  const prof = join(nfs, "agent", "profiles", "lot-wiki");
+  const pj = JSON.parse(await readFile(join(prof, "profile.json"), "utf8"));
+  await writeFile(join(prof, "profile.json"), JSON.stringify({ ...pj, skills: ["s1", "gone"] }));
+  const lib = join(nfs, "agent", "skill-library");
+  for (const d of [join(lib, "s1"), join(prof, "agent", "skills", "s1"), join(prof, "agent", "skills", "local")]) { await mkdir(d, { recursive: true }); await writeFile(join(d, "SKILL.md"), "x"); }
+  const specs: StartSpec[] = [], logLines: { msg: string }[] = [];
+  let seen: { s1: boolean; local: boolean } | undefined;
+  const adapter: AgentAdapter = { start: async (spec) => { specs.push(spec); seen = { s1: existsSync(join(spec.agentDir, "skills", "s1")), local: existsSync(join(spec.agentDir, "skills", "local")) }; return { send: async () => "ok", abort: async () => {}, history: async () => [], stop: async () => {}, onExit: () => {} }; } };
+  const w = fakeWiki(nfs, logs, join(root, "sk", "run"), { adapter, log: (l: any) => logLines.push(l) });
+  const r = await w.open("L1");
+  await r.send("hi").catch(() => {});
+  await r.close();
+  const [spec] = specs;
+  assert.deepEqual(spec!.skills, [join(spec!.agentDir, "skills"), join(lib, "s1")]);
+  assert.ok(spec!.allowedRoots.includes(join(lib, "s1")));
+  assert.deepEqual(spec!.writeRoots, [spec!.cwd]);
+  assert.deepEqual(seen, { s1: false, local: true });
+  assert.ok(logLines.some((l) => l.msg === 'skill "gone" skipped: 보관함에 없습니다'), JSON.stringify(logLines));
+});
+
 // The lot instructions, pinned: a change to them needs a new synthetic eval run (ADR 0003).
 const PIN_RANGES = [
   { file: "a.log", system: "진공 장비", first: 1, last: 30, enc: "euc-kr", path: "/r/a.log", map: "MAP-A" },

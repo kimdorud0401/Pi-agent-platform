@@ -88,7 +88,17 @@ test("packageSkillRoots: 비어 있지 않은 skills 거르기는 패키지 기�
     const [[r, note]] = await roots() as [[string[], string]];
     assert.deepEqual(r, [], String(bad)); assert.match(note, /패턴/);
   }
-  for (const odd of [["./skills/a"], ["skills/a/"], ["../x"], ["nope"], ["skills"], ["skills/a/SKILL.md"], [path.join(pkg, "skills", "a")]]) { set(odd); assert.deepEqual(await roots(), [[[], undefined]], String(odd)); }
+  for (const odd of [["./skills/a"], ["skills/a/"], ["skills\\a"], ["a"], ["../x"], ["nope"], ["skills"], ["skills/a/SKILL.md"], [path.join(pkg, "skills", "a")]]) {
+    set(odd);
+    const [[r, note]] = await roots() as [[string[], string]];
+    assert.deepEqual(r, [], String(odd)); assert.ok(note.includes(JSON.stringify(odd[0])), String(odd));
+  }
+  set(["skills/a", "a", "nope"]); // one note per package, naming only the entries not loaded
+  assert.deepEqual(await roots(), [[[path.join(pkg, "skills", "a")], 'skills 거르기의 다음 항목은 스킬 폴더로 찾지 못해 싣지 않습니다: "a", "nope"']]);
+  // an empty entry must not match the package folder itself when pi.skills is ["."]
+  put("dot/SKILL.md"); writeFileSync(path.join(root, "dot", "package.json"), JSON.stringify({ pi: { skills: ["."] } }));
+  writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ packages: [{ source: path.join(root, "dot"), skills: ["", "  "] }] }));
+  assert.deepEqual(await roots(), [[[], 'skills 거르기의 다음 항목은 스킬 폴더로 찾지 못해 싣지 않습니다: "", "  "']]);
 });
 
 test("handSkills: 진짜 폴더일 때만 경로", async () => {

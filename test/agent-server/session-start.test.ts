@@ -369,6 +369,7 @@ test("A3: a subscription profile whose agent folder is a link starts from a real
   const spec = await specFor(await load(), meta());
   assert.equal(statSync(spec.agentDir).isDirectory() && lstatSync(spec.agentDir).isSymbolicLink(), false);
   assert.equal(readFileSync(path.join(orig, "SYSTEM.md"), "utf8"), "base");
+  assert.ok(readFileSync(path.join(spec.agentDir, "SYSTEM.md"), "utf8").length > "base".length); // the prompt block went into the run copy
 });
 
 // A library entry as the gateway writes it: meta.json plus its entry.

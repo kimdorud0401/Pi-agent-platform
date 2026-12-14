@@ -77,10 +77,15 @@ export async function packageSkillRoots(agentDir: string): Promise<{ package: st
     if (filter.length) {
       picked = [];
       if (!filter.every((e) => typeof e === "string" && !/^[!+\-#]|[*?[\]{}()]/.test(e))) note = "skills 거르기에 패턴이 있어 이 패키지의 스킬은 싣지 않습니다";
-      else for (const e of filter as string[]) {
-        const rel = relative(src, resolve(src, e)), p = join(src, rel);
-        const md = await lstat(join(p, "SKILL.md")).catch(() => null);
-        if (rel.split(sep).join("/") === e && roots.some((r) => p === r || p.startsWith(r + sep)) && (await plain(src, rel)) && md?.isFile()) picked.push(p);
+      else {
+        const dropped: string[] = [];
+        for (const e of filter as string[]) {
+          const rel = relative(src, resolve(src, e)), p = join(src, rel);
+          const md = e.trim() ? await lstat(join(p, "SKILL.md")).catch(() => null) : null; // an empty entry would resolve to the package folder itself
+          if (md?.isFile() && rel.split(sep).join("/") === e && roots.some((r) => p === r || p.startsWith(r + sep)) && (await plain(src, rel))) picked.push(p);
+          else dropped.push(JSON.stringify(e));
+        }
+        if (dropped.length) note = `skills 거르기의 다음 항목은 스킬 폴더로 찾지 못해 싣지 않습니다: ${dropped.join(", ")}`;
       }
     }
     out.push({ package: typeof manifest?.name === "string" && manifest.name ? manifest.name.slice(0, 100) : basename(src), roots: picked, ...(note ? { note } : {}) });

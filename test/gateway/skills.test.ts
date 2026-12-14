@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { paths } from "../../src/shared/paths.ts";
-import { checkSkillFiles, dropSkillCopies, parseSkillMd, seedDefaultSkills } from "../../src/gateway/skills.ts";
+import { checkSkillFiles, dropSkillCopies, isScript, parseSkillMd, seedDefaultSkills } from "../../src/gateway/skills.ts";
 import { addProfile, dirs, mkEnv } from "./env.ts";
 
 type Env = Awaited<ReturnType<typeof mkEnv>>;
@@ -314,6 +314,7 @@ test("기본 스킬: 보관함에 없는 것만 올리고, 있는 것은 덮어�
   assert.equal(await s.run(), 1);
   assert.equal(readFileSync(path.join(s.p.skillLibrary, "aa/ref/x.md"), "utf8"), "X");
   assert.deepEqual(readdirSync(s.p.skillLibrary), ["aa"]);
+  chmodSync(path.join(s.p.skillLibrary, "aa/SKILL.md"), 0o644); // installed read-only: an admin editing it on NFS makes it writable first
   writeFileSync(path.join(s.p.skillLibrary, "aa/SKILL.md"), md("aa", "edited"));
   assert.equal(await s.run(), 0);
   assert.match(readFileSync(path.join(s.p.skillLibrary, "aa/SKILL.md"), "utf8"), /edited/);
@@ -398,7 +399,80 @@ test("main.ts: 시작하면 skills/의 code-review가 보관함에 들어가고,
   };
   assert.match(await boot(), /added 1 default skill\(s\) to the skill library/);
   assert.match(readFileSync(file, "utf8"), /name: code-review/);
+  chmodSync(file, 0o644); // installed read-only
   writeFileSync(file, md("code-review", "mine"));
   assert.doesNotMatch(await boot(), /default skill/);
   assert.match(readFileSync(file, "utf8"), /mine/);
+});
+
+// ---- 읽기 전용 ----
+const posix = process.platform !== "win32";
+test("isScript: 확장자와 #!", () => {
+  for (const n of ["a.sh", "A.PY", "x/y.mjs", "t.ts", "r.rb", "p.pl", "b.bash", "c.cjs", "j.js"]) assert.equal(isScript(n, Buffer.from("")), true, n);
+  assert.equal(isScript("run", Buffer.from("#!/usr/bin/env python3\n")), true);
+  for (const n of ["SKILL.md", "data.json", "a.sh.txt", "img.png"]) assert.equal(isScript(n, Buffer.from("x")), false, n);
+});
+
+test("올린 스킬은 읽기 전용이고 스크립트는 실행 권한이 있다", async () => {
+  const e = await setup();
+  assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("scripts/run.sh", "echo"), f("data/a.json", "{}")]))).status, 200);
+  const s = path.join(lib(e), "s");
+  assert.throws(() => writeFileSync(path.join(s, "SKILL.md"), "x"), /EACCES|EPERM/);
+  if (posix) {
+    assert.equal(statSync(path.join(s, "SKILL.md")).mode & 0o777, 0o444);
+    assert.equal(statSync(path.join(s, "data", "a.json")).mode & 0o777, 0o444);
+    assert.equal(statSync(path.join(s, "scripts", "run.sh")).mode & 0o777, 0o555);
+    assert.equal(statSync(path.join(s, "scripts")).mode & 0o777, 0o555);
+    assert.equal(statSync(s).mode & 0o777, 0o555);
+    assert.throws(() => writeFileSync(path.join(s, "new.txt"), "x"), /EACCES/); // Windows creates it (cautions doc)
+  }
+});
+
+test("읽기 전용 스킬을 다시 올리면 교체되고 .incoming-·.old- 폴더가 남지 않는다", async () => {
+  const e = await setup();
+  await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("scripts/run.sh", "echo")]));
+  const second = md("s", "Second");
+  assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("scripts/run.sh", "echo 2")], second))).status, 200);
+  assert.deepEqual(readdirSync(lib(e)).filter((x) => x.startsWith(".")), []);
+  assert.equal(readFileSync(path.join(lib(e), "s", "SKILL.md"), "utf8"), second);
+});
+
+test("읽기 전용 스킬을 지울 수 있다", async () => {
+  const e = await setup();
+  await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("scripts/run.sh", "echo")]));
+  assert.equal((await e.call("DELETE", `${U}/s`, e.k.admin)).status, 204);
+  assert.deepEqual(readdirSync(lib(e)), []);
+});
+
+test("쓰는 중인 스킬(Windows): 다시 올리기와 삭제는 409이고 스킬은 그대로다", { skip: posix && "Windows only", timeout: 30_000 }, async () => {
+  const e = await setup();
+  await e.call("PUT", `${U}/s`, e.k.admin, body("s"));
+  const s = path.join(lib(e), "s");
+  const child = spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], { cwd: s, stdio: "ignore" });
+  try {
+    await new Promise((r) => child.once("spawn", r));
+    const r = await e.call("PUT", `${U}/s`, e.k.admin, body("s", [], md("s", "New")));
+    assert.deepEqual([r.status, r.json.error], [409, "skill folder is in use; try again"]);
+    assert.equal(readFileSync(path.join(s, "SKILL.md"), "utf8"), md("s"));
+    assert.deepEqual(readdirSync(lib(e)).filter((x) => x.startsWith(".")), []);
+    const d = await e.call("DELETE", `${U}/s`, e.k.admin);
+    assert.deepEqual([d.status, d.json.error], [409, "skill folder is in use; try again"]);
+    assert.equal(existsSync(s), true);
+  } finally { child.kill(); await new Promise((r) => child.once("exit", r)); }
+  assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [], md("s", "New")))).status, 200);
+});
+
+test("한 시간 넘은 읽기 전용 .old- 폴더를 다음 올리기가 치운다", async () => {
+  const e = await setup();
+  await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("scripts/run.sh", "echo")]));
+  const stale = path.join(lib(e), `.old-${Date.now() - 3_700_000}-x`);
+  renameSync(path.join(lib(e), "s"), stale);
+  await e.call("PUT", `${U}/t`, e.k.admin, body("t"));
+  assert.equal(existsSync(stale), false);
+});
+
+test("기본 스킬도 읽기 전용으로 들어간다", async () => {
+  const s = seedEnv({ dflt: { "SKILL.md": md("dflt") } });
+  assert.equal(await s.run(), 1);
+  assert.throws(() => writeFileSync(path.join(s.p.skillLibrary, "dflt", "SKILL.md"), "x"), /EACCES|EPERM/);
 });

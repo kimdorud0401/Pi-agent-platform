@@ -66,7 +66,7 @@ async function carriesOf(root: string): Promise<Carries> {
 }
 
 // Folder renames that Windows refuses for a moment (antivirus, indexer) are tried again for a few seconds.
-async function renameRetry(from: string, to: string): Promise<void> {
+export async function renameRetry(from: string, to: string): Promise<void> {
   for (let i = 1; ; i++) {
     try { return await rename(from, to); } catch (e: any) { if (!BUSY.has(e?.code) || i >= 20) throw e; await new Promise((r) => setTimeout(r, 250)); }
   }

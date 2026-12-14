@@ -1,5 +1,5 @@
 import http from "node:http";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +12,7 @@ import { createAudit, readAudit } from "../../src/gateway/audit.ts";
 import { KeyStore } from "../../src/gateway/keys.ts";
 import { UserStore } from "../../src/gateway/users.ts";
 import { buildGateway } from "../../src/gateway/http.ts";
+import { rmTree } from "../../src/gateway/skills.ts";
 import { paths } from "../../src/shared/paths.ts";
 
 export const TOKEN = "internal-secret";
@@ -22,7 +23,7 @@ const closers: (() => Promise<unknown>)[] = [];
 export const dirs: string[] = [];
 after(async () => {
   for (const c of closers) await c().catch(() => {});
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) await rmTree(d); // the skill library inside holds read-only folders: rm alone fails on Linux
 });
 
 // Resolves once fake Pi has taken the prompt `text` (it appends it to the session file): an abort sent before that is lost.

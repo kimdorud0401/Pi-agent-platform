@@ -26,3 +26,9 @@ test("draining and clock differences", () => {
   assert.match(w[0], /^에이전트 서버끼리 시계가 12\.0초 다름/);
   assert.deepEqual(w.slice(1), ["a:1: 시계가 저장소(NFS)보다 6.0초 빠름", "b:2: 시계가 저장소(NFS)보다 6.0초 느림"]);
 });
+
+test("skill library unreadable on a live server", () => {
+  assert.deepEqual(serverWarnings([{ addr: "a:1", active: 0, max: 10, ok: true, skillLibraryError: "EACCES" }]),
+    ["a:1: 스킬 보관함을 읽지 못합니다(EACCES). 이 서버에서 시작하는 세션은 배정된 스킬 없이 뜹니다"]);
+  assert.equal(serverWarnings([{ addr: "a:1", active: 0, max: null, ok: false, stale: true, updatedAt: "2026-12-14T00:00:00Z", skillLibraryError: "EACCES" }]).some((w) => w.includes("스킬 보관함")), false);
+});

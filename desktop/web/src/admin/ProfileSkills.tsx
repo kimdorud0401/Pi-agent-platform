@@ -3,7 +3,7 @@ import { api, errText } from "../api.ts";
 import { PI15, REPLACE_DROPS_SKILLS, saveLocked } from "./gate.ts";
 import type { Skill } from "./Skills.tsx";
 
-// Library skills copied into this profile's agent/skills (own save + dirty flag, like ProfilePrompts).
+// Library skills assigned to this profile: only the names go into profile.json (own save + dirty flag, like ProfilePrompts).
 // onSaved: the save rewrote profile.json, so the raw editor reloads it.
 export function ProfileSkills({ base, pi15, replaceMode, onDirty, onSaved }: { base: string; pi15: boolean; replaceMode: boolean; onDirty: (d: boolean) => void; onSaved: () => void }) {
   const [lib, setLib] = useState<Skill[]>([]);
@@ -24,13 +24,13 @@ export function ProfileSkills({ base, pi15, replaceMode, onDirty, onSaved }: { b
   useEffect(() => () => onDirty(false), [onDirty]);
   const save = async () => {
     setErr(""); setMsg(""); setSaving(true);
-    try { await api(`${base}/skills`, { method: "PUT", body: { skills: sel } }); setOrig(sel); setMsg("저장했습니다. 실행 중인 세션에는 다음 시작 때 반영됩니다"); await load(); onSaved(); } catch (e) { setErr(errText(e)); } finally { setSaving(false); }
+    try { await api(`${base}/skills`, { method: "PUT", body: { skills: sel } }); setOrig(sel); setMsg("저장했습니다. 다음에 시작하는 세션부터 반영됩니다"); await load(); onSaved(); } catch (e) { setErr(errText(e)); } finally { setSaving(false); }
   };
   const toggle = (n: string) => setSel(sel.includes(n) ? sel.filter((x) => x !== n) : [...sel, n]);
   return (
     <section className="editor" aria-label="스킬">
       <h4>스킬</h4>
-      <p className="muted">스킬 탭의 보관함에서 골라 이 프로파일에 복사합니다. 스킬에 든 스크립트는 셸 도구가 있는 프로파일에서만 실행됩니다. 채팅에서 /skill:이름 으로도 부를 수 있습니다.</p>
+      <p className="muted">스킬 탭의 보관함에서 골라 이 프로파일에 배정합니다. 세션은 배정된 스킬을 보관함에서 직접 읽고, 스킬 폴더에 쓰지 못합니다. 스킬에 든 스크립트는 셸 도구가 있는 프로파일에서만 실행됩니다. 채팅에서 /skill:이름 으로도 부를 수 있습니다.</p>
       {REPLACE_DROPS_SKILLS && replaceMode && <p className="alert">시스템 프롬프트가 ‘대체’ 방식이면 스킬 목록이 프롬프트에 들어가지 않습니다.</p>}
       {err && <p role="alert" className="alert">{err}</p>}
       {msg && <p role="status" className="status">{msg}</p>}

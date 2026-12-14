@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { access, chmod, cp, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentAdapter, StartSpec, TurnUsage } from "../agent-server/adapter.ts";
 import { AgentStartError, piAdapter, type PiDetail } from "../agent-server/pi-adapter.ts";
@@ -12,6 +12,7 @@ import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
 import type { Collection } from "./lot.ts";
 import { loadProfile, runtimeAtLeast15, type Profile } from "../shared/profile.ts";
+import { assignedSkills, handSkills, readSkill, withoutSkills } from "../shared/skill-library.ts";
 
 export type WikiConfig = {
   nfsRoot: string; logRoot: string; profile: string; runDir: string; timeoutSec: number; maxConcurrent: number; instanceId: string;
@@ -253,8 +254,19 @@ export function createWiki(cfg: WikiConfig): Wiki {
         const sessionDir = path.join(runDir, "session"); // no session survives the pass: the wiki is the memory
         await rm(runDir, { recursive: true, force: true });
         await mkdir(sessionDir, { recursive: true, mode: 0o700 });
-        await cp(profile.agentDir, agentDir, { recursive: true, force: true });
+        // Assigned names come from the skill library, never from a copy left in the profile (as in session-start.ts).
+        const skillNames = assignedSkills(profile);
+        const src = await realpath(profile.agentDir); // cp copies a linked agent/ as a link without calling the filter
+        await cp(src, agentDir, { recursive: true, force: true, filter: withoutSkills(src, skillNames) });
         await mkdir(cwd, { recursive: true });
+        const skillDirs: string[] = [];
+        for (const n of skillNames) {
+          const s = await readSkill(p.skillLibrary, n);
+          if (s.ok) skillDirs.push(s.path); else cfg.log({ profile: profileName, msg: `skill "${n}" skipped: ${s.error}` });
+        }
+        // No package skill roots here: a wiki run uses no extensions or packages.
+        const hand = runtimeAtLeast15(profile.runtimeVersion) ? await handSkills(agentDir) : null;
+        const skills = [...(hand ? [hand] : []), ...skillDirs];
         await mkdir(rangeDir, { recursive: true });
         const { responseSchema: _, ...rest } = profile;
         // Fixed tools whatever the profile says; no shell, MCP, extensions or context files.
@@ -264,7 +276,7 @@ export function createWiki(cfg: WikiConfig): Wiki {
         await access(cliPath, constants.R_OK);
         const spec: StartSpec = {
           profile: run, cliPath, agentDir, sessionDir, sessionId, cwd, guardPath: GUARD_PATH,
-          allowedRoots: [cwd, logDir, path.join(agentDir, "skills"), rangeDir], writeRoots: [cwd],
+          allowedRoots: [cwd, logDir, path.join(agentDir, "skills"), rangeDir, ...skillDirs], writeRoots: [cwd], ...(skills.length ? { skills } : {}),
           log: (w) => cfg.log({ lot, ...tag, msg: w }),
         };
         runner = new SessionRunner(adapter, async () => spec, { onIdle: () => {} });

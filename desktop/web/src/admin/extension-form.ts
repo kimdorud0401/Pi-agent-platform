@@ -1,7 +1,7 @@
 // Client side of the extension library screen: the same limits as src/gateway/extension-library.ts (the server re-checks everything).
 import { fmt } from "./time.ts";
 
-export const MAX_FILE = 1_048_576;
+export const MAX_FILE = 10_485_760;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(ts|js|mjs)$/;
 const DEVICE_RE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
@@ -25,7 +25,7 @@ const nameProblem = (name: string) => (!NAME_RE.test(name) || name.length > 64 ?
 export function fileProblem(file: { name: string; size: number } | null, name: string): string | null {
   if (!file) return "파일을 선택하세요";
   if (!FILE_RE.test(file.name) || DEVICE_RE.test(file.name)) return "파일 이름은 영문·숫자·._- 로 된 .ts, .js, .mjs 파일이어야 합니다";
-  if (file.size > MAX_FILE) return "파일이 1MiB를 넘습니다";
+  if (file.size > MAX_FILE) return "파일이 10MiB를 넘습니다";
   return nameProblem(name);
 }
 

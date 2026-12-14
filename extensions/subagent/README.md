@@ -7,6 +7,7 @@ Pi 1.6.0의 `examples/extensions/subagent`(MIT, `@earendil-works/pi-coding-agent
 | 파일 | 바꾼 것 | 이유 |
 |---|---|---|
 | `gateway-args.ts` (새 파일) | 자식 Pi 인자: `--no-extensions --no-mcp --no-approve`, 부모의 `--no-context-files`, `-e $AGENT_GUARD_PATH`. 관문 안(`AGENT_ALLOWED_ROOTS` 있음)에서 가드 경로가 없으면 오류. 도구는 "에이전트 `tools` ∩ 부모의 활성 내장 도구", 비면 `--no-tools` | 원본은 자식에 경로 차단을 싣지 않고, `tools`가 없는 에이전트에 bash를 포함한 기본 도구를 줌. 자식이 확장을 읽으면 서브에이전트를 또 부름 |
+| `gateway-args.ts` | 자식 Pi는 부모가 받은 `--no-skills`와 `--skill` 경로(손으로 넣은 스킬, 스킬 보관함의 배정된 스킬, 프로파일 `settings.json`의 로컬 패키지 스킬)를 그대로 받음. 서버 계정의 홈에 있는 스킬은 자식에게도 실리지 않음 | 배정된 스킬은 프로파일로 복사되지 않으므로(ADR 0010) 자식이 `agent/skills`에서 찾을 수 없음 |
 | `index.ts` | 위 인자를 붙임. 부모의 활성 내장 도구를 `DispatchDefaults.tools`로 넘김 | 위와 같음 |
 | `index.ts` | 매개변수 `cwd`, `agentScope`, `confirmProjectAgents`를 없앰. 범위는 늘 `user`, 작업 폴더는 늘 세션 폴더 | 모델이 고른 폴더가 허용 범위를 벗어날 수 있음. 프로젝트 에이전트는 저장소가 정한 프롬프트이고, 그 확인 창에는 RPC로 답하는 쪽이 없어 턴이 멈춤 |
 | `agents/*.md` | `model:` 줄을 지움 | 프로파일에 없는 모델이면 자식이 실패함. 없으면 부모 모델을 씀 |

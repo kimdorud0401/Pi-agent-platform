@@ -81,8 +81,8 @@
   - *무슨 일:* `profile.json`의 `modelRefs`에 손으로 `anthropic/<id>`(또는 `openai-codex/<id>`)를 적고 `models.json`에 그 제공자 항목을 만든 프로파일은, 화면의 "사용할 모델"에서 그 모델을 카탈로그 묶음에 체크된 것으로 보이지 않고 "프로파일 전용 설정"의 기본 후보로만 보입니다. 화면은 그 ref를 저장 요청에 담지 않지만 모델을 저장해도 그 ref는 `modelRefs`의 제자리에 남고(요청의 `refs`에 무엇이 있든 같습니다), 아무것도 바꾸지 않은 저장은 `profile.json`과 `models.json`을 다시 쓰지 않아 바이트까지 같습니다. 그 제공자 항목과 키는 그대로 남으며(`subscriptionRefs`가 그 제공자를 갖지 않으면 모델 저장은 그 항목을 지우지도 고치지도 않습니다. `src/gateway/model-servers.ts:61`, `:92`), 그 모델은 기본으로 남길 수 있습니다. 세션이 쓸 수 있는 모델은 `models.json`으로 정해지므로 그 모델은 계속 쓸 수 있습니다. 이 기능 전에는 그 ref를 빼고 저장하면 항목이 지워졌습니다. 그 프로파일에서 같은 제공자의 카탈로그 모델을 더 체크하면 기본 모델이 손으로 만든 모델이어도 한국어 409가 납니다. 이 모델은 화면에서 `modelRefs`에서 뺄 수 없고, 빼려면 NFS에서 `profile.json`을 고칩니다. 그 프로파일에 구독 모델 `anthropic/…`을 넣으려 하면 409 "이 프로파일에는 손으로 만든 anthropic 설정이 있습니다."이고, `subscriptionRefs`가 없는 프로파일의 같은 이름 항목은 모양이 `{ "models": [{ "id": … }] }`뿐이어도 손으로 만든 것으로 봅니다.
 - **`models.json`을 손으로 고쳐 pi의 검사에 걸리면 구독 모델 세션이 뜨지 않습니다.**
   - *무슨 일:* pi는 검사에 걸린 `models.json` 전체를 버리고 제공자를 진짜 주소로 되돌립니다. 에이전트 서버는 pi가 뜬 뒤 구독 제공자의 모든 모델이 중계기 주소를 가리키는지 보고, 아니면 그 프로세스를 끝내고 502 `agent failed to start`로 답합니다(`src/agent-server/subscription-inject.ts:48-60`).
-- **프로파일의 `agent/` 폴더가 링크이면 구독 모델 세션은 시작을 거절합니다.**
-  - *무슨 일:* 실행 복사본의 `agent/`가 실행 폴더 밖을 가리키면 가짜 토큰이 NFS 원본에 쓰이므로 시작을 거절합니다(`src/agent-server/session-start.ts:68`, `src/agent-server/subscription-inject.ts:14-18`).
+- **프로파일의 `agent/` 폴더가 링크여도 구독 모델 세션은 뜹니다. 가짜 토큰과 프롬프트 묶음은 복사본에만 들어갑니다.**
+  - *무슨 일:* 세션은 `agent/`의 실제 경로(`realpath`)를 실행 폴더로 복사하므로 실행 복사본은 링크가 아닌 진짜 폴더입니다(`src/agent-server/session-start.ts:91-94`). 가짜 토큰과 중계기 주소, 프롬프트 묶음은 그 복사본에만 쓰이고 링크가 가리키는 원본은 바뀌지 않습니다(시험 `test/agent-server/session-start.test.ts`의 "A3"). 복사본의 `agent/`가 어떻게든 실행 폴더 밖을 가리키면 아무것도 쓰지 않고 시작을 거절하는 확인은 그대로 남아 있습니다(`src/agent-server/subscription-inject.ts:14-18`).
 - **관문은 메시지를 보낼 때마다 `profile.json`을 한 번 더 읽습니다.**
   - *무슨 일:* 접근 토큰을 넘길지 정하려고 보내기마다 그 프로파일의 `profile.json`을 읽습니다(`src/gateway/ops.ts:240`). 이 기능을 쓰지 않는 설치에서도 그렇습니다. 느린 NFS에서는 보내기가 그만큼 늦어집니다. 기존 설치 시험(`test/gateway/subscription-absent.test.ts`)은 에이전트 서버로 가는 요청의 바이트만 견주고 이 읽기는 보지 않습니다.
 - **모델 서버를 고치면, 구독 모델이 카탈로그에서 빠진 프로파일은 다시 쓰지 않습니다.**

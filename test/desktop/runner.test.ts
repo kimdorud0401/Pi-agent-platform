@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { loadProfile } from "../../src/shared/profile.ts";
 import { paths } from "../../src/shared/paths.ts";
+import { rmTree } from "../../src/gateway/skills.ts";
 // @ts-expect-error plain JS modules without type declarations
 import { pickPorts } from "../../desktop/lib/ports.mjs";
 // @ts-expect-error
@@ -17,7 +18,7 @@ import { ownedSettings, setKeys } from "../../desktop/lib/settings.mjs";
 
 const repo = path.resolve(import.meta.dirname, "../..");
 const dirs: string[] = [];
-after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+after(async () => { for (const d of dirs) await rmTree(d); }); // the skill library inside holds read-only folders: rm alone fails on Linux
 
 function fakePi(root: string) {
   const pkg = path.join(root, "pi", "node_modules", "@earendil-works", "pi-coding-agent");

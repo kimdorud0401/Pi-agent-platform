@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, opendir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { readLease, renewLease } from "../shared/lease.ts";
@@ -164,6 +164,7 @@ export class SessionManager {
   private skewMs?: number;
   private skewWarnAt = -Infinity;
   private wrote = false;
+  private skillLibErr?: string; // last code from opening the skill library, logged when it changes
   private readServer = () => readJson<{ updatedAt?: string; host?: string; pid?: number; boot?: string }>(this.serverFile()).catch(() => null);
 
   private async writeServer() {
@@ -172,10 +173,14 @@ export class SessionManager {
     // Two starts at the same instant both pass assertNoTwin: the running check at least says so, every tick.
     const cur = this.wrote ? await this.readServer() : null;
     if (cur?.boot && cur.boot !== this.boot) this.cfg.log?.(`another agent server is writing the server file of ${this.cfg.serverId}: ADVERTISE_ADDR must be unique per server, stop one of them`);
+    // The gateway shows a warning: sessions here start without their assigned skills. No folder is no warning (no skill uploaded yet).
+    const libErr = await opendir(this.p.skillLibrary).then((d) => d.close().then(() => undefined), (e) => (e?.code === "ENOENT" ? undefined : String(e?.code ?? "EIO")));
+    if (libErr !== this.skillLibErr && libErr) this.cfg.log?.(`skill library is not readable by this server (${libErr}): sessions start without their assigned skills`);
+    this.skillLibErr = libErr;
     const t0 = Date.now();
     await writeJson(this.serverFile(), {
       addr: this.cfg.addr, active: this.active, updatedAt: new Date().toISOString(), host: os.hostname(), pid: process.pid, boot: this.boot,
-      ...(this.draining ? { draining: true } : {}), ...(this.skewMs !== undefined ? { clockSkewMs: this.skewMs } : {}),
+      ...(this.draining ? { draining: true } : {}), ...(this.skewMs !== undefined ? { clockSkewMs: this.skewMs } : {}), ...(libErr ? { skillLibraryError: libErr } : {}),
     });
     this.wrote = true;
     // Leases compare clocks across servers. The file's mtime is the storage server's clock: our distance from it is published

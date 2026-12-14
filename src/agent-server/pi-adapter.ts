@@ -76,7 +76,9 @@ export function piArgs(spec: StartSpec, extra: string[] = []): string[] {
     "--tools", spec.unconfined ? "*" : [...pr.tools, ...(pr.piMcp ? pr.mcpTools : []), ...(spec.codeAt ? ["code_at"] : []), ...(spec.codeAt?.handlePr ? ["code_pr"] : []), ...(spec.runScript ? ["run_script"] : []), ...(spec.askUser ? ["ask_user"] : [])].join(","), "--model", spec.model ?? pr.model, "--no-approve",
     ...(!v15 || pr.piContextFiles ? [] : ["--no-context-files"]), ...(!v15 || pr.piExtensions ? [] : ["--no-extensions"]),
     ...builtin.flatMap((b) => ["-e", b]), ...(!v15 || pr.piMcp ? [] : ["--no-mcp"]), ...(spec.unconfined ? [] : ["-e", spec.guardPath]), ...(spec.codeAt ? ["-e", spec.codeAt.toolPath] : []), ...(spec.runScript ? ["-e", spec.runScript.toolPath] : []),
-    ...(spec.delegate ? ["-e", spec.delegate.toolPath] : []), ...(spec.askUser ? ["-e", spec.askUser.toolPath] : []), ...(spec.extensions ?? []).flatMap((e) => ["-e", e]), ...extra];
+    ...(spec.delegate ? ["-e", spec.delegate.toolPath] : []), ...(spec.askUser ? ["-e", spec.askUser.toolPath] : []), ...(spec.extensions ?? []).flatMap((e) => ["-e", e]),
+    // Always on Pi 1.5+, even without spec.skills: skills in the server account's home or settings.json must not load (ADR 0010).
+    ...(v15 ? ["--no-skills", ...(spec.skills ?? []).flatMap((s) => ["--skill", s])] : []), ...extra];
 }
 
 export function piEnv(spec: StartSpec): Record<string, string> {

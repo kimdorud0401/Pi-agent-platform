@@ -57,6 +57,12 @@
   - *무슨 일:* 앱이 시작할 때 `profile.json`이 `free: true`인 프로파일의 `agent/settings.json` `packages`에 설치 폴더의 경로(기본은 superpowers 하나)를 적고 `piExtensions`를 한 번 켭니다(superpowers의 확장이 읽히려면 필요). 남의 확장과 지시문이 이 문서의 모든 권한(경로 차단 없음, 모든 도구)으로 돕고, Pi 내장 도구(`codemode`, `tool_search`)와 `agent/extensions`에 손으로 넣은 확장도 읽힙니다. 첫 요청 본문과 세션 시작 시간이 늘어납니다. pi-subagents를 켜는 것(표식 파일의 `"on": true`, `desktop/README.md`)은 사용자의 책임입니다. 플랫폼이 모르는 부모 턴이 생깁니다(`docs/subagent-cautions.md`). 서버로 운영하는 플랫폼과 다른 프로파일에는 적용되지 않습니다.
   - *범위:* 코드는 이름이 `free`인 프로파일 폴더만 보고(`profile.json`이 `free: true`여야 함), 그 프로파일이 나중에 자유 프로파일이 아니게 되어도 적힌 항목과 `piExtensions: true`는 남습니다.
   - *알아차리는 법·할 일·비용 수치:* `docs/desktop-app-cautions.md`와 `desktop/README.md`의 "기본 제공 패키지".
+## 받아들인 위험: 스킬은 배정한 것과 프로파일의 것만
+
+- **자유 프로파일도 홈의 스킬을 싣지 않습니다**(2026-12-14부터).
+  - *무슨 일:* 자유 프로파일의 Pi 1.5 이상 세션도 `--no-skills`와 `--skill <폴더>`로 뜹니다. 서버 계정의 홈(`~/.agents/skills`), 작업 폴더의 `.agents/skills`·`.pi/skills`, `settings.json`의 `skills` 배열에 둔 스킬은 실리지 않습니다. 배정한 보관함 스킬, `agent/skills/`, 로컬 경로 패키지(앱의 superpowers 포함)의 스킬은 실립니다.
+  - *한계:* 자유 프로파일의 셸은 경로 차단 밖이라, 보관함의 스킬 파일은 파일 권한만이 막습니다. 관문과 같은 계정으로 도는 설치(단일 노드 실행, 앱)에서는 실수로 쓰는 것만 막습니다(`docs/skill-library-cautions.md`).
+
 ## 운영자가 할 일
 
 - 단일 노드 실행기(`tools/single-node.mjs`)는 설정 파일에 `ALLOW_FREE_PROFILES=1`이 있으면 처음 켤 때 자유 프로파일 `free`를 `default`와 함께 만듭니다(`<NFS>/agent/profiles/`가 비어 있고 `<NFS>/agent/.default-profiles`가 없을 때만, runbook 16장). 그 설정을 켠 사람이 자유 프로파일을 받는 것이 아니면 켜기 전에 확인합니다. 모델은 아직 없는 `internal/unset`이라 모델을 고르기 전에는 Pi가 뜨지 못합니다. 세션을 열거나 메시지를 보내면 502 `agent failed to start`이고, 까닭은 에이전트 서버 로그의 `Model "internal/unset" not found`에만 있습니다(데스크탑 앱에서 확인, runbook 25장).

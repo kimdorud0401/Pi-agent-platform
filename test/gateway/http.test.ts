@@ -505,6 +505,12 @@ test("/v1/admin/servers: 살아 있는 서버는 ok, 응답 없는 등록 서버
   assert.deepEqual(by(e.agents[0].addr), { addr: e.agents[0].addr, active: 0, max: 5, ok: true });
   assert.deepEqual(by(dead), { addr: dead, active: 0, max: null, ok: false });
   assert.equal((await e.call("GET", "/v1/admin/servers", e.k.alice)).status, 403);
+  // skillLibraryError passes through only as an error code
+  for (const [v, want] of [["EACCES", { skillLibraryError: "EACCES" }], ["<b>x</b>", {}]] as const) {
+    writeFileSync(path.join(e.p.serversDir, "dead.json"), JSON.stringify({ addr: dead, active: 0, updatedAt: new Date().toISOString(), skillLibraryError: v }));
+    const s = (await e.call("GET", "/v1/admin/servers", e.k.admin)).json.find((x: any) => x.addr === dead);
+    assert.deepEqual(s, { addr: dead, active: 0, max: null, ok: false, ...want });
+  }
 });
 
 test("/v1/admin/scripts: 관리자에게 에이전트 서버의 묶음 이름만, 비관리자 403, 답하는 서버가 없으면 503", async () => {

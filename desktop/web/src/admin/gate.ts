@@ -11,5 +11,5 @@ export function atLeast15(v: string): boolean {
 export const REPLACE_DROPS_SKILLS = false;
 /** Whether a profile's library save button (skills, extensions) is locked: until both reads succeeded (the empty start would detach
  *  everything), while a save runs, below Pi 1.5 unless the list is emptied, and (extensions) when nothing changed. Skills pass
- *  needDirty=false: saving unchanged copies the library's skills into the profile again (recovers a hand-deleted agent/skills folder). */
+ *  needDirty=false: saving unchanged removes copies an older gateway left in agent/skills. */
 export const saveLocked = (x: { loaded: boolean; dirty: boolean; saving: boolean; pi15: boolean; count: number }, needDirty = true) => !x.loaded || (needDirty && !x.dirty) || x.saving || (!x.pi15 && x.count > 0);

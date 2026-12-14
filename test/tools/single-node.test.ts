@@ -9,10 +9,11 @@ import { after, test } from "node:test";
 import { loadProfile } from "../../src/shared/profile.ts";
 import { DEFAULT_ADMIN } from "../../src/gateway/users.ts";
 import { paths } from "../../src/shared/paths.ts";
+import { rmTree } from "../../src/gateway/skills.ts";
 
 const LAUNCHER = path.resolve(import.meta.dirname, "../../tools/single-node.mjs");
 const dirs: string[] = [];
-after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+after(async () => { for (const d of dirs) await rmTree(d); }); // the skill library inside holds read-only folders: rm alone fails on Linux
 
 const freePort = () => new Promise<number>((res) => {
   const s = net.createServer().listen(0, "127.0.0.1", () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); });

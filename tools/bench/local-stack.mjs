@@ -1,7 +1,7 @@
 // Local gateway + one agent server on temp folders with fake-pi (no real Pi). Prints connection info as JSON, runs until Ctrl+C / SIGTERM.
 // MAX_ACTIVE (default 100) is the agent server's active-process cap.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { buildAgentServer } from "../../src/agent-server/http.ts";
 import { piAdapter } from "../../src/agent-server/pi-adapter.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
 import { buildGateway } from "../../src/gateway/http.ts";
+import { rmTree } from "../../src/gateway/skills.ts";
 import { KeyStore } from "../../src/gateway/keys.ts";
 import { UserStore } from "../../src/gateway/users.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -56,7 +57,7 @@ const stop = async () => {
 	const closed = agent.close().catch(() => {});
 	await mgr.stop();
 	await closed;
-	rmSync(root, { recursive: true, force: true });
+	await rmTree(root).catch(() => {}); // uploaded skills are read-only folders: rm alone fails on Linux
 	process.exit(0);
 };
 process.on("SIGINT", stop);

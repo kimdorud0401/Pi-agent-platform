@@ -49,6 +49,7 @@ export type Profile = {
   codeRepos: string[]; // names from the server's CODE_REPOS_FILE or the code repository registry (code-repos.json)
   scripts: string[]; // script bundle names: folders directly under the agent server's SCRIPT_ROOT
   extensions: string[]; // extension library names; the agent server passes each with -e (Pi 1.5+, set on their own screen)
+  skills: string[]; // skill library names; the agent server passes each folder with --skill (Pi 1.5+, set on their own screen)
   free: boolean; // no path guard and every tool; a session starts only where the agent server has ALLOW_FREE_PROFILES=1
   confirmCards: boolean; // the agent may ask the user with a question or approval card (absent in the file: on)
   orchestrate: boolean; // free profiles only (false otherwise, whatever the file says): a parentless session gets the delegate tool where the agent server has ALLOW_ORCHESTRATION=1
@@ -191,6 +192,7 @@ export function validateProfile(name: string, raw: any, dir: string): Profile {
     codeRepos: codeRepos as string[],
     scripts: scripts as string[],
     extensions: extensions as string[],
+    skills: (raw.skills ?? []) as string[],
     free: raw.free === true,
     confirmCards: raw.confirmCards ?? true,
     orchestrate: raw.orchestrate === true && raw.free === true, // a profile that is not free keeps it in the file, off

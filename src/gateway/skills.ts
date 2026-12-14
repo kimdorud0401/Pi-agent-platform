@@ -1,17 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName, DEVICE_RE } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
+import { packageSkillRoots } from "../shared/skill-library.ts";
 import type { AdminHelpers } from "./admin.ts";
-import { fanOut, profileLock, profilesUsing } from "./profile-refs.ts";
+import { renameRetry } from "./extension-library.ts";
+import { profileLock, profilesUsing } from "./profile-refs.ts";
 
 type Paths = ReturnType<typeof paths>;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const MAX_FILES = 50, MAX_TOTAL = 2_097_152, MAX_FILE = 1_048_576, MAX_SKILLS = 200;
-const MAX_PKGS = 20, MAX_PKG_SKILLS = 100, MAX_MD = 65_536, MAX_DEPTH = 4;
+const MAX_FILES = 2000, MAX_TOTAL = 52_428_800, MAX_FILE = 20_971_520, MAX_SKILLS = 200;
+const MIB = (n: number) => `${n / 1_048_576}MiB`;
+const MAX_PKG_SKILLS = 100, MAX_MD = 65_536, MAX_DEPTH = 4;
 const SEG_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const bad = (m: string, statusCode = 400) => Object.assign(new Error(m), { statusCode });
@@ -64,14 +67,12 @@ export function checkSkillFiles(name: string, files: SkillFile[]): { path: strin
   for (const f of files) {
     const p = f.path;
     if (typeof p !== "string" || p.length < 1 || p.length > 200 || p.includes("\\") || p.includes(":") || p.startsWith("/")) throw bad(`경로가 올바르지 않습니다: ${String(p).slice(0, 80)}`);
-    const segs = p.split("/");
-    if (segs.length > 6) throw bad(`경로가 너무 깊습니다(6단계까지): ${p}`);
-    for (const s of segs) if (!SEG_RE.test(s) || s === "." || s === ".." || s.endsWith(".") || DEVICE_RE.test(s)) throw bad(`경로에 쓸 수 없는 이름이 있습니다: ${p}`);
+    for (const s of p.split("/")) if (!SEG_RE.test(s) || s === "." || s === ".." || s.endsWith(".") || DEVICE_RE.test(s)) throw bad(`경로에 쓸 수 없는 이름이 있습니다: ${p}`);
     if (typeof f.content !== "string" || f.content.length % 4 !== 0 || !B64_RE.test(f.content)) throw bad(`base64가 올바르지 않습니다: ${p}`);
     const size = (f.content.length / 4) * 3 - (f.content.endsWith("==") ? 2 : f.content.endsWith("=") ? 1 : 0);
-    if (size > MAX_FILE) throw bad(`파일이 1MiB를 넘습니다: ${p}`);
+    if (size > MAX_FILE) throw bad(`파일이 ${MIB(MAX_FILE)}를 넘습니다: ${p}`);
     total += size;
-    if (total > MAX_TOTAL) throw bad("합계가 2MiB를 넘습니다");
+    if (total > MAX_TOTAL) throw bad(`합계가 ${MIB(MAX_TOTAL)}를 넘습니다`);
     const lc = p.toLowerCase();
     if (seen.has(lc)) throw bad(`경로가 중복됩니다(대소문자 구분 없음): ${p}`);
     seen.add(lc);
@@ -105,40 +106,25 @@ const exists = (f: string) => lstat(f).then(() => true, (e) => { if (e?.code !==
 const okName = (n: unknown): n is string => typeof n === "string" && n.length <= 64 && NAME_RE.test(n);
 export const validNames = (v: unknown): string[] => (Array.isArray(v) ? v.filter(okName) : []); // profile.json is read raw: nothing else may reach rm/cp
 
-// Copies library skills into <dir>/agent/skills; returns the names it newly created (not in prev).
-// Each copy goes to a dot folder (Pi skips those) and is renamed into place; on failure the new names are removed again, so a re-save succeeds.
-// shortcut: remove + rename is not atomic, so a Pi process starting in that instant may miss a skill; an upload of the same skill racing this copy can fail it (retry). Admin-only, rare.
-export async function syncProfileSkills(dir: string, p: Paths, next: string[], prev: string[]): Promise<string[]> {
-  for (const n of [...next, ...prev]) if (!okName(n)) throw bad(`invalid skill name "${String(n).slice(0, 80)}"`, 400);
-  const base = join(dir, "agent", "skills");
-  const l = await lstat(base).catch((e) => { if (e?.code !== "ENOENT") throw e; return null; });
-  if (l && (l.isSymbolicLink() || !l.isDirectory())) throw bad("agent/skills is not a regular folder; fix it on NFS", 422);
-  for (const n of next) {
-    if (!prev.includes(n) && (await exists(join(base, n)))) throw bad(`agent/skills/${n} already exists and is not from the library`, 409);
-    const w = await walk(join(p.skillLibrary, n));
-    if (w.error) throw bad(`${n}: ${w.error}`, 422);
-  }
-  await mkdir(base, { recursive: true });
-  for (const n of prev) if (!next.includes(n)) await rm(join(base, n), { recursive: true, force: true });
-  const created: string[] = [];
-  const tmp = join(base, `.tmp-${randomUUID()}`);
-  try {
-    for (const n of next) {
-      await rm(tmp, { recursive: true, force: true });
-      await cp(join(p.skillLibrary, n), tmp, { recursive: true });
-      await rm(join(base, n), { recursive: true, force: true });
-      if (!prev.includes(n)) created.push(n);
-      await rename(tmp, join(base, n));
-    }
-  } catch (e) {
-    await rm(tmp, { recursive: true, force: true }).catch(() => {});
-    await undoSkills(dir, created);
-    throw e;
-  } finally { await rm(tmp, { recursive: true, force: true }).catch(() => {}); }
-  return created;
+// Removes a folder whose subfolders may be read-only (Linux needs write on a folder to delete in it). A link or file is removed itself,
+// so the permissions of what a link points to are never changed.
+export async function rmTree(dir: string): Promise<void> {
+  const st = await lstat(dir).catch((e) => { if (e?.code !== "ENOENT") throw e; return null; });
+  if (!st) return;
+  if (!st.isDirectory()) return rm(dir, { force: true });
+  const writable = async (d: string): Promise<void> => {
+    await chmod(d, 0o755).catch(() => {}); // rm reports the real error
+    for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) if (e.isDirectory()) await writable(join(d, e.name));
+  };
+  await writable(dir);
+  await rm(dir, { recursive: true, force: true });
 }
-// Removes names this call created (never one that was already in profile.json).
-export const undoSkills = async (dir: string, created: string[]) => { for (const n of created) if (okName(n)) await rm(join(dir, "agent", "skills", n), { recursive: true, force: true }).catch(() => {}); };
+
+// Copies an older gateway left in <dir>/agent/skills for these assigned names.
+export async function dropSkillCopies(dir: string, names: string[]): Promise<void> {
+  for (const n of names) if (!okName(n)) throw bad(`invalid skill name "${String(n).slice(0, 80)}"`, 400);
+  for (const n of names) await rmTree(join(dir, "agent", "skills", n));
+}
 
 // Folders in agent/skills that the library did not put there.
 export async function localSkills(dir: string, skills: string[]): Promise<string[]> {
@@ -148,42 +134,16 @@ export async function localSkills(dir: string, skills: string[]): Promise<string
 export type PackageSkill = { name: string; description: string; package: string };
 
 // Skills of Pi packages that agent/settings.json lists by absolute local path, for the "/" menu and the admin skills tab. Reads files only, never follows links, never throws.
-// `taken` = names the profile owns (its own skills win). Entries: a string, or {source, skills?}.
-// shortcut: only absolute local sources (npm:/git:/URL/relative are not listed: they need an install Pi did, not this read);
-//   `skills` filters other than [] are ignored (all listed); ignore files (.gitignore) inside a package are not applied; manifest `pi.skills` globs and file entries are skipped (plain folders only);
-//   the list can differ from Pi for skills whose front matter parseSkillMd rejects but Pi accepts (folded `description`, missing `name`, .md files directly under skills/); container profiles show none (callers);
-//   a bad package is skipped silently. Upgrade by asking Pi (RPC get_commands) if exactness matters.
+// `taken` = names the profile owns (its own skills win). The roots come from packageSkillRoots, whose limits apply here too.
+// shortcut: ignore files (.gitignore) inside a package are not applied; the list can differ from Pi for skills whose front matter parseSkillMd rejects but Pi accepts
+//   (folded `description`, missing `name`, .md files directly under skills/); container profiles show none (callers). Upgrade by asking Pi (RPC get_commands) if exactness matters.
 export async function packageSkills(dir: string, taken: Iterable<string> = []): Promise<PackageSkill[]> {
   const seen = new Set(taken), out: PackageSkill[] = [];
-  const settings = await readJson<any>(join(dir, "agent", "settings.json")).catch(() => null);
-  const entries: unknown[] = Array.isArray(settings?.packages) ? settings.packages : [];
-  const isDir = async (f: string) => (await lstat(f).catch(() => null))?.isDirectory() === true;
   const readSmall = async (f: string) => {
     const s = await lstat(f).catch(() => null);
     return s?.isFile() && s.size <= MAX_MD ? readFile(f, "utf8").catch(() => "") : "";
   };
-  // true when every folder from root down to rel is a real folder (no link on the way)
-  const plain = async (root: string, rel: string) => { let cur = root; for (const seg of rel.split(/[\\/]/).filter((x) => x && x !== ".")) { cur = join(cur, seg); if (!(await isDir(cur))) return false; } return true; };
-  let pkgs = 0;
-  for (const x of entries as any[]) {
-    const src = typeof x === "string" ? x : typeof x?.source === "string" ? x.source : "";
-    if (!src || /^(\\\\|\/\/)/.test(src) || !(isAbsolute(src) || /^[A-Za-z]:[\\/]/.test(src)) || !(await isDir(src))) continue; // UNC paths: never touch network shares
-    if (++pkgs > MAX_PKGS) break;
-    const obj = typeof x === "object";
-    if (obj && ((Array.isArray(x.skills) && x.skills.length === 0) || (x.autoload === false && !(Array.isArray(x.skills) && x.skills.length)))) continue;
-    let manifest: any = null;
-    try { manifest = JSON.parse(await readSmall(join(src, "package.json"))); } catch { /* no manifest: conventional folder */ }
-    // Like Pi: a string entry whose manifest lists any resource type but not skills loads no skills (no `skills/` fallback).
-    if (!obj && manifest?.pi?.skills === undefined && ["extensions", "skills", "prompts", "themes"].some((k) => manifest?.pi?.[k] !== undefined)) continue;
-    const pkgName = typeof manifest?.name === "string" && manifest.name ? manifest.name.slice(0, 100) : basename(src);
-    const declared: unknown = manifest?.pi?.skills;
-    const roots: string[] = [];
-    for (const r of Array.isArray(declared) ? declared : ["skills"]) {
-      if (typeof r !== "string" || /[*?[\]{}!+]/.test(r)) continue;
-      const rel = relative(src, resolve(src, r));
-      if (rel.startsWith("..") || isAbsolute(rel) || !(await plain(src, rel))) continue;
-      roots.push(join(src, rel));
-    }
+  for (const { package: pkgName, roots } of await packageSkillRoots(join(dir, "agent"))) {
     let count = 0;
     // Like Pi: a folder holding SKILL.md is one skill; otherwise its subfolders are searched (dot folders and node_modules skipped).
     const scan = async (d: string, depth: number): Promise<void> => {
@@ -203,29 +163,50 @@ export async function packageSkills(dir: string, taken: Iterable<string> = []): 
   return out;
 }
 
+const SCRIPT_RE = /\.(sh|bash|py|pl|rb|js|mjs|cjs|ts)$/i;
+export const isScript = (path: string, data: Buffer) => SCRIPT_RE.test(path) || (data[0] === 0x23 && data[1] === 0x21); // #!
+
+// Sessions read skills, never write them. Group keeps read, other gets nothing: an empty group field would mask the read ACLs given to agent accounts.
+async function lockTree(root: string, files: { path: string; data: Buffer }[]): Promise<void> {
+  const dirs = new Set([root]);
+  for (const f of files) {
+    await chmod(join(root, f.path), isScript(f.path, f.data) ? 0o550 : 0o440);
+    for (let d = dirname(f.path); d !== "."; d = dirname(d)) dirs.add(join(root, d));
+  }
+  for (const d of [...dirs].sort((a, b) => b.length - a.length)) await chmod(d, 0o550); // deepest first
+}
+
+// A Windows process with a file open or its cwd in the folder blocks the rename; elsewhere these codes are permission problems.
+const inUse = (e: any) => (process.platform === "win32" && ["EPERM", "EBUSY", "EACCES"].includes(e?.code) ? bad("skill folder is in use; try again", 409) : e);
+
 // Writes the files to a dot folder and renames it into place (replacing `final` when had), so a reader never sees a half-written skill.
 async function installSkill(lib: string, name: string, files: { path: string; data: Buffer }[], had: boolean): Promise<void> {
   const final = join(lib, name), id = `${Date.now()}-${randomUUID()}`, inc = join(lib, `.incoming-${id}`), old = join(lib, `.old-${id}`);
   try {
     for (const f of files) { const t = join(inc, f.path); await mkdir(dirname(t), { recursive: true }); await writeFile(t, f.data); }
-    if (had) await rename(final, old);
-    try { await rename(inc, final); } catch (e) { if (had) await rename(old, final).catch(() => {}); throw e; }
-  } catch (e) { await rm(inc, { recursive: true, force: true }).catch(() => {}); throw e; }
-  await rm(old, { recursive: true, force: true }).catch(() => {});
+    await lockTree(inc, files);
+    if (had) await renameRetry(final, old);
+    try { await renameRetry(inc, final); } catch (e) { if (had) await renameRetry(old, final).catch(() => {}); throw e; }
+  } catch (e) { await rmTree(inc).catch(() => {}); throw inUse(e); }
+  await rmTree(old).catch(() => {}); // clean() takes it later
 }
 
 // Reads a source folder without following links; anything but plain files and folders (or too many or too big files) throws.
-async function readSkillDir(root: string, rel = "", acc: SkillFile[] = []): Promise<SkillFile[]> {
+// The total is counted while reading, so a huge folder is not read whole before checkSkillFiles refuses it.
+async function readSkillDir(root: string, rel = "", acc = { files: [] as SkillFile[], total: 0 }): Promise<SkillFile[]> {
   for (const e of await readdir(join(root, rel), { withFileTypes: true })) {
     const r = rel ? `${rel}/${e.name}` : e.name;
     if (e.isDirectory()) await readSkillDir(root, r, acc);
     else if (!e.isFile()) throw new Error(`일반 파일이 아닌 항목이 있습니다: ${r}`);
     else {
-      if (acc.length >= MAX_FILES || (await lstat(join(root, r))).size > MAX_FILE) throw new Error(`파일이 너무 많거나 1MiB를 넘습니다: ${r}`);
-      acc.push({ path: r, content: (await readFile(join(root, r))).toString("base64") });
+      const size = (await lstat(join(root, r))).size;
+      if (acc.files.length >= MAX_FILES) throw new Error(`파일은 1~${MAX_FILES}개여야 합니다`);
+      if (size > MAX_FILE) throw new Error(`파일이 ${MIB(MAX_FILE)}를 넘습니다: ${r}`);
+      if ((acc.total += size) > MAX_TOTAL) throw new Error(`합계가 ${MIB(MAX_TOTAL)}를 넘습니다`);
+      acc.files.push({ path: r, content: (await readFile(join(root, r))).toString("base64") });
     }
   }
-  return acc;
+  return acc.files;
 }
 
 // Adds each folder of `src` to the library unless the library already has that name (never overwrites). Returns how many were added.
@@ -272,7 +253,7 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
   const clean = async () => {
     for (const e of await readdir(lib).catch(() => [] as string[])) {
       const m = /^\.(?:incoming|old)-(\d+)-/.exec(e); // age by the name: a renamed folder keeps its old mtime
-      if (m && Date.now() - Number(m[1]) > 3_600_000) await rm(join(lib, e), { recursive: true, force: true }).catch(() => {});
+      if (m && Date.now() - Number(m[1]) > 3_600_000) await rmTree(join(lib, e)).catch(() => {});
     }
   };
 
@@ -291,7 +272,7 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
 
   v1.put<{ Params: { name: string }; Body: { files: SkillFile[] } }>("/admin/skills/:name", {
     ...opts({ body: { type: "object", additionalProperties: false, required: ["files"], properties: { files: { type: "array", maxItems: MAX_FILES, items: { type: "object", additionalProperties: false, required: ["path", "content"], properties: { path: { type: "string" }, content: { type: "string" } } } } } } }),
-    bodyLimit: 4_194_304, // 2 MiB of files is ~2.8 MB as base64 JSON (global limit is 1.1 MB)
+    bodyLimit: 73_400_320, // 50 MiB of files is 69.9 MB as base64, paths and JSON of 2,000 files at most 0.5 MB (global limit is 1.1 MB)
   }, async (req) => {
     const name = req.params.name;
     checkName(req, name);
@@ -301,11 +282,7 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     const final = join(lib, name), had = await exists(final);
     if (!had && (await names()).length >= MAX_SKILLS) throw fail(409, `at most ${MAX_SKILLS} skills in the library`);
     await installSkill(lib, name, files, had);
-    const users = (await profilesUsing(p, "skills")).uses.filter((u) => u.values.includes(name));
-    const r = await fanOut(users.map((u) => u.profile), async (profile) => {
-      await syncProfileSkills(p.profileDir(profile), p, [name], [name]); // only the uploaded skill
-    });
-    return { ok: true, created: !had, ...r };
+    return { ok: true, created: !had };
   });
 
   v1.delete<{ Params: { name: string } }>("/admin/skills/:name", opts(), async (req, reply) => {
@@ -315,7 +292,10 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     if (skipped.length) return reply.code(409).send({ error: "profile.json unreadable in some profiles; fix them first", usedBy: [], skipped });
     const usedBy = uses.filter((u) => u.values.includes(req.params.name)).map((u) => u.profile);
     if (usedBy.length) return reply.code(409).send({ error: "skill in use", usedBy });
-    await rm(join(lib, req.params.name), { recursive: true, force: true });
+    const old = join(lib, `.old-${Date.now()}-${randomUUID()}`);
+    // ENOENT: the folder vanished after the names() check, so it is deleted already.
+    const gone = await renameRetry(join(lib, req.params.name), old).then(() => false, (e) => { if (e?.code === "ENOENT") return true; throw inUse(e); });
+    if (!gone) await rmTree(old).catch(() => {}); // clean() takes it later
     return reply.code(204).send();
   });
 
@@ -337,15 +317,19 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     const have = await names();
     for (const n of next) if (!NAME_RE.test(n) || !have.includes(n) || !(await inspect(n)).valid) throw fail(400, `unknown skill "${n}"`);
     const prev = validNames(pj.skills);
-    const created = await syncProfileSkills(dir, p, next, prev);
-    // The slow copy above ran outside the lock, from `prev`. profile.json is read again inside it: a save made meanwhile is kept, and this one backs out.
-    try {
-      await profileLock(dir, async () => {
-        const { skills: now, ...rest } = await readPj();
-        if (JSON.stringify(validNames(now)) !== JSON.stringify(prev)) throw fail(409, "profile skills changed meanwhile; save again");
-        await writeJson(pjFile, next.length ? { ...rest, skills: next } : rest);
-      });
-    } catch (e) { await undoSkills(dir, created); throw e; }
+    const base = join(dir, "agent", "skills");
+    const l = await lstat(base).catch((e) => { if (e?.code !== "ENOENT") throw e; return null; });
+    if (l && (l.isSymbolicLink() || !l.isDirectory())) throw fail(422, "agent/skills is not a regular folder; fix it on NFS");
+    for (const n of next) if (!prev.includes(n) && (await exists(join(base, n)))) throw fail(409, `agent/skills/${n} already exists and is not from the library`);
+    // Before profile.json: a copy left of a name taken off would otherwise read as a hand-placed skill. Outside the lock, as the copy was.
+    // A linked agent/ would aim the delete at another profile's folder: skip it then (the save still works; sessions ignore a leftover copy of an assigned name).
+    const rel = l ? relative(await realpath(dir), await realpath(base)) : "";
+    if (!rel.startsWith("..") && !isAbsolute(rel)) await dropSkillCopies(dir, prev);
+    await profileLock(dir, async () => {
+      const { skills: now, ...rest } = await readPj();
+      if (JSON.stringify(validNames(now)) !== JSON.stringify(prev)) throw fail(409, "profile skills changed meanwhile; save again");
+      await writeJson(pjFile, next.length ? { ...rest, skills: next } : rest);
+    });
     return { ok: true };
   });
 }

@@ -52,6 +52,13 @@ test("지정한 값은 기본값을 덮는다", async () => {
   assert.deepEqual(p.responseSchema, { type: "object" });
 });
 
+test("skills: 적힌 이름을 돌려주고, 없으면 []", async () => {
+  await put("p-skills", { ...ok, skills: ["a", "b"] });
+  assert.deepEqual((await loadProfile(P, "p-skills")).skills, ["a", "b"]);
+  await put("p-noskills", ok);
+  assert.deepEqual((await loadProfile(P, "p-noskills")).skills, []);
+});
+
 test("model 없으면 422", async () => assert422("p-nomodel", { agent: "pi", runtimeVersion: "1.5.2" }, "model"));
 test("model이 빈 문자열이면 422", async () => assert422("p-emptymodel", { ...ok, model: "" }, "model"));
 test("runtimeVersion 없으면 422", async () => assert422("p-nover", { agent: "pi", model: "m" }, "runtimeVersion"));

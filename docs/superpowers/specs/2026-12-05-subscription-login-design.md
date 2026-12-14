@@ -182,7 +182,7 @@ pi의 `login`과 `refresh`가 던진 오류의 글, `cause`, 스택은 어디에
 
 pi 프로세스를 띄울 때마다 폴더 복사 직후에 실행 복사본에만 한다. 넣을지는 프로파일의 `subscriptionRefs`로 정한다. 관문이 헤더를 보냈는지와는 관계없다(기록 읽기만으로도 pi가 뜬다).
 
-프로파일의 `agent/` 폴더 자체가 링크이면 복사본도 원본을 가리키는 링크가 된다. `subscriptionRefs`가 있는 프로파일은 복사 직후 실행 복사본 `agent/`의 실제 경로를 확인하고, 실행 폴더 밖이면 아무것도 쓰지 않고 시작을 거절한다(`AgentStartError`). 넣기 직전에도 같은 확인을 한다. `subscriptionRefs`가 없는 프로파일은 지금과 같다.
+프로파일의 `agent/` 폴더 자체가 링크이면 세션은 그 실제 경로를 복사하므로 실행 복사본은 진짜 폴더가 되어 세션이 뜬다. 가짜 토큰과 프롬프트 묶음은 복사본에만 들어가고 원본은 바뀌지 않는다(`session-start.ts:91-94`). `subscriptionRefs`가 있는 프로파일은 복사 직후와 넣기 직전에 실행 복사본 `agent/`의 실제 경로를 확인하고, 그래도 실행 폴더 밖이면 아무것도 쓰지 않고 시작을 거절한다(`AgentStartError`). `subscriptionRefs`가 없는 프로파일은 지금과 같다.
 
 1. `subscriptionRefs`가 비었으면 아무것도 하지 않는다. 손으로 만든 `providers.anthropic`도 그대로다.
 2. 중계기가 포트를 열고 있지 않으면 연다.
@@ -300,7 +300,7 @@ pi가 낸 오류 글에 아래 낱말이 있으면 그 답의 오류를 바꿔 �
 
 | 곳 | 정한 것 | 코드 |
 |---|---|---|
-| 넣는 자리 | `SessionManager`가 어댑터를 `withSubscription`으로 감싸고, 넣기는 그 `adapter.start` 안에서 한다. 폴더 복사 직후 `session-start.ts`는 링크인 `agent/`만 거른다. 세션의 가짜 토큰은 `expires`가 지금부터 10년 뒤다 | `src/agent-server/session-manager.ts:126`, `src/agent-server/subscription-inject.ts:10`, `:40-64`, `src/agent-server/session-start.ts:68` |
+| 넣는 자리 | `SessionManager`가 어댑터를 `withSubscription`으로 감싸고, 넣기는 그 `adapter.start` 안에서 한다. 폴더 복사 직후 `session-start.ts`는 실행 복사본 `agent/`가 실행 폴더 안인지 확인한다. 세션의 가짜 토큰은 `expires`가 지금부터 10년 뒤다 | `src/agent-server/session-manager.ts:126`, `src/agent-server/subscription-inject.ts:10`, `:40-64`, `src/agent-server/session-start.ts:91-94` |
 | 감사 로그 사건 | `subscription_login_start`(시작 요청), `subscription_login`(성공), `subscription_login_failed`(실패, `code`에 네 코드 중 하나), `subscription_logout`. 취소와 코드 제출은 관리 요청의 기본 사건 `admin`으로 남는다. 취소되거나 다시 시작해 버린 시도에는 `subscription_` 끝 줄이 없다 | `src/gateway/subscriptions.ts:84`, `:104`, `src/gateway/subscription-login.ts:49-66`, `src/gateway/http.ts:102` |
 | 가져오는 pi 파일 | OAuth 객체는 `pi-ai/dist/providers/anthropic.js`의 `anthropicProvider().auth.oauth`와 `dist/providers/openai-codex.js`의 `openaiCodexProvider().auth.oauth`. 카탈로그는 `dist/providers/*.models.js`. 판마다 한 번 가져오고, 실패는 기억하지 않는다 | `src/shared/subscription.ts:16-31`, `src/gateway/subscription-pi.ts:44-73` |
 | 시도 결과 | 끝난 시도의 결과는 끝난 뒤 15분(`LOGIN_TTL_MS`) 기억한다. 그 뒤와 다른 관문의 시도는 `gone`이다. 시작은 30초(`START_MS`) 안에 URL이나 사용자 코드가 와야 한다 | `src/gateway/subscription-login.ts:16`, `:47`, `:150-158` |
@@ -358,7 +358,7 @@ pi가 낸 오류 글에 아래 낱말이 있으면 그 답의 오류를 바꿔 �
 | 손으로 만든 항목 판정을 이전 ref로 지운 뒤에 | 지우기 전 파일 그대로로 | 손으로 적은 `modelRefs`가 있으면 그 항목을 지우고 200이 됐다 |
 | 손으로 적은 구독 제공자 ref를 저장 때 `modelRefs`에서 뺌, `models.json`을 늘 다시 씀 | `subscriptionRefs`가 갖지 않은 그 ref는 제자리에 남김. 바뀐 것이 없으면 두 파일을 쓰지 않음 | 아무것도 안 바꾼 저장이 `modelRefs`에서 그 ref를 지우고 `models.json` 서식을 바꿨다 |
 | 기본 모델 검사를 손으로 만든 항목 409보다 먼저 | 409를 먼저 | 손으로 만든 `anthropic` 모델이 기본인 채 같은 제공자의 카탈로그 모델을 체크하면 한국어 409 대신 영어 400이 났다 |
-| 링크인 `agent/` 폴더도 넣기 | 실행 폴더 밖이면 시작 거절 | 가짜 토큰과 중계기 주소가 NFS 원본에 쓰였다 |
+| 링크인 `agent/` 폴더도 넣기 | 실제 경로를 복사해 복사본에만 넣고, 그래도 실행 폴더 밖이면 시작 거절 | 가짜 토큰과 중계기 주소가 NFS 원본에 쓰였다 |
 | `access`만 있으면 로그인됨 | 세 모양만, 그 밖은 깨진 파일 | 빠진 `refresh`로 갱신하면 살아 있는 토큰까지 지운다 |
 | 헤더에 쓸 수 없는 글자 검사 없음 | 검사, 인계 항목 무시, 중계기 예외 막기 | 중계기에서 `https.request`가 던져 에이전트 서버가 끝난다 |
 | 항목이 없으면 로그아웃이 쓰지 않음 | 언제나 `{ gen, rev }` | 다른 관문의 `gen` 0 로그인이 로그아웃 뒤에 저장된다 |

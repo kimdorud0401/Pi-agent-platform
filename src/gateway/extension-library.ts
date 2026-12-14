@@ -16,7 +16,7 @@ import { killTree, lockProblem, runNpm } from "./npm-install.ts";
 import { profileLock, profilesUsing } from "./profile-refs.ts";
 
 type Paths = ReturnType<typeof paths>;
-const MAX_EXTENSIONS = 200, MAX_FILE = 1_048_576;
+const MAX_EXTENSIONS = 200, MAX_FILE = 10_485_760;
 const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(ts|js|mjs)$/;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 // npm's name rules (lowercase, URL-safe, optional @scope/), and an exact version with an optional -prerelease: no range, tag or build.
@@ -66,7 +66,7 @@ async function carriesOf(root: string): Promise<Carries> {
 }
 
 // Folder renames that Windows refuses for a moment (antivirus, indexer) are tried again for a few seconds.
-async function renameRetry(from: string, to: string): Promise<void> {
+export async function renameRetry(from: string, to: string): Promise<void> {
   for (let i = 1; ; i++) {
     try { return await rename(from, to); } catch (e: any) { if (!BUSY.has(e?.code) || i >= 20) throw e; await new Promise((r) => setTimeout(r, 250)); }
   }
@@ -239,7 +239,7 @@ export function registerExtensionLibrary(v1: FastifyInstance, p: Paths, h: Admin
 
   v1.put<{ Params: { name: string }; Body: { file: { name: string; content: string } } }>("/admin/extensions/:name", {
     ...opts({ body: { type: "object", additionalProperties: false, required: ["file"], properties: { file: { type: "object", additionalProperties: false, required: ["name", "content"], properties: { name: { type: "string", maxLength: 200 }, content: { type: "string" } } } } } }),
-    bodyLimit: 2_097_152, // a 1 MiB file is ~1.4 MB as base64 JSON (global limit is 1.1 MB)
+    bodyLimit: 15_728_640, // a 10 MiB file is 13.98 MB as base64 JSON (global limit is 1.1 MB)
   }, async (req) => {
     const name = req.params.name;
     checkName(req, name);
@@ -247,7 +247,7 @@ export function registerExtensionLibrary(v1: FastifyInstance, p: Paths, h: Admin
     if (!FILE_RE.test(file) || DEVICE_RE.test(file)) throw fail(400, "파일 이름은 영문·숫자·._- 로 된 .ts, .js, .mjs 파일이어야 합니다");
     if (content.length % 4 !== 0 || !B64_RE.test(content)) throw fail(400, "base64가 올바르지 않습니다");
     const data = Buffer.from(content, "base64");
-    if (data.length > MAX_FILE) throw fail(400, "파일이 1MiB를 넘습니다");
+    if (data.length > MAX_FILE) throw fail(400, "파일이 10MiB를 넘습니다");
     await notInstalling(name);
     await mkdir(lib, { recursive: true });
     await clean(lib);

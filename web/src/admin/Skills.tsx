@@ -7,8 +7,8 @@ import { PageHeader } from "../ui.tsx";
 
 export type Skill = { name: string; description: string; files: number; bytes: number; updatedAt: string; valid: boolean; error?: string; usedBy: string[] };
 type Detail = { name: string; description: string; files: { path: string; bytes: number }[]; skillMd: string };
-type PutResult = { ok: true; created: boolean; rewritten: string[]; failed: { profile: string; error: string }[] };
-const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
+type PutResult = { ok: true; created: boolean };
+const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1_048_576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1_048_576).toFixed(1)} MB`);
 
 export function Skills() {
   const [list, setList] = useState<Skill[] | null>(null);
@@ -34,8 +34,7 @@ export function Skills() {
     setBusy(true);
     try {
       const x = await api<PutResult>(`/v1/admin/skills/${encodeURIComponent(r.name)}`, { method: "PUT", body: { files: r.files } });
-      if (x.failed.length) setErr(`저장했지만 다음 프로파일의 사본을 갱신하지 못했습니다: ${x.failed.map((f) => `${f.profile} (${f.error})`).join(", ")}. 다시 올리면 재시도합니다.`);
-      else setMsg(`${x.created ? "등록" : "교체"}했습니다: ${r.name}${x.rewritten.length ? ` (사본 갱신: ${x.rewritten.join(", ")}) — 실행 중인 세션에는 다음 시작 때 반영됩니다` : ""}`);
+      setMsg(x.created ? `등록했습니다: ${r.name}` : `교체했습니다: ${r.name}. 배정한 프로파일에는 다음에 시작하는 세션부터 반영됩니다`);
       setPicked([]); setName(""); setView(null); await reload();
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
@@ -53,6 +52,7 @@ export function Skills() {
       {msg && <p role="status" className="status">{msg}</p>}
       <section className="card editor" aria-label="스킬 올리기">
         <h3>스킬 올리기 (폴더 이름 = 스킬 이름, 폴더 안에 SKILL.md)</h3>
+        <p className="muted">파일 2,000개, 한 파일 20 MiB, 합계 50 MiB까지 올릴 수 있습니다. 스킬은 세션에서 읽기 전용입니다.</p>
         <label className="field">스킬 폴더 선택<input type="file" {...{ webkitdirectory: "", directory: "" }} multiple onChange={(e) => { const t = e.target; read(t.files).finally(() => { t.value = ""; }); }} /></label>
         <label className="field">또는 파일 선택 (이름을 직접 입력)<input type="file" multiple onChange={(e) => { const t = e.target; read(t.files).finally(() => { t.value = ""; }); }} /></label>
         {noFolder && <label className="field">스킬 이름 (소문자·숫자·하이픈)<input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} /></label>}

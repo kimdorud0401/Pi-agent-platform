@@ -25,6 +25,7 @@
 
 - **관문이 화면과 API를 맡고 에이전트 서버는 거의 건드리지 않는다.** 화면이 쓰는 모든 것은 프로파일 폴더(`profile.json`, `agent/…`)와 `auth/`의 등록부 파일이다. 에이전트 서버는 세션을 띄울 때 프로파일의 `agent/`를 로컬로 복사해 Pi에 넘기므로(`LOCAL_RUN_DIR`), 관문이 쓴 파일이 다음 프로세스 시작부터 적용된다("실행 중인 세션에는 다음 시작 때 반영").
 - **공용 등록 → 프로파일에서 선택 → 프로파일 폴더에 복사·생성**의 한 가지 구조를 모델 서버, 스킬, MCP 모두에 쓴다(3.2).
+  - 스킬은 2026-12-14부터 복사하지 않는다(세션이 보관함을 직접 읽는다). `2026-12-14-skill-library-reference-design.md`
 - **쓰는 곳을 좁힌다.** 관문은 정해진 파일(`agent/models.json`, `settings.json`, `mcp.json`, `SYSTEM.md`, `APPEND_SYSTEM.md`, `prompts/<이름>.md`, `skills/<이름>/…`)만 쓰고, 심볼릭 링크는 쓰지도 읽지도 않는다(422, "NFS에서 고친다").
 - **Pi 1.5 미만 프로파일은 새 기능을 막는다**(3.1의 D-9).
 - 비밀(모델 키, MCP 토큰)은 서버 밖으로 나가지 않는다. 화면과 응답에는 `hasKey`·`hasToken`·헤더 이름만 나온다.
@@ -45,7 +46,7 @@
 | D-4 | 모델 서버 등록부 `auth/model-servers.json`. 프로파일이 서버·모델을 고르면 그 프로파일의 `models.json`에 **고른 것만** 쓴다. 서버를 고치면 쓰는 모든 프로파일을 다시 쓴다. 쓰이는 서버·모델의 삭제는 거절(409). Pi 내장 제공자 이름과 `internal`은 서버 이름으로 쓸 수 없다. 모델 항목의 `contextWindow`·`maxTokens`를 비우면 쓰지 않아 Pi 기본값(128000/16384)이 적용된다 |
 | D-4 채팅 | 세션 `meta.json`에 고른 모델을 기록하고, 실행 중이면 RPC `set_model`로 바꾼다. 허용 목록은 **관문에서** 검사한다 |
 | D-5 | MCP 등록부 `auth/mcp-servers.json`. HTTP(streamable)와, `MCP_COMMAND_SERVERS=true`인 관문에서는 명령(stdio) 서버(등록·수정 때 비밀번호 재입력, 감사 로그에 명령·인자, 컨테이너 프로파일에는 배정 불가). 원격 서버는 고정 토큰 헤더(Pi 이스케이프), 설명·노출 방식(direct/codemode)·숨길 도구. 프로파일이 서버를 고르면 `agent/mcp.json`에 쓴다 |
-| D-6 | 스킬 보관함 `skill-library/<이름>/`. 올릴 때 파일 50개·합계 2MiB·한 파일 1MiB와 `SKILL.md` 머리말을 Pi 규칙대로 검사한다. 프로파일이 고르면 `agent/skills/<이름>/`로 **복사**한다 |
+| D-6 | 스킬 보관함 `skill-library/<이름>/`. 올릴 때 파일 50개·합계 2MiB·한 파일 1MiB와 `SKILL.md` 머리말을 Pi 규칙대로 검사한다. 프로파일이 고르면 `agent/skills/<이름>/`로 **복사**한다. 스킬은 2026-12-14부터 복사하지 않고, 한도도 파일 2000개·합계 50MiB·한 파일 20MiB로 바뀌었다. `2026-12-14-skill-library-reference-design.md` |
 | D-7 | 프로파일별 `settings.json` 여섯 값, 시스템 프롬프트 대체(`SYSTEM.md`)/덧붙이기(`APPEND_SYSTEM.md`), 프롬프트 템플릿 `agent/prompts/<이름>.md` |
 | D-8 | 에이전트 서버가 턴이 끝날 때마다 RPC `get_session_stats`로 그 턴의 증가분을 `usage/`에 기록. 관리자 사용량 탭, 채팅 머리의 컨텍스트 % |
 | D-9 | 프로파일의 `runtimeVersion`이 1.5 미만이면 D-2 스위치 끄기, 다중 모델·모델 서버 선택, 스킬, MCP, Pi 설정, 프롬프트 템플릿을 화면에서 잠그고 서버가 같은 쓰기를 422로 거절한다 |

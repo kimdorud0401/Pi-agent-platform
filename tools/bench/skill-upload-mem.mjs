@@ -57,7 +57,7 @@ try {
   clearInterval(timer);
   peak = Math.max(peak, rss());
   const s = out.trim();
-  console.log(JSON.stringify({ src, mib, status: /^\d+$/.test(s) ? Number(s) : s, baseRssMiB: Math.round(base), peakRssMiB: Math.round(peak) }));
+  console.log(JSON.stringify({ src, mib, status: /^\d+$/.test(s) ? Number(s) : s, baseRssMiB: Math.round(base), peakRssMiB: Math.round(peak), maxRssMiB: Math.round(process.resourceUsage().maxRSS / 1024) }));
 } finally {
   await gw?.close().catch(() => {});
   await unlock(root);

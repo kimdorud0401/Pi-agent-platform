@@ -523,7 +523,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td>F48</td><td>채팅 중 모델 바꾸기(관문이 프로파일의 허용 목록으로 검사)</td><td><span class="bd gray">개선 목록 D-4</span></td><td><span class="bd done">✅</span> (웹·REST만. MCP·메신저 없음)</td></tr>
 <tr><td>F49</td><td>Pi가 폴더에서 자동으로 읽는 지시문·MCP·확장을 프로파일별로 끄기, Pi 1.5 미만 프로파일에는 1.5 기능 잠금</td><td><span class="bd gray">개선 목록 D-2·D-9</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F50</td><td>MCP 서버 등록부(HTTP와 고정 토큰, 스위치를 켠 관문에서는 명령(stdio) 서버도), 프로파일에 배정(MCP 화면과 프로파일 화면 양쪽), 숨길 도구</td><td><span class="bd gray">개선 목록 D-5</span></td><td><span class="bd done">✅</span></td></tr>
-<tr><td>F51</td><td>스킬 보관함에 올리고(Pi 규칙 검사) 프로파일에서 골라 복사. 저장소 <code>skills/</code>의 기본 스킬은 관문 시작 때 보관함에 없는 것만 채움(붙이기는 수동)</td><td><span class="bd gray">개선 목록 D-6</span></td><td><span class="bd done">✅</span></td></tr>
+<tr><td>F51</td><td>스킬 보관함에 올리고(Pi 규칙 검사) 프로파일에서 골라 배정. 세션이 보관함의 스킬을 읽기 전용으로 직접 읽음(2026-12-14부터 복사하지 않음). 저장소 <code>skills/</code>의 기본 스킬은 관문 시작 때 보관함에 없는 것만 채움(붙이기는 수동)</td><td><span class="bd gray">개선 목록 D-6</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F52</td><td>프로파일별 Pi 설정(<code>settings.json</code> 6항목), 시스템 프롬프트 대체/덧붙이기, 프롬프트 템플릿</td><td><span class="bd gray">개선 목록 D-7</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F53</td><td>턴마다 토큰·비용 기록(400일), 프로파일·사용자별 합계 화면, 채팅의 컨텍스트 %</td><td><span class="bd gray">개선 목록 D-8</span></td><td><span class="bd done">✅</span></td></tr>
 <tr><td>F54</td><td>모델 키·헤더·MCP 토큰에 든 <code>$</code>·<code>!</code>를 Pi가 환경 변수·명령으로 해석하지 않고 글자 그대로 보낸다</td><td><span class="bd gray">개선 목록 D-1</span></td><td><span class="bd done">✅</span></td></tr>
@@ -780,7 +780,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><code>PUT …/:name/models</code><br><small>{refs, default}</small></td><td>등록부에서 쓸 모델(최대 50개)과 기본 모델을 고른다. <code>models.json</code>을 먼저 쓰고 <code>profile.json</code>을 쓴다</td><td>200</td></tr>
 <tr><td><code>GET</code>·<code>PUT …/:name/settings</code></td><td>Pi <code>settings.json</code>의 6항목(표 15 아래). <code>null</code>은 지우기. 프록시의 계정 정보는 가려서 보여 준다</td><td>200</td></tr>
 <tr><td><code>GET …/:name/prompts</code>, <code>GET</code>·<code>PUT</code>·<code>DELETE …/:name/prompts/:prompt</code></td><td>프롬프트 템플릿 목록·보기·저장(<code>create: true</code>면 있을 때 409)·삭제</td><td>200 / 204</td></tr>
-<tr><td><code>PUT …/:name/skills</code><br><small>{skills}</small></td><td>보관함에서 고른 스킬(최대 50개)을 <code>agent/skills/</code>로 복사, 빠진 것은 지운다. 복사하는 사이 그 프로파일의 스킬이 바뀌었으면 복사를 되돌리고 409 <code>profile skills changed meanwhile; save again</code></td><td>200</td></tr>
+<tr><td><code>PUT …/:name/skills</code><br><small>{skills}</small></td><td>보관함에서 고른 스킬(최대 50개)의 이름을 <code>profile.json</code>에 적는다(복사하지 않음). 전에 배정된 이름의 남은 사본은 <code>agent/skills/</code>에서 지운다. 그사이 그 프로파일의 스킬이 바뀌었으면 409 <code>profile skills changed meanwhile; save again</code></td><td>200</td></tr>
 <tr><td><code>PUT …/:name/mcp</code><br><small>{servers, local?}</small></td><td>등록부에서 고른 MCP 서버(최대 20개)로 <code>agent/mcp.json</code>과 <code>mcpTools</code>를 쓰고, <code>local</code>로 손으로 적은 서버를 켜고 끈다</td><td>200</td></tr>
 <tr><td><code>POST …/:name/restart</code></td><td>그 프로파일의 쉬고 있는 Pi 프로세스를 모든 에이전트 서버에서 내린다(대화는 남고 다음 메시지부터 새 설정). 답하는 중인 것은 건너뛴다</td><td>200 <code>{restarted, busy, failed}</code></td></tr>
 <tr><td><code>GET …/:name/extensions</code></td><td>Pi 확장 목록(읽기 전용): <code>settings.json</code>의 패키지·확장 경로와 설치 여부, <code>agent/extensions/</code> 폴더</td><td>200 <code>{autoLoad, files, packages, extensions}</code></td></tr>
@@ -794,7 +794,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><code>GET</code>·<code>POST /v1/admin/mcp-servers</code>, <code>PUT</code>·<code>DELETE …/mcp-servers/:name</code></td><td>MCP 서버 등록부(HTTP, 스위치를 켠 관문에서는 명령 서버도). 토큰과 환경 변수 값은 돌려주지 않는다. 명령 서버의 등록·수정은 본문에 호출자의 <code>password</code>가 있어야 한다(틀리면 403, 다섯 번이면 429). 바꾸면 배정된 프로파일의 <code>mcp.json</code>을 모두 다시 쓴다</td><td>200 / 201 / 200 / 204</td></tr>
 <tr><td><code>POST /v1/admin/mcp-servers/tools</code></td><td>원격 MCP 서버에 붙어 도구 목록을 받는다(10초, 최대 500개). 숨길 도구를 고를 때. 명령 서버는 400</td><td>200</td></tr>
 <tr><td><code>GET /v1/admin/mcp-servers/options</code></td><td>명령 서버 스위치가 켜졌는지와, MCP 화면의 "배정할 프로파일"에 쓰는 프로파일별 배정</td><td>200</td></tr>
-<tr><td><code>GET /v1/admin/skills</code>, <code>GET</code>·<code>PUT</code>·<code>DELETE …/skills/:name</code></td><td>스킬 보관함. 올리기는 <code>{files: [{path, content(base64)}]}</code>로, 다시 올리면 쓰는 프로파일의 사본도 다시 복사. 쓰이면 삭제 409</td><td>200 / 204</td></tr>
+<tr><td><code>GET /v1/admin/skills</code>, <code>GET</code>·<code>PUT</code>·<code>DELETE …/skills/:name</code></td><td>스킬 보관함. 올리기는 <code>{files: [{path, content(base64)}]}</code>로, 200 <code>{ok, created}</code>. 올린 스킬은 읽기 전용이고 배정한 프로파일의 다음 세션부터 쓰임. 쓰이면 삭제 409, Windows에서 쓰는 중이면 409 <code>skill folder is in use; try again</code></td><td>200 / 204</td></tr>
 <tr><td><code>GET /v1/admin/extensions</code>, <code>PUT</code>·<code>DELETE …/extensions/:name</code>, <code>POST …/extensions/:name/install</code></td><td>확장 보관함. 올리기는 <code>{file: {name, content(base64)}}</code>(파일 1MiB, 본문 2MiB), 설치는 <code>{package, version}</code>(정확한 버전)로 202를 받고 뒤에서 돈다. 설치 중 409, npm이 없으면 503, 쓰이면 삭제 409. 목록에 설치 상태(<code>install</code>)·레지스트리·npm 유무</td><td>200 / 202 / 204</td></tr>
 <tr><td><code>PUT /v1/admin/profiles/:name/extensions</code></td><td>붙일 확장 이름 목록(<code>{extensions: […]}</code>, 50개까지). 없는 이름 422, Pi 1.5 미만 422</td><td>200</td></tr>
 <tr><td><code>PUT /v1/admin/profiles/:name/env</code><br><small>{env, pathDirs}</small></td><td>프로파일 환경 변수와 실행 경로를 통째로 바꾼다. 모양 400, 이름·값·경로 규칙 422, 비밀 환경 변수와 같은 이름 409. 실행 경로의 폴더는 세션을 시작할 때 에이전트 서버가 검사</td><td>200 <code>{env, pathDirs}</code></td></tr>
@@ -924,7 +924,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <tr><td><code>models.json</code></td><td>사내 모델 서버 주소·<b>접속 키</b>·모델 ID·입력 한도(<code>contextWindow</code>). 키는 <b>값 그대로</b> 적는다(서버의 환경 변수는 에이전트에게 넘어가지 않으므로. 관리자가 정한 프로파일 환경 변수는 따로 넘어간다, 표 46) <span class="bd dec2">결정 11-18</span>. 화면으로 저장한 키는 <code>$$</code>·<code>$!</code> 표기로 바뀌어 있다(<a href="#s4-key">4장 키 저장</a>)</td><td class="c yes">✅ 모델 서버 등록부에서 고르거나 직접 입력. 키는 "설정됨"만 보임</td></tr>
 <tr><td><code>settings.json</code></td><td>Pi 설정. 화면은 6항목만 다룬다: 자동 요약 여유 <code>compaction.reserveTokens</code>·<code>keepRecentTokens</code>(0~1,000,000), 재시도 <code>retry.maxRetries</code>(0~20), 응답 대기 <code>httpIdleTimeoutMs</code>(0 또는 10,000~3,600,000), 생각 수준 <code>defaultThinkingLevel</code>, 프록시 <code>httpProxy</code>. 다른 키는 그대로 둔다</td><td class="c yes">✅ (1.5 이상)</td></tr>
 <tr><td><code>prompts/&lt;이름&gt;.md</code></td><td>채팅에 <code>/이름</code>으로 부르는 <a class="term" href="#g-74" data-term="프롬프트 템플릿">프롬프트 템플릿</a><a class="tg" href="#g-74" aria-label="프롬프트 템플릿 용어 해설">용어</a>(최대 100개, 각 100,000바이트). Pi 명령 이름은 못 씀</td><td class="c yes">✅ (1.5 이상)</td></tr>
-<tr><td><code>skills/&lt;이름&gt;/</code></td><td>Pi <a class="term" href="#g-26" data-term="스킬">스킬</a>. 보관함에서 고른 것은 복사본, 손으로 둔 폴더는 "프로파일 전용"으로 보인다</td><td class="c yes">✅ 보관함에서 고르기 (1.5 이상)</td></tr>
+<tr><td><code>skills/&lt;이름&gt;/</code></td><td>Pi <a class="term" href="#g-26" data-term="스킬">스킬</a>. 손으로 둔 폴더("프로파일 전용"으로 보인다). 보관함에서 고른 것은 여기 복사하지 않고 세션이 보관함에서 읽는다</td><td class="c yes">✅ 보관함에서 고르기 (1.5 이상)</td></tr>
 <tr><td><code>mcp.json</code></td><td>연결할 MCP 서버. 등록부에서 고른 서버 항목은 화면이 쓰고, 손으로 적은 항목은 남긴다(켜기 전에는 꺼 둠)</td><td class="c yes">✅ 등록부에서 고르기 (1.5 이상)</td></tr>
 <tr><td><code>extensions/</code>, <code>AGENTS.md</code></td><td>Pi <a class="term" href="#g-25" data-term="확장">확장</a>(Pi 안에서 도는 코드), 항상 붙는 지시문</td><td class="c no">❌ NFS에서만 (자동 로드를 끄면 읽히지 않음)</td></tr>
 </tbody></table></div>
@@ -1858,7 +1858,7 @@ hr.sep{border:0;border-top:1px dashed var(--line2);margin:24px 0}
 <h3 id="s5-backup">백업 대상</h3>
 <div class="tbl"><table><caption>표 36. 무엇을 백업하나 (권장)</caption><thead><tr><th>대상</th><th>중요도</th><th>이유</th></tr></thead><tbody>
 <tr><td><code>auth/</code> (<code>keys.json</code>, <code>users.json</code>, <code>model-servers.json</code>, <code>mcp-servers.json</code>, <code>limits.json</code>, <code>subscriptions.json</code>, <code>profile-secrets.json</code>)</td><td><span class="bd unk">높음 · 비밀</span></td><td>키 해시·암호화 사본, 사용자 권한과 비밀번호 해시, 모델 서버 키와 MCP 토큰, 프로파일의 비밀 환경 변수. 잃으면 모든 키 재발급, 등록부 다시 입력</td></tr>
-<tr><td><code>skill-library/</code></td><td><span class="bd prop">중간</span></td><td>스킬 원본. 프로파일에는 복사본만 있다</td></tr>
+<tr><td><code>skill-library/</code></td><td><span class="bd prop">중간</span></td><td>스킬 원본. 세션이 여기서 직접 읽으므로 잃으면 배정된 스킬이 모두 빠진다</td></tr>
 <tr><td><code>extension-library/</code></td><td><span class="bd prop">중간</span></td><td>확장 보관함. 프로파일에 사본이 없다. 올린 파일은 원본이 따로 없으면 여기에만 있다</td></tr>
 <tr><td><code>schedules/</code></td><td><span class="bd prop">중간</span></td><td>예약의 내용과 실행 기록. 임대 파일은 빼도 된다</td></tr>
 <tr><td><code>session-groups/</code></td><td><span class="bd prop">중간</span></td><td>사용자별 세션 묶음. 잃으면 묶음만 없어지고 세션은 묶음 없는 세션으로 보인다</td></tr>

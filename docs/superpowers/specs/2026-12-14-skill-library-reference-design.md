@@ -1,6 +1,6 @@
 # 스킬 보관함 참조 설계
 
-날짜: 2026-12-14. 상태: 승인됨, 구현 전. 결정의 이유는 `docs/adr/0010-sessions-read-skills-from-the-skill-library.md`에 있습니다. 구현 계획은 `docs/superpowers/plans/2026-12-14-skill-library-reference.md`입니다. 기준 코드는 main의 `47e6d2f`입니다.
+날짜: 2026-12-14. 상태: 승인됨, 구현됨(2026-12-14, 브랜치 `feat/skill-library-ref`. 구현하면서 달라진 곳은 아래 "구현에서 달라진 것"). 결정의 이유는 `docs/adr/0010-sessions-read-skills-from-the-skill-library.md`에 있습니다. 구현 계획은 `docs/superpowers/plans/2026-12-14-skill-library-reference.md`입니다. 기준 코드는 main의 `47e6d2f`입니다.
 
 ## 무엇을, 왜
 
@@ -87,7 +87,7 @@ Pi가 스킬을 찾는 곳(Pi 1.8.0의 `docs/skills.md`, `settings.md`, `securit
 | 홈의 `~/.agents/skills/`(서버 계정) | 실림(1.8.0에서 확인됨) | **실리지 않음** |
 | 작업 폴더의 `.pi/skills`, 작업 폴더와 그 위 폴더들의 `.agents/skills` | 문서로는 실리지 않음. 프로젝트 신뢰가 있어야 하는데 플랫폼은 늘 `--no-approve`를 넘김(`pi-adapter.ts`의 `piArgs`). 실행해 확인하지는 않음 | 실리지 않음(`--no-skills`로도 꺼짐). 계약 시험으로 못박음 |
 | `settings.json`의 `skills` 배열 | 실림 | **실리지 않음**(프로파일 밖을 가리킬 수 있음) |
-| `settings.json`의 `packages`가 가져오는 스킬 | 실림 | 실림. 방법은 아래 |
+| `settings.json`의 `packages`가 가져오는 스킬 | 실림 | 로컬 절대 경로 패키지의 스킬만 실림(`--no-skills`가 패키지의 스킬도 끄므로 `--skill`로 다시 넘김. 계약 시험으로 확인). `npm:`·`git:`·상대 경로 패키지, 컨테이너 세션과 위키 세션은 실리지 않음 |
 | `-e`로 넘긴 확장 보관함 패키지의 스킬 | 실림 | 실림(`--no-skills`로도 막히지 않음. `docs/extension-library-cautions.md`). 배정된 확장이 가져온 것이라 그대로 둠 |
 | `--skill <경로>` | 쓰지 않음 | 배정된 보관함 스킬, 그리고 위의 (나) |
 
@@ -96,7 +96,7 @@ Pi가 스킬을 찾는 곳(Pi 1.8.0의 `docs/skills.md`, `settings.md`, `securit
 - ①은 폴더 하나를 넘깁니다. Pi는 폴더를 받으면 그 아래에서 `SKILL.md`가 든 폴더를 찾습니다(`docs/skills.md`의 "discovered recursively". `--skill`에도 그런지는 계약 시험으로 확인). 아니라면 그 아래의 폴더를 하나씩 넘깁니다.
 - ③은 계약 시험의 결과로 정합니다. Pi의 문서(`cli.md`, `packages.md`, `configuration.md`, `settings.md`)에는 `--no-skills`가 패키지의 스킬을 끄는지가 적혀 있지 않습니다. `settings.json`의 `packages`(절대 경로의 로컬 패키지)가 가져온 스킬이 `--no-skills`에서도 실리면 아무것도 더하지 않습니다. 실리지 않으면 `packageSkills`(`src/gateway/skills.ts`)가 스킬 뿌리를 고르는 부분을 `src/shared/skill-library.ts`의 `packageSkillRoots(agentDir)`로 옮겨 관문과 에이전트 서버가 함께 쓰고, 그 뿌리를 `--skill`로 넘깁니다. 이 경우 `npm:`·`git:` 패키지의 스킬은 실리지 않게 됩니다(`packageSkills`가 보여 주지 않는 것이라 결정 14의 (나)에도 들지 않음). 컨테이너 프로파일은 지금처럼 패키지의 스킬이 없습니다(호스트 경로가 마운트되지 않음).
 - **자유 프로파일도 같습니다.** 자유 프로파일은 경로와 도구의 제약만 없고 "배정은 그대로 따른다"(용어집, ADR 0004의 "MCP 서버와 스크립트 묶음의 배정은 그대로다")이므로 스킬도 배정된 것과 프로파일의 것만 싣습니다. 앱의 기본 제공 패키지(superpowers)는 자유 프로파일의 `settings.json`에 경로로 붙으므로 위의 ③이 이것을 지켜야 합니다.
-- **위키 세션도 같습니다**(같은 `piArgs`를 씀).
+- **위키 세션도 같습니다**(같은 `piArgs`를 씀). 다만 위키 세션에는 ③(패키지의 스킬 뿌리)을 넘기지 않습니다.
 - **Pi 1.5 미만 프로파일은 바뀌지 않습니다**(`--no-skills`를 모를 수 있음). 홈의 스킬이 계속 실립니다.
 - 작업 폴더(워크스페이스) 안의 스킬은 지금도 실리지 않는 것으로 보이고 앞으로도 싣지 않습니다. 싣게 하려면 따로 결정이 필요합니다.
 - 채팅의 `/` 목록(`commands.ts`)은 이미 프로파일의 것만 보여 줍니다. 홈의 스킬은 지금도 목록에 없었으므로 목록은 바뀌지 않습니다.
@@ -259,16 +259,23 @@ Pi가 스킬을 찾는 곳(Pi 1.8.0의 `docs/skills.md`, `settings.md`, `securit
 
 ## 확인하지 못한 것
 
-- **Pi 1.5.x의 `--skill`.** 이 PC에는 1.8.0만 있습니다. 지원하는 가장 낮은 판(1.5.0, `desktop/lib/pi-versions.mjs`의 `MIN`)에서 `agentDir` 밖의 `--skill <폴더>`가 읽히는지 계약 시험으로 확인해야 합니다. 다르게 동작하면 구현을 멈추고 소유자에게 알립니다(결정 1의 범위를 다시 정해야 함).
-- **없는 폴더를 `--skill`로 받은 Pi의 동작**(1.8.0과 1.5.0).
-- **결정 14에 걸린 Pi의 동작 넷.** Pi 1.5.0에 `--no-skills`가 있는지. `--skill`에 스킬 폴더들을 담은 폴더(`agent/skills`)를 주면 그 아래를 찾는지. `settings.json`의 `packages`가 가져온 스킬이 `--no-skills`에서 남는지. 작업 폴더의 `.agents/skills`·`.pi/skills`가 `--no-approve`에서 실리지 않는지(문서로만 봄).
-- **Linux와 NFS에서 쓰는 중인 스킬 폴더의 이름 바꾸기.** Windows에서는 실패함을 실행해 봤고, Linux는 되는 것으로 추정합니다.
-- **Linux에서 읽기 전용 폴더의 이름 바꾸기와 지우기.** Windows에서만 실행해 봤습니다(이름 바꾸기와 지우기는 됨, 있는 파일 고치기는 `EPERM`, 새 파일 만들기는 됨). Linux의 동작은 POSIX 규칙으로 추정한 것이고 시험이 Linux에서 돌 때 확인됩니다.
+구현하면서 확인한 것(2026-12-14, `test/contract/skill-library-pi.test.ts`, Pi 1.8.0과 1.5.0): `agentDir` 밖의 `--skill`이 읽힘, 없는 `--skill` 폴더는 건너뛰고 뜸, Pi 1.5.0에 `--no-skills`가 있음, 스킬 폴더들을 담은 폴더를 주면 그 아래를 찾음, `settings.json`의 `packages`가 가져온 스킬은 `--no-skills`에서 **빠짐**(그래서 ③을 구현함), `--no-approve`만으로 작업 폴더의 스킬이 실리지 않음. 50 MiB 올리기의 관문 메모리는 쟀습니다(`docs/skill-library-cautions.md`).
+
+남은 것:
+
+- **Linux와 NFS에서 쓰는 중인 스킬 폴더의 이름 바꾸기.** Windows에서는 막힘을 시험으로 확인했습니다.
+- **Linux에서 읽기 전용 폴더의 권한, 이름 바꾸기와 지우기.** 시험은 있지만 Windows에서만 돌렸습니다(Windows에서는 이름 바꾸기와 지우기는 됨, 있는 파일 고치기는 `EPERM`, 새 파일 만들기와 Node의 파일 지우기는 됨).
 - **NFS와 ACL.** `chmod 0o555`·`0o444` 뒤에 `agent` 계정의 읽기 ACL이 남는지, 기본 ACL이 새 스킬에 붙는지, SMB 공유에서 읽기 전용 속성이 어떻게 보이는지.
 - **컨테이너.** 스킬 50개의 마운트, `CONTAINER_USER`의 읽기.
-- **큰 올리기.** 브라우저가 50 MiB 폴더를 base64 JSON으로 만들어 보내는 것, 앞단 프록시의 시간 제한, 관문의 메모리(재기 전).
+- **큰 올리기.** 브라우저가 50 MiB 폴더를 base64 JSON으로 만들어 보내는 것, 앞단 프록시의 시간 제한, 동시 올리기.
 - **Windows의 명령줄 길이.** `--skill` 50개와 긴 NFS 경로가 한 명령줄에 들어가는지(계산으로는 여유가 있음).
 - **옛 `extensions/subagent` 사본**이 있는 프로파일의 수.
+
+## 구현에서 달라진 것
+
+- 패키지의 스킬(③): `settings.json`의 로컬 절대 경로 패키지만 다시 넘깁니다(`src/shared/skill-library.ts`의 `packageSkillRoots`, 관문의 `packageSkills`가 쓰던 규칙을 옮김). `pi.skills`의 와일드카드와 파일 항목, 패키지 항목의 `skills` 거르기는 지키지 못합니다(빈 배열이 아니면 그 패키지의 스킬 폴더 전체). 21번째부터의 패키지, 컨테이너 세션, 위키 세션에는 넘기지 않습니다.
+- 시험의 임시 폴더 정리: 따로 도우미 파일을 두지 않고 `src/gateway/skills.ts`의 `rmTree`를 시험과 도구에서 그대로 가져다 씁니다.
+- 앞단 프록시: 확장 파일 올리기도 본문이 15 MiB가 되어 nginx 예의 9 MiB를 넘으므로, 운영 매뉴얼의 nginx 예에 `/v1/admin/(skills|extensions)/`의 `location`(본문 71 MiB)을 더했습니다.
 
 ## 범위 밖에서 발견한 것
 

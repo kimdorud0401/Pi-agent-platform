@@ -166,10 +166,35 @@ test("실제 Pi: settings.json의 로컬 패키지가 가져온 스킬은 --no-s
     writeFileSync(path.join(e.agent, "settings.json"), JSON.stringify({ packages: [pkg] }));
     assert.ok("skill:pkg-skill" in (await e.skills((s) => noNoSkills(piArgs(s)))));
     // Observed on Pi 1.8.0 and 1.5.0: --no-skills drops a settings package's skills too, so they must be passed again with --skill.
-    const bare = await e.skills((s) => noNoSkills(piArgs(s)).concat("--no-skills"));
+    const { skills: _s, ...noSkill } = await e.spec();
+    const bare = await e.skills(() => piArgs(noSkill)); // --no-skills and no --skill at all
     assert.ok(!("skill:pkg-skill" in bare), JSON.stringify(bare));
-    const back = await e.skills((s) => piArgs(s, ["--skill", path.join(pkg, "skills")]));
+    const back = await e.skills(); // specFor passes the package's skill root with --skill
     assert.ok("skill:pkg-skill" in back, JSON.stringify(back));
+  } finally { e.done(); }
+});
+
+test("실제 Pi: 같은 이름이 손으로 넣은 스킬·보관함 스킬과 패키지에 함께 있으면 패키지 것이 진다(먼저 넘긴 것이 이김)", T, async () => {
+  const e = setup({ skills: ["lib-pkg"] });
+  try {
+    const pkg = path.join(e.root, "pkg");
+    for (const n of ["hand-pkg", "lib-pkg"]) skill(path.join(pkg, "skills"), n, `${n} from the package`);
+    writeFileSync(path.join(e.agent, "settings.json"), JSON.stringify({ packages: [pkg] }));
+    skill(path.join(e.agent, "skills"), "hand-pkg", "hand-pkg from the profile");
+    skill(e.lib, "lib-pkg", "lib-pkg from the library");
+    const got = await e.skills();
+    assert.equal(got["skill:hand-pkg"], "hand-pkg from the profile", JSON.stringify(got));
+    assert.equal(got["skill:lib-pkg"], "lib-pkg from the library", JSON.stringify(got));
+  } finally { e.done(); }
+});
+
+test("실제 Pi: 앱의 기본 제공 패키지(superpowers)의 스킬이 자유 프로파일에서 --no-skills 뒤에도 실린다", T, async () => {
+  const e = setup({ free: true });
+  try {
+    writeFileSync(path.join(e.agent, "settings.json"), JSON.stringify({ packages: [path.resolve("desktop/bundled/superpowers").split(path.sep).join("/")] }));
+    const got = await e.skills();
+    assert.ok("skill:using-superpowers" in got && "skill:brainstorming" in got, JSON.stringify(Object.keys(got)));
+    assert.ok(!("skill:home-skill" in got));
   } finally { e.done(); }
 });
 

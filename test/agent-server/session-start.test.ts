@@ -485,6 +485,23 @@ test("skills: 자유 프로파일도 같은 spec.skills를 받는다", async () 
   assert.deepEqual(spec.skills, [path.join(spec.agentDir, "skills"), path.join(p.skillLibrary, "s1"), path.join(p.skillLibrary, "s2")]);
 });
 
+test("skills: settings.json의 로컬 패키지의 스킬 뿌리가 spec.skills 끝에 붙고, 컨테이너 프로파일은 붙지 않는다", async () => {
+  const { specOf, startWith, load, meta, p, prof, writeProfile } = skillSetup();
+  const pkg = mkdtempSync(path.join(tmpdir(), "ss-pkg-"));
+  dirs.push(pkg);
+  mkdirSync(path.join(pkg, "skills", "pk"), { recursive: true });
+  writeFileSync(path.join(pkg, "skills", "pk", "SKILL.md"), "---\nname: pk\ndescription: d\n---\n");
+  writeFileSync(path.join(prof, "agent", "settings.json"), JSON.stringify({ packages: [pkg] }));
+  const spec = await specOf();
+  assert.deepEqual(spec.skills, [path.join(spec.agentDir, "skills"), path.join(p.skillLibrary, "s1"), path.join(p.skillLibrary, "s2"), path.join(pkg, "skills")]);
+  assert.ok(!spec.allowedRoots.includes(path.join(pkg, "skills"))); // not a read root (it never was)
+  writeProfile({ runtimeVersion: "1.5.0", skills: ["s1"], isolation: "container", tools: ["read"] });
+  const m = meta();
+  mkdirSync(path.join(p.sessionDir("p1", m.id), "pi"), { recursive: true });
+  const ct = await startWith({ container: containerCfg }).specFor(await load(), m);
+  assert.ok(!ct.skills!.includes(path.join(pkg, "skills")), String(ct.skills));
+});
+
 test("skills: 손으로 넣은 폴더가 없고 배정도 없으면 spec.skills가 없다", async () => {
   const { specOf, prof } = startSetup();
   rmSync(path.join(prof, "agent", "skills"), { recursive: true });

@@ -9,7 +9,7 @@ import { listModelRefs } from "../shared/models.ts";
 import { paths } from "../shared/paths.ts";
 import { runtimeAtLeast15 } from "../shared/profile.ts";
 import type { Profile } from "../shared/profile.ts";
-import { assignedSkills, handSkills, readSkill, withoutSkills } from "../shared/skill-library.ts";
+import { assignedSkills, handSkills, packageSkillRoots, readSkill, withoutSkills } from "../shared/skill-library.ts";
 import type { SessionMeta } from "../shared/types.ts";
 import type { StartSpec } from "./adapter.ts";
 import type { ContainerSetup, Mount } from "./container.ts";
@@ -183,8 +183,11 @@ export function createSessionStart(cfg: StartConfig) {
       if (r.ok) skillDirs.push(r.path); else cfg.log?.(`profile ${profile.name}: skill "${n}" skipped: ${r.error}`);
     }
     allowedRoots.push(...skillDirs);
-    const hand = runtimeAtLeast15(profile.runtimeVersion) ? await handSkills(agentDir) : null;
-    const skills = [...(hand ? [hand] : []), ...skillDirs];
+    const v15 = runtimeAtLeast15(profile.runtimeVersion);
+    const hand = v15 ? await handSkills(agentDir) : null;
+    // --no-skills also drops the skills of settings.json packages: their roots go last (a name passed earlier wins). A container mounts no host package path.
+    const pkgRoots = v15 && !container ? (await packageSkillRoots(agentDir)).flatMap((x) => x.roots) : [];
+    const skills = [...(hand ? [hand] : []), ...skillDirs, ...pkgRoots];
     let libBlock = "";
     if (libCats.length) {
       if (!promptFile) {

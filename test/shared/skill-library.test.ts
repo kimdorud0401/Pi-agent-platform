@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { assignedSkills, handSkills, readSkill, withoutSkills } from "../../src/shared/skill-library.ts";
+import { assignedSkills, handSkills, packageSkillRoots, readSkill, withoutSkills } from "../../src/shared/skill-library.ts";
 
 const root = mkdtempSync(path.join(tmpdir(), "skill-lib-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -44,6 +44,35 @@ test("withoutSkills: 배정된 이름의 폴더와 그 아래만 뺀다", () => 
   assert.equal(f(path.join(agentDir, "skills")), true);
   assert.equal(f(path.join(agentDir, "extensions", "a")), true);
   assert.equal(f(agentDir), true);
+});
+
+test("packageSkillRoots: settings.json의 로컬 패키지에서 packageSkills와 같은 뿌리를 고른다(문자열·객체·manifest·관례 폴더, 링크·비로컬 제외)", async (t) => {
+  const agentDir = path.join(root, "pkgprof", "agent"), tmp = path.join(root, "pkgs");
+  const at = (rel: string, text = "x") => { mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true }); writeFileSync(path.join(tmp, rel), text); };
+  at("conv/skills/a/SKILL.md");
+  at("man/package.json", JSON.stringify({ name: "manpkg", pi: { skills: ["./res/s", "../out", "./g/*"] } }));
+  at("man/res/s/b/SKILL.md");
+  at("mf/package.json", JSON.stringify({ name: "mf", pi: { extensions: ["./x.js"] } })); // string entry: a manifest without pi.skills loads none
+  at("mfo/package.json", JSON.stringify({ name: "mfo", pi: { prompts: ["./p"] } })); // object entry keeps the skills/ fallback
+  at("mfo/skills/c/SKILL.md");
+  at("off/skills/d/SKILL.md");
+  at("aoff/skills/e/SKILL.md");
+  at("elsewhere/skills/f/SKILL.md");
+  let linked = true;
+  try { symlinkSync(path.join(tmp, "elsewhere"), path.join(tmp, "lnk"), "junction"); } catch { linked = false; t.diagnostic("symlink not permitted: link case skipped"); }
+  mkdirSync(path.join(tmp, "lnkroot"), { recursive: true });
+  if (linked) symlinkSync(path.join(tmp, "elsewhere", "skills"), path.join(tmp, "lnkroot", "skills"), "junction");
+  mkdirSync(agentDir, { recursive: true });
+  const j = (n: string) => path.join(tmp, n);
+  writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ packages: [j("conv"), j("mf"), { source: j("mfo") }, { source: j("aoff"), autoload: false }, "\\\\localhost\\nope\\pkg", { source: j("man") }, { source: j("off"), skills: [] }, j("lnkroot"), j("missing"), "npm:foo", "git:github.com/a/b", "./rel", 5, null] }));
+  assert.deepEqual(await packageSkillRoots(agentDir), [
+    { package: "conv", roots: [path.join(tmp, "conv", "skills")] },
+    { package: "mfo", roots: [path.join(tmp, "mfo", "skills")] },
+    { package: "manpkg", roots: [path.join(tmp, "man", "res", "s")] },
+    { package: "lnkroot", roots: [] }, // its skills/ is a link (or absent): no root
+  ]);
+  writeFileSync(path.join(agentDir, "settings.json"), "{ bad json");
+  assert.deepEqual(await packageSkillRoots(agentDir), []);
 });
 
 test("handSkills: 진짜 폴더일 때만 경로", async () => {

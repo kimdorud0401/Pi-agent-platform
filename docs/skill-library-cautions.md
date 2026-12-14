@@ -22,8 +22,8 @@
 ## 바뀌는 동작: 세션이 싣는 스킬
 
 - **Pi 1.5 이상 세션에는 배정된 스킬과 프로파일 폴더의 스킬만 실립니다.**
-  - *무슨 일:* 에이전트 서버는 Pi를 `--no-skills`와 `--skill <폴더>`로 띄웁니다(`src/agent-server/pi-adapter.ts`의 `piArgs`). `--no-skills`는 Pi가 스스로 찾는 스킬을 모두 끕니다. 그래서 서버 계정의 홈(`~/.agents/skills`, `~/.pi/agent/skills`), 작업 폴더의 `.agents/skills`·`.pi/skills`, 프로파일 `settings.json`의 `skills` 배열에 둔 스킬은 실리지 않습니다. 실리는 것은 프로파일의 `agent/skills/`(손으로 둔 폴더), 배정된 스킬(보관함의 폴더), 프로파일 `settings.json`의 로컬 경로 패키지가 가져온 스킬, `-e`로 붙인 확장 패키지에 든 스킬입니다. 자유 프로파일도 같습니다. Pi 1.8.0과 1.5.0에서 계약 시험(`test/contract/skill-library-pi.test.ts`)으로 확인했습니다.
-  - *어떻게:* 올리기 전에 서버 계정의 홈에 스킬이 있는지 봅니다(`ls ~/.agents/skills ~/.pi/agent/skills`). 쓰던 스킬은 보관함에 올려 배정하거나 프로파일의 `agent/skills/`에 넣습니다. `settings.json`의 `skills` 배열도 같은 방법으로 옮깁니다. Pi 1.5 미만 프로파일은 전과 같이 홈의 스킬이 실립니다(`--no-skills`를 넘기지 않습니다).
+  - *무슨 일:* 에이전트 서버는 Pi를 `--no-skills`와 `--skill <폴더>`로 띄웁니다(`src/agent-server/pi-adapter.ts`의 `piArgs`). `--no-skills`는 Pi가 스스로 찾는 스킬을 모두 끕니다. 그래서 서버 계정의 홈(`~/.agents/skills`), 작업 폴더의 `.agents/skills`·`.pi/skills`, 프로파일 `settings.json`의 `skills` 배열에 둔 스킬은 실리지 않습니다. 실리는 것은 프로파일의 `agent/skills/`(손으로 둔 폴더), 배정된 스킬(보관함의 폴더), 프로파일 `settings.json`의 로컬 경로 패키지가 가져온 스킬, `-e`로 붙인 확장 패키지에 든 스킬입니다. 자유 프로파일도 같습니다. Pi 1.8.0과 1.5.0에서 계약 시험(`test/contract/skill-library-pi.test.ts`)으로 확인했습니다.
+  - *어떻게:* 올리기 전에 서버 계정의 홈에 스킬이 있는지 봅니다(`ls ~/.agents/skills`). 쓰던 스킬은 보관함에 올려 배정하거나 프로파일의 `agent/skills/`에 넣습니다. `settings.json`의 `skills` 배열도 같은 방법으로 옮깁니다. Pi 1.5 미만 프로파일은 전과 같이 홈의 스킬이 실립니다(`--no-skills`를 넘기지 않습니다).
 - **패키지가 가져온 스킬은 일부만 다시 넘깁니다.**
   - *무슨 일:* `--no-skills`는 `settings.json`의 `packages`가 가져온 스킬도 끕니다(Pi 1.8.0과 1.5.0에서 확인). 에이전트 서버는 그중 로컬 절대 경로 패키지의 스킬 폴더만 찾아 `--skill`로 다시 넘깁니다(`src/shared/skill-library.ts`의 `packageSkillRoots`). 다음은 실리지 않습니다: `npm:`·`git:`·`https:`·상대 경로·UNC 경로의 패키지, `pi.skills`에 와일드카드(`*`, `?` 등)나 파일을 적은 항목, 패키지 폴더 밖이나 링크를 거치는 항목, 21번째부터의 패키지, 컨테이너 격리 프로파일의 패키지. 로그 구조화 서비스의 위키 세션은 패키지의 스킬을 넘기지 않습니다(키 사본이 있는 폴더와 함께 프로파일의 패키지를 읽게 되므로). 또 패키지 항목의 `skills` 거르기(`{"source": "...", "skills": ["a"]}`)는 지키지 못합니다. 빈 배열이 아니면 그 패키지의 스킬 폴더 전체가 실립니다.
   - *어떻게:* 이런 패키지의 스킬이 필요하면 보관함에 올려 배정합니다. 이름이 같으면 프로파일의 `agent/skills/`가 이기고, 그다음 배정된 스킬, 그다음 패키지의 스킬입니다(Pi는 먼저 받은 것을 씁니다).
@@ -103,12 +103,14 @@
 - **컨테이너.** 배정된 스킬 폴더의 읽기 전용 마운트는 코드와 단위 시험(`test/agent-server/session-start.test.ts`)으로만 봤습니다. 실제 컨테이너, 스킬 50개의 마운트, `CONTAINER_USER`의 읽기는 돌려 보지 않았습니다.
 - **큰 올리기의 앞뒤.** 브라우저가 50 MiB 폴더를 base64 JSON으로 만들어 보내는 것, 앞단 프록시의 시간 제한, 동시 올리기의 메모리.
 - **Windows의 명령줄 길이.** `--skill` 50개와 긴 NFS 경로가 한 명령줄에 들어가는지(계산으로는 여유가 있음).
+- **운영 매뉴얼의 nginx 예.** 스킬·확장 올리기를 받는 둘째 `location`(본문 71 MiB)은 실제 nginx로 돌려 보지 않았습니다.
+- **폴백 그룹 방식(ACL 없음)의 스킬 보관함**(`gw:agentsvc` `2750`).
 - **옛 `extensions/subagent` 사본**이 있는 프로파일의 수.
 - **Pi 1.5.0과 1.8.0 사이의 판(1.5.2 등).** 계약 시험은 1.5.0과 1.8.0에서만 돌렸습니다.
 - 프롬프트 템플릿, 확장, 문맥 파일(`AGENTS.md`)을 Pi가 홈에서도 찾는지는 보지 않았습니다. 이 작업은 스킬만 다룹니다.
 
 ## 확인 기록
 
-- 2026-12-14, Windows 11, Node 24.15.0: `test/contract/skill-library-pi.test.ts`(15개)와 `test/contract/extension-library-pi.test.ts`가 Pi 1.8.0(`tools/pi-runtime`)과 Pi 1.5.0(임시 폴더에 설치) 모두에서 통과했습니다. 확인한 것: `agentDir` 밖의 `--skill` 폴더가 읽힘, 스킬 폴더들을 담은 폴더를 주면 그 아래를 찾음, 없는 폴더는 건너뛰고 뜸, 읽기 전용 폴더도 읽힘, 같은 이름이면 먼저 받은 것과 `agent/skills`가 이김, `--no-skills`가 홈·작업 폴더·`settings.json`의 `skills` 배열·`packages`의 스킬을 끔, `-e`로 넘긴 패키지의 스킬은 남음, `--no-approve`만으로는 작업 폴더의 스킬이 실리지 않음, 스킬의 `location`이 보관함 경로, 자유 프로파일에서 기본 제공 superpowers 스킬이 실림.
+- 2026-12-14, Windows 11, Node 24.15.0: `test/contract/skill-library-pi.test.ts`(17개)와 `test/contract/extension-library-pi.test.ts`가 Pi 1.8.0(`tools/pi-runtime`)과 Pi 1.5.0(임시 폴더에 설치) 모두에서 통과했습니다. 확인한 것: `agentDir` 밖의 `--skill` 폴더가 읽힘, 스킬 폴더들을 담은 폴더를 주면 그 아래를 찾음, 없는 폴더는 건너뛰고 뜸, 읽기 전용 폴더도 읽힘, 같은 이름이면 먼저 받은 것과 `agent/skills`가 이김, `--no-skills`가 홈·작업 폴더·`settings.json`의 `skills` 배열·`packages`의 스킬을 끔, `-e`로 넘긴 패키지의 스킬은 남음, `--no-approve`만으로는 작업 폴더의 스킬이 실리지 않음, 스킬의 `location`이 보관함 경로, 자유 프로파일에서 기본 제공 superpowers 스킬이 실림.
 - 2026-12-14: Linux에서 Task 10의 시험을 돌리지 못했습니다(위 "확인하지 않은 것").
 - 2026-12-14: 손으로 보는 확인(단일 노드 실행에서 화면으로 올리고 배정한 뒤 채팅의 `/skill:<이름>`, 홈의 스킬이 불리지 않는 것, 프로파일 폴더에 사본이 생기지 않는 것, 편집기로 보관함의 `SKILL.md`를 고치려 할 때의 거절)은 하지 않았습니다. 이 PC에서 실제 모델을 쓸 수 없어서입니다. 같은 동작은 관문 시험(`test/gateway/skills.test.ts`, `commands.test.ts`)과 위의 실제 Pi 계약 시험으로만 확인했습니다. 두 화면은 빌드와 단위 시험만 했고 브라우저와 앱 창에서는 보지 않았습니다.

@@ -223,6 +223,7 @@ test("I2: profile.json의 잘못된 스킬 이름은 파일시스템에 닿지 �
   const before = readdirSync(path.join(dir, "agent")).sort();
   await assert.rejects(dropSkillCopies(dir, [".."]), /invalid skill name/);
   await assert.rejects(dropSkillCopies(dir, ["../auth"]), /invalid skill name/);
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: ["../auth"] })).status, 400); // a bad new name
   assert.deepEqual(readdirSync(path.join(dir, "agent")).sort(), before);
   // raw editor and routes: a bad name in skills is refused or ignored
   const pj = pjOf(e);

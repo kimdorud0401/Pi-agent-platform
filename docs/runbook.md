@@ -326,7 +326,7 @@
     setfacl -R -m u:gw:rwX,u:agent:rX,u:structurer:rX,m::rwX,o::--- <NFS>/agent/skill-library
     setfacl -R -d -m u:gw:rwX,u:agent:rX,u:structurer:rX,m::rwX,o::--- <NFS>/agent/skill-library
     ```
-    스킬 보관함은 `gw`가 쓰고, 에이전트 서버(`agent`)와 로그 구조화 서비스(`structurer`. 위키 세션의 배정된 스킬)는 읽기만 합니다. 로그 구조화 서비스를 같은 `agent` 계정으로 돌리면 `u:structurer:rX`는 빼도 됩니다. 이미 스킬이 든 보관함이면 `-R`이 있는 그대로 둡니다(전에는 `gw`만의 `chmod 700`이었습니다). 관문은 스킬을 읽기 전용(`0o444`·`0o555`)으로 만들지만 그룹 칸을 비우지 않으므로 ACL 마스크가 읽기를 가리지 않습니다. 보관함을 읽지 못하는 에이전트 서버는 **현황**에 경고가 뜹니다(7장 "안 될 때").
+    스킬 보관함은 `gw`가 쓰고, 에이전트 서버(`agent`)와 로그 구조화 서비스(`structurer`. 위키 세션의 배정된 스킬)는 읽기만 합니다. 로그 구조화 서비스를 같은 `agent` 계정으로 돌리면 `u:structurer:rX`는 빼도 됩니다. 폴백 그룹 방식(ACL 없음)에서는 확장 보관함과 같이 `chown gw:agentsvc <NFS>/agent/skill-library && chmod 2750 <NFS>/agent/skill-library`로 두고 관문을 umask 027로 돌립니다(로그 구조화 서비스 계정도 `agentsvc` 그룹에 넣어야 읽습니다. 이 방식은 확인하지 않았습니다). 이미 스킬이 든 보관함이면 `-R`이 있는 그대로 둡니다(전에는 `gw`만의 `chmod 700`이었습니다). 관문은 스킬을 읽기 전용(`0o444`·`0o555`)으로 만들지만 그룹 칸을 비우지 않으므로 ACL 마스크가 읽기를 가리지 않습니다. 보관함을 읽지 못하는 에이전트 서버는 **현황**에 경고가 뜹니다(7장 "안 될 때").
     `gw`가 확장 파일과 npm이 만든 `node_modules/`를 쓰고, `agent`는 읽기만 합니다. 셋째 줄(기본 ACL)이 있어야 npm이 새로 만든 파일과 폴더도 `agent`가 읽습니다. 확장 보관함을 쓰지 않아도 폴더는 만들어 둡니다(관문 계정은 `<NFS>/agent/` 바로 아래에 폴더를 만들 수 없습니다). NFSv4는 11단계처럼 `nfs4_setfacl`로 같은 권한을 줍니다. 폴백 그룹 방식에서는 `gw:agentsvc` 소유의 `2750`으로 두고 관문을 umask 027로 돌립니다. 이 명령들은 실제 Linux NFS에서 확인하지 않았습니다(`docs/extension-library-cautions.md`).
 
 ### ACL을 쓸 수 없을 때(폴백 그룹 방식)
@@ -501,7 +501,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 주의: **스킬 보관함 참조로 올리는 순서**(관문이 스킬을 프로파일로 복사하던 버전에서 올릴 때. 2026-12-14). 이 순서를 지킵니다.
 1. 스킬 보관함에 `agent`와 로그 구조화 서비스 계정의 읽기 ACL을 줍니다(1장 14단계). 전에는 `gw`만의 `chmod 700`이었습니다.
-2. 서버 계정의 홈에 스킬이 있는지 봅니다(`ls ~/.agents/skills ~/.pi/agent/skills`). 있으면 보관함이나 프로파일의 `agent/skills/`로 옮깁니다. 새 에이전트 서버의 Pi 1.5 이상 세션에는 실리지 않습니다(3장 "참고: 스킬 보관함").
+2. 서버 계정의 홈에 스킬이 있는지 봅니다(`ls ~/.agents/skills`). 있으면 보관함이나 프로파일의 `agent/skills/`로 옮깁니다. 새 에이전트 서버의 Pi 1.5 이상 세션에는 실리지 않습니다(3장 "참고: 스킬 보관함").
 3. 에이전트 서버와 로그 구조화 서비스를 새 코드로 올립니다(롤링).
 4. 보관함 읽기를 확인합니다. 관문이 아직 옛 코드이면 화면 경고가 없으므로 에이전트 서버 로그에 `skill library is not readable by this server`가 없는지 봅니다.
 5. 관문을 올립니다. **현황**에 `스킬 보관함을 읽지 못합니다` 경고가 없는지 봅니다.
@@ -784,7 +784,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 - 배정을 바꾸면 다음에 시작하는 세션부터 반영됩니다. 다시 올린 스킬은 도는 세션도 다음에 읽을 때 새 내용을 봅니다(사본이 없으므로. 프롬프트의 스킬 목록은 세션이 뜰 때의 것).
 - 세션을 시작할 때 배정된 스킬을 읽지 못하면 그 스킬만 빼고 뜹니다. 에이전트 서버 로그에 `profile <프로파일>: skill "<이름>" skipped: <이유>`, 로그 구조화 서비스의 위키 세션은 `skill "<이름>" skipped: <이유>`가 남습니다. 이유: `보관함에 없습니다`, `보관함의 스킬이 폴더가 아닙니다(링크나 파일은 쓰지 않습니다)`, `스킬 폴더를 읽지 못했습니다(<코드>)`, `SKILL.md가 없습니다`, `SKILL.md가 일반 파일이 아닙니다(링크는 쓰지 않습니다)`, `SKILL.md를 읽지 못했습니다(<코드>)`. 보관함 자체를 열지 못하면 **현황**에 경고가 뜹니다(7장 "안 될 때").
-- **[바뀜 2026-12-14] Pi 1.5 이상 세션은 배정된 스킬과 프로파일 폴더의 스킬만 싣습니다.** Pi를 `--no-skills`와 `--skill <폴더>`로 띄우기 때문에, 서버 계정의 홈(`~/.agents/skills`, `~/.pi/agent/skills`), 작업 폴더의 `.agents/skills`·`.pi/skills`, 프로파일 `settings.json`의 `skills` 배열에 둔 스킬은 실리지 않습니다. 프로파일의 `agent/skills/`, `settings.json`의 로컬 절대 경로 패키지가 가져온 스킬, 붙인 확장 패키지의 스킬은 실립니다(`npm:`·`git:` 패키지의 스킬은 실리지 않음). 자유 프로파일도 같습니다. 올리기 전에 서버 계정의 홈에 스킬이 있는지 보고(`ls ~/.agents/skills ~/.pi/agent/skills`) 보관함이나 `agent/skills/`로 옮깁니다. 자세한 것은 `docs/skill-library-cautions.md`.
+- **[바뀜 2026-12-14] Pi 1.5 이상 세션은 배정된 스킬과 프로파일 폴더의 스킬만 싣습니다.** Pi를 `--no-skills`와 `--skill <폴더>`로 띄우기 때문에, 서버 계정의 홈(`~/.agents/skills`), 작업 폴더의 `.agents/skills`·`.pi/skills`, 프로파일 `settings.json`의 `skills` 배열에 둔 스킬은 실리지 않습니다. 프로파일의 `agent/skills/`, `settings.json`의 로컬 절대 경로 패키지가 가져온 스킬, 붙인 확장 패키지의 스킬은 실립니다(`npm:`·`git:` 패키지의 스킬은 실리지 않음). 자유 프로파일도 같습니다. 올리기 전에 서버 계정의 홈에 스킬이 있는지 보고(`ls ~/.agents/skills`) 보관함이나 `agent/skills/`로 옮깁니다. 자세한 것은 `docs/skill-library-cautions.md`.
 - 쓰이는 스킬은 지울 수 없습니다(409). 읽을 수 없는 `profile.json`이 있는 프로파일이 하나라도 있으면 삭제를 막습니다(409, `skipped`). 깨진 JSON만이 아니라 "없음"이 아닌 오류(권한, 입출력 오류)로 읽지 못한 것도 막습니다. `profile.json`이 없는 폴더는 프로파일이 아니므로 막지 않습니다.
 - 프로파일 스킬 저장은 먼저 전에 배정되어 있던 이름의 폴더(옛 관문이 복사해 둔 남은 사본)를 `agent/skills/`에서 지웁니다(바뀐 것이 없어도. 읽기 전용 폴더도 쓰기 권한을 되돌려 지우고, 링크이면 링크만 지웁니다). 지우지 못하면 오류로 끝나고 `profile.json`은 그대로입니다. 그다음 `profile.json`을 그 프로파일의 잠금 안에서 다시 읽은 뒤 씁니다. 그사이 다른 저장이 그 프로파일의 스킬을 바꿨으면 409 `profile skills changed meanwhile; save again`으로 답합니다. 화면을 새로 읽고 다시 저장합니다.
 - API(관리자): `GET /v1/admin/skills`, `GET|PUT|DELETE /v1/admin/skills/<이름>`(PUT 본문 `{files:[{path,content(base64)}]}`, 본문 70 MiB(73,400,320바이트) 한도, 넘으면 413), `PUT /v1/admin/profiles/<이름>/skills {skills:[…]}`. 올리기는 200 `{ok, created}`입니다.

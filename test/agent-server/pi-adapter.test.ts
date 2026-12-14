@@ -50,8 +50,8 @@ test("unconfined: --tools *, 가드 -e 없음, 가드 환경변수 없음; 확�
   for (const k of ["AGENT_ALLOWED_ROOTS", "AGENT_GUARD_PATH", "AGENT_SHELL_CHECK", "AGENT_FILE_WRITE_ROOTS", "AGENT_WRITE_ROOTS"]) assert.equal(env[k], undefined, k);
   assert.equal(env.PI_CODING_AGENT_DIR, spec.agentDir);
   // A child Pi of extensions/subagent gets no guard from this env (and does not refuse to start); a confined parent's child does.
-  assert.deepEqual(confinementArgs(a, env), ["--no-extensions", "--no-mcp", "--no-approve"]);
-  assert.deepEqual(confinementArgs(piArgs(fakeSpec()), piEnv(fakeSpec())).slice(-2), ["-e", GUARD]);
+  assert.deepEqual(confinementArgs(a, env), ["--no-extensions", "--no-mcp", "--no-approve", "--no-skills"]);
+  assert.deepEqual(confinementArgs(piArgs(fakeSpec()), piEnv(fakeSpec())).slice(-3), ["-e", GUARD, "--no-skills"]);
   // A wiki run (writeRoots) is never unconfined.
   assert.throws(() => piEnv({ ...spec, writeRoots: ["/w"] }), /unconfined session cannot have write roots/);
 });

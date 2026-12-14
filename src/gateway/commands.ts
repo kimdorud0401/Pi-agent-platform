@@ -7,6 +7,7 @@ import type { paths } from "../shared/paths.ts";
 import { runtimeAtLeast15 } from "../shared/profile.ts";
 import { fail } from "./ops.ts";
 import { listPrompts } from "./prompts.ts";
+import { readSkill } from "../shared/skill-library.ts";
 import { packageSkills, parseSkillMd, validNames } from "./skills.ts";
 
 type Cmd = { name: string; description: string; kind: "prompt" | "skill" };
@@ -41,7 +42,7 @@ export function registerCommands(v1: FastifyInstance, p: ReturnType<typeof paths
         await add(join(root, e.name, "SKILL.md"));
       }
     }
-    for (const n of assigned) await add(join(p.skillLibrary, n, "SKILL.md"), n);
+    for (const n of assigned) if ((await readSkill(p.skillLibrary, n)).ok) await add(join(p.skillLibrary, n, "SKILL.md"), n);
     out.push(...skills.sort((a, b) => (a.name < b.name ? -1 : 1)));
     // A container profile does not mount the host package path, so Pi cannot load these.
     for (const k of pj.isolation === "container" ? [] : await packageSkills(dir, own)) out.push({ name: `skill:${k.name}`, description: k.description, kind: "skill" });

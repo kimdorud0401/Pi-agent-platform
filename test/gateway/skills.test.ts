@@ -420,11 +420,11 @@ test("올린 스킬은 읽기 전용이고 스크립트는 실행 권한이 있�
   const s = path.join(lib(e), "s");
   assert.throws(() => writeFileSync(path.join(s, "SKILL.md"), "x"), /EACCES|EPERM/);
   if (posix) {
-    assert.equal(statSync(path.join(s, "SKILL.md")).mode & 0o777, 0o444);
-    assert.equal(statSync(path.join(s, "data", "a.json")).mode & 0o777, 0o444);
-    assert.equal(statSync(path.join(s, "scripts", "run.sh")).mode & 0o777, 0o555);
-    assert.equal(statSync(path.join(s, "scripts")).mode & 0o777, 0o555);
-    assert.equal(statSync(s).mode & 0o777, 0o555);
+    assert.equal(statSync(path.join(s, "SKILL.md")).mode & 0o777, 0o440);
+    assert.equal(statSync(path.join(s, "data", "a.json")).mode & 0o777, 0o440);
+    assert.equal(statSync(path.join(s, "scripts", "run.sh")).mode & 0o777, 0o550);
+    assert.equal(statSync(path.join(s, "scripts")).mode & 0o777, 0o550);
+    assert.equal(statSync(s).mode & 0o777, 0o550);
     assert.throws(() => writeFileSync(path.join(s, "new.txt"), "x"), /EACCES/); // Windows creates it (cautions doc)
   }
 });

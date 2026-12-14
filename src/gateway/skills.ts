@@ -166,14 +166,14 @@ export async function packageSkills(dir: string, taken: Iterable<string> = []): 
 const SCRIPT_RE = /\.(sh|bash|py|pl|rb|js|mjs|cjs|ts)$/i;
 export const isScript = (path: string, data: Buffer) => SCRIPT_RE.test(path) || (data[0] === 0x23 && data[1] === 0x21); // #!
 
-// Sessions read skills, never write them. Group and other keep read: an empty group field would mask the read ACLs given to agent accounts.
+// Sessions read skills, never write them. Group keeps read, other gets nothing: an empty group field would mask the read ACLs given to agent accounts.
 async function lockTree(root: string, files: { path: string; data: Buffer }[]): Promise<void> {
   const dirs = new Set([root]);
   for (const f of files) {
-    await chmod(join(root, f.path), isScript(f.path, f.data) ? 0o555 : 0o444);
+    await chmod(join(root, f.path), isScript(f.path, f.data) ? 0o550 : 0o440);
     for (let d = dirname(f.path); d !== "."; d = dirname(d)) dirs.add(join(root, d));
   }
-  for (const d of [...dirs].sort((a, b) => b.length - a.length)) await chmod(d, 0o555); // deepest first
+  for (const d of [...dirs].sort((a, b) => b.length - a.length)) await chmod(d, 0o550); // deepest first
 }
 
 // A Windows process with a file open or its cwd in the folder blocks the rename; elsewhere these codes are permission problems.
@@ -293,8 +293,9 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     const usedBy = uses.filter((u) => u.values.includes(req.params.name)).map((u) => u.profile);
     if (usedBy.length) return reply.code(409).send({ error: "skill in use", usedBy });
     const old = join(lib, `.old-${Date.now()}-${randomUUID()}`);
-    await renameRetry(join(lib, req.params.name), old).catch((e) => { throw inUse(e); });
-    await rmTree(old).catch(() => {}); // clean() takes it later
+    // ENOENT: the folder vanished after the names() check, so it is deleted already.
+    const gone = await renameRetry(join(lib, req.params.name), old).then(() => false, (e) => { if (e?.code === "ENOENT") return true; throw inUse(e); });
+    if (!gone) await rmTree(old).catch(() => {}); // clean() takes it later
     return reply.code(204).send();
   });
 

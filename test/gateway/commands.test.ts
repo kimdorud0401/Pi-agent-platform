@@ -95,3 +95,14 @@ test("명령 목록: 배정된 스킬과 이름이 같은 패키지의 스킬은
   put(path.join(ag, "settings.json"), JSON.stringify({ packages: [pkg] }));
   assert.deepEqual((await e.call("GET", U, e.k.admin)).json, [{ name: "skill:s1", description: "from library", kind: "skill" }]);
 });
+
+test("명령 목록: 보관함의 스킬 폴더가 링크면 세션이 읽지 않으므로 목록에도 없다", async () => {
+  const e = await mkEnv();
+  addProfile(e, "m", { runtimeVersion: "1.5.2", skills: ["real", "link"] });
+  const put = (f: string, text: string) => { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, text); };
+  put(path.join(e.p.skillLibrary, "real", "SKILL.md"), "---\nname: real\ndescription: d\n---\n");
+  put(path.join(e.p.skillLibrary, "target", "SKILL.md"), "---\nname: link\ndescription: d\n---\n");
+  symlinkSync(path.join(e.p.skillLibrary, "target"), path.join(e.p.skillLibrary, "link"), "junction");
+  const skills = (await e.call("GET", U, e.k.admin)).json.filter((c: any) => c.kind === "skill");
+  assert.deepEqual(skills.map((c: any) => c.name), ["skill:real"]);
+});

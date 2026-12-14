@@ -437,6 +437,60 @@ test("extensions: 컨테이너 프로파일은 붙인 확장 폴더만 읽기 �
   assert.deepEqual(spec.extensions, [path.join(p.extensionLibrary, "f1", "a.ts")]);
 });
 
+// The library and profile as an older gateway left them: library s1, s2; leftover copies s1, gone and a hand-placed local in agent/skills.
+const skillSetup = (profileExtra: object = {}) => {
+  const s = startSetup({ runtimeVersion: "1.5.0", skills: ["s1", "s2", "gone"], ...profileExtra });
+  const put = (dir: string, n: string, desc: string) => { mkdirSync(path.join(dir, n), { recursive: true }); writeFileSync(path.join(dir, n, "SKILL.md"), `---\nname: ${n}\ndescription: ${desc}\n---\n`); };
+  for (const n of ["s1", "s2"]) put(s.p.skillLibrary, n, "library");
+  for (const n of ["s1", "gone", "local"]) put(path.join(s.prof, "agent", "skills"), n, "profile");
+  return s;
+};
+const containerCfg = { runtime: ["x"], image: "i", network: "n", user: "1:1", memory: "1g", pids: 1, extraArgs: [], serverTag: "t" };
+
+test("skills: 배정된 스킬은 보관함 경로로, 사본은 복사하지 않고, 손으로 넣은 것은 복사", async () => {
+  const { specOf, p } = skillSetup();
+  const logs: string[] = [];
+  const spec = await specOf({ log: (w) => logs.push(w) });
+  assert.deepEqual(spec.skills, [path.join(spec.agentDir, "skills"), path.join(p.skillLibrary, "s1"), path.join(p.skillLibrary, "s2")]);
+  assert.deepEqual(logs.filter((l) => l.includes("skill")), ['profile p1: skill "gone" skipped: 보관함에 없습니다']);
+  assert.equal(existsSync(path.join(spec.agentDir, "skills", "s1")), false);
+  assert.equal(existsSync(path.join(spec.agentDir, "skills", "gone")), false); // Review Focus 1: 사본으로 돌아가지 않는다
+  assert.equal(existsSync(path.join(spec.agentDir, "skills", "local", "SKILL.md")), true);
+  for (const d of spec.skills!.slice(1)) { assert.ok(spec.allowedRoots.includes(d)); assert.ok(!spec.fileWriteRoots!.includes(d)); }
+  assert.ok(!spec.allowedRoots.includes(p.skillLibrary)); // 보관함 전체는 열지 않는다
+});
+
+test("skills: Pi 1.5 미만은 전처럼 agent/ 전체를 복사하고 --skill이 없다", async () => {
+  const { specOf } = skillSetup({ runtimeVersion: "1.4.0", skills: ["s1"] });
+  const spec = await specOf();
+  assert.equal(spec.skills, undefined);
+  assert.equal(existsSync(path.join(spec.agentDir, "skills", "s1", "SKILL.md")), true);
+});
+
+test("skills: 컨테이너 프로파일은 스킬 폴더를 하나씩 읽기 전용으로 마운트", async () => {
+  const { startWith, load, meta, p } = skillSetup({ isolation: "container", tools: ["read"] });
+  const m = meta();
+  mkdirSync(path.join(p.sessionDir("p1", m.id), "pi"), { recursive: true });
+  const spec = await startWith({ container: containerCfg }).specFor(await load(), m);
+  const lib = spec.skills!.filter((x) => x.startsWith(p.skillLibrary));
+  assert.deepEqual(lib, [path.join(p.skillLibrary, "s1"), path.join(p.skillLibrary, "s2")]);
+  for (const d of lib) assert.deepEqual(spec.container!.mounts.find((x) => x.path === d), { path: d, readOnly: true });
+  assert.equal(spec.container!.mounts.some((x) => x.path === p.skillLibrary), false);
+});
+
+test("skills: 자유 프로파일도 같은 spec.skills를 받는다", async () => {
+  const { specOf, p } = skillSetup({ free: true });
+  const spec = await specOf({ allowFreeProfiles: true });
+  assert.equal(spec.unconfined, true);
+  assert.deepEqual(spec.skills, [path.join(spec.agentDir, "skills"), path.join(p.skillLibrary, "s1"), path.join(p.skillLibrary, "s2")]);
+});
+
+test("skills: 손으로 넣은 폴더가 없고 배정도 없으면 spec.skills가 없다", async () => {
+  const { specOf, prof } = startSetup();
+  rmSync(path.join(prof, "agent", "skills"), { recursive: true });
+  assert.equal((await specOf()).skills, undefined);
+});
+
 test("확인 카드: confirmCards가 켜지고 부모가 없으면 askUser(자유 프로파일도), 꺼졌거나 맡은 세션이거나 관리자가 주지 않으면 없음", async () => {
   const { startWith, load, meta, writeProfile } = startSetup();
   const ask = { handle: async () => "", offered: () => true };

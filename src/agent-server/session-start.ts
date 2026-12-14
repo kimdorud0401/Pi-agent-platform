@@ -9,6 +9,7 @@ import { listModelRefs } from "../shared/models.ts";
 import { paths } from "../shared/paths.ts";
 import { runtimeAtLeast15 } from "../shared/profile.ts";
 import type { Profile } from "../shared/profile.ts";
+import { assignedSkills, handSkills, readSkill, withoutSkills } from "../shared/skill-library.ts";
 import type { SessionMeta } from "../shared/types.ts";
 import type { StartSpec } from "./adapter.ts";
 import type { ContainerSetup, Mount } from "./container.ts";
@@ -85,7 +86,9 @@ export function createSessionStart(cfg: StartConfig) {
     if (unconfined) cfg.log?.(`session ${profile.name}/${meta.id} started as a free profile: no path guard, every tool`);
     await rm(agentDir, { recursive: true, force: true });
     await mkdir(runDir, { recursive: true, mode: 0o700 });
-    await cp(profile.agentDir, agentDir, { recursive: true, force: true });
+    // Assigned names are read from the library, never from a copy an older gateway left (Pi would prefer the copy), readable or not.
+    const skillNames = assignedSkills(profile);
+    await cp(profile.agentDir, agentDir, { recursive: true, force: true, filter: withoutSkills(profile.agentDir, skillNames) });
     // A subscription profile gets the dummy token and the prompt block in this copy: never through a linked agent/ into the original.
     if (profile.subscriptionRefs?.length) await assertRunCopy(agentDir);
     // The one answer to "can a prompt block be written for this profile?" (SYSTEM.md, or Pi 1.5+ with APPEND_SYSTEM.md); the run copy is final from here on.
@@ -173,6 +176,15 @@ export function createSessionStart(cfg: StartConfig) {
       const r = await readExtension(p.extensionLibrary, n);
       if (r.ok) { extPaths.push(r.path); extDirs.push(path.join(p.extensionLibrary, n)); } else cfg.log?.(`profile ${profile.name}: extension "${n}" skipped: ${r.error}`);
     }
+    // Assigned skill folders, read-only: a read root (the agent must read them) but never a write root; writing by shell is stopped by file permissions only.
+    const skillDirs: string[] = [];
+    for (const n of skillNames) {
+      const r = await readSkill(p.skillLibrary, n);
+      if (r.ok) skillDirs.push(r.path); else cfg.log?.(`profile ${profile.name}: skill "${n}" skipped: ${r.error}`);
+    }
+    allowedRoots.push(...skillDirs);
+    const hand = runtimeAtLeast15(profile.runtimeVersion) ? await handSkills(agentDir) : null;
+    const skills = [...(hand ? [hand] : []), ...skillDirs];
     let libBlock = "";
     if (libCats.length) {
       if (!promptFile) {
@@ -187,7 +199,7 @@ export function createSessionStart(cfg: StartConfig) {
         libBlock = `\n[자료 라이브러리]\nlot 말고도 아래 자료를 읽을 수 있다. 모두 읽기 전용이다. 항목 목록은 원본 폴더를 ls로 본다.\n${lines.join("\n")}\n`;
       }
     }
-    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}), ...(runDirs.length ? { pathDirs: runDirs } : {}),
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}), ...(skills.length ? { skills } : {}), ...(runDirs.length ? { pathDirs: runDirs } : {}),
       ...(askUser && profile.confirmCards && !meta.parent ? { askUser: { toolPath: ASK_TOOL_PATH, ...askUser } } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);
@@ -200,6 +212,7 @@ export function createSessionStart(cfg: StartConfig) {
       if (bundles.length) mounts.push({ path: SCRIPT_TOOL_PATH, readOnly: true });
       if (spec.askUser) mounts.push({ path: ASK_TOOL_PATH, readOnly: true });
       mounts.push(...extDirs.map((d) => ({ path: d, readOnly: true })));
+      mounts.push(...skillDirs.map((d) => ({ path: d, readOnly: true })));
       mounts.push(...libCats.flatMap((c) => [c.sourceRoot, c.outRoot]).map((d) => ({ path: d, readOnly: true })));
       for (const dir of [p.lotsRoot, p.logRoot]) {
         if (await stat(dir).then((s) => s.isDirectory(), () => false)) mounts.push({ path: dir, readOnly: true });

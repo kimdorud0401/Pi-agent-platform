@@ -35,7 +35,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 test("piArgs", () => {
   const spec = fakeSpec();
   assert.deepEqual(piArgs(spec), ["--mode", "rpc", "--session-dir", spec.sessionDir, "--session-id", "s1",
-    "--tools", "read,grep,find,ls", "--model", "internal/m", "--no-approve", "-e", spec.guardPath]);
+    "--tools", "read,grep,find,ls", "--model", "internal/m", "--no-approve", "-e", spec.guardPath, "--no-skills"]);
   assert.deepEqual(piArgs(spec, ["--fork", "f"]).slice(-2), ["--fork", "f"]);
 });
 
@@ -45,7 +45,7 @@ test("unconfined: --tools *, 가드 -e 없음, 가드 환경변수 없음; 확�
   const a = piArgs(spec);
   assert.equal(a[a.indexOf("--tools") + 1], "*");
   assert.ok(!a.includes(spec.guardPath));
-  assert.deepEqual(a.slice(a.indexOf("--no-approve") + 1), ["-e", "/code-tool.ts", "-e", "/script-tool.ts"]);
+  assert.deepEqual(a.slice(a.indexOf("--no-approve") + 1), ["-e", "/code-tool.ts", "-e", "/script-tool.ts", "--no-skills"]);
   const env = piEnv(spec);
   for (const k of ["AGENT_ALLOWED_ROOTS", "AGENT_GUARD_PATH", "AGENT_SHELL_CHECK", "AGENT_FILE_WRITE_ROOTS", "AGENT_WRITE_ROOTS"]) assert.equal(env[k], undefined, k);
   assert.equal(env.PI_CODING_AGENT_DIR, spec.agentDir);
@@ -61,7 +61,7 @@ test("free 프로파일이어도 unconfined가 없는 spec(위키 실행 등)은
   spec.profile = { ...spec.profile, free: true };
   const a = piArgs(spec);
   assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls");
-  assert.deepEqual(a.slice(-2), ["-e", spec.guardPath]);
+  assert.deepEqual(a.slice(-3), ["-e", spec.guardPath, "--no-skills"]);
   const env = piEnv(spec);
   assert.equal(env.AGENT_ALLOWED_ROOTS, spec.allowedRoots.join(path.delimiter));
   assert.equal(env.AGENT_GUARD_PATH, spec.guardPath);
@@ -71,17 +71,32 @@ test("free 프로파일이어도 unconfined가 없는 spec(위키 실행 등)은
 
 test("piArgs: 보관함 확장은 경로 차단 뒤에 -e 로 붙는다(자유 프로파일도), 없으면 그대로", () => {
   const spec = { ...fakeSpec(), extensions: ["/lib/a/a.ts", "/lib/b/node_modules/b"] };
-  assert.deepEqual(piArgs(spec).slice(-6), ["-e", spec.guardPath, "-e", "/lib/a/a.ts", "-e", "/lib/b/node_modules/b"]);
-  assert.deepEqual(piArgs({ ...spec, unconfined: true }).slice(-4), ["-e", "/lib/a/a.ts", "-e", "/lib/b/node_modules/b"]);
+  assert.deepEqual(piArgs(spec).slice(-7), ["-e", spec.guardPath, "-e", "/lib/a/a.ts", "-e", "/lib/b/node_modules/b", "--no-skills"]);
+  assert.deepEqual(piArgs({ ...spec, unconfined: true }).slice(-5), ["-e", "/lib/a/a.ts", "-e", "/lib/b/node_modules/b", "--no-skills"]);
   assert.deepEqual(piArgs(spec, ["--fork", "f"]).slice(-2), ["--fork", "f"]);
   const s = fakeSpec();
   assert.deepEqual(piArgs({ ...s, profile: { ...s.profile, extensions: ["a"] } }), piArgs(s)); // only the spec's paths count: a wiki run copies the profile
 });
 
+test("piArgs: spec.skills는 --skill로 하나씩, 확장의 -e 뒤에", () => {
+  const spec = fakeSpec();
+  const a = piArgs({ ...spec, extensions: ["/e/x.ts"], skills: ["/lib/a", "/lib/b"] });
+  assert.deepEqual(a.slice(-7), ["-e", "/e/x.ts", "--no-skills", "--skill", "/lib/a", "--skill", "/lib/b"]);
+  assert.ok(!piArgs(spec).includes("--skill"));
+});
+
+test("piArgs: Pi 1.5 이상은 늘 --no-skills, 그 아래는 --no-skills도 --skill도 없다", () => {
+  const spec = fakeSpec();
+  assert.ok(piArgs(spec).includes("--no-skills")); // spec.skills가 없어도
+  assert.ok(piArgs({ ...spec, unconfined: true }).includes("--no-skills")); // 자유 프로파일
+  const old = piArgs({ ...spec, profile: { ...spec.profile, runtimeVersion: "1.4.0" }, skills: ["/lib/a"] });
+  assert.ok(!old.includes("--no-skills") && !old.includes("--skill"));
+});
+
 test("piArgs: 플래그 false면 --no-context-files/--no-extensions/--no-mcp, 순서 고정", () => {
   const spec = fakeSpec();
   spec.profile = { ...spec.profile, piContextFiles: false, piMcp: false, piExtensions: false, mcpTools: ["codemode"] };
-  assert.deepEqual(piArgs(spec).slice(10), ["--no-approve", "--no-context-files", "--no-extensions", "--no-mcp", "-e", spec.guardPath]);
+  assert.deepEqual(piArgs(spec).slice(10), ["--no-approve", "--no-context-files", "--no-extensions", "--no-mcp", "-e", spec.guardPath, "--no-skills"]);
   assert.equal(piArgs(spec)[7], "read,grep,find,ls");
 });
 
@@ -89,7 +104,7 @@ test("piArgs: 확장 끔 + MCP 켬이면 -e builtin:mcp, codemode가 있으면 -
   const spec = fakeSpec();
   spec.profile = { ...spec.profile, piExtensions: false, piMcp: true, mcpTools: ["codemode", "tool_search", "mcp__a__*"] };
   const a = piArgs(spec);
-  assert.deepEqual(a.slice(10), ["--no-approve", "--no-extensions", "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search", "-e", spec.guardPath]);
+  assert.deepEqual(a.slice(10), ["--no-approve", "--no-extensions", "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search", "-e", spec.guardPath, "--no-skills"]);
   assert.ok(!a.includes("--no-mcp"));
   assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls,codemode,tool_search,mcp__a__*");
   spec.profile = { ...spec.profile, mcpTools: [] };
@@ -107,7 +122,7 @@ test("piArgs: piMcp가 false면 mcpTools는 --tools에 들어가지 않음", () 
 test("piArgs: tool_search만 있으면 builtin:mcp와 builtin:tool-search, codemode 없음", () => {
   const spec = fakeSpec();
   spec.profile = { ...spec.profile, piExtensions: false, piMcp: true, mcpTools: ["tool_search"] };
-  assert.deepEqual(piArgs(spec).slice(10), ["--no-approve", "--no-extensions", "-e", "builtin:mcp", "-e", "builtin:tool-search", "-e", spec.guardPath]);
+  assert.deepEqual(piArgs(spec).slice(10), ["--no-approve", "--no-extensions", "-e", "builtin:mcp", "-e", "builtin:tool-search", "-e", spec.guardPath, "--no-skills"]);
 });
 
 test("piArgs: 1.5 미만 런타임이면 손으로 적은 D-2 플래그도 Pi에 넘기지 않음", () => {
@@ -522,7 +537,7 @@ test("piArgs: codeAt이 있으면 --tools 끝에 code_at과 -e toolPath, 없으�
   const spec = fakeSpec({ codeAt: { toolPath: "/x/code-tool.ts", handle: async () => "" } });
   const a = piArgs(spec);
   assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls,code_at");
-  assert.deepEqual(a.slice(-4), ["-e", spec.guardPath, "-e", "/x/code-tool.ts"]);
+  assert.deepEqual(a.slice(-5), ["-e", spec.guardPath, "-e", "/x/code-tool.ts", "--no-skills"]);
   assert.ok(!piArgs(fakeSpec()).includes("code_at"));
 });
 
@@ -661,7 +676,7 @@ test("run_script: runScript가 있으면 --tools에 run_script와 -e toolPath, �
   const spec = fakeSpec({ runScript: { toolPath: "/x/script-tool.ts", handle: async () => "" } });
   const a = piArgs(spec);
   assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls,run_script");
-  assert.deepEqual(a.slice(-4), ["-e", spec.guardPath, "-e", "/x/script-tool.ts"]);
+  assert.deepEqual(a.slice(-5), ["-e", spec.guardPath, "-e", "/x/script-tool.ts", "--no-skills"]);
   const both = piArgs(fakeSpec({ codeAt: { toolPath: "/x/code-tool.ts", handle: async () => "" }, runScript: { toolPath: "/x/script-tool.ts", handle: async () => "" } }));
   assert.equal(both[both.indexOf("--tools") + 1], "read,grep,find,ls,code_at,run_script");
   assert.ok(!piArgs(fakeSpec()).includes("run_script"));
@@ -705,9 +720,9 @@ test("delegate: delegate가 있으면 -e toolPath(자유 세션이라 --tools는
   const spec = fakeSpec({ unconfined: true, delegate: { toolPath: "/x/delegate-tool.ts", handle: async () => "" } });
   const a = piArgs(spec);
   assert.equal(a[a.indexOf("--tools") + 1], "*");
-  assert.deepEqual(a.slice(-2), ["-e", "/x/delegate-tool.ts"]);
+  assert.deepEqual(a.slice(-3), ["-e", "/x/delegate-tool.ts", "--no-skills"]);
   const { delegate: _d, ...plain } = spec;
-  assert.deepEqual(piArgs(plain), a.slice(0, -2));
+  assert.deepEqual(piArgs(plain), [...a.slice(0, -3), "--no-skills"]);
   assert.deepEqual(piEnv(spec), piEnv(plain));
 });
 
@@ -732,10 +747,10 @@ test("ask_user: askUser가 있으면 --tools 끝에 ask_user와 -e toolPath(자�
   const askUser = { toolPath: "/x/ask-tool.ts", handle: async () => "", offered: () => true };
   const a = piArgs(fakeSpec({ askUser }));
   assert.equal(a[a.indexOf("--tools") + 1], "read,grep,find,ls,ask_user");
-  assert.deepEqual(a.slice(-4), ["-e", GUARD, "-e", "/x/ask-tool.ts"]);
+  assert.deepEqual(a.slice(-5), ["-e", GUARD, "-e", "/x/ask-tool.ts", "--no-skills"]);
   const free = piArgs(fakeSpec({ unconfined: true, askUser }));
   assert.equal(free[free.indexOf("--tools") + 1], "*");
-  assert.deepEqual(free.slice(-2), ["-e", "/x/ask-tool.ts"]);
+  assert.deepEqual(free.slice(-3), ["-e", "/x/ask-tool.ts", "--no-skills"]);
   assert.ok(!piArgs(fakeSpec()).includes("ask_user"));
 });
 

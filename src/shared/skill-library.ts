@@ -27,8 +27,8 @@ export async function readSkill(lib: string, name: string): Promise<{ ok: true; 
   return { ok: true, path: dir };
 }
 
-// Library skills a session gets: only Pi 1.5+ takes --skill (below it the profile keeps its copies as before).
-export const assignedSkills = (profile: Pick<Profile, "runtimeVersion" | "skills">): string[] => (runtimeAtLeast15(profile.runtimeVersion) ? profile.skills : []);
+// Library skills a session gets: only Pi 1.5+ takes --skill (below it the profile keeps its copies as before). A hand-edited profile.json may repeat a name.
+export const assignedSkills = (profile: Pick<Profile, "runtimeVersion" | "skills">): string[] => (runtimeAtLeast15(profile.runtimeVersion) ? [...new Set(profile.skills)] : []);
 
 // fs.cp filter: leaves out <agentDir>/skills/<name> (and below) for the assigned names, copies the rest. Pi prefers an agent/skills copy of the same name.
 export const withoutSkills = (agentDir: string, names: string[]) => (src: string): boolean => {

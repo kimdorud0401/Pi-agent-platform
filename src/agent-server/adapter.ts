@@ -25,6 +25,7 @@ export type StartSpec = {
   secretEnv?: Record<string, string>;
   pathDirs?: string[]; // run paths as real paths, checked at this start (confinement.ts); only session-start.ts sets it (a lot wiki run gets none)
   extensions?: string[]; // absolute paths of the profile's extension library entries, each passed with -e; only session-start.ts sets it (a lot wiki run copies the profile but not this)
+  skills?: string[]; // absolute skill folders, each passed with --skill after --no-skills (Pi 1.5+): the run copy's agent/skills, then assigned library skills; set by session-start.ts and wiki.ts
   container?: { config: ContainerConfig; mounts: Mount[]; log?: (warning: string) => void }; // log: failed runtime calls
 };
 // One turn's usage: deltas of Pi's session-cumulative totals; inputTokens includes cache read/write. contextPct null: unknown (e.g. right after a compaction).

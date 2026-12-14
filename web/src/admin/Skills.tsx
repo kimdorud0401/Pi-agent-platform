@@ -7,7 +7,7 @@ import { PageHeader } from "../ui.tsx";
 
 export type Skill = { name: string; description: string; files: number; bytes: number; updatedAt: string; valid: boolean; error?: string; usedBy: string[] };
 type Detail = { name: string; description: string; files: { path: string; bytes: number }[]; skillMd: string };
-type PutResult = { ok: true; created: boolean; rewritten: string[]; failed: { profile: string; error: string }[] };
+type PutResult = { ok: true; created: boolean };
 const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1_048_576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1_048_576).toFixed(1)} MB`);
 
 export function Skills() {
@@ -34,8 +34,7 @@ export function Skills() {
     setBusy(true);
     try {
       const x = await api<PutResult>(`/v1/admin/skills/${encodeURIComponent(r.name)}`, { method: "PUT", body: { files: r.files } });
-      if (x.failed.length) setErr(`저장했지만 다음 프로파일의 사본을 갱신하지 못했습니다: ${x.failed.map((f) => `${f.profile} (${f.error})`).join(", ")}. 다시 올리면 재시도합니다.`);
-      else setMsg(`${x.created ? "등록" : "교체"}했습니다: ${r.name}${x.rewritten.length ? ` (사본 갱신: ${x.rewritten.join(", ")}) — 실행 중인 세션에는 다음 시작 때 반영됩니다` : ""}`);
+      setMsg(x.created ? `등록했습니다: ${r.name}` : `교체했습니다: ${r.name}. 배정한 프로파일에는 다음에 시작하는 세션부터 반영됩니다`);
       setPicked([]); setName(""); setView(null); await reload();
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };

@@ -71,3 +71,27 @@ test("명령 목록: 로컬 경로 패키지의 스킬(문자열·객체·manife
   put(path.join(ag, "settings.json"), "{ bad json");
   assert.deepEqual((await e.call("GET", U, e.k.admin)).json.map((c: any) => c.name), ["skill:mine"]);
 });
+
+test("명령 목록: 배정된 스킬은 보관함에서 읽고, 같은 이름의 남은 사본은 쓰지 않으며, 손으로 둔 스킬은 그대로 나온다", async () => {
+  const e = await mkEnv();
+  addProfile(e, "m", { runtimeVersion: "1.5.2", skills: ["s1", "gone"] });
+  const ag = path.join(e.p.profileDir("m"), "agent");
+  const put = (f: string, text: string) => { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, text); };
+  put(path.join(e.p.skillLibrary, "s1", "SKILL.md"), "---\nname: s1\ndescription: from library\n---\n");
+  put(path.join(ag, "skills", "s1", "SKILL.md"), "---\nname: s1\ndescription: old copy\n---\n");
+  put(path.join(ag, "skills", "local", "SKILL.md"), skill("local"));
+  const skills = (await e.call("GET", U, e.k.admin)).json.filter((c: any) => c.kind === "skill");
+  assert.deepEqual(skills, [{ name: "skill:local", description: "Does local", kind: "skill" }, { name: "skill:s1", description: "from library", kind: "skill" }]);
+});
+
+test("명령 목록: 배정된 스킬과 이름이 같은 패키지의 스킬은 한 번만 나온다", async () => {
+  const e = await mkEnv();
+  addProfile(e, "m", { runtimeVersion: "1.5.2", skills: ["s1"] });
+  const ag = path.join(e.p.profileDir("m"), "agent");
+  const put = (f: string, text: string) => { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, text); };
+  const pkg = path.join(e.p.profileDir("m"), "..", "pkg");
+  put(path.join(e.p.skillLibrary, "s1", "SKILL.md"), "---\nname: s1\ndescription: from library\n---\n");
+  put(path.join(pkg, "skills", "s1", "SKILL.md"), skill("s1"));
+  put(path.join(ag, "settings.json"), JSON.stringify({ packages: [pkg] }));
+  assert.deepEqual((await e.call("GET", U, e.k.admin)).json, [{ name: "skill:s1", description: "from library", kind: "skill" }]);
+});

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { paths } from "../../src/shared/paths.ts";
-import { checkSkillFiles, parseSkillMd, seedDefaultSkills, syncProfileSkills } from "../../src/gateway/skills.ts";
+import { checkSkillFiles, dropSkillCopies, parseSkillMd, seedDefaultSkills } from "../../src/gateway/skills.ts";
 import { addProfile, dirs, mkEnv } from "./env.ts";
 
 type Env = Awaited<ReturnType<typeof mkEnv>>;
@@ -86,30 +86,93 @@ test("SKILL.md 머리말: name·description 없음, 이름 불일치, 연속 하
   assert.throws(() => checkSkillFiles("s", []), /1~2000/);
 });
 
-test("프로파일 선택: 복사, 해제하면 그 폴더만 삭제, 손으로 둔 폴더 유지, 같은 이름이면 409", async () => {
+test("프로파일 선택: 복사하지 않고 profile.json에 이름만 적는다, 해제하면 칸이 빠진다", async () => {
   const e = await setup();
   await e.call("PUT", `${U}/one`, e.k.admin, body("one", [f("s/x.sh", "x")]));
-  await e.call("PUT", `${U}/two`, e.k.admin, body("two"));
   const sk = path.join(e.p.profileDir("m"), "agent", "skills");
   mkdirSync(path.join(sk, "mine"), { recursive: true }); writeFileSync(path.join(sk, "mine", "SKILL.md"), "hand");
-  mkdirSync(path.join(sk, "two"), { recursive: true });
   const P = "/v1/admin/profiles/m/skills";
-  assert.equal((await e.call("PUT", P, e.k.admin, { skills: ["one", "two"] })).status, 409);
-  assert.equal(existsSync(path.join(sk, "one")), false, "nothing copied on a 409");
   assert.equal((await e.call("PUT", P, e.k.admin, { skills: ["nope"] })).status, 400);
   assert.equal((await e.call("PUT", P, e.k.admin, { skills: ["one"] })).status, 200);
-  assert.equal(readFileSync(path.join(sk, "one", "s", "x.sh"), "utf8"), "x");
-  const g = (await e.call("GET", "/v1/admin/profiles/m", e.k.admin)).json;
-  assert.deepEqual([g.skills, g.localSkills], [["one"], ["mine", "two"]]);
   assert.deepEqual(pjOf(e).skills, ["one"]);
+  assert.equal(existsSync(path.join(sk, "one")), false);
+  const g = (await e.call("GET", "/v1/admin/profiles/m", e.k.admin)).json;
+  assert.deepEqual([g.skills, g.localSkills], [["one"], ["mine"]]);
   assert.deepEqual((await e.call("GET", U, e.k.admin)).json.find((x: any) => x.name === "one").usedBy, ["m"]);
   assert.equal((await e.call("PUT", P, e.k.admin, { skills: [] })).status, 200);
-  assert.equal(existsSync(path.join(sk, "one")), false);
-  assert.equal(existsSync(path.join(sk, "mine", "SKILL.md")), true);
+  assert.equal("skills" in pjOf(e), false);
+  assert.equal(readFileSync(path.join(sk, "mine", "SKILL.md"), "utf8"), "hand");
+});
+
+test("프로파일 선택: 손으로 둔 같은 이름의 폴더가 있으면 새 배정은 409, 폴더는 그대로", async () => {
+  const e = await setup();
+  await e.call("PUT", `${U}/one`, e.k.admin, body("one"));
+  const own = path.join(e.p.profileDir("m"), "agent", "skills", "one");
+  mkdirSync(own, { recursive: true }); writeFileSync(path.join(own, "SKILL.md"), "hand");
+  const r = await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: ["one"] });
+  assert.deepEqual([r.status, r.json.error], [409, "agent/skills/one already exists and is not from the library"]);
+  assert.equal(readFileSync(path.join(own, "SKILL.md"), "utf8"), "hand");
   assert.equal("skills" in pjOf(e), false);
 });
 
-test("서로 다른 선택 두 개를 동시에 저장하면 하나만 성공하고 agent/skills는 profile.json과 같다", async () => {
+test("프로파일 선택: 남은 사본은 저장할 때 지워지고(바뀐 것이 없어도), 손으로 둔 다른 폴더는 남는다", async () => {
+  const e = await setup();
+  await e.call("PUT", `${U}/s1`, e.k.admin, body("s1"));
+  await e.call("PUT", `${U}/s2`, e.k.admin, body("s2"));
+  const dir = e.p.profileDir("m"), sk = path.join(dir, "agent", "skills");
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pjOf(e), skills: ["s1", "s2"] }));
+  for (const n of ["s1", "s2", "local"]) { mkdirSync(path.join(sk, n, "d"), { recursive: true }); writeFileSync(path.join(sk, n, "SKILL.md"), md(n)); }
+  const P = "/v1/admin/profiles/m/skills";
+  assert.equal((await e.call("PUT", P, e.k.admin, { skills: ["s1"] })).status, 200);
+  assert.deepEqual(readdirSync(sk), ["local"]);
+  assert.deepEqual(pjOf(e).skills, ["s1"]);
+  mkdirSync(path.join(sk, "s1")); // an older gateway copied it again
+  assert.equal((await e.call("PUT", P, e.k.admin, { skills: ["s1"] })).status, 200);
+  assert.deepEqual(readdirSync(sk), ["local"]);
+});
+
+test("프로파일 선택: 남은 사본을 지우지 못하면 profile.json은 그대로다", { skip: process.platform === "win32" && "a read-only parent does not stop removal on Windows" }, async () => {
+  const e = await setup();
+  await e.call("PUT", `${U}/s1`, e.k.admin, body("s1"));
+  const dir = e.p.profileDir("m"), sk = path.join(dir, "agent", "skills");
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pjOf(e), skills: ["s1"] }));
+  mkdirSync(path.join(sk, "s1"), { recursive: true }); writeFileSync(path.join(sk, "s1", "SKILL.md"), md("s1"));
+  chmodSync(sk, 0o555);
+  try {
+    const r = await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: [] });
+    assert.ok(r.status >= 500, r.text);
+    assert.deepEqual(pjOf(e).skills, ["s1"]);
+  } finally { chmodSync(sk, 0o755); }
+});
+
+test("프로파일 선택: 읽기 전용인 남은 사본(폴더 0o555)도 지워진다", async () => {
+  const e = await setup();
+  await e.call("PUT", `${U}/s1`, e.k.admin, body("s1"));
+  const dir = e.p.profileDir("m"), copy = path.join(dir, "agent", "skills", "s1");
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pjOf(e), skills: ["s1"] }));
+  mkdirSync(path.join(copy, "scripts"), { recursive: true });
+  writeFileSync(path.join(copy, "SKILL.md"), md("s1")); writeFileSync(path.join(copy, "scripts", "a.sh"), "x");
+  for (const x of [path.join(copy, "scripts", "a.sh"), path.join(copy, "SKILL.md")]) chmodSync(x, 0o444);
+  for (const x of [path.join(copy, "scripts"), copy]) chmodSync(x, 0o555);
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: ["s1"] })).status, 200);
+  assert.equal(existsSync(copy), false);
+});
+
+test("프로파일 선택: 남은 사본 자리가 링크이면 링크만 지우고 가리키는 폴더는 그대로다", async (t) => {
+  const e = await setup();
+  await e.call("PUT", `${U}/s1`, e.k.admin, body("s1"));
+  const dir = e.p.profileDir("m"), sk = path.join(dir, "agent", "skills");
+  const out = path.join(e.root, "outside");
+  mkdirSync(out, { recursive: true }); writeFileSync(path.join(out, "keep.txt"), "k");
+  mkdirSync(sk, { recursive: true });
+  try { symlinkSync(out, path.join(sk, "s1"), "junction"); } catch { t.skip("symlink not permitted"); return; }
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pjOf(e), skills: ["s1"] }));
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: ["s1"] })).status, 200);
+  assert.equal(existsSync(path.join(sk, "s1")), false);
+  assert.equal(readFileSync(path.join(out, "keep.txt"), "utf8"), "k");
+});
+
+test("서로 다른 선택 두 개를 동시에 저장하면 하나만 성공하고 아무것도 복사하지 않는다", async () => {
   const e = await setup();
   await e.call("PUT", `${U}/one`, e.k.admin, body("one"));
   await e.call("PUT", `${U}/two`, e.k.admin, body("two"));
@@ -117,18 +180,19 @@ test("서로 다른 선택 두 개를 동시에 저장하면 하나만 성공하
   const rs = await Promise.all([e.call("PUT", P, e.k.admin, { skills: ["one"] }), e.call("PUT", P, e.k.admin, { skills: ["two"] })]);
   assert.deepEqual(rs.map((r) => r.status).sort(), [200, 409]);
   assert.match(rs.find((r) => r.status === 409)!.json.error, /changed meanwhile/);
+  assert.equal(pjOf(e).skills.length, 1);
   const sk = path.join(e.p.profileDir("m"), "agent", "skills");
-  assert.deepEqual(readdirSync(sk).filter((n) => !n.startsWith(".")), pjOf(e).skills);
+  assert.deepEqual(existsSync(sk) ? readdirSync(sk) : [], []);
 });
 
-test("갱신하면 사본이 바뀌고 rewritten에 나옴, 쓰이는 스킬 삭제는 409", async () => {
+test("다시 올려도 프로파일은 건드리지 않고 응답은 {ok, created}, 쓰이는 스킬 삭제는 409", async () => {
   const e = await setup();
   await e.call("PUT", `${U}/one`, e.k.admin, body("one", [f("a.txt", "v1")]));
   await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: ["one"] });
+  const before = readdirSync(e.p.profileDir("m"), { recursive: true }).sort();
   const r = await e.call("PUT", `${U}/one`, e.k.admin, body("one", [f("b.txt", "v2")]));
-  assert.deepEqual([r.json.rewritten, r.json.failed], [["m"], []]);
-  const copy = path.join(e.p.profileDir("m"), "agent", "skills", "one");
-  assert.deepEqual(readdirSync(copy).sort(), ["SKILL.md", "b.txt"]);
+  assert.deepEqual(r.json, { ok: true, created: false });
+  assert.deepEqual(readdirSync(e.p.profileDir("m"), { recursive: true }).sort(), before);
   const d = await e.call("DELETE", `${U}/one`, e.k.admin);
   assert.deepEqual([d.status, d.json.usedBy], [409, ["m"]]);
   await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: [] });
@@ -153,26 +217,12 @@ test("손으로 둔 잘못된 폴더는 valid:false, 선택 불가; 1.5 미만 4
   assert.equal((await e.call("PUT", `${U}/x`, e.k.alice, body("x"))).status, 403);
 });
 
-test("I1: 복사 도중 실패하면 새로 만든 폴더를 지워서 다시 저장하면 성공", async () => {
-  const e = await setup();
-  await e.call("PUT", `${U}/a`, e.k.admin, body("a"));
-  await e.call("PUT", `${U}/b`, e.k.admin, body("b"));
-  let n = 0; // 1-2: validation walks, 3: copy of a, 4: copy of b (made to fail)
-  const flaky = { ...e.p, get skillLibrary() { return ++n >= 4 ? path.join(e.root, "gone") : e.p.skillLibrary; } } as typeof e.p;
-  const dir = e.p.profileDir("m");
-  await assert.rejects(syncProfileSkills(dir, flaky, ["a", "b"], []));
-  const sk = path.join(dir, "agent", "skills");
-  assert.deepEqual(existsSync(sk) ? readdirSync(sk) : [], []);
-  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: ["a", "b"] })).status, 200);
-  assert.deepEqual(readdirSync(sk).sort(), ["a", "b"]);
-});
-
 test("I2: profile.json의 잘못된 스킬 이름은 파일시스템에 닿지 않는다", async () => {
   const e = await setup();
   const dir = e.p.profileDir("m");
   const before = readdirSync(path.join(dir, "agent")).sort();
-  await assert.rejects(syncProfileSkills(dir, e.p, [], [".."]), /invalid skill name/);
-  await assert.rejects(syncProfileSkills(dir, e.p, ["../auth"], []), /invalid skill name/);
+  await assert.rejects(dropSkillCopies(dir, [".."]), /invalid skill name/);
+  await assert.rejects(dropSkillCopies(dir, ["../auth"]), /invalid skill name/);
   assert.deepEqual(readdirSync(path.join(dir, "agent")).sort(), before);
   // raw editor and routes: a bad name in skills is refused or ignored
   const pj = pjOf(e);

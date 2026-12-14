@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
@@ -7,7 +7,7 @@ import { assertName, DEVICE_RE } from "../shared/names.ts";
 import type { paths } from "../shared/paths.ts";
 import { packageSkillRoots } from "../shared/skill-library.ts";
 import type { AdminHelpers } from "./admin.ts";
-import { fanOut, profileLock, profilesUsing } from "./profile-refs.ts";
+import { profileLock, profilesUsing } from "./profile-refs.ts";
 
 type Paths = ReturnType<typeof paths>;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -105,40 +105,25 @@ const exists = (f: string) => lstat(f).then(() => true, (e) => { if (e?.code !==
 const okName = (n: unknown): n is string => typeof n === "string" && n.length <= 64 && NAME_RE.test(n);
 export const validNames = (v: unknown): string[] => (Array.isArray(v) ? v.filter(okName) : []); // profile.json is read raw: nothing else may reach rm/cp
 
-// Copies library skills into <dir>/agent/skills; returns the names it newly created (not in prev).
-// Each copy goes to a dot folder (Pi skips those) and is renamed into place; on failure the new names are removed again, so a re-save succeeds.
-// shortcut: remove + rename is not atomic, so a Pi process starting in that instant may miss a skill; an upload of the same skill racing this copy can fail it (retry). Admin-only, rare.
-export async function syncProfileSkills(dir: string, p: Paths, next: string[], prev: string[]): Promise<string[]> {
-  for (const n of [...next, ...prev]) if (!okName(n)) throw bad(`invalid skill name "${String(n).slice(0, 80)}"`, 400);
-  const base = join(dir, "agent", "skills");
-  const l = await lstat(base).catch((e) => { if (e?.code !== "ENOENT") throw e; return null; });
-  if (l && (l.isSymbolicLink() || !l.isDirectory())) throw bad("agent/skills is not a regular folder; fix it on NFS", 422);
-  for (const n of next) {
-    if (!prev.includes(n) && (await exists(join(base, n)))) throw bad(`agent/skills/${n} already exists and is not from the library`, 409);
-    const w = await walk(join(p.skillLibrary, n));
-    if (w.error) throw bad(`${n}: ${w.error}`, 422);
-  }
-  await mkdir(base, { recursive: true });
-  for (const n of prev) if (!next.includes(n)) await rm(join(base, n), { recursive: true, force: true });
-  const created: string[] = [];
-  const tmp = join(base, `.tmp-${randomUUID()}`);
-  try {
-    for (const n of next) {
-      await rm(tmp, { recursive: true, force: true });
-      await cp(join(p.skillLibrary, n), tmp, { recursive: true });
-      await rm(join(base, n), { recursive: true, force: true });
-      if (!prev.includes(n)) created.push(n);
-      await rename(tmp, join(base, n));
-    }
-  } catch (e) {
-    await rm(tmp, { recursive: true, force: true }).catch(() => {});
-    await undoSkills(dir, created);
-    throw e;
-  } finally { await rm(tmp, { recursive: true, force: true }).catch(() => {}); }
-  return created;
+// Removes a folder whose subfolders may be read-only (Linux needs write on a folder to delete in it). A link or file is removed itself,
+// so the permissions of what a link points to are never changed.
+export async function rmTree(dir: string): Promise<void> {
+  const st = await lstat(dir).catch((e) => { if (e?.code !== "ENOENT") throw e; return null; });
+  if (!st) return;
+  if (!st.isDirectory()) return rm(dir, { force: true });
+  const writable = async (d: string): Promise<void> => {
+    await chmod(d, 0o755).catch(() => {}); // rm reports the real error
+    for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) if (e.isDirectory()) await writable(join(d, e.name));
+  };
+  await writable(dir);
+  await rm(dir, { recursive: true, force: true });
 }
-// Removes names this call created (never one that was already in profile.json).
-export const undoSkills = async (dir: string, created: string[]) => { for (const n of created) if (okName(n)) await rm(join(dir, "agent", "skills", n), { recursive: true, force: true }).catch(() => {}); };
+
+// Copies an older gateway left in <dir>/agent/skills for these assigned names.
+export async function dropSkillCopies(dir: string, names: string[]): Promise<void> {
+  for (const n of names) if (!okName(n)) throw bad(`invalid skill name "${String(n).slice(0, 80)}"`, 400);
+  for (const n of names) await rmTree(join(dir, "agent", "skills", n));
+}
 
 // Folders in agent/skills that the library did not put there.
 export async function localSkills(dir: string, skills: string[]): Promise<string[]> {
@@ -279,11 +264,7 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     const final = join(lib, name), had = await exists(final);
     if (!had && (await names()).length >= MAX_SKILLS) throw fail(409, `at most ${MAX_SKILLS} skills in the library`);
     await installSkill(lib, name, files, had);
-    const users = (await profilesUsing(p, "skills")).uses.filter((u) => u.values.includes(name));
-    const r = await fanOut(users.map((u) => u.profile), async (profile) => {
-      await syncProfileSkills(p.profileDir(profile), p, [name], [name]); // only the uploaded skill
-    });
-    return { ok: true, created: !had, ...r };
+    return { ok: true, created: !had };
   });
 
   v1.delete<{ Params: { name: string } }>("/admin/skills/:name", opts(), async (req, reply) => {
@@ -315,15 +296,17 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     const have = await names();
     for (const n of next) if (!NAME_RE.test(n) || !have.includes(n) || !(await inspect(n)).valid) throw fail(400, `unknown skill "${n}"`);
     const prev = validNames(pj.skills);
-    const created = await syncProfileSkills(dir, p, next, prev);
-    // The slow copy above ran outside the lock, from `prev`. profile.json is read again inside it: a save made meanwhile is kept, and this one backs out.
-    try {
-      await profileLock(dir, async () => {
-        const { skills: now, ...rest } = await readPj();
-        if (JSON.stringify(validNames(now)) !== JSON.stringify(prev)) throw fail(409, "profile skills changed meanwhile; save again");
-        await writeJson(pjFile, next.length ? { ...rest, skills: next } : rest);
-      });
-    } catch (e) { await undoSkills(dir, created); throw e; }
+    const base = join(dir, "agent", "skills");
+    const l = await lstat(base).catch((e) => { if (e?.code !== "ENOENT") throw e; return null; });
+    if (l && (l.isSymbolicLink() || !l.isDirectory())) throw fail(422, "agent/skills is not a regular folder; fix it on NFS");
+    for (const n of next) if (!prev.includes(n) && (await exists(join(base, n)))) throw fail(409, `agent/skills/${n} already exists and is not from the library`);
+    // Before profile.json: a copy left of a name taken off would otherwise read as a hand-placed skill. Outside the lock, as the copy was.
+    await dropSkillCopies(dir, prev);
+    await profileLock(dir, async () => {
+      const { skills: now, ...rest } = await readPj();
+      if (JSON.stringify(validNames(now)) !== JSON.stringify(prev)) throw fail(409, "profile skills changed meanwhile; save again");
+      await writeJson(pjFile, next.length ? { ...rest, skills: next } : rest);
+    });
     return { ok: true };
   });
 }

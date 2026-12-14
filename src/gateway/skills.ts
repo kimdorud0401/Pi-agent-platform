@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { readJson, writeJson } from "../shared/json-file.ts";
 import { assertName, DEVICE_RE } from "../shared/names.ts";
@@ -322,7 +322,9 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
     if (l && (l.isSymbolicLink() || !l.isDirectory())) throw fail(422, "agent/skills is not a regular folder; fix it on NFS");
     for (const n of next) if (!prev.includes(n) && (await exists(join(base, n)))) throw fail(409, `agent/skills/${n} already exists and is not from the library`);
     // Before profile.json: a copy left of a name taken off would otherwise read as a hand-placed skill. Outside the lock, as the copy was.
-    await dropSkillCopies(dir, prev);
+    // A linked agent/ would aim the delete at another profile's folder: skip it then (the save still works; sessions ignore a leftover copy of an assigned name).
+    const rel = l ? relative(await realpath(dir), await realpath(base)) : "";
+    if (!rel.startsWith("..") && !isAbsolute(rel)) await dropSkillCopies(dir, prev);
     await profileLock(dir, async () => {
       const { skills: now, ...rest } = await readPj();
       if (JSON.stringify(validNames(now)) !== JSON.stringify(prev)) throw fail(409, "profile skills changed meanwhile; save again");

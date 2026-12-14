@@ -172,6 +172,19 @@ test("프로파일 선택: 남은 사본 자리가 링크이면 링크만 지우
   assert.equal(readFileSync(path.join(out, "keep.txt"), "utf8"), "k");
 });
 
+test("프로파일 선택: agent 폴더가 다른 프로파일 agent로의 링크이면 그쪽 폴더는 지우지 않고 저장은 성공한다", async (t) => {
+  const e = await setup();
+  await e.call("PUT", `${U}/s1`, e.k.admin, body("s1"));
+  const dir = e.p.profileDir("m"), other = path.join(e.root, "other-agent");
+  mkdirSync(path.join(other, "skills", "s1"), { recursive: true }); writeFileSync(path.join(other, "skills", "s1", "hand.txt"), "k");
+  rmSync(path.join(dir, "agent"), { recursive: true, force: true });
+  try { symlinkSync(other, path.join(dir, "agent"), "junction"); } catch { t.skip("symlink not permitted"); return; }
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pjOf(e), skills: ["s1"] }));
+  assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: [] })).status, 200);
+  assert.equal(readFileSync(path.join(other, "skills", "s1", "hand.txt"), "utf8"), "k");
+  assert.deepEqual(pjOf(e).skills, undefined);
+});
+
 test("서로 다른 선택 두 개를 동시에 저장하면 하나만 성공하고 아무것도 복사하지 않는다", async () => {
   const e = await setup();
   await e.call("PUT", `${U}/one`, e.k.admin, body("one"));

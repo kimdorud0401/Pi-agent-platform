@@ -164,13 +164,29 @@ test("실제 Pi: settings.json의 로컬 패키지가 가져온 스킬은 --no-s
     writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "local-pkg", version: "1.0.0" }));
     skill(path.join(pkg, "skills"), "pkg-skill");
     writeFileSync(path.join(e.agent, "settings.json"), JSON.stringify({ packages: [pkg] }));
-    assert.ok("skill:pkg-skill" in (await e.skills((s) => noNoSkills(piArgs(s)))));
+    // Baseline without --no-skills and without any --skill, so this passes only if Pi found the package itself.
+    assert.ok("skill:pkg-skill" in (await e.skills(({ skills: _p, ...s }) => noNoSkills(piArgs(s)))));
     // Observed on Pi 1.8.0 and 1.5.0: --no-skills drops a settings package's skills too, so they must be passed again with --skill.
     const { skills: _s, ...noSkill } = await e.spec();
     const bare = await e.skills(() => piArgs(noSkill)); // --no-skills and no --skill at all
     assert.ok(!("skill:pkg-skill" in bare), JSON.stringify(bare));
     const back = await e.skills(); // specFor passes the package's skill root with --skill
     assert.ok("skill:pkg-skill" in back, JSON.stringify(back));
+  } finally { e.done(); }
+});
+
+test("실제 Pi: 패키지의 skills 거르기에 패키지 기준 폴더 경로 하나를 적으면 Pi도 그 스킬만 싣고, 우리가 넘기는 것도 그 하나다", T, async () => {
+  const e = setup();
+  try {
+    const pkg = path.join(e.root, "pkg");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "local-pkg", version: "1.0.0" }));
+    for (const n of ["pkg-one", "pkg-two"]) skill(path.join(pkg, "skills"), n);
+    writeFileSync(path.join(e.agent, "settings.json"), JSON.stringify({ packages: [{ source: pkg, skills: ["skills/pkg-one"] }] }));
+    const pi = await e.skills(({ skills: _p, ...s }) => noNoSkills(piArgs(s)));
+    assert.deepEqual(Object.keys(pi).filter((k) => k.startsWith("skill:pkg-")), ["skill:pkg-one"], JSON.stringify(pi)); // home-skill is there too without --no-skills
+    const ours = await e.skills();
+    assert.deepEqual(Object.keys(ours), ["skill:pkg-one"], JSON.stringify(ours));
   } finally { e.done(); }
 });
 

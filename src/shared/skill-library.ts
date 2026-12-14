@@ -39,10 +39,11 @@ export const withoutSkills = (agentDir: string, names: string[]) => (src: string
 
 // Skill roots of Pi packages that <agentDir>/settings.json lists by absolute local path: --no-skills drops a package's skills (Pi 1.5.0 and 1.8.0),
 // so the agent server passes these again with --skill; the gateway's packageSkills scans the same roots for the "/" menu. Reads files only, never follows links, never throws.
-// shortcut: only absolute local sources (npm:/git:/URL/relative need an install Pi did); `skills` filters other than [] are ignored (all of the root);
+// shortcut: only absolute local sources (npm:/git:/URL/relative need an install Pi did);
 //   manifest `pi.skills` globs and file entries are skipped (plain folders only); at most 20 packages; a bad package is skipped silently.
-export async function packageSkillRoots(agentDir: string): Promise<{ package: string; roots: string[] }[]> {
-  const out: { package: string; roots: string[] }[] = [];
+//   A non-empty `skills` filter: Pi matches its entries as patterns, so only package-relative skill folders written as is (skills/a) are passed, any pattern entry drops the package (note); never more than Pi.
+export async function packageSkillRoots(agentDir: string): Promise<{ package: string; roots: string[]; note?: string }[]> {
+  const out: { package: string; roots: string[]; note?: string }[] = [];
   const settings = await readJson<any>(join(agentDir, "settings.json")).catch(() => null);
   const entries: unknown[] = Array.isArray(settings?.packages) ? settings.packages : [];
   const isDir = async (f: string) => (await lstat(f).catch(() => null))?.isDirectory() === true;
@@ -71,7 +72,18 @@ export async function packageSkillRoots(agentDir: string): Promise<{ package: st
       if (rel.startsWith("..") || isAbsolute(rel) || !(await plain(src, rel))) continue;
       roots.push(join(src, rel));
     }
-    out.push({ package: typeof manifest?.name === "string" && manifest.name ? manifest.name.slice(0, 100) : basename(src), roots });
+    const filter: unknown[] = obj && Array.isArray(x.skills) ? x.skills : [];
+    let picked = roots, note: string | undefined;
+    if (filter.length) {
+      picked = [];
+      if (!filter.every((e) => typeof e === "string" && !/^[!+\-#]|[*?[\]{}()]/.test(e))) note = "skills 거르기에 패턴이 있어 이 패키지의 스킬은 싣지 않습니다";
+      else for (const e of filter as string[]) {
+        const rel = relative(src, resolve(src, e)), p = join(src, rel);
+        const md = await lstat(join(p, "SKILL.md")).catch(() => null);
+        if (rel.split(sep).join("/") === e && roots.some((r) => p === r || p.startsWith(r + sep)) && (await plain(src, rel)) && md?.isFile()) picked.push(p);
+      }
+    }
+    out.push({ package: typeof manifest?.name === "string" && manifest.name ? manifest.name.slice(0, 100) : basename(src), roots: picked, ...(note ? { note } : {}) });
   }
   return out;
 }

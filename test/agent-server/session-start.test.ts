@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, lstatSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -358,7 +358,7 @@ test("code_pr: pr 폴더를 못 만들면 그 저장소의 PR만 빠지고 code_
   assert.ok(logs.some((l) => l.includes("r1") && l.includes("skipped")), String(logs));
 });
 
-test("A3: a subscription profile whose agent folder is a link is refused right after the copy; the original gets no prompt block", async (t) => {
+test("A3: a subscription profile whose agent folder is a link starts from a real copy; the original gets no prompt block", async (t) => {
   const { specFor, load, meta, prof, writeProfile } = startSetup();
   const orig = mkdtempSync(path.join(tmpdir(), "ss-orig-"));
   dirs.push(orig);
@@ -366,14 +366,9 @@ test("A3: a subscription profile whose agent folder is a link is refused right a
   rmSync(path.join(prof, "agent"), { recursive: true });
   try { symlinkSync(orig, path.join(prof, "agent"), "junction"); } catch { return void t.skip("cannot create a directory link"); }
   writeProfile({ subscriptionRefs: ["anthropic/claude-a"] });
-  let err: unknown;
-  try { await specFor(await load(), meta()); } catch (e) { err = e; }
-  if ((err as any)?.code === "EPERM") return void t.skip("cp cannot copy the link on this platform");
-  assert.ok(err instanceof AgentStartError, String(err));
+  const spec = await specFor(await load(), meta());
+  assert.equal(statSync(spec.agentDir).isDirectory() && lstatSync(spec.agentDir).isSymbolicLink(), false);
   assert.equal(readFileSync(path.join(orig, "SYSTEM.md"), "utf8"), "base");
-  // Without subscriptionRefs the start is what it was before this check.
-  writeProfile({});
-  await specFor(await load(), meta());
 });
 
 // A library entry as the gateway writes it: meta.json plus its entry.
@@ -460,6 +455,18 @@ test("skills: 배정된 스킬은 보관함 경로로, 사본은 복사하지 �
   assert.ok(!spec.allowedRoots.includes(p.skillLibrary)); // 보관함 전체는 열지 않는다
 });
 
+test("skills: agent 폴더가 링크여도 배정된 이름의 남은 사본은 실행 폴더로 복사하지 않는다", async (t) => {
+  const { specOf, prof } = skillSetup();
+  const orig = mkdtempSync(path.join(tmpdir(), "ss-orig-"));
+  dirs.push(orig);
+  cpSync(path.join(prof, "agent"), orig, { recursive: true });
+  rmSync(path.join(prof, "agent"), { recursive: true });
+  try { symlinkSync(orig, path.join(prof, "agent"), "junction"); } catch { return void t.skip("cannot create a directory link"); }
+  const spec = await specOf();
+  assert.equal(existsSync(path.join(spec.agentDir, "skills", "s1")), false);
+  assert.equal(existsSync(path.join(spec.agentDir, "skills", "local", "SKILL.md")), true);
+});
+
 test("skills: Pi 1.5 미만은 전처럼 agent/ 전체를 복사하고 --skill이 없다", async () => {
   const { specOf } = skillSetup({ runtimeVersion: "1.4.0", skills: ["s1"] });
   const spec = await specOf();
@@ -500,6 +507,22 @@ test("skills: settings.json의 로컬 패키지의 스킬 뿌리가 spec.skills 
   mkdirSync(path.join(p.sessionDir("p1", m.id), "pi"), { recursive: true });
   const ct = await startWith({ container: containerCfg }).specFor(await load(), m);
   assert.ok(!ct.skills!.includes(path.join(pkg, "skills")), String(ct.skills));
+});
+
+test("skills: 패키지의 skills 거르기: 평범한 폴더 경로 하나는 그 스킬만, 패턴이 있으면 하나도 싣지 않고 log 한 줄", async () => {
+  const { specOf, p, prof } = skillSetup();
+  const pkg = mkdtempSync(path.join(tmpdir(), "ss-pkg-"));
+  dirs.push(pkg);
+  for (const n of ["a", "b"]) { mkdirSync(path.join(pkg, "skills", n), { recursive: true }); writeFileSync(path.join(pkg, "skills", n, "SKILL.md"), `---\nname: ${n}\ndescription: d\n---\n`); }
+  const head = (spec: { agentDir: string }) => [path.join(spec.agentDir, "skills"), path.join(p.skillLibrary, "s1"), path.join(p.skillLibrary, "s2")];
+  writeFileSync(path.join(prof, "agent", "settings.json"), JSON.stringify({ packages: [{ source: pkg, skills: ["skills/a"] }] }));
+  const one = await specOf();
+  assert.deepEqual(one.skills, [...head(one), path.join(pkg, "skills", "a")]);
+  writeFileSync(path.join(prof, "agent", "settings.json"), JSON.stringify({ packages: [{ source: pkg, skills: ["skills/a", "!skills/b"] }] }));
+  const logs: string[] = [];
+  const none = await specOf({ log: (w) => logs.push(w) });
+  assert.deepEqual(none.skills, head(none));
+  assert.deepEqual(logs.filter((l) => l.includes("package")), [`profile p1: package "${path.basename(pkg)}" skills skipped: skills 거르기에 패턴이 있어 이 패키지의 스킬은 싣지 않습니다`]);
 });
 
 test("skills: 손으로 넣은 폴더가 없고 배정도 없으면 spec.skills가 없다", async () => {

@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, opendir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, opendir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { overlap } from "../shared/extra-paths.ts";
 import type { ExtraPath } from "../shared/extra-paths.ts";
@@ -88,7 +88,8 @@ export function createSessionStart(cfg: StartConfig) {
     await mkdir(runDir, { recursive: true, mode: 0o700 });
     // Assigned names are read from the library, never from a copy an older gateway left (Pi would prefer the copy), readable or not.
     const skillNames = assignedSkills(profile);
-    await cp(profile.agentDir, agentDir, { recursive: true, force: true, filter: withoutSkills(profile.agentDir, skillNames) });
+    const src = await realpath(profile.agentDir); // cp copies a linked agent/ as a link without calling the filter
+    await cp(src, agentDir, { recursive: true, force: true, filter: withoutSkills(src, skillNames) });
     // A subscription profile gets the dummy token and the prompt block in this copy: never through a linked agent/ into the original.
     if (profile.subscriptionRefs?.length) await assertRunCopy(agentDir);
     // The one answer to "can a prompt block be written for this profile?" (SYSTEM.md, or Pi 1.5+ with APPEND_SYSTEM.md); the run copy is final from here on.
@@ -186,7 +187,9 @@ export function createSessionStart(cfg: StartConfig) {
     const v15 = runtimeAtLeast15(profile.runtimeVersion);
     const hand = v15 ? await handSkills(agentDir) : null;
     // --no-skills also drops the skills of settings.json packages: their roots go last (a name passed earlier wins). A container mounts no host package path.
-    const pkgRoots = v15 && !container ? (await packageSkillRoots(agentDir)).flatMap((x) => x.roots) : [];
+    const pkgs = v15 && !container ? await packageSkillRoots(agentDir) : [];
+    for (const x of pkgs) if (x.note) cfg.log?.(`profile ${profile.name}: package "${x.package}" skills skipped: ${x.note}`);
+    const pkgRoots = pkgs.flatMap((x) => x.roots);
     const skills = [...(hand ? [hand] : []), ...skillDirs, ...pkgRoots];
     let libBlock = "";
     if (libCats.length) {

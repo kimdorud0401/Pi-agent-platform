@@ -75,6 +75,22 @@ test("packageSkillRoots: settings.json의 로컬 패키지에서 packageSkills�
   assert.deepEqual(await packageSkillRoots(agentDir), []);
 });
 
+test("packageSkillRoots: 비어 있지 않은 skills 거르기는 패키지 기준 상대 폴더 경로만 따르고, 패턴이 있으면 그 패키지의 스킬을 싣지 않는다", async () => {
+  const agentDir = path.join(root, "fltprof", "agent"), pkg = path.join(root, "flt");
+  put("flt/skills/a/SKILL.md"); put("flt/skills/b/SKILL.md");
+  mkdirSync(agentDir, { recursive: true });
+  const roots = async () => (await packageSkillRoots(agentDir)).map((x) => [x.roots, x.note]);
+  const set = (skills: string[]) => writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ packages: [{ source: pkg, skills }] }));
+  set(["skills/a"]);
+  assert.deepEqual(await roots(), [[[path.join(pkg, "skills", "a")], undefined]]);
+  for (const bad of [["skills/*"], ["skills/a", "!skills/b"], ["+skills/a"], ["-skills/b"], ["skills/{a,b}"]]) {
+    set(bad);
+    const [[r, note]] = await roots() as [[string[], string]];
+    assert.deepEqual(r, [], String(bad)); assert.match(note, /패턴/);
+  }
+  for (const odd of [["./skills/a"], ["skills/a/"], ["../x"], ["nope"], ["skills"], ["skills/a/SKILL.md"], [path.join(pkg, "skills", "a")]]) { set(odd); assert.deepEqual(await roots(), [[[], undefined]], String(odd)); }
+});
+
 test("handSkills: 진짜 폴더일 때만 경로", async () => {
   const withFolder = path.join(root, "hand1"), withoutFolder = path.join(root, "hand2"), skillsIsFile = path.join(root, "hand3");
   mkdirSync(path.join(withFolder, "skills"), { recursive: true });

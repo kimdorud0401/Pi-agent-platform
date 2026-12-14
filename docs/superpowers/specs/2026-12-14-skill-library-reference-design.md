@@ -273,7 +273,7 @@ Pi가 스킬을 찾는 곳(Pi 1.8.0의 `docs/skills.md`, `settings.md`, `securit
 
 ## 구현에서 달라진 것
 
-- 패키지의 스킬(③): `settings.json`의 로컬 절대 경로 패키지만 다시 넘깁니다(`src/shared/skill-library.ts`의 `packageSkillRoots`, 관문의 `packageSkills`가 쓰던 규칙을 옮김). `pi.skills`의 와일드카드와 파일 항목, 패키지 항목의 `skills` 거르기는 지키지 못합니다(빈 배열이 아니면 그 패키지의 스킬 폴더 전체). 21번째부터의 패키지, 컨테이너 세션, 위키 세션에는 넘기지 않습니다.
+- 패키지의 스킬(③): `settings.json`의 로컬 절대 경로 패키지만 다시 넘깁니다(`src/shared/skill-library.ts`의 `packageSkillRoots`, 관문의 `packageSkills`가 쓰던 규칙을 옮김). `pi.skills`의 와일드카드와 파일 항목은 지키지 못합니다. 패키지 항목의 `skills` 거르기는 빈 배열이면 스킬 없음, 모두 패키지 기준 상대 경로의 스킬 폴더(`skills/a`)이면 그 폴더만(없거나 패키지의 스킬 폴더 밖이거나 링크를 거치면 그 항목은 건너뜀), 한 항목이라도 패턴(`!`·`+`·`-`·`#`로 시작하거나 `*?[]{}()` 포함)이면 그 패키지의 스킬을 하나도 넘기지 않고 `skills skipped` 로그를 남깁니다(Pi보다 적게 싣고 많이는 싣지 않는 쪽). 21번째부터의 패키지, 컨테이너 세션, 위키 세션에는 넘기지 않습니다.
 - 시험의 임시 폴더 정리: 따로 도우미 파일을 두지 않고 `src/gateway/skills.ts`의 `rmTree`를 시험과 도구에서 그대로 가져다 씁니다.
 - 앞단 프록시: 확장 파일 올리기도 본문이 15 MiB가 되어 nginx 예의 9 MiB를 넘으므로, 운영 매뉴얼의 nginx 예에 `/v1/admin/(skills|extensions)/`의 `location`(본문 71 MiB)을 더했습니다.
 

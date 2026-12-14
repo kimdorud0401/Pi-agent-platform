@@ -72,6 +72,18 @@ test("명령 목록: 로컬 경로 패키지의 스킬(문자열·객체·manife
   assert.deepEqual((await e.call("GET", U, e.k.admin)).json.map((c: any) => c.name), ["skill:mine"]);
 });
 
+test("명령 목록: 패키지의 skills 거르기가 평범한 폴더 경로면 그 스킬만, 패턴이 있으면 하나도 나오지 않는다", async () => {
+  const e = await mkEnv();
+  addProfile(e, "m", { runtimeVersion: "1.5.2" });
+  const ag = path.join(e.p.profileDir("m"), "agent"), pkg = path.join(e.p.profileDir("m"), "..", "fpkg");
+  for (const n of ["one", "two"]) { mkdirSync(path.join(pkg, "skills", n), { recursive: true }); writeFileSync(path.join(pkg, "skills", n, "SKILL.md"), skill(n)); }
+  const names = async () => (await e.call("GET", U, e.k.admin)).json.map((c: any) => c.name);
+  writeFileSync(path.join(ag, "settings.json"), JSON.stringify({ packages: [{ source: pkg, skills: ["skills/two"] }] }));
+  assert.deepEqual(await names(), ["skill:two"]);
+  writeFileSync(path.join(ag, "settings.json"), JSON.stringify({ packages: [{ source: pkg, skills: ["skills/two", "!skills/one"] }] }));
+  assert.deepEqual(await names(), []);
+});
+
 test("명령 목록: 배정된 스킬은 보관함에서 읽고, 같은 이름의 남은 사본은 쓰지 않으며, 손으로 둔 스킬은 그대로 나온다", async () => {
   const e = await mkEnv();
   addProfile(e, "m", { runtimeVersion: "1.5.2", skills: ["s1", "gone"] });

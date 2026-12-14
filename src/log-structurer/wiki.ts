@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { access, chmod, cp, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentAdapter, StartSpec, TurnUsage } from "../agent-server/adapter.ts";
 import { AgentStartError, piAdapter, type PiDetail } from "../agent-server/pi-adapter.ts";
@@ -256,7 +256,8 @@ export function createWiki(cfg: WikiConfig): Wiki {
         await mkdir(sessionDir, { recursive: true, mode: 0o700 });
         // Assigned names come from the skill library, never from a copy left in the profile (as in session-start.ts).
         const skillNames = assignedSkills(profile);
-        await cp(profile.agentDir, agentDir, { recursive: true, force: true, filter: withoutSkills(profile.agentDir, skillNames) });
+        const src = await realpath(profile.agentDir); // cp copies a linked agent/ as a link without calling the filter
+        await cp(src, agentDir, { recursive: true, force: true, filter: withoutSkills(src, skillNames) });
         await mkdir(cwd, { recursive: true });
         const skillDirs: string[] = [];
         for (const n of skillNames) {

@@ -47,12 +47,12 @@ test("업로드: 목록·상세, 다시 올리면 통째로 교체", async () =>
   assert.ok((await e.auditLines()).some((x) => x.method === "PUT" && x.target === "my-skill"));
 });
 
-test("경로 검증: ../x, 절대 경로, 역슬래시, a//b, 대소문자 중복, 깊이 7, SKILL.md 없음 → 400, 보관함 불변", async () => {
+test("경로 검증: ../x, 절대 경로, 역슬래시, a//b, 대소문자 중복, SKILL.md 없음 → 400, 보관함 불변", async () => {
   const e = await setup();
   await e.call("PUT", `${U}/ok`, e.k.admin, body("ok"));
   const before = snapshot(e);
   const bads = [
-    [f("../x", "x")], [f("/abs", "x")], [f("a\\b", "x")], [f("a//b", "x")], [f("C:x", "x")], [f("a/b/c/d/e/f/g", "x")],
+    [f("../x", "x")], [f("/abs", "x")], [f("a\\b", "x")], [f("a//b", "x")], [f("C:x", "x")],
     [f("A.txt", "1"), f("a.txt", "2")], [f("d", "1"), f("d/e", "2")], [f("nul.txt", "x")], [f("x.", "x")], [f("./x", "x")],
   ];
   for (const more of bads) assert.equal((await e.call("PUT", `${U}/ok`, e.k.admin, body("ok", more))).status, 400, more[0]!.path);
@@ -62,18 +62,16 @@ test("경로 검증: ../x, 절대 경로, 역슬래시, a//b, 대소문자 중�
   assert.equal((await e.call("PUT", `${U}/Bad_Name`, e.k.admin, body("ok"))).status, 400);
 });
 
-test("크기 검증: 51개·1MiB 초과·합계 2MiB 초과·잘못된 base64 → 400, 본문 4MiB 초과 413", async () => {
+test("크기 검증: 2001개·잘못된 base64 → 400, 본문 70MiB 초과 413", async () => {
   const e = await setup();
-  const many = Array.from({ length: 50 }, (_, i) => f(`f${i}`, "x"));
-  assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", many))).status, 400); // 51 with SKILL.md
-  assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("big", Buffer.alloc(1_048_577))]))).status, 400);
-  assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("a", Buffer.alloc(1_048_576)), f("b", Buffer.alloc(1_048_576))]))).status, 400);
+  const many = Array.from({ length: 2000 }, (_, i) => f(`f${i}`, "x"));
+  assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", many))).status, 400); // 2001 with SKILL.md
   assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [{ path: "a", content: "!!!!" }]))).status, 400);
   assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [{ path: "a", content: "abc" }]))).status, 400);
   assert.equal(snapshot(e), "");
-  assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("a", Buffer.alloc(1_048_576)), f("b", Buffer.alloc(900_000))]))).status, 200); // >1.1 MB body passes the route limit
+  assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("a", Buffer.alloc(3 * 1_048_576)), f("b", Buffer.alloc(900_000))]))).status, 200); // >4 MiB body (the old limit) passes the route limit
   // inject: over a socket the server answers 413 from content-length and closes while the client is still writing
-  const big = await e.gw.inject({ method: "PUT", url: `${U}/s`, headers: { authorization: `Bearer ${e.k.admin}` }, payload: { files: [f("SKILL.md", "x".repeat(4_300_000))] } });
+  const big = await e.gw.inject({ method: "PUT", url: `${U}/s`, headers: { authorization: `Bearer ${e.k.admin}` }, payload: { files: [{ path: "SKILL.md", content: "A".repeat(73_400_400) }] } });
   assert.equal(big.statusCode, 413);
 });
 
@@ -85,7 +83,7 @@ test("SKILL.md 머리말: name·description 없음, 이름 불일치, 연속 하
   for (const c of cases) assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [], c))).status, 400, c.slice(0, 30));
   assert.equal((await e.call("PUT", `${U}/s--s`, e.k.admin, body("s--s"))).status, 400);
   assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [], md("s", "x".repeat(1024))))).status, 200);
-  assert.throws(() => checkSkillFiles("s", []), /1~50/);
+  assert.throws(() => checkSkillFiles("s", []), /1~2000/);
 });
 
 test("프로파일 선택: 복사, 해제하면 그 폴더만 삭제, 손으로 둔 폴더 유지, 같은 이름이면 409", async () => {
@@ -225,6 +223,29 @@ test("M4/M8/M12: 읽을 수 없는 profile.json이 있으면 삭제 409, 보관�
   assert.equal((await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: ["one"] })).status, 400);
 });
 
+// ---- 한도 ----
+const MiB = 1_048_576;
+const b64 = (n: number) => "A".repeat(Math.floor(n / 3) * 4) + ["", "AA==", "AAA="][n % 3]; // n바이트짜리 올바른 base64
+const smd = { path: "SKILL.md", content: Buffer.from("---\nname: s\ndescription: d\n---\n").toString("base64") };
+test("한도: 20MiB 파일은 받고 1바이트 넘으면 400", () => {
+  assert.ok(checkSkillFiles("s", [smd, { path: "a.bin", content: b64(20 * MiB) }]));
+  assert.throws(() => checkSkillFiles("s", [smd, { path: "a.bin", content: b64(20 * MiB + 1) }]), /파일이 20MiB를 넘습니다: a\.bin/);
+});
+test("한도: 합계 50MiB를 넘으면 400", () => {
+  const big = (i: number) => ({ path: `f${i}.bin`, content: b64(18 * MiB) });
+  assert.ok(checkSkillFiles("s", [smd, big(1), big(2)]));
+  assert.throws(() => checkSkillFiles("s", [smd, big(1), big(2), big(3)]), /합계가 50MiB를 넘습니다/);
+});
+test("한도: 파일 2000개는 받고 2001개는 400", () => {
+  const empty = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `f${i}`, content: "" }));
+  assert.ok(checkSkillFiles("s", [smd, ...empty(1999)]));
+  assert.throws(() => checkSkillFiles("s", [smd, ...empty(2000)]), /파일은 1~2000개여야 합니다/);
+});
+test("경로: 깊이 제한이 없고 200자가 한도", () => {
+  assert.ok(checkSkillFiles("s", [smd, { path: "a/b/c/d/e/f/g/h/i/j.txt", content: "" }])); // 10단계
+  assert.throws(() => checkSkillFiles("s", [smd, { path: `${"a/".repeat(100)}b`, content: "" }]), /경로가 올바르지 않습니다/); // 201자
+});
+
 // ---- 기본 스킬 ----
 const seedEnv = (defs: Record<string, string | Record<string, string>>) => {
   const root = mkdtempSync(path.join(tmpdir(), "gw-seed-")); dirs.push(root);
@@ -257,13 +278,20 @@ test("기본 스킬: 검증에 걸린 것은 경고 한 줄과 함께 건너뛰�
     "bad-name": { "SKILL.md": md("other") },
     "no-md": { "a.txt": "x" },
     "Upper": { "SKILL.md": md("Upper") },
-    big: { "SKILL.md": md("big"), "b.bin": "x".repeat(1_048_577) },
+    big: { "SKILL.md": md("big"), "b.bin": "x".repeat(20_971_521) },
   });
   assert.equal(await s.run(), 1);
   assert.deepEqual(readdirSync(s.p.skillLibrary), ["good"]);
   assert.equal(s.warns.length, 4);
   assert.ok(s.warns.some((w) => w.includes('"bad-name"') && w.includes("다릅니다")));
   assert.ok(s.warns.some((w) => w.includes('"no-md"') && w.includes("SKILL.md")));
+});
+
+test("기본 스킬: 합계 50MiB를 넘는 폴더는 경고와 함께 건너뛴다", async () => {
+  const big = "x".repeat(18 * 1_048_576);
+  const s = seedEnv({ huge: { "SKILL.md": md("huge"), "a.bin": big, "b.bin": big, "c.bin": big } });
+  assert.equal(await s.run(), 0);
+  assert.deepEqual(s.warns, ['default skill "huge" skipped: 합계가 50MiB를 넘습니다']);
 });
 
 test("기본 스킬: skills 폴더가 없거나 비어 있어도 조용히 0", async () => {

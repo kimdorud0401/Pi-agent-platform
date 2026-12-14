@@ -16,11 +16,22 @@ test("최상위 폴더 이름이 스킬 이름, 경로는 폴더 안쪽 기준",
   assert.ok("error" in toSkillPayload([f("s/readme.md")]));
 });
 
-test("한도 초과는 오류", () => {
-  const many = Array.from({ length: 50 }, (_, i) => f(`s/f${i}`));
-  assert.ok("error" in toSkillPayload([f("s/SKILL.md"), ...many]));
-  assert.ok("error" in toSkillPayload([f("s/SKILL.md"), { relPath: "s/big", bytes: new Uint8Array(1_048_577) }]));
-  assert.ok("error" in toSkillPayload([f("s/SKILL.md"), { relPath: "s/a", bytes: new Uint8Array(1_048_576) }, { relPath: "s/b", bytes: new Uint8Array(1_048_576) }]));
+const MiB = 1_048_576;
+test("한도 초과는 오류: 2000개, 한 파일 20MiB, 합계 50MiB", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => f(`s/f${i}`));
+  assert.ok(!("error" in toSkillPayload([f("s/SKILL.md"), ...many(1999)])));
+  assert.deepEqual(toSkillPayload([f("s/SKILL.md"), ...many(2000)]), { error: "파일은 2000개까지입니다" });
+  assert.ok(!("error" in toSkillPayload([f("s/SKILL.md"), { relPath: "s/big", bytes: new Uint8Array(20 * MiB) }])));
+  assert.deepEqual(toSkillPayload([f("s/SKILL.md"), { relPath: "s/big", bytes: new Uint8Array(20 * MiB + 1) }]), { error: "파일이 20MiB를 넘습니다: big" });
+  const b = (n: string) => ({ relPath: `s/${n}`, bytes: new Uint8Array(18 * MiB) });
+  assert.ok(!("error" in toSkillPayload([f("s/SKILL.md"), b("a"), b("b")])));
+  assert.deepEqual(toSkillPayload([f("s/SKILL.md"), b("a"), b("b"), b("c")]), { error: "합계가 50MiB를 넘습니다" });
+});
+
+test("경로: 깊이 제한이 없고 200자가 한도", () => {
+  assert.ok(!("error" in toSkillPayload([f("s/SKILL.md"), f("s/a/b/c/d/e/f/g.txt")]))); // 7단계
+  const long = `${"a/".repeat(100)}b`; // 201자
+  assert.deepEqual(toSkillPayload([f("s/SKILL.md"), f(`s/${long}`)]), { error: `쓸 수 없는 경로입니다: ${long}` });
 });
 
 test("base64 왕복 (1MiB도 스택 오류 없이)", () => {

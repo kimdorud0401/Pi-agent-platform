@@ -8,7 +8,7 @@ import { PageHeader } from "../ui.tsx";
 export type Skill = { name: string; description: string; files: number; bytes: number; updatedAt: string; valid: boolean; error?: string; usedBy: string[] };
 type Detail = { name: string; description: string; files: { path: string; bytes: number }[]; skillMd: string };
 type PutResult = { ok: true; created: boolean; rewritten: string[]; failed: { profile: string; error: string }[] };
-const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
+const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1_048_576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1_048_576).toFixed(1)} MB`);
 
 export function Skills() {
   const [list, setList] = useState<Skill[] | null>(null);
@@ -53,6 +53,7 @@ export function Skills() {
       {msg && <p role="status" className="status">{msg}</p>}
       <section className="card editor" aria-label="스킬 올리기">
         <h3>스킬 올리기 (폴더 이름 = 스킬 이름, 폴더 안에 SKILL.md)</h3>
+        <p className="muted">파일 2,000개, 한 파일 20 MiB, 합계 50 MiB까지 올릴 수 있습니다. 스킬은 세션에서 읽기 전용입니다.</p>
         <label className="field">스킬 폴더 선택<input type="file" {...{ webkitdirectory: "", directory: "" }} multiple onChange={(e) => { const t = e.target; read(t.files).finally(() => { t.value = ""; }); }} /></label>
         <label className="field">또는 파일 선택 (이름을 직접 입력)<input type="file" multiple onChange={(e) => { const t = e.target; read(t.files).finally(() => { t.value = ""; }); }} /></label>
         {noFolder && <label className="field">스킬 이름 (소문자·숫자·하이픈)<input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} /></label>}

@@ -11,7 +11,8 @@ import { fanOut, profileLock, profilesUsing } from "./profile-refs.ts";
 
 type Paths = ReturnType<typeof paths>;
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const MAX_FILES = 50, MAX_TOTAL = 2_097_152, MAX_FILE = 1_048_576, MAX_SKILLS = 200;
+const MAX_FILES = 2000, MAX_TOTAL = 52_428_800, MAX_FILE = 20_971_520, MAX_SKILLS = 200;
+const MIB = (n: number) => `${n / 1_048_576}MiB`;
 const MAX_PKG_SKILLS = 100, MAX_MD = 65_536, MAX_DEPTH = 4;
 const SEG_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -65,14 +66,12 @@ export function checkSkillFiles(name: string, files: SkillFile[]): { path: strin
   for (const f of files) {
     const p = f.path;
     if (typeof p !== "string" || p.length < 1 || p.length > 200 || p.includes("\\") || p.includes(":") || p.startsWith("/")) throw bad(`경로가 올바르지 않습니다: ${String(p).slice(0, 80)}`);
-    const segs = p.split("/");
-    if (segs.length > 6) throw bad(`경로가 너무 깊습니다(6단계까지): ${p}`);
-    for (const s of segs) if (!SEG_RE.test(s) || s === "." || s === ".." || s.endsWith(".") || DEVICE_RE.test(s)) throw bad(`경로에 쓸 수 없는 이름이 있습니다: ${p}`);
+    for (const s of p.split("/")) if (!SEG_RE.test(s) || s === "." || s === ".." || s.endsWith(".") || DEVICE_RE.test(s)) throw bad(`경로에 쓸 수 없는 이름이 있습니다: ${p}`);
     if (typeof f.content !== "string" || f.content.length % 4 !== 0 || !B64_RE.test(f.content)) throw bad(`base64가 올바르지 않습니다: ${p}`);
     const size = (f.content.length / 4) * 3 - (f.content.endsWith("==") ? 2 : f.content.endsWith("=") ? 1 : 0);
-    if (size > MAX_FILE) throw bad(`파일이 1MiB를 넘습니다: ${p}`);
+    if (size > MAX_FILE) throw bad(`파일이 ${MIB(MAX_FILE)}를 넘습니다: ${p}`);
     total += size;
-    if (total > MAX_TOTAL) throw bad("합계가 2MiB를 넘습니다");
+    if (total > MAX_TOTAL) throw bad(`합계가 ${MIB(MAX_TOTAL)}를 넘습니다`);
     const lc = p.toLowerCase();
     if (seen.has(lc)) throw bad(`경로가 중복됩니다(대소문자 구분 없음): ${p}`);
     seen.add(lc);
@@ -190,17 +189,21 @@ async function installSkill(lib: string, name: string, files: { path: string; da
 }
 
 // Reads a source folder without following links; anything but plain files and folders (or too many or too big files) throws.
-async function readSkillDir(root: string, rel = "", acc: SkillFile[] = []): Promise<SkillFile[]> {
+// The total is counted while reading, so a huge folder is not read whole before checkSkillFiles refuses it.
+async function readSkillDir(root: string, rel = "", acc = { files: [] as SkillFile[], total: 0 }): Promise<SkillFile[]> {
   for (const e of await readdir(join(root, rel), { withFileTypes: true })) {
     const r = rel ? `${rel}/${e.name}` : e.name;
     if (e.isDirectory()) await readSkillDir(root, r, acc);
     else if (!e.isFile()) throw new Error(`일반 파일이 아닌 항목이 있습니다: ${r}`);
     else {
-      if (acc.length >= MAX_FILES || (await lstat(join(root, r))).size > MAX_FILE) throw new Error(`파일이 너무 많거나 1MiB를 넘습니다: ${r}`);
-      acc.push({ path: r, content: (await readFile(join(root, r))).toString("base64") });
+      const size = (await lstat(join(root, r))).size;
+      if (acc.files.length >= MAX_FILES) throw new Error(`파일은 1~${MAX_FILES}개여야 합니다`);
+      if (size > MAX_FILE) throw new Error(`파일이 ${MIB(MAX_FILE)}를 넘습니다: ${r}`);
+      if ((acc.total += size) > MAX_TOTAL) throw new Error(`합계가 ${MIB(MAX_TOTAL)}를 넘습니다`);
+      acc.files.push({ path: r, content: (await readFile(join(root, r))).toString("base64") });
     }
   }
-  return acc;
+  return acc.files;
 }
 
 // Adds each folder of `src` to the library unless the library already has that name (never overwrites). Returns how many were added.
@@ -266,7 +269,7 @@ export function registerSkills(v1: FastifyInstance, p: Paths, h: AdminHelpers): 
 
   v1.put<{ Params: { name: string }; Body: { files: SkillFile[] } }>("/admin/skills/:name", {
     ...opts({ body: { type: "object", additionalProperties: false, required: ["files"], properties: { files: { type: "array", maxItems: MAX_FILES, items: { type: "object", additionalProperties: false, required: ["path", "content"], properties: { path: { type: "string" }, content: { type: "string" } } } } } } }),
-    bodyLimit: 4_194_304, // 2 MiB of files is ~2.8 MB as base64 JSON (global limit is 1.1 MB)
+    bodyLimit: 73_400_320, // 50 MiB of files is 69.9 MB as base64, paths and JSON of 2,000 files at most 0.5 MB (global limit is 1.1 MB)
   }, async (req) => {
     const name = req.params.name;
     checkName(req, name);

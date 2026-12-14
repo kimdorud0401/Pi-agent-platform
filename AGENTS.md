@@ -24,3 +24,17 @@
 - 기준은 코드다. 문서에 적는 이름, 기본값, 오류 문구, 화면 문구는 코드에서 찾아 대조한다.
 - 확인하지 않은 것과 남은 위험은 숨기지 않고 주의사항 문서에 적는다.
 - 고칠 문서가 없다고 판단했으면 무엇을 확인했는지 작업 보고에 적는다.
+
+## Agent skills
+
+### Issue tracker
+
+이슈와 스펙은 저장소 안 `.scratch/<기능>/` 폴더에 마크다운 파일로 둔다. `docs/agents/issue-tracker.md`를 본다.
+
+### Triage labels
+
+기본 다섯 가지(`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`)를 이슈 파일의 `Status:` 줄에 적는다. `docs/agents/triage-labels.md`를 본다.
+
+### Domain docs
+
+단일 컨텍스트: 저장소 뿌리의 `GLOSSARY.md`와 `docs/adr/`. `docs/agents/domain.md`를 본다.

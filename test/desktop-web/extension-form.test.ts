@@ -13,14 +13,14 @@ test("기본 이름: 파일은 확장자를 떼고, 패키지는 @와 /를 하�
   assert.equal(defaultPackageName(""), "");
 });
 
-test("파일 검사: 확장자, 장치 이름, 1MiB, 이름 규칙", () => {
+test("파일 검사: 확장자, 장치 이름, 10MiB, 이름 규칙", () => {
   assert.equal(fileProblem({ name: "a.ts", size: 10 }, "a"), null);
-  assert.equal(fileProblem({ name: "a.mjs", size: 1_048_576 }, "a-b"), null);
+  assert.equal(fileProblem({ name: "a.mjs", size: 10_485_760 }, "a-b"), null);
   assert.ok(fileProblem(null, "a"));
   assert.ok(fileProblem({ name: "a.json", size: 1 }, "a"));
   assert.ok(fileProblem({ name: "a b.ts", size: 1 }, "a"));
   assert.ok(fileProblem({ name: "con.ts", size: 1 }, "a"));
-  assert.ok(fileProblem({ name: "a.ts", size: 1_048_577 }, "a"));
+  assert.equal(fileProblem({ name: "a.ts", size: 10_485_761 }, "a"), "파일이 10MiB를 넘습니다");
   for (const n of ["", "A", "a_b", "-a", "a-", "a--b", "a".repeat(65)]) assert.ok(fileProblem({ name: "a.ts", size: 1 }, n), n);
 });
 

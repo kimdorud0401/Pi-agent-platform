@@ -52,7 +52,7 @@ async function settle(e: Env, ms = 90_000) {
   }
 }
 
-test("파일 올리기: 목록·교체·크기·이름 검사, 1MiB 파일은 전역 한도를 넘어도 받는다", async () => {
+test("파일 올리기: 목록·교체·크기·이름 검사, 10MiB 파일은 전역 한도를 넘어도 받는다", async () => {
   const e = await env();
   const g0 = (await e.call("GET", U, e.k.admin)).json;
   assert.deepEqual([g0.extensions, g0.install, g0.registry, g0.npm], [[], { state: "idle" }, reg.url, npmCli !== null]);
@@ -69,9 +69,10 @@ test("파일 올리기: 목록·교체·크기·이름 검사, 1MiB 파일은 �
   for (const f of ["a.json", "../a.ts", "a/b.ts", ".a.ts", "con.ts", "a b.ts", "a.ts.exe"]) assert.equal((await upload(e, "my-ext", f)).status, 400, f);
   assert.equal((await e.call("PUT", `${U}/my-ext`, e.k.admin, { file: { name: "a.ts", content: "!!!!" } })).status, 400);
   assert.equal((await upload(e, "Bad_Name")).status, 400);
-  assert.equal((await upload(e, "big", "a.ts", "x".repeat(1_048_577))).status, 400);
-  assert.equal((await upload(e, "big", "a.ts", "x".repeat(1_048_576))).status, 200);
-  const huge = await e.gw.inject({ method: "PUT", url: `${U}/big`, headers: { authorization: `Bearer ${e.k.admin}` }, payload: { file: { name: "a.ts", content: "x".repeat(2_200_000) } } });
+  const over = await upload(e, "big", "a.ts", "x".repeat(10_485_761));
+  assert.deepEqual([over.status, over.json.error], [400, "파일이 10MiB를 넘습니다"]);
+  assert.equal((await upload(e, "big", "a.ts", "x".repeat(10_485_760))).status, 200);
+  const huge = await e.gw.inject({ method: "PUT", url: `${U}/big`, headers: { authorization: `Bearer ${e.k.admin}` }, payload: { file: { name: "a.ts", content: "x".repeat(15_800_000) } } });
   assert.equal(huge.statusCode, 413);
   assert.equal((await e.call("GET", U, e.k.alice)).status, 403);
   assert.equal((await upload(e, "x", "a.ts")).status, 200);

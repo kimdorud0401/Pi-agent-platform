@@ -4,7 +4,7 @@
 
 **Goal:** 프로파일에 배정한 스킬을 프로파일로 복사하지 않고 세션이 스킬 보관함에서 직접 읽게 하고(`--skill`, Pi 1.5 이상), 스킬 한도를 파일 2,000개·한 파일 20 MiB·합계 50 MiB로 올린다.
 
-**Architecture:** 공용 함수(`src/shared/skill-library.ts`의 `readSkill`, `assignedSkills`, `withoutSkills`)를 에이전트 서버의 세션 시작과 로그 구조화 서비스의 위키 세션이 함께 쓴다. 둘 다 배정된 이름의 사본을 실행 폴더로 복사하지 않고, 보관함의 폴더를 `--skill`과 읽기 폴더(컨테이너는 읽기 전용 마운트)로 넘긴다. 관문은 복사를 그만두고, 보관함에 넣는 스킬을 읽기 전용으로 만들며, 남은 사본을 스킬 저장 때 지운다.
+**Architecture:** 공용 함수(`src/shared/skill-library.ts`의 `readSkill`, `assignedSkills`, `withoutSkills`, `handSkills`)를 에이전트 서버의 세션 시작과 로그 구조화 서비스의 위키 세션이 함께 쓴다. 둘 다 배정된 이름의 사본을 실행 폴더로 복사하지 않고, 보관함의 폴더를 `--skill`과 읽기 폴더(컨테이너는 읽기 전용 마운트)로 넘긴다. Pi에는 `--no-skills`를 함께 넘겨 서버 계정의 홈에 있는 스킬이 실리지 않게 한다. 관문은 복사를 그만두고, 보관함에 넣는 스킬을 읽기 전용으로 만들며, 남은 사본을 스킬 저장 때 지운다.
 
 **Tech Stack:** Node 22 이상(TypeScript 그대로 실행), Fastify, React 18 + Vite, `node:test`.
 
@@ -21,17 +21,20 @@
 - 스크립트 파일: 확장자가 `.sh`, `.bash`, `.py`, `.pl`, `.rb`, `.js`, `.mjs`, `.cjs`, `.ts`(대소문자 구분 없음)이거나 내용이 `#!`로 시작.
 - 파일 이름 규칙과 올리기 요청 모양(`{files:[{path, content(base64)}]}`)은 바꾸지 않는다.
 - 웹 화면(`web/`)과 앱 화면(`desktop/web/`)은 서로 코드를 가져다 쓰지 않는다. 같은 파일을 두 벌 똑같이 고친다(ADR 0006). 엔드포인트를 바꾸는 커밋에 두 화면과 시험을 함께 넣는다(`AGENTS.md`).
-- Pi에 `--no-skills`를 넘기지 않는다. 새 설정 값, 새 옵션을 만들지 않는다.
+- Pi 1.5 이상의 세션은 늘 `--no-skills`를 받고, 스킬은 `--skill`로 넘긴 것만 싣는다: 실행 폴더의 `agent/skills`(손으로 넣은 것), 배정된 보관함 스킬, (Task 2의 결과에 따라) 프로파일의 `settings.json`이 정한 로컬 패키지의 스킬 뿌리. 자유 프로파일과 위키 세션도 같다. Pi 1.5 미만은 바꾸지 않는다(결정 14).
+- 새 설정 값, 새 옵션을 만들지 않는다.
 - 화면 문구, 오류 문구, 로그 문구는 설계 문서에 적힌 그대로 쓴다.
 - 커밋 메시지는 저장소의 관례(`feat(gateway): …`, `docs: …`)를 따른다.
 
 ## Review Focus
 
 1. **남은 사본이 있는데 보관함을 읽지 못할 때**: 세션은 그 스킬 없이 뜨고 로그가 한 줄 남는다. 사본으로 돌아가지 않는다. (Task 4)
-2. **읽기 전용 스킬의 교체와 삭제**: 한 번 올린 스킬(폴더 `0o555`)을 다시 올리고, 지우고, 한 시간 넘은 `.old-` 폴더를 치우는 것이 Linux와 Windows에서 모두 된다. 지우다 실패해 폴더가 조용히 남지 않는다. (Task 9)
-3. **배정을 뺄 때 남은 사본**: 사본을 지운 뒤에 `profile.json`을 쓴다. 지우지 못하면 `profile.json`이 그대로다. 뺀 스킬이 손으로 넣은 스킬처럼 되살아나지 않는다. (Task 10)
-4. **손으로 넣은 스킬**: 배정되지 않은 이름의 `agent/skills/<x>`는 전처럼 복사되고 `/` 목록에 나온다. (Task 4, Task 10)
+2. **읽기 전용 스킬의 교체와 삭제**: 한 번 올린 스킬(폴더 `0o555`)을 다시 올리고, 지우고, 한 시간 넘은 `.old-` 폴더를 치우는 것이 Linux와 Windows에서 모두 된다. 지우다 실패해 폴더가 조용히 남지 않는다. (Task 10)
+3. **배정을 뺄 때 남은 사본**: 사본을 지운 뒤에 `profile.json`을 쓴다. 지우지 못하면 `profile.json`이 그대로다. 뺀 스킬이 손으로 넣은 스킬처럼 되살아나지 않는다. (Task 9)
+4. **손으로 넣은 스킬**: 배정되지 않은 이름의 `agent/skills/<x>`는 전처럼 복사되고 `/` 목록에 나오며, `--no-skills`를 넘긴 뒤에도 세션에 실린다. (Task 2, Task 4, Task 9)
 5. **한도의 가장자리**: 20 MiB 파일 하나와 합계 50 MiB는 받고, 1바이트 넘으면 413이 아니라 400과 문구로 답한다. 깊이 7단계 이상의 경로를 받는다. 201자 경로는 400이다. (Task 8)
+6. **앱의 기본 제공 패키지**: 자유 프로파일의 `settings.json`에 경로로 붙은 패키지(superpowers)의 스킬이 `--no-skills` 뒤에도 실린다. 서버 계정의 홈에 있는 스킬은 실리지 않는다. (Task 2, Task 4, Task 4B)
+7. **Windows에서 쓰는 중인 스킬**: 스크립트가 스킬 폴더 안에서 도는 동안 그 스킬을 다시 올리면 500이 아니라 몇 초 뒤 409 `skill folder is in use; try again`이고, 보관함의 스킬은 그대로다. (Task 10)
 
 ---
 
@@ -59,7 +62,7 @@
   - 끝나면 임시 폴더를 지운다(읽기 전용 파일이 없으므로 `rm`으로 충분).
 
 - [ ] **Step 3: `skill-upload-mem.mjs`를 쓴다.**
-  - `--client <url> <key> <mib>`로 불리면 올리는 쪽이다: `mib` 크기의 스킬(`SKILL.md`와 나머지를 10 MiB 이하 파일로 나눔)을 `PUT /v1/admin/skills/bench-skill`로 보내고 상태 코드를 출력한다.
+  - `--client <url> <key> <mib>`로 불리면 올리는 쪽이다: 합계가 정확히 `mib` MiB인 스킬(`SKILL.md`의 크기를 뺀 나머지를 파일로 채움. `--mib 2`이면 1 MiB 이하 파일들로, 그 밖에는 10 MiB 이하 파일들로)을 `PUT /v1/admin/skills/bench-skill`로 보내고 상태 코드를 출력한다.
   - 아니면 관문 쪽이다: `tools/bench/local-stack.mjs`처럼 `--src`의 `buildGateway`를 이 프로세스에 띄우고(에이전트 서버는 띄우지 않는다), `process.memoryUsage().rss`를 20ms마다 읽으며 자기 자신을 `--client`로 실행한다. 자식이 끝나면 기준값과 최댓값을 MiB로 낸다.
 
 - [ ] **Step 4: 새 코드에서 한 번 돌려 스크립트가 도는지 본다.**
@@ -73,7 +76,7 @@ Expected: JSON 한 줄씩. 둘째의 `status`는 200.
 git worktree add ../skill-bench-base 47e6d2f
 npm --prefix ../skill-bench-base ci
 node tools/bench/skill-start.mjs --src ../skill-bench-base --runs 5
-node tools/bench/skill-upload-mem.mjs --src ../skill-bench-base --mib 2
+node tools/bench/skill-upload-mem.mjs --src ../skill-bench-base --mib 2    # SKILL.md를 포함한 합계가 2,097,152바이트 이하여야 한다(넘으면 400)
 node tools/bench/skill-upload-mem.mjs --src ../skill-bench-base --mib 50   # 413이 나와야 한다: "앞"에서는 잴 수 없음
 git worktree remove ../skill-bench-base
 ```
@@ -91,7 +94,7 @@ git commit -m "bench: skill start time and upload memory, with the numbers befor
 
 ---
 
-### Task 2: 실제 Pi에서 `--skill` 확인 (1.8.0과 1.5.0)
+### Task 2: 실제 Pi에서 `--skill`과 `--no-skills` 확인 (1.8.0과 1.5.0)
 
 이 일이 실패하면 설계가 서지 않는다. 그래서 구현보다 먼저 한다.
 
@@ -99,7 +102,8 @@ git commit -m "bench: skill start time and upload memory, with the numbers befor
 - Create: `test/contract/skill-library-pi.test.ts`
 
 **Interfaces:**
-- Consumes: `piArgs(spec, extra)`의 `extra` 인자(지금도 있음). 이 시험은 `piArgs(spec, ["--skill", dir])`로 인자를 만든다. Task 4 뒤에 `spec.skills`로 바꾼다.
+- Consumes: `piArgs(spec, extra)`의 `extra` 인자(지금도 있음). 이 시험은 `piArgs(spec, ["--no-skills", "--skill", dir, …])`로 인자를 만든다. Task 4 뒤에 `spec.skills`로 바꾼다.
+- Pi를 띄울 때 환경에 `HOME`과 `USERPROFILE`을 임시 홈으로 덧씌운다(`{ ...piEnv(spec), HOME: home, USERPROFILE: home }`). 임시 홈에는 `.agents/skills/home-skill/SKILL.md`를 둔다.
 
 - [ ] **Step 1: 시험을 쓴다.** `test/contract/extension-library-pi.test.ts`의 틀(`T = { skip: !process.env.PI_CLI, timeout: 60000 }`, 임시 폴더, `get_commands`로 명령 목록 읽기)을 본뜬다. 프로파일의 `runtimeVersion`은 `"1.5.0"`, `piContextFiles: false`, `piExtensions: false`, `piMcp: false`.
 
@@ -110,11 +114,17 @@ git commit -m "bench: skill start time and upload memory, with the numbers befor
   | `실제 Pi: --skill 여러 개와 손으로 넣은 다른 이름이 함께 나온다` | `lib/alpha`, `lib/beta`, `agent/skills/local` | 셋 다 있음 |
   | `실제 Pi: 없는 폴더를 --skill로 받았을 때` | `--skill <없는 경로>`와 `lib/alpha` | Pi가 뜨는지, `skill:alpha`가 나오는지. **결과를 그대로 단정문으로 적는다**(뜬다면 뜬다고, 종료한다면 종료 코드를) |
   | `실제 Pi: 읽기 전용 스킬 폴더도 읽힌다` | `lib/alpha`를 파일 `0o444`, 폴더 `0o555`로 | `skill:alpha`가 있음. 끝에 권한을 되돌리고 지움 |
+  | `실제 Pi: --no-skills가 없으면 홈의 스킬이 실린다(지금 동작)` | 임시 홈의 `home-skill`, `--no-skills` 없이 | `skill:home-skill`이 있음(1.8.0에서 확인된 사실) |
+  | `실제 Pi: --no-skills면 홈, 작업 폴더, settings.json의 skills 배열에 둔 스킬이 실리지 않는다` | 임시 홈의 `home-skill`, 작업 폴더의 `.agents/skills/cwd-a`와 `.pi/skills/cwd-b`, `agent/settings.json`의 `skills: ["<밖의 폴더>"]`(스킬 `listed`), `--no-skills --skill lib/alpha` | `skill:alpha`만 있고 넷은 없음 |
+  | `실제 Pi: --no-approve만으로 작업 폴더의 스킬이 실리지 않는다` | 작업 폴더의 `cwd-a`, `cwd-b`, `--no-skills` 없이 | 둘 다 없음. **결과를 그대로 적는다**(있다면 설계 문서의 표를 고침) |
+  | `실제 Pi: --skill에 스킬 폴더들을 담은 폴더를 주면 그 아래를 찾는다` | `--no-skills --skill <agentDir>/skills`, 그 안에 `local-a`, `local-b` | 둘 다 있음. **결과를 그대로 적는다** |
+  | `실제 Pi: settings.json의 로컬 패키지가 가져온 스킬과 --no-skills` | `agent/settings.json`의 `packages: ["<절대 경로>"]`, 그 패키지의 `skills/pkg-skill/SKILL.md`, `--no-skills` | `skill:pkg-skill`이 있는지. **결과를 그대로 적는다** |
+  | `실제 Pi: 스킬을 부르면 기록에 보관함 경로가 남는다` | `lib/alpha`, 가짜 모델로 `/skill:alpha` 한 번(`test/contract/`의 다른 시험이 가짜 모델을 쓰는 방식) | 보낸 프롬프트의 `<skill location="…">`가 `lib/alpha/SKILL.md`의 경로. 어려우면 이 시험은 빼고 문서에 "추정"으로 남긴다 |
 
 - [ ] **Step 2: 저장소의 기본 Pi(1.8.0)로 돌린다.**
 
 Run: `node --import ./test/pi-cli-default.ts --test test/contract/skill-library-pi.test.ts`
-Expected: PASS 5개(건너뜀 없음). 앞의 셋은 이미 확인된 사실이므로 실패하면 시험이 틀린 것이다.
+Expected: 모두 PASS(건너뜀 없음). 앞의 셋과 "지금 동작" 시험은 이미 확인된 사실이므로 실패하면 시험이 틀린 것이다.
 
 - [ ] **Step 3: Pi 1.5.0으로 돌린다.**
 
@@ -124,10 +134,14 @@ npm install --prefix "$D" --ignore-scripts --no-audit --no-fund @earendil-works/
 PI_CLI="$D/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js" node --test test/contract/skill-library-pi.test.ts
 ```
 
-Expected: PASS 5개. `cli.js`의 위치가 1.5.0에서 다르면 그 패키지의 `package.json`의 `bin`에서 찾는다. 끝나면 `$D`를 지운다.
+Expected: 모두 PASS. `cli.js`의 위치가 1.5.0에서 다르면 그 패키지의 `package.json`의 `bin`에서 찾는다. 1.5.0이 레지스트리에 없으면 `npm view @earendil-works/pi-coding-agent versions --json`에서 가장 낮은 1.5.x를 쓰고 그 판을 커밋 메시지와 주의사항 문서에 적는다. 끝나면 `$D`를 지운다.
 
 - [ ] **Step 4: 결과에 따라 갈린다.**
-  - 1.5.0에서 앞의 세 시험이 통과: 계속한다.
+  - 1.5.0에서 앞의 세 시험과 `--no-skills` 시험이 통과: 계속한다.
+  - 1.5.0이 `--no-skills`를 모른다: **멈추고 소유자에게 알린다**(결정 14를 어느 판부터 적용할지 다시 정해야 한다).
+  - "폴더를 담은 폴더" 시험에서 아래를 찾지 않는다: 계속한다. Task 3의 `handSkills`가 폴더 하나 대신 그 아래의 `SKILL.md`가 든 폴더들을 돌려주게 한다(반환 타입을 `string[]`로).
+  - "로컬 패키지" 시험에서 `skill:pkg-skill`이 **없다**: Task 4B를 한다. **있다**: Task 4B를 건너뛰고, 그 사실을 설계 문서의 "세션이 싣는 스킬의 범위" ③에 적는다.
+  - `--no-approve`만으로는 작업 폴더의 스킬이 실린다: 계속한다(`--no-skills`가 끈다). 설계 문서의 표에서 "지금" 칸을 "실림"으로 고치고, 운영 안내서의 "바뀌는 동작"에 더한다.
   - 1.5.0에서 `--skill`을 모르거나, `agentDir` 밖의 폴더를 읽지 않거나, 여러 개를 받지 않는다: **여기서 멈추고 소유자에게 알린다.** 어느 판에서 무엇이 달랐는지와 Pi의 오류 출력을 붙인다. 판 기준을 새로 만들거나 복사로 되돌리는 것을 스스로 정하지 않는다(결정 1의 범위를 다시 정해야 한다).
   - "없는 폴더" 시험에서 Pi가 시작하지 못한다(어느 판이든): 계속한다. 설계 문서의 "오류와 가장자리"와 `docs/skill-library-cautions.md`에 "확인 직후 지워진 스킬은 그 세션의 시작을 실패시킨다"를 적는다(Task 13).
 
@@ -159,6 +173,7 @@ git commit -m "test(contract): Pi loads --skill folders outside the agent dir (1
   export async function readSkill(lib: string, name: string): Promise<{ ok: true; path: string } | { ok: false; error: string }>;
   export const assignedSkills: (profile: Pick<Profile, "runtimeVersion" | "skills">) => string[]; // 1.5 미만이면 []
   export const withoutSkills: (agentDir: string, names: string[]) => (src: string) => boolean; // fs.cp의 filter
+  export async function handSkills(agentDir: string): Promise<string | null>; // <agentDir>/skills가 진짜 폴더(lstat)이면 그 경로, 아니면 null
   ```
 - `readSkill`의 오류 문구(설계 문서 "공용" 절 그대로): "스킬 이름이 규칙에 맞지 않습니다", "보관함에 없습니다", "보관함의 스킬이 폴더가 아닙니다(링크나 파일은 쓰지 않습니다)", "스킬 폴더를 읽지 못했습니다(<코드>)", "SKILL.md가 없습니다", "SKILL.md가 일반 파일이 아닙니다(링크는 쓰지 않습니다)", "SKILL.md를 읽지 못했습니다(<코드>)".
 
@@ -189,6 +204,11 @@ test("withoutSkills: 배정된 이름의 폴더와 그 아래만 뺀다", () => 
   assert.equal(f(path.join(agentDir, "skills")), true);
   assert.equal(f(path.join(agentDir, "extensions", "a")), true);
   assert.equal(f(agentDir), true);
+});
+test("handSkills: 진짜 폴더일 때만 경로", async () => {
+  assert.equal(await handSkills(withFolder), path.join(withFolder, "skills"));
+  assert.equal(await handSkills(withoutFolder), null);
+  assert.equal(await handSkills(skillsIsFile), null);
 });
 ```
 
@@ -223,19 +243,19 @@ git commit -m "feat(shared): read a skill from the skill library; the parsed pro
 
 **Interfaces:**
 - Consumes: Task 3의 `readSkill`, `assignedSkills`, `withoutSkills`, `Profile.skills`.
-- Produces: `StartSpec.skills?: string[]`(배정된 스킬 폴더의 절대 경로. `--skill`로 하나씩 넘어감. `session-start.ts`와 `wiki.ts`만 채움).
+- Produces: `StartSpec.skills?: string[]`(`--skill`로 하나씩 넘어가는 절대 경로. 차례는 실행 폴더의 `agent/skills`(있으면), 배정된 보관함 스킬 폴더들. Pi 1.5 이상에서만 채움. `session-start.ts`와 `wiki.ts`만 채움). `piArgs`는 Pi 1.5 이상이면 `spec.skills`가 없어도 `--no-skills`를 넘긴다.
 - 로그 문구: `profile <프로파일>: skill "<이름>" skipped: <readSkill의 error>`.
 
 - [ ] **Step 1: 실패하는 시험을 쓴다.** `session-start.test.ts`의 확장 시험(387행 근처)과 같은 도우미를 쓴다. 보관함에 `s1`, `s2`(각각 `SKILL.md`)를 두고, 프로파일의 `agent/skills/`에 `s1`(남은 사본), `gone`(남은 사본), `local`(손으로 넣은 것)을 둔다. `profile.json`은 `runtimeVersion: "1.5.0"`, `skills: ["s1", "s2", "gone"]`.
 
 ```ts
 test("skills: 배정된 스킬은 보관함 경로로, 사본은 복사하지 않고, 손으로 넣은 것은 복사", async () => {
-  assert.deepEqual(spec.skills, [path.join(p.skillLibrary, "s1"), path.join(p.skillLibrary, "s2")]);
+  assert.deepEqual(spec.skills, [path.join(spec.agentDir, "skills"), path.join(p.skillLibrary, "s1"), path.join(p.skillLibrary, "s2")]);
   assert.deepEqual(logs.filter((l) => l.includes("skill")), ['profile p1: skill "gone" skipped: 보관함에 없습니다']);
   assert.equal(existsSync(path.join(spec.agentDir, "skills", "s1")), false);
   assert.equal(existsSync(path.join(spec.agentDir, "skills", "gone")), false); // Review Focus 1: 사본으로 돌아가지 않는다
   assert.equal(existsSync(path.join(spec.agentDir, "skills", "local", "SKILL.md")), true);
-  for (const d of spec.skills!) { assert.ok(spec.allowedRoots.includes(d)); assert.ok(!spec.fileWriteRoots!.includes(d)); }
+  for (const d of spec.skills!.slice(1)) { assert.ok(spec.allowedRoots.includes(d)); assert.ok(!spec.fileWriteRoots!.includes(d)); }
   assert.ok(!spec.allowedRoots.includes(p.skillLibrary)); // 보관함 전체는 열지 않는다
 });
 test("skills: Pi 1.5 미만은 전처럼 agent/ 전체를 복사하고 --skill이 없다", async () => {
@@ -244,10 +264,11 @@ test("skills: Pi 1.5 미만은 전처럼 agent/ 전체를 복사하고 --skill�
   assert.equal(existsSync(path.join(spec.agentDir, "skills", "s1", "SKILL.md")), true);
 });
 test("skills: 컨테이너 프로파일은 스킬 폴더를 하나씩 읽기 전용으로 마운트", async () => {
-  for (const d of spec.skills!) assert.deepEqual(spec.container!.mounts.find((m) => m.path === d), { path: d, readOnly: true });
+  for (const d of spec.skills!.filter((x) => x.startsWith(p.skillLibrary))) assert.deepEqual(spec.container!.mounts.find((m) => m.path === d), { path: d, readOnly: true });
   assert.equal(spec.container!.mounts.some((m) => m.path === p.skillLibrary), false);
 });
-test("skills: 자유 프로파일도 --skill을 받는다", async () => { /* free: true → spec.skills가 같음 */ });
+test("skills: 자유 프로파일도 같은 spec.skills를 받는다", async () => { /* free: true → spec.skills가 같음 */ });
+test("skills: 손으로 넣은 폴더가 없고 배정도 없으면 spec.skills가 없다", async () => { assert.equal(spec.skills, undefined); });
 ```
 
 `pi-adapter.test.ts`에 더한다:
@@ -255,8 +276,14 @@ test("skills: 자유 프로파일도 --skill을 받는다", async () => { /* fre
 ```ts
 test("piArgs: spec.skills는 --skill로 하나씩, 확장의 -e 뒤에", () => {
   const a = piArgs({ ...spec, extensions: ["/e/x.ts"], skills: ["/lib/a", "/lib/b"] });
-  assert.deepEqual(a.slice(-6), ["-e", "/e/x.ts", "--skill", "/lib/a", "--skill", "/lib/b"]);
+  assert.deepEqual(a.slice(-7), ["-e", "/e/x.ts", "--no-skills", "--skill", "/lib/a", "--skill", "/lib/b"]);
   assert.ok(!piArgs(spec).includes("--skill"));
+});
+test("piArgs: Pi 1.5 이상은 늘 --no-skills, 그 아래는 --no-skills도 --skill도 없다", () => {
+  assert.ok(piArgs(spec).includes("--no-skills")); // spec.skills가 없어도
+  assert.ok(piArgs({ ...spec, unconfined: true }).includes("--no-skills")); // 자유 프로파일
+  const old = piArgs({ ...spec, profile: { ...spec.profile, runtimeVersion: "1.4.0" }, skills: ["/lib/a"] });
+  assert.ok(!old.includes("--no-skills") && !old.includes("--skill"));
 });
 ```
 
@@ -268,12 +295,13 @@ Expected: 새 시험 FAIL
 - [ ] **Step 3: 구현한다.**
   - `session-start.ts` 88행: `const skillNames = assignedSkills(profile);`을 그 앞에 두고 `cp(..., { recursive: true, force: true, filter: withoutSkills(profile.agentDir, skillNames) })`.
   - 확장을 읽는 반복문(172~175행) 다음에 같은 모양의 반복문으로 `skillDirs`를 모은다.
-  - `allowedRoots.push(...skillDirs)`. `spec`에 `...(skillDirs.length ? { skills: skillDirs } : {})`.
+  - `allowedRoots.push(...skillDirs)`. Pi 1.5 이상이면 `const all = [...(hand ? [hand] : []), ...skillDirs]`(`hand = await handSkills(agentDir)`. 복사가 끝난 뒤에 부른다)를 만들어 `spec`에 `...(all.length ? { skills: all } : {})`.
   - 컨테이너: `extDirs` 마운트 다음 줄에 `mounts.push(...skillDirs.map((d) => ({ path: d, readOnly: true })))`.
-  - `piArgs`: `...(spec.extensions ?? []).flatMap(...)` 다음에 `...(spec.skills ?? []).flatMap((s) => ["--skill", s])`.
+  - `piArgs`: `...(spec.extensions ?? []).flatMap(...)` 다음에 `...(v15 ? ["--no-skills", ...(spec.skills ?? []).flatMap((s) => ["--skill", s])] : [])`.
+  - `piArgs`의 결과를 통째로 단정하는 기존 시험(`pi-adapter.test.ts`, `test/contract/`)은 `--no-skills`가 더해진 만큼 고친다.
   - `adapter.ts`의 `extensions` 줄 아래에 `skills?: string[]`과 한 줄 주석.
 
-- [ ] **Step 4: 계약 시험을 새 길로 바꾼다.** `test/contract/skill-library-pi.test.ts`에서 `piArgs(spec, ["--skill", dir])`를, 보관함에 스킬을 두고 `createSessionStart(...).specFor`가 만든 spec의 `piArgs(spec)`로 바꾼다("없는 폴더" 시험만 `extra` 인자를 그대로 쓴다). 남은 사본이 프로파일에 있어도 보관함의 설명이 나오는 시험 하나를 더한다: `실제 Pi: 프로파일에 남은 사본이 있어도 보관함의 스킬이 쓰인다`.
+- [ ] **Step 4: 계약 시험을 새 길로 바꾼다.** `test/contract/skill-library-pi.test.ts`에서 `piArgs(spec, ["--skill", dir])`를, 보관함에 스킬을 두고 `createSessionStart(...).specFor`가 만든 spec의 `piArgs(spec)`로 바꾼다("없는 폴더" 시험만 `extra` 인자를 그대로 쓴다). 남은 사본이 프로파일에 있어도 보관함의 설명이 나오는 시험 하나를 더한다: `실제 Pi: 프로파일에 남은 사본이 있어도 보관함의 스킬이 쓰인다`. 결정 14의 끝에서 끝 시험도 하나 더한다: `실제 Pi: 세션은 배정된 스킬과 프로파일의 스킬만 싣는다`(임시 홈의 `home-skill`과 작업 폴더의 `cwd-a`는 없고, 손으로 넣은 `local`과 배정된 `s1`은 있음. 자유 프로파일(`free: true`, `allowFreeProfiles: true`)로 한 번 더).
 
 - [ ] **Step 5: 통과를 확인한다.**
 
@@ -284,33 +312,55 @@ Expected: PASS
 
 ```bash
 git add src/agent-server test/agent-server test/contract/skill-library-pi.test.ts
-git commit -m "feat(agent-server): sessions read assigned skills from the skill library (--skill, Pi 1.5+)"
+git commit -m "feat(agent-server): sessions load only assigned and profile skills (--no-skills, --skill; Pi 1.5+)"
 ```
 
 ---
 
-### Task 5: 하위 에이전트의 자식 Pi에 `--skill` 넘기기
+### Task 4B: 프로파일의 로컬 패키지가 가져온 스킬 (Task 2에서 `skill:pkg-skill`이 없었을 때만)
+
+Task 2의 "로컬 패키지" 시험에서 스킬이 남았으면 이 일은 하지 않는다.
+
+**Files:**
+- Modify: `src/shared/skill-library.ts`, `src/gateway/skills.ts`(`packageSkills` 156~204행), `src/agent-server/session-start.ts`
+- Test: `test/shared/skill-library.test.ts`, `test/gateway/commands.test.ts`(그대로 통과), `test/agent-server/session-start.test.ts`, `test/contract/skill-library-pi.test.ts`
+
+**Interfaces:**
+- Produces: `export async function packageSkillRoots(agentDir: string): Promise<{ package: string; roots: string[] }[]>`(`src/shared/skill-library.ts`). `packageSkills`의 앞부분(`settings.json` 읽기, 절대 경로의 로컬 패키지 고르기, `skills: []`와 `autoload: false` 건너뛰기, manifest의 `pi.skills`나 `skills/` 뿌리 고르기, 링크 없는 폴더 확인, 패키지 20개 한도)을 그대로 옮긴 것이다. `packageSkills`는 이 함수를 불러 뿌리를 훑는 뒷부분만 남긴다. 동작은 바뀌지 않는다.
+- `spec.skills`의 끝에 패키지의 뿌리들이 붙는다(컨테이너 프로파일은 붙이지 않음. 지금도 패키지의 스킬이 없다). 경로 차단의 읽기 폴더에는 넣지 않는다(지금도 없다).
+
+- [ ] **Step 1: 실패하는 시험을 쓴다.** `test/gateway/commands.test.ts` 32행의 시험이 차리는 패키지들로 `packageSkillRoots`가 같은 뿌리를 고르는지(문자열·객체·manifest·관례 폴더, 링크와 비로컬은 빠짐). `session-start.test.ts`: 프로파일의 `settings.json`에 로컬 패키지가 있으면 `spec.skills`의 끝에 그 뿌리가 있고, `isolation: "container"`이면 없다. 계약 시험: `specFor`가 만든 인자로 띄운 Pi에 `skill:pkg-skill`이 있다.
+- [ ] **Step 2: 실패를 확인한다.** Run: `node --test test/shared/skill-library.test.ts test/agent-server/session-start.test.ts`
+- [ ] **Step 3: 옮기고 잇는다.** 옮긴 뒤 `packageSkills`의 시험(`test/gateway/commands.test.ts`, `test/gateway/skills.test.ts`)이 고치지 않고 통과해야 한다. 위키 세션(`wiki.ts`)에는 붙이지 않는다(위키 실행은 확장과 패키지를 쓰지 않는 것이 기존 규칙).
+- [ ] **Step 4: 통과를 확인한다.** Run: `npm test && npm run typecheck && npm run test:pi`
+- [ ] **Step 5: 한계를 적어 둔다.** `npm:`·`git:` 패키지의 스킬은 `--no-skills` 뒤에 실리지 않는다. Task 13의 주의사항 문서 목록에 더한다.
+- [ ] **Step 6: Commit** `git commit -m "feat(agent-server): skills of the profile's local packages are passed with --skill"`
+
+---
+
+### Task 5: 하위 에이전트의 자식 Pi에 `--no-skills`와 `--skill` 넘기기
 
 **Files:**
 - Modify: `extensions/subagent/gateway-args.ts`(`confinementArgs`), `extensions/subagent/README.md`("이 관문에서 바꾼 것")
 - Test: `test/agent-server/subagent-args.test.ts`
 
 **Interfaces:**
-- Produces: `confinementArgs(parentArgv, env)`가 부모 인자의 `--skill <경로>` 쌍을 차례대로 끝에 더해 돌려준다. 이 파일은 아무것도 가져다 쓰지 않는다(그대로).
+- Produces: `confinementArgs(parentArgv, env)`가 부모 인자에 `--no-skills`가 있으면 그것을, 그리고 `--skill <경로>` 쌍을 차례대로 끝에 더해 돌려준다(`--no-context-files`를 넘기는 것과 같은 방식). 이 파일은 아무것도 가져다 쓰지 않는다(그대로).
 
 - [ ] **Step 1: 실패하는 시험을 쓴다.**
 
 ```ts
 test("subagent: 자식 Pi는 부모의 --skill 경로를 그대로 받는다", () => {
-  const a = confinementArgs(["--mode", "rpc", "--skill", "/lib/a", "-e", "/g.ts", "--skill", "/lib/b"], { AGENT_ALLOWED_ROOTS: "/x", AGENT_GUARD_PATH: "/g.ts" });
-  assert.deepEqual(a.slice(-4), ["--skill", "/lib/a", "--skill", "/lib/b"]);
+  const a = confinementArgs(["--mode", "rpc", "--no-skills", "--skill", "/lib/a", "-e", "/g.ts", "--skill", "/lib/b"], { AGENT_ALLOWED_ROOTS: "/x", AGENT_GUARD_PATH: "/g.ts" });
+  assert.deepEqual(a.slice(-5), ["--no-skills", "--skill", "/lib/a", "--skill", "/lib/b"]);
+  assert.ok(!confinementArgs(["--mode", "rpc"], {}).includes("--no-skills")); // 부모가 받지 않았으면(Pi 1.5 미만) 자식도 받지 않는다
   assert.ok(!confinementArgs(["--skill"], {}).includes("--skill")); // 값이 없는 마지막 --skill은 버린다
 });
 ```
 
 - [ ] **Step 2: 실패를 확인한다.** Run: `node --test test/agent-server/subagent-args.test.ts` Expected: 새 시험 FAIL
 
-- [ ] **Step 3: 구현한다.** `parentArgv`를 돌며 `--skill` 다음 값이 있으면 쌍을 모은다. README에 한 줄: 자식 Pi는 부모가 받은 `--skill` 경로(스킬 보관함의 배정된 스킬)를 그대로 받는다.
+- [ ] **Step 3: 구현한다.** `parentArgv`를 돌며 `--skill` 다음 값이 있으면 쌍을 모은다. README에 한 줄: 자식 Pi는 부모가 받은 `--no-skills`와 `--skill` 경로(손으로 넣은 스킬, 스킬 보관함의 배정된 스킬)를 그대로 받는다. 서버 계정의 홈에 있는 스킬은 자식에게도 실리지 않는다.
 
 - [ ] **Step 4: 통과를 확인한다.** Run: `node --test test/agent-server/subagent-args.test.ts` Expected: PASS
 
@@ -318,7 +368,7 @@ test("subagent: 자식 Pi는 부모의 --skill 경로를 그대로 받는다", (
 
 ```bash
 git add extensions/subagent test/agent-server/subagent-args.test.ts
-git commit -m "feat(subagent): a child Pi gets the parent's --skill paths"
+git commit -m "feat(subagent): a child Pi gets the parent's --no-skills and --skill paths"
 ```
 
 ---
@@ -337,7 +387,7 @@ git commit -m "feat(subagent): a child Pi gets the parent's --skill paths"
 
 ```ts
 test("위키 세션: 배정된 스킬은 보관함에서 읽고 쓰기 폴더에는 없다", async () => {
-  assert.deepEqual(spec.skills, [path.join(p.skillLibrary, "s1")]);
+  assert.deepEqual(spec.skills, [path.join(spec.agentDir, "skills"), path.join(p.skillLibrary, "s1")]);
   assert.ok(spec.allowedRoots.includes(path.join(p.skillLibrary, "s1")));
   assert.deepEqual(spec.writeRoots, [spec.cwd]);
   assert.equal(existsSync(path.join(spec.agentDir, "skills", "s1")), false);
@@ -348,7 +398,7 @@ test("위키 세션: 배정된 스킬은 보관함에서 읽고 쓰기 폴더에
 
 - [ ] **Step 2: 실패를 확인한다.** Run: `node --test test/log-structurer/` Expected: 새 시험 FAIL
 
-- [ ] **Step 3: 구현한다.** 256행의 `cp`에 `filter: withoutSkills(profile.agentDir, assignedSkills(profile))`. spec을 만들기 전에 이름마다 `readSkill`을 불러 경로를 모으고, `allowedRoots` 끝에 더하고, `...(dirs.length ? { skills: dirs } : {})`를 spec에 넣는다. `run` 프로파일은 `...rest`로 `skills`를 이미 갖는다.
+- [ ] **Step 3: 구현한다.** 256행의 `cp`에 `filter: withoutSkills(profile.agentDir, assignedSkills(profile))`. spec을 만들기 전에 이름마다 `readSkill`을 불러 경로를 모으고, `allowedRoots` 끝에 더하고, Task 4와 같은 차례(`handSkills(agentDir)`, 보관함 경로들)로 `skills`를 spec에 넣는다(Pi 1.5 이상일 때만). `piArgs`가 `--no-skills`를 넘기므로 위키 세션에도 홈의 스킬이 실리지 않는다. `run` 프로파일은 `...rest`로 `skills`를 이미 갖는다.
 
 - [ ] **Step 4: 통과를 확인한다.** Run: `node --test test/log-structurer/ && npm run typecheck && npm run test:pi` Expected: PASS(`wiki-pi.test.ts` 포함)
 
@@ -412,7 +462,7 @@ git commit -m "feat: server warning when an agent server cannot read the skill l
 
 **Files:**
 - Modify: `src/gateway/skills.ts`(13행의 상수, `checkSkillFiles` 59~88행, `readSkillDir` 218~229행, `PUT /admin/skills/:name`의 스키마와 `bodyLimit` 292~294행)
-- Modify: `web/src/admin/skill-files.ts`, `desktop/web/src/admin/skill-files.ts`, `web/src/admin/Skills.tsx`, `desktop/web/src/admin/Skills.tsx`(크기 표시와 한도 안내 한 줄만. 응답 처리는 Task 10)
+- Modify: `web/src/admin/skill-files.ts`, `desktop/web/src/admin/skill-files.ts`, `web/src/admin/Skills.tsx`, `desktop/web/src/admin/Skills.tsx`(크기 표시와 한도 안내 한 줄만. 응답 처리는 Task 9)
 - Test: `test/gateway/skills.test.ts`(50행, 65행의 시험), `test/web/skill-files.test.ts`, `test/desktop-web/skill-files.test.ts`
 
 **Interfaces:**
@@ -467,18 +517,103 @@ git commit -m "feat(gateway): skill limits of 2000 files, 20 MiB a file, 50 MiB 
 
 ---
 
-### Task 9: 보관함의 스킬을 읽기 전용으로, 스크립트에 실행 권한
+### Task 9: 관문이 복사를 그만둔다 (배정, 다시 올리기, `/` 목록)
 
 **Files:**
-- Modify: `src/gateway/skills.ts`(`installSkill` 207~215행, `clean` 272~277행, `DELETE` 318행)
-- Test: `test/gateway/skills.test.ts`
+- Modify: `src/gateway/skills.ts`(`syncProfileSkills`·`undoSkills` 삭제 108~141행, `PUT /admin/skills/:name` 303~308행, `PUT /admin/profiles/:name/skills` 322~350행, 9행의 import), `src/gateway/commands.ts`(27~38행)
+- Modify: `web/src/admin/Skills.tsx`, `web/src/admin/ProfileSkills.tsx`, `web/src/admin/gate.ts`와 `desktop/web/src/admin/`의 같은 세 파일
+- Test: `test/gateway/skills.test.ts`(91, 114, 126, 158, 172행의 시험), `test/gateway/commands.test.ts`, `test/web/gate.test.ts`·`test/desktop-web/gate.test.ts`(동작은 그대로. 통과만 확인)
 
 **Interfaces:**
+- Produces:
+  - `skills.ts`의 `async function rmTree(dir: string): Promise<void>`. `lstat`으로 보아 없으면 지나가고, 진짜 폴더가 아니면(링크, 파일) `rm(dir, { force: true })`만 한다(링크가 가리키는 곳은 건드리지 않음). 폴더이면 그 아래의 폴더들에 `0o755`를 준 뒤 `rm(dir, { recursive: true, force: true })`. `rm`의 오류는 던진다. Task 10이 보관함에도 쓴다.
+  - `PUT /v1/admin/skills/<이름>`의 응답: `{ ok: true, created: boolean }`.
+  - `PUT /v1/admin/profiles/<프로파일>/skills`: 요청·응답 모양 그대로. 순서는 설계 문서 "배정 저장"의 1~5.
+  - `skills.ts`의 `async function dropSkillCopies(dir: string, names: string[]): Promise<void>`(`agent/skills/<이름>`을 `rmTree`로 지움. 이름은 `okName`으로 다시 검사).
+  - `GET /v1/profiles/<프로파일>/commands`: 모양 그대로.
+
+- [ ] **Step 1: 실패하는 시험을 쓴다.** 기존 시험을 다음으로 바꾼다.
+
+```ts
+test("프로파일 선택: 복사하지 않고 profile.json에 이름만 적는다", async () => {
+  // s1을 배정
+  assert.deepEqual(pj().skills, ["s1"]);
+  assert.equal(existsSync(path.join(dir, "agent", "skills", "s1")), false);
+});
+test("프로파일 선택: 손으로 둔 같은 이름의 폴더가 있으면 새 배정은 409, 폴더는 그대로", async () => {
+  // agent/skills/s1 을 손으로 만들고 s1을 배정 → 409 "agent/skills/s1 already exists and is not from the library"
+});
+test("프로파일 선택: 남은 사본은 저장할 때 지워지고(바뀐 것이 없어도), 손으로 둔 다른 폴더는 남는다", async () => {
+  // profile.json skills ["s1","s2"], agent/skills 에 s1, s2(남은 사본), local(손으로 둔 것)
+  // ["s1"]로 저장 → s1, s2 폴더 없음, local 있음, pj().skills 는 ["s1"]
+  // ["s1"]로 한 번 더 저장(바뀐 것 없음) → 200
+});
+test("프로파일 선택: 남은 사본을 지우지 못하면 profile.json은 그대로다", async () => {
+  // 지우기가 실패하는 모양을 만든다: POSIX는 agent/skills 를 0o555로(끝에 되돌림), Windows는 건너뜀(t.skip)
+  // []로 저장 → 5xx, pj().skills 는 여전히 ["s1"]
+});
+test("프로파일 선택: 읽기 전용인 남은 사본(폴더 0o555)도 지워진다", async () => { /* 옛 관문으로 되돌렸다가 다시 올린 경우 */ });
+test("프로파일 선택: 남은 사본 자리가 링크이면 링크만 지우고 가리키는 폴더는 그대로다", async (t) => {
+  // agent/skills/s1 을 밖의 폴더로 가는 정션으로 만든다(prev에 s1) → 저장 뒤 링크 없음, 밖의 폴더와 그 안의 파일은 있음
+});
+test("서로 다른 선택 두 개를 동시에 저장하면 하나만 성공한다", async () => { /* 409 'profile skills changed meanwhile; save again' — 그대로 */ });
+test("다시 올려도 프로파일은 건드리지 않고 응답은 {ok, created}", async () => {
+  assert.deepEqual(r.json, { ok: true, created: false });
+});
+```
+
+  - 158행의 "I1: 복사 도중 실패하면…"은 복사가 없으므로 지운다. 172행의 "I2"는 그대로 통과해야 한다(잘못된 이름은 파일시스템에 닿지 않는다).
+  - `test/gateway/commands.test.ts`에 더한다:
+
+```ts
+test("명령 목록: 배정된 스킬은 보관함에서 읽고, 같은 이름의 남은 사본은 쓰지 않으며, 손으로 둔 스킬은 그대로 나온다", async () => {
+  // 보관함 s1(description "from library"), 프로파일 agent/skills/s1(description "old copy")와 local, profile.json skills ["s1", "gone"]
+  assert.deepEqual(skills, [{ name: "skill:local", description: "…", kind: "skill" }, { name: "skill:s1", description: "from library", kind: "skill" }]);
+});
+test("명령 목록: 배정된 스킬과 이름이 같은 패키지의 스킬은 한 번만 나온다", async () => { /* settings.json의 로컬 패키지에 s1 → skill:s1 은 하나이고 설명은 보관함 것 */ });
+```
+
+- [ ] **Step 2: 실패를 확인한다.** Run: `node --test test/gateway/skills.test.ts test/gateway/commands.test.ts` Expected: 새 시험 FAIL
+
+- [ ] **Step 3: 관문을 구현한다.**
+  - 올리기 경로: `profilesUsing`·`fanOut` 줄을 지우고 `return { ok: true, created: !had }`. 쓰지 않게 된 import(`cp`, `fanOut`)를 지운다. `fanOut`을 다른 곳이 쓰면 `profile-refs.ts`에 그대로 둔다.
+  - 배정 경로: 설계 문서의 1~5 차례. 4번은 `dropSkillCopies(dir, prev)`이고 잠금 밖에서 한다(지금의 복사 자리). 되돌리기(`undoSkills`)는 필요 없다.
+  - `commands.ts`: `validNames(pj.skills)`를 배정된 이름으로 쓴다. `agent/skills/`를 도는 반복문에서 그 이름은 건너뛰고, 배정된 이름마다 `join(p.skillLibrary, n, "SKILL.md")`를 같은 방식(`lstat`이 일반 파일, `parseSkillMd`가 `ok`이고 `name`이 `n`)으로 읽는다. 읽은 이름은 `own`에 넣는다(패키지의 같은 이름이 두 번 나오지 않게). 스킬 항목을 이름순으로 정렬해 프롬프트 다음에 넣는다.
+
+- [ ] **Step 4: 두 화면을 고친다**(같은 내용을 두 벌).
+  - `Skills.tsx`: `PutResult`를 `{ ok: true; created: boolean }`로. 올린 뒤: `setMsg(x.created ? `등록했습니다: ${r.name}` : `교체했습니다: ${r.name}. 배정한 프로파일에는 다음에 시작하는 세션부터 반영됩니다`)`. `failed` 분기를 지운다.
+  - `ProfileSkills.tsx`: 파일 머리 주석("Library skills copied into…")을 "배정된 이름만 profile.json에 적는다"로. 안내 문단과 저장 문구를 설계 문서 "화면" 절의 문구로.
+  - `gate.ts`: `saveLocked` 주석의 마지막 문장을 "Skills pass needDirty=false: saving unchanged removes copies an older gateway left in agent/skills."로.
+
+- [ ] **Step 5: 통과를 확인한다.**
+
+Run: `npm test && npm run typecheck && for f in Skills.tsx ProfileSkills.tsx gate.ts; do diff web/src/admin/$f desktop/web/src/admin/$f; done`
+Expected: PASS, 차이 없음. `test/examples/*.test.ts`도 `npm test`에 들어 있다(예제는 고치지 않았으므로 그대로 통과해야 한다).
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add src/gateway/skills.ts src/gateway/commands.ts web/src/admin desktop/web/src/admin test
+git commit -m "feat(gateway): assigned skills are no longer copied into the profile; leftover copies go on the next save"
+```
+
+---
+
+### Task 10: 보관함의 스킬을 읽기 전용으로, 스크립트에 실행 권한
+
+**Files:**
+- Modify: `src/gateway/skills.ts`(`installSkill` 207~215행, `clean` 272~277행, `DELETE` 318행), `src/gateway/extension-library.ts`(69행의 `renameRetry`를 export)
+- Test: `test/gateway/skills.test.ts`, 그리고 보관함에 스킬이 들어가는 임시 폴더를 지우는 모든 시험과 도구(Step 5)
+
+이 일은 Task 9 뒤에 한다. 복사가 남아 있는 채로 스킬을 읽기 전용으로 만들면 옛 복사 코드가 Linux에서 사본을 지우지 못한다.
+
+**Interfaces:**
+- Consumes: Task 9의 `rmTree`, `extension-library.ts`의 `renameRetry(from, to)`(`EPERM`·`EBUSY`·`EACCES`면 0.25초 간격으로 20번).
+- 쓰는 중이라 이름을 바꾸지 못하면(재시도 뒤에도 위의 세 오류) 409 `skill folder is in use; try again`. 올리기와 삭제 모두.
 - Produces(모두 `skills.ts` 안. `isScript`만 시험을 위해 export):
   ```ts
   export const isScript: (path: string, data: Buffer) => boolean;
   async function lockTree(root: string, files: { path: string; data: Buffer }[]): Promise<void>; // 파일 0o444(스크립트 0o555), 폴더 0o555(root 포함, 깊은 것부터)
-  async function rmTree(dir: string): Promise<void>; // 폴더들에 0o755를 주고 rm. 없는 폴더는 조용히 지나감. rm의 오류는 던짐
   ```
 
 - [ ] **Step 1: 실패하는 시험을 쓴다.**
@@ -506,107 +641,45 @@ test("읽기 전용 스킬을 다시 올리면 교체되고 .incoming-·.old- �
   assert.deepEqual((await readdir(lib)).filter((e) => e.startsWith(".")), []);
   assert.equal(await readFile(path.join(lib, "s", "SKILL.md"), "utf8"), second);
 });
-test("읽기 전용 스킬을 지울 수 있다", async () => { /* DELETE → 204, 폴더 없음 */ });
+test("읽기 전용 스킬을 지울 수 있다", async () => { /* DELETE → 204, 폴더 없음, .old- 폴더도 없음 */ });
+test("쓰는 중인 스킬(Windows): 다시 올리기와 삭제는 409이고 스킬은 그대로다", { skip: posix }, async () => {
+  // 스킬 폴더 안을 cwd로 하는 자식 프로세스(node -e "setTimeout(()=>{},30000)")를 띄워 둔다
+  // PUT → 409 "skill folder is in use; try again", SKILL.md 는 옛 내용, .incoming- 폴더 없음
+  // DELETE → 409, 폴더 있음. 자식을 끝낸 뒤 PUT → 200
+  // 재시도 5초를 두 번 기다리므로 시험의 timeout을 30초로
+});
 test("한 시간 넘은 읽기 전용 .old- 폴더를 다음 올리기가 치운다", async () => {
   // 올린 스킬 폴더를 .old-<한 시간 전 밀리초>-x 로 이름을 바꿔 두고 다른 스킬을 올린다 → 그 폴더가 없다
 });
 test("기본 스킬도 읽기 전용으로 들어간다", async () => { /* seedDefaultSkills 뒤 SKILL.md에 쓰기 실패 */ });
 ```
 
-  시험의 임시 폴더 정리는 `rm`만으로는 Linux에서 실패한다. 이 시험 파일의 정리 함수를 "폴더에 `0o755`를 준 뒤 지움"으로 바꾼다(다른 시험 파일은 보관함에 올리지 않으면 그대로).
+  시험의 임시 폴더 정리는 `rm`만으로는 Linux에서 실패한다(Step 5).
 
 - [ ] **Step 2: 실패를 확인한다.** Run: `node --test test/gateway/skills.test.ts` Expected: 새 시험 FAIL
 
 - [ ] **Step 3: 구현한다.**
-  - `installSkill`: 파일을 다 쓴 뒤 `lockTree(inc, files)`, 그다음 이름 바꾸기. 실패 정리와 옛 폴더 지우기를 `rmTree`로 바꾼다. 옛 폴더를 지우지 못한 것은 지금처럼 삼키되(올리기는 성공) `clean`이 다음에 치운다.
+  - `installSkill`: 파일을 다 쓴 뒤 `lockTree(inc, files)`, 그다음 이름 바꾸기. 세 이름 바꾸기(옛 폴더 옮기기, 새 폴더 들이기, 되돌리기)를 `renameRetry`로 바꾼다. 실패 정리와 옛 폴더 지우기를 `rmTree`로 바꾼다. 옛 폴더를 지우지 못한 것은 지금처럼 삼키되(올리기는 성공) `clean`이 다음에 치운다.
+  - 올리기 경로: `installSkill`이 `EPERM`·`EBUSY`·`EACCES`로 던지면 409 `skill folder is in use; try again`으로 바꾼다(기본 스킬 넣기는 지금처럼 경고 한 줄).
   - `clean`: `rm`을 `rmTree`로.
-  - `DELETE`: `rm`을 `rmTree`로. 실패하면 오류가 그대로 나간다(500).
-  - `rmTree`는 `readdir(dir, { withFileTypes: true, recursive: true })`로 폴더를 모아 `chmod 0o755`(오류는 삼킴. 지우기에서 드러남)한 뒤 `rm(dir, { recursive: true, force: true })`.
+  - `DELETE`: 확장 보관함의 삭제(`extension-library.ts` 293행)처럼 먼저 `renameRetry(join(lib, name), join(lib, `.old-${Date.now()}-${randomUUID()}`))`, 그다음 `rmTree`(오류는 삼킴. `clean`이 다음에 치움). 이름 바꾸기가 위의 세 오류로 실패하면 409.
 
-- [ ] **Step 4: 통과를 확인한다.** Run: `node --test test/gateway/skills.test.ts && npm run typecheck` Expected: PASS. **Linux에서도 한 번 돌린다**(CI나 WSL). 돌리지 못했으면 Task 13에서 "확인하지 않은 것"에 남긴다.
+- [ ] **Step 4: 통과를 확인한다.** Run: `node --test test/gateway/skills.test.ts test/gateway/extension-library.test.ts && npm run typecheck` Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 5: 읽기 전용 스킬이 든 임시 폴더를 지우는 곳을 모두 고친다.** 관문은 시작할 때마다 기본 스킬(`skills/code-review`)을 보관함에 넣으므로(`src/gateway/main.ts` 101행), `main.ts`를 띄우거나 스킬을 올리는 시험과 도구의 임시 폴더에는 읽기 전용 폴더가 생긴다. Linux에서는 `rm(…, { recursive: true })`가 그 폴더에서 실패한다.
 
-```bash
-git add src/gateway/skills.ts test/gateway/skills.test.ts
-git commit -m "feat(gateway): installed skills are read-only and script files are executable"
-```
+Run: `grep -rln "seedDefaultSkills\|admin/skills\|gateway/main\|single-node" test tools desktop/lib | sort`
 
----
+  나온 파일마다 임시 폴더를 지우는 곳을 본다. 보관함이 그 폴더 안에 있으면 지우기 전에 보관함의 폴더들에 쓰기 권한을 준다. 시험용 도우미 하나(`test/fixtures/rm-tree.ts`의 `rmTree(dir)`. `src/gateway/skills.ts`의 것과 같은 일)를 두고 그것으로 바꾼다. `tools/bench/skill-upload-mem.mjs`와 `tools/bench/local-stack.mjs`, `tools/single-node.mjs`가 임시 폴더를 지운다면 같은 처리를 한다. 데스크탑 앱이 사용자 데이터를 지우는 곳(`desktop/lib`)에서 보관함이 든 폴더를 지우면 그것도 본다(Windows에서는 지워지지만 Linux·macOS 판을 위해).
 
-### Task 10: 관문이 복사를 그만둔다 (배정, 다시 올리기, `/` 목록)
-
-**Files:**
-- Modify: `src/gateway/skills.ts`(`syncProfileSkills`·`undoSkills` 삭제 108~141행, `PUT /admin/skills/:name` 303~308행, `PUT /admin/profiles/:name/skills` 322~350행, 9행의 import), `src/gateway/commands.ts`(27~38행)
-- Modify: `web/src/admin/Skills.tsx`, `web/src/admin/ProfileSkills.tsx`, `web/src/admin/gate.ts`와 `desktop/web/src/admin/`의 같은 세 파일
-- Test: `test/gateway/skills.test.ts`(91, 114, 126, 158, 172행의 시험), `test/gateway/commands.test.ts`, `test/web/gate.test.ts`·`test/desktop-web/gate.test.ts`(동작은 그대로. 통과만 확인)
-
-**Interfaces:**
-- Consumes: Task 9의 `rmTree`.
-- Produces:
-  - `PUT /v1/admin/skills/<이름>`의 응답: `{ ok: true, created: boolean }`.
-  - `PUT /v1/admin/profiles/<프로파일>/skills`: 요청·응답 모양 그대로. 순서는 설계 문서 "배정 저장"의 1~5.
-  - `skills.ts`의 `async function dropSkillCopies(dir: string, names: string[]): Promise<void>`(`agent/skills/<이름>`을 `rmTree`로 지움. 이름은 `okName`으로 다시 검사).
-  - `GET /v1/profiles/<프로파일>/commands`: 모양 그대로.
-
-- [ ] **Step 1: 실패하는 시험을 쓴다.** 기존 시험을 다음으로 바꾼다.
-
-```ts
-test("프로파일 선택: 복사하지 않고 profile.json에 이름만 적는다", async () => {
-  // s1을 배정
-  assert.deepEqual(pj().skills, ["s1"]);
-  assert.equal(existsSync(path.join(dir, "agent", "skills", "s1")), false);
-});
-test("프로파일 선택: 손으로 둔 같은 이름의 폴더가 있으면 새 배정은 409, 폴더는 그대로", async () => {
-  // agent/skills/s1 을 손으로 만들고 s1을 배정 → 409 "agent/skills/s1 already exists and is not from the library"
-});
-test("프로파일 선택: 남은 사본은 저장할 때 지워지고(바뀐 것이 없어도), 손으로 둔 다른 폴더는 남는다", async () => {
-  // profile.json skills ["s1","s2"], agent/skills 에 s1, s2(남은 사본), local(손으로 둔 것)
-  // ["s1"]로 저장 → s1, s2 폴더 없음, local 있음, pj().skills 는 ["s1"]
-  // ["s1"]로 한 번 더 저장(바뀐 것 없음) → 200
-});
-test("프로파일 선택: 남은 사본을 지우지 못하면 profile.json은 그대로다", async () => {
-  // agent/skills/s1 자리에 폴더 대신… 지우기가 실패하는 모양을 만든다: POSIX는 agent/skills 를 0o555로, Windows는 건너뜀(t.skip)
-  // []로 저장 → 5xx, pj().skills 는 여전히 ["s1"]
-});
-test("서로 다른 선택 두 개를 동시에 저장하면 하나만 성공한다", async () => { /* 409 'profile skills changed meanwhile; save again' — 그대로 */ });
-test("다시 올려도 프로파일은 건드리지 않고 응답은 {ok, created}", async () => {
-  assert.deepEqual(r.json, { ok: true, created: false });
-});
-```
-
-  - 158행의 "I1: 복사 도중 실패하면…"은 복사가 없으므로 지운다. 172행의 "I2"는 그대로 통과해야 한다(잘못된 이름은 파일시스템에 닿지 않는다).
-  - `test/gateway/commands.test.ts`에 더한다:
-
-```ts
-test("명령 목록: 배정된 스킬은 보관함에서 읽고, 같은 이름의 남은 사본은 쓰지 않으며, 손으로 둔 스킬은 그대로 나온다", async () => {
-  // 보관함 s1(description "from library"), 프로파일 agent/skills/s1(description "old copy")와 local, profile.json skills ["s1", "gone"]
-  assert.deepEqual(skills, [{ name: "skill:local", description: "…", kind: "skill" }, { name: "skill:s1", description: "from library", kind: "skill" }]);
-});
-```
-
-- [ ] **Step 2: 실패를 확인한다.** Run: `node --test test/gateway/skills.test.ts test/gateway/commands.test.ts` Expected: 새 시험 FAIL
-
-- [ ] **Step 3: 관문을 구현한다.**
-  - 올리기 경로: `profilesUsing`·`fanOut` 줄을 지우고 `return { ok: true, created: !had }`. 쓰지 않게 된 import(`cp`, `fanOut`)를 지운다. `fanOut`을 다른 곳이 쓰면 `profile-refs.ts`에 그대로 둔다.
-  - 배정 경로: 설계 문서의 1~5 차례. 4번은 `dropSkillCopies(dir, prev)`이고 잠금 밖에서 한다(지금의 복사 자리). 되돌리기(`undoSkills`)는 필요 없다.
-  - `commands.ts`: `validNames(pj.skills)`를 배정된 이름으로 쓴다. `agent/skills/`를 도는 반복문에서 그 이름은 건너뛰고, 배정된 이름마다 `join(p.skillLibrary, n, "SKILL.md")`를 같은 방식(`lstat`이 일반 파일, `parseSkillMd`가 `ok`이고 `name`이 `n`)으로 읽는다. 스킬 항목을 이름순으로 정렬해 프롬프트 다음에 넣는다.
-
-- [ ] **Step 4: 두 화면을 고친다**(같은 내용을 두 벌).
-  - `Skills.tsx`: `PutResult`를 `{ ok: true; created: boolean }`로. 올린 뒤: `setMsg(x.created ? `등록했습니다: ${r.name}` : `교체했습니다: ${r.name}. 배정한 프로파일에는 다음에 시작하는 세션부터 반영됩니다`)`. `failed` 분기를 지운다.
-  - `ProfileSkills.tsx`: 파일 머리 주석("Library skills copied into…")을 "배정된 이름만 profile.json에 적는다"로. 안내 문단과 저장 문구를 설계 문서 "화면" 절의 문구로.
-  - `gate.ts`: `saveLocked` 주석의 마지막 문장을 "Skills pass needDirty=false: saving unchanged removes copies an older gateway left in agent/skills."로.
-
-- [ ] **Step 5: 통과를 확인한다.**
-
-Run: `npm test && npm run typecheck && for f in Skills.tsx ProfileSkills.tsx gate.ts; do diff web/src/admin/$f desktop/web/src/admin/$f; done`
-Expected: PASS, 차이 없음. `test/examples/*.test.ts`도 `npm test`에 들어 있다(예제는 고치지 않았으므로 그대로 통과해야 한다).
+Run: `npm test`
+Expected: PASS. **Linux에서도 한 번 돌린다**(CI나 WSL): 이 일의 시험과 위의 정리가 Linux에서만 드러난다. 돌리지 못했으면 Task 13에서 "확인하지 않은 것"에 남긴다.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/gateway/skills.ts src/gateway/commands.ts web/src/admin desktop/web/src/admin test
-git commit -m "feat(gateway): assigned skills are no longer copied into the profile; leftover copies go on the next save"
+git add src/gateway/skills.ts src/gateway/extension-library.ts test tools
+git commit -m "feat(gateway): installed skills are read-only and script files are executable"
 ```
 
 ---
@@ -679,8 +752,10 @@ git commit -m "docs: skill start time and upload memory after the change"
   - **하위 에이전트**: 프로파일에 복사해 둔 옛 `extensions/subagent`는 자식에게 배정된 스킬을 넘기지 않는다. 다시 넣는다.
   - **큰 스킬 올리기**: 요청 하나, 관문 메모리(잰 값), 앞단 프록시의 본문 상한과 시간 제한.
   - **채팅 기록에 보관함 경로가 남는다**: `<skill location="<NFS>/agent/skill-library/<이름>/SKILL.md">`.
-  - **서버 계정의 홈에 있는 스킬**: `--no-skills`를 넘기지 않으므로 `~/.agents/skills`가 모든 세션에 실린다(이 작업에서 바꾸지 않음).
-  - **잰 값**(Task 1, 12), **확인하지 않은 것**(설계 문서의 목록에서 구현 중에 확인한 것을 빼고, 새로 생긴 것을 더한다), **확인 기록**(Pi 1.5.0 계약 시험의 날짜와 결과, Linux에서 Task 9 시험을 돌렸는지).
+  - **홈의 스킬이 더는 실리지 않는다**(결정 14): 서버 계정의 `~/.agents/skills`와 프로파일 `settings.json`의 `skills` 배열에 둔 스킬은 Pi 1.5 이상 세션에 실리지 않는다. 쓰던 곳은 보관함에 올려 배정하거나 프로파일의 `agent/skills/`에 넣는다. Pi 1.5 미만 프로파일에는 홈의 스킬이 계속 실린다. Task 4B를 했으면 `npm:`·`git:` 패키지의 스킬이 실리지 않는다는 것도 적는다.
+  - **Windows에서 쓰는 중인 스킬**: 스킬의 스크립트가 도는 동안(작업 폴더가 스킬 폴더 안) 또는 파일이 열려 있는 동안 다시 올리기와 삭제가 409 `skill folder is in use; try again`으로 끝난다. 그 세션의 일이 끝난 뒤 다시 한다.
+  - **스킬 화면과 저장의 비용**: 목록과 스킬 저장은 스킬의 모든 파일을 조회한다. 파일 2,000개짜리 스킬이 많으면 공유 저장소에서 느려진다.
+  - **잰 값**(Task 1, 12), **확인하지 않은 것**(설계 문서의 목록에서 구현 중에 확인한 것을 빼고, 새로 생긴 것을 더한다), **확인 기록**(Pi 1.5.0 계약 시험의 날짜와 결과, Linux에서 Task 10 시험을 돌렸는지).
 
 - [ ] **Step 2: `docs/runbook.md`를 고친다.** 줄 번호는 `47e6d2f` 기준이다.
 
@@ -695,6 +770,7 @@ git commit -m "docs: skill start time and upload memory after the change"
   | 관리 화면 안내(1787, 1810행) | **스킬** 화면의 한도 안내와 문구, **스킬 저장**이 하는 일(남은 사본을 지움), **현황**의 서버 경고에 새 줄 |
   | 서버 경고를 설명하는 곳(`serverWarnings`의 문구가 적힌 표) | `<주소>: 스킬 보관함을 읽지 못합니다(<코드>)…`와 조치(14단계의 ACL) |
   | `GET /v1/admin/servers`를 설명하는 곳 | `skillLibraryError` |
+  | 바뀌는 동작 | 3장 스킬 보관함 절에 한 문단: Pi 1.5 이상 세션은 배정된 스킬과 프로파일 폴더의 스킬만 싣는다. 서버 계정의 홈(`~/.agents/skills`)과 `settings.json`의 `skills` 배열에 둔 스킬은 실리지 않으므로 옮긴다. 올리기 전에 서버 계정의 홈에 스킬이 있는지 본다(`ls ~/.agents/skills`) |
   | 올리기(배포) 절차 | **새 절 "스킬 보관함 참조로 올리는 순서"**: ① 보관함에 `agent`와 구조화 계정의 읽기 ACL ② 에이전트 서버와 로그 구조화 서비스를 새 코드로 ③ **현황**에 스킬 보관함 경고가 없는지(관문이 아직 옛 코드면 에이전트 서버 로그) ④ 관문. 반대 순서에서 일어나는 일과 되돌리기 전 `chmod -R u+w` |
   | 복구 절차(3097행), 백업 표(3131행) | 권한 다시 적용에서 `skill-library`를 확장 보관함 쪽으로 옮김 |
   | 위키 에이전트의 범위(3964행) | "스킬 사본"을 "손으로 넣은 스킬 사본과 배정된 스킬의 보관함 폴더"로 |
@@ -719,13 +795,13 @@ git commit -m "docs: skill library reference in the runbook and ops manual; caut
 ### Task 14: 나머지 문서
 
 **Files:**
-- Modify: `docs/guide-skills.md`, `docs/guide-extensions.md`, `docs/design-overview.html`, `docs/extension-library-cautions.md`, `docs/profile-session-faq.md`, `desktop/web/docs/parity.md`, `docs/superpowers/specs/2026-12-06-extension-library-design.md`, `docs/superpowers/specs/2026-11-18-admin-pi15-design.md`, `docs/adr/0010-sessions-read-skills-from-the-skill-library.md`, `docs/superpowers/specs/2026-12-14-skill-library-reference-design.md`
+- Modify: `docs/guide-skills.md`, `docs/guide-extensions.md`, `docs/design-overview.html`, `docs/extension-library-cautions.md`, `docs/desktop-app-cautions.md`, `docs/free-profile-cautions.md`, `docs/profile-session-faq.md`, `desktop/web/docs/parity.md`, `docs/superpowers/specs/2026-12-06-extension-library-design.md`, `docs/superpowers/specs/2026-11-18-admin-pi15-design.md`, `docs/adr/0010-sessions-read-skills-from-the-skill-library.md`, `docs/superpowers/specs/2026-12-14-skill-library-reference-design.md`
 
 - [ ] **Step 1: `docs/guide-skills.md`.** 2장(올리기: 한도, 읽기 전용), 3장(붙이기: 복사가 아니라 배정, 다음 세션부터), 5장(안 될 때: 에이전트 서버 로그의 `skill "<이름>" skipped`, **현황**의 경고), 6장(스크립트: 실행 권한이 자동으로 붙는 규칙, 스킬 폴더에 쓰지 못함, 결과는 워크스페이스에), 7장(알아 둘 것: 다시 올리면 도는 세션에도 보임), 8장(기본 스킬도 읽기 전용).
 - [ ] **Step 2: `docs/guide-extensions.md`, `docs/extension-library-cautions.md`, `2026-12-06-extension-library-design.md`.** 파일 올리기 1 MiB를 10 MiB로, 본문 2 MiB를 15 MiB로, 문구 `파일이 10MiB를 넘습니다`. 확장 설계 문서의 "접근 방식" 1번("스킬과 같은 방식")에 스킬도 2026-12-14부터 참조라는 한 줄. 주의사항의 "스킬이 필요하면 스킬 보관함에 따로 올려…"는 그대로 맞다.
 - [ ] **Step 3: `docs/design-overview.html`, `docs/profile-session-faq.md`, `desktop/web/docs/parity.md`.** 스킬이 프로파일로 복사된다고 적은 곳을 고친다. `profile-session-faq.md` 28행의 "프로파일 원본을 복사해 옵니다"에 "배정된 스킬은 복사하지 않고 보관함에서 읽습니다"를 더한다. `parity.md`의 스킬 절에 바뀐 문구와 "앱 창에서 확인하지 못함"을 적는다.
 - [ ] **Step 4: `2026-11-18-admin-pi15-design.md`.** D-6 줄과 27행의 "프로파일 폴더에 복사" 문장 옆에 "스킬은 2026-12-14부터 복사하지 않는다. `2026-12-14-skill-library-reference-design.md`" 한 줄.
-- [ ] **Step 5: ADR 0010.** Consequences에 한 줄: Windows에서는 폴더를 읽기 전용으로 만들 수 없어 있는 파일을 고치는 것만 막는다. Task 2에서 "없는 폴더"가 세션 시작을 실패시켰다면 그것도 한 줄.
+- [ ] **Step 5: ADR 0010.** Consequences에 두 줄. ① Windows에서는 폴더를 읽기 전용으로 만들 수 없어 있는 파일을 고치는 것만 막는다. ② 세션(Pi 1.5 이상)은 배정된 스킬과 프로파일 폴더의 스킬만 싣는다. Pi에 `--no-skills`를 넘기고 실을 것을 `--skill`로 하나씩 넘기므로, 서버 계정의 홈(`~/.agents/skills`)에 있는 스킬은 실리지 않는다. 자유 프로파일과 위키 세션도 같다. `docs/desktop-app-cautions.md`와 `docs/free-profile-cautions.md`에는 같은 내용을 그 문서의 틀로 한 항목씩 더한다(앱: PC의 홈에 둔 스킬이 앱의 세션에 실리지 않음, 기본 제공 패키지의 스킬은 그대로). Task 2에서 "없는 폴더"가 세션 시작을 실패시켰다면 그것도 한 줄.
 - [ ] **Step 6: 이 작업의 설계 문서.** 상태를 "승인됨, 구현됨"으로 바꾸고, 구현하면서 달라진 곳을 코드에 맞춘다. "확인하지 못한 것"에서 확인한 것을 빼고 결과를 적는다.
 - [ ] **Step 7: 고치지 않은 문서를 보고에 적는다.** `single-node.env.example`(스킬 관련 설정 값 없음), `examples/*/README.md`(바뀐 엔드포인트를 다루지 않음. `grep -rn "admin/skills\|admin/servers\|/commands" examples`가 비어 있음을 확인).
 - [ ] **Step 8: Commit**
@@ -751,7 +827,7 @@ Expected: 출력 없음
 
 - [ ] **Step 3: 화면 빌드.** Run: `npm --prefix web run build`와 `npm --prefix desktop/web run build`(스크립트 이름은 각 `package.json`에서 확인) Expected: 오류 없음
 
-- [ ] **Step 4: 손으로 한 번 본다**(`node tools/single-node.mjs`, 저장소의 기본 Pi). 스킬을 올리고, 프로파일에 배정하고, 채팅에서 `/skill:<이름>`이 목록에 나오고 불리는지, 프로파일의 `agent/skills/`에 폴더가 생기지 않는지, 보관함의 `SKILL.md`를 편집기로 고치려 하면 거절되는지 본다. 본 것과 보지 못한 것을 `docs/skill-library-cautions.md`의 "확인 기록"에 적는다.
+- [ ] **Step 4: 손으로 한 번 본다**(`node tools/single-node.mjs`, 저장소의 기본 Pi). 스킬을 올리고, 프로파일에 배정하고, 채팅에서 `/skill:<이름>`이 목록에 나오고 불리는지, 홈의 `~/.agents/skills`에 둔 스킬이 불리지 않는지, 프로파일의 `agent/skills/`에 폴더가 생기지 않는지, 보관함의 `SKILL.md`를 편집기로 고치려 하면 거절되는지 본다. 본 것과 보지 못한 것을 `docs/skill-library-cautions.md`의 "확인 기록"에 적는다.
 
 - [ ] **Step 5: 남은 옛 이름 찾기.**
 

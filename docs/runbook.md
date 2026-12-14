@@ -1357,6 +1357,7 @@ curl -s $GW/v1/sessions/<프로파일>/<ID>/tasks -H "Authorization: Bearer $KEY
 | 시작이 20초 늦어짐 | 갑자기 죽은 서버를 바로 다시 띄웠습니다. 남은 등록 파일이 바뀌는지 20초 지켜봅니다 | 정상입니다. 정상 종료는 파일을 지우므로 기다리지 않습니다 |
 | 10초마다 `another agent server is writing the server file of <값>: ...` | 같은 값의 두 서버가 같은 순간에 떠서 둘 다 확인을 통과했습니다 | 한쪽을 바로 내립니다 |
 | `clock differs from the storage clock by N s` (1분에 한 번) | 이 서버의 시계가 저장소(NFS 서버) 시계와 5초 넘게 다릅니다 | 시각 동기화(NTP)를 고칩니다 |
+| `skill library is not readable by this server (<코드>): sessions start without their assigned skills` (상태가 바뀔 때 한 번), **현황**의 `<주소>: 스킬 보관함을 읽지 못합니다(<코드>). 이 서버에서 시작하는 세션은 배정된 스킬 없이 뜹니다` | 이 서버 계정이 `<NFS>/agent/skill-library`를 열지 못합니다. 등록 파일에 `skillLibraryError: "<코드>"`가 적히고 `GET /v1/admin/servers`의 그 서버 줄에도 나옵니다. 폴더가 아직 없는 것은 경고가 아닙니다 | 1장 14단계의 읽기 ACL을 `skill-library`에도 줍니다. 다음 등록 파일 쓰기(10초 안)에 경고가 사라집니다 |
 | `drain ended with answers still running: they are stopped now` | `DRAIN_SEC`이 지나도 답이 남아 그때 중단했습니다 | 답이 길면 `DRAIN_SEC`을 늘립니다 |
 | 호출자에게 502 `agent server connection lost` 또는 스트림의 `agent stream interrupted` | 관문이 에이전트 서버와의 연결을 잃었습니다 | 그 서버가 살아 있는지 봅니다. 답이 일부 실행됐을 수 있으니 기록을 먼저 확인합니다 |
 | `/healthz`가 503 `{"ok":false,"reason":"no agent server"}` | 받을 수 있는 서버가 0대입니다(모두 꺼짐 또는 내리는 중) | 서버를 시작합니다 |
@@ -1715,7 +1716,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 - 로그인한 사용자는 `POST /auth/password {current, password}`로 자기 비밀번호를 바꿉니다.
 - 관리자는 다른 사용자의 비밀번호를 **사용자** 화면에서 정합니다(`PUT /v1/admin/users/<사번>/password {"password"}`). 비밀번호는 `users.json`에 scrypt 해시로만 저장되고 목록 API에는 `hasPassword`만 나옵니다.
 - 비밀번호를 가진 계정을 모두 지우면 다음 시작 때 `admin` / `pass00`이 다시 생깁니다.
-- 관리자는 `GET /v1/admin/warnings`(기본 비밀번호 사용 여부)와 `GET /v1/admin/servers`(에이전트 서버 상태)를 쓸 수 있습니다.
+- 관리자는 `GET /v1/admin/warnings`(기본 비밀번호 사용 여부)와 `GET /v1/admin/servers`(에이전트 서버 상태. 스킬 보관함을 열지 못한 살아 있는 서버의 줄에는 그 오류 코드 `skillLibraryError`가 붙습니다)를 쓸 수 있습니다.
 
 ### 참고: 사용자 권한
 

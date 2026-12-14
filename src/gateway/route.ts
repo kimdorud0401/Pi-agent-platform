@@ -9,7 +9,7 @@ export const STALE_MAX_MS = 24 * 3600_000; // older files are leftovers, not out
 
 // Every registered agent server file (servers/<id>.json, rewritten by each agent server), fresh or not.
 // draining: the server is being stopped and takes no new sessions; clockSkewMs: its clock minus the storage clock.
-export type ServerInfo = { addr: string; active: number; updatedAt: string; draining?: boolean; clockSkewMs?: number };
+export type ServerInfo = { addr: string; active: number; updatedAt: string; draining?: boolean; clockSkewMs?: number; skillLibraryError?: string };
 export async function listServers(p: ReturnType<typeof paths>): Promise<ServerInfo[]> {
   let files: string[];
   try {

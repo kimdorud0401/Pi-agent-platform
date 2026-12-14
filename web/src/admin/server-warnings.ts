@@ -1,6 +1,6 @@
 import { fmt } from "./time.ts";
 
-export type ServerRow = { addr: string; active: number; max: number | null; ok: boolean; stale?: boolean; updatedAt?: string; draining?: boolean; clockSkewMs?: number };
+export type ServerRow = { addr: string; active: number; max: number | null; ok: boolean; stale?: boolean; updatedAt?: string; draining?: boolean; clockSkewMs?: number; skillLibraryError?: string };
 // Leases have 20 s of slack between two servers, so each may be 5 s off the storage clock before it is worth a warning.
 export const CLOCK_WARN_MS = 5000;
 const sec = (ms: number) => `${(Math.abs(ms) / 1000).toFixed(1)}초 ${ms > 0 ? "빠름" : "느림"}`;
@@ -18,6 +18,7 @@ export function serverWarnings(rows: ServerRow[]): string[] {
     else if (!r.ok) out.push(`${r.addr}: 응답 없음`);
     else if (r.max && r.active / r.max >= 0.8) out.push(`${r.addr}: 활성 한도 근접 ${r.active}/${r.max}`);
     if (!r.stale && typeof r.clockSkewMs === "number" && Math.abs(r.clockSkewMs) > CLOCK_WARN_MS) out.push(`${r.addr}: 시계가 저장소(NFS)보다 ${sec(r.clockSkewMs)}`);
+    if (!r.stale && r.skillLibraryError) out.push(`${r.addr}: 스킬 보관함을 읽지 못합니다(${r.skillLibraryError}). 이 서버에서 시작하는 세션은 배정된 스킬 없이 뜹니다`);
   }
   return out;
 }

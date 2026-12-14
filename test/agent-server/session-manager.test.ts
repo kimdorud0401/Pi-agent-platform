@@ -950,6 +950,26 @@ test("서버 파일에 저장소 시계와의 차이를 적고, 5초 넘게 다�
   assert.equal(logs.filter((w) => /clock differs from the storage clock by (5\d|6\d)\.\d s/.test(w)).length, 1, logs.join("\n"));
 });
 
+test("서버 파일: 스킬 보관함을 열지 못하면 skillLibraryError와 로그 한 번, 없거나 열리면 칸이 없다", async () => {
+  const { mk, p } = setup();
+  const file = path.join(p.serversDir, "s1.json");
+  const read = () => JSON.parse(readFileSync(file, "utf8"));
+  const logs: string[] = [];
+  const m = mk("s1", { log: (w) => logs.push(w) });
+  await m.start();
+  await until(() => existsSync(file) && typeof read().clockSkewMs === "number");
+  assert.equal("skillLibraryError" in read(), false); // no library folder yet: not a warning
+  mkdirSync(path.dirname(p.skillLibrary), { recursive: true });
+  writeFileSync(p.skillLibrary, "a file"); // opendir fails with ENOTDIR
+  await until(() => read().skillLibraryError === "ENOTDIR");
+  await sleep(700); // a few more writes: still one log line
+  assert.deepEqual(logs.filter((w) => w.includes("skill library")), ["skill library is not readable by this server (ENOTDIR): sessions start without their assigned skills"]);
+  rmSync(p.skillLibrary);
+  mkdirSync(p.skillLibrary);
+  await until(() => !("skillLibraryError" in read()));
+  await m.stop();
+});
+
 test("drain 뒤 같은 세션의 다음 메시지는 다른 서버가 이어받음", async () => {
   const { mk, p } = setup();
   const m1 = mk("s1"), m2 = mk("s2");

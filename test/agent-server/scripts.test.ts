@@ -235,4 +235,5 @@ test("scriptBlock: 묶음 이름, 파일, README를 싣는다", async () => {
   assert.ok(block.includes("- b1: big.mjs, echo.mjs, fail.js"));
   assert.ok(block.includes("  설명 (README.md):\n  사용법\n"));
   assert.ok(block.includes("300초"));
+  assert.ok(block.includes("- 종료 코드가 0이 아니면 출력을 읽고 실패 이유를 답에 밝힌다. 같은 인자로 그대로 다시 실행하지 않는다.\n"));
 });

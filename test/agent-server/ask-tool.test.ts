@@ -20,7 +20,8 @@ test("ask_user 확장: 도구 이름, 설명의 규칙, 이름을 단 promptGuid
   assert.equal(tool.name, "ask_user");
   assert.ok(tool.description.startsWith("사용자에게 카드로 묻고 답을 기다린다."), tool.description);
   assert.ok(tool.description.includes("(6) rejected나 no_answer면 추측으로 진행하지 않는다."), tool.description);
-  assert.equal(tool.promptGuidelines.length, 6);
+  assert.ok(tool.description.includes("(7) 질문 카드에서 추천하는 선택지가 있으면 첫째에 두고, 무엇을 왜 추천하는지 질문 글에 짧게 적는다."), tool.description);
+  assert.equal(tool.promptGuidelines.length, 7);
   assert.ok(tool.promptGuidelines.every((l: string) => l.includes("ask_user")));
   assert.equal(tool.parameters.required, undefined); // the server checks and names the limits
   assert.deepEqual(Object.keys(tool.parameters.properties), ["kind", "questions", "title", "rows", "note"]);

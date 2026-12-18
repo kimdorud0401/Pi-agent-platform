@@ -5,7 +5,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
 import { DELEGATE_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
-import { capOf, head, RESULT_MAX, resultJson, tail } from "../../src/agent-server/orchestration.ts";
+import { capOf, head, RESULT_MAX, resultJson, tail, TASK_BLOCK } from "../../src/agent-server/orchestration.ts";
 import { SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { paths } from "../../src/shared/paths.ts";
@@ -71,7 +71,12 @@ test("도구가 실리는 조건: 설정, 자유 프로파일, orchestrate, 부�
   await m.send("p1", r[0]!.session!, "again");
   const child = specs.findLast((x) => x.sessionId === r[0]!.session)!;
   assert.equal(child.delegate, undefined);
-  assert.ok(!promptFile(localRunDir, child.sessionId).includes("[일 나눠 맡기기]"));
+  const childSys = promptFile(localRunDir, child.sessionId);
+  assert.ok(!childSys.includes("[일 나눠 맡기기]"));
+  // The child gets its own block instead, last in the file; the parent does not.
+  assert.ok(childSys.endsWith(TASK_BLOCK) && !sys.includes("[맡은 태스크]"), childSys);
+  assert.ok(TASK_BLOCK.startsWith("\n[맡은 태스크]\n") && TASK_BLOCK.includes("- 되묻지 않는다.") && TASK_BLOCK.includes("하지 못한 것과 그 이유를 적는다."), TASK_BLOCK);
+  assert.ok(sys.includes("- 태스크들의 답이 서로 어긋나면 어느 쪽도 그대로 확정하지 않는다."), sys);
 });
 
 test("ALLOW_ORCHESTRATION이 없으면 spec, 시스템 지시, 세션 정보가 orchestrate가 없는 프로파일과 같다", async () => {

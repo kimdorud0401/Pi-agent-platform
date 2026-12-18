@@ -844,7 +844,8 @@ test("턴이 끝나면 usage/<월>-<서버>.jsonl에 한 줄(프로파일·세�
   assert.equal(lines.length, 3);
   const { at, ...rest } = lines[0];
   assert.ok(Math.abs(Date.parse(at) - Date.now()) < 60_000);
-  assert.deepEqual(rest, { profile: "p1", sessionId: s.id, subject: "홍길동", inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3 });
+  assert.deepEqual(rest, { profile: "p1", sessionId: s.id, subject: "홍길동", inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3, prompts: "lot@1;material@1;tools@1" });
+  assert.ok(lines.every((l) => l.prompts === "lot@1;material@1;tools@1")); // 그 턴이 돈 고정 글과 버전 (확인 카드 도구가 실려 tools도 있다)
   assert.deepEqual(lines.map((l) => l.subject), ["홍길동", "-", "-"]);
   assert.equal((await m.get("p1", s.id)).contextPct, 12.3);
   // M6: another model may have another context window, so a switch clears the old percentage

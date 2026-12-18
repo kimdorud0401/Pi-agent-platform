@@ -305,6 +305,7 @@ test("collection: 세션 id와 사용량 줄에 collection 이름, 없으면 그
   assert.equal(lines.length, 2);
   assert.ok(!("collection" in lines[0]) && lines[0].sessionId === "wiki-X");
   assert.equal(lines[1].collection, "c");
+  assert.deepEqual(lines.map((l) => l.prompts), ["wiki@1", "wiki@1"]); // 위키 실행의 고정 글과 버전
   assert.ok(logs.some((o) => o.collection === "c") && logs.filter((o) => o.lot === "X" && !("collection" in o)).length > 0);
 });
 

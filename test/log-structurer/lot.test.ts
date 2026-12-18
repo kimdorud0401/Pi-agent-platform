@@ -96,7 +96,7 @@ test("늘어난 부분만 처리하고, 묶음마다 log.md와 사용량을 남�
   const usage = (await readdir(join(t.nfsRoot, "agent", "usage")));
   const u = (await readLines(join(t.nfsRoot, "agent", "usage", usage[0]))).map((l) => JSON.parse(l));
   assert.equal(u.length, 2);
-  assert.deepEqual({ ...u[0], at: "" }, { at: "", profile: "lot-wiki", sessionId: "wiki-L1", subject: "log-structurer", inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3 });
+  assert.deepEqual({ ...u[0], at: "" }, { at: "", profile: "lot-wiki", sessionId: "wiki-L1", subject: "log-structurer", inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3, prompts: "wiki@1" });
   await assert.rejects(stat(join(t.out(), "index.jsonl"))); // 색인·요약은 더 만들지 않는다
   await assert.rejects(stat(join(t.out(), "summary.md")));
   const turn = t.logs.find((l) => l.msg === "wiki turn")!;

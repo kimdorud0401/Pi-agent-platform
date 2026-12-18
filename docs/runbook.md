@@ -796,7 +796,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 - **지문:** 글마다 정해 둔 기준 입력으로 글을 만들어 SHA-256을 구하고, 버전과 함께 `tools/prompts/baseline.json`에 적어 둡니다. `npm test`(`test/shared/prompt-fingerprints.test.ts`)와 `npm run prompts:check`가 지금 코드의 글을 이 기준선과 견줍니다.
 - **글을 고칠 때:** 그 글의 버전을 1 올리고 `npm run prompts:record`를 돌립니다. 버전을 올리지 않고 글만 고치면 `<이름>: the text changed but its version is still <버전>. Raise <이름> in src/shared/prompt-versions.ts, then run "npm run prompts:record".`로 실패합니다. 버전만 올리고 기록하지 않으면 `<이름>: version <버전> is not recorded yet (baseline has <이전 버전>). Run "npm run prompts:record".`입니다. 기록 명령은 버전을 올리지 않은 글 변경과 버전 내리기를 거절합니다.
-- **세션이 받은 글:** 에이전트 서버는 세션을 시작할 때 붙인 묶음의 이름과 버전을 붙인 순서대로 시작 정보(`StartSpec.prompts`, 예: `lot@1;extraPaths@1;material@1`)에 담습니다. 지금은 이 값을 로그나 파일에 남기지 않습니다.
+- **세션이 받은 글:** 에이전트 서버는 세션을 시작할 때 붙인 묶음의 이름과 버전을 붙인 순서대로 꼬리표로 만들고, 플랫폼 도구(`ask_user`, `delegate`, `run_script`, `code_at`)가 하나라도 실리면 끝에 `tools`를 더합니다(`StartSpec.prompts`, 예: `lot@1;extraPaths@1;material@1;tools@1`). 이 꼬리표는 그 세션의 사용량 줄마다 `prompts`로 실립니다(11장의 사용량). 위키 실행의 줄은 `wiki@<버전>`입니다. 글을 고쳐 버전을 올린 뒤의 턴 수, 토큰, 비용을 앞의 것과 견주려면 `usage/*.jsonl`을 `prompts`로 나눠 셉니다.
+- **꼬리표가 말하지 않는 것:** 리뷰 요청 글(`review`)의 버전은 실리지 않습니다. 그 글은 리뷰 연결 서비스가 메시지로 보내므로 에이전트 서버는 어느 턴이 리뷰인지 모릅니다. 관리 화면의 사용량 표와 `GET /v1/admin/usage`는 지금처럼 프로파일과 사용자로만 묶고, `prompts`로는 묶지 않습니다. 프로파일의 `SYSTEM.md`가 바뀐 것도 꼬리표에 드러나지 않습니다.
 - **이것이 알려 주지 않는 것:** 지문은 글이 모르는 사이에 바뀌지 않았다는 것만 보장합니다. 바뀐 글이 더 나은지는 재지 않습니다(평가 묶음이 없습니다).
 
 ### 참고: 프로파일에 넣을 기본 지침 (권장 글)
@@ -1844,7 +1845,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 ### 참고: 사용량
 
-- 에이전트 서버는 턴(채팅이나 API 메시지 한 번)이 끝날 때마다 Pi에 `get_session_stats`를 물어, 직전 턴의 증가분을 `<NFS>/agent/usage/<YYYY-MM>-<서버 id>.jsonl`에 한 줄 `{"at","profile","sessionId","subject","inputTokens","outputTokens","cost","contextPct"}`로 덧붙입니다. 월은 UTC이고, 서버 id의 `:` 등은 `_`로 바뀌며, 서버마다 파일이 따로입니다.
+- 에이전트 서버는 턴(채팅이나 API 메시지 한 번)이 끝날 때마다 Pi에 `get_session_stats`를 물어, 직전 턴의 증가분을 `<NFS>/agent/usage/<YYYY-MM>-<서버 id>.jsonl`에 한 줄 `{"at","profile","sessionId","subject","inputTokens","outputTokens","cost","contextPct","prompts"?}`로 덧붙입니다. `prompts`는 그 턴이 돈 플랫폼 고정 글과 버전의 꼬리표(예: `lot@1;material@1;tools@1`, 위키 실행은 `wiki@1`)이고, 고정 글이 하나도 없는 세션의 줄에는 없습니다(3장 "참고: 프롬프트 버전과 지문"). 2026-12-18 전에 쓴 줄에도 없습니다. 월은 UTC이고, 서버 id의 `:` 등은 `_`로 바뀌며, 서버마다 파일이 따로입니다.
 - Pi가 주는 값은 세션 누적이라(다시 띄운 세션은 이전 턴의 누적을 물려받습니다) 프로세스가 뜰 때의 누적값을 빼서 턴별 값으로 만듭니다.
 - `inputTokens`에는 캐시 읽기·쓰기 토큰이 들어가고, 자동 요약 호출의 토큰도 그 턴에 들어갑니다.
 - 모델 오류로 끝난 턴도 쓴 만큼 기록합니다. 시간 초과로 끝난 턴도 중단 뒤 프로세스가 살아 있으면 기록합니다. 프로세스 종료로 끝난 턴(또는 중단이 안 돼 프로세스를 내린 턴)은 기록하지 않습니다.

@@ -1,7 +1,9 @@
 import { appendFile, lstat, mkdir, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
-export type UsageLine = { at: string; profile: string; sessionId: string; subject: string; inputTokens: number; outputTokens: number; cost: number; contextPct: number | null };
+export type UsageLine = { at: string; profile: string; sessionId: string; subject: string; inputTokens: number; outputTokens: number; cost: number; contextPct: number | null;
+  prompts?: string; // the platform's fixed prompt texts the turn ran on, with their versions (promptTag): "lot@1;material@1;tools@1"; absent when none
+};
 
 const NAME = /^(\d{4}-\d{2})-[A-Za-z0-9._-]{1,120}\.jsonl$/;
 const made = new Set<string>();

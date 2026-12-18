@@ -64,6 +64,7 @@ type Held = {
   ops: number; counted: boolean; reserving: boolean; noRelease: boolean; dead: boolean; dropP?: Promise<void>;
   metaQ?: Promise<unknown>; // serializes meta.json read-modify-writes; never rejects
   uploadQ?: Promise<unknown>; // serializes uploads, so two cannot both pass the limit check; never rejects
+  prompts?: string; // StartSpec.prompts of the process now running, for the usage lines
 };
 
 // What an attached client gets (attach()): gap (the log's head was dropped), the turn's events, end (the turn settled).
@@ -318,7 +319,7 @@ export class SessionManager {
     const lease = await this.leases.acquire(file, this.cfg.addr, () => void this.drop(h, 0)).catch(() => null); // lost: no grace for the process
     if (!lease) throw new NotOwnerError((await readLease(file).catch(() => null))?.addr ?? "");
     const h: Held = { key, profile, id, file, lease, ops: 0, counted: false, reserving: false, noRelease: false, dead: false };
-    h.runner = new SessionRunner(this.adapter, () => this.makeSpec(h.profile, h.id), {
+    h.runner = new SessionRunner(this.adapter, async () => { const spec = await this.makeSpec(h.profile, h.id); h.prompts = spec.prompts; return spec; }, {
       onActive: () => { this.active++; h.counted = true; this.unreserve(h); },
       onIdle: () => { this.active--; h.counted = false; if (h.ops === 0) void this.drop(h); },
     });
@@ -617,7 +618,7 @@ export class SessionManager {
         meta = m;
         return m.lot && prof.attachLotSummary ? await lotSummary(this.p.lotOut(m.lot)) : opts.summaryFile;
       };
-      const onUsage = (u: TurnUsage) => this.recordUsage({ at: new Date().toISOString(), profile, sessionId: id, subject: opts.subject ?? "-", ...u });
+      const onUsage = (u: TurnUsage) => this.recordUsage({ at: new Date().toISOString(), profile, sessionId: id, subject: opts.subject ?? "-", ...u, ...(h.prompts ? { prompts: h.prompts } : {}) });
       const r = await this.runnerOf(h).send(message, { ...opts, prepare, onUsage });
       try {
         // contextPct null (just compacted) clears the old value: a stale high percentage would keep warning.

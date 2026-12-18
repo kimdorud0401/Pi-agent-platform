@@ -1,0 +1,46 @@
+{
+  "lot": {
+    "version": 1,
+    "sha256": "78cd0a54706b4d5b78be42e5b266d7e07ec7ee6b46bdaa396196a3d7d6c90753"
+  },
+  "library": {
+    "version": 1,
+    "sha256": "c7bf61d2160823261e973731e5a03d48520e064cecdaf329b6e66b579a7334c9"
+  },
+  "code": {
+    "version": 1,
+    "sha256": "f6c13446ae2f240a7095c011228a608d34249f498b733e709af48d0cf3d6f64d"
+  },
+  "script": {
+    "version": 1,
+    "sha256": "52537c957741c87f626e8a571c564c886f4bcd7c2ca986a19b64b654addb3b6e"
+  },
+  "extraPaths": {
+    "version": 1,
+    "sha256": "2f52a814491b70345c3cf8096146495d40a367ceb00243cae0273ef53a9fc12b"
+  },
+  "material": {
+    "version": 1,
+    "sha256": "a9c19f644abd440c84eedfbc70edc5e1c96378cf6818686747620efaafcd984c"
+  },
+  "delegate": {
+    "version": 1,
+    "sha256": "7741098743126f0a72b81f66a1ae9499989c38471524bb8fa2a35f80e7d65b8f"
+  },
+  "task": {
+    "version": 1,
+    "sha256": "99e0df39d6ac4a8fdd4eff44f92544b880d85b96c0ebe3d5e045f43cd4b3c895"
+  },
+  "tools": {
+    "version": 1,
+    "sha256": "8325d701c27f600188eab678ab391e6968c9b5ed411f1a36d804d1182c8e5061"
+  },
+  "review": {
+    "version": 1,
+    "sha256": "0a2ee28a6f7c795200e432e89f587ee5ed03adf3ede245d62d1e88cd92165979"
+  },
+  "wiki": {
+    "version": 1,
+    "sha256": "912dc6a857a83f67be6744809d0cd59030e48c9f472bffacb214024f4a350e4c"
+  }
+}

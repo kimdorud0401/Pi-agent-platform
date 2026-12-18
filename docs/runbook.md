@@ -783,6 +783,22 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - 스킬 파일과 사용자가 보낸 메시지는 첫 줄의 목록에 일부러 넣지 않았습니다. 스킬은 따라야 하는 글이고, 사용자의 말은 지시입니다.
 - 이 줄들은 글일 뿐입니다. 모델이 따르는지는 보장되지 않고, 실제 모델로 효과를 재지 않았습니다. 읽기와 쓰기를 실제로 막는 것은 경로 가드와 컨테이너입니다.
 
+### 참고: 프롬프트 버전과 지문
+
+플랫폼이 직접 쓰는 고정 글에는 이름과 버전이 있습니다(`src/shared/prompt-versions.ts`). 프로파일의 `SYSTEM.md`와 스킬은 관리자의 글이라 대상이 아닙니다.
+
+| 이름 | 글 |
+|---|---|
+| `lot`, `library`, `code`, `script`, `extraPaths`, `material`, `delegate`, `task` | 위 표의 묶음 여덟 가지 |
+| `tools` | `ask_user`, `delegate`, `run_script`, `code_at`, `code_pr` 도구의 설명·규칙 줄·인자 설명, 확인 카드의 거절·답 없음 안내 |
+| `review` | 리뷰 연결 서비스가 보내는 리뷰 요청 글 |
+| `wiki` | 위키 실행의 규칙, 기본 정리 지침, 작업 순서 |
+
+- **지문:** 글마다 정해 둔 기준 입력으로 글을 만들어 SHA-256을 구하고, 버전과 함께 `tools/prompts/baseline.json`에 적어 둡니다. `npm test`(`test/shared/prompt-fingerprints.test.ts`)와 `npm run prompts:check`가 지금 코드의 글을 이 기준선과 견줍니다.
+- **글을 고칠 때:** 그 글의 버전을 1 올리고 `npm run prompts:record`를 돌립니다. 버전을 올리지 않고 글만 고치면 `<이름>: the text changed but its version is still <버전>. Raise <이름> in src/shared/prompt-versions.ts, then run "npm run prompts:record".`로 실패합니다. 버전만 올리고 기록하지 않으면 `<이름>: version <버전> is not recorded yet (baseline has <이전 버전>). Run "npm run prompts:record".`입니다. 기록 명령은 버전을 올리지 않은 글 변경과 버전 내리기를 거절합니다.
+- **세션이 받은 글:** 에이전트 서버는 세션을 시작할 때 붙인 묶음의 이름과 버전을 붙인 순서대로 시작 정보(`StartSpec.prompts`, 예: `lot@1;extraPaths@1;material@1`)에 담습니다. 지금은 이 값을 로그나 파일에 남기지 않습니다.
+- **이것이 알려 주지 않는 것:** 지문은 글이 모르는 사이에 바뀌지 않았다는 것만 보장합니다. 바뀐 글이 더 나은지는 재지 않습니다(평가 묶음이 없습니다).
+
 ### 참고: 프로파일에 넣을 기본 지침 (권장 글)
 
 플랫폼은 에이전트가 일하는 태도를 정하지 않습니다. 그것은 프로파일의 시스템 프롬프트가 정합니다. 새 프로파일을 만들 때 아래 글에서 시작해 현장에 맞게 고쳐 쓰면 됩니다. 화면의 **시스템 프롬프트** 칸에 붙여 넣습니다(대체와 덧붙이기 어느 방식이든 됩니다).

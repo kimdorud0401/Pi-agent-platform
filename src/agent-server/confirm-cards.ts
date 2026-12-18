@@ -21,8 +21,8 @@ export type TurnCards = {
   noAnswer: boolean;
 };
 
-const NOTE_REJECTED = "사용자가 승인하지 않았다. 그 일을 하지 않는다. 추측으로 다른 길을 택하지 말고, 무엇을 바꾸면 될지 묻거나 이번 답을 끝낸다.";
-const NOTE_NO_ANSWER = "사용자가 기다리는 시간 안에 답하지 않았다. 추측으로 진행하지 않는다. 무엇을 기다리는지 한두 문장으로 말하고 이번 답을 끝낸다.";
+export const NOTE_REJECTED = "사용자가 승인하지 않았다. 그 일을 하지 않는다. 추측으로 다른 길을 택하지 말고, 무엇을 바꾸면 될지 묻거나 이번 답을 끝낸다.";
+export const NOTE_NO_ANSWER = "사용자가 기다리는 시간 안에 답하지 않았다. 추측으로 진행하지 않는다. 무엇을 기다리는지 한두 문장으로 말하고 이번 답을 끝낸다.";
 const status = (statusCode: number, m: string) => Object.assign(new Error(m), { statusCode });
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 

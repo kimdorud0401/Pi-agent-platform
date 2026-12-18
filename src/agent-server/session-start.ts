@@ -309,10 +309,11 @@ export function createSessionStart(cfg: StartConfig) {
     // Without these lines a session that is not tied to a lot has no way to know where lot data lives (its cwd is the session folder).
     {
       const file = promptFile;
+      const names: PromptName[] = [];
       if (file) {
         const cur = await readFile(file, "utf8").catch((e) => { if (e?.code === "ENOENT") return ""; throw e; });
         await rm(file, { force: true }); // the run copy may hold a symlink to the NFS original: never write through it
-        // In the order written; the names are those of PROMPT_VERSIONS, so the spec says which texts this session runs on.
+        // In the order written; the names are those of PROMPT_VERSIONS, so the spec (and each usage line) says which texts this session runs on.
         const blocks: [PromptName, string][] = [["lot", lotBlock(p.lotsRoot, p.logRoot)]];
         if (libBlock) blocks.push(["library", libBlock]);
         if (codeNames.length) blocks.push(["code", codeBlock(codeNames, prNames.length > 0)]);
@@ -322,8 +323,11 @@ export function createSessionStart(cfg: StartConfig) {
         if (spec.delegate && orch) blocks.push(["delegate", delegateBlock(orch)]);
         if (meta.parent) blocks.push(["task", TASK_BLOCK]);
         await writeFile(file, `${cur}\n${blocks.map((b) => b[1]).join("")}`);
-        spec.prompts = promptTag(blocks.map((b) => b[0]));
+        names.push(...blocks.map((b) => b[0]));
       }
+      // The tools speak for themselves (description, rules, arguments) with or without a prompt file.
+      if (spec.askUser || spec.codeAt || spec.runScript || spec.delegate) names.push("tools");
+      if (names.length) spec.prompts = promptTag(names);
     }
     return spec;
   }

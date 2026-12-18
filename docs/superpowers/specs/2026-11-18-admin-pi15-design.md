@@ -112,7 +112,7 @@ MCP 도구는 도구 허용 목록(`allowShellWithoutContainer`)과 경로 차�
 - 쓰기는 한 약속 사슬로 순서를 지키고, 실패해도 요청·답은 실패하지 않는다(분당 한 번 경고). 로그인 실패·잠금처럼 인증 없이 만들 수 있는 줄은 프로세스당 하루 64 MiB 상한이 있다.
 - 읽기는 파일마다 끝의 일부만 읽고(감사 16 MiB, 사용량 64 MiB) 넘으면 "일부만" 안내를 띄운다. 감사 로그 조회 기간은 최대 92일, 사용량은 366일.
 - 보관: 감사 90일(관문이 기동 때와 하루마다 정리), 사용량 400일(에이전트 서버가 정리 — 관문 계정은 사용량을 읽기만 한다).
-- 사용량 줄: `{at, profile, sessionId, subject, inputTokens, outputTokens, cost, contextPct}`. `subject`는 관문이 모든 요청에 보내는 `x-caller-subject`를 에이전트 서버가 읽어 넘긴다. 토큰은 모델 서버가 스트리밍 응답에 사용량을 넣어 줄 때만, 비용은 모델에 단가가 있을 때만 센다. 컨텍스트 %는 채팅 `done` 이벤트의 `contextPct`와 `meta.json`에 실려 채팅 머리의 배지가 된다(요약 직후에는 `null`이라 배지를 숨긴다).
+- 사용량 줄: `{at, profile, sessionId, subject, inputTokens, outputTokens, cost, contextPct}`. 2026-12-18부터 `prompts`(그 턴이 돈 플랫폼 고정 글과 버전, 예: `lot@1;material@1;tools@1`)가 있을 때 더 실린다. 읽는 쪽(`src/gateway/usage.ts`)은 이 칸을 쓰지 않는다. `subject`는 관문이 모든 요청에 보내는 `x-caller-subject`를 에이전트 서버가 읽어 넘긴다. 토큰은 모델 서버가 스트리밍 응답에 사용량을 넣어 줄 때만, 비용은 모델에 단가가 있을 때만 센다. 컨텍스트 %는 채팅 `done` 이벤트의 `contextPct`와 `meta.json`에 실려 채팅 머리의 배지가 된다(요약 직후에는 `null`이라 배지를 숨긴다).
 
 ### 3.7 스킬 보관함
 

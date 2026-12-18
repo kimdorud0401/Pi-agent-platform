@@ -5,7 +5,7 @@ import type { AgentEvent } from "../shared/types.ts";
 export type StartSpec = {
   profile: Profile; cliPath: string; agentDir: string; sessionDir: string; sessionId: string;
   cwd: string; allowedRoots: string[]; guardPath: string;
-  prompts?: string; // chat sessions: the platform blocks written into the prompt file and their versions ("lot@1;material@1"); absent when no block could be written
+  prompts?: string; // chat sessions: the platform's prompt blocks written into the prompt file, plus "tools" when one of its tools is loaded, with their versions ("lot@1;material@1;tools@1"); absent when there is none. Goes into every usage line of the session
   writeRoots?: string[]; // lot wiki runs: write/edit only inside these (AGENT_WRITE_ROOTS); absent: chat sessions, unchanged
   fileWriteRoots?: string[]; // chat sessions: write/edit only inside these (AGENT_FILE_WRITE_ROOTS); bash and MCP unaffected
   unconfined?: true; // a free profile's session where the server allows it (decided only in confinement.ts, copied here by session-start.ts): no path guard, every tool; the roots above are not passed

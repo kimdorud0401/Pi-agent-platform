@@ -7,6 +7,7 @@ import { AgentStartError, piAdapter, type PiDetail } from "../agent-server/pi-ad
 import { SessionRunner, TimeoutError } from "../agent-server/session-runner.ts";
 import type { AgentEvent } from "../shared/types.ts";
 import { appendUsage } from "../agent-server/usage.ts";
+import { promptTag } from "../shared/prompt-versions.ts";
 import { inside, RUN_DIR_MARKERS } from "../shared/extra-paths.ts";
 import { assertName } from "../shared/names.ts";
 import { paths } from "../shared/paths.ts";
@@ -164,6 +165,8 @@ const stepReplaced = (noun: string) =>
 
 // replaced: files of this turn that are a 새 로그 (at: when the service noticed it). warnBlock: the item has a 교체 경고, so overview.md carries the service's block.
 // With neither, the prompt is exactly what it was before replacements were handled.
+// A wiki run gets none of the chat blocks: its fixed text is the message itself.
+const WIKI_PROMPTS = promptTag(["wiki"]);
 export function wikiPrompt(a: { lot: string; logDir: string; pages: string[]; ranges: RangeInfo[]; timeline?: string; collection?: Collection; replaced?: { file: string; at: number }[]; warnBlock?: boolean }): string {
   const c = a.collection;
   const lot = isLot(c);
@@ -289,7 +292,7 @@ export function createWiki(cfg: WikiConfig): Wiki {
         throw e;
       }
       const onUsage = (u: TurnUsage) => {
-        const line = { at: new Date().toISOString(), profile: profileName, sessionId, ...tag, subject: "log-structurer", ...u };
+        const line = { at: new Date().toISOString(), profile: profileName, sessionId, ...tag, subject: "log-structurer", ...u, prompts: WIKI_PROMPTS };
         usageQ = usageQ.then(() => appendUsage(p.usageDir, cfg.instanceId, line)).catch((e) => cfg.log({ lot, ...tag, msg: "usage write failed", error: e?.message ?? String(e) }));
       };
       return {

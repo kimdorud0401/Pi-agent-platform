@@ -310,6 +310,18 @@ delegate 도구로 큰 일을 태스크로 나눠 같은 프로파일의 새 세
 - 한 번에 ${cfg.maxParallel}개까지 동시에 돌고 나머지는 차례를 기다린다. 태스크 하나는 ${min}분까지 돈다. 이 세션이 맡길 수 있는 태스크는 모두 ${cfg.maxChildren}개까지다.
 - 돌려받는 답이 길면 앞부분만 온다(태스크 하나에 ${n(TEXT_MAX)}자까지, 한 번의 호출에 모두 합쳐 ${n(RESULT_MAX)}자 안에서 태스크 수로 나눈다). 잘린 답의 전체는 그 세션에 남는다.
 - 돌려받은 답을 확인하고 합쳐서 답한다. failed, stopped, timeout인 태스크가 있으면 그렇다고 밝힌다.
+- 태스크들의 답이 서로 어긋나면 어느 쪽도 그대로 확정하지 않는다. 직접 확인하거나, 어긋난 점을 답에 밝힌다.
 - 맡은 세션은 다시 나눠 맡기지 못한다.
 `;
 }
+
+// The [맡은 태스크] block of the system prompt: only a session that another session started (meta.parent). The block stays for a
+// person's later turns in that session, so it speaks of the task text, not of the whole session.
+export const TASK_BLOCK = `
+[맡은 태스크]
+이 세션은 다른 세션이 맡긴 태스크로 시작했다. 맡긴 세션은 이 대화를 보지 못하고, 태스크에 대한 마지막 답만 받는다. 태스크 글에 답할 때:
+- 되묻지 않는다. 태스크 글에 없는 것은 파일에서 찾는다. 찾지 못하면 가정을 밝히고 진행하거나, 그 때문에 하지 못했다고 답한다.
+- 태스크 글이 시킨 일만 한다. 다음에 할 일을 권하지 않는다.
+- 마지막 답에 한 일, 확인한 것과 그 근거(파일 경로와 줄), 하지 못한 것과 그 이유를 적는다.
+- 필요한 도구나 권한이 없으면 다른 길로 돌아가지 않고 그렇다고 답한다.
+`;

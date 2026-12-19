@@ -196,7 +196,7 @@ if (!res.ok) {
 
 ```ts
 profiles: () => json<Profile[]>("GET", "/v1/profiles"),
-createSession: (profile: string, opt: { lot?: string; name?: string; group?: string } = {}) => json<Session>("POST", "/v1/sessions", { profile, ...opt }),
+createSession: (profile: string, opt: { lot?: string; name?: string; workspace?: string; group?: string } = {}) => json<Session>("POST", "/v1/sessions", { profile, ...opt }),
 ```
 
 - `profiles()`는 `GET /v1/profiles`를 부른다. 이 키로 쓸 수 있는 프로파일이 온다. 시험용 관문의 한 항목은 이랬다. `agent`는 에이전트 종류, `model`은 기본 모델, `models`는 채팅에서 고를 수 있는 모델이다.
@@ -260,7 +260,7 @@ if (e.type === "done") { const { type: _, ...reply } = e; done = reply as Messag
 ```ts
 const reply = await api.send(session, req, (e) => {
   if (e.type === "text") process.stdout.write(e.delta);
-  else if (e.type === "tool_start") console.error(`\n[도구] ${e.name}`);
+  else if (e.type === "tool_start") { if (e.name !== "ask_user") console.error(`\n[도구] ${e.name}`); }
 });
 ```
 
@@ -622,16 +622,16 @@ me: async () => {
 - `me`는 지금 누구인지 묻는다. 로그인하지 않았으면 `null`이다. 돌아오는 값은 `{ subject, admin, profiles, chat, hasPassword }`다.
 - 키 방식에서는 `login`을 부르지 않는다. `me`만으로 이미 누구인지 나온다.
 
-그 밖의 함수(`profiles`, `sessions`, `createSession`, `deleteSession`, `tasks`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `messages`, `attach`, `image`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`)는 `agent-api`의 `client.ts`와 같은 일을 한다. `send`는 `fetch`의 `res.body.getReader()`로 스트림을 읽는 것만 다르다. 네 번째 인자 `signal`(`AbortController`가 주는 신호)로 받기를 멈출 수 있다. 받기를 멈춰도 서버의 실행은 계속된다. 실행 자체를 멈추려면 `abort`를 부른다.
+그 밖의 함수(`profiles`, `sessions`, `createSession`, `deleteSession`, `tasks`, `moveSession`, `sessionGroups`, `createSessionGroup`, `updateSessionGroup`, `deleteSessionGroup`, `send`, `messages`, `attach`, `image`, `abort`, `library`, `libraryItems`, `wikiPages`, `wikiPage`, `searchWiki`, `sourceFiles`, `sourceFile`, `status`, `answerCard`)는 `agent-api`의 `client.ts`와 같은 일을 한다. `send`는 `fetch`의 `res.body.getReader()`로 스트림을 읽는 것만 다르다. 네 번째 인자 `signal`(`AbortController`가 주는 신호)로 받기를 멈출 수 있다. 받기를 멈춰도 서버의 실행은 계속된다. 실행 자체를 멈추려면 `abort`를 부른다.
 
 #### (3) 화면 `index.html`
 
 ```js
-session ??= await api.createSession($("profile").value, { name: "웹 예제" });
+const s = session ??= await api.createSession($("profile").value, { name: "웹 예제" });
 ...
-const reply = await api.send(session, text, (e) => {
+const reply = await api.send(s, { message: text, cards: true }, (e) => {
   if (e.type === "text") answer.textContent += e.delta;
-  else if (e.type === "tool_start") line("tool", `도구: ${e.name}`), $("log").append(answer);
+  else if (e.type === "tool_start") { if (e.name !== "ask_user") line("tool", `도구: ${e.name}`); $("log").append(answer); }
 });
 answer.textContent = reply.text;
 ```
@@ -698,6 +698,7 @@ console.log(reply.text, reply.usage);
 | `timeoutSec` | 아니오 | 이 시간(초) 안에 답이 끝나지 않으면 실패(504). 1~3600, 비우면 600 |
 | `files` | 아니오 | 세션에 미리 올린 첨부 파일 이름. 10개까지 |
 | `stream` | 아니오 | `true`면 아래 사건 스트림으로, 아니면 JSON 하나로 답한다 |
+| `cards` | 아니오 | `true`면 이 턴에서 확인 카드를 받는다. `stream: true`와 함께만 쓴다(아니면 `400` `cards needs stream: true`) |
 
 이 밖의 칸을 넣으면 `400`(`body must NOT have additional properties`)이다.
 
@@ -746,7 +747,7 @@ data: {"type":"error","message":"…","status":503}
 보낸 연결을 끊었거나 다른 곳(다른 창, 예약, 메신저, 맡긴 일)이 시작한 답도 볼 수 있다. 규칙과 사건 모양은 `examples/agent-api/README.md`의 "기록 읽기와 도는 답에 다시 붙기"에 있다.
 
 - `GET …/messages?live=1`(A·W `messages(s, { live: true })`): 도는 답이 끝나기를 기다리지 않고 지금까지의 기록을 준다. 흘러나오는 중인 글은 없다. 에이전트 프로세스가 뜨는 중이면 뜰 때까지, 에이전트가 3초 안에 답하지 않거나 묻기가 실패하면, 또는 질문이 다른 작업(모델 바꾸기 등) 뒤에 줄 서 있으면 답이 끝날 때까지 기다린다. 답이 막 시작한 때에는 이번 질문이 아직 없을 수 있다(붙기 스트림의 첫 사건 뒤에 읽으면 있다).
-- `GET …/stream`(A·W `attach(s, onEvent, signal)`): 답이 없으면 204(함수는 `false`). 있으면 지금까지의 사건과 이후 사건(`text`, `tool_start`, `tool_end`)을 보내고, 턴이 끝나면 `{"type":"end"}`로 닫는다. 앞부분을 버렸으면 맨 앞에 `{"type":"gap"}`이 온다. `done`과 `error`는 오지 않으니 `end` 뒤에 기록을 다시 읽는다. 타입은 `client.ts`의 `AttachEvent`다. 한 답에 붙은 연결은 32개까지이고 그다음은 204다. 읽지 않아 보내지 못한 것이 4 MiB를 넘은 연결은 서버가 끊는다.
+- `GET …/stream`(A·W `attach(s, onEvent, signal)`): 답이 없으면 204(함수는 `false`). 있으면 지금까지의 사건과 이후 사건(`text`, `tool_start`, `tool_end`, `card`)을 보내고, 턴이 끝나면 `{"type":"end"}`로 닫는다. 앞부분을 버렸으면 맨 앞에 `{"type":"gap"}`이 온다. `done`과 `error`는 오지 않으니 `end` 뒤에 기록을 다시 읽는다. 타입은 `client.ts`의 `AttachEvent`다. 한 답에 붙은 연결은 32개까지이고 그다음은 204다. 읽지 않아 보내지 못한 것이 4 MiB를 넘은 연결은 서버가 끊는다.
 
 **세션의 이미지 파일 읽기.**
 
@@ -874,14 +875,18 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `GET /healthz` | 없음 | 살아 있는지 확인한다. 에이전트 서버가 없으면 503 | 없음 |
 | `GET /v1/profiles` | 키, 쿠키 | 쓸 수 있는 프로파일 목록 | A `profiles`, M `profiles`, W `profiles` |
 | `GET /v1/sessions?profile=…` | 키, 쿠키 | 프로파일의 내 세션 목록(`lot=…`로 거를 수 있다) | A `sessions`, M `sessions`, W `sessions` |
-| `POST /v1/sessions` | 키, 쿠키 | 세션 만들기. 본문 `profile`(필수), `lot`, `name` | A `createSession`, M `createSession`, W `createSession` |
-| `GET /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 지금 답을 만드는 중인지(`{ "running": false }`) | 없음 |
+| `POST /v1/sessions` | 키, 쿠키 | 세션 만들기. 본문 `profile`(필수), `lot`, `name`, `workspace`, `group`, `extraPaths` | A `createSession`, M `createSession`, W `createSession` |
+| `GET /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 지금 답을 만드는 중인지(`{ "running": false }`). 확인 카드가 열려 있으면 `card`도 온다 | A `status`, W `status` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 대화 기록(`{ "messages": [{ "role", "content" }] }`). 답이 도는 동안에는 끝난 뒤에 온다. `?live=1`이면 답이 끝나기를 기다리지 않고 지금까지(7.2) | A `messages`, M `history`, W `messages` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/stream` | 키, 쿠키 | 도는 답에 붙기(없으면 204). 7.2 | A `attach`, W `attach` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/image?path=<경로>` | 키, 쿠키 | 세션의 워크스페이스나 추가 경로에 있는 이미지 파일 하나(8 MB까지). `path`가 없으면 400, 8 MB 초과는 413, 그 밖의 실패는 404 `image not found`. 7.2 | A `image`, W `image` |
 | `GET /v1/sessions/<프로파일>/<세션 번호>/tasks` | 키, 쿠키 | 그 세션이 `delegate` 도구로 맡긴 태스크 목록(`{ "tasks": [{ "id", "title", "session", "state", "createdAt", "startedAt", "endedAt", "now", "reason" }] }`, `id`·`title`·`state`·`createdAt` 말고는 있을 때만. `session`은 메시지를 받기 전에 실패해 지운 세션이면 없고, `now`는 도는 동안에만. 기록 파일을 읽지 못하면 200과 읽은 만큼(빈 목록)). 맡긴 적이 없으면 `{ "tasks": [] }`. 일 나눠 맡기기(`docs/runbook.md` 19장, 6장 "참고: 맡긴 일 목록") | A `tasks`, W `tasks` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/messages` | 키, 쿠키 | 메시지 보내기. 7장 | A `send`, M `send`, W `send` |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/abort` | 키, 쿠키 | 실행 중인 답 멈추기 | M `abort`, W `abort` |
+| `POST /v1/sessions/<프로파일>/<세션 번호>/card` | 키, 쿠키 | 열린 확인 카드에 답하기 | A `answerCard`, W `answerCard` |
+| `PUT /v1/sessions/<프로파일>/<세션 번호>/group` | 키, 쿠키 | 세션을 세션 묶음으로 옮기기. 본문 `{ "group" }`(`null`이면 묶음에서 뺀다) | A `moveSession`, W `moveSession` |
+| `GET /v1/session-groups?profile=…`, `POST /v1/session-groups` | 키, 쿠키 | 프로파일의 내 세션 묶음 목록, 새 묶음(본문 `profile`, `name`, `workspace`) | A `sessionGroups`·`createSessionGroup`, W `sessionGroups`·`createSessionGroup` |
+| `PUT`, `DELETE /v1/session-groups/<프로파일>/<묶음 번호>` | 키, 쿠키 | 세션 묶음 고치기, 지우기 | A `updateSessionGroup`·`deleteSessionGroup`, W `updateSessionGroup`·`deleteSessionGroup` |
 | `DELETE /v1/sessions/<프로파일>/<세션 번호>` | 키, 쿠키 | 세션 지우기. 그 세션이 `delegate`로 맡겨 만든 세션도 함께 지운다 | A `deleteSession`, W `deleteSession` |
 | `PUT /v1/sessions/<프로파일>/<세션 번호>/name` | 키, 쿠키 | 세션 이름 바꾸기. 본문 `{ "name" }` | 없음 |
 | `PUT /v1/sessions/<프로파일>/<세션 번호>/model` | 키, 쿠키 | 세션의 모델 바꾸기. 본문 `{ "model" }` | 없음 |
@@ -894,7 +899,7 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `GET /v1/library/<카테고리>/<항목>/wiki` | 키, 쿠키 | 항목의 위키 페이지 목록 | A `wikiPages`, W `wikiPages` |
 | `GET /v1/library/<카테고리>/<항목>/wiki/<경로>` | 키, 쿠키 | 위키 페이지 본문 | A `wikiPage`, W `wikiPage` |
 | `GET /v1/library/search?q=…&category=…&item=…` | 키, 쿠키 | 볼 수 있는 위키에서 글이 든 줄 찾기(8장) | A `searchWiki`, M `searchWiki`, W `searchWiki` |
-| `GET /v1/library/<카테고리>/<항목>/files` | 키, 쿠키 | 위키 없는 카테고리의 원본 파일 목록(관문에 `LIBRARY_ROOTS`가 있을 때, 8장) | A `sourceFiles`, W `sourceFiles` |
+| `GET /v1/library/<카테고리>/<항목>/files` | 키, 쿠키 | 위키 없는 카테고리의 원본 파일 목록(관문에 `LIBRARY_SOURCE_VIEW=true`와 `LIBRARY_ROOTS`가 있을 때, 8장) | A `sourceFiles`, W `sourceFiles` |
 | `GET /v1/library/<카테고리>/<항목>/files/<경로>` | 키, 쿠키 | 원본 파일 앞 256 KiB의 글 | A `sourceFile`, W `sourceFile` |
 | `GET /v1/lots/<lot>/wiki` | 키, 쿠키 | lot의 위키 페이지 목록(`lot` 카테고리와 같은 내용) | 없음 |
 | `GET /v1/lots/<lot>/wiki/<경로>` | 키, 쿠키 | lot의 위키 페이지 본문 | 없음 |
@@ -929,7 +934,7 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `PUT …/extensions` | 프로파일에 확장 보관함의 확장을 붙인다 |
 | `PUT …/env` | 프로파일의 환경 변수(`env`)와 실행 경로(`pathDirs`)를 통째로 바꾼다 |
 | `GET …/secrets`, `PUT`·`DELETE …/secrets/<변수 이름>`, `DELETE …/secrets` | 프로파일의 비밀 환경 변수. 목록은 이름만 주고 값은 다시 주지 않는다. `DELETE …/secrets`는 그 프로파일의 항목을 통째로 지우고 `{"names":[]}`를 준다(저장 파일의 항목이 규칙에 어긋난 422에서 푸는 길) |
-| `GET`, `PUT`, `DELETE /v1/admin/skills[/<이름>]` | 스킬 보관소 |
+| `GET`, `PUT`, `DELETE /v1/admin/skills[/<이름>]` | 스킬 보관함 |
 | `GET /v1/admin/extensions`, `PUT`·`DELETE …/<이름>`, `POST …/<이름>/install` | 확장 보관함(파일 올리기, npm 설치, 삭제) |
 | `GET`, `POST`, `PUT`, `DELETE /v1/admin/mcp-servers[/<이름>]`, `POST …/tools` | 등록된 MCP 서버와 그 도구 목록 |
 | `GET`, `POST`, `PUT`, `DELETE /v1/admin/model-servers[/<이름>]`, `POST …/fetch-models` | 모델 서버 등록과 모델 목록 가져오기 |
@@ -937,6 +942,10 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `GET /v1/admin/library`, `PUT /v1/admin/library` | 라이브러리 카테고리 설정을 보고 저장한다 |
 | `GET /v1/admin/lots` | lot별 위키 현황(개수, 교체 경고의 시각과 파일 이름) |
 | `GET /v1/admin/audit`, `/feedback`, `/usage` | 감사 기록, 답 평가, 사용량 |
+| `GET /v1/admin/code-repos`, `GET /v1/admin/review-repos` | 코드 저장소 등록부와 PR 리뷰 연결 목록 |
+| `GET /v1/admin/settings`, `POST /v1/admin/settings/restart` | 서버 설정 보기, 다시 시작 |
+| `GET /v1/admin/schedules` | 예약 목록 |
+| `GET /v1/admin/mcp-servers/options` | MCP 화면이 쓰는 값(명령 서버를 받는지, 프로파일 목록) |
 | `GET /v1/admin/scripts` | 에이전트 서버들의 `SCRIPT_ROOT`에 있는 스크립트 묶음 이름(프로파일 화면의 `run_script` 고르기). 답한 서버가 없으면 503 |
 | `GET /v1/admin/runtimes`, `/servers`, `/warnings`, `/bridge` | 설치된 실행 환경, 에이전트 서버 상태, 경고, 채팅방과 세션을 잇는 연결 현황 |
 
@@ -945,8 +954,8 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 아래는 예제에 코드가 없다. 필요하면 9장의 표대로 직접 부른다.
 
 - **파일 올리기**(`POST …/files`)와 **첨부 보내기**: `MessageRequest`에는 `files` 칸이 있지만 올리는 함수가 없다.
-- **세션 이름·모델 바꾸기**, **답 평가**, **세션 상태 보기**(`running`), **추가 경로**, **`/` 메뉴 이름**.
-- **세션에 작업 폴더나 추가 경로 지정**: `createSession`은 `profile`, `lot`, `name`만 보낸다. 관문의 `POST /v1/sessions`는 `workspace`와 `extraPaths`도 받지만 예제는 쓰지 않는다.
+- **세션 이름·모델 바꾸기**, **답 평가**, **추가 경로**, **`/` 메뉴 이름**.
+- **세션에 추가 경로 지정**: `createSession`은 `profile`, `lot`, `name`, `workspace`, `group`만 보낸다. 관문의 `POST /v1/sessions`는 `extraPaths`도 받지만 예제는 쓰지 않는다.
 - **`/v1/lots/<lot>/wiki…`**: 같은 내용을 8장의 라이브러리 함수로 읽을 수 있다.
 - **비밀번호 바꾸기**(`/auth/password`), **키 로그인**(`/auth/key-login`).
 - **모든 관리자 엔드포인트**(9.2).

@@ -1050,7 +1050,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 | 관문 `BRIDGE_SEND_TOKEN is required when BRIDGE_URL is set`, `BRIDGE_SEND_TOKEN must be at least 32 bytes` | `BRIDGE_URL`에 짝이 되는 비밀값이 없거나 짧습니다 | 메신저 연결과 같은 32바이트 이상의 값을 넣습니다(24장) |
 | 관문 `PUBLIC_URL is http:// but cookies are Secure: …` | 로그인 쿠키는 https에서만 브라우저가 보내도록 표시되어 있는데 주소는 http라서 로그인이 유지되지 않습니다 | https 주소를 쓰거나, 로컬 개발에서만 `COOKIE_SECURE=false`를 넣습니다 |
 | 관문 `WEB_DIR has no index.html: …` | 화면 폴더가 비었습니다 | `npm run build:web`을 하거나 경로를 고칩니다(11장) |
-| 에이전트 서버 `<이름> must be an integer between <최소> and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CONFIRM_WAIT_MIN`, `CODE_*`, `SCRIPT_TIMEOUT_SEC` 값이 범위 밖입니다(최소는 1이고 `DRAIN_SEC`만 0) | 표의 범위로 고칩니다 |
+| 에이전트 서버 `<이름> must be an integer between <최소> and <최대>, got "<값>"` | `MAX_ACTIVE`, `PORT`, `DRAIN_SEC`, `SESSION_RETENTION_DAYS`, `CONFIRM_WAIT_MIN`, `CODE_*`, `SCRIPT_TIMEOUT_SEC`, 그리고 `ALLOW_ORCHESTRATION=1`일 때의 `ORCH_*` 값이 범위 밖입니다(최소는 1이고 `DRAIN_SEC`만 0) | 표의 범위로 고칩니다 |
 | 에이전트 서버 `LOG_ROOT must not be, contain or lie inside …` | `LOG_ROOT`가 `NFS_ROOT/agent`나 `LOCAL_RUN_DIR`과 겹칩니다(같은 폴더, 그 안, 그것을 품은 폴더. 링크는 풀어서 실제 위치로 봅니다) | 따로 떨어진 폴더로 바꿉니다(1장) |
 | 관문·에이전트 서버 `LOT_WIKI_ROOT …`, `LIBRARY_WIKI_ROOT …` | 위키 결과 폴더를 옮기는 값이 틀렸습니다(상대 경로, `NFS_ROOT/agent`·`LOG_ROOT`·실행 폴더·설치 폴더와 겹침 등) | 14장 "위키 저장 위치 바꾸기"의 "값의 규칙"을 봅니다 |
 | 에이전트 서버 `LOCAL_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
@@ -1765,7 +1765,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 | 503 `store is busy, try again` | 저장 잠금(`users.json`, `keys.json`, 라이브러리·MCP·모델 서버 등록부, 프로파일 저장)을 5초 안에 잡지 못했습니다 | 다시 시도합니다. 죽은 프로세스가 남긴 잠금은 30초 뒤 치워집니다 |
 | 채팅 화면이 "채팅 사용 권한이 없습니다", API가 403 `chat not allowed` | 그 사용자의 **채팅** 권한이 꺼져 있습니다 | 관리자가 **사용자**에서 채팅을 켭니다 |
 | 화면 대신 API만 응답함 | `web/dist`가 없습니다 | 1단계 빌드를 합니다 |
-| 로그인이 계속 다시 로그인 화면으로 돌아감 | http 주소인데 쿠키 보안 표시가 켜져 있습니다 | 4장 표의 `COOKIE_SECURE`를 봅니다 |
+| 로그인이 계속 다시 로그인 화면으로 돌아감 | 쿠키 보안 표시가 켜져 있는데 `PUBLIC_URL`이 아닌 http 주소로 들어왔습니다(예: 프록시를 거치지 않고 관문 포트로 직접). 브라우저가 Secure 쿠키를 http 페이지에서 버립니다. `PUBLIC_URL` 자체가 http이면 관문은 `PUBLIC_URL is http:// but cookies are Secure: …`를 남기고 시작하지 않습니다 | https 공개 주소로 들어갑니다. 4장 표의 `COOKIE_SECURE`를 봅니다 |
 | 채팅 오류 "오늘 사용 한도를 넘었습니다" (429) | 하루 사용 한도에 닿았습니다 | 아래 "사용 한도"를 봅니다 |
 
 ### 참고: 화면 내보내기와 보안
@@ -2007,7 +2007,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | 도구 오류 글이 `error 503: …`, `error 504: …` | 서버가 바쁘거나 시간이 넘었습니다 | 잠시 뒤 다시 시도합니다 |
 | `send_message`가 5xx(500, 502, 503, 504) | 실행이 이미 일부 또는 전부 되었을 수 있습니다 | `get_history`로 확인한 뒤에 다시 보냅니다 |
 | `send_message`가 60초쯤에 클라이언트 시간 초과 | 클라이언트 기본 제한이 60초입니다 | 순서 2단계대로 제한을 늘립니다 |
-| `error 409: session is busy` | 에이전트가 부른 호출(헤더 `X-Agent-Call`)인데 대상 세션이 바쁩니다(17장) | 다시 시도하거나 다른 세션을 씁니다 |
+| `error 409: session is busy with another turn; …` | 에이전트가 부른 호출(헤더 `X-Agent-Call`)인데 대상 세션이 바쁩니다(17장) | 다시 시도하거나 다른 세션을 씁니다 |
 | 하루 한도 429 | 사용 한도에 닿았습니다(11장 "사용 한도") | 관리자에게 한도를 확인합니다 |
 
 ### 참고: 도구 11개
@@ -2134,7 +2134,7 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 
 ### 참고: 연결되는 폴더
 
-모든 연결은 호스트와 같은 절대 경로입니다. 컨테이너는 `--read-only`(루트 파일 시스템 읽기 전용), `--tmpfs /tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--init`, `--rm`, `--stop-timeout 0`으로 뜨고, `HOME=/tmp`입니다.
+모든 연결은 호스트와 같은 절대 경로입니다. 컨테이너는 `--read-only`(루트 파일 시스템 읽기 전용), `--tmpfs /tmp`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--init`, `--rm`, `--stop-timeout 0`으로 뜨고, `HOME=/tmp`입니다. 그 밖에 `-i`, `--name <컨테이너 이름>`, `--label agent-server=<서버 표시>`, `--user`(`CONTAINER_USER`), `--network`(`CONTAINER_NETWORK`), `--memory`(`CONTAINER_MEMORY`), `--pids-limit`(`CONTAINER_PIDS`), `-w <작업 폴더>`가 붙고, `CONTAINER_EXTRA_ARGS`는 연결(`-v`) 뒤에 들어갑니다.
 
 이 표는 컨테이너에 연결되는 폴더와 권한입니다.
 
@@ -2297,7 +2297,7 @@ lot 위키가 필요할 때만 씁니다. 쓰지 않아도 1장의 `lots/` 폴�
 
 | 보이는 증상 또는 문구 | 뜻 | 해결 |
 |---|---|---|
-| `wiki unavailable` (시작 때 한 번, 그 뒤 확인 주기마다) | 위키 프로파일이 없거나 `profile.json`이 틀렸거나 Pi 1.5 미만(`profile "<이름>" runs Pi …; the lot wiki needs Pi 1.5 or later`)이거나 `cli.js`를 읽지 못합니다(`Pi runtime not readable: …`) | 관리 화면에서 프로파일을 고칩니다. 다음 확인 주기에 이어집니다 |
+| `wiki unavailable` (시작 때 한 번, 그 뒤 확인 주기마다) | 위키 프로파일이 없거나 `profile.json`이 틀렸거나 Pi 1.5 미만(`profile "<이름>" runs Pi …; the lot wiki needs Pi 1.5 or later`)이거나 `cli.js`를 읽지 못합니다(시작 때의 줄은 `Pi runtime not readable: …`, 그 뒤 확인 주기의 줄은 OS의 오류 글) | 관리 화면에서 프로파일을 고칩니다. 다음 확인 주기에 이어집니다 |
 | 시작 실패 `LOG_ROOT must not be, contain or lie inside NFS_ROOT/agent` 또는 `... inside WIKI_RUN_DIR` | `LOG_ROOT`가 `NFS_ROOT/agent`나 실행 폴더(`WIKI_RUN_DIR`)와 겹칩니다 | 겹치지 않게 바꿉니다 |
 | 시작 실패 `WIKI_RUN_DIR must not be or lie inside NFS_ROOT: it holds copies of model keys` | 실행 폴더가 NFS 안입니다. 링크는 풀어서 실제 위치로 봅니다 | 로컬 디스크의 폴더로 바꿉니다 |
 | 시작 실패 `WIKI_RUN_DIR must be an absolute path` | 상대 경로입니다 | 절대 경로를 씁니다 |
@@ -2685,7 +2685,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 확인 주기(기본 1분)마다 `systems.json`을 다시 읽고, lot 폴더를 훑어 새 줄이 있으면 처리합니다. lot 폴더의 일반 파일을 하위 폴더까지(8단계 아래까지) 모두 봅니다. 하위 폴더의 파일은 lot 폴더에서 본 경로(`sub/a.log`, 구분자는 항상 `/`)가 이름이 되어 `state.json`의 키와 `log.md`에 그대로 쓰입니다(프롬프트에는 그 턴의 폴더에서 본 파일 이름만 줍니다. 아래 "폴더별 위키"). 심볼릭 링크 폴더는 따라가지 않습니다. 이름 규칙에 맞지 않는 폴더는 건너뛰고 한 번 로그(`invalid lot name, skipped`)를 남깁니다.
 - 파일 끝에 줄바꿈 없이 남은 마지막 줄은, 파일이 `tailSettleMs`(기본 5분) 동안 바뀌지 않으면 끝난 줄로 보고 처리합니다. 그 전에는 다음 확인으로 넘깁니다.
 - 차례 하나에서는 **같은 폴더**의 새 줄이 있는 파일을 모두 한 턴에 넣고(장비 사이의 연관을 한 번에 보게), 턴마다 확인 주기가 지났는지 봅니다.
-- **폴더별 위키**: lot 폴더(카테고리의 항목 폴더) 바로 아래 파일의 위키는 지금처럼 `wiki/`에 씁니다. 하위 폴더 `sub/x`의 파일은 그 폴더끼리만 한 턴이 되고, 위키는 `wiki/folders/<폴더 이름>/`에 따로 생깁니다(그 안에 `index.md`, `overview.md` 등 같은 구성). 그 턴의 Pi는 작업 폴더와 쓰기 허용이 그 위키 폴더뿐이고, 원본도 그 하위 폴더만 읽을 수 있어 다른 폴더의 내용과 섞이지 않습니다. 이 턴의 프롬프트에서 `[원본 로그 폴더]`는 그 하위 폴더이고 파일 이름은 폴더를 뺀 이름(`a.log`)이며, 페이지 목록도 그 폴더의 것만 줍니다. 위키 루트의 `log.md`는 이 턴에서 읽을 수 없습니다. 폴더가 바뀌면 Pi를 다시 띄웁니다. `<폴더 이름>`은 영문·숫자·`._-`로만 된 한 단계 이름이면 그대로이고, 그 밖(한글, 공백, 여러 단계)은 바꾼 이름 뒤에 `--<해시 10자>`가 붙습니다. 실제 폴더와의 대응은 서비스가 쓰는 `wiki/folders.md`에 있습니다. 폴더가 여럿이면 차례마다 시작 폴더를 돌아가며 고릅니다. 지났으면 멈추고 다음 차례를 바로 시작합니다. Pi는 보낼 범위가 있을 때만 띄웁니다.
+- **폴더별 위키**: lot 폴더(카테고리의 항목 폴더) 바로 아래 파일의 위키는 지금처럼 `wiki/`에 씁니다. 하위 폴더 `sub/x`의 파일은 그 폴더끼리만 한 턴이 되고, 위키는 `wiki/folders/<폴더 이름>/`에 따로 생깁니다(그 안에 `index.md`, `overview.md` 등 같은 구성). 그 턴의 Pi는 작업 폴더와 쓰기 허용이 그 위키 폴더뿐이고, 원본도 그 하위 폴더만 읽을 수 있어 다른 폴더의 내용과 섞이지 않습니다. 이 턴의 프롬프트에서 `[원본 로그 폴더]`는 그 하위 폴더이고 파일 이름은 폴더를 뺀 이름(`a.log`)이며, 페이지 목록도 그 폴더의 것만 줍니다. 위키 루트의 `log.md`는 이 턴에서 읽을 수 없습니다. 폴더가 바뀌면 Pi를 다시 띄웁니다. `<폴더 이름>`은 영문·숫자·`._-`로만 된 80자 이하의 한 단계 이름이면 그대로이고(`--`가 들었거나 점뿐인 이름은 제외), 그 밖(한글, 공백, 여러 단계)은 바꾼 이름 뒤에 `--<해시 10자>`가 붙습니다. 실제 폴더와의 대응은 서비스가 쓰는 `wiki/folders.md`에 있습니다. 폴더가 여럿이면 차례마다 시작 폴더를 돌아가며 고릅니다. 지났으면 멈추고 다음 차례를 바로 시작합니다. Pi는 보낼 범위가 있을 때만 띄웁니다.
 - 인코딩(글자를 바이트로 저장하는 방식)은 파일마다 다음 순서로 정합니다.
   - BOM과 앞 4 KB의 0x00 비율을 봅니다(30%를 넘으면 UTF-16).
   - 그다음 범위 줄을 후보마다 엄격하게 읽어, 실패 줄이 가장 적은 후보(같으면 목록 순서)로 정합니다.
@@ -3063,7 +3063,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | 400 `a server's kind (remote or command) cannot be changed; delete it and register it again` | 등록한 서버의 종류를 바꾸려 했습니다 | 지우고 새로 등록합니다 |
 | 명령 서버의 도구가 세션에 안 보임 | 명령이나 경로가 틀렸거나, 에이전트 서버 기계에 그 프로그램이 없습니다(관문은 확인하지 않습니다) | 에이전트 서버 기계에서 같은 명령을 직접 실행해 봅니다. 에이전트 서버 로그에서 서버 이름을 찾습니다 |
 | `failed`에 프로파일이 나옴 | 서버를 고친 저장에서 그 프로파일의 `mcp.json`을 다시 쓰지 못했습니다. 다른 관문의 저장이 그 프로파일을 잠그고 있었으면 `store is busy, try again`, 그사이 지워졌으면 `profile "<이름>" not found`가 함께 나옵니다 | 같은 서버를 다시 저장하면 다시 시도합니다 |
-| 에이전트 호출이 409 `session is busy` | 대상 세션이 바쁩니다 | 다시 시도하거나 다른 세션을 씁니다 |
+| 에이전트 호출이 409 `session is busy with another turn; …` | 대상 세션이 바쁩니다 | 다시 시도하거나 다른 세션을 씁니다 |
 | 에이전트 호출이 503 도구 오류 | 서버들이 `MAX_ACTIVE`에 닿았습니다(새 세션을 계속 만드는 연쇄) | 프로파일의 시스템 프롬프트와 하루 한도를 확인합니다 |
 | 첫 질문의 답이 최대 약 10초 늦음 | direct 서버가 느리거나 죽어 있습니다(Pi의 상한. Pi 시작은 늦어지지 않고, 30초 요청 제한 안에서 끝납니다. 실제 Pi 1.5.2 확인) | 서버 상태를 봅니다 |
 | 503 `store is busy, try again` | 다른 관문의 저장이 등록부나 그 프로파일의 잠금을 5초 넘게 쥐고 있거나(쓰는 프로파일이 많은 서버를 고치는 중 등), 죽은 프로세스의 잠금이 남아 있습니다(30초 뒤 치워짐) | 잠시 뒤 다시 저장합니다 |
@@ -4673,7 +4673,7 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 | 설치 때 SmartScreen "PC를 보호했습니다" | 설치 파일에 코드 서명이 없습니다 | "추가 정보" → "실행" |
 | Pi 버전의 "설치할 수 있는 버전" 자리에 "npm 레지스트리(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요." | 이 PC에서 npm 레지스트리에 닿지 못합니다. 앱은 프록시를 쓰지 않습니다 | 인터넷이 되는 망에서 **새로고침**을 누릅니다. 안 되면 8장 "참고: 데스크탑 앱에 다른 Pi 버전 더하기"대로 손으로 설치합니다 |
 | "npm이 설치에 실패했습니다(<코드>). 자세한 것은 로그 폴더의 pi-versions.log에 있습니다." | npm이 받거나 풀다가 실패했습니다(무결성 값이 맞지 않으면 `EINTEGRITY`, 이 경우 2분쯤 걸려 실패합니다) | `logs\pi-versions.log`의 끝을 봅니다. 아무것도 설치되지 않은 채로 남으니 다시 해도 됩니다 |
-| "의존 패키지 가운데 npm 레지스트리 밖에서 받았거나 무결성 값이 없는 것이 있어 설치를 거절했습니다." | 그 버전의 의존 패키지가 레지스트리 밖의 주소를 가리키거나 npm이 무결성 값을 적지 못했습니다. 아무것도 설치되지 않았습니다 | `logs\pi-versions.log`의 `refused, node_modules/<이름>: ...` 줄을 보고 다른 버전을 설치합니다 |
+| "의존 패키지 가운데 npm 레지스트리 밖에서 받았거나 무결성 값이 없는 것이 있어 설치를 거절했습니다." | 그 버전의 의존 패키지가 레지스트리 밖의 주소를 가리키거나 npm이 무결성 값을 적지 못했습니다. 아무것도 설치되지 않았습니다 | `logs\pi-versions.log`의 `install <버전>: refused, …` 줄(패키지가 걸렸으면 `node_modules/<이름>: …`, 잠금 파일을 읽지 못했으면 그 까닭)을 보고 다른 버전을 설치합니다 |
 | "10분 안에 끝나지 않아 설치를 멈췄습니다." | 받기가 너무 느리거나 멈췄습니다 | 망을 확인하고 다시 합니다 |
 | "npm 레지스트리의 버전 목록을 읽지 못했습니다." | 레지스트리의 답이 버전 목록으로 읽히지 않습니다 | 잠시 뒤 **새로고침**을 누릅니다 |
 | "데이터 폴더 안의 폴더가 다른 곳을 가리키는 연결이라 멈췄습니다. …" | `runtime\pi`나 `app\npm`(또는 그 위 폴더)이 junction이나 symlink라서 다른 곳에 쓰고 지우게 됩니다. 아무것도 하지 않았습니다 | `logs\pi-versions.log`의 `links:` 줄에서 실제 경로를 보고 연결을 없앱니다 |

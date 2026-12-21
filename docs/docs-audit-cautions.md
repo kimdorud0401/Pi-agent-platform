@@ -26,47 +26,36 @@
 
 - 설계 문서(`docs/superpowers/specs/`), 계획 문서(`docs/superpowers/plans/`), 개선 목록(`docs/improve*.md`), `opencode-migration-review.md`, `log-eval-sample.md`, `risk-review-availability.md`. 작성 당시의 기록으로 보고 대조하지 않았습니다.
 - 날짜가 붙은 확인 기록, 잰 값, 시험 수, 개정 이력.
-- 코드로 확인할 수 없는 것: `setfacl`·`systemd`·`nginx`·`podman`·PowerShell 명령과 그 결과, Pi 패키지 안쪽의 동작(이 환경에 `tools/pi-runtime/node_modules`가 없었습니다), MCP SDK의 기본값.
+- 코드로 확인할 수 없는 것: `setfacl`·`systemd`·`nginx`·`podman`·PowerShell 명령과 그 결과, MCP SDK의 기본값. Pi 패키지 안쪽의 동작은 첫 점검 때 보지 못했고, 2026-12-21에 스킬 읽기 한 가지만 대조했습니다.
 - 여러 단계에 걸친 동작 설명 가운데 일부는 상수와 문구만 대조하고 흐름은 따라가지 않았습니다: 예약의 깨움 규칙, 코드 저장소 받아 오기와 정리, 확인 카드의 시간 순서, 모델 바꾸기, 스트림 다시 붙기, 세션 보관 판단.
 - HTML 두 문서의 아주 긴 표 칸 몇 곳은 끝까지 읽지 못했습니다(운영 매뉴얼 13.4절의 예약·확장 설치·환경 변수 줄, 12.2절의 구독 502 줄, 14장의 주의 문단 일부).
 - HTML은 브라우저로 열어 보지 않았습니다.
 
-## 어긋나 보이지만 고치지 않은 것
+## 남겼던 항목을 다시 확인한 결과 (2026-12-21)
 
-틀렸다고 확인하지 못했거나, 틀린 것이 아니라 빠진 것이어서 둔 항목입니다.
+첫 점검에서 "어긋나 보이지만 고치지 않은 것"으로 남긴 항목을 코드(main `989ee8c`)로 하나씩 다시 확인했습니다. Pi 안쪽을 인용한 주장은 `npm run setup:pi`로 고정 버전(1.8.0)을 설치해 대조했습니다.
 
-**`runbook.md`**
-- 11장 "로그인이 계속 다시 로그인 화면으로 돌아감"의 원인 "http 주소인데 쿠키 보안 표시가 켜져 있습니다": 관문은 `PUBLIC_URL`이 `http://`이고 `COOKIE_SECURE`가 `false`가 아니면 시작하지 않습니다(`src/gateway/main.ts`). 적힌 원인이 그대로는 생기기 어려워 보입니다.
-- 4장의 정수 범위 오류 변수 목록에 `ORCH_*`가 없습니다(같은 문구로 실패합니다. 뒤에서 따로 설명합니다).
-- 12장의 `error 409: session is busy`는 실제 문구의 앞부분입니다.
-- 13장의 컨테이너 실행 옵션 나열에 `-i`, `--name`, `--label`, `--user`, `--memory`, `--pids-limit`, `-w`가 없습니다.
-- 14장 `wiki unavailable` 줄의 `Pi runtime not readable: …`는 시작 검사에서만 나오는 문구입니다. 그 뒤의 확인에서는 Node의 오류 문구가 나올 것으로 읽힙니다(돌려 보지 않음).
-- 14장의 폴더 이름 규칙에 80자 이하, `--` 없음, 점만으로 된 이름이 아님이라는 조건이 빠져 있습니다.
-- 25장의 `install <버전>: refused, …` 줄 뒷부분의 모양.
+**고친 것**
 
-**`ops-manual.html`**
-- "변수 전체" 표들에 `CODE_LOCAL_REPOS`, `LIBRARY_ANY_SOURCE`, `SETTINGS_FILE`, `SETTINGS_HASH`가 없습니다. 데스크탑 앱과 단일 노드 실행기가 주는 값이라 일부러 뺀 것인지 알 수 없습니다.
-- 3장의 `registry/` 설명이 `library.json`만 말합니다(`code-repos.json`, `review-repos.json`도 생깁니다).
-- 7장 사용자 권한 `PUT` 예시에 `chat`이 없어, 그대로 따라 하면 화면 채팅을 쓰지 못하는 사용자가 됩니다.
-- 11.8절의 `privateMB`(최대 RSS)는 Linux에서만 맞는 설명입니다.
+- `runbook.md`: 11장 "로그인이 계속 돌아감"의 원인(`PUBLIC_URL`이 http면 관문이 시작하지 않으므로, http 주소로 직접 들어온 경우로 고침), 4장 정수 범위 오류 목록의 `ORCH_*`, 12장과 17장의 409 문구(`session is busy with another turn; …`), 13장 컨테이너 실행 옵션, 14장 `wiki unavailable`의 두 가지 오류 글과 폴더 이름 규칙, 25장 `install <버전>: refused, …` 줄, 1장 `registry/`의 기본 ACL 설명.
+- `ops-manual.html`: 5장 표에 `CODE_LOCAL_REPOS`·`LIBRARY_ANY_SOURCE`·`SETTINGS_FILE`·`SETTINGS_HASH`, 3장 `registry/`의 파일, 7장 사용자 `PUT` 예시의 `chat` 안내, 11.8절 `privateMB`, 13.4절 감사 조회의 `command`·`code`.
+- `design-overview.html`: 경고 띠가 뜨는 화면(사용자 화면), 관문 "보관하는 것"의 `extension-library/`·`session-groups/`, 표 46의 `--no-skills`·`--skill`과 플랫폼 도구 줄, 표 47의 명령 MCP 서버, 표 50의 `command`·`code` 칸, 그림 29의 글자와 설명, 데스크탑 절의 "마지막 값".
+- `orchestration-cautions.md`의 `DRAIN_SEC`(단일 노드 실행기 10초, 서버 기본 60초), `desktop-app-cautions.md`의 판 번호, `pr-review-cautions.md`의 subject, `subscription-login-cautions.md`의 시험 줄 참조.
+- `examples-guide.md` 9.2 표의 나머지 관리 엔드포인트와 7.2 표의 `card` 사건, `profile-session-faq.md`의 코드 저장소 등록 표현과 lot 항목 설정.
 
-**`design-overview.html`**
-- 그림 4에는 확장, 코드 저장소, 예약, 서버 설정 메뉴가 없습니다(설명 글에 적어 두었습니다). 그림 29의 `agent/skills/<이름>/`과 그 설명은 스킬을 복사하던 때의 그림입니다. 그림 19에는 스킬 보관함 연결이 없습니다.
-- F38 등 "관리 화면에 경고 띠": 띠는 사용자 화면에만 뜹니다.
-- 관문 "보관하는 것" 목록과 그림 9에 `extension-library/`, `session-groups/`가 없습니다.
-- 표 46에 `--no-skills`·`--skill`, `ask_user`·`delegate` 확장이 없습니다. 표 47과 표 27은 등록부의 MCP 서버를 "원격 HTTP"로만 적습니다. 표 50 감사 줄에 `command` 칸이 없습니다.
-- 7장 "유닛 4개": 리뷰 연결까지 서비스는 다섯입니다. 저장소에 유닛 파일이 없어 확인하지 못했습니다.
-- 표 40은 제목이 "커밋 d19df15 기준"이라 그때 수(도구 6개, 폴더 16개)를 그대로 두었습니다.
-- 그림 33의 띄우는 순서, 데스크탑 절의 "마지막 값"이 가리키는 설정.
+**확인했고 고칠 것이 없던 것**
 
-**주의사항 문서와 안내서**
-- `orchestration-cautions.md`의 "`DRAIN_SEC` 10초"는 단일 노드 실행기가 주는 값입니다. 서버 기본값은 60입니다.
-- `desktop-app-cautions.md`의 "판 `0.1.0.0`": 지금 `desktop/package.json`은 0.1.3입니다.
-- `free-profile-cautions.md`의 "실제 Pi 1.5.2" 확인 기록: 지금 고정 버전은 1.8.0입니다.
-- `pr-review-cautions.md`의 subject `review-bridge`: 키를 발급할 때 준 이름에 달려 있습니다.
-- `extension-library-cautions.md`, `pi-runtime-cautions.md`의 Pi 안쪽 파일을 인용한 주장.
-- `subscription-login-cautions.md`의 `session-start.test.ts:362` 참조는 지금 다른 줄을 가리킵니다(날짜가 붙은 실행 기록이라 둠). 이 문서의 `파일:줄` 참조는 코드가 바뀌면 다시 어긋납니다.
-- `skill-library-cautions.md`의 "스킬 50개" 한도.
-- `stream-reattach-cautions.md`의 `timeoutSec`는 프로파일 항목이 아니라 요청마다 주는 값입니다.
-- `examples-guide.md` 9.2 표의 관리 엔드포인트는 확인한 `GET`·`POST` 경로만 더했습니다. 코드 저장소·리뷰 연결·서버 설정의 `PUT`, 예약과 구독의 하위 경로는 표에 없습니다. 7.2 사건 표에 `card`가 없습니다.
-- `profile-session-faq.md`의 "지금 배포 이미지에는 git이 없습니다"(저장소에 이미지 정의가 없음), "서버에 저장소 목록 파일이 있어야 합니다"(지금은 보통 관리 화면 등록부).
+- `extension-library-cautions.md`의 "Pi 1.8.0은 `--no-skills`일 때도 명령줄 경로의 스킬을 남긴다": Pi 1.8.0의 `dist/core/resource-loader.js`에서 확인했습니다.
+- `design-overview.html` 그림 33의 띄우는 순서: 실행기는 에이전트 서버를 관문보다 먼저 띄웁니다(`tools/single-node.mjs`의 `services` 순서).
+- `skill-library-cautions.md`의 "스킬 50개": 한도가 아니라 돌려 보지 않은 시험 조건입니다(프로파일의 스킬은 200개까지).
+- `stream-reattach-cautions.md`의 `timeoutSec`: 요청마다 주는 값이고 문장도 그 뜻으로 읽힙니다.
+
+## 여전히 남은 것
+
+- `design-overview.html`의 그림 4(확장, 코드 저장소, 예약, 서버 설정 메뉴가 없음)와 그림 19(스킬 보관함 연결이 없음)는 도형을 다시 그려야 해서 두었습니다. 빠진 것은 그림 설명에 적혀 있습니다.
+- `design-overview.html` 7장 "유닛 4개": 운영 매뉴얼 6장이 유닛 넷을 적고 있어 문서끼리는 맞습니다. 리뷰 연결 서비스의 유닛은 어느 문서에도 없습니다.
+- `design-overview.html` 표 40은 "커밋 d19df15 기준"이라 그때 수를 그대로 두었습니다.
+- `free-profile-cautions.md`와 `pi-runtime-cautions.md`의 "실제 Pi 1.5.2에서 확인" 기록은 그때의 기록입니다. 1.8.0에서 다시 돌려 보지 않았습니다.
+- `profile-session-faq.md`의 "지금 배포 이미지에는 git이 없습니다": 저장소에 이미지 정의가 없어 확인할 수 없습니다.
+- `guide-skills.md` 오류 표: 서버 문구는 맞지만 브라우저가 올리기 전에 먼저 검사해 다른 문구를 보일 수 있습니다.
+- `subscription-login-cautions.md`의 `파일:줄` 참조는 코드가 바뀌면 다시 어긋납니다.

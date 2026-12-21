@@ -243,11 +243,11 @@
    setfacl -m u:gw:rwX,u:agent:rX,u:structurer:rX,m::rwX,o::--- <NFS>/agent/registry
    setfacl -d -m u:gw:rwX,u:agent:rX,u:structurer:rX,m::rwX,o::--- <NFS>/agent/registry
    ```
-   이 폴더에는 등록부 파일 `library.json` 하나만 둡니다. `gw`가 쓰고, `agent`와 `structurer`는 읽기만 합니다.
+   이 폴더에는 등록부 파일(`library.json`, `code-repos.json`, `review-repos.json`)을 둡니다. `gw`가 쓰고, `agent`와 `structurer`는 읽기만 합니다.
    각 줄이 하는 일:
    - 첫 줄은 `ops`를 소유자로 하고, 소유자는 모든 권한을, 그룹은 읽기만, 그 밖의 계정은 아무것도 못 하게(`750`) 합니다.
    - 둘째 줄은 이미 있는 폴더와 파일에 계정별 권한을 줍니다.
-   - 셋째 줄은 앞으로 생길 `library.json`에 같은 권한이 붙게 합니다.
+   - 셋째 줄은 앞으로 생길 등록부 파일에 같은 권한이 붙게 합니다.
    `<NFS>/agent/` 자체에는 `gw`의 쓰기를 주지 않습니다.
 
 7. 관문만 쓰는 폴더 다섯 개를 `gw`에 줍니다.
@@ -737,7 +737,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - API는 `GET|PUT /v1/admin/profiles/<이름>/settings`입니다. PUT 본문은 필드 이름 `reserveTokens`, `keepRecentTokens`, `maxRetries`, `httpIdleTimeoutMs`, `defaultThinkingLevel`, `httpProxy`를 쓰고, 값 `null`은 지움이며, 보낸 필드만 바뀝니다. Pi 1.5 미만은 422.
 - 응답 대기 시간을 메시지 요청의 `timeoutSec`(기본 600초)보다 길게 잡아도 효과가 없습니다.
 - 생각 수준은 모델이 `reasoning: true`일 때만 요청에 실립니다. 실제 Pi 1.5.2에서 확인: `high`는 `reasoning_effort: "high"`로 가고, `off`와 `reasoning: false` 모델은 아무것도 보내지 않고, 정하지 않으면 `medium`입니다. `--thinking` 인자는 필요 없습니다. 모델을 바꿔도 수준은 프로파일에 하나뿐입니다.
-- 구독 모델(아래 "참고: 구독 로그인")이 든 프로파일의 Pi에는 `NO_PROXY=127.0.0.1`을 주므로, 중계기 호출은 이 프록시를 거치지 않습니다. 중계기는 에이전트 서버 호스트에서 제공자로 곧바로 나가므로 이 프록시는 구독 모델의 호출에 쓰이지 않습니다.
+- 구독 모델(위 "참고: 구독 로그인")이 든 프로파일의 Pi에는 `NO_PROXY=127.0.0.1`을 주므로, 중계기 호출은 이 프록시를 거치지 않습니다. 중계기는 에이전트 서버 호스트에서 제공자로 곧바로 나가므로 이 프록시는 구독 모델의 호출에 쓰이지 않습니다.
 - 프록시 주소에 사용자와 비밀번호(`http://user:pass@…`)가 있으면 GET은 `http://***@host:port`로 가려 주고 `httpProxyHasAuth: true`를 더합니다. 화면에서 그 칸을 고치지 않으면 저장된 값이 그대로 남습니다. `***@`가 든 값을 PUT하면 400입니다. 바꾸려면 주소 전체를 다시 넣습니다.
 - `compaction.modelOverrides`가 NFS에서 들어 있으면 화면 값보다 우선하며, GET이 `compactionOverrides: true`로 알려 줍니다.
 - 설정은 새로 뜨는 Pi 프로세스부터 적용됩니다. 런타임을 1.5 미만으로 내려도 `APPEND_SYSTEM.md`, `prompts/`, `settings.json`이 있다고 거부하지 않습니다. Pi가 무시할 뿐입니다. 다만 손으로 만든 `APPEND_SYSTEM.md`가 있는 1.5 미만 프로파일을 `promptMode` 없이 저장하면 422입니다.
@@ -1073,7 +1073,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 
 ### 참고: 관문 환경 변수 (`gw` 계정)
 
-이 표는 관문이 읽는 환경 변수입니다. 단일 노드 실행기(16장)로 띄운 설치에서는 이 표의 `SESSION_HOURS`, `KEY_LOGIN`을 관리 화면 **서버 설정**에서 고칠 수 있습니다(화면에서 고칠 수 있음). 그 밖의 설치에서는 화면이 "이 설치에서는 서버 설정을 화면에서 관리하지 않습니다."만 보이므로 여기 적힌 대로 환경 변수를 고칩니다.
+이 표는 관문이 읽는 환경 변수입니다. 단일 노드 실행기(16장)로 띄운 설치에서는 이 표의 `SESSION_HOURS`, `KEY_LOGIN`, `EXTENSION_NPM_REGISTRY`를 관리 화면 **서버 설정**에서 고칠 수 있습니다(화면에서 고칠 수 있음). 그 밖의 설치에서는 화면이 "이 설치에서는 서버 설정을 화면에서 관리하지 않습니다."만 보이므로 여기 적힌 대로 환경 변수를 고칩니다.
 
 | 변수 | 필수 | 기본 | 설명 |
 |---|---|---|---|
@@ -1824,7 +1824,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 ### 참고: 감사 로그
 
-- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장), 구독 로그인(event `subscription_login_start`, `subscription_login`, `subscription_login_failed`, `subscription_logout`, 3장), 확장 보관함 npm 설치의 결과(event `extension_install`, `extension_install_failed`와 `code`, 3장 "참고: 확장 보관함").
+- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장), 구독 로그인(event `subscription_login_start`, `subscription_login`, `subscription_login_failed`, `subscription_logout`, 3장), 확장 보관함 npm 설치의 결과(event `extension_install`, `extension_install_failed`와 `code`, 3장 "참고: 확장 보관함"), 예약 실행(event `schedule_run`, 24장).
 - 서버 설정(위 "참고: 관리 화면별 안내")의 저장과 다시 시작도 관리 변경(event `admin`)입니다. 저장(`PUT /v1/admin/settings`)이 성공하면 `target`에 바꾼 키와 전후 값을 `<키>: <전> → <후>`로 쉼표로 이어 적습니다(줄이 없던 쪽은 `(기본값)`, 예: `MAX_ACTIVE: (기본값) → 30, DRAIN_SEC: 10 → (기본값)`). 고침 항목만 저장되므로 비밀 값은 남지 않습니다. 거절된 저장(400)에는 `target`이 없습니다. 같은 `target`은 관문의 요청 로그 줄에도 들어갑니다. 다시 시작(`POST /v1/admin/settings/restart`)은 `target` 없이 202로 남습니다.
 - `delegate` 도구가 만든 자식 세션(19장 "일 나눠 맡기기")은 관문을 거치지 않으므로 감사 로그에 `session_paths` 줄이 없습니다. 에이전트 서버 로그에 `delegate profile=<프로파일> parent=<부모 id> child=<자식 id> owner=<URL 인코딩한 소유자>` 한 줄이 남습니다.
 - 본문, 키, 비밀번호는 기록하지 않습니다. 서버 설정 저장의 전후 값(위)은 본문에서 오지만 검사를 통과한 고침 항목의 값만 적습니다.
@@ -1952,7 +1952,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 - 위치: `<NFS>/agent/sessions/<프로파일>/<id>/uploads/<이름>`. 에이전트 서버(`agent` 계정)가 그 세션의 임대를 쥔 채 임시 파일을 쓰고 이름을 바꿉니다. `uploads`가 실제 폴더가 아니면(심볼릭 링크 등) 409입니다.
 - 한도: 파일당 5 MiB(넘으면 413. 화면은 올리기 전에 막습니다), 세션당 20개·합계 50 MiB(413). 텍스트만 받습니다(NUL 바이트가 있으면 415 `text files only`).
 - 이름: NFC 정규화 뒤 글자, 숫자, `.`, `_`, `-` 밖의 문자는 `_`로 바꿉니다. 100자이면서 255바이트까지, 맨 앞 `.`은 `_`, 끝의 `.`은 지움, Windows 장치 이름(`con`, `nul`, `com1` …)은 앞에 `_`, 빈 이름은 `file`. 같은 이름은 덮어씁니다. 응답 `{name, bytes}`의 `name`이 실제 이름입니다.
-- 메시지: 관문이 각 이름을 같은 규칙으로 다시 정리하고 그 세션의 `uploads/` 안 일반 파일인지 확인한 뒤(없으면 400 `attached file not found`), 메시지 끝에 `[첨부 파일]`과 절대 경로 줄을 붙여 보냅니다. Pi는 `read` 도구로 그 경로를 읽습니다(큰 파일은 Pi가 50 KB씩 나눠 읽습니다). 대화 화면은 경로 대신 "첨부: 이름"으로 보여 줍니다. MCP `send_message`에는 첨부가 없습니다.
+- 메시지: 관문이 각 이름을 같은 규칙으로 다시 정리하고 그 세션의 `uploads/` 안 일반 파일인지 확인한 뒤(없으면 400 `attached file not found: <이름>`), 메시지 끝에 `[첨부 파일]`과 절대 경로 줄을 붙여 보냅니다. Pi는 `read` 도구로 그 경로를 읽습니다(큰 파일은 Pi가 50 KB씩 나눠 읽습니다). 대화 화면은 경로 대신 "첨부: 이름"으로 보여 줍니다. MCP `send_message`에는 첨부가 없습니다.
 - 읽기 범위: 그 세션의 Pi만 읽습니다. 다른 세션의 `uploads/`는 경로 차단에 막힙니다(컨테이너 세션은 읽기 전용으로 연결, 13장).
 - 보관: 세션과 함께 지워집니다(직접 삭제, 보관 기간 정리). 파일 하나씩 지우거나 목록을 보는 API는 없습니다. 입력칸의 칩을 빼도 올린 파일은 남습니다.
 - 감사 로그 event `upload`.
@@ -2151,6 +2151,8 @@ MCP 클라이언트(사내 에이전트, 편집기 플러그인 등)를 붙일 �
 | 코드 저장소를 켠 세션: 도구 확장 파일(`code-tool.ts`)과 `<NFS>/agent/code/<이름>/at/`(켠 저장소마다), `codePullRequests`를 켠 프로파일은 `<NFS>/agent/code/<이름>/pr/`도(20장) | 읽기 전용 |
 | 스크립트 묶음이 배정된 세션: 도구 확장 파일(`script-tool.ts`)만. 스크립트 뿌리는 연결하지 않습니다(스크립트는 호스트에서 돕니다. 23장) | 읽기 전용 |
 | 확장 보관함에서 붙인 확장: `<NFS>/agent/extension-library/<이름>/`(붙인 것마다. 3장 "참고: 확장 보관함") | 읽기 전용 |
+| 프로파일에 배정한 스킬: `<NFS>/agent/skill-library/<이름>/`(배정한 것마다. 3장 "참고: 스킬 보관함") | 읽기 전용 |
+| 확인 카드를 밝힌 세션: 도구 확장 파일(`ask-tool.ts`)(6장 "참고: 확인 카드") | 읽기 전용 |
 | 추가 경로와 워크스페이스(19장) | 경로마다 `write` 값대로(읽기 전용 또는 읽기·쓰기) |
 | 프로파일의 실행 경로(`pathDirs`, 3장). 추가 경로나 워크스페이스와 겹치는 실행 경로는 연결하지 않고 세션 시작을 422로 거절합니다(3장 "실행 경로 규칙") | 읽기 전용 |
 
@@ -2572,7 +2574,7 @@ systemctl start agent-gateway agent-server agent-log-structurer
 - 도구는 `read, ls, grep, find, write, edit`로 고정합니다. 프로파일의 `tools`와 관계없이 bash, MCP, 확장, 지시문 파일은 끕니다(`--no-extensions --no-context-files --no-mcp`. 경로 차단 확장은 그대로 싣습니다). 프로파일에 확장 보관함의 확장을 붙였어도 싣지 않습니다.
 - 경로 차단:
   - 작업 폴더는 `lots/<lot>/wiki`입니다.
-  - 읽기 허용은 그 폴더와 `<LOG_ROOT>/<lot>`, 사본의 `skills/`, 배정된 스킬의 보관함 폴더(읽기만), 그리고 맨 뒤에 범위 폴더 `WIKI_RUN_DIR/<lot>/range/`뿐입니다. 키 사본이 있는 `WIKI_RUN_DIR/<lot>/agent/`는 읽지 못합니다. 다른 lot은 읽지 않습니다.
+  - 읽기 허용은 그 폴더와 `<LOG_ROOT>/<lot>`, 사본의 `skills/`, 배정된 스킬의 보관함 폴더(읽기만), 그리고 범위 폴더 `WIKI_RUN_DIR/<lot>/range/`뿐입니다. 키 사본이 있는 `WIKI_RUN_DIR/<lot>/agent/`는 읽지 못합니다. 다른 lot은 읽지 않습니다.
   - 쓰기 허용은 위키 폴더 안의 `.md` 파일뿐입니다(경로 차단에 넘기는 환경 변수 `AGENT_WRITE_ROOTS`). 쓰기 허용 목록이 있으면 읽기 도구가 아닌 모든 도구는 그 안의 `.md` 경로를 문자열 `path`로 가져야 하고, 위키 폴더 아래 마디가 `.`으로 시작하면 막습니다(예: `wiki/.pi/`). 목록이 비어 있으면 모든 쓰기를 막습니다.
   - 채팅 세션에는 `AGENT_WRITE_ROOTS` 대신 `AGENT_FILE_WRITE_ROOTS`가 붙습니다.
     - `write`·`edit`처럼 경로를 받는 쓰기 도구는 자기 세션 폴더(컨테이너는 `pi/`)와 쓰기 추가 경로 안에만 씁니다. lot 폴더가 작업 폴더여도 거기에는 쓰지 못합니다.
@@ -2939,7 +2941,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
    start.bat             # Windows (cmd에서 실행하거나 탐색기에서 더블클릭)
    ./start.sh other.env  # 다른 설정 파일을 쓸 때
    ```
-   실행기(`tools/single-node.mjs`)는 Node와 `node_modules`가 있는지 먼저 보고, 없으면 이유를 출력하고 끝납니다.
+   `start.sh`와 `start.bat`은 Node와 `node_modules`가 있는지 먼저 보고, 없으면 이유를 출력하고 끝납니다. 있으면 실행기(`tools/single-node.mjs`)를 띄웁니다.
    `tools/pi-runtime/`에 Pi가 설치되어 있고 `<NFS_ROOT>/agent/runtime/pi/<버전>` 폴더가 아직 없으면, 그 폴더를 통째로 복사하고 `[start] installed Pi <버전> to <경로>`를 출력합니다(처음 한 번, 수십 초 걸릴 수 있습니다). 옆 폴더(`<버전>.tmp-<pid>`)에 복사한 뒤 이름을 바꾸므로, 중간에 끊겨도 반쯤 된 폴더가 설치된 것으로 보이지 않습니다. 끊겨 남은 옆 폴더는 다음 시작에서 그 `<pid>`의 프로세스가 이 PC에 없으면 지우고 `[start] removed <폴더 이름> left by an interrupted Pi copy`를 출력합니다(그 pid가 살아 있으면 다른 실행기가 복사하는 중일 수 있어 둡니다). 버전 폴더가 이미 있으면 건드리지 않습니다.
    Pi가 `<NFS_ROOT>/agent/runtime/pi/<버전>`에 있고 `<NFS_ROOT>/agent/profiles/`에 프로파일이 하나도 없고 `<NFS_ROOT>/agent/.default-profiles` 표시 파일도 없으면, 처음 한 번 프로파일 `default`를 만들고 `[start] created profile default (model internal/unset: register a model server in the admin screen, then pick a model for each)`를 출력합니다. 설정 파일에 `ALLOW_FREE_PROFILES=1`이 있으면 자유 프로파일 `free`(`"free": true`, 19장)도 만듭니다. `default`는 관리 화면에서 새로 만든 프로파일과 같은 내용입니다(읽기 도구 `read`·`grep`·`find`·`ls`, `"isolation": "account"`, 빈 `SYSTEM.md`). 모델은 `internal/unset`처럼 아직 없는 이름이라, 관리 화면 **모델 서버**에서 서버를 등록한 뒤 각 프로파일의 **사용할 모델**에서 모델을 고르기 전까지는 Pi가 뜨지 못합니다. 세션을 열거나 메시지를 보내면 502 `agent failed to start`이고(화면에는 빨간 글씨와 **대화 다시 불러오기**), 에이전트 서버 로그에 `Error: Model "internal/unset" not found. Use --list-models to see available models.`가 남습니다. 표시 파일을 남기므로 관리자가 지운 프로파일은 되살아나지 않고, 프로파일이 이미 있으면 아무것도 만들지 않습니다. `start.bat`으로 처음 띄우는 서버 설치도 같습니다. **[바뀜 2026-12-04]** 이 동작은 이번 판에서 생겼습니다. 이미 쓰던 단일 노드 설치라도 Pi가 있고 프로파일이 하나도 없으면, 새 코드로 올린 뒤 다음 시작에 `default`를 받고, 설정 파일에 `ALLOW_FREE_PROFILES=1`이 이미 있으면 자유 프로파일 `free`도 받습니다. 원하지 않으면 올린 뒤 관리 화면에서 지웁니다(다시 생기지 않습니다).
 
@@ -4644,7 +4646,7 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 
 ### 잘 됐는지 확인하는 방법
 
-- 창에 앱 화면의 로그인 화면(MAGENTA 로고와 **로그인**)이 열리고, 창 제목은 `MAGENTA Cowork`입니다. 웹 화면의 로그인("Agent Chat")이 보이면 앱 화면 폴더가 없는 것입니다(아래 "안 될 때").
+- 창에 앱 화면의 로그인 화면(MAGENTA 로고와 **로그인**)이 열리고, 창 제목은 `MAGENTA Cowork <버전>`입니다. 웹 화면의 로그인("Agent Chat")이 보이면 앱 화면 폴더가 없는 것입니다(아래 "안 될 때").
 - `cowork.env`의 `WEB_DIR`이 설치 폴더의 `resources/app-web`입니다.
 - 작업 관리자의 `node.exe`가 설치 폴더의 `resources\node\node.exe`입니다.
 - 두 포트가 `127.0.0.1`에서만 듣습니다: `Get-NetTCPConnection -LocalPort 47080,47081`의 `LocalAddress`가 `127.0.0.1`입니다.

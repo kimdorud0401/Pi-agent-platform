@@ -1,5 +1,5 @@
 import http from "node:http";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lchownSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +17,16 @@ import { paths } from "../../src/shared/paths.ts";
 
 export const TOKEN = "internal-secret";
 const FAKE_PI = path.resolve(import.meta.dirname, "../fixtures/fake-pi.mjs");
+// Runs `fn` as an ordinary user who owns everything under `root`. Folder and file modes do not stop root, so a test about them proves
+// nothing when the suite runs as root (containers do). Otherwise `fn` just runs.
+export async function asUser<T>(root: string, fn: () => T | Promise<T>): Promise<T> {
+  if (process.getuid?.() !== 0) return fn();
+  const uid = 65534; // nobody
+  for (const f of [root, ...readdirSync(root, { recursive: true }).map((x) => path.join(root, String(x)))]) lchownSync(f, uid, uid);
+  process.seteuid!(uid);
+  try { return await fn(); } finally { process.seteuid!(0); }
+}
+
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const closers: (() => Promise<unknown>)[] = [];

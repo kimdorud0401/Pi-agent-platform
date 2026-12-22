@@ -10,11 +10,11 @@ import { parseRegistry } from "../../src/shared/registry-url.ts";
 // the same environment and the same lock verdicts. The intended differences are pinned here, nothing else may differ.
 const R = "http://127.0.0.1:9/";
 
-test("npmArgs: 앱과 같은 인자에 --omit=peer 하나만 더한다", () => {
+test("npmArgs: 앱과 같은 인자에 --legacy-peer-deps 하나만 더한다", () => {
   for (const o of [{ npmCli: "/n/npm-cli.js", registry: R, work: "/w" }, { npmCli: "C:\\n\\npm-cli.js", registry: "https://registry.npmjs.org/", work: "C:\\w", retryMs: 50 }]) {
     const mine = npmArgs(o);
-    assert.equal(mine.filter((a) => a === "--omit=peer").length, 1);
-    assert.deepEqual(mine.filter((a) => a !== "--omit=peer"), appArgs(o));
+    assert.equal(mine.filter((a) => a === "--legacy-peer-deps").length, 1);
+    assert.deepEqual(mine.filter((a) => a !== "--legacy-peer-deps"), appArgs(o));
   }
 });
 

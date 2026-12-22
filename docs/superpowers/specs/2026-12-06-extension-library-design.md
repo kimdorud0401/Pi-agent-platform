@@ -71,12 +71,12 @@
 - npm은 관문을 돌리는 `node` 옆에서 찾습니다(`node_modules/npm/bin/npm-cli.js`, 없으면 `../lib/node_modules/npm/bin/npm-cli.js`). 설정 값 `NPM_CLI_PATH`가 있으면 그 파일만 봅니다. 관문은 시작할 때 그 값을 절대 경로로 바꿔 보관하고(상대 경로는 관문을 시작한 폴더 기준), 일반 파일이 아니면 npm이 없는 것으로 봅니다. 찾지 못하면 npm 설치만 503 `npm not found on the gateway; set NPM_CLI_PATH`로 거절하고 파일 올리기는 됩니다.
 - 레지스트리는 설정 값 `EXTENSION_NPM_REGISTRY`, 비어 있으면 `https://registry.npmjs.org/`입니다. 화면에서는 바꿀 수 없었으나 2026-12-11부터 관리 화면 서버 설정에서 바꿉니다(ADR 0008). 관문은 시작할 때 이 값을 검사합니다. `http://`나 `https://`가 아니거나 사용자 이름, 비밀번호, 질의(`?`), 조각(`#`)이 있으면 `invalid EXTENSION_NPM_REGISTRY (need http:// or https:// without user, password, query or fragment)`를 내고 시작하지 않습니다. 끝에 `/`가 없으면 붙입니다(잠금 검사가 주소의 앞부분으로 비교하므로).
 - 격리와 검사는 Pi 버전 관리(`desktop/lib/pi-versions.mjs`, `pi-manager.mjs`)와 같습니다.
-  - 설치 스크립트를 돌리지 않습니다(`--ignore-scripts`). `--no-audit --no-fund --omit=dev --omit=peer --no-update-notifier --no-progress --workspaces=false`를 함께 넘깁니다.
+  - 설치 스크립트를 돌리지 않습니다(`--ignore-scripts`). `--no-audit --no-fund --omit=dev --legacy-peer-deps --no-update-notifier --no-progress --workspaces=false`를 함께 넘깁니다.
   - 이 PC의 npm 설정을 읽지 않습니다. 설치마다 OS 임시 폴더에 작업 폴더(`ext-npm-*`)를 만들고, 그 안의 빈 파일을 `--userconfig`·`--globalconfig`로, 그 안의 `cache`를 `--cache`로 줍니다. 작업 폴더는 설치 결과(상태 파일과 감사 줄)를 적은 뒤 지웁니다. 설치를 시작할 때 OS 임시 폴더에서 한 시간 넘은 `ext-npm-*` 폴더(즉시 끝난 관문이 남긴 것)를 지웁니다.
   - 환경 변수는 Windows와 Node가 시작에 필요한 것(`SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`)만 넘기고, `HOME`·`USERPROFILE`·`APPDATA`·`LOCALAPPDATA`·`TEMP`·`TMP`·`TMPDIR`은 작업 폴더 안을 가리킵니다. `npm_config_*`, `NODE_OPTIONS`, `*_PROXY`, `PATH`는 넘기지 않습니다.
   - npm이 끝난 뒤 설치된 패키지의 `package.json` 버전이 요청한 버전인지 봅니다. 그리고 `package-lock.json`에서 요청한 패키지 항목이 그 버전인지, 나머지 모든 항목이 그 레지스트리 주소로 시작하는 `resolved`와 무결성 값(`integrity`)을 가졌는지 검사합니다. 묶음(`inBundle`) 항목은 그것을 담은 패키지가 통과했을 때만 받고, 다른 폴더를 가리키는 연결(`link`)은 거절합니다. 하나라도 어긋나면 설치를 버립니다. 이 검사는 잠금 파일에 적힌 주소를 봅니다. 레지스트리가 타르볼 요청을 다른 호스트로 HTTP 리디렉션하면 최종으로 받은 주소는 검사하지 못합니다(`docs/extension-library-cautions.md`).
-- 코드는 `src/gateway/npm-install.ts`로 베꼈고, 두 사본이 같은 인자와 같은 검사를 내는지 `test/gateway/npm-parity.test.ts`로 묶습니다. 의도한 차이는 `--omit=peer`, 잠금 검사가 패키지 이름을 받는 것, 환경에 `TMPDIR`을 더하는 것 셋입니다. `src`는 `desktop/lib`를 가져다 쓸 수 없습니다(설치본에 들어가지 않음).
-- Pi 본체가 확장 옆에 통째로 깔리지 않게 peer 의존을 빼는 인자(`--omit=peer`)를 더합니다. 가짜 레지스트리의 패키지로 시험합니다(`test/gateway/extension-library.test.ts`).
+- 코드는 `src/gateway/npm-install.ts`로 베꼈고, 두 사본이 같은 인자와 같은 검사를 내는지 `test/gateway/npm-parity.test.ts`로 묶습니다. 의도한 차이는 `--legacy-peer-deps`, 잠금 검사가 패키지 이름을 받는 것, 환경에 `TMPDIR`을 더하는 것 셋입니다. `src`는 `desktop/lib`를 가져다 쓸 수 없습니다(설치본에 들어가지 않음).
+- Pi 본체가 확장 옆에 통째로 깔리지 않게 peer 의존을 빼는 인자(`--legacy-peer-deps`)를 더합니다. 처음에는 `--omit=peer`였는데 Node 22에 딸려 오는 npm 10이 이 인자를 주어도 peer를 깔아서 바꿨습니다. 가짜 레지스트리의 패키지로 시험합니다(`test/gateway/extension-library.test.ts`).
 - 패키지 이름은 npm 이름 규칙(소문자, 앞에 `@범위/` 허용, 214자 이하), 버전은 정확한 `x.y.z`(뒤에 `-사전배포` 허용, 64자 이하)만 받습니다. 범위(`^1.0.0`)와 태그(`latest`)는 400 `version must be an exact x.y.z (ranges and tags are refused)`, 이름이 틀리면 400 `invalid npm package name`입니다.
 - 제한: 10분, 설치 결과 200 MiB. 넘으면 버립니다. 크기는 npm이 끝난 뒤 설치 폴더를 세어 잽니다(링크는 따라가지 않음).
 - 한 번에 하나만 설치합니다. 관문이 여러 대일 수 있으므로 임대(`src/shared/lease.ts`, 30초, 10초마다 갱신)로 막고, 진행 상태는 보관함의 상태 파일에 적어 어느 관문에서 조회해도 같게 합니다. 같은 관문에서 막 끝난 설치가 결과를 적는 중에 온 새 요청은 409를 받지 않고 그 끝을 기다립니다(작업 폴더와 옛 폴더를 지우는 시간 포함).
@@ -151,7 +151,7 @@
 `docs/extension-library-cautions.md`에 자세히 적었습니다. 요약:
 
 - 읽히다 실패하는 확장(문법 오류, 읽는 중 예외)을 붙이면 그 프로파일의 새 세션이 모두 시작하지 못합니다. Pi 1.8.0이 둘 다 종료 코드 1로 끝나는 것을 실행해 확인했습니다. 올릴 때 걸러내지 않으며(멀쩡한 확장을 거절할 수 있어서), 프로파일에서 떼면 풀립니다.
-- `--omit=peer`는 Pi만이 아니라 모든 peer 의존을 뺍니다. Pi가 주지 않는 peer가 필요한 확장은 읽히다 실패할 수 있습니다.
+- `--legacy-peer-deps`는 Pi만이 아니라 모든 peer 의존을 뺍니다. Pi가 주지 않는 peer가 필요한 확장은 읽히다 실패할 수 있습니다.
 - 교체 중 잠깐 시작한 세션은 그 확장 없이 뜹니다. 진입점 이름이 바뀐 교체와 겹친 세션은 시작에 실패할 수도 있습니다(추정).
 - 잠금 검사는 잠금 파일의 주소만 봅니다. 레지스트리의 리디렉션 뒤 최종 주소는 검사하지 못합니다.
 - 관문이 즉시 끝나면(Windows의 단일 노드 실행기와 앱) 설치 실패 감사 줄이 남지 않습니다. POSIX에서는 npm의 자손 프로세스가 남을 수 있습니다(추정).

@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { paths } from "../../src/shared/paths.ts";
-import { checkSkillFiles, dropSkillCopies, isScript, parseSkillMd, seedDefaultSkills } from "../../src/gateway/skills.ts";
-import { addProfile, dirs, mkEnv } from "./env.ts";
+import { checkSkillFiles, dropSkillCopies, isScript, parseSkillMd, rmTree, seedDefaultSkills } from "../../src/gateway/skills.ts";
+import { addProfile, asUser, dirs, mkEnv } from "./env.ts";
 
 type Env = Awaited<ReturnType<typeof mkEnv>>;
 const md = (name: string, desc = "Does a thing") => `---\nname: ${name}\ndescription: ${desc}\n---\n# Body\n`;
@@ -137,12 +137,16 @@ test("프로파일 선택: 남은 사본을 지우지 못하면 profile.json은 
   const dir = e.p.profileDir("m"), sk = path.join(dir, "agent", "skills");
   writeFileSync(path.join(dir, "profile.json"), JSON.stringify({ ...pjOf(e), skills: ["s1"] }));
   mkdirSync(path.join(sk, "s1"), { recursive: true }); writeFileSync(path.join(sk, "s1", "SKILL.md"), md("s1"));
-  chmodSync(sk, 0o555);
-  try {
-    const r = await e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: [] });
-    assert.ok(r.status >= 500, r.text);
-    assert.deepEqual(pjOf(e).skills, ["s1"]);
-  } finally { chmodSync(sk, 0o755); }
+  const drop = () => e.call("PUT", "/v1/admin/profiles/m/skills", e.k.admin, { skills: [] });
+  await asUser(e.root, async () => {
+    chmodSync(sk, 0o555);
+    try {
+      const r = await drop();
+      assert.ok(r.status >= 500, r.text);
+      assert.deepEqual(pjOf(e).skills, ["s1"]);
+    } finally { chmodSync(sk, 0o755); }
+    assert.equal((await drop()).status, 200); // the folder's mode was what stopped it
+  });
 });
 
 test("프로파일 선택: 읽기 전용인 남은 사본(폴더 0o555)도 지워진다", async () => {
@@ -332,7 +336,7 @@ test("기본 스킬: 보관함에 없는 것만 올리고, 있는 것은 덮어�
   writeFileSync(path.join(s.p.skillLibrary, "aa/SKILL.md"), md("aa", "edited"));
   assert.equal(await s.run(), 0);
   assert.match(readFileSync(path.join(s.p.skillLibrary, "aa/SKILL.md"), "utf8"), /edited/);
-  rmSync(path.join(s.p.skillLibrary, "aa"), { recursive: true });
+  await rmTree(path.join(s.p.skillLibrary, "aa")); // read-only folders: a plain rm fails for anyone but root
   assert.equal(await s.run(), 1);
   assert.deepEqual(s.warns, []);
 });
@@ -431,14 +435,14 @@ test("올린 스킬은 읽기 전용이고 스크립트는 실행 권한이 있�
   const e = await setup();
   assert.equal((await e.call("PUT", `${U}/s`, e.k.admin, body("s", [f("scripts/run.sh", "echo"), f("data/a.json", "{}")]))).status, 200);
   const s = path.join(lib(e), "s");
-  assert.throws(() => writeFileSync(path.join(s, "SKILL.md"), "x"), /EACCES|EPERM/);
+  await asUser(e.root, () => assert.throws(() => writeFileSync(path.join(s, "SKILL.md"), "x"), /EACCES|EPERM/));
   if (posix) {
     assert.equal(statSync(path.join(s, "SKILL.md")).mode & 0o777, 0o440);
     assert.equal(statSync(path.join(s, "data", "a.json")).mode & 0o777, 0o440);
     assert.equal(statSync(path.join(s, "scripts", "run.sh")).mode & 0o777, 0o550);
     assert.equal(statSync(path.join(s, "scripts")).mode & 0o777, 0o550);
     assert.equal(statSync(s).mode & 0o777, 0o550);
-    assert.throws(() => writeFileSync(path.join(s, "new.txt"), "x"), /EACCES/); // Windows creates it (cautions doc)
+    await asUser(e.root, () => assert.throws(() => writeFileSync(path.join(s, "new.txt"), "x"), /EACCES/)); // Windows creates it (cautions doc)
   }
 });
 
@@ -488,5 +492,5 @@ test("한 시간 넘은 읽기 전용 .old- 폴더를 다음 올리기가 치운
 test("기본 스킬도 읽기 전용으로 들어간다", async () => {
   const s = seedEnv({ dflt: { "SKILL.md": md("dflt") } });
   assert.equal(await s.run(), 1);
-  assert.throws(() => writeFileSync(path.join(s.p.skillLibrary, "dflt", "SKILL.md"), "x"), /EACCES|EPERM/);
+  await asUser(path.dirname(s.src), () => assert.throws(() => writeFileSync(path.join(s.p.skillLibrary, "dflt", "SKILL.md"), "x"), /EACCES|EPERM/));
 });

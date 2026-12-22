@@ -3,15 +3,16 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
 // npm isolation for the extension library, copied from desktop/lib/pi-versions.mjs and pi-manager.mjs: src cannot import desktop/lib
-// (it is not in the installed package). test/gateway/npm-parity.test.ts keeps the copies equal. Intended differences: --omit=peer
+// (it is not in the installed package). test/gateway/npm-parity.test.ts keeps the copies equal. Intended differences: --legacy-peer-deps
 // (an extension's peer on Pi would install Pi itself beside it), the package is a parameter of lockProblem, and npmEnv also sets TMPDIR (Linux).
 
 export const REGISTRY = "https://registry.npmjs.org/";
 
 // The npm command line after node. Every config file npm would read is replaced by an empty one, the registry and the cache are fixed,
-// no package script runs and no peer dependency is installed. `retryMs` is for the tests only (npm's own retry waits are 10 s and 60 s).
+// no package script runs and no peer dependency is installed (--legacy-peer-deps, not --omit=peer: npm 10, which comes with Node 22, and
+// npm 11.0 put the peers on disk all the same). `retryMs` is for the tests only (npm's own retry waits are 10 s and 60 s).
 export const npmArgs = ({ npmCli, registry, work, retryMs }: { npmCli: string; registry: string; work: string; retryMs?: number }) => [
-  npmCli, "install", "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev", "--omit=peer", "--no-update-notifier", "--no-progress",
+  npmCli, "install", "--ignore-scripts", "--no-audit", "--no-fund", "--omit=dev", "--legacy-peer-deps", "--no-update-notifier", "--no-progress",
   "--workspaces=false", // else npm keeps walking up and adopts an ancestor folder whose package.json lists this one as a workspace, and with it that folder's .npmrc
   `--registry=${registry}`, `--cache=${path.join(work, "cache")}`, `--userconfig=${path.join(work, "user-npmrc")}`, `--globalconfig=${path.join(work, "global-npmrc")}`,
   ...(retryMs ? [`--fetch-retry-mintimeout=${retryMs}`, `--fetch-retry-maxtimeout=${retryMs}`] : []),

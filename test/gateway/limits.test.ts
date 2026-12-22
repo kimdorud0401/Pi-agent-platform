@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -179,7 +179,9 @@ test("줄어들거나 바뀐 파일은 처음부터 다시 읽되 이중으로 �
   appendFileSync(f, line("2026-11-19T03:02:00Z", "p", "alice", 1, 0, 0));
   tick();
   assert.equal(await lim.check("alice", "p"), "user");
-  rmSync(f); // a new file under the same name, larger than the old offset: only the inode tells
+  // A new file under the same name, larger than the old offset: only the inode tells. The old one is moved away, not deleted: some file
+  // systems (ext4) give a deleted file's inode to the next new file.
+  renameSync(f, path.join(p.usageDir, "..", "replaced"));
   writeFileSync(f, (line("2026-11-19T04:00:00Z", "p", "alice", 1, 0, 0) + line("2026-11-19T04:00:01Z", "p", "alice", 0, 0, 0)).repeat(3));
   tick();
   assert.equal(await lim.check("alice", "p"), null); // 30 + 3, not 100+

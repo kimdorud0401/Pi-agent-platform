@@ -182,11 +182,11 @@ export function piManager({ dataDir, nfsRoot, workDir, logFile, nodeExe, npmCli,
         const v = /** @type {string} */ (version);
         if (!(offered ?? (await registryVersions())).includes(v)) throw new Refused(`npm 레지스트리에 Pi ${v} 버전이 없습니다.`);
         alive();
-        const cli = npmCli ? (existsSync(npmCli) ? npmCli : null) : npmBeside(nodeExe); // a path the packaged app was given may be missing too
-        if (!cli) { log(`install ${v}: no npm-cli.js beside ${nodeExe}`); throw new Refused(`npm을 찾지 못해 설치할 수 없습니다. 자세한 것은 로그 폴더의 ${path.basename(logFile)}에 있습니다.`); }
         const dest = path.join(piRoot, v);
         if (installedVersions(piRoot).includes(v)) throw new Refused(`Pi ${v} 버전은 이미 설치되어 있습니다.`);
         if (existsSync(dest)) throw new Refused(incompleteProblem(v, dest));
+        const cli = npmCli ? (existsSync(npmCli) ? npmCli : null) : npmBeside(nodeExe); // a path the packaged app was given may be missing too
+        if (!cli) { log(`install ${v}: no npm-cli.js beside ${nodeExe}`); throw new Refused(`npm을 찾지 못해 설치할 수 없습니다. 자세한 것은 로그 폴더의 ${path.basename(logFile)}에 있습니다.`); }
         // npm fills <version>.tmp-<pid>\pkg; only the rename makes <version>. The outer name is the runner's leftover rule (a dead pid's folder goes
         // at the next start), and the gateway never lists it because cli.js sits one level deeper.
         const tmp = `${dest}.tmp-${process.pid}`, pkg = path.join(tmp, "pkg");

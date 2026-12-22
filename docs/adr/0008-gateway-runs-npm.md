@@ -1,6 +1,6 @@
 # 관문이 npm을 실행한다
 
-관리자는 관리 화면에서 npm 패키지 이름과 정확한 버전을 적어 Pi 확장을 확장 보관함(`<NFS>/agent/extension-library/`)에 설치한다. 설치는 관문이 한다. 관문은 자기를 돌리는 `node` 옆의 npm(또는 `NPM_CLI_PATH`)을 자식 프로세스로 띄운다. 그 npm은 설치 스크립트를 돌리지 않고(`--ignore-scripts`), peer 의존을 깔지 않으며(`--omit=peer`), 이 PC의 npm 설정과 환경 변수를 읽지 않는다. 레지스트리는 서버 설정 값 `EXTENSION_NPM_REGISTRY` 하나이고, 관리자가 관리 화면의 서버 설정에서 바꾼다(적용은 다시 시작할 때). npm이 끝나면 `package-lock.json`의 모든 항목에 적힌 받은 주소(`resolved`)가 그 레지스트리로 시작하고 무결성 값(`integrity`)이 있는지 검사하고, 아니면 버린다. 설치는 모든 관문을 통틀어 한 번에 하나다. 관문이 여러 대일 수 있으므로 보관함의 임대 파일로 막고, 진행 상태는 보관함의 상태 파일에 둔다.
+관리자는 관리 화면에서 npm 패키지 이름과 정확한 버전을 적어 Pi 확장을 확장 보관함(`<NFS>/agent/extension-library/`)에 설치한다. 설치는 관문이 한다. 관문은 자기를 돌리는 `node` 옆의 npm(또는 `NPM_CLI_PATH`)을 자식 프로세스로 띄운다. 그 npm은 설치 스크립트를 돌리지 않고(`--ignore-scripts`), peer 의존을 깔지 않으며(`--legacy-peer-deps`), 이 PC의 npm 설정과 환경 변수를 읽지 않는다. 레지스트리는 서버 설정 값 `EXTENSION_NPM_REGISTRY` 하나이고, 관리자가 관리 화면의 서버 설정에서 바꾼다(적용은 다시 시작할 때). npm이 끝나면 `package-lock.json`의 모든 항목에 적힌 받은 주소(`resolved`)가 그 레지스트리로 시작하고 무결성 값(`integrity`)이 있는지 검사하고, 아니면 버린다. 설치는 모든 관문을 통틀어 한 번에 하나다. 관문이 여러 대일 수 있으므로 보관함의 임대 파일로 막고, 진행 상태는 보관함의 상태 파일에 둔다.
 
 전에는 관리자가 공유 저장소에 손으로 npm을 돌려 확장을 넣었다(`docs/guide-extensions.md`). 스킬처럼 화면에서 설치하고 프로파일에 붙이는 흐름이 요구되었고, 화면의 요청을 받는 것은 관문이다. 설치한 확장은 에이전트 서버가 세션을 시작할 때 `-e`로 Pi에 넘긴다(설계 `docs/superpowers/specs/2026-12-06-extension-library-design.md`).
 

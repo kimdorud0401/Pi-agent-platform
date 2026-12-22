@@ -1,17 +1,16 @@
 // Collects desktop/stage/linux and desktop/stage/fonts from the RHEL 8 packages of desktop/linux-packages.json (Rocky Linux 8 and EPEL 8; each file must match its sha256). Called by dist.mjs; needs curl, rpm2cpio and cpio.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { LIBS } from "../lib/linux-parts.mjs";
+import { pinnedFiles } from "./pinned-files.mjs";
 
 const sh = (cmd, args, opts = {}) => {
   const r = spawnSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", ...opts });
   if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed: ${r.error?.message ?? r.stderr}`);
   return r.stdout;
 };
-const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 /** The names an ELF file asks the loader for. */
 export const neededLibs = (file) => [...sh("readelf", ["-d", file], { env: { ...process.env, LC_ALL: "C" } }).matchAll(/\(NEEDED\).*\[(.+)\]/g)].map((m) => m[1]);
@@ -19,20 +18,11 @@ export const neededLibs = (file) => [...sh("readelf", ["-d", file], { env: { ...
 /** @param {{ desktop: string, stage: string }} o */
 export function stageLinuxParts({ desktop, stage }) {
   const listFile = path.join(desktop, "linux-packages.json"), list = JSON.parse(readFileSync(listFile, "utf8"));
-  const cache = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "magenta-cowork-dist");
   const out = path.join(stage, "linux"), fonts = path.join(stage, "fonts");
-  mkdirSync(cache, { recursive: true });
-  const want = list.map((p) => ({ ...p, file: path.join(cache, `${p.sha256.slice(0, 12)}-${path.posix.basename(p.url)}`) }));
-  const get = want.filter((p) => !existsSync(p.file));
-  if (get.length) sh("curl", ["-fsSL", "--fail-early", "--retry", "3", ...get.flatMap((p) => ["-o", `${p.file}.part`, p.url])]);
-  for (const p of get) {
-    if (sha256(`${p.file}.part`) !== p.sha256) { rmSync(`${p.file}.part`); throw new Error(`${p.url} is not the file linux-packages.json names (sha256)`); }
-    renameSync(`${p.file}.part`, p.file);
-  }
+  const want = pinnedFiles(list, { listName: "linux-packages.json" });
   const root = mkdtempSync(path.join(os.tmpdir(), "cowork-linux-"));
   try {
     for (const p of want) {
-      if (sha256(p.file) !== p.sha256) throw new Error(`${p.file} was changed after the download; delete it`);
       sh("sh", ["-c", 'rpm2cpio "$1" | cpio -idm --quiet --no-absolute-filenames', "sh", p.file], { cwd: root });
     }
     const usr = path.join(root, "usr"), bin = path.join(out, "bin");

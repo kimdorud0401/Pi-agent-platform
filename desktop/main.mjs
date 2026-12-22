@@ -3,10 +3,10 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFil
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isAdmin } from "./lib/admin-check.mjs";
+import { bundledEnv } from "./lib/bundled-env.mjs";
 import { attachBundled, droppedLines } from "./lib/bundled.mjs";
 import { readCards, writeCards } from "./lib/cards-file.mjs";
 import { runtimeLayout, useAppWeb } from "./lib/layout.mjs";
-import { bundledEnv } from "./lib/linux-parts.mjs";
 import { failedPage, startingPage, stoppingPage, tailOf } from "./lib/pages.mjs";
 import { pageSource } from "./lib/page-source.mjs";
 import { bundledVersion, piManager } from "./lib/pi-manager.mjs";
@@ -17,7 +17,7 @@ import { defaultDataDir, gatewayUrl, nfsDir, ownedSettings, removeKeys, setKeys 
 import { next } from "./lib/state.mjs";
 
 const TITLE = "MAGENTA Cowork";
-if (process.platform === "linux" && app.isPackaged) Object.assign(process.env, bundledEnv({ env: process.env, resourcesPath: process.resourcesPath, exists: existsSync })); // the server, the sessions and xdg-open inherit it
+if (app.isPackaged) Object.assign(process.env, bundledEnv({ env: process.env, resourcesPath: process.resourcesPath, exists: existsSync })); // the server and its sessions inherit it
 const READY_TIMEOUT_MS = 120_000;
 const dataDir = path.resolve(process.env.MAGENTA_COWORK_DATA || defaultDataDir({ platform: process.platform, env: process.env, home: app.getPath("home") }));
 const logDir = path.join(dataDir, "logs");

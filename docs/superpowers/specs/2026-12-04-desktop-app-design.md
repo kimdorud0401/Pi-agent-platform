@@ -172,7 +172,7 @@ Electron 주 프로세스(`desktop/main.mjs`)의 순서다.
 - **외부 의존 없음(폐쇄망):** rpm의 `Requires`는 비어 있고, 최소 설치 RHEL 8에 없는 것을 `resources/linux`에 싣는다. Rocky 8·EPEL 8의 패키지에서 꺼내며 주소와 sha256은 `desktop/linux-packages.json`, 라이브러리 이름은 `lib/linux-parts.mjs`의 `LIBS`다.
   - 라이브러리는 PC에 없는 것만 `linux/link-libs.sh`가 앱 폴더에 잇는다. Electron 실행 파일의 라이브러리 경로(`RPATH=$ORIGIN`)가 앱 폴더를 먼저 보므로 환경 변수가 필요 없고, 세션의 셸에 새지 않는다. 늘 실은 것을 쓰지 않는 까닭은 PC의 입력기(한글)·테마 모듈이 PC의 GTK와 맞아야 하고 보안 갱신도 PC의 것이 따라가기 때문이다. NSS는 판마다 속이 달라 전부 PC의 것이거나 전부 실은 것이다.
   - GTK가 없는 PC에는 폴더 창에 필요한 설정 스키마와 MIME 자료도 만들어 `XDG_DATA_DIRS` 뒤에 붙인다. 없으면 폴더 창을 여는 순간 앱이 죽는다.
-  - `rg`, `fd`, `git`, `xdg-open`은 `PATH` 맨 뒤에 붙인다(`bundledEnv`).
+  - `rg`, `fd`, `git`, `xdg-open`은 `PATH` 맨 뒤에 붙인다(`bundledEnv`). Windows 판도 `rg.exe`와 `fd.exe`를 같은 방법으로 싣는다(`resources/windows`, `desktop/windows-tools.json`). Windows의 git은 싣지 않는다.
   - 만들 때 실은 파일과 실행 파일이 찾는 라이브러리가 `LIBS`와 `BASE_LIBS`(모든 RHEL 8에 있는 것) 안에 있는지 보고, 아니면 멈춘다(`missingLibs`). 실행 중에 여는 것(`dlopen`)은 이 검사에 보이지 않는다.
   - 설치 스크립트는 electron-builder의 것 대신 `linux/after-install.sh`, `after-remove.sh`를 쓴다. 기본 제거 스크립트는 올릴 때도 돌아 새 판의 `/usr/bin` 링크를 지운다.
 - **만드는 node:** 만드는 PC의 node를 싣기 때문에 `lib/portable-node.mjs`가 glibc 2.28보다 새 것을 요구하는 node와 배포판 라이브러리에 기대는 node를 거절한다.

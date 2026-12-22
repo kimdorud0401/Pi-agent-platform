@@ -4584,22 +4584,29 @@ RHEL 8 이상 64비트(x64)에서는 `.rpm`으로 깝니다. 앱이 하는 일�
 | 이 PC의 폴더 `C:/…` | `/home/…` 같은 절대 경로 |
 | 여러 폴더를 잇는 `;`(`RUN_PATH_ROOTS` 등) | `:` |
 
+**폐쇄망:** 설치 파일은 다른 패키지를 요구하지 않습니다. 최소 설치 RHEL 8에 없을 수 있는 것을 모두 담았습니다.
+
+- 시스템 라이브러리(GTK, NSS, X11 등 62개): PC에 있는 것은 PC의 것을 쓰고, 없는 것만 설치할 때 앱 폴더에 이어 씁니다. 다른 프로그램에는 영향이 없습니다.
+- `rg`, `fd`(Pi의 `grep`·`find` 도구가 씀), `git`, `xdg-open`: PC에 있으면 PC의 것이 먼저입니다.
+- 글꼴(Pretendard, DejaVu Sans Mono): `/usr/share/fonts/magenta-cowork/`에 깔리므로 다른 프로그램에도 보입니다.
+
+그래도 망 안에 있어야 하는 것은 **모델 서버**(관리 → 모델 서버에 사내 주소로 등록)입니다. 관리 → Pi 버전은 `registry.npmjs.org`에 닿아야 하므로 폐쇄망에서는 "npm 레지스트리(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요."가 보이고, 앱에 든 Pi를 씁니다. 확장의 npm 설치는 `EXTENSION_NPM_REGISTRY`로 사내 레지스트리를 정할 때만 됩니다.
+
 깔기, 켜기, 올리기, 지우기:
 
 ```sh
-sudo dnf install ./magenta-cowork-<버전>.x86_64.rpm    # 필요한 시스템 라이브러리(gtk3, nss, mesa-libgbm 등)를 함께 받습니다
+sudo rpm -ivh magenta-cowork-<버전>.x86_64.rpm          # 이 파일 하나로 끝납니다. 인터넷도 dnf 저장소도 필요 없습니다
 magenta-cowork                                         # 또는 프로그램 메뉴의 MAGENTA Cowork
-sudo dnf install ./magenta-cowork-<새 버전>.x86_64.rpm # 올리기. 먼저 앱을 끕니다. 데이터는 그대로입니다
-sudo dnf remove magenta-cowork                         # 지우기. 데이터 폴더는 남습니다
+sudo rpm -Uvh magenta-cowork-<새 버전>.x86_64.rpm       # 올리기. 먼저 앱을 끕니다. 데이터는 그대로입니다
+sudo rpm -e magenta-cowork                             # 지우기. 데이터 폴더는 남습니다
 ```
 
 - 데이터 폴더는 앱이 처음 만들 때 그 계정만 들어가게(모드 `700`) 만들고, 비밀 값이 든 `cowork.env`는 켤 때마다 `600`으로 맞춥니다. `MAGENTA_COWORK_DATA`로 이미 있는 폴더를 가리키면 그 폴더의 모드는 바꾸지 않습니다.
 - 패키지는 서명하지 않았습니다. 서명을 강제하는 저장소나 설정(`localpkg_gpgcheck=1`)에서는 `dnf`가 거절합니다.
-- 한글이 네모로 보이면 `sudo dnf install google-noto-sans-cjk-ttc-fonts`로 글꼴을 깝니다.
+- PC에 데스크탑 패키지(GTK 등)를 새로 깔거나 지웠으면 `sudo "/opt/MAGENTA Cowork/resources/linux/link-libs.sh"`를 한 번 돌립니다. 지운 라이브러리는 앱에 든 것으로 잇고, 새로 생긴 것은 PC의 것을 쓰게 합니다.
 - 창이 뜨지 않으면 터미널에서 `magenta-cowork`를 켜 나오는 글을 봅니다. Wayland 화면에서 문제가 있으면 `magenta-cowork --ozone-platform=x11`로 켜 봅니다.
-- 코드 읽기에는 git이 필요합니다(`sudo dnf install git`). 패키지의 의존에는 넣지 않았습니다.
 
-만들기: RHEL 8(또는 같은 계열의 64비트 Linux)에서 저장소 루트에 서서 합니다. Windows용은 Windows에서, Linux용은 Linux에서만 만들어집니다.
+만들기: **인터넷이 되는** RHEL 8(또는 같은 계열의 64비트 Linux)에서 저장소 루트에 서서 합니다. 폐쇄망에는 만든 `.rpm` 하나만 옮깁니다. Windows용은 Windows에서, Linux용은 Linux에서만 만들어집니다.
 
 ```sh
 sudo dnf install git rpm-build
@@ -4610,7 +4617,7 @@ npm --prefix desktop run dist             # desktop/dist/magenta-cowork-<버전>
 npm --prefix desktop run dist -- same     # 번호를 올리지 않습니다. 다른 운영체제에서 이미 만든 버전의 짝을 만들 때
 ```
 
-만드는 PC의 `node`가 패키지에 그대로 들어가므로, 배포판이 고쳐 만든 node나 glibc 2.28보다 새 것을 요구하는 node면 `... would not start on RHEL 8. Build with the Node archive from nodejs.org`를 보이고 멈춥니다. `rpmbuild`가 없어도 멈춥니다. 크기는 약 149MB, 깔린 뒤 약 615MB입니다(2026-12-22).
+만드는 PC의 `node`가 패키지에 그대로 들어가므로, 배포판이 고쳐 만든 node나 glibc 2.28보다 새 것을 요구하는 node면 `... would not start on RHEL 8. Build with the Node archive from nodejs.org`를 보이고 멈춥니다. `rpmbuild`가 없어도 멈춥니다. 담을 라이브러리와 도구는 Rocky Linux 8과 EPEL 8의 패키지(`desktop/linux-packages.json`)에서 받고, 적어 둔 sha256과 다르면 멈춥니다. 크기는 약 165MB입니다(2026-12-22).
 
 ### 데이터와 로그가 있는 곳
 

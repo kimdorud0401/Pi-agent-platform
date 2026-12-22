@@ -21,6 +21,9 @@ Pi 버전: 앱 화면의 관리 → Pi 버전에서 관리자가 npm 레지스�
 | `lib/admin-check.mjs` | 창의 쿠키로 관문 `/auth/me`를 물어 관리자인지 본다. 실패는 모두 아니라고 본다 |
 | `lib/cards-file.mjs` | 시작 카드 파일(`<데이터>\app\start-cards.json`)의 검사·읽기·쓰기(모르는 항목은 상속된 이름 `constructor` 등까지 거절). 읽기는 파일을 고치지 않고, 쓰기는 임시 파일에 쓴 뒤 이름을 바꾼다 |
 | `lib/settings.mjs` | 데이터 폴더의 기본 자리(`defaultDataDir`), 앱이 정하는 값(`ownedSettings`)과 설정 파일 덮어쓰기(`setKeys`), 줄 지우기(`removeKeys`: 앞 공백, `export `, `=` 둘레 공백이 있는 줄도 `parseEnv`가 그 키로 읽으므로 지운다) |
+| `lib/linux-parts.mjs` | Linux 판에 싣는 라이브러리 이름(`LIBS`), 모든 RHEL 8에 있어 싣지 않는 것(`BASE_LIBS`), 빠진 것 찾기(`missingLibs`), 앱의 환경에 더하는 것(`bundledEnv`: `PATH` 뒤의 `rg`·`fd`·`git`·`xdg-open`) |
+| `linux-packages.json`, `scripts/linux-parts.mjs` | 그것을 꺼낼 Rocky 8·EPEL 8 패키지의 주소와 sha256, 받아서 `stage/linux`와 `stage/fonts`로 모으는 스크립트 |
+| `linux/` | rpm의 설치·제거 스크립트와, PC에 없는 라이브러리만 앱 폴더에 잇는 `link-libs.sh` |
 | `lib/portable-node.mjs` | Linux 판에 실을 node가 RHEL 8(glibc 2.28)에서 뜨는지: 요구하는 glibc 판과 배포판 라이브러리에 기대는지를 본다(`scripts/dist.mjs`가 부른다) |
 | `lib/page-source.mjs` | 쪽 파일을 쓰지 못할 때 `data:` 주소로 바꾸는 판단 |
 | `lib/ports.mjs` | `pickPort`: 원하는 포트가 비어 있으면 그것, 아니면 운영체제가 주는 빈 포트 |
@@ -81,6 +84,7 @@ MAGENTA_COWORK_DATA='C:\Users\me\Temp\mc-data' npm --prefix desktop start   # Po
 - npm은 `<node>/../lib/node_modules/npm`에서 가져와 `stage/node/node_modules/npm`에 둡니다(`node`는 `stage/node/node`). 그 폴더에 `npmrc`가 있으면(빈 파일 말고) 멈춥니다.
 - 모은 뒤 모든 파일을 누구나 읽게 맞추고(설치된 파일은 root 것), 심볼릭 링크가 절대 경로이거나 깨졌으면 멈춥니다.
 - electron-builder의 fpm은 자기 OpenSSL을 `LD_LIBRARY_PATH`로 물려주는데, RHEL 8의 `rpmbuild`는 그러면 뜨지 않습니다. 그래서 그 변수를 지우고 진짜 `rpmbuild`를 부르는 작은 스크립트(`stage/shims/rpmbuild`)를 `PATH` 맨 앞에 두고 포장합니다. 패키지에는 들어가지 않습니다.
+- 폐쇄망에서도 깔리게 외부 의존을 두지 않습니다. `linux-packages.json`의 패키지를 `~/.cache/magenta-cowork-dist/`로 받아 sha256을 견주고 `stage/linux`에 풉니다(`curl`, `rpm2cpio`, `cpio`, `readelf`가 필요하고 없으면 1단계에서 멈춥니다). 마지막에 실은 파일과 앱이 찾는 라이브러리 가운데 빠진 것이 있으면 멈춥니다. Electron을 올린 뒤 여기서 멈추면 `LIBS`와 `linux-packages.json`에 더합니다.
 - 포장된 폴더는 `dist/linux-unpacked`입니다.
 
 ```sh

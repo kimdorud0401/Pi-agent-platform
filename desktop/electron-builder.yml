@@ -19,13 +19,17 @@ linux:
   maintainer: MAGENTA
   synopsis: MAGENTA Cowork desktop app
   publish: null # no update channel
+  extraResources:
+    - { from: stage/linux, to: linux, filter: ["**/*"] }
 rpm:
-  # electron-builder's own list plus the last three: without them the window does not start on a minimal RHEL 8
-  depends: [gtk3, libnotify, nss, libXScrnSaver, (libXtst or libXtst6), xdg-utils, at-spi2-core, (libuuid or libuuid1), mesa-libgbm, alsa-lib, libX11-xcb]
+  depends: [] # nothing: the package brings what a RHEL 8 may lack (desktop/linux-packages.json), so it installs on a PC without a package repository
+  afterInstall: linux/after-install.sh
+  afterRemove: linux/after-remove.sh
   artifactName: magenta-cowork-${version}.x86_64.${ext}
   fpm:
     - "--rpm-rpmbuild-define=_build_id_links none" # else /usr/lib/.build-id links clash with another package that ships the same Electron or Node
     - "--directories=/opt/MAGENTA Cowork" # the package owns its folders, so removing it leaves no empty ones
+    - "stage/fonts/=/usr/share/fonts/magenta-cowork/"
 nsis:
   oneClick: false
   perMachine: false

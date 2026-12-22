@@ -6,10 +6,12 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { missingLibs } from "../lib/linux-parts.mjs";
 import { lockText, nextVersion, packageText } from "../lib/app-version.mjs";
 import { piPinProblem } from "../lib/pi-pin.mjs";
 import { nodeProblem } from "../lib/portable-node.mjs";
 import { PRUNED_FILES, pruneSubagents } from "../lib/prune-subagents.mjs";
+import { neededLibs, stageLinuxParts } from "./linux-parts.mjs";
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repo = path.resolve(desktop, "..");
@@ -46,6 +48,7 @@ if (!WIN) {
   const problem = nodeProblem({ exec: process.execPath, file: readFileSync(process.execPath), variables: process.config.variables });
   if (problem) die(problem);
   if (spawnSync("rpmbuild", ["--version"]).status !== 0) die("rpmbuild is missing; install it with: sudo dnf install rpm-build (Ubuntu: sudo apt install rpm)");
+  for (const c of ["curl", "rpm2cpio", "cpio", "readelf"]) if (spawnSync("sh", ["-c", `command -v ${c}`]).status !== 0) die(`${c} is missing; it unpacks the libraries that go into the package (curl, rpm, cpio, binutils)`);
 }
 if (!existsSync(path.join(npmSrc, "bin", "npm-cli.js")) || !existsSync(path.join(npmSrc, "LICENSE"))) die(`${npmSrc} has no bin/npm-cli.js or LICENSE; the installer ships this Node's own npm`);
 // npm reads its own npmrc whatever the command line says, so a token, proxy or scoped registry added there on this PC would ship to every app.
@@ -99,7 +102,10 @@ cpSync(npmSrc, path.join(nodeDir, "node_modules", "npm"), COPY); // with its LIC
 rmSync(path.join(desktop, "dist"), { recursive: true, force: true }); // an earlier build's files must not pass the comparison below
 const list = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(path.join(dir, e.name), base) : [path.relative(base, path.join(dir, e.name))]));
 const env = { ...process.env };
+let needed = {}; // Linux: what each shipped library and tool asks the loader for
 if (!WIN) {
+  console.log("[dist] libraries, tools and fonts for a PC without a package repository (desktop/linux-packages.json)");
+  try { needed = stageLinuxParts({ desktop, stage }); } catch (e) { die(e.message); }
   // electron-builder's fpm sets LD_LIBRARY_PATH to its own OpenSSL, with which RHEL 8's rpmbuild does not start: an rpmbuild first on PATH drops it.
   const shims = path.join(stage, "shims"), real = (process.env.PATH ?? "").split(path.delimiter).map((d) => path.resolve(d, "rpmbuild")).find((f) => existsSync(f));
   mkdirSync(shims);
@@ -115,11 +121,15 @@ if (!WIN) {
 }
 run("npx", ["--no-install", "electron-builder", ...(WIN ? ["--win", "nsis"] : ["--linux", "rpm"])], desktop, env);
 
-for (const dir of ["platform", "app-web", "bundled", "node"]) {
+for (const dir of ["platform", "app-web", "bundled", "node", ...(WIN ? [] : ["linux"])]) {
   const staged = list(path.join(stage, dir)), have = new Set(list(path.join(desktop, "dist", WIN ? "win-unpacked" : "linux-unpacked", "resources", dir)));
   const missing = staged.filter((f) => !have.has(f) && !MAY_BE_MISSING.has(path.basename(f)));
   console.log(`[dist] ${dir} files: stage ${staged.length}, package ${have.size}`);
   if (missing.length) die(`${missing.length} files of stage/${dir} are not in the package:\n${missing.slice(0, 50).join("\n")}${missing.length > 50 ? "\n..." : ""}`);
+}
+if (!WIN) {
+  const out = path.join(desktop, "dist", "linux-unpacked"), lacks = missingLibs({ ...needed, "magenta-cowork": neededLibs(path.join(out, "magenta-cowork")) }, readdirSync(out));
+  if (lacks.length) die(`a minimal RHEL 8 has no such library and the package does not bring it (desktop/lib/linux-parts.mjs, desktop/linux-packages.json):\n${lacks.join("\n")}`);
 }
 undo = undefined; // the build worked: the new number stays
 console.log(`[dist] done: desktop/dist/ (version ${after}; commit desktop/package.json and desktop/package-lock.json)`);

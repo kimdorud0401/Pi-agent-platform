@@ -40,9 +40,10 @@ test("tailOf: 마지막 줄들만, 파일이 없으면 빈 문자열", () => {
   assert.equal(tailOf(path.join(dir, "none.log")), "");
 });
 
-test("runtimeLayout: 설치판은 resources의 node.exe와 그 옆 npm, platform, app-web, bundled. 개발은 PATH의 node(npm은 그 옆), 저장소, desktop/web/dist, desktop/bundled", () => {
+test("runtimeLayout: 설치판은 resources의 node(Windows는 node.exe)와 그 옆 npm, platform, app-web, bundled. 개발은 PATH의 node(npm은 그 옆), 저장소, desktop/web/dist, desktop/bundled", () => {
   const o = { resourcesPath: "R:/res", repoDir: "R:/repo" };
-  assert.deepEqual(runtimeLayout({ ...o, packaged: true }), { nodeExe: path.join("R:/res", "node", "node.exe"), npmCli: path.join("R:/res", "node", "node_modules", "npm", "bin", "npm-cli.js"), platformDir: path.join("R:/res", "platform"), appWebDir: path.join("R:/res", "app-web"), bundledDir: path.join("R:/res", "bundled") });
+  assert.deepEqual(runtimeLayout({ ...o, packaged: true, platform: "win32" }), { nodeExe: path.join("R:/res", "node", "node.exe"), npmCli: path.join("R:/res", "node", "node_modules", "npm", "bin", "npm-cli.js"), platformDir: path.join("R:/res", "platform"), appWebDir: path.join("R:/res", "app-web"), bundledDir: path.join("R:/res", "bundled") });
+  assert.equal(runtimeLayout({ ...o, packaged: true, platform: "linux" }).nodeExe, path.join("R:/res", "node", "node"));
   assert.deepEqual(runtimeLayout({ ...o, packaged: false }), { nodeExe: "node", npmCli: null, platformDir: "R:/repo", appWebDir: path.join("R:/repo", "desktop", "web", "dist"), bundledDir: path.join("R:/repo", "desktop", "bundled") });
 });
 

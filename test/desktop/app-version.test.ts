@@ -8,6 +8,7 @@ test("다음 번호: patch는 끝자리, minor는 가운데(끝자리 0), major�
   assert.equal(nextVersion("1.2.9", "patch"), "1.2.10");
   assert.equal(nextVersion("1.2.3", "minor"), "1.3.0");
   assert.equal(nextVersion("1.2.3", "major"), "2.0.0");
+  assert.equal(nextVersion("1.2.3", "same"), "1.2.3"); // 두 번째 운영체제의 설치 파일
 });
 
 test("다음 번호: x.y.z가 아니거나 알 수 없는 종류는 던짐", () => {

@@ -1,6 +1,6 @@
 # MAGENTA Cowork 데스크탑 앱
 
-Windows용 설치 파일 하나로 플랫폼을 이 PC에서만 씁니다. 앱을 켜면 서버(`tools/single-node.mjs`)가 뜨고 창 하나에 앱 화면(이 폴더의 `web/`, 관문이 `WEB_DIR`로 내보냅니다)이 열리며, 창을 닫으면 서버가 내려갑니다. 앱 화면은 관문의 웹 화면(저장소의 `web/`)을 복사해 따로 고친 것이고, 설계는 `docs/superpowers/specs/2026-12-04-app-screen-design.md`, 결정의 이유는 `docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md`입니다. 앱의 설계는 `docs/superpowers/specs/2026-12-04-desktop-app-design.md`, 결정의 이유는 `docs/adr/0005-desktop-app-launches-the-unchanged-server-with-its-own-node.md`, 사용자용 안내는 `docs/runbook.md` 25장에 있습니다.
+설치 파일 하나(Windows는 `.exe`, RHEL 8 이상 Linux는 `.rpm`)로 플랫폼을 이 PC에서만 씁니다. 앱을 켜면 서버(`tools/single-node.mjs`)가 뜨고 창 하나에 앱 화면(이 폴더의 `web/`, 관문이 `WEB_DIR`로 내보냅니다)이 열리며, 창을 닫으면 서버가 내려갑니다. 앱 화면은 관문의 웹 화면(저장소의 `web/`)을 복사해 따로 고친 것이고, 설계는 `docs/superpowers/specs/2026-12-04-app-screen-design.md`, 결정의 이유는 `docs/adr/0006-app-screen-is-a-separate-copy-of-the-web-screen.md`입니다. 앱의 설계는 `docs/superpowers/specs/2026-12-04-desktop-app-design.md`, 결정의 이유는 `docs/adr/0005-desktop-app-launches-the-unchanged-server-with-its-own-node.md`, 사용자용 안내는 `docs/runbook.md` 25장에 있습니다.
 
 이 폴더는 자기 `package.json`을 가집니다(`web/`과 같은 방식). 루트의 `npm ci`, `npm test`, `npm run typecheck`는 Electron을 받지 않습니다.
 
@@ -20,11 +20,12 @@ Pi 버전: 앱 화면의 관리 → Pi 버전에서 관리자가 npm 레지스�
 | `lib/pi-manager.mjs` | Pi 버전 설치·삭제. 한 번에 하나, 10분 제한, `<버전>.tmp-<pid>\pkg`에 설치한 뒤 이름 바꾸기(Windows에서 잠깐 거절되면 약 5초까지 다시 함), 삭제는 임시 폴더로 옮긴 뒤 지우기. 큰 폴더 지우기는 비동기. 설치는 npm이 쓴 `package-lock.json`에 요청한 버전의 Pi 패키지 항목이 있고, 모든 패키지가 레지스트리 주소와 무결성 값을 가졌을 때만 받아들임(`inBundle` 항목은 검사를 통과한 항목 아래에 있을 때만, `link`는 거절). 설치와 삭제 전에 `runtime\pi`와 npm 작업 폴더가 데이터 폴더 밖을 가리키는 연결(junction, symlink)이 아닌지 보고, 앱이 닫히기 시작하면(`stop()`) 새 npm을 띄우거나 이름을 바꾸지 않고 실패로 끝내며, 종료 요청을 듣지 않는 npm은 잠시 뒤 포기하고 작업 중 표시를 풂. 지우기는 프로파일 폴더를 읽지 못하면 거절. npm의 출력은 `<데이터>\logs\pi-versions.log`에(1MiB를 넘으면 끝 256KiB만 남김) |
 | `lib/admin-check.mjs` | 창의 쿠키로 관문 `/auth/me`를 물어 관리자인지 본다. 실패는 모두 아니라고 본다 |
 | `lib/cards-file.mjs` | 시작 카드 파일(`<데이터>\app\start-cards.json`)의 검사·읽기·쓰기(모르는 항목은 상속된 이름 `constructor` 등까지 거절). 읽기는 파일을 고치지 않고, 쓰기는 임시 파일에 쓴 뒤 이름을 바꾼다 |
-| `lib/settings.mjs` | 앱이 정하는 값(`ownedSettings`)과 설정 파일 덮어쓰기(`setKeys`), 줄 지우기(`removeKeys`: 앞 공백, `export `, `=` 둘레 공백이 있는 줄도 `parseEnv`가 그 키로 읽으므로 지운다) |
+| `lib/settings.mjs` | 데이터 폴더의 기본 자리(`defaultDataDir`), 앱이 정하는 값(`ownedSettings`)과 설정 파일 덮어쓰기(`setKeys`), 줄 지우기(`removeKeys`: 앞 공백, `export `, `=` 둘레 공백이 있는 줄도 `parseEnv`가 그 키로 읽으므로 지운다) |
+| `lib/portable-node.mjs` | Linux 판에 실을 node가 RHEL 8(glibc 2.28)에서 뜨는지: 요구하는 glibc 판과 배포판 라이브러리에 기대는지를 본다(`scripts/dist.mjs`가 부른다) |
 | `lib/page-source.mjs` | 쪽 파일을 쓰지 못할 때 `data:` 주소로 바꾸는 판단 |
 | `lib/ports.mjs` | `pickPort`: 원하는 포트가 비어 있으면 그것, 아니면 운영체제가 주는 빈 포트 |
 | `lib/readiness.mjs` | 관문 `/healthz`가 200이고 에이전트 서버 포트에 접속되면 준비된 것 |
-| `lib/runner.mjs` | 실행기를 IPC 통로와 함께 띄우고, `"stop"`을 보내고, 늦으면 프로세스 트리를 끝낸다 |
+| `lib/runner.mjs` | 실행기를 IPC 통로와 함께 띄우고, `"stop"`을 보내고, 늦으면 프로세스 트리를 끝낸다(Windows `taskkill`, Linux는 실행기의 프로세스 그룹에 `SIGKILL`) |
 | `lib/state.mjs` | 앱 상태 하나: `starting → ready → stopping → stopped`, 그리고 `failed` |
 | `lib/layout.mjs` | 설치판과 개발 실행이 다른 유일한 곳: 어떤 `node`, 어떤 npm(설치판 `resources\node\node_modules\npm`, 개발은 PATH의 `node` 옆), 어떤 플랫폼 폴더, 어떤 앱 화면 폴더(설치판 `resources\app-web`, 개발 `desktop/web/dist`), 어떤 기본 제공 패키지 폴더(`bundledDir`: 설치판 `resources\bundled`, 개발 `desktop/bundled`)를 쓰는가(`runtimeLayout`). `useAppWeb`은 그 폴더에 `index.html`이 있는지만 본다. 있으면 `cowork.env`의 `WEB_DIR`을 그 폴더로 쓰고, 없으면 `WEB_DIR` 줄을 지워 관문이 웹 화면을 내보내게 한다 |
 | `lib/bundled.mjs` | 자유 프로파일에 기본 제공 패키지를 붙이는 규칙(아래 "기본 제공 패키지"). 파일을 읽고 쓰지만 `electron`은 모르며 던지지 않는다. `attachBundled`, 켜고 끄기 `setBundledOn`, 상태 읽기 `bundledState`, 기본값 `DEFAULT_ON`(superpowers 켬, pi-subagents 끔) |
@@ -74,14 +75,23 @@ MAGENTA_COWORK_DATA='C:\Users\me\Temp\mc-data' npm --prefix desktop start   # Po
 
 ## 설치 파일 만들기
 
+**Linux(`.rpm`).** 같은 명령을 64비트 Linux에서 돌리면 `desktop/dist/magenta-cowork-<버전>.x86_64.rpm`이 나옵니다. 두 운영체제의 파일은 각자의 운영체제에서만 만듭니다(그 PC의 node, npm과 운영체제별 패키지가 들어가므로). 아래 순서는 Windows로 적었고 Linux에서 다른 것은 다음과 같습니다. 쓰는 사람의 안내는 `docs/runbook.md` 25장 "Linux (RHEL 8)".
+
+- nodejs.org의 Node 압축 파일로 만들어야 합니다. 1단계에서 node가 glibc 2.28보다 새 것을 요구하거나 배포판 라이브러리에 기대면 멈추고, `rpmbuild`(RHEL `rpm-build`, Ubuntu `rpm`)가 없어도 멈춥니다.
+- npm은 `<node>/../lib/node_modules/npm`에서 가져와 `stage/node/node_modules/npm`에 둡니다(`node`는 `stage/node/node`). 그 폴더에 `npmrc`가 있으면(빈 파일 말고) 멈춥니다.
+- 모은 뒤 모든 파일을 누구나 읽게 맞추고(설치된 파일은 root 것), 심볼릭 링크가 절대 경로이거나 깨졌으면 멈춥니다.
+- electron-builder의 fpm은 자기 OpenSSL을 `LD_LIBRARY_PATH`로 물려주는데, RHEL 8의 `rpmbuild`는 그러면 뜨지 않습니다. 그래서 그 변수를 지우고 진짜 `rpmbuild`를 부르는 작은 스크립트(`stage/shims/rpmbuild`)를 `PATH` 맨 앞에 두고 포장합니다. 패키지에는 들어가지 않습니다.
+- 포장된 폴더는 `dist/linux-unpacked`입니다.
+
 ```sh
 npm --prefix desktop ci
 npm --prefix desktop run dist             # 끝자리를 올립니다: 0.1.0 -> 0.1.1
 npm --prefix desktop run dist -- minor    # 가운데를 올리고 끝자리는 0으로: 0.1.1 -> 0.2.0
 npm --prefix desktop run dist -- major    # 앞자리를 올리고 나머지는 0으로: 0.2.0 -> 1.0.0
+npm --prefix desktop run dist -- same     # 그대로: 다른 운영체제에서 이미 만든 버전의 짝을 만들 때
 ```
 
-**버전 번호.** 만들 때마다 번호가 저절로 올라갑니다(시험으로 만든 것도 올라갑니다). 기준은 `desktop-v0.1.0` 표지가 붙은 커밋의 0.1.0이고, 그 뒤 첫 판이 0.1.1입니다. `patch`, `minor`, `major` 밖의 인자는 아무것도 쓰기 전에 오류로 멈춥니다. 새 번호는 `desktop/package.json`의 `version`과 `desktop/package-lock.json` 맨 위의 두 `version`(최상위와 `packages[""]`)에 쓰고(들여쓰기와 줄 끝은 그대로), `[dist] version 0.1.0 -> 0.1.1`로 보입니다. 설치 파일 이름(`MAGENTA-Cowork-Setup-<버전>.exe`)과 창 제목(`MAGENTA Cowork 0.1.1`)이 이 번호를 따릅니다. 번호가 올라간 `package.json`과 `package-lock.json`은 만들기가 잘 끝난 뒤 **커밋해야 합니다**(안 하면 다음에 만들 때 같은 번호를 다시 씁니다). 아래 점검이 끝난 뒤 `npm run build:web` 앞에서 올리고, 그 뒤 어느 단계든 실패하면(멈춤, 예외, 자식 명령의 실패, Ctrl-C) 두 파일을 만들기 전 글 그대로 되돌리고 `[dist] build failed: version stays 0.1.0`을 보인 뒤 실패로 끝납니다. 실패한 만들기는 번호를 쓰지 않습니다.
+**버전 번호.** 만들 때마다 번호가 저절로 올라갑니다(시험으로 만든 것도 올라갑니다). 기준은 `desktop-v0.1.0` 표지가 붙은 커밋의 0.1.0이고, 그 뒤 첫 판이 0.1.1입니다. `patch`, `minor`, `major`, `same` 밖의 인자는 아무것도 쓰기 전에 오류로 멈춥니다. 새 번호는 `desktop/package.json`의 `version`과 `desktop/package-lock.json` 맨 위의 두 `version`(최상위와 `packages[""]`)에 쓰고(들여쓰기와 줄 끝은 그대로), `[dist] version 0.1.0 -> 0.1.1`로 보입니다. 설치 파일 이름(`MAGENTA-Cowork-Setup-<버전>.exe`)과 창 제목(`MAGENTA Cowork 0.1.1`)이 이 번호를 따릅니다. 번호가 올라간 `package.json`과 `package-lock.json`은 만들기가 잘 끝난 뒤 **커밋해야 합니다**(안 하면 다음에 만들 때 같은 번호를 다시 씁니다). 아래 점검이 끝난 뒤 `npm run build:web` 앞에서 올리고, 그 뒤 어느 단계든 실패하면(멈춤, 예외, 자식 명령의 실패, Ctrl-C) 두 파일을 만들기 전 글 그대로 되돌리고 `[dist] build failed: version stays 0.1.0`을 보인 뒤 실패로 끝납니다. 실패한 만들기는 번호를 쓰지 않습니다.
 
 순서는 다음과 같습니다. 어느 단계든 실패하면 거기서 멈춥니다. 1~3은 번호를 올리기 전이고, 올리는 일은 3과 4 사이입니다.
 

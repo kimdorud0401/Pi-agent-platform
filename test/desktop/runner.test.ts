@@ -67,6 +67,22 @@ test("앱이 띄우는 방식 그대로 실행기를 띄우면: 준비되고, �
   assert.ok(existsSync(logFile));
 });
 
+// Windows ends the tree with taskkill; Linux ends the runner's process group.
+test("실행기가 stop을 듣지 못하면 기한 뒤에 실행기와 서비스가 모두 끝남", { skip: process.platform === "win32" ? "SIGSTOP은 Linux에서만" : false }, async () => {
+  const data = mkdtempSync(path.join(tmpdir(), "cowork-data-"));
+  dirs.push(data);
+  const { gateway, agent } = await pickPorts(0, 0);
+  const envFile = path.join(data, "cowork.env"), logFile = path.join(data, "logs", "runner.log");
+  writeFileSync(envFile, setKeys(readFileSync(path.join(repo, "single-node.env.example"), "utf8"), ownedSettings(data, gateway, agent)));
+  const runner = startRunner({ nodeExe: process.execPath, platformDir: repo, envFile, logFile, cwd: data, env: { ...process.env, SINGLE_NODE_PI_SRC: fakePi(data) } });
+  assert.equal(await waitReady({ gatewayPort: gateway, agentPort: agent, timeoutMs: 60_000, runnerGone: () => runner.exit() != null }), "ready", readFileSync(logFile, "utf8"));
+  process.kill(runner.pid, "SIGSTOP");
+  assert.deepEqual(await runner.stop(300), { code: null, signal: "SIGKILL" });
+  for (let i = 0; i < 50 && ((await connects("127.0.0.1", gateway)) || (await connects("127.0.0.1", agent))); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(await connects("127.0.0.1", gateway), false);
+  assert.equal(await connects("127.0.0.1", agent), false);
+});
+
 test("실행기를 못 띄우면(node.exe가 없음) exit가 채워지고 stop은 바로 돌아옴", async () => {
   const data = mkdtempSync(path.join(tmpdir(), "cowork-data-"));
   dirs.push(data);

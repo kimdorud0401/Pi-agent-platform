@@ -4,10 +4,28 @@ directories: { output: dist }
 files: [main.mjs, preload.cjs, lib/**, pages/**, package.json]
 asar: true
 artifactName: MAGENTA-Cowork-Setup-${version}.${ext}
+# an .rpm must name a home page and the app has none: its own address on this PC
+extraMetadata: { homepage: "http://127.0.0.1:47080" }
 win:
   target: [{ target: nsis, arch: [x64] }]
   signExecutable: false # the exe gets its icon and version info; nothing is signed
   icon: build/icon.png
+linux:
+  target: [{ target: rpm, arch: [x64] }]
+  icon: build/icon.png
+  category: Development
+  executableName: magenta-cowork
+  syncDesktopName: true # the .desktop entry gets the desktopName of package.json, so the window is grouped under its icon
+  maintainer: MAGENTA
+  synopsis: MAGENTA Cowork desktop app
+  publish: null # no update channel
+rpm:
+  # electron-builder's own list plus the last three: without them the window does not start on a minimal RHEL 8
+  depends: [gtk3, libnotify, nss, libXScrnSaver, (libXtst or libXtst6), xdg-utils, at-spi2-core, (libuuid or libuuid1), mesa-libgbm, alsa-lib, libX11-xcb]
+  artifactName: magenta-cowork-${version}.x86_64.${ext}
+  fpm:
+    - "--rpm-rpmbuild-define=_build_id_links none" # else /usr/lib/.build-id links clash with another package that ships the same Electron or Node
+    - "--directories=/opt/MAGENTA Cowork" # the package owns its folders, so removing it leaves no empty ones
 nsis:
   oneClick: false
   perMachine: false

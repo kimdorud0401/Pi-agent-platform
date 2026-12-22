@@ -7,6 +7,7 @@
   "private": true,
   "type": "module",
   "main": "main.mjs",
+  "desktopName": "magenta-cowork.desktop",
   "scripts": {
     "start": "electron .",
     "dist": "node scripts/dist.mjs",

@@ -2776,7 +2776,8 @@ foreach ($s in 'log-structurer', 'agent-server', 'gateway', 'messenger-bridge') 
 </tbody></table></div>
 </section>
 <section id="s15"><h2>15. 데스크탑 앱 (PC 한 대에서 혼자)</h2>
-<p>이 장은 Windows PC 한 대에 설치 파일 하나(<code>MAGENTA-Cowork-Setup-&lt;버전&gt;.exe</code>)로 플랫폼을 깔아 혼자 쓰는 방법입니다. 앱을 켜면 서버가 뜨고 창 하나에 앱 화면(15.6절)이 열리며, 창을 닫으면 서버가 내려갑니다. 접속은 그 PC 안(<code>127.0.0.1</code>)에서만 됩니다. 서버 설치(2~14장)는 그대로이고, 앱은 같은 코드를 같은 실행기(<code>tools/single-node.mjs</code>)로 띄웁니다. 다만 그 실행기가 프로파일이 하나도 없는 NFS에 기본 프로파일을 만드는 것은 <code>start.bat</code>·<code>start.sh</code> 설치에도 적용되어, 이미 쓰던 그런 설치도 올린 뒤 다음 시작에 <code>default</code>(<code>ALLOW_FREE_PROFILES=1</code>이면 <code>free</code>도)를 받습니다(14장 첫머리). 자세한 절차와 문구는 <code>docs/runbook.md</code> 25장에 있습니다.</p>
+<p>이 장은 Windows PC 한 대에 설치 파일 하나(<code>MAGENTA-Cowork-Setup-&lt;버전&gt;.exe</code>. Linux(RHEL 8 이상)는 <code>.rpm</code>, 아래 상자)로 플랫폼을 깔아 혼자 쓰는 방법입니다. 앱을 켜면 서버가 뜨고 창 하나에 앱 화면(15.6절)이 열리며, 창을 닫으면 서버가 내려갑니다. 접속은 그 PC 안(<code>127.0.0.1</code>)에서만 됩니다. 서버 설치(2~14장)는 그대로이고, 앱은 같은 코드를 같은 실행기(<code>tools/single-node.mjs</code>)로 띄웁니다. 다만 그 실행기가 프로파일이 하나도 없는 NFS에 기본 프로파일을 만드는 것은 <code>start.bat</code>·<code>start.sh</code> 설치에도 적용되어, 이미 쓰던 그런 설치도 올린 뒤 다음 시작에 <code>default</code>(<code>ALLOW_FREE_PROFILES=1</code>이면 <code>free</code>도)를 받습니다(14장 첫머리). 자세한 절차와 문구는 <code>docs/runbook.md</code> 25장에 있습니다.</p>
+<div class="callout"><b>Linux (RHEL 8 이상, 64비트):</b> <code>sudo dnf install ./magenta-cowork-&lt;버전&gt;.x86_64.rpm</code>으로 깔고 <code>magenta-cowork</code>나 프로그램 메뉴로 켭니다. 설치 폴더는 <code>/opt/MAGENTA Cowork/</code>, 데이터 폴더는 <code>~/.local/share/MagentaCowork/</code>이고, 지울 때는 <code>sudo dnf remove magenta-cowork</code>입니다(데이터는 남습니다). 이 장의 Windows 경로는 이에 맞춰 바꿔 읽습니다. 만드는 법과 바꿔 읽는 표는 <code>docs/runbook.md</code> 25장 "Linux (RHEL 8)"에 있습니다.</div>
 <h3 id="s15-1">15.1 설치와 첫 시작</h3>
 <ol>
 <li>설치 파일을 실행합니다. 관리자 권한은 필요 없고 기본 설치 폴더는 <code>%LOCALAPPDATA%\Programs\MAGENTA Cowork\</code>입니다. 코드 서명이 없어 SmartScreen이 "PC를 보호했습니다"를 띄울 수 있습니다("추가 정보" → "실행").</li>
@@ -2815,11 +2816,11 @@ foreach ($s in 'log-structurer', 'agent-server', 'gateway', 'messenger-bridge') 
 <tr><td>세션을 열면 빨간 <code>agent failed to start</code>, 메시지가 보내지지 않음(API는 502)</td><td>모델을 아직 고르지 않음(<code>logs\agent-server.log</code>에 <code>Model "internal/unset" not found</code>). 같은 문구가 다른 원인으로도 나오므로 로그로 가림</td><td>15.1의 3단계</td></tr>
 </tbody></table></div>
 <h3 id="s15-5">15.5 설치 파일 만들기</h3>
-<p>설치 파일은 저장소에 들어 있지 않습니다. 만드는 PC에서 한 번 만들어 나눠 줍니다. 만드는 PC에는 Windows 64비트, Node.js 22.19 이상(이 PC의 <code>node.exe</code>와 그 옆의 npm이 설치 파일에 들어갑니다. npm 폴더의 <code>npmrc</code>가 Node 설치 때의 한 줄 <code>prefix=${APPDATA}\npm</code>이 아니면 멈춥니다), git과 git으로 받은 저장소, npm 패키지와 Electron을 받을 수 있는 네트워크가 필요합니다. 저장소 루트에서 실행합니다.</p>
+<p>설치 파일은 저장소에 들어 있지 않습니다. 만드는 PC에서 한 번 만들어 나눠 줍니다. Linux용 <code>.rpm</code>은 Linux에서만 만듭니다(<code>docs/runbook.md</code> 25장). Windows용을 만드는 PC에는 Windows 64비트, Node.js 22.19 이상(이 PC의 <code>node.exe</code>와 그 옆의 npm이 설치 파일에 들어갑니다. npm 폴더의 <code>npmrc</code>가 Node 설치 때의 한 줄 <code>prefix=${APPDATA}\npm</code>이 아니면 멈춥니다), git과 git으로 받은 저장소, npm 패키지와 Electron을 받을 수 있는 네트워크가 필요합니다. 저장소 루트에서 실행합니다.</p>
 <div class="code"><div class="code-title">PowerShell</div><button type="button" class="copy" aria-label="명령 복사">복사</button><pre><code>npm run setup:pi                  # Pi 런타임. 이미 있으면 건너뜁니다
 npm --prefix desktop ci           # Electron과 electron-builder
 npm --prefix desktop run dist     # 설치 파일 만들기</code></pre></div>
-<p>만들 때마다 버전 번호가 저절로 올라갑니다(0.1.0 &rarr; 0.1.1, 끝자리. 가운데나 앞자리는 <code>-- minor</code>, <code>-- major</code>). 잘 끝난 뒤에는 <code>desktop/package.json</code>과 <code>desktop/package-lock.json</code>을 커밋하고, 실패한 만들기는 번호를 되돌립니다. 설치 파일 이름과 창 제목에 이 번호가 보입니다.</p>
+<p>만들 때마다 버전 번호가 저절로 올라갑니다(0.1.0 &rarr; 0.1.1, 끝자리. 가운데나 앞자리는 <code>-- minor</code>, <code>-- major</code>, 그대로 두려면 <code>-- same</code>). 잘 끝난 뒤에는 <code>desktop/package.json</code>과 <code>desktop/package-lock.json</code>을 커밋하고, 실패한 만들기는 번호를 되돌립니다. 설치 파일 이름과 창 제목에 이 번호가 보입니다.</p>
 <ul>
 <li>결과는 <code>desktop\dist\MAGENTA-Cowork-Setup-&lt;버전&gt;.exe</code>입니다(약 187MB, 2026-12-05. npm을 넣은 뒤에는 다시 재지 않았습니다. 포장된 폴더가 약 10.5MB 늘어납니다). 처음 만들 때 실행 파일에 아이콘을 넣는 도구(<code>winCodeSign-2.6.0</code>)를 내려받습니다. 버전은 <code>desktop/package.json</code>의 <code>version</code>입니다.</li>
 <li>웹 화면과 앱 화면은 이 명령이 다시 만듭니다(<code>web/node_modules</code>와 <code>desktop/web/node_modules</code>를 지우고 다시 받습니다). 앱 화면은 <code>resources\app-web\</code>에, 웹 화면은 앱 화면이 없을 때를 위해 <code>resources\platform\web\dist\</code>에 들어갑니다.</li>

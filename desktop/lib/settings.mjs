@@ -2,6 +2,17 @@ import path from "node:path";
 
 const fwd = (p) => p.split(path.sep).join("/");
 
+/**
+ * The data folder when MAGENTA_COWORK_DATA does not name one: %LOCALAPPDATA%\\MagentaCowork, or on Linux $XDG_DATA_HOME/MagentaCowork
+ * (~/.local/share/MagentaCowork when it is unset or relative, as the XDG rule says).
+ * @param {{ platform: string, env: Record<string, string | undefined>, home: string }} o
+ */
+export function defaultDataDir({ platform, env, home }) {
+  const xdg = env.XDG_DATA_HOME;
+  const base = platform === "win32" ? (env.LOCALAPPDATA ?? home) : xdg && path.isAbsolute(xdg) ? xdg : path.join(home, ".local", "share");
+  return path.join(base, "MagentaCowork");
+}
+
 /** NFS_ROOT of the app: where the server keeps profiles, sessions and the Pi versions (nfs\agent\...). */
 export const nfsDir = (dataDir) => path.resolve(dataDir, "nfs");
 

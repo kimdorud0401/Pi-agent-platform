@@ -96,7 +96,7 @@ export function lockProblem(lockText, registry, version) {
 
 /** The sentence for a version folder that exists without cli.js. It may be someone's manual install (tools/single-node.mjs assumes so too), so the app never touches it. */
 export const incompleteProblem = (version, dir) =>
-  `runtime\\pi\\${version} 폴더(${dir})가 있지만 설치가 끝나지 않았습니다. 앱은 이 폴더를 건드리지 않으니 직접 마저 설치하거나 지운 뒤 새로고침하세요.`;
+  `${path.join("runtime", "pi", version)} 폴더(${dir})가 있지만 설치가 끝나지 않았습니다. 앱은 이 폴더를 건드리지 않으니 직접 마저 설치하거나 지운 뒤 새로고침하세요.`;
 
 // What Windows and Node need to start; nothing that npm or Node reads as configuration (npm_config_*, NODE_OPTIONS, *_PROXY, PATH).
 const KEEP = ["SystemRoot", "windir", "ComSpec", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS"];

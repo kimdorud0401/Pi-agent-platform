@@ -2,6 +2,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
 
+const WIN = process.platform === "win32";
+
+/** Ends the runner, its services and their Pi processes. Linux: a command a session started in a group of its own (Pi's shell tool, scripts) is not in it. */
+function killTree(pid) {
+  if (WIN) spawnSync("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true });
+  else try { process.kill(-pid, "SIGKILL"); } catch {} // the group is gone already
+}
+
 /**
  * Starts tools/single-node.mjs the way the app does: with an IPC channel (the runner stops when it closes)
  * and its output appended to logFile.
@@ -10,7 +18,7 @@ import path from "node:path";
 export function startRunner({ nodeExe, platformDir, envFile, logFile, cwd, env = process.env }) {
   mkdirSync(path.dirname(logFile), { recursive: true });
   const log = openSync(logFile, "a");
-  const child = spawn(nodeExe, [path.join(platformDir, "tools", "single-node.mjs"), envFile], { cwd, env, stdio: ["ignore", log, log, "ipc"], windowsHide: true });
+  const child = spawn(nodeExe, [path.join(platformDir, "tools", "single-node.mjs"), envFile], { cwd, env, stdio: ["ignore", log, log, "ipc"], windowsHide: true, detached: !WIN }); // Linux: its own process group, which killTree ends as one
   closeSync(log); // the child holds its own copy
   /** @type {{ code: number | null, signal: string | null } | null} */
   let exit = null;
@@ -21,6 +29,7 @@ export function startRunner({ nodeExe, platformDir, envFile, logFile, cwd, env =
   });
   return {
     exited,
+    pid: child.pid,
     /** null while it runs */
     exit: () => exit,
     /** Asks it to stop and waits; past `deadlineMs` the whole process tree is killed. */
@@ -32,7 +41,7 @@ export function startRunner({ nodeExe, platformDir, envFile, logFile, cwd, env =
       const done = await Promise.race([exited, late]);
       clearTimeout(timer);
       if (done) return done;
-      if (child.pid) spawnSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true });
+      if (child.pid) killTree(child.pid);
       return exited;
     },
   };

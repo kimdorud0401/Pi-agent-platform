@@ -731,6 +731,7 @@ data: {"type":"done","text":"echo: __tool__","contextPct":12.3,"usage":{"input":
 | `text` | 글자 조각 | `delta` |
 | `tool_start` | 도구 사용 시작 | `name`, `args`(없을 수 있음) |
 | `tool_end` | 도구 사용 끝 | `name`, `ok`(성공이면 `true`), `error`(실패했고 실패 글이 있을 때만. 2000자를 넘으면 자르고 `…`) |
+| `card` | 확인 카드가 열리거나 닫힘. 본문에 `cards: true`를 준 턴에만 온다(4.4절) | `id`, `state`(`open`이면 `kind`, `expiresAt`과 질문 또는 승인 내용) |
 | `done` | 끝. 최종 답 | `text`, `structured`(있을 때), `contextPct`, `usage` |
 | `error` | 실패로 끝 | `message`, `status` |
 
@@ -942,9 +943,10 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `GET /v1/admin/library`, `PUT /v1/admin/library` | 라이브러리 카테고리 설정을 보고 저장한다 |
 | `GET /v1/admin/lots` | lot별 위키 현황(개수, 교체 경고의 시각과 파일 이름) |
 | `GET /v1/admin/audit`, `/feedback`, `/usage` | 감사 기록, 답 평가, 사용량 |
-| `GET /v1/admin/code-repos`, `GET /v1/admin/review-repos` | 코드 저장소 등록부와 PR 리뷰 연결 목록 |
-| `GET /v1/admin/settings`, `POST /v1/admin/settings/restart` | 서버 설정 보기, 다시 시작 |
-| `GET /v1/admin/schedules` | 예약 목록 |
+| `GET`, `PUT /v1/admin/code-repos`, `GET`, `PUT /v1/admin/review-repos` | 코드 저장소 등록부와 PR 리뷰 연결 목록을 보고 통째로 저장한다 |
+| `GET`, `PUT /v1/admin/settings`, `POST /v1/admin/settings/restart` | 서버 설정 보기, 저장, 다시 시작 |
+| `GET`, `POST /v1/admin/schedules`, `PUT`·`DELETE …/<id>`, `POST …/<id>/run` | 예약 목록, 만들기, 고치기, 지우기, 지금 실행 |
+| `GET /v1/admin/subscriptions`, `POST`·`DELETE …/<제공자>/login`, `POST …/<제공자>/login/code` | 구독 로그인 상태, 로그인 시작과 로그아웃, 인증 코드 넣기 |
 | `GET /v1/admin/mcp-servers/options` | MCP 화면이 쓰는 값(명령 서버를 받는지, 프로파일 목록) |
 | `GET /v1/admin/scripts` | 에이전트 서버들의 `SCRIPT_ROOT`에 있는 스크립트 묶음 이름(프로파일 화면의 `run_script` 고르기). 답한 서버가 없으면 503 |
 | `GET /v1/admin/runtimes`, `/servers`, `/warnings`, `/bridge` | 설치된 실행 환경, 에이전트 서버 상태, 경고, 채팅방과 세션을 잇는 연결 현황 |

@@ -90,7 +90,7 @@
   - *알아차리는 법:* 관리 화면 서버 목록에 같은 PC의 에이전트 서버가 둘 보입니다.
   - *할 일:* 같은 데이터 폴더를 앱과 다른 방법으로 함께 띄우지 않습니다.
 - **설치 파일에 코드 서명이 없습니다.**
-  - *무슨 일:* Windows SmartScreen이 "PC를 보호했습니다"를 띄울 수 있습니다. 앱 화면 판(2026-12-05)부터는 서명만 하지 않고(`signExecutable: false`) 실행 파일에 아이콘과 버전 정보(제품 이름 `MAGENTA Cowork`, 판 `0.1.0.0`)를 넣습니다. 그 도구(rcedit)는 electron-builder가 처음 만들 때 `winCodeSign-2.6.0` 묶음으로 내려받습니다. 첫 판 때는 이 묶음이 Windows에서 심볼릭 링크 권한이 없어 풀리지 않아 `signAndEditExecutable: false`로 피했으나(캐시에 그때 풀다 만 폴더 8개가 남아 있음), 2026-12-05에 electron-builder 26.18.0으로 다시 받아 보니 풀렸습니다(이 PC, 한 번). 다른 PC에서 풀리지 않으면 설치 파일 만들기가 멈춥니다. 그때는 `signExecutable: false`를 `signAndEditExecutable: false`로 되돌리면 아이콘 없이 만들어집니다.
+  - *무슨 일:* Windows SmartScreen이 "PC를 보호했습니다"를 띄울 수 있습니다. 앱 화면 판(2026-12-05)부터는 서명만 하지 않고(`signExecutable: false`) 실행 파일에 아이콘과 버전 정보(제품 이름 `MAGENTA Cowork`, 판은 그때 `0.1.0.0`. 지금 `desktop/package.json`의 버전은 `0.1.3`)를 넣습니다. 그 도구(rcedit)는 electron-builder가 처음 만들 때 `winCodeSign-2.6.0` 묶음으로 내려받습니다. 첫 판 때는 이 묶음이 Windows에서 심볼릭 링크 권한이 없어 풀리지 않아 `signAndEditExecutable: false`로 피했으나(캐시에 그때 풀다 만 폴더 8개가 남아 있음), 2026-12-05에 electron-builder 26.18.0으로 다시 받아 보니 풀렸습니다(이 PC, 한 번). 다른 PC에서 풀리지 않으면 설치 파일 만들기가 멈춥니다. 그때는 `signExecutable: false`를 `signAndEditExecutable: false`로 되돌리면 아이콘 없이 만들어집니다.
   - *할 일:* 출처를 아는 파일이면 "추가 정보" → "실행"을 누릅니다.
 - **크기가 큽니다.** 앱 화면 판(2026-12-05) 설치 파일 186,842,114바이트, 포장된 폴더(`desktop\dist\win-unpacked`) 630,159,388바이트(파일 21,707개, 그 가운데 앱 화면 98개 8,244,874바이트). 고침 판은 설치 파일 181,983,188바이트, 설치 뒤 621,423,325바이트(파일 21,610개)였습니다. Node와 Pi 런타임이 들어 있기 때문입니다. 처음 켜면 Pi 런타임이 데이터 폴더로 복사되어 데이터 폴더도 약 142MB(파일 15,651개, 첫 판에서 잼)가 됩니다. 조용한 설치는 첫 판에서 102초, 고침 판을 첫 판 위에 덮어 설치할 때 118초 걸렸습니다.
 

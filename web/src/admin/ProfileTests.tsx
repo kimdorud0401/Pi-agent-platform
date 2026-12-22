@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText } from "../api.ts";
 import { bodyOf, EMPTY, formOf, rulesText, type ItemForm, type TestItem, type TestSet, type TestSetRow } from "../profile-test-form.ts";
+import { reasonText } from "../profile-test-run.ts";
 import { Confirm } from "./Confirm.tsx";
 import { TestItemFields } from "./TestItemFields.tsx";
+import { TestRuns } from "./TestRuns.tsx";
 import { fmt } from "./time.ts";
 import { leaveOk, setUnsaved } from "./unsaved.ts";
 import { PageHeader } from "../ui.tsx";
@@ -53,14 +55,14 @@ export function ProfileTests() {
   const reload = useCallback(() => api<{ sets: TestSetRow[]; unreadable: string[] }>("/v1/admin/profile-tests").then(setList, (e) => setErr(errText(e))), []);
   useEffect(() => { reload(); }, [reload]);
   // Every action clears the last messages, then reads the list again; the open set is read by whoever changed it.
-  const act = async (f: () => Promise<string>) => { setErr(""); setNote(""); try { setNote(await f()); } catch (x) { setErr(errText(x)); } await reload(); };
+  const act = async (f: () => Promise<string>) => { setErr(""); setNote(""); try { setNote(await f()); } catch (x) { setErr(reasonText(errText(x))); } await reload(); };
   const read = async (id: string) => { setSet(await api<TestSet>(`/v1/admin/profile-tests/${id}`)); setItemId(""); setGen((g) => g + 1); setRename(null); setDelAsk(false); };
   const open = (id: string) => { if (id === set?.id || !leaveOk()) return; act(async () => { await read(id); return ""; }); };
   const pick = (id: string) => { if (id !== itemId && leaveOk()) { setItemId(id); setGen((g) => g + 1); setNote(""); } };
   const item = set?.items.find((i) => i.id === itemId) ?? null;
   return (
     <>
-      <PageHeader title="프로파일 시험" desc="프롬프트나 모델을 바꾸기 전과 후를 같은 문항으로 견주기 위한 문항을 모읍니다. 답 평가 화면의 “문항으로” 단추로 싫어요를 받은 질문을 가져올 수 있습니다. 문항을 돌려 채점하는 기능은 아직 없습니다." />
+      <PageHeader title="프로파일 시험" desc="프롬프트나 모델을 바꾸기 전과 후를 같은 문항으로 견주기 위한 문항을 모읍니다. 답 평가 화면의 “문항으로” 단추로 싫어요를 받은 질문을 가져올 수 있습니다. 묶음을 고르면 프로파일 하나나 둘로 돌려 규칙으로 채점합니다." />
       {err && <p role="alert" className="alert">{err}</p>}
       {note && <p role="status" className="status">{note}</p>}
       {!!list?.unreadable.length && <p role="alert" className="alert">읽지 못한 문항 묶음 파일이 있습니다: <span className="mono">{list.unreadable.map((i) => `${i}.json`).join(", ")}</span></p>}
@@ -98,6 +100,7 @@ export function ProfileTests() {
           </table></div>
         </section>
         <ItemEditor key={`${set.id}:${itemId}:${gen}`} set={set} item={item} onDone={(n) => { setUnsaved("profileTests", false); act(async () => { await read(set.id); return n; }); }} />
+        <TestRuns key={set.id} set={set} />
       </>}
     </>
   );

@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import { assertName } from "../shared/names.ts";
 import { idOk } from "./schedules.ts";
+import type { TestRunner } from "./test-runs.ts";
 
 // 문항 묶음 (GLOSSARY): <dir>/<id>.json. Items are added, changed and removed one at a time under the file's lock, so two admins
 // working on one set never overwrite each other's items.
@@ -67,11 +68,16 @@ const itemBody = {
     mustNot: { type: "array", maxItems: 20, items: expr }, files: { type: "array", maxItems: 20, items: expr },
   },
 } as const;
+const runBody = {
+  type: "object", additionalProperties: false, required: ["profiles", "repeats"],
+  properties: { profiles: { type: "array", minItems: 1, maxItems: 2, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 64 } }, repeats: { type: "integer", minimum: 1, maximum: 5 }, mcpOk: { type: "boolean" } },
+} as const;
 type ItemBody = Omit<TestItem, "id">;
 type SetParams = { Params: { id: string } };
+type RunParams = { Params: { id: string; run: string } };
 type ItemParams = { Params: { id: string; item: string } };
 
-export function registerProfileTests(v1: FastifyInstance, o: { adminOnly: (req: FastifyRequest) => Promise<void>; store: TestStore }): void {
+export function registerProfileTests(v1: FastifyInstance, o: { adminOnly: (req: FastifyRequest) => Promise<void>; store: TestStore; runner: TestRunner }): void {
   const opts = (body?: object) => ({ preValidation: o.adminOnly, ...(body ? { schema: { body } } : {}) });
   const none = () => fail(404, "test set not found"), noItem = () => fail(404, "test item not found");
   const checked = (req: FastifyRequest, id: string) => { if (!idOk(id)) throw none(); req.audit = { target: id }; return id; };
@@ -89,6 +95,8 @@ export function registerProfileTests(v1: FastifyInstance, o: { adminOnly: (req: 
     if (!s) throw none();
     return s;
   };
+  // A run of this set, going on or ended; the id becomes a file name.
+  const runOf = (req: FastifyRequest<RunParams>) => { const id = checked(req, req.params.id); if (!idOk(req.params.run)) throw fail(404, "test run not found"); return [id, req.params.run] as const; };
   const lotOk = (b: ItemBody) => { if (b.lot !== undefined) assertName("lot", b.lot); };
 
   v1.get("/admin/profile-tests", opts(), async (req) => {
@@ -117,7 +125,9 @@ export function registerProfileTests(v1: FastifyInstance, o: { adminOnly: (req: 
 
   v1.delete<SetParams>("/admin/profile-tests/:id", opts(), async (req, reply) => {
     const id = checked(req, req.params.id);
+    if (await store(req, () => o.runner.isRunning(id))) throw fail(409, "test set is running");
     if (!(await store(req, () => o.store.remove(id)))) throw none();
+    await store(req, () => o.runner.forget(id));
     return reply.code(204).send();
   });
 
@@ -148,5 +158,32 @@ export function registerProfileTests(v1: FastifyInstance, o: { adminOnly: (req: 
       return { ...s, items };
     });
     return reply.code(204).send();
+  });
+
+  // Which profiles a run may use: error says why not, mcp that the admin has to confirm.
+  v1.get("/admin/profile-tests/profiles", opts(), async () => o.runner.profiles());
+
+  v1.get<SetParams>("/admin/profile-tests/:id/runs", opts(), async (req) => {
+    const id = checked(req, req.params.id);
+    return store(req, () => o.runner.list(id));
+  });
+
+  v1.post<SetParams & { Body: { profiles: string[]; repeats: number; mcpOk?: boolean } }>("/admin/profile-tests/:id/runs", opts(runBody), async (req, reply) => {
+    const id = checked(req, req.params.id), s = await store(req, () => o.store.get(id));
+    if (!s) throw none();
+    for (const n of req.body.profiles) assertName("profile", n);
+    return reply.code(202).send(await store(req, () => o.runner.start(s, req.body, req.caller!.subject)));
+  });
+
+  v1.get<RunParams>("/admin/profile-tests/:id/runs/:run", opts(), async (req) => {
+    const [id, run] = runOf(req), r = await store(req, () => o.runner.read(id, run));
+    if (!r) throw fail(404, "test run not found");
+    return r;
+  });
+
+  v1.post<RunParams>("/admin/profile-tests/:id/runs/:run/stop", opts(), async (req, reply) => {
+    const [id, run] = runOf(req);
+    if (!(await store(req, () => o.runner.stop(id, run)))) throw fail(409, "test run is not running");
+    return reply.code(202).send({ stopping: true });
   });
 }

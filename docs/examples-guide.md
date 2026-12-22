@@ -945,6 +945,7 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `GET /v1/admin/lots` | lot별 위키 현황(개수, 교체 경고의 시각과 파일 이름) |
 | `GET /v1/admin/audit`, `/feedback`, `/usage` | 감사 기록, 답 평가(목록 `entries`와 설정별 합계 `groups`), 사용량 |
 | `GET`, `POST /v1/admin/profile-tests`, `GET`·`PUT`·`DELETE …/<id>`, `POST …/<id>/items`, `PUT`·`DELETE …/<id>/items/<문항>` | 프로파일 시험의 문항 묶음과 문항 |
+| `GET /v1/admin/profile-tests/profiles`, `GET`·`POST …/<id>/runs`, `GET …/<id>/runs/<실행>`, `POST …/<id>/runs/<실행>/stop` | 돌릴 수 있는 프로파일, 시험 실행의 목록·시작·결과·멈추기 |
 | `GET /v1/admin/system-prompts/<지문>` | 답 평가의 `groups`에 나온 시스템 프롬프트의 글 |
 | `GET`, `PUT /v1/admin/code-repos`, `GET`, `PUT /v1/admin/review-repos` | 코드 저장소 등록부와 PR 리뷰 연결 목록을 보고 통째로 저장한다 |
 | `GET`, `PUT /v1/admin/settings`, `POST /v1/admin/settings/restart` | 서버 설정 보기, 저장, 다시 시작 |

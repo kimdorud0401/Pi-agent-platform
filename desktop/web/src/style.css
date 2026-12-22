@@ -566,3 +566,6 @@ section.lib-view:focus-visible { outline-offset: -2px; }
 .task-time { color: var(--dim); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .task-note { flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: var(--fs-xs); }
 .pt-q { display: block; max-width: min(560px, 50vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-as { list-style: none; margin: 0; padding: 0; }
+.pt-a { padding: 8px 0; border-top: 1px solid var(--line); }
+.pt-text { margin: 4px 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }

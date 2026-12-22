@@ -177,9 +177,9 @@ export type SchedulerDeps = {
   now?: () => number; lease?: Partial<Pick<LeaseHolderOpts, "ttlMs" | "renewMs" | "renew">>; // test seams
 };
 // Only an error's code or our own status text leaves: a file system message holds a path.
-const why = (e: any) => (Number.isInteger(e?.statusCode) ? e.message : String(e?.code ?? "internal error"));
-const errOf = (b: unknown) => (b && typeof b === "object" && typeof (b as any).error === "string" ? (b as any).error as string : undefined);
-const stamp = (t: number) => { const d = new Date(t), z = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+export const why = (e: any) => (Number.isInteger(e?.statusCode) ? e.message : String(e?.code ?? "internal error"));
+export const errOf = (b: unknown) => (b && typeof b === "object" && typeof (b as any).error === "string" ? (b as any).error as string : undefined);
+export const stamp = (t: number) => { const d = new Date(t), z = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
 const LOST = fail(409, "lease lost");
 
 export function createScheduler(d: SchedulerDeps) {

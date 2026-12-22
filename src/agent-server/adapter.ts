@@ -6,6 +6,7 @@ export type StartSpec = {
   profile: Profile; cliPath: string; agentDir: string; sessionDir: string; sessionId: string;
   cwd: string; allowedRoots: string[]; guardPath: string;
   prompts?: string; // chat sessions: the platform's prompt blocks written into the prompt file, plus "tools" when one of its tools is loaded, with their versions ("lot@1;material@1;tools@1"); absent when there is none. Goes into every usage line of the session
+  system?: string; // chat sessions: hash of the profile's own system prompt (system-prompt.ts); absent when it has none. Goes into every usage line like prompts
   writeRoots?: string[]; // lot wiki runs: write/edit only inside these (AGENT_WRITE_ROOTS); absent: chat sessions, unchanged
   fileWriteRoots?: string[]; // chat sessions: write/edit only inside these (AGENT_FILE_WRITE_ROOTS); bash and MCP unaffected
   unconfined?: true; // a free profile's session where the server allows it (decided only in confinement.ts, copied here by session-start.ts): no path guard, every tool; the roots above are not passed
@@ -30,7 +31,9 @@ export type StartSpec = {
   container?: { config: ContainerConfig; mounts: Mount[]; log?: (warning: string) => void }; // log: failed runtime calls
 };
 // One turn's usage: deltas of Pi's session-cumulative totals; inputTokens includes cache read/write. contextPct null: unknown (e.g. right after a compaction).
-export type TurnUsage = { inputTokens: number; outputTokens: number; cost: number; contextPct: number | null };
+export type TurnUsage = { inputTokens: number; outputTokens: number; cost: number; contextPct: number | null;
+  model?: string; // provider/id of the turn's last assistant message; absent when Pi did not say
+};
 export interface AgentHandle {
   send(message: string, onEvent: (e: AgentEvent) => void): Promise<string>; // final answer text; throws on failure
   abort(): Promise<void>;

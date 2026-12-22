@@ -452,8 +452,8 @@ test("usage는 직전 호출 이후의 증가분, 시작 시 누적값은 빼고
   let h = await piAdapter.start(spec);
   try {
     await h.send("one", () => {});
-    assert.deepEqual(await h.usage!(), { inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3 });
-    assert.deepEqual(await h.usage!(), { inputTokens: 0, outputTokens: 0, cost: 0, contextPct: 12.3 }); // nothing since the last call
+    assert.deepEqual(await h.usage!(), { inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3, model: "internal/m" });
+    assert.deepEqual(await h.usage!(), { inputTokens: 0, outputTokens: 0, cost: 0, contextPct: 12.3, model: "internal/m" }); // nothing since the last call
     await h.send("two", () => {});
     await h.send("three", () => {});
     assert.equal((await h.usage!())!.inputTokens, 200);
@@ -461,7 +461,7 @@ test("usage는 직전 호출 이후의 증가분, 시작 시 누적값은 빼고
   h = await piAdapter.start(spec); // respawn: the 3 inherited turns are in the start baseline
   try {
     await h.send("four", () => {});
-    assert.deepEqual(await h.usage!(), { inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3 });
+    assert.deepEqual(await h.usage!(), { inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3, model: "internal/m" });
   } finally { await h.stop(); }
 });
 
@@ -477,7 +477,7 @@ test("실제 Pi: usage는 턴별 증가분(모델 서버가 준 토큰·cost 단
   const m = await startFakeModel();
   const spec = await realSpec(m);
   writeFileSync(path.join(spec.agentDir, "models.json"), JSON.stringify({ providers: { internal: { baseUrl: m.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake", cost: { input: 2, output: 10, cacheRead: 0, cacheWrite: 0 } }] } } }));
-  const want = { inputTokens: 10, outputTokens: 10, cost: 0.00012 }; // fake-model reports 10/10 per answer
+  const want = { inputTokens: 10, outputTokens: 10, cost: 0.00012, model: "internal/fake" }; // fake-model reports 10/10 per answer
   let h = await piAdapter.start(spec);
   try {
     for (const msg of ["hello", "again"]) {
@@ -501,7 +501,7 @@ test("M1: 시작 때 기준값을 못 읽으면 첫 턴 뒤에 기준을 잡고 
     await h.send("one", () => {});
     assert.equal(await h.usage!(), null); // baseline taken now
     await h.send("two", () => {});
-    assert.deepEqual(await h.usage!(), { inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3 });
+    assert.deepEqual(await h.usage!(), { inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3, model: "internal/m" });
     assert.equal(warnings.length, 1);
     assert.match(warnings[0], /no stats baseline/);
   } finally { await h.stop(); }

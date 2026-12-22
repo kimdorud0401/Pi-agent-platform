@@ -11,6 +11,7 @@ import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { createGeneration, readLease, renewLease } from "../../src/shared/lease.ts";
 import { createLibrary } from "../../src/shared/library.ts";
 import type { Category } from "../../src/shared/library.ts";
+import { PLATFORM_PROMPTS } from "../../src/shared/prompt-versions.ts";
 import { paths } from "../../src/shared/paths.ts";
 import { extraForbidden, parseExtraRoots } from "../../src/shared/extra-paths.ts";
 
@@ -803,7 +804,7 @@ test("실제 Pi: set_model 뒤 프로세스를 멈췄다 다시 띄워도 고른
   const { startFakeModel } = await import("../fixtures/fake-model.mjs");
   const fm = await startFakeModel();
   try {
-    const { mk, prof } = setup();
+    const { mk, prof, p } = setup();
     writeFileSync(path.join(prof, "agent", "models.json"), JSON.stringify({ providers: { internal: { baseUrl: fm.baseUrl, api: "openai-completions", apiKey: "dummy", models: [{ id: "fake" }, { id: "fake2" }] } } }));
     const m1 = mk("s1", { cliPathFor: () => process.env.PI_CLI! });
     await m1.start();
@@ -813,6 +814,11 @@ test("실제 Pi: set_model 뒤 프로세스를 멈췄다 다시 띄워도 고른
     await m1.setModel("p1", s.id, "internal/fake2");
     await m1.send("p1", s.id, "again");
     assert.equal(fm.lastBody().model, "fake2");
+    // the answers' own timestamps fall inside their turn, so a rating after a reload finds its model (gateway/feedback.ts)
+    await m1._usageFlush();
+    const lines = readdirSync(p.usageDir).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readFileSync(path.join(p.usageDir, f), "utf8").trim().split("\n").map((l) => JSON.parse(l)));
+    const answers = (await m1.history("p1", s.id)).filter((x: any) => x.role === "assistant") as any[];
+    assert.deepEqual(answers.map((x) => lines.filter((l) => Date.parse(l.startedAt) <= x.timestamp && x.timestamp <= Date.parse(l.at)).map((l) => l.model)), [["internal/fake"], ["internal/fake2"]]);
     await m1.stop(); // the process goes away
     const m2 = mk("s2", { cliPathFor: () => process.env.PI_CLI! });
     await m2.start();
@@ -842,9 +848,11 @@ test("턴이 끝나면 usage/<월>-<서버>.jsonl에 한 줄(프로파일·세�
   assert.deepEqual(files, [`${new Date().toISOString().slice(0, 7)}-host_8081.jsonl`]);
   const lines = readFileSync(path.join(p.usageDir, files[0]), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(lines.length, 3);
-  const { at, ...rest } = lines[0];
+  const { at, startedAt, ...rest } = lines[0];
   assert.ok(Math.abs(Date.parse(at) - Date.now()) < 60_000);
-  assert.deepEqual(rest, { profile: "p1", sessionId: s.id, subject: "홍길동", inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3, prompts: "lot@1;material@1;tools@1" });
+  assert.ok(startedAt <= at && lines[1].startedAt >= at); // the turns of a session do not overlap
+  assert.deepEqual(lines.map((l) => l.failed), [undefined, true, undefined]);
+  assert.deepEqual(rest, { profile: "p1", sessionId: s.id, subject: "홍길동", inputTokens: 100, outputTokens: 10, cost: 0.001, contextPct: 12.3, model: "internal/fake", prompts: "lot@1;material@1;tools@1", platform: PLATFORM_PROMPTS });
   assert.ok(lines.every((l) => l.prompts === "lot@1;material@1;tools@1")); // 그 턴이 돈 고정 글과 버전 (확인 카드 도구가 실려 tools도 있다)
   assert.deepEqual(lines.map((l) => l.subject), ["홍길동", "-", "-"]);
   assert.equal((await m.get("p1", s.id)).contextPct, 12.3);
@@ -1408,4 +1416,34 @@ test("relay 없이 만든 관리자: subscriptionRefs가 없는 프로파일은 
   let owned = 0;
   assert.equal((await m.send("p1", s.id, "a", { onOwned: () => void owned++ })).text, "echo: a");
   assert.equal(owned, 1);
+});
+
+test("시스템 프롬프트의 글은 서로 다른 것마다 한 부 남고 사용량 줄에 그 지문이 적힌다", async () => {
+  const { mk, p } = setup();
+  const m = mk("host:8081");
+  await m.start();
+  const agent = path.join(p.profileDir("p1"), "agent"), kept = path.join(p.usageDir, "system-prompts");
+  const turn = async () => { const s = await m.create(plain()); await m.send("p1", s.id, "hi", { screen: true }); };
+  await turn(); // no system prompt
+  writeFileSync(path.join(agent, "SYSTEM.md"), "첫 글\n");
+  await turn(); await turn();
+  writeFileSync(path.join(agent, "SYSTEM.md"), "고친 글");
+  await turn();
+  await m._usageFlush();
+  const file = readdirSync(p.usageDir).find((f) => f.endsWith(".jsonl"))!;
+  const lines = readFileSync(path.join(p.usageDir, file), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.ok(lines.every((l) => l.screen === true));
+  const [none, a, a2, b] = lines.map((l) => l.system);
+  assert.equal(none, undefined);
+  assert.match(a, /^[0-9a-f]{12}$/);
+  assert.equal(a2, a);
+  assert.notEqual(b, a);
+  assert.deepEqual(readdirSync(kept).sort(), [`${a}.json`, `${b}.json`].sort());
+  const text = JSON.parse(readFileSync(path.join(kept, `${a}.json`), "utf8"));
+  assert.equal(text.system, "첫 글"); // the profile's own text, without the platform's blocks
+  assert.equal(text.append, undefined);
+  // a folder that cannot be written costs the copy, not the session
+  rmSync(kept, { recursive: true }); writeFileSync(kept, "not a folder");
+  await turn();
+  await m.stop();
 });

@@ -170,6 +170,7 @@ class PiHandle implements AgentHandle {
   private exitWaiters = new Set<() => void>();
 
   lastStop?: string; // stopReason of the last assistant message of the latest send
+  private lastModel?: string; // provider/id of the latest send's last assistant message
   exitDetail?: string;
 
   // Tool calls in flight (code_at, code_pr, run_script, delegate; controller -> request id); an entry leaves the map exactly when its one response is written or dropped.
@@ -247,6 +248,7 @@ class PiHandle implements AgentHandle {
     const emit = (e: AgentEvent) => safe(() => onEvent(e));
     let lastStop: string | undefined, lastError: string | undefined, lastEmpty = false;
     this.lastStop = undefined;
+    this.lastModel = undefined;
     this.abortAsked = false;
     let settle!: () => void, fail!: (e: Error) => void;
     const settled = new Promise<void>((res, rej) => { settle = res; fail = rej; });
@@ -265,6 +267,8 @@ class PiHandle implements AgentHandle {
       }
       else if (ev.type === "message_end" && ev.message?.role === "assistant") {
         lastStop = ev.message.stopReason ?? "";
+        const { provider, model } = ev.message;
+        this.lastModel = typeof provider === "string" && provider && typeof model === "string" && model ? `${provider}/${model}` : undefined;
         lastError = typeof ev.message.errorMessage === "string" ? this.mask(ev.message.errorMessage).slice(0, 500) : undefined;
         const c = ev.message.content;
         lastEmpty = Array.isArray(c) && !c.some((x: any) => x?.type === "text" && typeof x.text === "string" && x.text.trim());
@@ -388,7 +392,7 @@ class PiHandle implements AgentHandle {
     }
     this.base = s.t;
     const d = (k: keyof Totals) => Math.max(0, s.t[k] - b[k]);
-    return { inputTokens: d("input"), outputTokens: d("output"), cost: Math.round(d("cost") * 1e9) / 1e9, contextPct: s.pct };
+    return { inputTokens: d("input"), outputTokens: d("output"), cost: Math.round(d("cost") * 1e9) / 1e9, contextPct: s.pct, ...(this.lastModel ? { model: this.lastModel } : {}) };
   }
 
   stop(graceMs?: number) { return this.proc.stop(graceMs); }

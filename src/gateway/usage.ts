@@ -10,14 +10,13 @@ const MAX_KEYS = 5000;
 const OTHER = "(기타)";
 export const num =(x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
 
-export async function readUsage(dir: string, q: { from: string; to: string; groupBy: "profile" | "subject"; readCap?: number }): Promise<{ rows: UsageRow[]; total: Omit<UsageRow, "key">; truncated: boolean }> {
-  const cap = q.readCap ?? READ_CAP;
+// Every line of the UTC days from..to, file by file; true when a file was larger than cap (only its tail is read).
+export async function eachUsage(dir: string, from: string, to: string, fn: (line: any) => void, cap = READ_CAP): Promise<boolean> {
   const names = await readdir(dir).catch((e) => { if (e?.code === "ENOENT") return [] as string[]; throw e; });
-  const rows = new Map<string, UsageRow>();
   let truncated = false;
   for (const n of names) {
     const m = NAME.exec(n);
-    if (!m || m[1] < q.from.slice(0, 7) || m[1] > q.to.slice(0, 7)) continue;
+    if (!m || m[1] < from.slice(0, 7) || m[1] > to.slice(0, 7)) continue;
     const file = join(dir, n);
     let text: string;
     try {
@@ -38,17 +37,27 @@ export async function readUsage(dir: string, q: { from: string; to: string; grou
       try { e = JSON.parse(l); } catch { continue; }
       if (!e || typeof e.at !== "string") continue;
       const d = e.at.slice(0, 10);
-      if (d < q.from || d > q.to) continue;
-      let key = typeof e[q.groupBy] === "string" && e[q.groupBy] ? e[q.groupBy] : "-";
-      let r = rows.get(key);
-      if (!r && rows.size >= MAX_KEYS) { truncated = true; key = OTHER; r = rows.get(key); }
-      if (!r) rows.set(key, (r = { key, turns: 0, inputTokens: 0, outputTokens: 0, cost: 0 }));
-      r.turns++;
-      r.inputTokens += num(e.inputTokens);
-      r.outputTokens += num(e.outputTokens);
-      r.cost += num(e.cost);
+      if (d < from || d > to) continue;
+      fn(e);
     }
   }
+  return truncated;
+}
+
+export async function readUsage(dir: string, q: { from: string; to: string; groupBy: "profile" | "subject"; readCap?: number }): Promise<{ rows: UsageRow[]; total: Omit<UsageRow, "key">; truncated: boolean }> {
+  const rows = new Map<string, UsageRow>();
+  let full = false;
+  const cut = await eachUsage(dir, q.from, q.to, (e) => {
+    let key = typeof e[q.groupBy] === "string" && e[q.groupBy] ? e[q.groupBy] : "-";
+    let r = rows.get(key);
+    if (!r && rows.size >= MAX_KEYS) { full = true; key = OTHER; r = rows.get(key); }
+    if (!r) rows.set(key, (r = { key, turns: 0, inputTokens: 0, outputTokens: 0, cost: 0 }));
+    r.turns++;
+    r.inputTokens += num(e.inputTokens);
+    r.outputTokens += num(e.outputTokens);
+    r.cost += num(e.cost);
+  }, q.readCap);
+  const truncated = cut || full;
   const round = (c: number) => Math.round(c * 1e6) / 1e6;
   const list = [...rows.values()].sort((a, b) => b.cost - a.cost || b.inputTokens - a.inputTokens);
   const total = list.reduce((t, r) => ({ turns: t.turns + r.turns, inputTokens: t.inputTokens + r.inputTokens, outputTokens: t.outputTokens + r.outputTokens, cost: t.cost + r.cost }), { turns: 0, inputTokens: 0, outputTokens: 0, cost: 0 });

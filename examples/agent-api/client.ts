@@ -26,6 +26,7 @@ export type MessageRequest = {
 export type MessageReply<T = unknown> = {
   text: string;                               // 답 전체
   structured?: T;                             // 프로파일에 responseSchema가 있을 때만: 그 스키마에 맞춘 JSON
+  at?: number;                                // 턴이 끝난 서버 시각(ms). 답 평가를 보낼 때 answerAt으로 되돌려 준다
   contextPct?: number | null;                 // 모델 문맥 사용률(%)
   usage?: { input: number; output: number };  // 이 차례에 쓴 토큰
 };

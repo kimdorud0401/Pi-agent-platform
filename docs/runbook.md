@@ -797,6 +797,7 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 - **지문:** 글마다 정해 둔 기준 입력으로 글을 만들어 SHA-256을 구하고, 버전과 함께 `tools/prompts/baseline.json`에 적어 둡니다. `npm test`(`test/shared/prompt-fingerprints.test.ts`)와 `npm run prompts:check`가 지금 코드의 글을 이 기준선과 견줍니다.
 - **글을 고칠 때:** 그 글의 버전을 1 올리고 `npm run prompts:record`를 돌립니다. 버전을 올리지 않고 글만 고치면 `<이름>: the text changed but its version is still <버전>. Raise <이름> in src/shared/prompt-versions.ts, then run "npm run prompts:record".`로 실패합니다. 버전만 올리고 기록하지 않으면 `<이름>: version <버전> is not recorded yet (baseline has <이전 버전>). Run "npm run prompts:record".`입니다. 기록 명령은 버전을 올리지 않은 글 변경과 버전 내리기를 거절합니다.
 - **세션이 받은 글:** 에이전트 서버는 세션을 시작할 때 붙인 묶음의 이름과 버전을 붙인 순서대로 꼬리표로 만들고, 플랫폼 도구(`ask_user`, `delegate`, `run_script`, `code_at`)가 하나라도 실리면 끝에 `tools`를 더합니다(`StartSpec.prompts`, 예: `lot@1;extraPaths@1;material@1;tools@1`). 이 꼬리표는 그 세션의 사용량 줄마다 `prompts`로 실립니다(11장의 사용량). 위키 실행의 줄은 `wiki@<버전>`입니다. 글을 고쳐 버전을 올린 뒤의 턴 수, 토큰, 비용을 앞의 것과 견주려면 `usage/*.jsonl`을 `prompts`로 나눠 셉니다.
+- **플랫폼 글의 판 번호:** 사용량 줄의 `platform`은 `review`와 `wiki`를 뺀 모든 글의 버전을 더한 수입니다(`PLATFORM_PROMPTS`). 꼬리표는 lot이 있는지 같은 세션의 모양에 따라 달라지므로, 답 평가는 이 번호로 묶습니다. 버전은 올리기만 하고 글은 더하기만 하므로 글이 바뀔 때마다 커집니다. 글을 없애면 이 규칙이 깨지니 그때는 다른 글의 버전을 올려 합이 줄지 않게 합니다.
 - **꼬리표가 말하지 않는 것:** 리뷰 요청 글(`review`)의 버전은 실리지 않습니다. 그 글은 리뷰 연결 서비스가 메시지로 보내므로 에이전트 서버는 어느 턴이 리뷰인지 모릅니다. 관리 화면의 사용량 표와 `GET /v1/admin/usage`는 지금처럼 프로파일과 사용자로만 묶고, `prompts`로는 묶지 않습니다. 프로파일의 `SYSTEM.md`가 바뀐 것도 꼬리표에 드러나지 않습니다.
 - **이것이 알려 주지 않는 것:** 지문은 글이 모르는 사이에 바뀌지 않았다는 것만 보장합니다. 바뀐 글이 더 나은지는 재지 않습니다(평가 묶음이 없습니다).
 
@@ -1837,15 +1838,21 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 ### 참고: 답 평가
 
-- 채팅 답마다 복사 단추 옆의 좋아요·싫어요 단추로 사용자가 평가를 남깁니다(싫어요는 한 줄 의견을 적을 수 있습니다).
-- 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 씁니다: `{at, subject, profile, id, rating, comment?, question?, answer?}`. 의견, 질문, 답은 각각 앞 200자까지입니다. 파일에 쓰지 못하면(폴더 없음, 권한, 디스크 가득 참) 503 `feedback store unavailable`로 답하고 화면에 그 오류가 보이며, 관문 로그에 경고 한 줄 `feedback write failed (<오류 코드>)`(예: `ENOENT`, `EACCES`)이 남습니다. 로그에는 오류 코드만 있고 평가 내용(의견, 질문, 답)과 경로는 없습니다.
-- 답을 가리키는 메시지 id가 없어 발췌로 구분하고, 눌렀던 표시는 새로고침하면 사라집니다.
-- 400일이 지난 파일은 시작할 때와 하루마다 지웁니다.
-- 관리 화면 **답 평가**(`GET /v1/admin/feedback?from&to&rating&limit`, 기본 최근 30일·200건, 최대 366일·1000건)에서 평가 수와 목록을 봅니다. MCP 도구로는 열지 않습니다.
+- 채팅 답마다 복사 단추 옆의 좋아요·싫어요 단추로 사용자가 평가를 남깁니다. 싫어요는 이유(사실이 틀림, 근거가 없음, 자료를 못 찾음, 질문을 잘못 이해함, 너무 느림, 기타. 여러 개 가능)와 한 줄 의견을 덧붙일 수 있고, 둘 다 선택입니다.
+- 관문이 `POST /v1/sessions/<프로파일>/<id>/feedback`을 받아 세션 소유자(또는 관리자)인지 확인한 뒤 `<NFS>/agent/feedback/<YYYY-MM-DD>-<호스트이름-포트>.jsonl`에 한 줄씩 씁니다: `{at, subject, profile, id, rating, reasons?, comment?, question?, answer?, answerAt?}`. 의견, 질문, 답은 각각 앞 200자까지입니다. `reasons`는 `wrong`, `no_source`, `not_found`, `misread`, `slow`, `other`이고 좋아요와 함께 보내면 400 `reasons go with a down rating`입니다. 파일에 쓰지 못하면(폴더 없음, 권한, 디스크 가득 참) 503 `feedback store unavailable`로 답하고 화면에 그 오류가 보이며, 관문 로그에 경고 한 줄 `feedback write failed (<오류 코드>)`(예: `ENOENT`, `EACCES`)이 남습니다. 로그에는 오류 코드만 있고 평가 내용(의견, 질문, 답)과 경로는 없습니다.
+- **그 답의 설정:** 평가 줄에는 모델이나 프롬프트를 적지 않습니다. 화면은 답의 시각(`answerAt`)만 보내고, 관리 화면이 읽을 때 관문이 사용량 줄에서 그 시각이 `startedAt`과 `at` 사이에 드는 턴을 찾아 모델과 프롬프트 버전을 붙입니다. 맞는 턴이 없으면 추측하지 않고 **설정 모름**입니다.
+- **프롬프트 버전:** 프로파일의 시스템 프롬프트(`SYSTEM.md`, `APPEND_SYSTEM.md`)의 지문과 플랫폼 글의 판 번호(3장 "참고: 프롬프트 버전과 지문")입니다. 스킬과 도구 배정은 들어가지 않습니다. 에이전트 서버가 세션을 시작할 때 처음 보는 글을 `<NFS>/agent/usage/system-prompts/<지문 12자>.json`에 한 부 남깁니다(`{at, system?, append?}`, 자동으로 지우지 않음). 쓰지 못하면 경고 `system prompt <지문> not kept: <오류 코드>`를 남기고 세션은 그대로 시작합니다. 심볼릭 링크인 파일은 지문만 적고 글은 남기지 않습니다.
+- 눌렀던 단추의 표시는 새로고침하면 사라집니다.
+- 400일이 지난 평가 파일은 관문이 시작할 때와 하루마다 지웁니다.
+- 관리 화면 **답 평가**(`GET /v1/admin/feedback?from&to&rating&group&limit`, 기본 최근 30일·200건, 최대 366일·1000건)의 위쪽 표는 프로파일, 모델, 프롬프트 버전마다 한 줄이고 답 수, 평가 수, 좋아요 비율, 가장 많은 싫어요 이유를 보여 줍니다. **평가 보기**를 누르면 아래 목록이 그 설정의 평가만 보여 주고, 지문을 누르면 그때의 시스템 프롬프트를 읽습니다(`GET /v1/admin/system-prompts/<지문>`, 없으면 404 `system prompt not kept`).
+  - 한 사람이 같은 답을 다시 평가하면 마지막 것만 셉니다. 앞의 것도 목록에는 남고 "바뀜"이라고 나옵니다.
+  - **답 수**는 화면에 로그인해서 보낸 턴 가운데 답이 나온 것입니다. 인증키, 메신저, 예약, PR 리뷰, 위키 실행의 턴은 세지 않습니다.
+  - 평가가 10건 미만이면 비율을 흐리게 하고 "표본 적음"이라고 적습니다.
+- MCP 도구로는 열지 않습니다. 알아 둘 위험은 `docs/feedback-cautions.md`에 있습니다.
 
 ### 참고: 사용량
 
-- 에이전트 서버는 턴(채팅이나 API 메시지 한 번)이 끝날 때마다 Pi에 `get_session_stats`를 물어, 직전 턴의 증가분을 `<NFS>/agent/usage/<YYYY-MM>-<서버 id>.jsonl`에 한 줄 `{"at","profile","sessionId","subject","inputTokens","outputTokens","cost","contextPct","prompts"?}`로 덧붙입니다. `prompts`는 그 턴이 돈 플랫폼 고정 글과 버전의 꼬리표(예: `lot@1;material@1;tools@1`, 위키 실행은 `wiki@1`)이고, 고정 글이 하나도 없는 세션의 줄에는 없습니다(3장 "참고: 프롬프트 버전과 지문"). 2026-12-18 전에 쓴 줄에도 없습니다. 월은 UTC이고, 서버 id의 `:` 등은 `_`로 바뀌며, 서버마다 파일이 따로입니다.
+- 에이전트 서버는 턴(채팅이나 API 메시지 한 번)이 끝날 때마다 Pi에 `get_session_stats`를 물어, 직전 턴의 증가분을 `<NFS>/agent/usage/<YYYY-MM>-<서버 id>.jsonl`에 한 줄 `{"at","profile","sessionId","subject","inputTokens","outputTokens","cost","contextPct","model"?,"prompts"?,"system"?,"platform"?,"startedAt"?,"failed"?,"screen"?}`로 덧붙입니다. `model`은 그 턴의 마지막 답을 쓴 모델, `system`은 프로파일 시스템 프롬프트의 지문, `platform`은 플랫폼 글의 판 번호, `startedAt`은 턴이 시작한 시각, `failed`는 답 없이 끝난 턴, `screen`은 화면에 로그인해서 보낸 턴의 표시입니다(위 "참고: 답 평가"가 씁니다. 위키 실행의 줄에는 `model`만 있습니다). `prompts`는 그 턴이 돈 플랫폼 고정 글과 버전의 꼬리표(예: `lot@1;material@1;tools@1`, 위키 실행은 `wiki@1`)이고, 고정 글이 하나도 없는 세션의 줄에는 없습니다(3장 "참고: 프롬프트 버전과 지문"). 2026-12-18 전에 쓴 줄에도 없습니다. 월은 UTC이고, 서버 id의 `:` 등은 `_`로 바뀌며, 서버마다 파일이 따로입니다.
 - Pi가 주는 값은 세션 누적이라(다시 띄운 세션은 이전 턴의 누적을 물려받습니다) 프로세스가 뜰 때의 누적값을 빼서 턴별 값으로 만듭니다.
 - `inputTokens`에는 캐시 읽기·쓰기 토큰이 들어가고, 자동 요약 호출의 토큰도 그 턴에 들어갑니다.
 - 모델 오류로 끝난 턴도 쓴 만큼 기록합니다. 시간 초과로 끝난 턴도 중단 뒤 프로세스가 살아 있으면 기록합니다. 프로세스 종료로 끝난 턴(또는 중단이 안 돼 프로세스를 내린 턴)은 기록하지 않습니다.

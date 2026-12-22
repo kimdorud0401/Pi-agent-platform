@@ -14,6 +14,7 @@ import { loadProfile } from "../shared/profile.ts";
 import type { AgentEvent, SessionMeta } from "../shared/types.ts";
 import type { AgentAdapter, StartSpec, TurnUsage } from "./adapter.ts";
 import { appendUsage } from "./usage.ts";
+import { PLATFORM_PROMPTS } from "../shared/prompt-versions.ts";
 import type { UsageLine } from "./usage.ts";
 import { cleanupContainers, WRAPPED_SECRETS } from "./container.ts";
 import { createConfinement } from "./confinement.ts";
@@ -64,7 +65,7 @@ type Held = {
   ops: number; counted: boolean; reserving: boolean; noRelease: boolean; dead: boolean; dropP?: Promise<void>;
   metaQ?: Promise<unknown>; // serializes meta.json read-modify-writes; never rejects
   uploadQ?: Promise<unknown>; // serializes uploads, so two cannot both pass the limit check; never rejects
-  prompts?: string; // StartSpec.prompts of the process now running, for the usage lines
+  texts?: Pick<UsageLine, "prompts" | "system">; // of the process now running (StartSpec), for the usage lines
 };
 
 // What an attached client gets (attach()): gap (the log's head was dropped), the turn's events, end (the turn settled).
@@ -319,7 +320,7 @@ export class SessionManager {
     const lease = await this.leases.acquire(file, this.cfg.addr, () => void this.drop(h, 0)).catch(() => null); // lost: no grace for the process
     if (!lease) throw new NotOwnerError((await readLease(file).catch(() => null))?.addr ?? "");
     const h: Held = { key, profile, id, file, lease, ops: 0, counted: false, reserving: false, noRelease: false, dead: false };
-    h.runner = new SessionRunner(this.adapter, async () => { const spec = await this.makeSpec(h.profile, h.id); h.prompts = spec.prompts; return spec; }, {
+    h.runner = new SessionRunner(this.adapter, async () => { const spec = await this.makeSpec(h.profile, h.id); h.texts = { ...(spec.prompts ? { prompts: spec.prompts } : {}), ...(spec.system ? { system: spec.system } : {}) }; return spec; }, {
       onActive: () => { this.active++; h.counted = true; this.unreserve(h); },
       onIdle: () => { this.active--; h.counted = false; if (h.ops === 0) void this.drop(h); },
     });
@@ -611,15 +612,18 @@ export class SessionManager {
     return this.use(profile, id, true, async (h) => {
       opts.onOwned?.(); // this server holds the lease: a hand-off from the gateway is for us
       // Queued before any read, so turns reach the agent in the order the requests came; the reads run when the turn starts, so they are current.
-      let meta!: SessionMeta;
+      let meta!: SessionMeta, startedAt: string | undefined, at: string | undefined;
       const prepare = async () => {
+        startedAt = new Date().toISOString();
         begin(); // the turn is the session's current one from here (the runner calls prepare first)
         const [m, prof] = await Promise.all([this.get(profile, id), loadProfile(this.p, profile)]);
         meta = m;
         return m.lot && prof.attachLotSummary ? await lotSummary(this.p.lotOut(m.lot)) : opts.summaryFile;
       };
-      const onUsage = (u: TurnUsage) => this.recordUsage({ at: new Date().toISOString(), profile, sessionId: id, subject: opts.subject ?? "-", ...u, ...(h.prompts ? { prompts: h.prompts } : {}) });
+      const onUsage = (u: TurnUsage, failed: boolean) => this.recordUsage({ at: (at = new Date().toISOString()), profile, sessionId: id, subject: opts.subject ?? "-", ...u, ...h.texts, platform: PLATFORM_PROMPTS,
+        ...(startedAt ? { startedAt } : {}), ...(failed ? { failed: true as const } : {}), ...(opts.screen ? { screen: true as const } : {}) });
       const r = await this.runnerOf(h).send(message, { ...opts, prepare, onUsage });
+      if (at) r.at = at;
       try {
         // contextPct null (just compacted) clears the old value: a stale high percentage would keep warning.
         // An unnamed session takes its first message as name.

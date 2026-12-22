@@ -227,7 +227,7 @@ test("통합: 실제 SessionManager와 fake-pi로 세션 생성 후 메시지", 
     const r = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "hello" });
     assert.equal(r.statusCode, 200);
     const ev = sse(r.body);
-    assert.deepEqual({ ...ev.at(-1), usage: undefined }, { type: "done", text: "echo: hello", contextPct: 12.3, usage: undefined }); // done carries the context %
+    assert.deepEqual({ ...ev.at(-1), usage: undefined, at: undefined }, { type: "done", text: "echo: hello", contextPct: 12.3, usage: undefined, at: undefined }); // done carries the context %
     assert.ok(ev.some((e) => e.type === "text"));
     // x-caller-subject becomes the usage line's subject; without it "-"
     const anon = await post(app, `/internal/sessions/p1/${id}/messages`, { message: "again" }, { "x-internal-token": TOKEN });

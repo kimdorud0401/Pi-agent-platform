@@ -208,7 +208,7 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
 
   // ?noWait=1: an agent's call (gateway AGENT_CALL_HEADER); a busy session answers 409 instead of queueing it.
   // ?cards=1: the client takes confirmation cards in this turn (a query, not a body field: an older agent server refuses unknown body fields).
-  app.post<{ Params: P; Body: { message: string; timeoutSec?: number }; Querystring: { noWait?: string; cards?: string } }>(
+  app.post<{ Params: P; Body: { message: string; timeoutSec?: number }; Querystring: { noWait?: string; cards?: string; screen?: string } }>(
     "/internal/sessions/:profile/:id/messages", { schema: { body: messageBody } }, async (req, reply: FastifyReply) => {
       names(req.params);
       const sub = req.headers[HANDOFF_HEADER]; // the access token for subscription models; never logged, handed over only once this server owns the session
@@ -231,10 +231,10 @@ export function buildAgentServer(manager: Manager, internalToken: string, opts: 
       const ping = setInterval(() => { begin(); if (!closed) raw.write(": ping\n\n"); }, opts.pingMs ?? 15_000);
       try {
         const r = await manager.send(req.params.profile, req.params.id, req.body.message, {
-          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), ...(req.query.noWait === "1" ? { noWait: true } : {}), ...(req.query.cards === "1" ? { cards: true } : {}), subject, onOwned, // The adapter's own done/error (prompt reached the agent; the runner's error for a turn aborted before that) only open the stream; the one terminal event is written below.
+          ...(req.body.timeoutSec ? { timeoutSec: req.body.timeoutSec } : {}), ...(req.query.noWait === "1" ? { noWait: true } : {}), ...(req.query.cards === "1" ? { cards: true } : {}), ...(req.query.screen === "1" ? { screen: true } : {}), subject, onOwned, // The adapter's own done/error (prompt reached the agent; the runner's error for a turn aborted before that) only open the stream; the one terminal event is written below.
           onEvent: (e: AgentEvent) => (e.type === "done" || e.type === "error" ? begin() : emit(e)),
         });
-        emit({ type: "done", text: r.text, ...(r.structured !== undefined ? { structured: r.structured } : {}), ...(r.usage ? { contextPct: r.usage.contextPct, usage: { input: r.usage.inputTokens, output: r.usage.outputTokens } } : {}) });
+        emit({ type: "done", text: r.text, ...(r.at ? { at: Date.parse(r.at) } : {}), ...(r.structured !== undefined ? { structured: r.structured } : {}), ...(r.usage ? { contextPct: r.usage.contextPct, usage: { input: r.usage.inputTokens, output: r.usage.outputTokens } } : {}) });
       } catch (err: any) {
         if (!started) throw err; // nothing sent yet: a normal JSON error
         const { status, body } = bodyOf(err);

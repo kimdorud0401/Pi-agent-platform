@@ -21,7 +21,7 @@ export type AgentEvent =
   | { type: "card"; id: string; state: "answered"; answers: { picked: number[]; text: string }[] }
   | { type: "card"; id: string; state: "approved" | "no_answer" | "cancelled" }
   | { type: "card"; id: string; state: "rejected"; reason: string }
-  | { type: "done"; text: string; contextPct?: number | null }
+  | { type: "done"; text: string; at?: number; contextPct?: number | null }
   | { type: "error"; message: string };
 // chat comes only from the user store (cookie logins); false blocks every /v1 route but /v1/admin/*.
 export type Caller = { subject: string; profiles: string[]; admin: boolean; chat?: boolean };

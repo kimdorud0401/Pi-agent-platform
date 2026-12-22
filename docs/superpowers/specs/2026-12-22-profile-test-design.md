@@ -1,6 +1,6 @@
 # 프로파일 시험
 
-날짜: 2026-12-22. 상태: 설계 확인 대기, 구현 전. 용어는 `GLOSSARY.md` "답의 품질"을 따릅니다.
+날짜: 2026-12-22. 상태: 승인됨. 1단계(문항 관리) 구현됨, 2·3단계는 구현 전. 용어는 `GLOSSARY.md` "답의 품질"을 따릅니다.
 
 ## 목적
 
@@ -77,9 +77,10 @@ MCP가 배정된 프로파일은 그 도구가 읽기만 하는지 알 수 없�
 
 ## 경로
 
-모두 관리자 전용이고 이름은 구현하면서 확정합니다.
+모두 관리자 전용입니다. 실행 경로의 이름은 구현하면서 확정합니다.
 
 - `GET`·`POST /v1/admin/profile-tests`, `GET`·`PUT`·`DELETE /v1/admin/profile-tests/:id`: 묶음
+- `POST /v1/admin/profile-tests/:id/items`, `PUT`·`DELETE …/items/:item`: 문항. 묶음을 통째로 저장하지 않으므로 두 관리자가 함께 문항을 더해도 서로 덮어쓰지 않습니다
 - `POST /v1/admin/profile-tests/:id/runs`: 시작, `GET …/runs`·`…/runs/:run`: 결과, `POST …/runs/:run/stop`: 멈춤, `PUT …/runs/:run/marks`: 사람 채점
 
 일반 사용자의 경로, 스트림, MCP 도구는 바뀌지 않습니다. 화면은 웹과 앱에 모두 넣습니다.

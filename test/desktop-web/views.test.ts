@@ -11,13 +11,13 @@ test("views: 주소의 #이름으로 화면을 연다. 관리자가 아니면 �
   assert.equal(fromHash("", true), "chat");
 });
 
-test("views: 관리 탭은 열여덟 화면을 한 번씩 묶는다(Pi 버전은 앱에서만)", () => {
+test("views: 관리 탭은 열아홉 화면을 한 번씩 묶는다(Pi 버전은 앱에서만)", () => {
   const admin = GROUPS.flatMap(([, vs]) => vs);
-  assert.equal(admin.length, 18);
-  assert.equal(new Set(admin).size, 18);
+  assert.equal(admin.length, 19);
+  assert.equal(new Set(admin).size, 19);
   assert.deepEqual(groupsFor(true), GROUPS);
   const plain = groupsFor(false).flatMap(([, vs]) => vs);
-  assert.equal(plain.length, 17);
+  assert.equal(plain.length, 18);
   assert.ok(!plain.includes("piVersions"));
   assert.equal(fromHash("#piVersions", true, true), "piVersions");
   assert.equal(fromHash("#piVersions", true), "chat");

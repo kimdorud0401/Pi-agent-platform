@@ -14,6 +14,7 @@ import { profileSecretsStore } from "./profile-env.ts";
 import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
 import { groupStore, registerSessionGroups } from "./session-groups.ts";
+import { registerProfileTests, testStore } from "./profile-tests.ts";
 import { bridgeSender, createScheduler, registerSchedules, scheduleStore, type Scheduler, type SchedulerDeps } from "./schedules.ts";
 import { liveServers } from "./route.ts";
 import { extraForbidden, scriptRootPath } from "../shared/extra-paths.ts";
@@ -484,6 +485,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       if (!ok) { if (n === MAX_FAILS) req.auditEvent = "lockout"; throw fail(403, "wrong password"); }
       fails.delete(id);
     }, subs, extensions);
+    registerProfileTests(v1, { adminOnly, store: testStore(p.profileTestsDir) });
     registerSchedules(v1, {
       adminOnly, store: schedules, scheduler, users: cfg.users, bridge: !!(cfg.bridgeUrl && cfg.bridgeSendToken),
       profileExists: (n) => stat(join(p.profileDir(n), "profile.json")).then((s) => s.isFile(), () => false),

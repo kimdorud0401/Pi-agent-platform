@@ -15,6 +15,7 @@ import { McpServers } from "./admin/McpServers.tsx";
 import { Library as LibraryAdmin } from "./admin/Library.tsx";
 import { CodeRepos } from "./admin/CodeRepos.tsx";
 import { Schedules } from "./admin/Schedules.tsx";
+import { ProfileTests } from "./admin/ProfileTests.tsx";
 import { Library } from "./Library.tsx";
 import { Profiles } from "./admin/Profiles.tsx";
 import { showMenu } from "./library.ts";
@@ -33,11 +34,11 @@ import "./style.css";
 
 export type Me = { subject: string; admin: boolean; profiles: string[]; chat: boolean; hasPassword?: boolean };
 
-const VIEWS = { chat: "채팅", library: "라이브러리", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", settings: "서버 설정", skills: "스킬", extensions: "확장", mcp: "MCP", adminLibrary: "라이브러리", codeRepos: "코드 저장소", schedules: "예약", usage: "사용량", audit: "감사 로그", feedback: "답 평가" } as const;
+const VIEWS = { chat: "채팅", library: "라이브러리", users: "사용자", keys: "인증키", profiles: "프로파일 관리", models: "모델 서버", sessions: "세션", status: "현황", servers: "서버", settings: "서버 설정", skills: "스킬", extensions: "확장", mcp: "MCP", adminLibrary: "라이브러리", codeRepos: "코드 저장소", schedules: "예약", usage: "사용량", audit: "감사 로그", feedback: "답 평가", profileTests: "프로파일 시험" } as const;
 type View = keyof typeof VIEWS;
 // Left menu: chat first, then the admin views in groups (every VIEWS key appears once).
-const GROUPS: [string, View[]][] = [["사용자·접근", ["users", "keys", "audit"]], ["에이전트 설정", ["profiles", "models", "skills", "extensions", "mcp", "adminLibrary", "codeRepos", "schedules"]], ["운영 현황", ["sessions", "servers", "settings", "status", "usage", "feedback"]]];
-const ICON: Record<View, IconName> = { chat: "chat", library: "library", adminLibrary: "library", codeRepos: "folder", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", settings: "servers", skills: "skills", extensions: "mcp", mcp: "mcp", schedules: "clock", usage: "usage", audit: "audit", feedback: "up" };
+const GROUPS: [string, View[]][] = [["사용자·접근", ["users", "keys", "audit"]], ["에이전트 설정", ["profiles", "models", "skills", "extensions", "mcp", "adminLibrary", "codeRepos", "schedules"]], ["운영 현황", ["sessions", "servers", "settings", "status", "usage", "feedback", "profileTests"]]];
+const ICON: Record<View, IconName> = { chat: "chat", library: "library", adminLibrary: "library", codeRepos: "folder", users: "users", keys: "key", profiles: "profiles", models: "models", sessions: "sessions", status: "status", servers: "servers", settings: "servers", skills: "skills", extensions: "mcp", mcp: "mcp", schedules: "clock", usage: "usage", audit: "audit", feedback: "up", profileTests: "audit" };
 // Must match the breakpoints in style.css.
 const PHONE = "(max-width: 720px)", MID = "(min-width: 721px) and (max-width: 1024px)";
 function useMedia(q: string) {
@@ -126,7 +127,7 @@ export function App({ me, onLogout }: { me: Me; onLogout: () => void }) {
         {drawer && open && <div className="scrim" aria-hidden="true" onClick={() => setNavOpen(false)} />}
         <div className="content">
           {view === "library" && me.chat && <main className="admin"><div className="admin-inner"><Library /></div></main>}
-          {me.admin && view !== "chat" && view !== "library" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "settings" ? <ServerSettings /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "extensions" ? <Extensions /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "codeRepos" ? <CodeRepos /> : view === "schedules" ? <Schedules /> :view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
+          {me.admin && view !== "chat" && view !== "library" && <main className="admin"><div className="admin-inner">{view === "users" ? <Users me={me} /> : view === "keys" ? <Keys /> : view === "servers" ? <Servers /> : view === "settings" ? <ServerSettings /> : view === "audit" ? <Audit /> : view === "feedback" ? <FeedbackView /> : view === "profileTests" ? <ProfileTests /> : view === "usage" ? <Usage /> : view === "skills" ? <Skills /> : view === "extensions" ? <Extensions /> : view === "mcp" ? <McpServers /> : view === "adminLibrary" ? <LibraryAdmin /> : view === "codeRepos" ? <CodeRepos /> : view === "schedules" ? <Schedules /> :view === "models" ? <ModelServers /> : view === "sessions" ? <AllSessions /> : view === "status" ? <Status /> : <Profiles />}</div></main>}
           {chat && <main className="main">{session ? <Chat key={session.id} session={session} models={models[profile] ?? []} onMeta={(m) => setSession((s) => (s && s.id === m.id && s.profile === m.profile ? m : s))} /> : <><Orb /><p className="empty">세션을 선택하세요.</p></>}</main>}
         </div>
       </div>

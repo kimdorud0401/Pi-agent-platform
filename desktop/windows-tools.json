@@ -1,0 +1,4 @@
+[
+  { "url": "https://registry.npmjs.org/@vscode/ripgrep-win32-x64/-/ripgrep-win32-x64-1.18.0.tgz", "sha256": "725006b9662fa0f73cb0dc7d62b666524b80cfe125214ca75dab5293ef9e4203", "files": { "bin/rg.exe": "package/bin/rg.exe", "licenses/ripgrep.txt": "package/LICENSE" } },
+  { "url": "https://conda.anaconda.org/conda-forge/win-64/fd-find-10.5.2-h18a1a76_0.conda", "sha256": "f0eba1b1e8033f8a50dda9003045fe6d7914ac2c63eae6ecca40c7a6f5142029", "files": { "bin/fd.exe": "bin/fd.exe", "licenses/fd.txt": "info/licenses/LICENSE-MIT", "licenses/fd-third-party.yml": "info/licenses/THIRDPARTY.yml" } }
+]

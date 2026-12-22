@@ -4522,7 +4522,7 @@ Windows PC나 Linux(RHEL 8) PC 한 대에 설치 파일 하나로 플랫폼을 �
 
 ### 준비물
 
-- Windows 10 이상 64비트, 또는 RHEL 8 이상 64비트(아래 "Linux (RHEL 8)"을 먼저 봅니다). Node.js와 저장소는 필요 없습니다(설치 파일에 Node와 Pi 런타임이 들어 있습니다).
+- Windows 10 이상 64비트, 또는 RHEL 8 이상 64비트(아래 "Linux (RHEL 8)"을 먼저 봅니다). Node.js와 저장소는 필요 없습니다(설치 파일에 Node와 Pi 런타임, Pi의 `grep`·`find` 도구가 쓰는 `rg`와 `fd`가 들어 있습니다. PC에 `rg`와 `fd`가 있으면 그것을 먼저 씁니다). Windows용에는 git이 들어 있지 않습니다.
 - 설치 파일 `MAGENTA-Cowork-Setup-<버전>.exe`(만드는 법은 아래 "설치 파일 만들기"). 관리자 권한은 필요 없습니다.
 - 모델 서버 주소(OpenAI 호환 `.../v1` 등)와 키. 앱에는 모델이 들어 있지 않습니다.
 
@@ -4547,7 +4547,7 @@ Windows PC나 Linux(RHEL 8) PC 한 대에 설치 파일 하나로 플랫폼을 �
 
 - Windows 64비트, Node.js 22.19 이상. 이 PC의 `node.exe`와 그 옆의 npm(`node_modules\npm`, 앱이 Pi 버전을 설치할 때 씁니다)이 그대로 설치 파일에 들어갑니다. npm 폴더의 `npmrc`가 Node 설치 때의 한 줄(`prefix=${APPDATA}\npm`)이 아니면 만들기가 멈춥니다.
 - git과, git으로 받은 저장소. 압축 파일로 받은 폴더에서는 만들 수 없습니다.
-- npm 패키지와 Electron을 받을 수 있는 네트워크.
+- npm 패키지와 Electron, `rg.exe`와 `fd.exe`(`desktop/windows-tools.json`의 `registry.npmjs.org`와 `conda.anaconda.org` 주소. `curl`로 받고 적어 둔 sha256과 다르면 멈춥니다)를 받을 수 있는 네트워크.
 
 저장소 루트에서 실행합니다.
 

@@ -11,6 +11,7 @@ import { lockText, nextVersion, packageText } from "../lib/app-version.mjs";
 import { piPinProblem } from "../lib/pi-pin.mjs";
 import { nodeProblem } from "../lib/portable-node.mjs";
 import { PRUNED_FILES, pruneSubagents } from "../lib/prune-subagents.mjs";
+import { stageWindowsTools } from "./windows-tools.mjs";
 import { neededLibs, stageLinuxParts } from "./linux-parts.mjs";
 
 const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -102,6 +103,10 @@ cpSync(npmSrc, path.join(nodeDir, "node_modules", "npm"), COPY); // with its LIC
 rmSync(path.join(desktop, "dist"), { recursive: true, force: true }); // an earlier build's files must not pass the comparison below
 const list = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(path.join(dir, e.name), base) : [path.relative(base, path.join(dir, e.name))]));
 const env = { ...process.env };
+if (WIN) {
+  console.log("[dist] rg.exe and fd.exe (desktop/windows-tools.json)");
+  try { stageWindowsTools({ desktop, stage }); } catch (e) { die(e.message); }
+}
 let needed = {}; // Linux: what each shipped library and tool asks the loader for
 if (!WIN) {
   console.log("[dist] libraries, tools and fonts for a PC without a package repository (desktop/linux-packages.json)");
@@ -121,7 +126,7 @@ if (!WIN) {
 }
 run("npx", ["--no-install", "electron-builder", ...(WIN ? ["--win", "nsis"] : ["--linux", "rpm"])], desktop, env);
 
-for (const dir of ["platform", "app-web", "bundled", "node", ...(WIN ? [] : ["linux"])]) {
+for (const dir of ["platform", "app-web", "bundled", "node", WIN ? "windows" : "linux"]) {
   const staged = list(path.join(stage, dir)), have = new Set(list(path.join(desktop, "dist", WIN ? "win-unpacked" : "linux-unpacked", "resources", dir)));
   const missing = staged.filter((f) => !have.has(f) && !MAY_BE_MISSING.has(path.basename(f)));
   console.log(`[dist] ${dir} files: stage ${staged.length}, package ${have.size}`);

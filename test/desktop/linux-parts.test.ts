@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 // @ts-expect-error a plain JS module without type declarations
-import { BASE_LIBS, bundledEnv, LIBS, missingLibs } from "../../desktop/lib/linux-parts.mjs";
+import { BASE_LIBS, LIBS, missingLibs } from "../../desktop/lib/linux-parts.mjs";
 
 const desktop = path.resolve(import.meta.dirname, "../../desktop");
 const LINUX = process.platform === "linux";
@@ -17,15 +17,6 @@ test("missingLibs: 넣은 것, 모든 RHEL 8에 있는 것, Electron이 가져�
 test("넣는 라이브러리 이름은 겹치지 않고 기본 라이브러리와도 겹치지 않음", () => {
   assert.equal(new Set(LIBS).size, LIBS.length);
   assert.deepEqual(LIBS.filter((l: string) => BASE_LIBS.has(l)), []);
-});
-
-test("bundledEnv: 넣은 도구는 PATH 맨 뒤, GTK 자료 폴더는 채워졌을 때만 XDG_DATA_DIRS 맨 뒤", () => {
-  const all = () => true, resourcesPath = "/opt/x/resources";
-  const bin = path.join(resourcesPath, "linux", "bin"), share = path.join(resourcesPath, "linux", "share");
-  assert.deepEqual(bundledEnv({ env: { PATH: "/usr/bin" }, resourcesPath, exists: all }), { PATH: `/usr/bin:${bin}`, XDG_DATA_DIRS: `/usr/local/share:/usr/share:${share}` });
-  assert.deepEqual(bundledEnv({ env: {}, resourcesPath, exists: (f: string) => f === bin }), { PATH: `/usr/local/bin:/usr/bin:/bin:${bin}` });
-  assert.equal(bundledEnv({ env: { PATH: "/a", XDG_DATA_DIRS: "/mine" }, resourcesPath, exists: all }).XDG_DATA_DIRS, `/mine:${share}`);
-  assert.deepEqual(bundledEnv({ env: { PATH: "/a" }, resourcesPath, exists: () => false }), {});
 });
 
 test("linux-packages.json: 모두 https의 .rpm이고 sha256이 있음", () => {

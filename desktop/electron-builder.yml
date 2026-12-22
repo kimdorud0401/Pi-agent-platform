@@ -10,6 +10,8 @@ win:
   target: [{ target: nsis, arch: [x64] }]
   signExecutable: false # the exe gets its icon and version info; nothing is signed
   icon: build/icon.png
+  extraResources:
+    - { from: stage/windows, to: windows, filter: ["**/*"] }
 linux:
   target: [{ target: rpm, arch: [x64] }]
   icon: build/icon.png

@@ -1,6 +1,4 @@
 // What the Linux package brings so that a PC without a package repository can install it: libraries, git, rg, fd, xdg-open and fonts (scripts/linux-parts.mjs collects them, linux/link-libs.sh uses them).
-import path from "node:path";
-
 /** Libraries (by the name the loader asks for) a RHEL 8 without a desktop lacks. They come from the packages of linux-packages.json. */
 export const LIBS = ("libasound.so.2 libatk-bridge-2.0.so.0 libatspi.so.0 libatk-1.0.so.0 libavahi-client.so.3 libavahi-common.so.3 libcairo.so.2 libcairo-gobject.so.2 libcups.so.2 libfontconfig.so.1 libfreetype.so.6 libfribidi.so.0 "
   + "libgdk_pixbuf-2.0.so.0 libgraphite2.so.3 libgdk-3.so.0 libgtk-3.so.0 libharfbuzz.so.0 libX11.so.6 libX11-xcb.so.1 libXss.so.1 libXau.so.6 libXcomposite.so.1 libXcursor.so.1 libXdamage.so.1 libXext.so.6 libXfixes.so.3 libXi.so.6 "
@@ -22,17 +20,3 @@ export const missingLibs = (needed, own = []) => {
   const have = new Set([...LIBS, ...BASE_LIBS, ...own]);
   return Object.entries(needed).flatMap(([file, libs]) => libs.filter((l) => !have.has(l)).map((l) => `${file}: ${l}`));
 };
-
-/**
- * The environment additions of the installed Linux app: its rg, fd, git and xdg-open last on PATH (the PC's own win), and the data folder (settings schema, MIME types) link-libs.sh filled when the PC has no GTK.
- * @param {{ env: NodeJS.ProcessEnv, resourcesPath: string, exists: (file: string) => boolean }} o
- * @returns {Record<string, string>}
- */
-export function bundledEnv({ env, resourcesPath, exists }) {
-  const dir = path.join(resourcesPath, "linux"), bin = path.join(dir, "bin"), share = path.join(dir, "share");
-  if (!exists(bin)) return {};
-  return {
-    PATH: [env.PATH || "/usr/local/bin:/usr/bin:/bin", bin].join(":"),
-    ...(exists(path.join(share, "mime", "mime.cache")) ? { XDG_DATA_DIRS: [env.XDG_DATA_DIRS || "/usr/local/share:/usr/share", share].join(":") } : {}),
-  };
-}

@@ -21,7 +21,7 @@
 
 - 처음 설치하는 사람은 1장부터 5장까지 순서대로 합니다. 그다음 6장으로 잘 도는지 확인합니다.
 - 한 대에서 시험만 해 보려면 16장(단일 노드 실행)만 해도 됩니다.
-- 서버 없이 Windows PC 한 대에서 혼자 쓰려면 25장(데스크탑 앱)만 읽습니다.
+- 서버 없이 Windows나 Linux(RHEL 8) PC 한 대에서 혼자 쓰려면 25장(데스크탑 앱)만 읽습니다.
 - 7장부터는 필요할 때 그 장만 읽습니다. 각 장의 "언제 필요한가"에 건너뛰어도 되는 경우를 적었습니다.
 - 각 장은 같은 순서입니다: 이 장에서 하는 일, 언제 필요한가, 준비물, 순서, 잘 됐는지 확인하는 방법, 안 될 때. 긴 참고 표는 장 끝에 있습니다.
 - "주의:"로 시작하는 줄은 데이터나 보안을 지키는 경고입니다. 건너뛰지 않습니다.
@@ -76,7 +76,7 @@
 | 메신저 연결 | 사내 메신저와 관문을 잇는 별도 프로그램(`src/messenger-bridge/main.ts`, 15장) |
 | 웹훅 | 어떤 일이 생겼을 때 한 프로그램이 다른 프로그램의 주소로 보내 주는 HTTP 요청 |
 | 단일 노드 실행, 실행기 | 한 대에서 모든 서비스를 띄우는 `start.sh`/`start.bat`과 그것이 부르는 `tools/single-node.mjs`(16장) |
-| 데스크탑 앱 | Windows PC 한 대에서 설치 파일 하나로 서버와 창을 함께 띄우는 MAGENTA Cowork(25장). 서버 설치와 같은 코드를 `tools/single-node.mjs`로 띄웁니다 |
+| 데스크탑 앱 | Windows나 Linux(RHEL 8) PC 한 대에서 설치 파일 하나로 서버와 창을 함께 띄우는 MAGENTA Cowork(25장). 서버 설치와 같은 코드를 `tools/single-node.mjs`로 띄웁니다 |
 | 위키 | lot(또는 라이브러리 항목)마다 만드는 마크다운 문서 묶음(`wiki/` 폴더). `index.md`(목차), `overview.md`(요약) 등이 있습니다 |
 | 위키 프로파일 | 로그 구조화 서비스가 위키를 쓸 때 쓰는 프로파일(기본 이름 `lot-wiki`) |
 | 자료 라이브러리 | lot 말고도 다른 자료 폴더를 등록해 세션이 읽게 하는 기능(21장) |
@@ -4514,7 +4514,7 @@ curl -s <관문>/v1/admin/schedules -H "Authorization: Bearer <관리자 키>"
 
 ### 이 장에서 하는 일
 
-Windows PC 한 대에 설치 파일 하나로 플랫폼을 깔아 혼자 씁니다. 앱을 켜면 서버가 뜨고 창 하나에 앱 화면(아래 "앱 화면")이 열리며, 창을 닫으면 서버가 내려갑니다. 접속은 그 PC 안(`127.0.0.1`)에서만 됩니다.
+Windows PC나 Linux(RHEL 8) PC 한 대에 설치 파일 하나로 플랫폼을 깔아 혼자 씁니다. 앱을 켜면 서버가 뜨고 창 하나에 앱 화면(아래 "앱 화면")이 열리며, 창을 닫으면 서버가 내려갑니다. 접속은 그 PC 안(`127.0.0.1`)에서만 됩니다.
 
 ### 언제 필요한가
 
@@ -4522,7 +4522,7 @@ Windows PC 한 대에 설치 파일 하나로 플랫폼을 깔아 혼자 씁니�
 
 ### 준비물
 
-- Windows 10 이상 64비트. Node.js와 저장소는 필요 없습니다(설치 파일에 Node와 Pi 런타임이 들어 있습니다).
+- Windows 10 이상 64비트, 또는 RHEL 8 이상 64비트(아래 "Linux (RHEL 8)"을 먼저 봅니다). Node.js와 저장소는 필요 없습니다(설치 파일에 Node와 Pi 런타임이 들어 있습니다).
 - 설치 파일 `MAGENTA-Cowork-Setup-<버전>.exe`(만드는 법은 아래 "설치 파일 만들기"). 관리자 권한은 필요 없습니다.
 - 모델 서버 주소(OpenAI 호환 `.../v1` 등)와 키. 앱에는 모델이 들어 있지 않습니다.
 
@@ -4568,6 +4568,56 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 - 마지막에 모은 파일과 포장된 파일을 하나씩 견주어, 빠진 것이 있으면 실패로 끝납니다.
 - 코드 서명은 하지 않습니다.
 - 단계별 설명과 개발 중 실행(`npm --prefix desktop start`)은 `desktop/README.md`에 있습니다.
+
+### Linux (RHEL 8)
+
+RHEL 8 이상 64비트(x64)에서는 `.rpm`으로 깝니다. 앱이 하는 일과 화면은 Windows와 같습니다. 이 장의 나머지는 Windows 경로로 적혀 있으니 아래 표로 바꿔 읽고, `\`는 `/`로 읽습니다. 확인한 범위는 `docs/desktop-app-cautions.md`의 "Linux 판"에 있습니다.
+
+| 이 장의 글 | Linux에서는 |
+|---|---|
+| 설치 파일 `MAGENTA-Cowork-Setup-<버전>.exe` | `magenta-cowork-<버전>.x86_64.rpm` |
+| 관리자 권한은 필요 없음 | 깔고 지울 때 `sudo`가 필요합니다. 쓸 때는 필요 없습니다. root로 켜지 않습니다 |
+| 설치 폴더 `%LOCALAPPDATA%\Programs\MAGENTA Cowork\` | `/opt/MAGENTA Cowork/`(바꿀 수 없음). 명령은 `/usr/bin/magenta-cowork` |
+| 데이터 폴더 `%LOCALAPPDATA%\MagentaCowork\` | `~/.local/share/MagentaCowork/`(`XDG_DATA_HOME`이 절대 경로면 그 아래 `MagentaCowork/`). 계정마다 따로입니다 |
+| `node.exe` | `node`(`/opt/MAGENTA Cowork/resources/node/node`) |
+| 작업 관리자 | `ps -ef \| grep MAGENTA` |
+| 이 PC의 폴더 `C:/…` | `/home/…` 같은 절대 경로 |
+| 여러 폴더를 잇는 `;`(`RUN_PATH_ROOTS` 등) | `:` |
+
+**폐쇄망:** 설치 파일은 다른 패키지를 요구하지 않습니다. 최소 설치 RHEL 8에 없을 수 있는 것을 모두 담았습니다.
+
+- 시스템 라이브러리(GTK, NSS, X11 등 62개): PC에 있는 것은 PC의 것을 쓰고, 없는 것만 설치할 때 앱 폴더에 이어 씁니다. 다른 프로그램에는 영향이 없습니다.
+- `rg`, `fd`(Pi의 `grep`·`find` 도구가 씀), `git`, `xdg-open`: PC에 있으면 PC의 것이 먼저입니다.
+- 글꼴(Pretendard, DejaVu Sans Mono): `/usr/share/fonts/magenta-cowork/`에 깔리므로 다른 프로그램에도 보입니다.
+
+그래도 망 안에 있어야 하는 것은 **모델 서버**(관리 → 모델 서버에 사내 주소로 등록)입니다. 관리 → Pi 버전은 `registry.npmjs.org`에 닿아야 하므로 폐쇄망에서는 "npm 레지스트리(registry.npmjs.org)에 닿지 못했습니다. 인터넷 연결을 확인하세요."가 보이고, 앱에 든 Pi를 씁니다. 확장의 npm 설치는 `EXTENSION_NPM_REGISTRY`로 사내 레지스트리를 정할 때만 됩니다.
+
+깔기, 켜기, 올리기, 지우기:
+
+```sh
+sudo rpm -ivh magenta-cowork-<버전>.x86_64.rpm          # 이 파일 하나로 끝납니다. 인터넷도 dnf 저장소도 필요 없습니다
+magenta-cowork                                         # 또는 프로그램 메뉴의 MAGENTA Cowork
+sudo rpm -Uvh magenta-cowork-<새 버전>.x86_64.rpm       # 올리기. 먼저 앱을 끕니다. 데이터는 그대로입니다
+sudo rpm -e magenta-cowork                             # 지우기. 데이터 폴더는 남습니다
+```
+
+- 데이터 폴더는 앱이 처음 만들 때 그 계정만 들어가게(모드 `700`) 만들고, 비밀 값이 든 `cowork.env`는 켤 때마다 `600`으로 맞춥니다. `MAGENTA_COWORK_DATA`로 이미 있는 폴더를 가리키면 그 폴더의 모드는 바꾸지 않습니다.
+- 패키지는 서명하지 않았습니다. 서명을 강제하는 저장소나 설정(`localpkg_gpgcheck=1`)에서는 `dnf`가 거절합니다.
+- PC에 데스크탑 패키지(GTK 등)를 새로 깔거나 지웠으면 `sudo "/opt/MAGENTA Cowork/resources/linux/link-libs.sh"`를 한 번 돌립니다. 지운 라이브러리는 앱에 든 것으로 잇고, 새로 생긴 것은 PC의 것을 쓰게 합니다.
+- 창이 뜨지 않으면 터미널에서 `magenta-cowork`를 켜 나오는 글을 봅니다. Wayland 화면에서 문제가 있으면 `magenta-cowork --ozone-platform=x11`로 켜 봅니다.
+
+만들기: **인터넷이 되는** RHEL 8(또는 같은 계열의 64비트 Linux)에서 저장소 루트에 서서 합니다. 폐쇄망에는 만든 `.rpm` 하나만 옮깁니다. Windows용은 Windows에서, Linux용은 Linux에서만 만들어집니다.
+
+```sh
+sudo dnf install git rpm-build
+node -v                                   # nodejs.org의 Linux x64 압축 파일로 깐 22.19 이상
+npm run setup:pi
+npm --prefix desktop ci
+npm --prefix desktop run dist             # desktop/dist/magenta-cowork-<버전>.x86_64.rpm
+npm --prefix desktop run dist -- same     # 번호를 올리지 않습니다. 다른 운영체제에서 이미 만든 버전의 짝을 만들 때
+```
+
+만드는 PC의 `node`가 패키지에 그대로 들어가므로, 배포판이 고쳐 만든 node나 glibc 2.28보다 새 것을 요구하는 node면 `... would not start on RHEL 8. Build with the Node archive from nodejs.org`를 보이고 멈춥니다. `rpmbuild`가 없어도 멈춥니다. 담을 라이브러리와 도구는 Rocky Linux 8과 EPEL 8의 패키지(`desktop/linux-packages.json`)에서 받고, 적어 둔 sha256과 다르면 멈춥니다. 크기는 약 165MB입니다(2026-12-22).
 
 ### 데이터와 로그가 있는 곳
 
@@ -4650,7 +4700,7 @@ npm --prefix desktop run dist     # 설치 파일 만들기
 - 설치된 버전 가운데 가장 높은 버전을 지우려 하면 확인 문구에 "설치된 버전 가운데 가장 높아, 지우면 구독 로그인과 갱신이 Pi <다음 버전> 버전의 코드로 바뀝니다."가 이어집니다(다음 버전은 숫자로 그다음 높은 버전).
 - 설치된 어느 버전보다 높은 버전 줄에는 "설치된 어느 버전보다 높아, 설치하면 구독 로그인과 갱신이 이 버전의 코드로 바뀝니다."가 보이고, **설치**를 누르면 같은 문장으로 한 번 묻습니다. 관문이 구독 로그인과 갱신을 설치된 버전 가운데 숫자로 가장 높은 것의 코드로 하기 때문입니다(3장 "참고: 구독 로그인"). 새 프로파일의 Pi 버전 기본값도 바뀔 수 있습니다(8장 "참고: 이미 쓰던 설치를 Pi 1.8.0으로 올릴 때" 4단계).
 - 앱에 포함된 버전(1.8.0)은 잠금 파일(`package-lock.json`)로 의존 패키지가 고정되어 있지만, 그 밖의 버전에는 그런 고정이 없습니다. 의존 패키지는 설치하는 날 레지스트리에서 새로 정해지므로, 같은 버전을 다른 날 설치하면 하위 의존 패키지의 버전이 다를 수 있습니다. npm에는 레지스트리 주소 하나만 알려 주고 버전 목록도 그 주소에서만 읽습니다(다른 주소로 넘기면 따라가지 않고 실패로 봅니다). 그러나 의존 패키지가 다른 주소의 타르볼이나 git 주소를 가리키면 npm은 앱의 검사보다 먼저 그 주소에서 받아 옵니다. 앱은 npm이 끝난 뒤에야 npm이 쓴 `package-lock.json`을 읽어, 모든 패키지가 레지스트리 주소에서 왔고 무결성 값이 있을 때만 설치를 받아들입니다. 거절하면 임시 폴더를 지우므로 그렇게 받은 파일은 실행되지도(설치 스크립트가 꺼져 있습니다) 남지도 않지만, "레지스트리 밖의 주소에는 닿지 않는다"는 뜻은 아닙니다. `inBundle`로 표시된 항목(다른 패키지의 타르볼 안에 든 것)은 검사를 통과한 항목 아래에 있을 때만 받아들이고, `link` 항목과 Pi 패키지 자신의 항목이 요청한 버전으로 없는 잠금 파일은 거절합니다. 잠금 파일을 읽지 못해도 거절합니다.
-- 설치와 삭제는 시작할 때 `runtime\pi`와 npm 작업 폴더가 데이터 폴더 밖을 가리키는 연결(junction, symlink)이 아닌지 봅니다. 지우기는 프로파일 폴더를 읽지 못하면 지우지 않습니다. 이 기능은 Windows에서만 됩니다(`docs/desktop-app-cautions.md`).
+- 설치와 삭제는 시작할 때 `runtime\pi`와 npm 작업 폴더가 데이터 폴더 밖을 가리키는 연결(junction, symlink)이 아닌지 봅니다. 지우기는 프로파일 폴더를 읽지 못하면 지우지 않습니다.
 - `runtime\pi\<버전>` 폴더가 있는데 `cli.js`가 없으면(손으로 하던 설치가 끝나지 않은 경우) 그 버전은 "설치할 수 있는 버전"에서 설치 단추가 잠기고 옆에 폴더 경로와 "직접 마저 설치하거나 지운 뒤 새로고침하세요"가 보입니다. 앱은 그 폴더를 덮어쓰거나 지우지 않습니다.
 - npm의 출력과 설치·삭제 기록은 `logs\pi-versions.log`에 있습니다. 1MiB를 넘으면 다음 작업을 시작할 때 끝의 256KiB만 남깁니다. 설치가 실패하면 npm의 자세한 로그(캐시 폴더 안이라 곧 지워집니다)의 끝도 이 파일에 옮겨 적습니다.
 

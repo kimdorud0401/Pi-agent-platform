@@ -20,12 +20,12 @@ export function bundledVersion(platformDir) {
   try { return JSON.parse(readFileSync(path.join(platformDir, "tools", "pi-runtime", "node_modules", ...PI_PKG.split("/"), "package.json"), "utf8")).version ?? ""; } catch { return ""; }
 }
 
-/** The npm beside a node: the layout of a Node install on Windows (node.exe, node_modules\npm), which the installer copies; null when it is not there (Linux keeps npm elsewhere). */
+/** The npm of a node: beside it (a Node install on Windows, and what the installers ship), or ../lib/node_modules/npm (a Node install on Linux); null when neither is there. As findNpm in src/gateway/npm-install.ts. */
 export function npmBeside(nodeExe) {
   const r = spawnSync(nodeExe, ["-p", "process.execPath"], { encoding: "utf8", windowsHide: true });
   if (r.status !== 0) return null;
-  const cli = path.join(path.dirname(r.stdout.trim()), "node_modules", "npm", "bin", "npm-cli.js");
-  return existsSync(cli) ? cli : null;
+  const dir = path.dirname(r.stdout.trim()), cli = path.join("node_modules", "npm", "bin", "npm-cli.js");
+  return [path.join(dir, cli), path.join(dir, "..", "lib", cli)].find((f) => existsSync(f)) ?? null;
 }
 
 /** taskkill.exe by full path: SystemRoot only when it is an absolute path that exists, else C:\Windows. */

@@ -156,7 +156,7 @@
 - **Linux의 npm 위치:** `../lib/node_modules/npm`은 Node 공식 압축 파일과 여러 패키지의 배치를 따른 것이고, 실제 Linux 관문에서 찾는지 보지 않았습니다.
 - **컨테이너 안의 실제 로드:** 마운트 목록만 시험했습니다(`test/agent-server/session-start.test.ts`).
 - **Pi 1.5.2의 계약 시험:** `test/contract/extension-library-pi.test.ts`는 저장소의 기본 Pi(1.8.0)를 씁니다. 1.5.2에서는 설계 때 손으로만 돌렸습니다.
-- **데스크탑 앱에서 npm 찾기:** 앱의 관문은 설치 폴더의 `resources\node\node.exe`로 돌고 그 옆에 `node_modules\npm`이 있으므로 찾을 것으로 봅니다(`desktop/lib/layout.mjs`를 읽음). 앱에서 실제로 설치해 보지 않았습니다.
+- **데스크탑 앱에서 npm 찾기:** 앱의 관문은 설치 폴더의 `resources\node\node.exe`(Linux 판은 `resources/node/node`)로 돌고 그 옆에 `node_modules\npm`이 있으므로 찾을 것으로 봅니다(`desktop/lib/layout.mjs`를 읽음). 앱에서 실제로 설치해 보지 않았습니다.
 - **앞단 프록시의 시간 제한:** 설치 요청은 202로 바로 답하므로 영향이 없을 것으로 보지만, 올리기 요청 본문(15 MiB까지)이 프록시의 본문 한도에 걸리는지는 보지 않았습니다.
 - **`-e`의 테마 로드:** Pi 1.8.0 코드는 명령줄 경로의 테마도 모으지만, 실제로 테마가 적용되는지 보지 않았습니다.
 - **실제 NFS의 권한:** 위 "공유 저장소의 권한이 맞아야 합니다".

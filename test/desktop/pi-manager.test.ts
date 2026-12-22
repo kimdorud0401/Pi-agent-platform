@@ -16,8 +16,8 @@ import { fakeRegistry, tgz, type Fake } from "./fake-registry.ts";
 const dir = mkdtempSync(path.join(tmpdir(), "cowork-pim-"));
 const marker = path.join(dir, "SCRIPT_RAN");
 const npmCli = npmBeside(process.execPath);
-// The feature is Windows-only: npm lies beside node.exe there. Elsewhere the tests that run npm are skipped (the others run everywhere).
-const needsNpm = { skip: npmCli ? false : "node 옆에 npm이 없는 배치(Windows의 node_modules\\npm 배치만 지원)" };
+// A distribution's node may keep npm elsewhere: then the tests that run npm are skipped (the others run everywhere).
+const needsNpm = { skip: npmCli ? false : "node 옆이나 ../lib에 npm이 없는 배치" };
 let reg: Fake;
 before(async () => { reg = await fakeRegistry(marker); });
 after(async () => { await reg.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -42,7 +42,7 @@ test("가짜 레지스트리의 설치 스크립트는 스크립트를 켜면 �
   for (const f of ["user-npmrc", "global-npmrc"]) writeFileSync(path.join(d, f), "");
   const args = npmArgs({ npmCli, registry: reg.url, work: d }).filter((a: string) => a !== "--ignore-scripts");
   // not spawnSync: the fake registry answers from this process
-  const c = spawn(process.execPath, args, { cwd: d, env: { ...npmEnv(process.env, home), PATH: path.dirname(process.execPath) }, stdio: "ignore" });
+  const c = spawn(process.execPath, args, { cwd: d, env: { ...npmEnv(process.env, home), PATH: [path.dirname(process.execPath), ...(process.platform === "win32" ? [] : ["/usr/bin", "/bin"])].join(path.delimiter) }, stdio: "ignore" });
   assert.equal(await new Promise((r) => c.once("exit", r)), 0);
   assert.ok(existsSync(marker));
   rmSync(marker);
@@ -237,7 +237,7 @@ test("cli.js 없이 있는 버전 폴더는 설치할 수 없다고 까닭과 �
   writeFileSync(path.join(pi, "1.6.1", "mine.txt"), "manual work");
   const s = await m.state();
   const row = s.available.versions.find((v: { version: string }) => v.version === "1.6.1");
-  assert.equal(row.blocked, `runtime\\pi\\1.6.1 폴더(${path.join(pi, "1.6.1")})가 있지만 설치가 끝나지 않았습니다. 앱은 이 폴더를 건드리지 않으니 직접 마저 설치하거나 지운 뒤 새로고침하세요.`);
+  assert.equal(row.blocked, `${path.join("runtime", "pi", "1.6.1")} 폴더(${path.join(pi, "1.6.1")})가 있지만 설치가 끝나지 않았습니다. 앱은 이 폴더를 건드리지 않으니 직접 마저 설치하거나 지운 뒤 새로고침하세요.`);
   assert.equal(s.available.versions.find((v: { version: string }) => v.version === "1.5.2").blocked, "");
   assert.equal((await m.install("1.6.1")).text, row.blocked);
   assert.equal((await m.remove("1.6.1")).text, "설치되어 있지 않은 버전입니다.");
@@ -390,9 +390,9 @@ test("버전 목록 주소가 다른 곳으로 넘기면 따라가지 않고 실
   } finally { await new Promise((r) => { redirector.closeAllConnections(); redirector.close(r); }); await evil.close(); }
 });
 
-const junction = { skip: process.platform === "win32" ? false : "junction은 Windows에서만" };
+// "junction" is read on Windows only; elsewhere symlinkSync makes a symlink, which is refused the same way.
 
-test("데이터 폴더 안의 app이 밖을 가리키는 junction이면 설치는 아무것도 쓰지 않고 멈춤", junction, async () => {
+test("데이터 폴더 안의 app이 밖을 가리키는 연결(junction, symlink)이면 설치는 아무것도 쓰지 않고 멈춤", async () => {
   const { data, m, logFile } = setup("junction-app");
   const outside = path.join(dir, "outside-app");
   mkdirSync(outside, { recursive: true });
@@ -405,7 +405,7 @@ test("데이터 폴더 안의 app이 밖을 가리키는 junction이면 설치�
   assert.match(readFileSync(logFile, "utf8"), /links: .*npm is really .*outside-app/);
 });
 
-test("runtime\\pi가 밖을 가리키는 junction이면 삭제도 설치도 거절하고 밖의 폴더는 그대로", junction, async () => {
+test("runtime\\pi가 밖을 가리키는 연결(junction, symlink)이면 삭제도 설치도 거절하고 밖의 폴더는 그대로", async () => {
   const { data, pi, m } = setup("junction-pi");
   const outside = path.join(dir, "outside-pi");
   fakeInstalled(outside, "1.8.0"); fakeInstalled(outside, "1.6.1");

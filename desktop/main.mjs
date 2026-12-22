@@ -1,23 +1,25 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from "electron";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isAdmin } from "./lib/admin-check.mjs";
 import { attachBundled, droppedLines } from "./lib/bundled.mjs";
 import { readCards, writeCards } from "./lib/cards-file.mjs";
 import { runtimeLayout, useAppWeb } from "./lib/layout.mjs";
+import { bundledEnv } from "./lib/linux-parts.mjs";
 import { failedPage, startingPage, stoppingPage, tailOf } from "./lib/pages.mjs";
 import { pageSource } from "./lib/page-source.mjs";
 import { bundledVersion, piManager } from "./lib/pi-manager.mjs";
 import { pickPorts } from "./lib/ports.mjs";
 import { waitReady } from "./lib/readiness.mjs";
 import { startRunner } from "./lib/runner.mjs";
-import { gatewayUrl, nfsDir, ownedSettings, removeKeys, setKeys } from "./lib/settings.mjs";
+import { defaultDataDir, gatewayUrl, nfsDir, ownedSettings, removeKeys, setKeys } from "./lib/settings.mjs";
 import { next } from "./lib/state.mjs";
 
 const TITLE = "MAGENTA Cowork";
+if (process.platform === "linux" && app.isPackaged) Object.assign(process.env, bundledEnv({ env: process.env, resourcesPath: process.resourcesPath, exists: existsSync })); // the server, the sessions and xdg-open inherit it
 const READY_TIMEOUT_MS = 120_000;
-const dataDir = path.resolve(process.env.MAGENTA_COWORK_DATA || path.join(process.env.LOCALAPPDATA ?? app.getPath("home"), "MagentaCowork"));
+const dataDir = path.resolve(process.env.MAGENTA_COWORK_DATA || defaultDataDir({ platform: process.platform, env: process.env, home: app.getPath("home") }));
 const logDir = path.join(dataDir, "logs");
 const runnerLog = path.join(logDir, "runner.log");
 const cardsFile = path.join(dataDir, "app", "start-cards.json");
@@ -32,7 +34,7 @@ const attachPackages = () => {
   for (const line of droppedLines(attachBundled({ bundledDir: layout.bundledDir, profileDir: freeProfileDir, markerFile: path.join(dataDir, "app", "bundled-packages.json"), log }))) log(line);
 };
 const pi = piManager({ dataDir, nfsRoot: nfsDir(dataDir), workDir: path.join(dataDir, "app"), logFile: path.join(logDir, "pi-versions.log"), nodeExe: layout.nodeExe, npmCli: layout.npmCli, bundled: bundledVersion(layout.platformDir) });
-app.setPath("userData", path.join(dataDir, "electron")); // before ready: later, Electron makes an empty folder under %APPDATA%
+app.setPath("userData", path.join(dataDir, "electron")); // before ready: later, Electron makes an empty folder under %APPDATA% (~/.config on Linux)
 
 /** @type {import("./lib/state.mjs").State} */
 let state = "starting";
@@ -76,6 +78,7 @@ async function boot(gatewayPort, agentPort) {
   const { nodeExe, platformDir, appWebDir } = layout;
   const envFile = path.join(dataDir, "cowork.env");
   if (!existsSync(envFile)) copyFileSync(path.join(platformDir, "single-node.env.example"), envFile);
+  chmodSync(envFile, 0o600); // Linux: the runner writes the secrets into this file, and the copy has the example's 0644
   // Without the app screen's index.html the gateway would stop on "WEB_DIR has no index.html", so the line goes and the web screen is served.
   const own = useAppWeb({ appWebDir, exists: existsSync });
   const text = readFileSync(envFile, "utf8");
@@ -99,6 +102,7 @@ else {
   app.on("second-instance", () => { if (win?.isMinimized()) win.restore(); win?.focus(); });
   app.on("before-quit", (e) => { if (state !== "stopped") { e.preventDefault(); shutdown(); } });
   app.whenReady().then(async () => {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 }); // Linux: other accounts of this PC may not read the sessions; a folder that exists keeps its mode
     mkdirSync(logDir, { recursive: true });
     Menu.setApplicationMenu(null);
     // The web app's copy buttons (navigator.clipboard.writeText) ask for clipboard-sanitized-write; nothing else is granted.

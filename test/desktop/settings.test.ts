@@ -3,7 +3,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { parseEnv } from "node:util";
 // @ts-expect-error plain JS modules without type declarations
-import { gatewayUrl, ownedSettings, removeKeys, setKeys } from "../../desktop/lib/settings.mjs";
+import { defaultDataDir, gatewayUrl, ownedSettings, removeKeys, setKeys } from "../../desktop/lib/settings.mjs";
 
 test("setKeys: 있는 키는 값만 바꾸고 다른 줄은 그대로", () => {
   const text = "# 주석\nA=1\nGATEWAY_PORT=8080 \nB = keep\n\n";
@@ -90,4 +90,12 @@ test("removeKeys: 앞 공백, export, = 둘레 공백 형태도 parseEnv가 그 
   }
   const keep = "# WEB_DIR=a\n  # WEB_DIR=a\nWEB_DIR_X=1\nexport WEB_DIR_X=1\nXWEB_DIR=1\n";
   assert.equal(removeKeys(keep, ["WEB_DIR"]), keep);
+});
+
+test("defaultDataDir: Windows는 LOCALAPPDATA, Linux는 XDG_DATA_HOME(절대 경로일 때만), 없으면 ~/.local/share", () => {
+  const home = path.resolve("/home/me"), xdg = path.resolve("/data/me");
+  assert.equal(defaultDataDir({ platform: "win32", env: { LOCALAPPDATA: "L", XDG_DATA_HOME: xdg }, home }), path.join("L", "MagentaCowork"));
+  assert.equal(defaultDataDir({ platform: "win32", env: {}, home }), path.join(home, "MagentaCowork"));
+  assert.equal(defaultDataDir({ platform: "linux", env: { XDG_DATA_HOME: xdg }, home }), path.join(xdg, "MagentaCowork"));
+  for (const v of [undefined, "", "relative"]) assert.equal(defaultDataDir({ platform: "linux", env: { XDG_DATA_HOME: v }, home }), path.join(home, ".local", "share", "MagentaCowork"));
 });

@@ -13,7 +13,7 @@
  * @typedef {OpenCard | { type: "card", id: string, state: "answered", answers: { picked: number[], text: string }[] }
  *   | { type: "card", id: string, state: "approved" | "no_answer" | "cancelled" } | { type: "card", id: string, state: "rejected", reason: string }} CardEvent 카드 하나는 같은 id로 열림 한 번, 닫힘 한 번. answered의 picked는 선택지 번호(0부터), text는 직접 입력
  * @typedef {{ id: string, answers: { picked: number[], text: string }[] } | { id: string, approve: boolean, reason?: string }} CardAnswer 질문 카드는 answers만, 승인 카드는 approve(와 거절할 때 reason)만
- * @typedef {{ text: string, structured?: unknown, contextPct?: number | null, usage?: { input: number, output: number } }} MessageReply
+ * @typedef {{ text: string, structured?: unknown, at?: number, contextPct?: number | null, usage?: { input: number, output: number } }} MessageReply at은 턴이 끝난 서버 시각(ms)
  * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean, error?: string }
  *   | ({ type: "done" } & MessageReply) | { type: "error", message: string, status?: number } | CardEvent} AgentEvent tool_end의 error: ok가 false일 때 도구가 낸 실패 글(2000자에서 자르고 "…")
  * @typedef {{ type: "text", delta: string } | { type: "tool_start", name: string, args?: unknown } | { type: "tool_end", name: string, ok: boolean, error?: string }

@@ -16,5 +16,9 @@ export const PROMPT_VERSIONS = {
 } as const;
 export type PromptName = keyof typeof PROMPT_VERSIONS;
 
+// One number for all texts a chat session can carry, so sessions with different blocks (a lot, a library) still count as one version.
+// Numbers are only ever raised and texts added, so the sum grows with every change. review and wiki never reach a rated answer.
+export const PLATFORM_PROMPTS: number = Object.entries(PROMPT_VERSIONS).reduce((n, [k, v]) => (k === "review" || k === "wiki" ? n : n + v), 0);
+
 // "lot@1;material@1": which texts, at which version, in the order given.
 export const promptTag = (names: readonly PromptName[]): string => names.map((n) => `${n}@${PROMPT_VERSIONS[n]}`).join(";");

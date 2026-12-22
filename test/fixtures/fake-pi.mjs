@@ -216,7 +216,7 @@ function handle(c) {
       }
       append({ role: "assistant", content: text });
       lastText = text;
-      out({ type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+      out({ type: "message_end", message: { role: "assistant", stopReason: "stop", provider: model.provider, model: model.id } });
       return settle();
     }
     default:

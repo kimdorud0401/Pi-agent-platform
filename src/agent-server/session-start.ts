@@ -18,6 +18,7 @@ import { CodeError, type CodeAtResult } from "./code-repos.ts";
 import type { CodeRepos } from "./code-repos.ts";
 import { ASK_TOOL_PATH, CODE_TOOL_PATH, DELEGATE_TOOL_PATH, SCRIPT_TOOL_PATH } from "./pi-adapter.ts";
 import { delegateBlock, TASK_BLOCK, type OrchestrationConfig } from "./orchestration.ts";
+import { keepSystemPrompt } from "./system-prompt.ts";
 import { promptTag, type PromptName } from "../shared/prompt-versions.ts";
 import { listBundle, scriptBlock, scriptHandle, type Bundle } from "./scripts.ts";
 import { assertRunCopy } from "./subscription-inject.ts";
@@ -128,6 +129,7 @@ export function createSessionStart(cfg: StartConfig) {
     const skillNames = assignedSkills(profile);
     const src = await realpath(profile.agentDir); // cp copies a linked agent/ as a link without calling the filter
     await cp(src, agentDir, { recursive: true, force: true, filter: withoutSkills(src, skillNames) });
+    const system = await keepSystemPrompt(p.usageDir, agentDir, cfg.log); // before any block of ours is written into the copy
     // A subscription profile gets the dummy token and the prompt block in this copy: never through a linked agent/ into the original.
     if (profile.subscriptionRefs?.length) await assertRunCopy(agentDir);
     // The one answer to "can a prompt block be written for this profile?" (SYSTEM.md, or Pi 1.5+ with APPEND_SYSTEM.md); the run copy is final from here on.
@@ -328,6 +330,7 @@ export function createSessionStart(cfg: StartConfig) {
       // The tools speak for themselves (description, rules, arguments) with or without a prompt file.
       if (spec.askUser || spec.codeAt || spec.runScript || spec.delegate) names.push("tools");
       if (names.length) spec.prompts = promptTag(names);
+      if (system) spec.system = system;
     }
     return spec;
   }

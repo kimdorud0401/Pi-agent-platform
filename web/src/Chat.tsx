@@ -8,6 +8,7 @@ import type { Cmd } from "./composer.ts";
 import { SlashMenu, SLASH_ID } from "./SlashMenu.tsx";
 import { attachNote, splitAttach, toChat, toolCmd } from "./history.ts";
 import { MsgMeta } from "./MsgMeta.tsx";
+import { answerAt } from "./feedback-reasons.ts";
 import { AttachButton, AttachChips, useAttach } from "./Attach.tsx";
 import { nearBottom } from "./scroll.ts";
 import { loadDraft, saveDraft } from "./draft.ts";
@@ -24,7 +25,7 @@ import { Feedback } from "./Feedback.tsx";
 import { WikiDialog } from "./Wiki.tsx";
 import type { SessionMeta } from "./Sessions.tsx";
 
-type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string; args?: unknown } | { type: "tool_end"; name: string; ok: boolean; error?: string } | { type: "gap" } | { type: "card" } | { type: "done"; text: string; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
+type Ev = { type: "text"; delta: string } | { type: "tool_start"; name: string; args?: unknown } | { type: "tool_end"; name: string; ok: boolean; error?: string } | { type: "gap" } | { type: "card" } | { type: "done"; text: string; at?: number; contextPct?: number | null; usage?: { input: number; output: number } } | { type: "error"; message: string; status?: number };
 
 // Marker lines written by history.ts; shown as small notes instead of assistant prose (true = failure).
 const NOTES: Record<string, boolean> = { "(응답 실패)": true, "(중단됨)": false, "(이전 대화 요약됨)": false, "(앞부분이 생략되었습니다)": false };
@@ -187,7 +188,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     });
     else if (e.type === "done") {
       if (e.contextPct !== undefined) setCtx(e.contextPct);
-      const meta = { at: Date.now(), ...(e.usage ? { usage: e.usage } : {}) };
+      const meta = { at: e.at ?? Date.now(), ...(e.usage ? { usage: e.usage } : {}) };
       setLines((l) => { // stamp the streamed answer (or add it when only the done event carried the text)
         const last = l[l.length - 1];
         if (last?.role === "assistant") return [...l.slice(0, -1), { ...last, ...meta }];
@@ -266,7 +267,7 @@ export function Chat({ session, models, onMeta }: { session: SessionMeta; models
     }
     if (l.role === "user") return <div key={i} className="msg user"><span className="sr-only">사용자: </span>{l.text}<MsgMeta line={l} />{i === lastUser && !locked && !err &&<button type="button" className="sm msg-act" title="글을 입력창에 가져와 고친 뒤 새 메시지로 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => edit(l.text)}>고쳐 보내기</button>}</div>;
     if (Object.hasOwn(NOTES, l.text)) return <p key={i} className={NOTES[l.text] ? "msg note bad" : "msg note"}>{l.text.slice(1, -1)}</p>;
-    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Md text={l.text} files={imageUrl} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && !err &&<button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(view[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={view.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} /></div>;
+    return <div key={i} className="msg assistant md"><span className="sr-only">에이전트:</span><Md text={l.text} files={imageUrl} /><MsgMeta line={l} /><CopyBtn text={l.text} />{i === lastAns && !locked && !err &&<button type="button" className="sm msg-act" title="마지막 질문을 새 메시지로 다시 보냅니다(이전 질문과 답은 대화에 남습니다)" onClick={() => regenerate(view[lastUser]!.text)}>다시 답변 받기</button>}<Feedback base={base} question={view.slice(0, i).reverse().find((x) => x.role === "user")?.text ?? ""} answer={l.text} at={answerAt(view, i)} /></div>;
   };
   const waiting = busy && !open && view[view.length - 1]?.role !== "assistant";
   return (

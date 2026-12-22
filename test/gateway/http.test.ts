@@ -71,7 +71,9 @@ test("stream 요청은 SSE로 text와 done을 받음", async () => {
   assert.match(String(m.headers["content-type"]), /^text\/event-stream/);
   const ev = sseEvents(m.text);
   assert.ok(ev.some((x) => x.type === "text"));
-  assert.deepEqual(ev.at(-1), { type: "done", text: "echo: hi", contextPct: 12.3, usage: { input: 100, output: 10 } }); // the chat badge's value reaches the browser
+  const { at, ...done } = ev.at(-1);
+  assert.ok(Math.abs(at - Date.now()) < 60_000); // the turn's end: a rating names its answer by it
+  assert.deepEqual(done, { type: "done", text: "echo: hi", contextPct: 12.3, usage: { input: 100, output: 10 } }); // the chat badge's value reaches the browser
   // the gateway's caller is the usage line's subject, and the admin usage route sees it
   await e.agents[0].mgr._usageFlush();
   const u = await e.call("GET", "/v1/admin/usage?groupBy=subject", e.k.admin);

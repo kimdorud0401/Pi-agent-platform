@@ -16,6 +16,7 @@ import { storedName } from "./profile-env.ts";
 import type { GatewayConfig } from "./http.ts";
 import { createLimiter } from "./limits.ts";
 import { createAudit } from "./audit.ts";
+import { type FeedbackBody, type FeedbackEntry, REASONS } from "./feedback.ts";
 import type { GroupStore } from "./session-groups.ts";
 import { liveServers, pickServer } from "./route.ts";
 
@@ -51,7 +52,8 @@ export const schemas = {
   move: { type: "object", additionalProperties: false, required: ["group"], properties: { group: { ...str, type: ["string", "null"] } } },
   feedback: {
     type: "object", additionalProperties: false, required: ["rating"],
-    properties: { rating: { enum: ["up", "down"] }, comment: { type: "string", maxLength: 200 }, question: { type: "string", maxLength: 200 }, answer: { type: "string", maxLength: 200 } },
+    properties: { rating: { enum: ["up", "down"] }, comment: { type: "string", maxLength: 200 }, question: { type: "string", maxLength: 200 }, answer: { type: "string", maxLength: 200 },
+      reasons: { type: "array", maxItems: REASONS.length, uniqueItems: true, items: { enum: REASONS } }, answerAt: { type: "integer", minimum: 0, maximum: 8_640_000_000_000_000 } },
   },
   // The agent server checks the answer against the card; this is only the shape and the sizes.
   card: {
@@ -70,13 +72,13 @@ export const schemas = {
 export type Up = { status: number; type: string; body: AsyncIterable<Buffer | string>; headers?: http.IncomingHttpHeaders };
 export type OpResult = { status: number; body?: unknown };
 // agentCall: the request carries AGENT_CALL_HEADER (a Pi session calling through MCP); its messages and history reads never queue.
-export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string; extraWrite?: string[]; free?: "1" }) => void; agentCall?: boolean };
+// screen: signed in with the cookie (a person at a screen), not a key.
+export type OpCtx = { caller: Caller; audit: (a: { profile: string; id?: string; lot?: string; extraWrite?: string[]; free?: "1" }) => void; agentCall?: boolean; screen?: boolean };
 export const AGENT_CALL_HEADER = "x-agent-call";
 export type SessionRef = { profile: string; id: string };
 export type MessageArgs = SessionRef & { message: string; timeoutSec?: number; files?: string[]; cards?: boolean };
-export type FeedbackEntry = { at: string; subject: string; profile: string; id: string; rating: "up" | "down"; comment?: string; question?: string; answer?: string };
 export type Ops = {
-  feedback(ctx: OpCtx, a: SessionRef & { rating: "up" | "down"; comment?: string; question?: string; answer?: string }): Promise<OpResult>;
+  feedback(ctx: OpCtx, a: SessionRef & FeedbackBody): Promise<OpResult>;
   listProfiles(ctx: OpCtx): Promise<OpResult>;
   listSessions(ctx: OpCtx, a: { profile: string; lot?: string }): Promise<OpResult>;
   createSession(ctx: OpCtx, a: { profile: string; lot?: string; name?: string; workspace?: string; group?: string; extraPaths?: { path: string; write?: boolean }[] }): Promise<OpResult>;
@@ -291,13 +293,15 @@ export function createOps(cfg: GatewayConfig, p: ReturnType<typeof paths>, group
     // Files go into the message text, never as a body field: an older agent server rejects unknown fields.
     if (files?.length) message += await attachText(profile, id, files);
     // noWait in the query, not the body: an agent server from before this flag ignores the query but rejects an unknown body field.
-    // cards likewise (an agent's call never shows cards, nor a turn the caller could not answer: the flag is dropped).
-    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, ctx.agentCall ? "/messages?noWait=1" : cards && owner ? "/messages?cards=1" : "/messages"), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS, await handoffHeaders(profile));
+    // cards and screen likewise (an agent's call never shows cards, nor a turn the caller could not answer: the flag is dropped).
+    const flags = ctx.agentCall ? ["noWait=1"] : [...(cards && owner ? ["cards=1"] : []), ...(ctx.screen ? ["screen=1"] : [])];
+    return dispatch(profile, id, c.subject, "POST", sUrl(profile, id, `/messages${flags.length ? `?${flags.join("&")}` : ""}`), { message, ...(timeoutSec ? { timeoutSec } : {}) }, cfg._streamIdleMs ?? STREAM_IDLE_MS, await handoffHeaders(profile));
   };
 
   return {
     // Not offered through MCP: it is a person's judgment of an answer.
     async feedback(ctx, { profile, id, ...rest }) {
+      if (rest.reasons?.length && rest.rating !== "down") throw fail(400, "reasons go with a down rating");
       const c = await loadSession(ctx, profile, id, canUse);
       try { await fb.write({ subject: c.subject, profile, id, ...rest }); } catch (e: any) { log?.(`feedback write failed (${e?.code ?? "unknown"})`); throw fail(503, "feedback store unavailable"); } // the code only: a file system message holds the path, and the entry is the person's words
       return { status: 204 };

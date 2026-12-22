@@ -11,8 +11,9 @@ import type { AgentEvent } from "../shared/types.ts";
 // signal: aborting it stops this turn only, also while it is queued or its process is starting (the delegate tool's child turns).
 // onSent: the message is handed to the agent's process now (before it, nothing of the turn reached the session).
 // cards: the client takes confirmation cards in this turn (?cards=1); read by the session manager only.
-export type SendOptions = { cards?: boolean; timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage) => void; noWait?: boolean; onOwned?: () => void; signal?: AbortSignal; onSent?: () => void };
-export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; stopReason?: string }; // stopReason: lot wiki only, never sent to chat clients
+// screen: sent from a login screen (?screen=1); goes into the usage line only.
+export type SendOptions = { cards?: boolean; screen?: boolean; timeoutSec?: number; onEvent?: (e: AgentEvent) => void; summaryFile?: string; prepare?: () => Promise<string | undefined>; subject?: string; onUsage?: (u: TurnUsage, failed: boolean) => void; noWait?: boolean; onOwned?: () => void; signal?: AbortSignal; onSent?: () => void };
+export type SendResult = { text: string; structured?: unknown; usage?: TurnUsage; at?: string; stopReason?: string }; // at: the usage line's, set by the session manager. stopReason: lot wiki only, never sent to chat clients
 
 export class TimeoutError extends Error {
   statusCode = 504;
@@ -330,7 +331,7 @@ export class SessionRunner {
       clearTimeout(timer); // the usage read below is not part of the turn's time limit
       // A turn that ended with an answer or a model/format error spent tokens; after a timeout or crash the process is busy or gone.
       if (!timedOut) {
-        const u = await this.turnUsage(flight, crashed, opts);
+        const u = await this.turnUsage(flight, crashed, opts, !!failure);
         if (u && r) r.usage = u;
       }
       if (failure) throw failure.e;
@@ -338,7 +339,7 @@ export class SessionRunner {
     } catch (e) {
       if (timedOut) {
         await abortDone;
-        await this.turnUsage(flight, crashed, opts); // the aborted run settled on a surviving process: charge it to this turn, not the next
+        await this.turnUsage(flight, crashed, opts, true); // the aborted run settled on a surviving process: charge it to this turn, not the next
         throw e instanceof TimeoutError ? e : new TimeoutError(`request timed out after ${opts.timeoutSec ?? 600}s`);
       }
       if (!crashed) throw e;
@@ -353,11 +354,11 @@ export class SessionRunner {
   }
 
   // Only while the turn's process is still the current one and alive (after a crash or a dropped process there is nothing to ask).
-  private async turnUsage(flight: Flight, crashed: boolean, opts: SendOptions): Promise<TurnUsage | null> {
+  private async turnUsage(flight: Flight, crashed: boolean, opts: SendOptions, failed: boolean): Promise<TurnUsage | null> {
     const h = flight.h;
     if (crashed || !h || h !== this.handle || !h.usage) return null;
     const u = await h.usage().catch(() => null);
-    if (u) try { opts.onUsage?.(u); } catch {}
+    if (u) try { opts.onUsage?.(u, failed); } catch {}
     return u;
   }
 

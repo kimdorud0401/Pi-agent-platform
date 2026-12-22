@@ -3,6 +3,11 @@ import { join } from "node:path";
 
 export type UsageLine = { at: string; profile: string; sessionId: string; subject: string; inputTokens: number; outputTokens: number; cost: number; contextPct: number | null;
   prompts?: string; // the platform's fixed prompt texts the turn ran on, with their versions (promptTag): "lot@1;material@1;tools@1"; absent when none
+  model?: string; // provider/id that wrote the turn's last message
+  system?: string; platform?: number; // chat turns: hash of the profile's system prompt (system-prompt.ts), PLATFORM_PROMPTS
+  startedAt?: string; // chat turns: a message of this session stamped between startedAt and at belongs to this turn
+  failed?: true; // the turn cost tokens but gave no answer
+  screen?: true; // sent from a login screen, where a person can rate the answer
 };
 
 const NAME = /^(\d{4}-\d{2})-[A-Za-z0-9._-]{1,120}\.jsonl$/;

@@ -23,6 +23,7 @@ import { registerCommands } from "./commands.ts";
 import type { KeyStore } from "./keys.ts";
 import { AGENT_CALL_HEADER, createOps, fail, publicBlock, schemas, str, toResult } from "./ops.ts";
 import type { OpCtx, Up } from "./ops.ts";
+import type { FeedbackBody } from "./feedback.ts";
 import { COOKIE_NAME, readCookie, signSession, verifySession } from "./session-cookie.ts";
 import type { UserPatch, UserStore } from "./users.ts";
 import { withoutRawPacket, type SubProviderId } from "../shared/subscription.ts";
@@ -335,7 +336,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       req.caller = caller;
     });
 
-    const ctxOf = (req: FastifyRequest): OpCtx => ({ caller: req.caller!, audit: (a) => { req.audit = a; }, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined });
+    const ctxOf = (req: FastifyRequest): OpCtx => ({ caller: req.caller!, audit: (a) => { req.audit = a; }, agentCall: req.headers[AGENT_CALL_HEADER] !== undefined, screen: req.headers.authorization === undefined });
 
     v1.get("/profiles", async (req, reply) => {
       const r = await ops.listProfiles(ctxOf(req));
@@ -403,7 +404,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       return reply.code(r.status).send(r.body);
     });
 
-    v1.post<Params & { Body: { rating: "up" | "down"; comment?: string; question?: string; answer?: string } }>("/sessions/:profile/:id/feedback", { schema: { body: schemas.feedback } }, async (req, reply) => {
+    v1.post<Params & { Body: FeedbackBody }>("/sessions/:profile/:id/feedback", { schema: { body: schemas.feedback } }, async (req, reply) => {
       const r = await ops.feedback(ctxOf(req), { ...req.params, ...req.body });
       return reply.code(r.status).send(r.body);
     });

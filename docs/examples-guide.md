@@ -713,7 +713,7 @@ data: {"type":"text","delta":"echo: "}
 
 data: {"type":"text","delta":"hello"}
 
-data: {"type":"done","text":"echo: hello","contextPct":12.3,"usage":{"input":100,"output":10}}
+data: {"type":"done","text":"echo: hello","at":1797910231675,"contextPct":12.3,"usage":{"input":100,"output":10}}
 ```
 
 도구를 쓰는 답에서는 `tool_start`와 `tool_end`가 사이에 끼었다. 이것도 실제로 받은 사건이다(`args`는 도구가 받은 인자이고, 이 시험에서는 비어 있었다).
@@ -723,7 +723,7 @@ data: {"type":"text","delta":"echo: "}
 data: {"type":"text","delta":"__tool__"}
 data: {"type":"tool_start","name":"read","args":{}}
 data: {"type":"tool_end","name":"read","ok":true}
-data: {"type":"done","text":"echo: __tool__","contextPct":12.3,"usage":{"input":100,"output":10}}
+data: {"type":"done","text":"echo: __tool__","at":1797910231675,"contextPct":12.3,"usage":{"input":100,"output":10}}
 ```
 
 | `type` | 뜻 | 칸 |
@@ -732,7 +732,7 @@ data: {"type":"done","text":"echo: __tool__","contextPct":12.3,"usage":{"input":
 | `tool_start` | 도구 사용 시작 | `name`, `args`(없을 수 있음) |
 | `tool_end` | 도구 사용 끝 | `name`, `ok`(성공이면 `true`), `error`(실패했고 실패 글이 있을 때만. 2000자를 넘으면 자르고 `…`) |
 | `card` | 확인 카드가 열리거나 닫힘. 본문에 `cards: true`를 준 턴에만 온다(4.4절) | `id`, `state`(`open`이면 `kind`, `expiresAt`과 질문 또는 승인 내용) |
-| `done` | 끝. 최종 답 | `text`, `structured`(있을 때), `contextPct`, `usage` |
+| `done` | 끝. 최종 답 | `text`, `structured`(있을 때), `at`, `contextPct`, `usage` |
 | `error` | 실패로 끝 | `message`, `status` |
 
 오류 사건은 이런 모양이다(상태 코드는 상황에 따라 다르다).
@@ -759,17 +759,18 @@ data: {"type":"error","message":"…","status":503}
 `done` 사건에서 `type`을 뺀 부분이 최종 답이다.
 
 ```json
-{ "text": "echo: hello", "contextPct": 12.3, "usage": { "input": 100, "output": 10 } }
+{ "text": "echo: hello", "at": 1797910231675, "contextPct": 12.3, "usage": { "input": 100, "output": 10 } }
 ```
 
 | 칸 | 뜻 |
 |---|---|
 | `text` | 답 전체 |
 | `structured` | 프로파일에 `responseSchema`가 있을 때만. 그 스키마에 맞춘 JSON |
+| `at` | 턴이 끝난 서버 시각(ms). 답 평가의 `answerAt`에 그대로 넣는다. 사용량을 읽지 못한 턴에는 없다 |
 | `contextPct` | 모델 문맥 사용률(%) |
 | `usage` | 이번 차례에 쓴 토큰. `input`은 읽은 양, `output`은 쓴 양 |
 
-`stream`을 끄면 응답 본문에는 `text`와 `structured`만 온다. 시험에서는 `{"text":"echo: hello"}`였다. `contextPct`와 `usage`는 없다. 그래서 예제는 항상 스트림으로 받는다.
+`stream`을 끄면 응답 본문에는 `text`와 `structured`만 온다. 시험에서는 `{"text":"echo: hello"}`였다. `at`, `contextPct`, `usage`는 없다. 그래서 예제는 항상 스트림으로 받는다.
 
 ### 7.4 오류 모양과 상태 코드
 
@@ -892,7 +893,7 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `PUT /v1/sessions/<프로파일>/<세션 번호>/name` | 키, 쿠키 | 세션 이름 바꾸기. 본문 `{ "name" }` | 없음 |
 | `PUT /v1/sessions/<프로파일>/<세션 번호>/model` | 키, 쿠키 | 세션의 모델 바꾸기. 본문 `{ "model" }` | 없음 |
 | `POST /v1/sessions/<프로파일>/<세션 번호>/files` | 키, 쿠키 | 첨부 파일 올리기. 본문 `{ "name", "content" }`(base64) | 없음 |
-| `POST /v1/sessions/<프로파일>/<세션 번호>/feedback` | 키, 쿠키 | 답 평가. 본문 `{ "rating": "up" 또는 "down", "comment", "question", "answer" }`(`rating` 말고는 생략 가능, 각 200자까지) | 없음 |
+| `POST /v1/sessions/<프로파일>/<세션 번호>/feedback` | 키, 쿠키 | 답 평가. 본문 `{ "rating": "up" 또는 "down", "reasons", "comment", "question", "answer", "answerAt" }`(`rating` 말고는 생략 가능, 글은 각 200자까지). `reasons`는 싫어요에만 쓰는 배열로 `wrong`, `no_source`, `not_found`, `misread`, `slow`, `other` 가운데 여럿이고, `answerAt`은 `done`의 `at`이나 기록에 있는 그 답의 `timestamp`(ms)다 | 없음 |
 | `GET /v1/extra-paths?profile=…` | 키, 쿠키 | 세션에 더할 수 있는 경로 설정 | 없음 |
 | `GET /v1/profiles/<프로파일>/commands` | 키, 쿠키 | 채팅의 `/` 메뉴에 나올 이름들 | 없음 |
 | `GET /v1/library` | 키, 쿠키 | 볼 수 있는 카테고리 | A `library`, W `library` |
@@ -942,7 +943,8 @@ MCP에서는 5장의 위키 도구 다섯(`list_library` … `search_wiki`)으�
 | `GET`, `PUT /v1/admin/limits` | 하루 사용 한도 |
 | `GET /v1/admin/library`, `PUT /v1/admin/library` | 라이브러리 카테고리 설정을 보고 저장한다 |
 | `GET /v1/admin/lots` | lot별 위키 현황(개수, 교체 경고의 시각과 파일 이름) |
-| `GET /v1/admin/audit`, `/feedback`, `/usage` | 감사 기록, 답 평가, 사용량 |
+| `GET /v1/admin/audit`, `/feedback`, `/usage` | 감사 기록, 답 평가(목록 `entries`와 설정별 합계 `groups`), 사용량 |
+| `GET /v1/admin/system-prompts/<지문>` | 답 평가의 `groups`에 나온 시스템 프롬프트의 글 |
 | `GET`, `PUT /v1/admin/code-repos`, `GET`, `PUT /v1/admin/review-repos` | 코드 저장소 등록부와 PR 리뷰 연결 목록을 보고 통째로 저장한다 |
 | `GET`, `PUT /v1/admin/settings`, `POST /v1/admin/settings/restart` | 서버 설정 보기, 저장, 다시 시작 |
 | `GET`, `POST /v1/admin/schedules`, `PUT`·`DELETE …/<id>`, `POST …/<id>/run` | 예약 목록, 만들기, 고치기, 지우기, 지금 실행 |

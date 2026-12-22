@@ -502,7 +502,9 @@ section.lib-view:focus-visible { outline-offset: -2px; }
 @media (hover: none) { .copy-btns { opacity: 1; } }
 .fb { position: absolute; top: 4px; right: 58px; display: flex; gap: 2px; opacity: 0; } .msg.assistant:hover .fb, .fb:focus-within, .fb.sent { opacity: 1; } .fb button[aria-pressed="true"] { background: var(--hover); border-color: var(--text); }
 @media (hover: none) { .fb { opacity: 1; } }
-.fb-form { display: flex; gap: 6px; margin-top: 6px; } .fb-form input { flex: 1; }
+.fb-form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .fb-form > input { flex: 1; }
+.fb-why { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; border: 0; } .fb-why legend { padding: 0; margin-bottom: 4px; font-size: var(--fs-sm); color: var(--dim); }
+.fb-prompt { flex: 1; overflow: auto; padding: var(--s-3) var(--s-4); } .fb-prompt pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* code blocks: copy button + highlight.js token colours */
 .code { position: relative; margin: 0 0 .8em; } .code pre { margin: 0; }

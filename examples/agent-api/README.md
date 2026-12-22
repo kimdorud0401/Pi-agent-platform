@@ -113,10 +113,10 @@ const text = await api.sourceFile("server-check", "srv01", files[0].path);      
 답(스트림의 마지막 `done` 사건에 실려 오는 칸):
 
 ```json
-{ "text": "…", "structured": { }, "contextPct": 12, "usage": { "input": 5300, "output": 240 } }
+{ "text": "…", "structured": { }, "at": 1797910231675, "contextPct": 12, "usage": { "input": 5300, "output": 240 } }
 ```
 
-`stream`을 끄면 응답 본문에는 `text`와 `structured`만 온다(`contextPct`, `usage` 없음). `structured`는 프로파일에 `responseSchema`가 있을 때만 온다. 정해진 JSON 모양의 답이 필요하면 프로파일에 그 스키마를 넣고 `api.send<내타입>(…)`으로 받는다.
+`stream`을 끄면 응답 본문에는 `text`와 `structured`만 온다(`at`, `contextPct`, `usage` 없음). `at`은 턴이 끝난 서버 시각(ms)이고, 답 평가를 보낼 때 `answerAt`으로 되돌려 주면 그 답의 모델과 프롬프트 버전을 찾는 데 쓰인다. `structured`는 프로파일에 `responseSchema`가 있을 때만 온다. 정해진 JSON 모양의 답이 필요하면 프로파일에 그 스키마를 넣고 `api.send<내타입>(…)`으로 받는다.
 
 스트림(`stream: true`, `text/event-stream`): `data: <JSON>` 한 줄이 사건 하나이고, `done`이나 `error`가 마지막이다.
 
@@ -125,7 +125,7 @@ data: {"type":"text","delta":"안"}
 data: {"type":"tool_start","name":"read","args":{"path":"wiki/overview.md"}}
 data: {"type":"tool_end","name":"read","ok":true}
 data: {"type":"tool_end","name":"bash","ok":false,"error":"ls: cannot access 'x': No such file or directory"}
-data: {"type":"done","text":"안녕","contextPct":12,"usage":{"input":5300,"output":240}}
+data: {"type":"done","text":"안녕","at":1797910231675,"contextPct":12,"usage":{"input":5300,"output":240}}
 data: {"type":"error","message":"…","status":503}
 ```
 

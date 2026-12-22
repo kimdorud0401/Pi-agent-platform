@@ -60,7 +60,7 @@
 | 쿠키 로그인 | 웹 화면에서 로그인하면 브라우저에 저장되는 로그인 표시 |
 | 사번(subject) | 사용자를 가리키는 이름. 감사 로그와 사용량에 이 이름이 남습니다 |
 | 관리자 | 관리 화면을 쓸 수 있는 사용자 |
-| 관리 화면 | 관리자가 왼쪽 메뉴에서 여는 화면들. 메뉴는 세 묶음입니다: "사용자·접근"(사용자, 인증키, 감사 로그), "에이전트 설정"(프로파일 관리, 모델 서버, 스킬, 확장, MCP, 라이브러리, 코드 저장소, 예약), "운영 현황"(세션, 서버, 서버 설정, 현황, 사용량, 답 평가) |
+| 관리 화면 | 관리자가 왼쪽 메뉴에서 여는 화면들. 메뉴는 세 묶음입니다: "사용자·접근"(사용자, 인증키, 감사 로그), "에이전트 설정"(프로파일 관리, 모델 서버, 스킬, 확장, MCP, 라이브러리, 코드 저장소, 예약), "운영 현황"(세션, 서버, 서버 설정, 현황, 사용량, 답 평가, 프로파일 시험) |
 | 임대(lease) | "이 세션은 지금 이 서버가 맡았다"는 표시 파일(`lease.json.<n>`). 30초 동안 유효하고 10초마다 다시 씁니다. 같은 세션을 두 서버가 동시에 돌리지 않게 합니다. 새로 잡을 때마다 번호 `<n>`이 하나 늘고, 번호 n을 잡은 서버가 n-2 이하의 옛 파일을 지우므로 보통은 가장 큰 두 개만 남습니다 |
 | 등록 파일 | 에이전트 서버가 자기 주소를 알리는 파일(`servers/<주소>.json`). 관문은 이 파일을 보고 서버를 고릅니다 |
 | 비우기 종료 | 에이전트 서버가 새 일을 받지 않고, 돌던 답이 끝나기를 기다린 뒤 내려가는 것 |
@@ -194,7 +194,7 @@
 1. 폴더를 모두 만듭니다.
    ```sh
    # 중괄호 { } 로 여러 이름을 한 번에 쓰는 것은 bash 문법입니다(sh, dash에서는 중괄호가 든 이름 하나가 그대로 생깁니다)
-   mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,extension-library,feedback,schedules,session-groups}
+   mkdir -p <NFS>/agent/{runtime/pi,profiles,sessions,servers,auth,audit,usage,lots,library,registry,skill-library,extension-library,feedback,schedules,profile-tests,session-groups}
    ```
    `<NFS>/agent/` 아래에 필요한 폴더 열다섯 개를 만듭니다. `<NFS>`는 공유 저장소를 마운트한 경로로 바꿉니다.
 
@@ -256,9 +256,10 @@
    chown gw:gw        <NFS>/agent/audit && chmod 700 <NFS>/agent/audit
    chown gw:gw        <NFS>/agent/feedback && chmod 700 <NFS>/agent/feedback
    chown gw:gw        <NFS>/agent/schedules && chmod 700 <NFS>/agent/schedules
+   chown gw:gw        <NFS>/agent/profile-tests && chmod 700 <NFS>/agent/profile-tests
    chown gw:gw        <NFS>/agent/session-groups && chmod 700 <NFS>/agent/session-groups
    ```
-   차례대로 인증 정보, 감사 로그, 답 평가, 예약(24장), 세션 묶음(11장 "참고: 세션 묶음")입니다. 관문만 읽고 씁니다. 스킬 보관함은 세션이 직접 읽으므로 14단계에서 확장 보관함과 같이 권한을 줍니다.
+   차례대로 인증 정보, 감사 로그, 답 평가, 예약(24장), 프로파일 시험의 문항(11장), 세션 묶음(11장 "참고: 세션 묶음")입니다. 관문만 읽고 씁니다. 스킬 보관함은 세션이 직접 읽으므로 14단계에서 확장 보관함과 같이 권한을 줍니다.
 
 8. 사용량 폴더를 만듭니다.
    ```sh
@@ -385,6 +386,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `skill-library/` (`<스킬>/SKILL.md` 외. 올린 스킬은 읽기 전용) | 관문(관리 화면의 올리기·삭제와 시작 때의 기본 스킬. 관문이 여러 대면 모두) | 관문, 에이전트 서버, 로그 구조화 서비스(세션 시작 때 배정된 스킬의 폴더. 컨테이너 세션에는 그 폴더만 읽기 전용으로 연결). 경로 차단이 있는 세션의 도구는 배정된 스킬 폴더만 읽고 쓰지 못합니다 |
 | `extension-library/` (`<이름>/meta.json`과 확장 파일 또는 `node_modules/`, `.install.json`, `.install.lease.json.<n>`. 3장 "참고: 확장 보관함") | 관문(관리 화면의 올리기·npm 설치·삭제. 관문이 여러 대면 모두) | 관문, 에이전트 서버(세션 시작 때 붙인 확장. 컨테이너 세션에는 그 폴더만 읽기 전용으로 연결). 경로 차단이 있는 세션의 도구는 읽지 못합니다(허용 목록에 없음) |
 | `schedules/` (`<id>.json`: 예약 내용, `<id>.state.json`: 실행 기록, `<id>.lease.json.<n>`: 임대. 24장) | 관문(관리 화면의 저장과 실행 기록. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
+| `profile-tests/` (`<id>.json`: 문항 묶음. 11장) | 관문(관리 화면의 저장. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
 | `session-groups/` (`<프로파일>/<사용자 식별자의 SHA-256>.json`: 그 사용자의 세션 묶음. 11장) | 관문(채팅 화면과 `/v1/session-groups`. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
 | `code/` (`<이름>/repo.git`, `at/`, `pr/`, `tmp/` 등. 20장) | 에이전트 서버 | 에이전트 서버. 세션은 `code/<이름>/at/`만 읽고, `codePullRequests`를 켠 프로파일의 세션은 `code/<이름>/pr/`도 읽습니다(`repo.git`·`tmp/`는 허용 목록에도 컨테이너 연결에도 없음) |
 | `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도), 로그 구조화 서비스 | 관문(사용량 화면). 세션의 읽기 도구는 경로 차단에 막힙니다(어느 허용 목록에도, 컨테이너 연결 폴더에도 없음) |
@@ -490,6 +492,8 @@ Pi 에이전트 프로그램을 공유 저장소의 `runtime/pi/<버전>/` 폴�
 3. 그 서버가 완전히 다시 뜬 것을 `/internal/health` 응답(7장)으로 확인한 뒤 다음 대로 넘어갑니다.
 
 주의: 예약(24장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/schedules/`를 만들어 `gw`에 줍니다(1장 7단계). 관문 계정은 이 폴더를 스스로 만들지 못해, 없으면 예약의 첫 저장이 500 `schedule store is not writable`입니다.
+
+주의: 프로파일 시험(11장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/profile-tests/`를 만들어 `gw`에 줍니다(1장 7단계). 없으면 묶음 만들기가 500 `profile test store is not accessible`입니다.
 
 주의: 세션 묶음(11장)이 없던 버전에서 올릴 때는 관문보다 먼저 `<NFS>/agent/session-groups/`를 만들어 `gw`에 줍니다(1장 7단계). 폴더가 없으면 관문이 첫 저장 때 만들려 하지만, `<NFS>/agent/`를 `ops` 소유 755로 둔 서버(`docs/ops-manual.html` 3.2절)에서는 관문 계정이 `<NFS>/agent/` 바로 아래에 폴더를 만들 수 없어 묶음의 첫 저장이 500 `session group store is not writable`입니다. 또 에이전트 서버를 먼저 올립니다. 예전 에이전트 서버는 세션 만들기의 `group` 칸을 400으로 거절하고 옮기기 경로(`PUT /internal/sessions/<프로파일>/<id>/group`)가 없어 404로 답합니다. 묶음을 쓰지 않는 요청은 예전 서버에서도 그대로 됩니다.
 
@@ -1850,6 +1854,30 @@ Pi 새 버전을 쓰려 할 때만 합니다.
   - 평가가 10건 미만이면 비율을 흐리게 하고 "표본 적음"이라고 적습니다.
 - MCP 도구로는 열지 않습니다. 알아 둘 위험은 `docs/feedback-cautions.md`에 있습니다.
 
+### 참고: 프로파일 시험의 문항
+
+프로파일 시험은 프롬프트나 모델을 바꾸기 전과 후를 같은 문항으로 견주는 기능입니다. 지금은 문항을 모으는 것까지 되고, 돌려서 채점하는 기능은 아직 없습니다. 남은 위험은 `docs/profile-test-cautions.md`에 있습니다.
+
+- 관리 화면 **프로파일 시험**에서 문항 묶음(50개까지)을 만들고 문항(묶음마다 100개까지)을 더합니다. 문항은 하나씩 따로 저장합니다.
+- 관리 화면 **답 평가**의 목록에서 **문항으로**를 누르면 질문 전문, lot, 의견을 채운 창이 열립니다. 규칙을 적고 묶음을 골라 저장합니다. 세션이 지워졌으면 평가에 남은 앞 200자만 채우고 그렇다고 알립니다.
+- 채점 규칙은 세 가지이고 모두 맞아야 합니다: 들어가야 할 말(한 줄에 하나, `|`로 나눈 표현은 그중 하나), 들어가면 안 되는 말, 읽어야 할 파일(경로의 일부). 종류마다 20줄, 표현 하나는 200자까지입니다. 규칙이 없으면 사람이 채점합니다.
+- `<NFS>/agent/profile-tests/<id>.json`에 묶음마다 파일 하나로 두고 자동으로 지우지 않습니다. 감사 로그에는 누가 어느 묶음을 바꿨는지만 남습니다.
+
+| 경로 (모두 관리자) | 결과 |
+|---|---|
+| `GET /v1/admin/profile-tests` | 200 `{"sets":[{"id","name","items":<문항 수>,"createdAt","updatedAt"}],"unreadable":["<깨진 파일의 id>"]}` |
+| `POST /v1/admin/profile-tests` `{"name"}` | 201 빈 묶음 |
+| `GET`, `PUT` `{"name"}`, `DELETE /v1/admin/profile-tests/:id` | 200 묶음과 문항, 200 이름을 바꾼 묶음, 204 |
+| `POST /v1/admin/profile-tests/:id/items`, `PUT …/items/:item` `{"question","lot"?,"note"?,"must":[["표현",…],…],"mustNot":[…],"files":[…]}` | 201, 200 문항. 통째로 바꾸므로 `lot`이나 `note`를 빼면 지워집니다 |
+| `DELETE /v1/admin/profile-tests/:id/items/:item` | 204 |
+
+| 오류 | 뜻 | 할 일 |
+|---|---|---|
+| 404 `test set not found`, `test item not found` | 다른 관리자가 지웠습니다 | 화면을 다시 엽니다 |
+| 422 `at most 50 test sets`, `at most 100 items in a test set` | 상한입니다 | 쓰지 않는 것을 지웁니다 |
+| 500 `profile test store is not accessible` (관문 로그 `profile test store failed (<코드>)`) | 관문 계정이 `profile-tests/`를 읽거나 쓰지 못합니다 | 1장 7단계의 권한을 줍니다 |
+| 500 `test set file is broken`, 화면의 "읽지 못한 문항 묶음 파일이 있습니다" | 파일이 깨졌습니다. 관문은 덮어쓰지 않습니다 | 백업에서 되살리거나 파일을 옮깁니다 |
+
 ### 참고: 사용량
 
 - 에이전트 서버는 턴(채팅이나 API 메시지 한 번)이 끝날 때마다 Pi에 `get_session_stats`를 물어, 직전 턴의 증가분을 `<NFS>/agent/usage/<YYYY-MM>-<서버 id>.jsonl`에 한 줄 `{"at","profile","sessionId","subject","inputTokens","outputTokens","cost","contextPct","model"?,"prompts"?,"system"?,"platform"?,"startedAt"?,"failed"?,"screen"?}`로 덧붙입니다. `model`은 그 턴의 마지막 답을 쓴 모델, `system`은 프로파일 시스템 프롬프트의 지문, `platform`은 플랫폼 글의 판 번호, `startedAt`은 턴이 시작한 시각, `failed`는 답 없이 끝난 턴, `screen`은 화면에 로그인해서 보낸 턴의 표시입니다(위 "참고: 답 평가"가 씁니다. 위키 실행의 줄에는 `model`만 있습니다). `prompts`는 그 턴이 돈 플랫폼 고정 글과 버전의 꼬리표(예: `lot@1;material@1;tools@1`, 위키 실행은 `wiki@1`)이고, 고정 글이 하나도 없는 세션의 줄에는 없습니다(3장 "참고: 프롬프트 버전과 지문"). 2026-12-18 전에 쓴 줄에도 없습니다. 월은 UTC이고, 서버 id의 `:` 등은 `_`로 바뀌며, 서버마다 파일이 따로입니다.
@@ -3001,7 +3029,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 - 파일의 모든 값이 모든 서비스에 환경 변수로 넘어갑니다. 그래서 4장, 13장, 14장, 15장, 19~21장, 23장의 변수(`MAX_ACTIVE`, `EXTRA_PATH_ROOTS`, `LIBRARY_ROOTS`, `CODE_REPOS_FILE`, `SCRIPT_ROOT`, `WIKI_*`, `BRIDGE_*` 등)를 이 파일에 적으면 됩니다. 예시 파일에 주석으로 들어 있는 것도 있습니다. **[바뀜 2026-12-02]** `LIBRARY_ROOTS`도 관문에 넘어가지만 관문의 원본 보기(21장)는 `LIBRARY_SOURCE_VIEW=true`를 함께 적어야 켜집니다. `LIBRARY_ROOTS`만 적어 둔 채로 올리면 원본 보기는 꺼진 채입니다.
 - **`NFS_ROOT`** 기본값은 Windows `C:/nfs`, Linux `data/nfs`(저장소 기준)이고 처음 만들 때 파일에 적힙니다. 다른 폴더(예: `D:/agent-nfs`, `/srv/nfs`)로 바꾸면 다음 실행부터 그곳을 씁니다. 기존 데이터는 옮기지 않으니 직접 옮깁니다. 값을 비우면 다시 기본값을 씁니다.
 - `LOG_ROOT`, `RUN_LOG_DIR`(서비스 로그 폴더)의 기본은 저장소 아래 `data/lot-logs`, `data/run-logs`입니다.
-- 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`, `session-groups`, `extension-library`와 로그 폴더)는 실행기가 만듭니다. 확장 보관함의 설정 값 `EXTENSION_NPM_REGISTRY`, `NPM_CLI_PATH`도 이 파일에 적습니다(`EXTENSION_NPM_REGISTRY`는 서버 설정 화면에서도 바꿉니다)(3장 "참고: 확장 보관함").
+- 필요한 폴더(`NFS_ROOT/agent` 아래의 `runtime/pi`, `profiles`, `sessions`, `servers`, `auth`, `lots`, `bridge`, `schedules`, `profile-tests`, `session-groups`, `extension-library`와 로그 폴더)는 실행기가 만듭니다. 확장 보관함의 설정 값 `EXTENSION_NPM_REGISTRY`, `NPM_CLI_PATH`도 이 파일에 적습니다(`EXTENSION_NPM_REGISTRY`는 서버 설정 화면에서도 바꿉니다)(3장 "참고: 확장 보관함").
 - **포트**: `GATEWAY_PORT`(기본 8080), `AGENT_PORT`(기본 8081), `BRIDGE_PORT`(기본 8083). 밖에서 접속하는 것은 관문뿐입니다.
 - **`LISTEN_HOST`**: 서비스가 듣는 IP 주소입니다. 비우면 `0.0.0.0`(모든 인터페이스)이고, `127.0.0.1`이면 이 PC 안에서만 접속합니다. 실행기가 서비스끼리 잇는 주소(`ADVERTISE_ADDR`, `GATEWAY_URL`, `BRIDGE_URL`)는 `127.0.0.1`이므로 `127.0.0.1`이나 `0.0.0.0`을 씁니다. 다른 주소(예: LAN 주소)를 주면 서비스끼리 닿지 못합니다.
 - **띄우는 것**:
@@ -3192,7 +3220,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
    이 명령은 백업을 `<NFS>/agent/` 아래로 복사합니다. `<백업 위치>`는 백업을 둔 폴더입니다.
    - `-aAX`는 권한, ACL, 확장 속성을 그대로 옮깁니다.
    - `--numeric-ids`는 계정을 이름 대신 번호로 맞춥니다. 복구하는 호스트에서 계정 번호가 달라도 소유자가 바뀌지 않습니다.
-3. **1장의 소유자와 ACL을 다시 적용합니다**(`auth/`·`audit/`·`feedback/`·`schedules/`·`session-groups/`는 `gw` 700, `extension-library/`·`skill-library/`는 `registry/`처럼 `gw` 쓰기·`agent`(스킬은 로그 구조화 서비스도) 읽기 ACL(14단계), `sessions/`는 `agent`, `usage/`는 2750 등).
+3. **1장의 소유자와 ACL을 다시 적용합니다**(`auth/`·`audit/`·`feedback/`·`schedules/`·`profile-tests/`·`session-groups/`는 `gw` 700, `extension-library/`·`skill-library/`는 `registry/`처럼 `gw` 쓰기·`agent`(스킬은 로그 구조화 서비스도) 읽기 ACL(14단계), `sessions/`는 `agent`, `usage/`는 2750 등).
    - 권한이 어긋나면 프로파일 저장이 500으로 실패하거나 에이전트가 프로파일을 읽지 못합니다.
    - 백업에 없는 폴더(`servers/` 등)는 1장의 `mkdir`로 만듭니다.
 4. 환경 변수를 되돌립니다. `INTERNAL_TOKEN`은 관문과 에이전트 서버가 같아야 합니다. `COOKIE_SECRET`은 백업 때와 같은 값을 씁니다.
@@ -3229,6 +3257,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `skill-library/` | 스킬 보관함 |
 | `extension-library/` | 확장 보관함. npm 패키지는 같은 버전을 다시 설치할 수 있지만 하위 의존 버전이 달라질 수 있고, 올린 파일은 원본이 따로 없으면 여기에만 있습니다. `.install.json`과 `.install.lease.json.<n>`은 빼도 됩니다 |
 | `schedules/` | 예약의 내용(`<id>.json`)과 실행 기록(`<id>.state.json`). 임대 파일(`<id>.lease.json.<n>`)은 빼도 됩니다(24장) |
+| `profile-tests/` | 프로파일 시험의 문항 묶음(11장). 사용자의 질문이 들어 있습니다 |
 | `session-groups/` | 사용자별 세션 묶음(이름과 워크스페이스. 11장). 잃으면 묶음만 없어지고 세션은 묶음 없는 세션으로 보입니다 |
 | `systems.json` | 로그 구조화 서비스의 시스템 목록(14장). 없으면 건너뜁니다 |
 | `lots/` | 구조화 결과(`wiki/`, `state.json`). `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`로 옮겼으면(14장 "위키 저장 위치 바꾸기") 옮긴 폴더를 따로 백업합니다. `<NFS>/agent/` 밖일 수 있습니다 |

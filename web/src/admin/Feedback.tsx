@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
 import { type Group, REASONS, type Reason, topReason, upRate } from "../feedback-reasons.ts";
 import { fmt } from "./time.ts";
+import { ToTestItem } from "./ToTestItem.tsx";
 import { PageHeader } from "../ui.tsx";
 
-type E = { at: string; subject: string; profile: string; id: string; rating: "up" | "down"; reasons?: Reason[]; comment?: string; question?: string; answer?: string; model?: string; group: string; superseded?: true };
+type E = { at: string; subject: string; profile: string; id: string; rating: "up" | "down"; reasons?: Reason[]; comment?: string; question?: string; answer?: string; answerAt?: number; model?: string; group: string; superseded?: true };
 type R = { entries: E[]; truncated: boolean; groups: Group[]; groupsTruncated: boolean };
 type Prompt = { at: string; system?: string; append?: string };
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -17,6 +18,7 @@ export function Feedback() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [prompt, setPrompt] = useState<{ hash: string; p?: Prompt; err?: string } | null>(null);
+  const [item, setItem] = useState<E | null>(null); // the rating whose question becomes a 문항
   const seq = useRef(0); // only the newest query may write the result
   const load = useCallback((x: typeof f) => {
     const q = new URLSearchParams({ from: x.from, to: x.to, limit: "1000" });
@@ -74,7 +76,7 @@ export function Feedback() {
       {res?.truncated && <p className="alert info">더 있습니다 — 기간을 줄이세요</p>}
       <div className="table-wrap scroll">
         <table className="data" aria-label="평가 목록">
-          <thead><tr><th>시각</th><th>사용자</th><th>평가</th><th>이유</th><th>의견</th><th>질문</th><th>답(발췌)</th><th>모델</th><th>세션</th></tr></thead>
+          <thead><tr><th>시각</th><th>사용자</th><th>평가</th><th>이유</th><th>의견</th><th>질문</th><th>답(발췌)</th><th>모델</th><th>세션</th><th></th></tr></thead>
           <tbody>
             {list.map((e, i) => (
               <tr key={i}>
@@ -83,11 +85,13 @@ export function Feedback() {
                 <td>{e.reasons?.map((r) => REASONS[r] ?? r).join(", ") || "-"}</td>
                 <td>{e.comment ?? "-"}</td><td>{e.question ?? "-"}</td><td>{e.answer ?? "-"}</td><td>{e.model ?? "-"}</td>
                 <td className="mono">{e.profile} {e.id}</td>
+                <td className="row-actions"><button type="button" className="sm" title="이 질문을 프로파일 시험의 문항으로 만들기" onClick={() => setItem(e)}>문항으로</button></td>
               </tr>))}
-            {res && !list.length && <tr><td colSpan={9} className="none">기록이 없습니다</td></tr>}
+            {res && !list.length && <tr><td colSpan={10} className="none">기록이 없습니다</td></tr>}
           </tbody>
         </table>
       </div>
+      {item && <ToTestItem rated={item} onClose={() => setItem(null)} />}
       {prompt && (
         <dialog className="wiki-dialog" aria-label="시스템 프롬프트" ref={(d) => { if (d && !d.open) d.showModal(); }} onClose={() => setPrompt(null)}>
           <header><h3>시스템 프롬프트 {prompt.hash.slice(0, 6)}{prompt.p && ` · ${fmt(prompt.p.at)}에 처음 쓰임`}</h3><button type="button" className="sm" onClick={() => setPrompt(null)}>닫기</button></header>

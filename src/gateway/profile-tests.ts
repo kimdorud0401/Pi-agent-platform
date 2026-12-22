@@ -72,6 +72,10 @@ const runBody = {
   type: "object", additionalProperties: false, required: ["profiles", "repeats"],
   properties: { profiles: { type: "array", minItems: 1, maxItems: 2, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 64 } }, repeats: { type: "integer", minimum: 1, maximum: 5 }, mcpOk: { type: "boolean" } },
 } as const;
+const marksBody = {
+  type: "object", additionalProperties: false, required: ["item", "marks"],
+  properties: { item: { type: "string", minLength: 1, maxLength: 64 }, marks: { type: "array", minItems: 1, maxItems: 10, items: { type: "object", additionalProperties: false, required: ["profile", "n", "ok"], properties: { profile: { type: "integer", minimum: 0, maximum: 1 }, n: { type: "integer", minimum: 0, maximum: 4 }, ok: { type: "boolean" } } } } },
+} as const;
 type ItemBody = Omit<TestItem, "id">;
 type SetParams = { Params: { id: string } };
 type RunParams = { Params: { id: string; run: string } };
@@ -179,6 +183,13 @@ export function registerProfileTests(v1: FastifyInstance, o: { adminOnly: (req: 
     const [id, run] = runOf(req), r = await store(req, () => o.runner.read(id, run));
     if (!r) throw fail(404, "test run not found");
     return r;
+  });
+
+  v1.put<RunParams & { Body: { item: string; marks: { profile: number; n: number; ok: boolean }[] } }>("/admin/profile-tests/:id/runs/:run/marks", opts(marksBody), async (req) => {
+    const [id, run] = runOf(req);
+    // Outside mark's lock on the run: an unknown run must not leave a lock folder behind.
+    if (!(await store(req, () => o.runner.read(id, run))) || !(await store(req, () => o.runner.mark(id, run, req.body, req.caller!.subject)))) throw fail(404, "test run not found");
+    return store(req, () => o.runner.read(id, run));
   });
 
   v1.post<RunParams>("/admin/profile-tests/:id/runs/:run/stop", opts(), async (req, reply) => {

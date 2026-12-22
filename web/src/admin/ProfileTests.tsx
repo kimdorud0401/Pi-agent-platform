@@ -58,7 +58,7 @@ export function ProfileTests() {
   const act = async (f: () => Promise<string>) => { setErr(""); setNote(""); try { setNote(await f()); } catch (x) { setErr(reasonText(errText(x))); } await reload(); };
   const read = async (id: string) => { setSet(await api<TestSet>(`/v1/admin/profile-tests/${id}`)); setItemId(""); setGen((g) => g + 1); setRename(null); setDelAsk(false); };
   const open = (id: string) => { if (id === set?.id || !leaveOk()) return; act(async () => { await read(id); return ""; }); };
-  const pick = (id: string) => { if (id !== itemId && leaveOk()) { setItemId(id); setGen((g) => g + 1); setNote(""); } };
+  const pick = (id: string) => { if (id !== itemId && leaveOk("profileTests")) { setItemId(id); setGen((g) => g + 1); setNote(""); } };
   const item = set?.items.find((i) => i.id === itemId) ?? null;
   return (
     <>

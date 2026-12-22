@@ -56,10 +56,11 @@ test("시험 실행: 프로파일 둘, 채점, 저장된 사본, 세션 정리, 
   assert.ok(of(0).every((a: any) => a.ok === true && a.files[0] === "/lib/wiki/overview.md" && a.text.startsWith("echo: ")));
   assert.deepEqual(of(1)[0].miss, [{ rule: "files", text: "missing.md" }]);
   assert.ok(of(2).every((a: any) => !("ok" in a)));
-  assert.ok(of(3).every((a: any) => a.error && a.session && !("ok" in a)));
-  // Only the failed answers' sessions are left.
+  assert.ok(of(3).every((a: any) => a.error && !("ok" in a)));
+  // Only the first three failed answers' sessions are left: each holds a slot of the agent server for a while.
+  assert.equal(of(3).filter((a: any) => a.session).length, 3);
   const left = ["p1", "p2"].flatMap((p) => { try { return readdirSync(path.dirname(e.p.sessionDir(p, "x"))); } catch { return []; } }).filter((x) => /^[0-9a-f-]{36}$/.test(x));
-  assert.deepEqual(left.sort(), of(3).map((a: any) => a.session).sort());
+  assert.deepEqual(left.sort(), of(3).flatMap((a: any) => a.session ?? []).sort());
 
   const list = (await e.call("GET", `${U}/${id}/runs`, e.k.admin)).json.runs;
   assert.deepEqual([list.length, list[0].items, list[0].done, "answers" in list[0]], [1, 4, 16, false]);
@@ -119,6 +120,39 @@ test("시험 실행: 멈추기, 하나씩만, 도는 묶음은 지우지 못한�
   assert.equal(JSON.parse(readFileSync(path.join(e.p.profileTestsDir, `${id}.runs`, `${again.json.id}.json`), "utf8")).state, "interrupted");
 });
 
+test("사람 채점: 문항의 답을 한꺼번에, 합계와 목록에 들어가고 다시 채점할 수 있다", async () => {
+  const { e, id, go, ended } = await setup([{ question: "사람이 볼 질문" }, { question: "규칙", must: [["규칙"]] }, { question: "__modelerror__" }]);
+  const run = (await go({ profiles: ["p1", "p2"], repeats: 2 })).json.id, r = await ended(run), [person, ruled, failed] = r.items.map((i: any) => i.id);
+  assert.deepEqual([r.sums[0], r.marks], [{ ok: 2, wrong: 0, unmarked: 2, failed: 2 }, {}]);
+  const put = (b: object, key = e.k.admin, at = run) => e.call("PUT", `${U}/${id}/runs/${at}/marks`, key, b);
+  const all = [[0, 0, true], [0, 1, true], [1, 0, false], [1, 1, true]].map(([profile, n, ok]) => ({ profile, n, ok }));
+  assert.equal((await put({ item: person, marks: all }, e.k.alice)).status, 403);
+  assert.equal((await put({ item: person, marks: [] })).status, 400);
+  assert.deepEqual((await put({ item: person, marks: all }, e.k.admin, "00000000-0000-0000-0000-000000000009")).json, { error: "test run not found" });
+  assert.deepEqual((await put({ item: "x", marks: all })).json, { error: "test item not found" });
+  assert.deepEqual((await put({ item: ruled, marks: all })).json, { error: "test item is marked by its rules" });
+  for (const marks of [all.slice(1), [...all.slice(1), all[1]], [...all, { profile: 0, n: 2, ok: true }]]) assert.deepEqual([(await put({ item: person, marks })).status], [422]);
+  assert.equal((await put({ item: failed, marks: all })).status, 422); // nothing was answered
+
+  const m = await put({ item: person, marks: all });
+  assert.equal(m.status, 200, m.text);
+  assert.deepEqual(m.json.answers.filter((a: any) => a.item === person).map((a: any) => [a.profile, a.n, a.ok]).sort(), all.map((x) => [x.profile, x.n, x.ok]).sort());
+  assert.deepEqual([Object.keys(m.json.marks), m.json.marks[person].by, "ok" in m.json.marks[person]], [[person], "root", false]);
+  assert.deepEqual(m.json.sums, [{ ok: 4, wrong: 0, unmarked: 0, failed: 2 }, { ok: 3, wrong: 1, unmarked: 0, failed: 2 }]);
+  const row = (await e.call("GET", `${U}/${id}/runs`, e.k.admin)).json.runs[0];
+  assert.deepEqual([row.sums, row.done, "marks" in row], [m.json.sums, 12, false]);
+  assert.equal((await put({ item: person, marks: all.map((x) => ({ ...x, ok: false })) })).json.sums[0].wrong, 2);
+  assert.ok((await e.auditLines()).some((l) => l.event === "admin" && l.method === "PUT" && l.target === id && l.route.endsWith("/marks")));
+  assert.deepEqual(readdirSync(path.join(e.p.profileTestsDir, `${id}.runs`)).sort(), [`${run}.json`, `${run}.jsonl`]); // no lock or temporary file left
+});
+
+test("사람 채점: 도는 동안은 못 한다", async () => {
+  const { e, id, go, read } = await setup([{ question: "__hang__" }]);
+  const run = (await go({})).json.id, item = (await read(run)).items[0].id;
+  assert.deepEqual((await e.call("PUT", `${U}/${id}/runs/${run}/marks`, e.k.admin, { item, marks: [{ profile: 0, n: 0, ok: true }] })).json, { error: "test run is running" });
+  await e.gw.close();
+});
+
 // The parts a real gateway cannot show quickly: a stubbed ops and one folder shared by two runners.
 function stub(e: Env, o: { send?: (n: number) => Promise<any>; leaseMs?: number } = {}) {
   let n = 0, live = 0;
@@ -134,7 +168,7 @@ function stub(e: Env, o: { send?: (n: number) => Promise<any>; leaseMs?: number 
 }
 const item = (id: string, o: object = {}) => ({ id, question: id, ...rules(o) });
 const theSet = (items = [item("a"), item("b"), item("c")]) => ({ id: "00000000-0000-0000-0000-000000000001", name: "s", items, createdAt: "", updatedAt: "" });
-const until = async (r: ReturnType<typeof createTestRunner>, run: string): Promise<RunHead & { answers: any[] }> => { await waitFor(async () => (await r.read(theSet().id, run))!.state !== "running"); return (await r.read(theSet().id, run))!; };
+const until = async (r: ReturnType<typeof createTestRunner>, run: string): Promise<Omit<RunHead, "marks"> & { answers: any[] }> => { await waitFor(async () => (await r.read(theSet().id, run))!.state !== "running"); return (await r.read(theSet().id, run))!; };
 
 test("실행기: 동시에 둘, 프로파일을 번갈아, 600개 넘으면 거절, 최근 20번만", async () => {
   const e = await mkEnv(), { seen, mk } = stub(e), r = mk(), s = theSet();

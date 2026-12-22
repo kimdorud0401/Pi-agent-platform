@@ -386,7 +386,7 @@ getfacl <NFS>/agent/profiles/<프로파일>/agent/models.json
 | `skill-library/` (`<스킬>/SKILL.md` 외. 올린 스킬은 읽기 전용) | 관문(관리 화면의 올리기·삭제와 시작 때의 기본 스킬. 관문이 여러 대면 모두) | 관문, 에이전트 서버, 로그 구조화 서비스(세션 시작 때 배정된 스킬의 폴더. 컨테이너 세션에는 그 폴더만 읽기 전용으로 연결). 경로 차단이 있는 세션의 도구는 배정된 스킬 폴더만 읽고 쓰지 못합니다 |
 | `extension-library/` (`<이름>/meta.json`과 확장 파일 또는 `node_modules/`, `.install.json`, `.install.lease.json.<n>`. 3장 "참고: 확장 보관함") | 관문(관리 화면의 올리기·npm 설치·삭제. 관문이 여러 대면 모두) | 관문, 에이전트 서버(세션 시작 때 붙인 확장. 컨테이너 세션에는 그 폴더만 읽기 전용으로 연결). 경로 차단이 있는 세션의 도구는 읽지 못합니다(허용 목록에 없음) |
 | `schedules/` (`<id>.json`: 예약 내용, `<id>.state.json`: 실행 기록, `<id>.lease.json.<n>`: 임대. 24장) | 관문(관리 화면의 저장과 실행 기록. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
-| `profile-tests/` (`<id>.json`: 문항 묶음. 11장) | 관문(관리 화면의 저장. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
+| `profile-tests/` (`<id>.json`: 문항 묶음, `<id>.runs/`: 시험 실행의 결과. 11장) | 관문(관리 화면의 저장. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
 | `session-groups/` (`<프로파일>/<사용자 식별자의 SHA-256>.json`: 그 사용자의 세션 묶음. 11장) | 관문(채팅 화면과 `/v1/session-groups`. 관문이 여러 대면 모두) | 관문만(`agent` 계정은 접근 없음) |
 | `code/` (`<이름>/repo.git`, `at/`, `pr/`, `tmp/` 등. 20장) | 에이전트 서버 | 에이전트 서버. 세션은 `code/<이름>/at/`만 읽고, `codePullRequests`를 켠 프로파일의 세션은 `code/<이름>/pr/`도 읽습니다(`repo.git`·`tmp/`는 허용 목록에도 컨테이너 연결에도 없음) |
 | `usage/` (`<YYYY-MM>-<서버 id>.jsonl`) | 에이전트 서버(400일 지난 파일 정리도), 로그 구조화 서비스 | 관문(사용량 화면). 세션의 읽기 도구는 경로 차단에 막힙니다(어느 허용 목록에도, 컨테이너 연결 폴더에도 없음) |
@@ -1829,7 +1829,7 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 
 ### 참고: 감사 로그
 
-- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장), 구독 로그인(event `subscription_login_start`, `subscription_login`, `subscription_login_failed`, `subscription_logout`, 3장), 확장 보관함 npm 설치의 결과(event `extension_install`, `extension_install_failed`와 `code`, 3장 "참고: 확장 보관함"), 예약 실행(event `schedule_run`, 24장).
+- 관문은 감사 로그를 `audit/`에 남깁니다. 기록하는 것: 관리 변경(`/v1/admin/*`의 GET이 아닌 요청, 거부된 시도 포함), 로그인(성공, 실패, 잠금), 본인 비밀번호 변경, 인증키 원문 보기(`GET /v1/admin/keys/<id>/key`, 대상은 키 id), 첨부 파일 올리기(event `upload`), 세션 쓰기 경로와 자유 프로파일 세션 만들기(event `session_paths`, 19장), 구독 로그인(event `subscription_login_start`, `subscription_login`, `subscription_login_failed`, `subscription_logout`, 3장), 확장 보관함 npm 설치의 결과(event `extension_install`, `extension_install_failed`와 `code`, 3장 "참고: 확장 보관함"), 예약 실행(event `schedule_run`, 24장), 시험 실행의 끝(event `test_run`, 아래 "참고: 프로파일 시험").
 - 서버 설정(위 "참고: 관리 화면별 안내")의 저장과 다시 시작도 관리 변경(event `admin`)입니다. 저장(`PUT /v1/admin/settings`)이 성공하면 `target`에 바꾼 키와 전후 값을 `<키>: <전> → <후>`로 쉼표로 이어 적습니다(줄이 없던 쪽은 `(기본값)`, 예: `MAX_ACTIVE: (기본값) → 30, DRAIN_SEC: 10 → (기본값)`). 고침 항목만 저장되므로 비밀 값은 남지 않습니다. 거절된 저장(400)에는 `target`이 없습니다. 같은 `target`은 관문의 요청 로그 줄에도 들어갑니다. 다시 시작(`POST /v1/admin/settings/restart`)은 `target` 없이 202로 남습니다.
 - `delegate` 도구가 만든 자식 세션(19장 "일 나눠 맡기기")은 관문을 거치지 않으므로 감사 로그에 `session_paths` 줄이 없습니다. 에이전트 서버 로그에 `delegate profile=<프로파일> parent=<부모 id> child=<자식 id> owner=<URL 인코딩한 소유자>` 한 줄이 남습니다.
 - 본문, 키, 비밀번호는 기록하지 않습니다. 서버 설정 저장의 전후 값(위)은 본문에서 오지만 검사를 통과한 고침 항목의 값만 적습니다.
@@ -1854,14 +1854,25 @@ Pi 새 버전을 쓰려 할 때만 합니다.
   - 평가가 10건 미만이면 비율을 흐리게 하고 "표본 적음"이라고 적습니다.
 - MCP 도구로는 열지 않습니다. 알아 둘 위험은 `docs/feedback-cautions.md`에 있습니다.
 
-### 참고: 프로파일 시험의 문항
+### 참고: 프로파일 시험
 
-프로파일 시험은 프롬프트나 모델을 바꾸기 전과 후를 같은 문항으로 견주는 기능입니다. 지금은 문항을 모으는 것까지 되고, 돌려서 채점하는 기능은 아직 없습니다. 남은 위험은 `docs/profile-test-cautions.md`에 있습니다.
+프로파일 시험은 프롬프트나 모델을 바꾸기 전과 후를 같은 문항으로 견주는 기능입니다. 문항을 모으고, 프로파일 하나나 둘에 돌려 규칙으로 채점하고, 답을 봅니다. 규칙이 없는 문항을 사람이 채점하는 기능과 지난 실행과 견주는 기능은 아직 없습니다. 남은 위험은 `docs/profile-test-cautions.md`에 있습니다.
 
 - 관리 화면 **프로파일 시험**에서 문항 묶음(50개까지)을 만들고 문항(묶음마다 100개까지)을 더합니다. 문항은 하나씩 따로 저장합니다.
 - 관리 화면 **답 평가**의 목록에서 **문항으로**를 누르면 질문 전문, lot, 의견을 채운 창이 열립니다. 규칙을 적고 묶음을 골라 저장합니다. 세션이 지워졌으면 평가에 남은 앞 200자만 채우고 그렇다고 알립니다.
-- 채점 규칙은 세 가지이고 모두 맞아야 합니다: 들어가야 할 말(한 줄에 하나, `|`로 나눈 표현은 그중 하나), 들어가면 안 되는 말, 읽어야 할 파일(경로의 일부). 종류마다 20줄, 표현 하나는 200자까지입니다. 규칙이 없으면 사람이 채점합니다.
+- 채점 규칙은 세 가지이고 모두 맞아야 합니다: 들어가야 할 말(한 줄에 하나, `|`로 나눈 표현은 그중 하나), 들어가면 안 되는 말, 읽어야 할 파일(경로의 일부). 종류마다 20줄, 표현 하나는 200자까지입니다. 대소문자와 띄어쓰기는 보지 않습니다. 읽어야 할 파일은 `read` 도구가 성공한 경로만 세고 `grep`으로 찾기만 한 파일은 세지 않습니다. 규칙이 없는 문항의 답은 "채점 안 함"으로 셉니다.
 - `<NFS>/agent/profile-tests/<id>.json`에 묶음마다 파일 하나로 두고 자동으로 지우지 않습니다. 감사 로그에는 누가 어느 묶음을 바꿨는지만 남습니다.
+
+시험 실행:
+
+- 묶음을 고르고 아래 **시험 실행**에서 프로파일 하나나 둘, 되풀이(1~5번, 처음 값 3번)를 고릅니다. 받을 답의 수가 보이고, 600개를 넘으면 시작하지 못합니다. 두 프로파일은 같은 문항을 번갈아 답합니다.
+- 답은 문항마다 새 세션에서 받고, 동시에 2개까지입니다. 시험 실행은 플랫폼 전체에서 한 번에 하나입니다(`profile-tests/run.lease.json.*` 임대).
+- 시작한 관리자의 지금 권한으로 돌고, 그 사람의 하루 한도와 사용량에 들어갑니다. 답 평가의 "답 수"에는 들지 않습니다. 확인 카드는 띄우지 않습니다.
+- 도구가 `read`·`grep`·`find`·`ls`뿐이고 스크립트 묶음, 코드 저장소 PR, 붙인 확장, 프로파일 폴더에 직접 놓은 확장이 없는 프로파일만 돌립니다. 자유 프로파일은 안 됩니다. 화면의 "시험할 수 없는 프로파일"에 까닭이 나옵니다. MCP 도구가 있는 프로파일은 확인란을 켜야 시작합니다. 답을 받기 직전마다 다시 검사해서, 도는 동안 조건을 벗어나면 멈춥니다.
+- 모델 오류와 시간 초과는 "실행 실패"이고 틀림으로 세지 않으며 다시 묻지 않습니다. 답 5개가 잇달아 실패하거나 하루 한도에 닿으면 실행을 멈춥니다. 관문이 꺼지면 "중단됨"으로 남고 이어서 돌지 않습니다.
+- 결과는 문항마다 한 줄이고 두 프로파일이 달라진 문항이 위에 옵니다. 맞은 횟수가 하나만 다르면 "차이 작음"입니다. 질문을 누르면 답 전문, 읽은 파일, 틀린 규칙이 보입니다. 도는 동안 모델이나 시스템 프롬프트가 바뀐 프로파일에는 "도중에 설정이 바뀜"이 붙습니다.
+- 결과는 `<NFS>/agent/profile-tests/<묶음 id>.runs/`에 실행마다 `<실행 id>.json`(문항의 사본, 프로파일의 모델과 프롬프트 버전, 상태)과 `<실행 id>.jsonl`(답 한 줄에 하나)로 두고 묶음마다 최근 20번만 남깁니다. 묶음을 지우면 함께 지웁니다. 답을 받은 세션은 지우고, 실패한 답의 세션은 남깁니다(결과에 세션 id가 나옵니다).
+- 끝나면 감사 로그에 `test_run` 한 줄이 남습니다: `subject`는 시작한 관리자, `target`은 묶음 id, `status`는 끝났거나 사람이 멈췄으면 200, 아니면 500.
 
 | 경로 (모두 관리자) | 결과 |
 |---|---|
@@ -1870,11 +1881,23 @@ Pi 새 버전을 쓰려 할 때만 합니다.
 | `GET`, `PUT` `{"name"}`, `DELETE /v1/admin/profile-tests/:id` | 200 묶음과 문항, 200 이름을 바꾼 묶음, 204 |
 | `POST /v1/admin/profile-tests/:id/items`, `PUT …/items/:item` `{"question","lot"?,"note"?,"must":[["표현",…],…],"mustNot":[…],"files":[…]}` | 201, 200 문항. 통째로 바꾸므로 `lot`이나 `note`를 빼면 지워집니다 |
 | `DELETE /v1/admin/profile-tests/:id/items/:item` | 204 |
+| `GET /v1/admin/profile-tests/profiles` | 200 `[{"name","error"?:"<돌릴 수 없는 까닭>","mcp"?:true}]` |
+| `GET /v1/admin/profile-tests/:id/runs` | 200 `{"runs":[{"id","set","name","by","at","repeats","profiles":[{"name","model","system"?,"platform","changed"?}],"items":<문항 수>,"planned","done","state":"running"\|"done"\|"stopped"\|"interrupted","reason"?,"endedAt"?,"sums"?:[{"ok","wrong","unmarked","failed"}]}]}`. 새것부터 |
+| `POST /v1/admin/profile-tests/:id/runs` `{"profiles":["<이름>"(,"<이름>")],"repeats":1~5,"mcpOk"?:true}` | 202 시작한 실행(위 목록의 한 항목) |
+| `GET /v1/admin/profile-tests/:id/runs/:run` | 200 위 항목에서 `items`가 문항의 사본이고 `done` 대신 `"answers":[{"item","profile":0\|1,"n","at","ms","text"?,"files"?,"ok"?,"miss"?:[{"rule","text"}],"error"?,"session"?}]`. 규칙이 없는 문항의 답에는 `ok`가 없습니다 |
+| `POST /v1/admin/profile-tests/:id/runs/:run/stop` | 202 `{"stopping":true}`. 다른 관문이 돌리는 실행도 멈춥니다(2초 안팎) |
 
 | 오류 | 뜻 | 할 일 |
 |---|---|---|
-| 404 `test set not found`, `test item not found` | 다른 관리자가 지웠습니다 | 화면을 다시 엽니다 |
+| 404 `test set not found`, `test item not found`, `test run not found` | 다른 관리자가 지웠습니다 | 화면을 다시 엽니다 |
 | 422 `at most 50 test sets`, `at most 100 items in a test set` | 상한입니다 | 쓰지 않는 것을 지웁니다 |
+| 409 `another test run is going on` | 다른 시험이 돌고 있습니다. 관문이 갑자기 죽은 뒤에는 임대가 끝날 때까지 30초쯤 나옵니다 | 끝나기를 기다리거나 멈춥니다 |
+| 409 `test set is running`, `test run is not running` | 도는 묶음은 지우지 못합니다. 이미 끝난 실행은 멈추지 못합니다 | 멈춘 뒤 지웁니다. 화면을 다시 엽니다 |
+| 422 `profile "<이름>" cannot be tested: <까닭>` | 무언가를 바꿀 수 있는 프로파일입니다 | 읽기 전용 프로파일로 복사해 돌립니다 |
+| 422 `MCP tools may change things, confirm with mcpOk: <이름>` | MCP 도구가 읽기만 하는지 관문은 모릅니다 | 도구를 확인하고 `mcpOk`를 켭니다 |
+| 422 `at most 600 answers in a run`, `test set has no items` | 답이 너무 많거나 문항이 없습니다 | 되풀이나 문항을 줄이거나 문항을 더합니다 |
+| 422 `test runs need an admin with a user account` | 키의 사번이 사용자 목록에 관리자로 없습니다 | 사용자로 등록하고 관리자로 둡니다 |
+| 503 `gateway is stopping` | 관문이 내려가는 중입니다 | 다시 뜬 뒤 시작합니다 |
 | 500 `profile test store is not accessible` (관문 로그 `profile test store failed (<코드>)`) | 관문 계정이 `profile-tests/`를 읽거나 쓰지 못합니다 | 1장 7단계의 권한을 줍니다 |
 | 500 `test set file is broken`, 화면의 "읽지 못한 문항 묶음 파일이 있습니다" | 파일이 깨졌습니다. 관문은 덮어쓰지 않습니다 | 백업에서 되살리거나 파일을 옮깁니다 |
 
@@ -3257,7 +3280,7 @@ description: EQ1 챔버 압력이 03:10부터 기준을 넘었다. 씰 교체 �
 | `skill-library/` | 스킬 보관함 |
 | `extension-library/` | 확장 보관함. npm 패키지는 같은 버전을 다시 설치할 수 있지만 하위 의존 버전이 달라질 수 있고, 올린 파일은 원본이 따로 없으면 여기에만 있습니다. `.install.json`과 `.install.lease.json.<n>`은 빼도 됩니다 |
 | `schedules/` | 예약의 내용(`<id>.json`)과 실행 기록(`<id>.state.json`). 임대 파일(`<id>.lease.json.<n>`)은 빼도 됩니다(24장) |
-| `profile-tests/` | 프로파일 시험의 문항 묶음(11장). 사용자의 질문이 들어 있습니다 |
+| `profile-tests/` | 프로파일 시험의 문항 묶음과 실행 결과(11장). 사용자의 질문과 답이 들어 있습니다. 임대 파일 `run.lease.json.*`은 빼도 됩니다 |
 | `session-groups/` | 사용자별 세션 묶음(이름과 워크스페이스. 11장). 잃으면 묶음만 없어지고 세션은 묶음 없는 세션으로 보입니다 |
 | `systems.json` | 로그 구조화 서비스의 시스템 목록(14장). 없으면 건너뜁니다 |
 | `lots/` | 구조화 결과(`wiki/`, `state.json`). `LOT_WIKI_ROOT`·`LIBRARY_WIKI_ROOT`로 옮겼으면(14장 "위키 저장 위치 바꾸기") 옮긴 폴더를 따로 백업합니다. `<NFS>/agent/` 밖일 수 있습니다 |

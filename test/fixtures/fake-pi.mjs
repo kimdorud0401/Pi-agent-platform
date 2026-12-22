@@ -214,6 +214,11 @@ function handle(c) {
         out({ type: "tool_execution_start", toolCallId: "t1", toolName: "read", args: {} });
         out({ type: "tool_execution_end", toolCallId: "t1", toolName: "read", ...(m === "__toolfail__" ? { result: { content: [{ type: "text", text: "ENOENT: no such file" }] }, isError: true } : { result: {}, isError: false }) });
       }
+      // "__read__<path>": the history gets a read call and its result as real Pi writes them (failed when the path holds "missing").
+      if (m.startsWith("__read__")) {
+        append({ role: "assistant", content: [{ type: "toolCall", id: "r1", name: "read", arguments: { path: m.slice(8) } }] });
+        append({ role: "toolResult", toolCallId: "r1", toolName: "read", content: [], isError: m.includes("missing") });
+      }
       append({ role: "assistant", content: text });
       lastText = text;
       out({ type: "message_end", message: { role: "assistant", stopReason: "stop", provider: model.provider, model: model.id } });

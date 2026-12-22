@@ -571,3 +571,6 @@ table.data table.data { background: var(--bg); border: 1px solid var(--border); 
 .list > li.ws .badge { font-weight: 400; }
 .list > li.ws .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pt-q { display: block; max-width: min(560px, 50vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-as { list-style: none; margin: 0; padding: 0; }
+.pt-a { padding: 8px 0; border-top: 1px solid var(--border); }
+.pt-text { margin: 4px 0; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }

@@ -15,6 +15,7 @@ import { createAudit } from "./audit.ts";
 import { registerMcp } from "./mcp.ts";
 import { groupStore, registerSessionGroups } from "./session-groups.ts";
 import { registerProfileTests, testStore } from "./profile-tests.ts";
+import { createTestRunner, type TestRunnerDeps } from "./test-runs.ts";
 import { bridgeSender, createScheduler, registerSchedules, scheduleStore, type Scheduler, type SchedulerDeps } from "./schedules.ts";
 import { liveServers } from "./route.ts";
 import { extraForbidden, scriptRootPath } from "../shared/extra-paths.ts";
@@ -55,6 +56,7 @@ export type GatewayConfig = {
   _audit?: ReturnType<typeof createAudit>; // test seam
   _now?: () => number; // test seam: the clock of the login attempt limit
   _streamIdleMs?: number; // test seam: how long a message stream may stay silent
+  _testRuns?: Partial<TestRunnerDeps>; // test seam: the 시험 실행 ops and lease
   // test seam: the schedules' clock, the scheduler to tick by hand, its ops, and ticks: false for no timers (the leases still renew)
   _scheduler?: { now?: () => number; take?: (s: Scheduler) => void; ops?: SchedulerDeps["ops"]; ticks?: boolean };
   _pick?: (profile: string, id: string | null, exclude: string[]) => Promise<string | null | undefined>;
@@ -159,13 +161,14 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
     },
   });
   cfg._scheduler?.take?.(scheduler);
+  const testRunner = createTestRunner({ dir: p.profileTestsDir, p, ops, users: cfg.users, instance: cfg.instance ?? "gw", log: (m) => app.log.warn(m), audit: (e) => audit.record(e), ...cfg._testRuns });
   app.addHook("onReady", async () => scheduler.start(cfg._scheduler?.ticks !== false));
-  app.addHook("preClose", async () => scheduler.halt()); // no new run while requests drain; runs going on finish normally meanwhile
+  app.addHook("preClose", async () => { testRunner.halt(); scheduler.halt(); }); // no new run while requests drain; runs going on finish normally meanwhile
   // One hook, so the order is fixed: the leases go back first (a running npm is killed), then the audit lines of runs that ended until then are flushed.
   app.addHook("onClose", async () => {
     subs.stop(); // login attempts live in this process only
     const bound = new Promise((r) => setTimeout(r, 5000).unref()); // one bound for both: a hung NFS write or lease release must not block shutdown
-    try { await Promise.race([Promise.all([scheduler.stop(), extensions.stop()]), bound]); }
+    try { await Promise.race([Promise.all([scheduler.stop(), testRunner.close(), extensions.stop()]), bound]); }
     finally { await Promise.race([audit.flush(), bound]); }
   });
   type Params = { Params: { profile: string; id: string } };
@@ -485,7 +488,7 @@ export function buildGateway(cfg: GatewayConfig): FastifyInstance {
       if (!ok) { if (n === MAX_FAILS) req.auditEvent = "lockout"; throw fail(403, "wrong password"); }
       fails.delete(id);
     }, subs, extensions);
-    registerProfileTests(v1, { adminOnly, store: testStore(p.profileTestsDir) });
+    registerProfileTests(v1, { adminOnly, store: testStore(p.profileTestsDir), runner: testRunner });
     registerSchedules(v1, {
       adminOnly, store: schedules, scheduler, users: cfg.users, bridge: !!(cfg.bridgeUrl && cfg.bridgeSendToken),
       profileExists: (n) => stat(join(p.profileDir(n), "profile.json")).then((s) => s.isFile(), () => false),

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readPromptFiles } from "../agent-server/system-prompt.ts";
-import { readJson, writeJson } from "../shared/json-file.ts";
+import { readJson, withLock, writeJson } from "../shared/json-file.ts";
 import { readLease } from "../shared/lease.ts";
 import { LeaseHolder, type LeaseHandle } from "../shared/lease-holder.ts";
 import type { paths } from "../shared/paths.ts";
@@ -23,11 +23,15 @@ export type Sum = { ok: number; wrong: number; unmarked: number; failed: number 
 export type RunProfile = { name: string; model: string; system?: string; platform: number; changed?: true }; // changed: its model or prompt changed while the run went on
 export type RunHead = {
   id: string; set: string; name: string; by: string; at: string; repeats: number; profiles: RunProfile[]; items: TestItem[]; planned: number;
-  state: "running" | "done" | "stopped" | "interrupted"; reason?: string; endedAt?: string; sums?: Sum[];
+  state: "running" | "done" | "stopped" | "interrupted"; reason?: string; endedAt?: string; sums?: Sum[]; marks?: Record<string, Mark>;
 };
 
+// What a person said of an item without rules: ok per answer ("<profile>:<n>"), the whole item at once.
+type Mark = { by: string; at: string; ok: Record<string, boolean> };
+
 export const MAX_ANSWERS = 600, KEEP_TEST_RUNS = 20;
-const PARALLEL = 2, MAX_FAILS = 5, MAX_TEXT = 200_000;
+// KEEP_FAILED: a kept session's Pi holds an agent server slot until its idle timeout, so many of them would leave none for the users.
+const PARALLEL = 2, MAX_FAILS = 5, KEEP_FAILED = 3, MAX_TEXT = 200_000;
 const READ_ONLY = new Set(["read", "grep", "find", "ls"]);
 
 const fail = (statusCode: number, m: string) => Object.assign(new Error(m), { statusCode });
@@ -90,7 +94,7 @@ export type TestRunnerDeps = {
   instance: string; log(m: string): void; audit(e: Omit<AuditEntry, "at">): void;
   leaseMs?: number; pollMs?: number; // test seams
 };
-type Current = { set: string; run: string; lost: boolean; end?: { state: "stopped" | "interrupted"; reason?: string }; sessions: Map<string, { ctx: OpCtx; profile: string }>; done: Promise<void> };
+type Current = { set: string; run: string; lost: boolean; kept: number; end?: { state: "stopped" | "interrupted"; reason?: string }; sessions: Map<string, { ctx: OpCtx; profile: string }>; done: Promise<void> };
 
 export function createTestRunner(d: TestRunnerDeps) {
   const ttl = d.leaseMs ?? 30_000, lease = join(d.dir, "run.lease.json");
@@ -108,6 +112,7 @@ export function createTestRunner(d: TestRunnerDeps) {
     const t = await readFile(file(set, run, "jsonl"), "utf8").catch((e) => { if (e?.code === "ENOENT") return ""; throw e; });
     return t.split("\n").flatMap((l) => { try { return l ? [JSON.parse(l) as Answer] : []; } catch { return []; } });
   };
+  const marked = (h: RunHead, all: Answer[]) => all.map((a) => { const ok = h.marks?.[a.item]?.ok[`${a.profile}:${a.n}`]; return ok === undefined || a.error !== undefined ? a : { ...a, ok }; });
   // Only one run goes on in the platform and it holds the lease until its head says how it ended: a running head without a live lease was cut off.
   const settled = async (h: RunHead): Promise<RunHead> => {
     if (h.state !== "running" || (cur && cur.run === h.id) || (await readLease(lease))) return h;
@@ -164,7 +169,7 @@ export function createTestRunner(d: TestRunnerDeps) {
     } catch (e) {
       if (c.end) { await drop(); return null; }
       a.error = why(e);
-      if (id) a.session = id; // kept, so the cause can be looked at
+      if (id && c.kept < KEEP_FAILED) { c.kept++; a.session = id; } else await drop(); // the first ones are kept, so the cause can be looked at
     } finally { if (id) c.sessions.delete(id); }
     a.at = new Date().toISOString();
     return a;
@@ -202,7 +207,7 @@ export function createTestRunner(d: TestRunnerDeps) {
     } catch (e) { d.log(`test run ${h.id}: end not recorded (${why(e)})`); }
   }
 
-  const brief = async (h: RunHead) => { const { items, ...rest } = h; return { ...rest, items: items.length, done: h.sums ? h.sums.reduce((n, s) => n + s.ok + s.wrong + s.unmarked + s.failed, 0) : (await answers(h.set, h.id)).length }; };
+  const brief = async (h: RunHead) => { const { items, marks, ...rest } = h; return { ...rest, items: items.length, done: h.sums ? h.sums.reduce((n, s) => n + s.ok + s.wrong + s.unmarked + s.failed, 0) : (await answers(h.set, h.id)).length }; };
   return {
     async profiles(): Promise<{ name: string; error?: string; mcp?: true }[]> {
       return Promise.all((await listProfiles(d.p)).map(async (name) => {
@@ -212,8 +217,26 @@ export function createTestRunner(d: TestRunnerDeps) {
     list: async (set: string) => ({ runs: await Promise.all((await heads(set)).map(async (h) => brief(await settled(h)))) }),
     async read(set: string, run: string) {
       const h = await head(set, run);
-      return h && { ...(await settled(h)), answers: await answers(set, run) };
+      if (!h) return null;
+      const { marks, ...s } = await settled(h);
+      return { ...s, answers: marked({ ...s, marks }, await answers(set, run)), marks: Object.fromEntries(Object.entries(marks ?? {}).map(([item, { by, at }]) => [item, { by, at }])) };
     },
+    // A person's marks for one item without rules. All its answers at once: a half marked item would show whose answers are left. Marking again replaces them.
+    // Only an ended run: nobody else writes its head then. false: no such run.
+    mark: (set: string, run: string, b: { item: string; marks: { profile: number; n: number; ok: boolean }[] }, by: string): Promise<boolean> => withLock(file(set, run, "json"), async () => {
+      const was = await head(set, run), h = was && (await settled(was));
+      if (!h) return false;
+      if (h.state === "running") throw fail(409, "test run is running");
+      const item = h.items.find((i) => i.id === b.item);
+      if (!item) throw fail(404, "test item not found");
+      if (item.must.length || item.mustNot.length || item.files.length) throw fail(422, "test item is marked by its rules");
+      const all = await answers(set, run), want = all.filter((a) => a.item === item.id && a.error === undefined).map((a) => `${a.profile}:${a.n}`);
+      const ok = Object.fromEntries(b.marks.map((m) => [`${m.profile}:${m.n}`, m.ok]));
+      if (!want.length || b.marks.length !== want.length || !want.every((k) => k in ok)) throw fail(422, "mark every answer of the item once");
+      const x: RunHead = { ...h, marks: { ...h.marks, [item.id]: { by, at: new Date().toISOString(), ok } } };
+      await writeJson(file(set, run, "json"), { ...x, sums: sumOf(marked(x, all), x.profiles.length) });
+      return true;
+    }),
     isRunning: async (set: string) => (await Promise.all((await heads(set)).map(settled))).some((h) => h.state === "running"),
     forget: (set: string) => rm(dirOf(set), { recursive: true, force: true }),
     async start(set: TestSet, b: { profiles: string[]; repeats: number; mcpOk?: boolean }, by: string) {
@@ -241,7 +264,7 @@ export function createTestRunner(d: TestRunnerDeps) {
         const h: RunHead = { id: randomUUID(), set: set.id, name: set.name, by, at: new Date().toISOString(), repeats: b.repeats, profiles: found.map((x) => x.profile), items: set.items, planned, state: "running" };
         await writeFile(file(set.id, h.id, "jsonl"), "");
         await writeJson(file(set.id, h.id, "json"), h);
-        const mine: Current = { set: set.id, run: h.id, lost: false, sessions: new Map(), done: Promise.resolve() }, held = l;
+        const mine: Current = { set: set.id, run: h.id, lost: false, kept: 0, sessions: new Map(), done: Promise.resolve() }, held = l;
         c = cur = mine;
         if (halted) end(mine, "interrupted");
         const out = await brief(h);

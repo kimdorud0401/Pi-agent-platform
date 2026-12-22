@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errText } from "../api.ts";
-import type { TestSet } from "../profile-test-form.ts";
-import { MAX_ANSWERS, reasonText, rowsOf, RULE, STATE, sumText, tally, versionText, type Answer, type Run, type RunRow, type Testable } from "../profile-test-run.ts";
+import type { TestItem, TestSet } from "../profile-test-form.ts";
+import { byRules, MAX_ANSWERS, prevOf, reasonText, rowsOf, RULE, STATE, sumText, tally, toMark, versionText, waiting, type Answer, type ItemRow, type Prev, type Run, type RunRow, type Testable } from "../profile-test-run.ts";
 import { fmt } from "./time.ts";
+import { leaveOk, setUnsaved } from "./unsaved.ts";
 
 function AnswerCard({ a, name }: { a: Answer; name: string }) {
   return (
@@ -16,27 +17,76 @@ function AnswerCard({ a, name }: { a: Answer; name: string }) {
   );
 }
 
-function RunView({ run }: { run: Run }) {
+// The answers of an item without rules, mixed and without their profile until all are marked.
+function MarkForm({ run, item, url, onDone, onCancel }: { run: Run; item: TestItem; url: string; onDone: (r: Run) => void; onCancel?: () => void }) {
+  const answers = toMark(run, item), key = (a: Answer) => `${a.profile}:${a.n}`;
+  const [ok, setOk] = useState<Record<string, boolean>>({});
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const left = answers.filter((a) => ok[key(a)] === undefined).length;
+  useEffect(() => { setUnsaved("testMarks", left < answers.length); });
+  useEffect(() => () => setUnsaved("testMarks", false), []);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setErr(""); setBusy(true);
+    try { onDone(await api<Run>(`${url}/${run.id}/marks`, { method: "PUT", body: { item: item.id, marks: answers.map((a) => ({ profile: a.profile, n: a.n, ok: ok[key(a)]! })) } })); } catch (x) { setErr(reasonText(errText(x))); setBusy(false); }
+  };
+  return (
+    <form aria-label="사람 채점" onSubmit={save}>
+      <p className="muted">{run.profiles.length === 2 ? "두 프로파일의 답을 섞었습니다. 모두 채점해 저장하면 어느 쪽 답인지 보입니다." : "답을 모두 채점해 저장합니다."}</p>
+      {err && <p role="alert" className="alert">{err}</p>}
+      <ul className="pt-as">{answers.map((a, i) => (
+        <li key={key(a)} className="pt-a">
+          <p><b>답 {i + 1}</b> {[true, false].map((v) => <label key={String(v)} className="check pt-mark"><input type="radio" name={`mark-${item.id}-${i}`} checked={ok[key(a)] === v} onChange={() => setOk({ ...ok, [key(a)]: v })} /> {v ? "맞음" : "틀림"}</label>)}</p>
+          <pre className="pt-text">{a.text || "(빈 답)"}</pre>
+          <p className="muted">읽은 파일: {a.files?.length ? a.files.join(", ") : "없음"}</p>
+        </li>))}</ul>
+      <div className="actions">{onCancel && <button type="button" onClick={onCancel}>취소</button>}<button className="primary" disabled={busy || left > 0}>{left ? `채점 저장 (${left}개 남음)` : "채점 저장"}</button></div>
+    </form>
+  );
+}
+
+function RunView({ run, prev, url, onMarked }: { run: Run; prev: Prev | null; url: string; onMarked: (r: Run) => void }) {
   const [open, setOpen] = useState("");
-  const two = run.profiles.length === 2, sums = tally(run.answers, run.profiles.length);
+  const [again, setAgain] = useState(false); // marking a marked item once more
+  const two = run.profiles.length === 2, diff = two || !!prev, sums = tally(run.answers, run.profiles.length), wait = waiting(run);
+  const cols = prev ? [`지난 실행 (${fmt(prev.run.at)})`, "이번 실행"] : run.profiles.map((p) => p.name);
+  const toggle = (id: string) => { if (leaveOk("testMarks")) { setUnsaved("testMarks", false); setAgain(false); setOpen(open === id ? "" : id); } };
+  const of = (r: Run, item: string, profile?: number) => r.answers.filter((a) => a.item === item && (profile === undefined || a.profile === profile)).sort((a, b) => a.profile - b.profile || a.n - b.n);
+  const detail = (r: ItemRow) => {
+    const m = run.marks[r.item.id], mark = toMark(run, r.item);
+    if (mark.length && (!m || again)) return <MarkForm run={run} item={r.item} url={url} onDone={(x) => { setUnsaved("testMarks", false); setAgain(false); onMarked(x); }} {...(m ? { onCancel: () => setAgain(false) } : {})} />;
+    if (run.state === "running" && !byRules(r.item)) return <p className="muted">사람이 채점하는 문항입니다. 실행이 끝나면 답이 보입니다.</p>;
+    return <>
+      {m && <p className="muted">{m.by} 채점 ({fmt(m.at)}) <button type="button" className="sm" onClick={() => setAgain(true)}>다시 채점</button></p>}
+      <ul className="pt-as">
+        {of(run, r.item.id).map((a) => <AnswerCard key={`${a.profile}:${a.n}`} a={a} name={prev ? "이번 실행" : run.profiles[a.profile]?.name ?? ""} />)}
+        {prev && !r.changed && of(prev.run, r.item.id, prev.profile).map((a) => <AnswerCard key={`p:${a.n}`} a={a} name="지난 실행" />)}
+      </ul>
+    </>;
+  };
   return (
     <section aria-label="시험 결과">
       <h4>{fmt(run.at)} 결과 <span className="badge">{STATE[run.state]}</span></h4>
       {run.reason && <p role="alert" className="alert">실행이 멈춘 까닭: {reasonText(run.reason)}</p>}
-      <ul>{run.profiles.map((p, i) => <li key={p.name}><b>{p.name}</b>: {sumText(sums[i]!)} <span className="muted">{versionText(p)}</span>{p.changed && <> <span className="badge warn">도중에 설정이 바뀜</span></>}</li>)}</ul>
+      <ul>
+        {run.profiles.map((p, i) => <li key={p.name}><b>{p.name}</b>: {sumText(sums[i]!)} <span className="muted">{versionText(p)}</span>{p.changed && <> <span className="badge warn">도중에 설정이 바뀜</span></>}</li>)}
+        {prev && <li>지난 실행 ({fmt(prev.run.at)}): {sumText(tally(prev.run.answers, prev.run.profiles.length)[prev.profile]!)} <span className="muted">{versionText(prev.run.profiles[prev.profile]!)}</span></li>}
+      </ul>
+      {prev && <p className="muted">같은 프로파일로 끝까지 돈 바로 앞 실행과 견줍니다. 그 사이에 자료가 바뀌었을 수 있습니다.</p>}
+      {wait > 0 && <p role="status" className="status">사람이 채점할 문항이 {wait}개 있습니다. 질문을 눌러 채점하세요.</p>}
       <div className="table-wrap"><table className="data" aria-label="문항별 결과">
-        <thead><tr><th>질문</th>{run.profiles.map((p) => <th key={p.name}>{p.name}</th>)}{two && <th>차이</th>}</tr></thead>
+        <thead><tr><th>질문</th>{cols.map((c) => <th key={c}>{c}</th>)}{diff && <th>차이</th>}</tr></thead>
         <tbody>
-          {rowsOf(run).flatMap((r) => [
+          {rowsOf(run, prev ?? undefined).flatMap((r) => [
             <tr key={r.item.id}>
-              <td><button type="button" className="sm pt-q" aria-expanded={open === r.item.id} title={r.item.question} onClick={() => setOpen(open === r.item.id ? "" : r.item.id)}>{r.item.question}</button></td>
+              <td><button type="button" className="sm pt-q" aria-expanded={open === r.item.id} title={r.item.question} onClick={() => toggle(r.item.id)}>{r.item.question}</button></td>
               {r.sums.map((s, i) => <td key={i}>{sumText(s)}</td>)}
-              {two && <td>{r.diff && (r.small ? <span className="muted">차이 작음</span> : <span className={r.diff === "better" ? "badge success" : "badge warn"}>{run.profiles[1]!.name} {r.diff === "better" ? "나아짐" : "나빠짐"}</span>)}</td>}
+              {diff && <td>{r.changed ? <span className="muted">문항이 바뀜</span> : r.fresh ? <span className="muted">새 문항</span> : r.diff && (r.small ? <span className="muted">차이 작음</span> : <span className={r.diff === "better" ? "badge success" : "badge warn"}>{two && `${run.profiles[1]!.name} `}{r.diff === "better" ? "나아짐" : "나빠짐"}</span>)}</td>}
             </tr>,
-            ...(open === r.item.id ? [<tr key={`${r.item.id}:a`}><td colSpan={two ? 4 : 2}>
+            ...(open === r.item.id ? [<tr key={`${r.item.id}:a`}><td colSpan={cols.length + (diff ? 2 : 1)}>
               <p className="pt-text">{r.item.question}</p>
               {r.item.note && <p className="muted">메모: {r.item.note}</p>}
-              <ul className="pt-as">{run.answers.filter((a) => a.item === r.item.id).sort((a, b) => a.profile - b.profile || a.n - b.n).map((a) => <AnswerCard key={`${a.profile}:${a.n}`} a={a} name={run.profiles[a.profile]?.name ?? ""} />)}</ul>
+              {detail(r)}
             </td></tr>] : []),
           ])}
         </tbody>
@@ -54,6 +104,7 @@ export function TestRuns({ set }: { set: TestSet }) {
   const [mcpOk, setMcpOk] = useState(false);
   const [runs, setRuns] = useState<RunRow[] | null>(null);
   const [run, setRun] = useState<Run | null>(null);
+  const [prev, setPrev] = useState<{ of: string; prev: Prev } | null>(null); // of: the run it belongs to
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const url = `/v1/admin/profile-tests/${set.id}/runs`;
@@ -68,6 +119,15 @@ export function TestRuns({ set }: { set: TestSet }) {
     const t = setInterval(() => { load(); if (want.current === goingId) show(goingId); }, 3000);
     return () => { clearInterval(t); if (want.current === goingId) show(goingId); }; // once more when it ended
   }, [goingId, load, show]);
+
+  const before = run && runs ? prevOf(runs, run) : null, beforeId = before?.id, beforeProfile = before?.profile ?? 0, runId = run?.id;
+  useEffect(() => {
+    if (!runId || !beforeId) return;
+    let off = false;
+    api<Run>(`${url}/${beforeId}`).then((r) => { if (!off) setPrev({ of: runId, prev: { run: r, profile: beforeProfile } }); }, (e) => { if (!off) setErr(errText(e)); });
+    return () => { off = true; };
+  }, [url, runId, beforeId, beforeProfile]);
+  const pick = (id: string) => { if (id !== run?.id && leaveOk("testMarks")) { setUnsaved("testMarks", false); show(id); } };
 
   const chosen = [a, b].filter(Boolean), planned = set.items.length * chosen.length * repeats;
   const mcp = profiles?.filter((p) => p.mcp && chosen.includes(p.name)).map((p) => p.name) ?? [];
@@ -97,7 +157,7 @@ export function TestRuns({ set }: { set: TestSet }) {
         <thead><tr><th>시작한 때</th><th>프로파일</th><th>상태</th><th>결과</th><th>시작한 사람</th></tr></thead>
         <tbody>
           {runs?.map((r) => <tr key={r.id}>
-            <td><button type="button" className="sm" aria-current={run?.id === r.id ? "true" : undefined} onClick={() => show(r.id)}>{fmt(r.at)}</button></td>
+            <td><button type="button" className="sm" aria-current={run?.id === r.id ? "true" : undefined} onClick={() => pick(r.id)}>{fmt(r.at)}</button></td>
             <td>{r.profiles.map((p) => p.name).join(" · ")}</td>
             <td>{STATE[r.state]} {r.done}/{r.planned}{r.state === "running" && <> <button type="button" className="sm danger" onClick={() => stop(r.id)}>멈추기</button></>}</td>
             <td>{r.sums ? r.sums.map((s, i) => `${r.profiles[i]!.name} ${sumText(s)}`).join(" / ") : "-"}</td><td>{r.by}</td>
@@ -105,7 +165,7 @@ export function TestRuns({ set }: { set: TestSet }) {
           {runs && !runs.length && <tr><td colSpan={5} className="none">아직 실행한 적이 없습니다</td></tr>}
         </tbody>
       </table></div>
-      {run && <RunView key={run.id} run={run} />}
+      {run && <RunView key={run.id} run={run} prev={prev?.of === run.id ? prev.prev : null} url={url} onMarked={(r) => { setRun(r); load(); }} />}
     </section>
   );
 }

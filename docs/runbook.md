@@ -4573,7 +4573,7 @@ Windows PC나 Linux(RHEL 8) PC 한 대에 설치 파일 하나로 플랫폼을 �
 
 - Windows 64비트, Node.js 22.19 이상. 이 PC의 `node.exe`와 그 옆의 npm(`node_modules\npm`, 앱이 Pi 버전을 설치할 때 씁니다)이 그대로 설치 파일에 들어갑니다. npm 폴더의 `npmrc`가 Node 설치 때의 한 줄(`prefix=${APPDATA}\npm`)이 아니면 만들기가 멈춥니다.
 - git과, git으로 받은 저장소. 압축 파일로 받은 폴더에서는 만들 수 없습니다.
-- npm 패키지와 Electron, `rg.exe`와 `fd.exe`(`desktop/windows-tools.json`의 `registry.npmjs.org`와 `conda.anaconda.org` 주소. `curl`로 받고 적어 둔 sha256과 다르면 멈춥니다)를 받을 수 있는 네트워크.
+- npm 패키지와 Electron, `rg.exe`와 `fd.exe`(`desktop/windows-tools.json`의 `registry.npmjs.org`, `conda.anaconda.org`, `static.crates.io` 주소. 마지막 것은 ripgrep의 라이선스 글. `curl`로 받고 적어 둔 sha256과 다르면 멈춥니다)를 받을 수 있는 네트워크.
 
 저장소 루트에서 실행합니다.
 

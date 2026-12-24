@@ -25,7 +25,8 @@ RHEL 8 자체가 아니라 같은 소스로 만든 **Rocky Linux 8.10 컨테이�
 - **Windows 판의 `rg.exe`와 `fd.exe`(2026-12-22):** 이제 설치 파일에 들어갑니다(`resources\windows\bin`, `PATH` 맨 뒤). 그 전 판에서는 PC에 둘이 없으면 Pi의 `grep`·`find` 도구가 되지 않습니다. 앱은 Pi를 `PI_OFFLINE=1`로 돌려 내려받지 않기 때문입니다.
   - 한 것: Linux의 wine 9.0에서 Windows용 Node 24.15.0으로, 앱과 같은 함수가 만든 `PATH`를 써서 Pi 1.8.0의 `grep`·`find`가 답하는 것과, Windows 대상으로 포장한 폴더에 두 파일이 들어가는 것. 두 파일은 Windows 기본 DLL만 찾습니다(Visual C++ 런타임 필요 없음).
   - 하지 않은 것: 진짜 Windows에서 설치 파일을 만들고 깔아 쓰기, 백신이 두 파일을 막는지.
-  - 두 파일도 PC의 보안 갱신을 받지 않습니다. 새 판은 `desktop/windows-tools.json`의 주소와 sha256을 고쳐 다시 만듭니다. `fd.exe`는 fd 프로젝트가 아니라 conda-forge가 만든 것, `rg.exe`는 Microsoft가 VS Code용으로 만든 것입니다.
+  - 두 파일도 PC의 보안 갱신을 받지 않습니다. 새 판은 `desktop/windows-tools.json`의 주소와 sha256을 고쳐 다시 만듭니다. `fd.exe`는 fd 프로젝트가 아니라 conda-forge가 만든 것, `rg.exe`는 Microsoft가 VS Code용으로 만든 것(ripgrep 15.0.0)입니다.
+  - 라이선스(`resources\windows\licenses`): ripgrep 자체의 것(`ripgrep-COPYING.txt`, `ripgrep-LICENSE-MIT.txt`, `ripgrep-UNLICENSE.txt`, crates.io의 ripgrep 15.0.0 소스 묶음에서)과 Microsoft 포장의 것(`vscode-ripgrep.txt`), fd의 것(`fd.txt`)과 fd에 묶인 라이브러리의 것(`fd-third-party.yml`)이 들어갑니다. **`rg.exe`에 묶인 라이브러리(PCRE2와 Rust 라이브러리들)의 고지는 들어 있지 않습니다.** Microsoft의 패키지가 그 목록을 주지 않기 때문입니다. `rg.exe`의 판을 바꾸면 `windows-tools.json`의 소스 묶음 주소도 같은 판으로 바꿉니다.
 - **0.1.3에서 올리면 `magenta-cowork` 명령이 사라집니다.** 0.1.3의 제거 스크립트가 올릴 때도 돌아 새 판의 링크를 지웁니다(해 봄). `sudo rpm -e magenta-cowork` 뒤에 새로 깝니다. 데이터는 남습니다. 0.1.4부터는 그대로 올리면 됩니다(시험용 0.1.5로 해 봄).
 - **앱을 켠 채 올리지 마세요.** 새로 뜨는 세션이 새 파일과 옛 파일을 섞어 읽을 수 있습니다. `rpm`과 `dnf`는 앱이 켜져 있어도 막지 않습니다.
 - **패키지는 서명하지 않았고 홈페이지 칸은 `http://127.0.0.1:47080`입니다.** rpm이 홈페이지를 요구하는데 앱에는 없어 앱 자신의 주소를 적었습니다.

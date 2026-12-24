@@ -1,4 +1,4 @@
-// Reads the two archives rg.exe and fd.exe come in, without a tar or unzip program of the PC: an npm .tgz and a conda .conda (a zip of .tar.zst files, stored without compression).
+// Reads the two archives rg.exe and fd.exe come in, without a tar or unzip program of the PC: an npm .tgz, a crates.io .crate (the same thing under another name; ripgrep's own licence comes from it) and a conda .conda (a zip of .tar.zst files, stored without compression).
 import { gunzipSync, zstdDecompressSync } from "node:zlib";
 
 /** @param {Buffer} tar @returns {Map<string, Buffer>} the regular files by name (no long-name extensions) */
@@ -30,7 +30,7 @@ export function unzipStored(zip) {
 
 /** @param {string} name the archive's file name @param {Buffer} data @returns {Map<string, Buffer>} */
 export function unpack(name, data) {
-  if (name.endsWith(".tgz")) return untar(gunzipSync(data));
+  if (name.endsWith(".tgz") || name.endsWith(".crate")) return untar(gunzipSync(data));
   if (name.endsWith(".conda")) return new Map([...unzipStored(data)].filter(([n]) => n.endsWith(".tar.zst")).flatMap(([, d]) => [...untar(zstdDecompressSync(d))]));
   throw new Error(`${name}: an archive of an unknown kind`);
 }

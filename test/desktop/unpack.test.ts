@@ -33,6 +33,7 @@ const text = (m: Map<string, Buffer>) => Object.fromEntries([...m].map(([k, v]) 
 test("unpack: .tgz와 .conda에서 파일만 이름으로 꺼냄", () => {
   const long = "x".repeat(1500);
   assert.deepEqual(text(unpack("a.tgz", gzipSync(tar({ "package/": null, "package/bin/rg.exe": long, "package/empty": "", "package/LICENSE": "MIT" })))), { "package/bin/rg.exe": long, "package/empty": "", "package/LICENSE": "MIT" });
+  assert.deepEqual(text(unpack("a.crate", gzipSync(tar({ "a-1.0.0/COPYING": "both" })))), { "a-1.0.0/COPYING": "both" });
   assert.deepEqual(text(unpack("a.conda", zip({ "metadata.json": Buffer.from("{}"), "pkg-a.tar.zst": zstdCompressSync(tar({ "bin/fd.exe": "fd" })), "info-a.tar.zst": zstdCompressSync(tar({ "info/licenses/L": "MIT" })) }))), { "bin/fd.exe": "fd", "info/licenses/L": "MIT" });
 });
 
@@ -45,6 +46,8 @@ test("unpack: 모르는 형식, 잘린 tar, 압축된 zip은 오류", () => {
 
 test("windows-tools.json: https 주소와 sha256이 있고 rg.exe와 fd.exe, 라이선스를 꺼냄", () => {
   const list = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../../desktop/windows-tools.json"), "utf8")) as { url: string; sha256: string; files: Record<string, string> }[];
-  for (const p of list) { assert.match(p.url, /^https:\/\/[^?#]+\.(tgz|conda)$/); assert.match(p.sha256, /^[0-9a-f]{64}$/); assert.ok(Object.keys(p.files).some((f) => f.startsWith("licenses/"))); }
+  for (const p of list) { assert.match(p.url, /^https:\/\/[^?#]+\.(tgz|crate|conda)$/); assert.match(p.sha256, /^[0-9a-f]{64}$/); assert.ok(Object.keys(p.files).some((f) => f.startsWith("licenses/"))); }
+  // rg.exe comes in Microsoft's wrapper package, whose LICENSE is the wrapper's: ripgrep's own notices must be shipped too
+  for (const f of ["licenses/ripgrep-COPYING.txt", "licenses/ripgrep-LICENSE-MIT.txt", "licenses/ripgrep-UNLICENSE.txt", "licenses/fd.txt"]) assert.ok(list.some((p) => f in p.files), f);
   assert.deepEqual(list.flatMap((p) => Object.keys(p.files)).filter((f) => f.startsWith("bin/")).sort(), ["bin/fd.exe", "bin/rg.exe"]);
 });

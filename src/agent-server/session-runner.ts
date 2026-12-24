@@ -66,6 +66,9 @@ const validatorFor = (schema: object) => {
   return v;
 };
 
+// "/name args" or "/skill:name": Pi expands it only at the very start of a message. "/data/logs ..." is a path, not a command.
+const SLASH_COMMAND = /^\/[^\s/]+(?=\s|$)/;
+
 // Whole text as JSON, else the first ```json fenced block.
 function extractJson(text: string): { value: unknown } | undefined {
   const candidates = [text, /```json\s*([\s\S]*?)```/.exec(text)?.[1]];
@@ -94,6 +97,7 @@ export class SessionRunner {
   private stopping?: Promise<void>;
   private idleSec = 600;
   private schema?: object;
+  private guide?: string; // message guide of the running process
   private tail: Promise<unknown> = Promise.resolve();
   private pending = 0;
   private waiting = new Set<Waiter>();
@@ -270,6 +274,7 @@ export class SessionRunner {
         }
         this.idleSec = spec.profile.idleTimeoutSec;
         this.schema = spec.profile.responseSchema;
+        this.guide = spec.messageGuide;
         this.handle = h;
         h.onExit(() => {
           if (this.handle === h) {
@@ -387,12 +392,12 @@ export class SessionRunner {
       throw abortedError();
     };
     stopIfAborted();
-    let body = message;
+    let summary = "";
     const summaryFile = opts.prepare ? await opts.prepare() : opts.summaryFile;
     stopIfAborted();
     if (summaryFile) {
       try {
-        body = "[lot 현황 요약]\n" + (await readHead(summaryFile, SUMMARY_MAX_BYTES)) + "\n\n[요청]\n" + message;
+        summary = "[lot 현황 요약]\n" + (await readHead(summaryFile, SUMMARY_MAX_BYTES)) + "\n\n";
       } catch (e: any) {
         if (e?.code !== "ENOENT") throw e;
       }
@@ -404,7 +409,8 @@ export class SessionRunner {
     flight.start();
     if (timedOut()) throw new TimeoutError("request timed out");
     opts.onSent?.();
-    let text = await h.send(body, emit);
+    const head = (this.guide && !SLASH_COMMAND.test(message) ? `[메시지 지침]\n${this.guide}\n\n` : "") + summary;
+    let text = await h.send(head ? `${head}[요청]\n${message}` : message, emit);
     const schema = this.schema;
     if (!schema) return { text, ...(h.lastStop !== undefined ? { stopReason: h.lastStop } : {}) };
     const validate = validatorFor(schema);

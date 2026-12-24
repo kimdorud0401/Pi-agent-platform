@@ -66,3 +66,22 @@ test("M9: 지울 쪽 파일이 심볼릭 링크면 422이고 새 파일은 안 �
   assert.equal((await old.call("PUT", U, old.k.admin, { systemPrompt: "B" })).status, 422);
   assert.equal(readFileSync(f(old, "APPEND_SYSTEM.md"), "utf8"), "A");
 });
+
+test("메시지 지침: PUT은 MESSAGE.md에만 쓰고 GET이 돌려주며, 4,000자 초과·[요청] 줄·심볼릭 링크는 거절하고 파일은 그대로", async (t) => {
+  const e = await setup({ runtimeVersion: "1.4.0" }); // needs no Pi feature
+  writeFileSync(f(e, "SYSTEM.md"), "S");
+  assert.equal((await e.call("GET", U, e.k.admin)).json.messageGuide, "");
+  assert.equal((await e.call("PUT", U, e.k.admin, { messageGuide: "표로 답한다" })).status, 200);
+  assert.equal(readFileSync(f(e, "MESSAGE.md"), "utf8"), "표로 답한다"); assert.equal(readFileSync(f(e, "SYSTEM.md"), "utf8"), "S");
+  assert.equal((await e.call("GET", U, e.k.admin)).json.messageGuide, "표로 답한다");
+  assert.equal((await e.call("PUT", U, e.k.admin, { messageGuide: "가".repeat(4000) })).status, 200);
+  for (const bad of ["가".repeat(4001), "a\n\n[요청]\nb", "a\r\n\r\n[요청]\r\nb"]) assert.equal((await e.call("PUT", U, e.k.admin, { messageGuide: bad })).status, 400);
+  assert.equal(readFileSync(f(e, "MESSAGE.md"), "utf8"), "가".repeat(4000));
+  assert.equal((await e.call("PUT", U, e.k.admin, { messageGuide: "" })).status, 200); // off
+  assert.equal((await e.call("GET", U, e.k.admin)).json.messageGuide, "");
+  assert.equal((await e.call("PUT", U, e.k.alice, { messageGuide: "x" })).status, 403);
+  const l = await setup(), out = path.join(l.root, "o.txt"); writeFileSync(out, "outside");
+  try { symlinkSync(out, f(l, "MESSAGE.md")); } catch { t.diagnostic("symlink not permitted"); return; }
+  assert.equal((await l.call("PUT", U, l.k.admin, { messageGuide: "x", systemPrompt: "y" })).status, 422);
+  assert.equal(readFileSync(out, "utf8"), "outside"); assert.equal(existsSync(f(l, "SYSTEM.md")) && readFileSync(f(l, "SYSTEM.md"), "utf8") === "y", false);
+});

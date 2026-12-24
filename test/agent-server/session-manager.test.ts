@@ -6,6 +6,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { AgentAdapter, StartSpec } from "../../src/agent-server/adapter.ts";
 import { SCRIPT_TOOL_PATH, piAdapter } from "../../src/agent-server/pi-adapter.ts";
+import { readPromptFiles } from "../../src/agent-server/system-prompt.ts";
 import { assertLogRootSeparate, BusyError, cleanName, NotFoundError, NotOwnerError, SessionManager } from "../../src/agent-server/session-manager.ts";
 import type { ManagerConfig } from "../../src/agent-server/session-manager.ts";
 import { createGeneration, readLease, renewLease } from "../../src/shared/lease.ts";
@@ -1446,4 +1447,44 @@ test("시스템 프롬프트의 글은 서로 다른 것마다 한 부 남고 �
   rmSync(kept, { recursive: true }); writeFileSync(kept, "not a folder");
   await turn();
   await m.stop();
+});
+
+test("메시지 지침은 메시지마다 앞에 붙고, /명령에는 안 붙으며, 다시 뜬 프로세스부터 새 글을 쓰고, 프롬프트 버전을 가른다", async () => {
+  const { mk, p } = setup();
+  const m = mk("host:8081");
+  await m.start();
+  const guide = path.join(p.profileDir("p1"), "agent", "MESSAGE.md");
+  const s = await m.create({ profile: "p1", owner: "u1", lot: "L3" });
+  const say = async (t: string) => (await m.send("p1", s.id, t)).text;
+  const restart = () => m.restartProfile("p1");
+  assert.equal(await say("a"), "echo: a");
+  writeFileSync(guide, "표로 답한다\n");
+  assert.equal(await say("b"), "echo: b"); // the running process keeps the text it started with
+  await restart();
+  assert.equal(await say("c"), "echo: [메시지 지침]\n표로 답한다\n\n[요청]\nc");
+  assert.equal(await say("d"), "echo: [메시지 지침]\n표로 답한다\n\n[요청]\nd");
+  assert.equal(await say("/hi Bob"), "echo: /hi Bob");
+  assert.equal(await say("/skill:x"), "echo: /skill:x");
+  assert.equal(await say("/data/logs 읽어줘"), "echo: [메시지 지침]\n표로 답한다\n\n[요청]\n/data/logs 읽어줘"); // a path, not a command
+  mkdirSync(p.lotOut("L3"), { recursive: true }); writeFileSync(path.join(p.lotOut("L3"), "summary.md"), "SUM");
+  assert.equal(await say("e"), "echo: [메시지 지침]\n표로 답한다\n\n[lot 현황 요약]\nSUM\n\n[요청]\ne");
+  assert.equal((await m.get("p1", s.id)).name, "a"); // the session is named by the user's own words
+  writeFileSync(guide, "  \n");
+  await restart();
+  assert.equal(await say("f"), "echo: [lot 현황 요약]\nSUM\n\n[요청]\nf");
+  await m._usageFlush();
+  const file = readdirSync(p.usageDir).find((f) => f.endsWith(".jsonl"))!;
+  const sys = readFileSync(path.join(p.usageDir, file), "utf8").trim().split("\n").map((l) => JSON.parse(l).system);
+  assert.equal(sys[0], undefined); assert.match(sys[2], /^[0-9a-f]{12}$/); assert.equal(sys.at(-1), undefined);
+  assert.equal(JSON.parse(readFileSync(path.join(p.usageDir, "system-prompts", `${sys[2]}.json`), "utf8")).message, "표로 답한다");
+  await m.stop();
+});
+
+test("메시지 지침이 없는 프로파일의 프롬프트 지문은 예전과 같다", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pf-"));
+  writeFileSync(path.join(dir, "SYSTEM.md"), "S");
+  const old = createHash("sha256").update(JSON.stringify(["S", null])).digest("hex").slice(0, 12);
+  assert.equal((await readPromptFiles(dir)).hash, old);
+  writeFileSync(path.join(dir, "MESSAGE.md"), "M");
+  assert.notEqual((await readPromptFiles(dir)).hash, old);
 });

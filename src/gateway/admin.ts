@@ -605,6 +605,7 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     });
     const profileJson = await readJson<any>(join(dir, "profile.json")).catch((e) => { if (!(e instanceof SyntaxError)) throw e; return null; });
     const sys = await promptFiles(dir);
+    const messageGuide = await readFile(await agentFile(dir, "MESSAGE.md"), "utf8").catch((e) => { if (!missing(e)) throw e; return ""; });
     const promptMode = promptModeOf(sys);
     const systemPrompt = promptMode === "append" ? sys.append! : sys.system ?? "";
     const modelRefs: string[] = Array.isArray(profileJson?.modelRefs) ? profileJson.modelRefs.filter((r: unknown) => typeof r === "string") : [];
@@ -625,14 +626,16 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     const own = await localSkills(dir, skills);
     const extensions: string[] = Array.isArray(profileJson?.extensions) ? profileJson.extensions.filter((r: unknown) => typeof r === "string") : [];
     const mcpServers: string[] = Array.isArray(profileJson?.mcpServers) ? profileJson.mcpServers.filter((r: unknown) => typeof r === "string") : [];
-    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), model, modelRefs, subscriptionRefs, models, skills, localSkills: own, packageSkills: profileJson?.isolation === "container" ? [] : await packageSkills(dir, [...skills, ...own]), extensions, mcpServers, localMcp: await localMcp(dir, mcpServers), runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
+    return { profileJson, systemPrompt, promptMode, ...(promptMode === "both" ? { appendPrompt: sys.append } : {}), messageGuide, model, modelRefs, subscriptionRefs, models, skills, localSkills: own, packageSkills: profileJson?.isolation === "container" ? [] : await packageSkills(dir, [...skills, ...own]), extensions, mcpServers, localMcp: await localMcp(dir, mcpServers), runtimeInstalled: await runtimeInstalled(profileJson?.runtimeVersion), ...(error ? { error } : {}) };
   });
 
-  v1.put<{ Params: { name: string }; Body: { profileJson?: object; systemPrompt?: string; promptMode?: "replace" | "append" } }>("/admin/profiles/:name", opts({
-    body: { type: "object", additionalProperties: false, properties: { profileJson: { type: "object" }, systemPrompt: { type: "string" }, promptMode: { enum: ["replace", "append"] } } },
+  v1.put<{ Params: { name: string }; Body: { profileJson?: object; systemPrompt?: string; promptMode?: "replace" | "append"; messageGuide?: string } }>("/admin/profiles/:name", opts({
+    body: { type: "object", additionalProperties: false, properties: { profileJson: { type: "object" }, systemPrompt: { type: "string" }, promptMode: { enum: ["replace", "append"] }, messageGuide: { type: "string", maxLength: 4000 } } },
   }), async (req) => {
-    const { profileJson, systemPrompt, promptMode } = req.body;
-    if (profileJson === undefined && systemPrompt === undefined && promptMode === undefined) throw fail(400, "profileJson, systemPrompt or promptMode required");
+    const { profileJson, systemPrompt, promptMode, messageGuide } = req.body;
+    if (profileJson === undefined && systemPrompt === undefined && promptMode === undefined && messageGuide === undefined) throw fail(400, "profileJson, systemPrompt, promptMode or messageGuide required");
+    // The chat screens hide everything up to the first such line, so the guide itself must not hold one.
+    if (messageGuide !== undefined && /^\[요청\]\s*$/m.test(messageGuide)) throw fail(400, "messageGuide must not contain a line that is only [요청]");
     if (systemPrompt !== undefined && Buffer.byteLength(systemPrompt) > MAX_PROMPT) throw fail(400, "systemPrompt too large");
     target(req, req.params.name);
     const dir = await dirOf(req.params.name);
@@ -671,7 +674,12 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
           write = promptMode === "append" ? { file: cur.appendFile, text, ...(cur.system !== null ? { remove: cur.sysFile } : {}) } : { file: cur.sysFile, text, ...(cur.append !== null ? { remove: cur.appendFile } : {}) };
         }
       }
+      const guideFile = messageGuide !== undefined ? await agentFile(dir, "MESSAGE.md") : "";
       if (profileJson !== undefined) await writeJson(join(dir, "profile.json"), profileJson);
+      if (messageGuide !== undefined) {
+        await mkdir(join(dir, "agent"), { recursive: true });
+        await writeText(guideFile, messageGuide);
+      }
       if (write) {
         await mkdir(join(dir, "agent"), { recursive: true });
         await writeText(write.file, write.text);

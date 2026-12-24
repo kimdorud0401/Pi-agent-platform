@@ -7,7 +7,7 @@ import { PageHeader } from "../ui.tsx";
 
 type E = { at: string; subject: string; profile: string; id: string; rating: "up" | "down"; reasons?: Reason[]; comment?: string; question?: string; answer?: string; answerAt?: number; model?: string; group: string; superseded?: true };
 type R = { entries: E[]; truncated: boolean; groups: Group[]; groupsTruncated: boolean };
-type Prompt = { at: string; system?: string; append?: string };
+type Prompt = { at: string; system?: string; append?: string; message?: string };
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const n = (x: number) => x.toLocaleString("ko-KR");
 
@@ -59,7 +59,7 @@ export function Feedback() {
                 <tr key={g.key}>
                   <td>{g.profile}</td>
                   {g.model
-                    ? <><td>{g.model}</td><td>{g.system ? <button type="button" className="sm mono" title="이 버전의 시스템 프롬프트 보기" onClick={() => open(g.system!)}>{g.system.slice(0, 6)}</button> : "시스템 프롬프트 없음"}{g.platform !== undefined && ` · 플랫폼 ${g.platform}판`}</td></>
+                    ? <><td>{g.model}</td><td>{g.system ? <button type="button" className="sm mono" title="이 버전의 프롬프트 글 보기" onClick={() => open(g.system!)}>{g.system.slice(0, 6)}</button> : "시스템 프롬프트 없음"}{g.platform !== undefined && ` · 플랫폼 ${g.platform}판`}</td></>
                     : <td colSpan={2} className="muted" title="모델과 프롬프트 버전을 적기 전의 평가이거나, 그 답의 턴을 찾지 못했습니다">설정 모름</td>}
                   <td className="nowrap">{g.firstAt ? `${g.firstAt.slice(5, 10)} ~ ${g.lastAt!.slice(5, 10)}` : "-"}</td>
                   <td className="num">{g.model ? n(g.answers) : "-"}</td><td className="num">{n(g.up + g.down)}</td>
@@ -93,13 +93,14 @@ export function Feedback() {
       </div>
       {item && <ToTestItem rated={item} onClose={() => setItem(null)} />}
       {prompt && (
-        <dialog className="wiki-dialog" aria-label="시스템 프롬프트" ref={(d) => { if (d && !d.open) d.showModal(); }} onClose={() => setPrompt(null)}>
-          <header><h3>시스템 프롬프트 {prompt.hash.slice(0, 6)}{prompt.p && ` · ${fmt(prompt.p.at)}에 처음 쓰임`}</h3><button type="button" className="sm" onClick={() => setPrompt(null)}>닫기</button></header>
+        <dialog className="wiki-dialog" aria-label="프롬프트 버전" ref={(d) => { if (d && !d.open) d.showModal(); }} onClose={() => setPrompt(null)}>
+          <header><h3>프롬프트 버전 {prompt.hash.slice(0, 6)}{prompt.p && ` · ${fmt(prompt.p.at)}에 처음 쓰임`}</h3><button type="button" className="sm" onClick={() => setPrompt(null)}>닫기</button></header>
           <div className="fb-prompt">
             {prompt.err && <p role="alert" className="alert">{prompt.err}</p>}
             {!prompt.p && !prompt.err && <p className="muted">불러오는 중…</p>}
             {prompt.p?.system && <><h4>기본 프롬프트를 대체(SYSTEM.md)</h4><pre>{prompt.p.system}</pre></>}
             {prompt.p?.append && <><h4>기본 프롬프트에 덧붙임(APPEND_SYSTEM.md)</h4><pre>{prompt.p.append}</pre></>}
+            {prompt.p?.message && <><h4>메시지 지침(MESSAGE.md)</h4><pre>{prompt.p.message}</pre></>}
           </div>
         </dialog>
       )}

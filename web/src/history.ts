@@ -4,10 +4,10 @@ import type { CardLine } from "./confirm-card.ts";
 // card: a confirmation card (text is its headline); see confirm-card.ts
 export type Line = { role: "user" | "assistant" | "tool" | "card"; text: string; cmd?: string; err?: string; at?: number; usage?: { input: number; output: number }; card?: CardLine };
 
-// Strings must match src/agent-server/session-runner.ts (the lot summary prepended to each prompt).
-const SUMMARY_HEAD = "[lot 현황 요약]\n", REQUEST_MARK = "\n\n[요청]\n";
-const stripSummary = (t: string) => {
-  const i = t.startsWith(SUMMARY_HEAD) ? t.indexOf(REQUEST_MARK) : -1;
+// Strings must match src/agent-server/session-runner.ts (the message guide and the lot summary prepended to each prompt).
+const HEADS = ["[메시지 지침]\n", "[lot 현황 요약]\n"], REQUEST_MARK = "\n\n[요청]\n";
+const stripHead = (t: string) => {
+  const i = HEADS.some((h) => t.startsWith(h)) ? t.indexOf(REQUEST_MARK) : -1;
   return i < 0 ? t : t.slice(i + REQUEST_MARK.length);
 };
 
@@ -86,7 +86,7 @@ export function toChat(history: unknown[]): Line[] {
     const add = (text: string) => {
       if (!text) return;
       if (role === "assistant") answer = out.length;
-      out.push({ role, text: role === "user" ? showAttach(stripSummary(text)) : text, ...stampOf(r) });
+      out.push({ role, text: role === "user" ? showAttach(stripHead(text)) : text, ...stampOf(r) });
     };
     if (typeof r.content === "string") add(r.content);
     else if (Array.isArray(r.content)) {

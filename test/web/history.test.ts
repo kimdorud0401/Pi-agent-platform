@@ -129,3 +129,8 @@ test("ask_user: 긴 답(직접 입력 둘, 결과 글 2,000자 넘음)도 답한
   const l = toChat([call("a", Q), res("a", out)]);
   assert.deepEqual(l[0]!.card!.result, { state: "answered", answers: [{ selected: [], text: long }, { selected: ["x"], text: long }] });
 });
+test("message guide prefix is hidden from user lines, with and without a lot summary", () => {
+  const g = "[메시지 지침]\n표로 답한다\n\n";
+  assert.deepEqual(toChat([{ role: "user", content: `${g}[요청]\n안녕` }, { role: "user", content: `${g}[lot 현황 요약]\nS\n\n[요청]\n요약해줘\n\n[첨부 파일]\n/u/a.log` }, { role: "user", content: "[메시지 지침]\nno mark" }]),
+    [{ role: "user", text: "안녕" }, { role: "user", text: "요약해줘\n\n첨부: a.log" }, { role: "user", text: "[메시지 지침]\nno mark" }]);
+});

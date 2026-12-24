@@ -18,7 +18,7 @@ import { CodeError, type CodeAtResult } from "./code-repos.ts";
 import type { CodeRepos } from "./code-repos.ts";
 import { ASK_TOOL_PATH, CODE_TOOL_PATH, DELEGATE_TOOL_PATH, SCRIPT_TOOL_PATH } from "./pi-adapter.ts";
 import { delegateBlock, TASK_BLOCK, type OrchestrationConfig } from "./orchestration.ts";
-import { keepSystemPrompt } from "./system-prompt.ts";
+import { keepSystemPrompt, readMessageGuide } from "./system-prompt.ts";
 import { promptTag, type PromptName } from "../shared/prompt-versions.ts";
 import { listBundle, scriptBlock, scriptHandle, type Bundle } from "./scripts.ts";
 import { assertRunCopy } from "./subscription-inject.ts";
@@ -130,6 +130,7 @@ export function createSessionStart(cfg: StartConfig) {
     const src = await realpath(profile.agentDir); // cp copies a linked agent/ as a link without calling the filter
     await cp(src, agentDir, { recursive: true, force: true, filter: withoutSkills(src, skillNames) });
     const system = await keepSystemPrompt(p.usageDir, agentDir, cfg.log); // before any block of ours is written into the copy
+    const messageGuide = await readMessageGuide(agentDir); // unreadable: the start fails, rather than answers without the guide
     // A subscription profile gets the dummy token and the prompt block in this copy: never through a linked agent/ into the original.
     if (profile.subscriptionRefs?.length) await assertRunCopy(agentDir);
     // The one answer to "can a prompt block be written for this profile?" (SYSTEM.md, or Pi 1.5+ with APPEND_SYSTEM.md); the run copy is final from here on.
@@ -241,7 +242,7 @@ export function createSessionStart(cfg: StartConfig) {
         libBlock = libraryBlock(cats);
       }
     }
-    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}), ...(skills.length ? { skills } : {}), ...(runDirs.length ? { pathDirs: runDirs } : {}),
+    const spec: StartSpec = { profile, cliPath, agentDir, sessionDir: piDir, sessionId: meta.id, cwd, allowedRoots, fileWriteRoots: [base, ...extra.filter((x) => x.write).map((x) => x.path)], guardPath: GUARD_PATH, ...(unconfined ? { unconfined: true as const } : {}), ...(model ? { model } : {}), ...(cfg.log ? { log: cfg.log } : {}), ...(extPaths.length ? { extensions: extPaths } : {}), ...(skills.length ? { skills } : {}), ...(runDirs.length ? { pathDirs: runDirs } : {}), ...(messageGuide ? { messageGuide } : {}),
       ...(askUser && profile.confirmCards && !meta.parent ? { askUser: { toolPath: ASK_TOOL_PATH, ...askUser } } : {}) };
     if (container && setup && !("missing" in setup)) {
       const i = cliPath.indexOf(`${path.sep}node_modules${path.sep}`);

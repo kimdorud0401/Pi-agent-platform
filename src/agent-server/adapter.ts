@@ -7,6 +7,7 @@ export type StartSpec = {
   cwd: string; allowedRoots: string[]; guardPath: string;
   prompts?: string; // chat sessions: the platform's prompt blocks written into the prompt file, plus "tools" when one of its tools is loaded, with their versions ("lot@1;material@1;tools@1"); absent when there is none. Goes into every usage line of the session
   system?: string; // chat sessions: hash of the profile's own system prompt (system-prompt.ts); absent when it has none. Goes into every usage line like prompts
+  messageGuide?: string; // the profile's message guide (agent/MESSAGE.md), put before every message by session-runner.ts; only session-start.ts sets it (a lot wiki run gets none)
   writeRoots?: string[]; // lot wiki runs: write/edit only inside these (AGENT_WRITE_ROOTS); absent: chat sessions, unchanged
   fileWriteRoots?: string[]; // chat sessions: write/edit only inside these (AGENT_FILE_WRITE_ROOTS); bash and MCP unaffected
   unconfined?: true; // a free profile's session where the server allows it (decided only in confinement.ts, copied here by session-start.ts): no path guard, every tool; the roots above are not passed

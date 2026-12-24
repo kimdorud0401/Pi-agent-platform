@@ -22,7 +22,7 @@ import { bridge } from "../bridge.ts";
 type P = { name: string; valid: boolean; error?: string };
 type Model = { baseUrl: string; id: string; contextWindow?: number; maxTokens?: number; hasKey: boolean; keyNeedsReview?: boolean };
 type Mode = "replace" | "append" | "both";
-type Detail = { profileJson: unknown; systemPrompt: string; promptMode: Mode; appendPrompt?: string; model: Model | null; modelRefs: string[]; subscriptionRefs?: string[]; models: { ref: string; managed: boolean; reasoning: boolean; contextWindow: number }[]; runtimeInstalled: boolean; error?: string };
+type Detail = { profileJson: unknown; systemPrompt: string; promptMode: Mode; appendPrompt?: string; messageGuide: string; model: Model | null; modelRefs: string[]; subscriptionRefs?: string[]; models: { ref: string; managed: boolean; reasoning: boolean; contextWindow: number }[]; runtimeInstalled: boolean; error?: string };
 // Registry models ticked per server, and the default "provider/id".
 type Pick = { sel: Record<string, string[]>; def: string };
 const pickOf = (d: Detail): Pick => {
@@ -140,15 +140,16 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("replace");
   const [appendText, setAppendText] = useState("");
+  const [guide, setGuide] = useState("");
   const [minfo, setMinfo] = useState<Detail["models"]>([]);
   const [dSet, setDSet] = useState(false), [dPrm, setDPrm] = useState(false), [dSkl, setDSkl] = useState(false), [dLx, setDLx] = useState(false), [dMcp, setDMcp] = useState(false), [dEnv, setDEnv] = useState(false);
-  const [orig, setOrig] = useState({ json: "", sys: "", mode: "replace", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)), pick: JSON.stringify({ sel: {}, def: "" }) });
+  const [orig, setOrig] = useState({ json: "", sys: "", guide: "", mode: "replace", model: JSON.stringify(emptyModel), tools: JSON.stringify(toolsOf(null)), pick: JSON.stringify({ sel: {}, def: "" }) });
   const [test, setTest] = useState<{ busy: boolean; ok?: boolean; text?: string }>({ busy: false });
   const [delAsk, setDelAsk] = useState(false);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const cur = useRef({ json, sys, mode, model, tf, pick, orig });
-  cur.current = { json, sys, mode, model, tf, pick, orig };
+  const cur = useRef({ json, sys, guide, mode, model, tf, pick, orig });
+  cur.current = { json, sys, guide, mode, model, tf, pick, orig };
   // Refreshes from the server: the section just saved (or everything on first load) is replaced; the others only if they have no unsaved edits.
   const load = useCallback((which: "all" | "model" | "json" | "tools" | "pick" | "none" = "all") => {
     api<Detail>(`/v1/admin/profiles/${encodeURIComponent(name)}`).then(
@@ -168,6 +169,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
         if (which === "all") setLegacyOpen(legacyOpenFor(d));
         setMinfo(d.models); setAppendText(d.appendPrompt ?? "");
         if (take("sys", c.sys !== c.orig.sys || c.mode !== c.orig.mode)) { setSys(d.systemPrompt); setMode(d.promptMode); setOrig((o) => ({ ...o, sys: d.systemPrompt, mode: d.promptMode })); }
+        if (take("guide", c.guide !== c.orig.guide)) { setGuide(d.messageGuide); setOrig((o) => ({ ...o, guide: d.messageGuide })); }
         setHasKey(!!d.model?.hasKey); setKeyReview(!!d.model?.keyNeedsReview);
         const v = (d.profileJson as { runtimeVersion?: unknown } | null)?.runtimeVersion;
         setRuntime({ ok: d.runtimeInstalled, version: typeof v === "string" ? v : "" });
@@ -184,8 +186,8 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
     return () => { live = false; };
   }, [runtime.version]);
   const allServers = [...servers, ...asServers(subs)];
-  const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys || mode !== orig.mode, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
-  const dirty = dJson || dSys || dModel || dTools || dPick || dSet || dPrm || dSkl || dLx || dMcp || dEnv;
+  const dJson = json !== null && json !== orig.json, dSys = sys !== orig.sys || mode !== orig.mode, dGuide = guide !== orig.guide, dModel = JSON.stringify(model) !== orig.model, dTools = JSON.stringify(tf) !== orig.tools, dPick = JSON.stringify(pick) !== orig.pick;
+  const dirty = dJson || dSys || dGuide || dModel || dTools || dPick || dSet || dPrm || dSkl || dLx || dMcp || dEnv;
   // Sections stay mounted while their tab is hidden, so unsaved input survives a tab switch.
   const [tab, setTab] = useState<"model" | "tools" | "prompt" | "skills" | "mcp" | "ext" | "adv">("model");
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
@@ -272,7 +274,7 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
       {err && <p role="alert" className="alert">{err}</p>}
       {msg && <p role="status" className="status">{msg}</p>}
       <nav className="ptabs" aria-label="프로파일 설정 분류">
-        {([["model", "모델", dPick || dModel], ["tools", "도구·실행", dTools || dSet || dEnv], ["prompt", "프롬프트", dSys || dPrm], ["skills", "스킬", dSkl], ["mcp", "MCP", dMcp], ["ext", "확장", dLx], ["adv", "고급", dJson]] as const).map(([k, label, d]) => (
+        {([["model", "모델", dPick || dModel], ["tools", "도구·실행", dTools || dSet || dEnv], ["prompt", "프롬프트", dSys || dGuide || dPrm], ["skills", "스킬", dSkl], ["mcp", "MCP", dMcp], ["ext", "확장", dLx], ["adv", "고급", dJson]] as const).map(([k, label, d]) => (
           <button key={k} type="button" aria-current={tab === k ? "page" : undefined} onClick={() => setTab(k)}>{label}{d && <span className="dot" title="저장 안 됨" aria-label="저장 안 됨"> ●</span>}</button>
         ))}
       </nav>
@@ -375,6 +377,12 @@ function Editor({ name, runtimes, onSaved, onDirty, onDeleted }: { name: string;
               <label className="field">{mode === "append" ? "APPEND_SYSTEM.md" : "SYSTEM.md"} (시스템 프롬프트)<textarea rows={10} value={sys} onChange={(e) => setSys(e.target.value)} /></label>
               <div className="actions">{dSys && <Unsaved />}<button className="primary" onClick={() => save(base, { systemPrompt: sys, ...(mode !== orig.mode ? { promptMode: mode } : {}) }, () => { setOrig((o) => ({ ...o, sys, mode })); load("none"); })}>시스템 프롬프트 저장</button></div>
             </>}
+      </section>
+      <section className="editor" aria-label="메시지 지침">
+        <h4>메시지 지침</h4>
+        <p id="guide-help" className="muted">이 프로파일의 세션으로 오는 메시지마다 앞에 붙는 글입니다. 비우면 붙지 않습니다. /이름 으로 부르는 템플릿과 스킬에는 붙지 않습니다. 메시지마다 토큰을 쓰니 짧게 적고, 채팅에는 안 보이지만 대화 기록에는 남으니 비밀 값은 적지 마세요.</p>
+        <label className="field">메시지 지침 (4,000자까지)<textarea rows={5} maxLength={4000} aria-describedby="guide-help" placeholder="예: 답은 표로 정리하고 근거 파일 경로를 단다." value={guide} onChange={(e) => setGuide(e.target.value)} /></label>
+        <div className="actions">{dGuide && <Unsaved />}<button className="primary" onClick={() => save(base, { messageGuide: guide }, () => { setOrig((o) => ({ ...o, guide })); load("none"); })}>메시지 지침 저장</button></div>
       </section>
       <ProfilePrompts base={base} pi15={pi15} onDirty={setDPrm} />
       </div>

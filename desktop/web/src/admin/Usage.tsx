@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, errText } from "../api.ts";
 import { PageHeader } from "../ui.tsx";
+import { usd } from "./dashboard.ts";
 
 type Row = { key: string; turns: number; inputTokens: number; outputTokens: number; cost: number };
 type R = { rows: Row[]; total: Omit<Row, "key">; truncated: boolean };
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const n = (x: number) => x.toLocaleString("ko-KR");
-const usd = (x: number) => `$${x.toFixed(x > 0 && x < 0.01 ? 6 : 2)}`;
 
 export function Usage() {
   const [f, setF] = useState({ from: utcDay(Date.now() - 29 * 86_400_000), to: utcDay(Date.now()), groupBy: "profile" });

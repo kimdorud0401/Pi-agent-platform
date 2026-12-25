@@ -202,8 +202,8 @@ export function registerAdmin(v1: FastifyInstance, cfg: GatewayConfig, p: Return
     return r;
   });
 
-  v1.get<{ Querystring: { from?: string; to?: string; groupBy?: "profile" | "subject" } }>("/admin/usage", opts({
-    querystring: { type: "object", additionalProperties: false, properties: { from: { type: "string", pattern: DAY_RE }, to: { type: "string", pattern: DAY_RE }, groupBy: { enum: ["profile", "subject"] } } },
+  v1.get<{ Querystring: { from?: string; to?: string; groupBy?: "profile" | "subject" | "day" } }>("/admin/usage", opts({
+    querystring: { type: "object", additionalProperties: false, properties: { from: { type: "string", pattern: DAY_RE }, to: { type: "string", pattern: DAY_RE }, groupBy: { enum: ["profile", "subject", "day"] } } },
   }), async (req) => {
     return readUsage(p.usageDir, { ...dayRange(req.query, 30, 366), groupBy: req.query.groupBy ?? "profile" });
   });

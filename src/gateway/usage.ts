@@ -44,11 +44,11 @@ export async function eachUsage(dir: string, from: string, to: string, fn: (line
   return truncated;
 }
 
-export async function readUsage(dir: string, q: { from: string; to: string; groupBy: "profile" | "subject"; readCap?: number }): Promise<{ rows: UsageRow[]; total: Omit<UsageRow, "key">; truncated: boolean }> {
+export async function readUsage(dir: string, q: { from: string; to: string; groupBy: "profile" | "subject" | "day"; readCap?: number }): Promise<{ rows: UsageRow[]; total: Omit<UsageRow, "key">; truncated: boolean }> {
   const rows = new Map<string, UsageRow>();
   let full = false;
   const cut = await eachUsage(dir, q.from, q.to, (e) => {
-    let key = typeof e[q.groupBy] === "string" && e[q.groupBy] ? e[q.groupBy] : "-";
+    let key = q.groupBy === "day" ? e.at.slice(0, 10) : typeof e[q.groupBy] === "string" && e[q.groupBy] ? e[q.groupBy] : "-";
     let r = rows.get(key);
     if (!r && rows.size >= MAX_KEYS) { full = true; key = OTHER; r = rows.get(key); }
     if (!r) rows.set(key, (r = { key, turns: 0, inputTokens: 0, outputTokens: 0, cost: 0 }));
@@ -59,7 +59,7 @@ export async function readUsage(dir: string, q: { from: string; to: string; grou
   }, q.readCap);
   const truncated = cut || full;
   const round = (c: number) => Math.round(c * 1e6) / 1e6;
-  const list = [...rows.values()].sort((a, b) => b.cost - a.cost || b.inputTokens - a.inputTokens);
+  const list = [...rows.values()].sort((a, b) => (q.groupBy === "day" ? (a.key < b.key ? -1 : 1) : b.cost - a.cost || b.inputTokens - a.inputTokens));
   const total = list.reduce((t, r) => ({ turns: t.turns + r.turns, inputTokens: t.inputTokens + r.inputTokens, outputTokens: t.outputTokens + r.outputTokens, cost: t.cost + r.cost }), { turns: 0, inputTokens: 0, outputTokens: 0, cost: 0 });
   return { rows: list.map((r) => ({ ...r, cost: round(r.cost) })), total: { ...total, cost: round(total.cost) }, truncated };
 }

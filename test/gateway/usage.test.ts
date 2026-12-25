@@ -33,6 +33,8 @@ test("합계: 프로파일별·사용자별, 기간 밖 줄 제외, 여러 서�
   assert.equal(byProfile.truncated, false);
   const bySubject = await readUsage(dir, { ...q, groupBy: "subject" });
   assert.deepEqual(bySubject.rows.map((r) => [r.key, r.turns, r.inputTokens]), [["alice", 2, 150], ["bob", 2, 11]]);
+  const byDay = await readUsage(dir, { ...q, groupBy: "day" }); // oldest first, days without a line left out
+  assert.deepEqual(byDay.rows.map((r) => [r.key, r.turns, r.inputTokens]), [["2026-11-01", 1, 100], ["2026-11-02", 1, 50], ["2026-11-05", 1, 10], ["2026-11-30", 1, 1]]);
   // a one-day range filters by the line's UTC date, not the file's month
   assert.equal((await readUsage(dir, { from: "2026-11-30", to: "2026-11-30", groupBy: "profile" })).total.turns, 1);
   // read cap: only the tail of a big file is read, and the result says so
@@ -60,6 +62,7 @@ test("검증: 잘못된 날짜·groupBy·367일 → 400, 비관리자 403", asyn
   const r = await e.call("GET", "/v1/admin/usage?from=2026-11-01&to=2026-11-30&groupBy=subject", e.k.admin);
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(r.json.rows.map((x: any) => x.key), ["alice", "bob"]);
+  assert.equal((await e.call("GET", "/v1/admin/usage?from=2026-11-01&to=2026-11-30&groupBy=day", e.k.admin)).json.rows[0].key, "2026-11-01");
   const d = await e.call("GET", "/v1/admin/usage", e.k.admin); // default: last 30 days by profile
   assert.equal(d.status, 200);
   assert.deepEqual(Object.keys(d.json).sort(), ["rows", "total", "truncated"]);
